@@ -36,12 +36,19 @@ def main() -> int:
     args = ap.parse_args()
 
     rows = {r["id"]: r for r in _load(args.base)}
-    replaced: Counter = Counter()
+    changed: Counter = Counter()
+    identical = 0
     for layer_path in args.layer:
         layer = _load(layer_path)
         for r in layer:
             if r.get("verdict") and r["id"] in rows:
-                replaced[rows[r["id"]].get("verdict", "?")] += 1
+                # count verdict CHANGES, not raw replacements — a re-run
+                # that reproduces the base verdict is not a conversion
+                if rows[r["id"]].get("verdict") != r.get("verdict"):
+                    changed[f"{rows[r['id']].get('verdict', '?')}->"
+                            f"{r.get('verdict', '?')}"] += 1
+                else:
+                    identical += 1
             rows[r["id"]] = r
     merged = list(rows.values())
     Path(args.out).write_text(json.dumps(merged, indent=2))
@@ -50,7 +57,10 @@ def main() -> int:
     total = len(merged)
     real = total - counts.get("SAFE_SKIP", 0)
     pw = sum(counts.get(v, 0) for v in ("PASS", "WORKING"))
-    print(f"merged rows: {total} (replaced per layer: {dict(replaced)})")
+    print(f"merged rows: {total} (identical re-runs: {identical})")
+    print("verdict changes:")
+    for ch, n in sorted(changed.items(), key=lambda kv: -kv[1]):
+        print(f"  {ch:34s} {n:4d}")
     for v in ORDER:
         if counts.get(v):
             print(f"  {v:18s} {counts[v]:5d}")
