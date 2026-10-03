@@ -21196,11 +21196,23 @@ class Orchestrator:
             _st_lines = [ln for ln in _st.splitlines() if ln.strip()][:12]
         except Exception:  # noqa: BLE001 — the snapshot is best-effort
             pass
+        _head_sha = ""
+        _log_tail: list[str] = []
+        try:
+            _head_sha = self.git._run_ok(
+                ["rev-parse", "HEAD"]).strip()[:12]
+            _log = self.git._run_raw(
+                ["log", "--oneline", "-6"]).decode("utf-8", "replace")
+            _log_tail = [ln for ln in _log.splitlines() if ln.strip()][:6]
+        except Exception:  # noqa: BLE001 — best-effort
+            pass
         self.journal.emit(
             "gather_summary",
             {"unmerged": [{"path": u.path, "mode": u.mode}
                           for u in unmerged],
-             "status_head": _st_lines},
+             "status_head": _st_lines,
+             "head": _head_sha,
+             "log_tail": _log_tail},
             step_index=self.step)
         decision = self.policy.classify(unmerged)
         result.skipped = decision.skipped
