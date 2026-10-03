@@ -384,6 +384,7 @@ _DETECTED_BUILD_CMD: dict[str, str] = {}
 # the classifier's prepare_failed rows carry these forward so timeout vs
 # configure-error vs env-absent stays distinguishable.
 _PREPARE_DIAG: dict[str, dict] = {}
+_REBASE_DIAG: dict[str, dict] = {}
 # Sprint-20 S20.2: toolchain-era preflight cache (case_id -> probe dict,
 # None when no usable gate). Populated on the first run of a case; the
 # majority repeats reuse it (pristine sides and the oracle are identical
@@ -1149,6 +1150,21 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
     # Drive the rebase onto current; expect a conflict.
     _git(repo, "checkout", "-q", "replayed")
     r = _git(repo, "rebase", "current", check=False)
+    # S29-129: the rebase's CONFLICT(...) line names the conflict type
+    # (content vs rename/rename vs modify/delete) — previously discarded,
+    # which kept the tikv-0038 class undiagnosable for three sessions.
+    _out = ((r.stderr or "") + (r.stdout or ""))
+    _REBASE_DIAG[case.id] = {
+        "rc": r.returncode,
+        "head": _out[:600],
+        "tail": _out[-600:],
+    }
+    if r.returncode != 0:
+        import re as _re_rb
+        _conflict = _re_rb.search(r"CONFLICT\([^)]*\)[^\n]*", _out)
+        print(f"  [rebase] {case.id}: rc={r.returncode} "
+              f"{_conflict.group(0) if _conflict else _out.strip()[:160]}",
+              flush=True)
     if r.returncode == 0:
         # No conflict from git's view — the three versions don't actually
         # conflict at git's merge level (they touch different regions or the

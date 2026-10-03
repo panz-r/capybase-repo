@@ -11364,6 +11364,20 @@ class Orchestrator:
             self.out(self._warn(f"! {reason}") + f"\n  review bundle: {bundle}")
             return StepResult(step_index=self.step, escalated=True, reason=reason)
         self.journal.emit("preflight_passed", {})
+        # S29-129: the bisect snapshot - the tikv-0038 class showed a
+        # marker-free UU at gather; this tags the state RIGHT AFTER the
+        # preflight so the rewriting stage (probe vs rebase) names itself.
+        try:
+            _st = self.git._run_raw(
+                ["status", "--porcelain"]).decode("utf-8", "replace")
+            self.journal.emit(
+                "gather_summary",
+                {"stage": "post_preflight",
+                 "status_head": [ln for ln in _st.splitlines()
+                                 if ln.strip()][:12]},
+                step_index=self.step)
+        except Exception:  # noqa: BLE001 - best-effort
+            pass
 
         # History-awareness for the run() workflow (#4): if the rebase was started
         # externally (git rebase ... && capybase run), lazily build a history plan
