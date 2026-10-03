@@ -17,6 +17,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 
 def _load_module():
     spec = importlib.util.spec_from_file_location(
@@ -244,3 +246,180 @@ def test_mixed_signatures_still_classify(tmp_path, monkeypatch):
     probe = _M._toolchain_era_probe(repo, _case(), has_crate=True)
     assert probe is not None and probe["toolchain_dead"] is True
     assert probe["environmental"] is False
+
+
+def test_dependency_selection_failures_never_classify(tmp_path, monkeypatch):
+    """S29-110: the polars 0017-0026 class — a yanked requirement stops
+    fresh resolution before the gate compiles anything, and the failure
+    is identical across the three probe texts by construction. The
+    harvest classified all ten era-dead on this environment fact; the
+    dep-selection marker joins the environmental blocklist so the class
+    reads cargo_infra instead."""
+    repo = tmp_path / "r"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "lib.rs").write_text("fn a() {}\n")
+    dep_sel = ("error: failed to select a version for the requirement "
+               "`ahash = \"^0.5\"`\n")
+    monkeypatch.setattr(_M, "_run_shell_tree", _fake_gate([(101, dep_sel)] * 3))
+    probe = _M._toolchain_era_probe(repo, _case(), has_crate=True)
+    assert probe is not None and probe["toolchain_dead"] is False
+    assert probe["environmental"] is True
+
+
+def test_cache_integrity_failures_never_classify(tmp_path, monkeypatch):
+    """S29-110: the poisoned-cache class (the tikv harvest-era rows the
+    delta-2 re-run recovered) — cache-source and checksum failures are
+    registry state, not era signal."""
+    repo = tmp_path / "r"
+    (repo / "src").mkdir(parents=True)
+    (repo / "src" / "lib.rs").write_text("fn a() {}\n")
+    cache_err = ("error: failed to load source for dependency `ahash v0.5.2`\n"
+                 "Caused by:\n  failed to verify the checksum of "
+                 "`ahash v0.5.2`\n")
+    monkeypatch.setattr(_M, "_run_shell_tree", _fake_gate([(101, cache_err)] * 3))
+    probe = _M._toolchain_era_probe(repo, _case(), has_crate=True)
+    assert probe is not None and probe["toolchain_dead"] is False
+    assert probe["environmental"] is True
+
+
+def test_infra_marker_source_is_unified():
+    """S29-110: the cargo_infra class and the probe's decline guard read
+    the SAME tuple — the old private _infra_markers list (which missed
+    the dep-selection class) is gone. Pin the markers the class must
+    recognize, including the old private list's members."""
+    for m in ("failed to download", "failed to parse manifest",
+              "unable to get packages"):
+        assert m in _M._PROBE_ENVIRONMENTAL_PATTERNS
+    for m in ("failed to select a version", "failed to load source for "
+              "dependency", "failed to verify the checksum"):
+        assert m in _M._PROBE_ENVIRONMENTAL_PATTERNS
+
+
+_DEP_SEL = ("error: failed to select a version for the requirement "
+            '`ahash = "^0.5"`\n')
+
+
+class TestDepRelax:
+    """S29-110: the yanked-requirement relaxation pass (the polars
+    0017-0026 dep patch)."""
+
+    def _tree(self, tmp_path):
+        repo = tmp_path / "r"
+        (repo / "polars").mkdir(parents=True)
+        (repo / "Cargo.toml").write_text(
+            "[workspace]\nmembers = [\"polars\"]\n")
+        (repo / "polars" / "Cargo.toml").write_text(
+            "[dependencies]\nahash = \"0.5\"\n")
+        return repo
+
+    @staticmethod
+    def _fake(n_failures):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            rc = 101 if len(calls) <= n_failures else 0
+            out = _DEP_SEL if rc else ""
+            return SimpleNamespace(returncode=rc, stdout="", stderr=out)
+        fake.calls = calls
+        return fake
+
+    def _run(self, monkeypatch, repo, fake):
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        _M._relax_yanked_requirements(repo, "polars-history-0019")
+
+    def test_rewrites_named_requirement_then_stops(self, tmp_path, monkeypatch):
+        repo = self._tree(tmp_path)
+        fake = self._fake(1)
+        self._run(monkeypatch, repo, fake)
+        assert (repo / "polars" / "Cargo.toml").read_text() == \
+            "[dependencies]\nahash = \"*\"\n"
+        assert _M._DEP_RELAX_DIAG["polars-history-0019"] == {
+            "rounds": ['ahash="^0.5" -> "*"']}
+        assert len(fake.calls) == 2  # failed round + confirmation
+
+    def test_multi_round_until_resolvable(self, tmp_path, monkeypatch):
+        repo = self._tree(tmp_path)
+        (repo / "polars" / "Cargo.toml").write_text(
+            "[dependencies]\nahash = \"0.5\"\nrand = \"0.7\"\n")
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            reqs = ["ahash = \"^0.5\"", "rand = \"^0.7\"", None]
+            i = len(calls) - 1
+            if i < 2:
+                out = ("error: failed to select a version for the "
+                       f"requirement `{reqs[i]}`\n")
+                return SimpleNamespace(returncode=101, stdout="",
+                                       stderr=out)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        _M._relax_yanked_requirements(repo, "polars-history-0019")
+        txt = (repo / "polars" / "Cargo.toml").read_text()
+        assert "ahash = \"*\"" in txt and "rand = \"*\"" in txt
+        assert len(_M._DEP_RELAX_DIAG["polars-history-0019"]["rounds"]) == 2
+
+    def test_resolvable_tree_is_untouched(self, tmp_path, monkeypatch):
+        repo = self._tree(tmp_path)
+        fake = self._fake(0)
+        self._run(monkeypatch, repo, fake)
+        assert (repo / "polars" / "Cargo.toml").read_text() == \
+            "[dependencies]\nahash = \"0.5\"\n"
+        assert "polars-history-0019" not in _M._DEP_RELAX_DIAG
+
+    def test_unparseable_requirement_gives_up(self, tmp_path, monkeypatch):
+        repo = self._tree(tmp_path)
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            return SimpleNamespace(returncode=101, stdout="", stderr=(
+                "error: failed to resolve dependencies for workspace\n"))
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        _M._relax_yanked_requirements(repo, "polars-history-0019")
+        assert (repo / "polars" / "Cargo.toml").read_text() == \
+            "[dependencies]\nahash = \"0.5\"\n"
+        assert "polars-history-0019" not in _M._DEP_RELAX_DIAG
+        assert len(calls) == 1  # no blind retries without a named requirement
+
+    def test_capped_at_three_rounds(self, tmp_path, monkeypatch):
+        repo = self._tree(tmp_path)
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            return SimpleNamespace(returncode=101, stdout="", stderr=_DEP_SEL)
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        _M._relax_yanked_requirements(repo, "polars-history-0019")
+        assert len(calls) == 3  # the cap — no infinite loop on a stuck tree
+
+    def test_materialize_gate(self, tmp_path, monkeypatch):
+        """The pass fires from _materialize_conflict only under the flag,
+        only on rust trees with a root manifest."""
+        fired = []
+
+        def fake_relax(repo, case_id):
+            fired.append(case_id)
+        monkeypatch.setattr(_M, "_relax_yanked_requirements", fake_relax)
+        case = _case()
+        crate = tmp_path / "clone"
+        crate.mkdir()
+        import subprocess as _sp
+        _sp.run(["git", "init", "-q", str(crate)], check=True)
+        _sp.run(["git", "-C", str(crate), "add", "-A"], check=True)
+        # no commit exists — archive fails, extraction is skipped, but the
+        # flag/manifest gate is what this test observes
+        repo = tmp_path / "repo"
+        monkeypatch.setattr(_M, "_DEP_RELAX", True)
+        try:
+            _M._materialize_conflict(case, repo, crate_source=crate)
+        except Exception:
+            pass  # the rebase contract is pinned elsewhere; gate only here
+        assert not fired  # no root Cargo.toml materialized
+
+    @pytest.fixture(autouse=True)
+    def _clear_diag(self):
+        _M._DEP_RELAX_DIAG.clear()
+        yield
+        _M._DEP_RELAX_DIAG.clear()

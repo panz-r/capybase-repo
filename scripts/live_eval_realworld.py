@@ -956,6 +956,98 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
     return p
 
 
+# S29-110: yanked-requirement relaxation (the polars 0017-0026 dep
+# patch). Flag-gated default OFF pending its pilot: the rewrite trades
+# an era requirement for a wildcard (cargo picks the newest resolvable),
+# which may jump APIs — the honest outcome is that the gate then fails
+# with REAL compile errors instead of a registry artifact.
+_DEP_RELAX = os.environ.get("CAPYBASE_DEP_RELAX", "") == "1"
+_DEP_RELAX_DIAG: dict[str, dict] = {}
+
+
+def _relax_in_manifests(repo: Path, crate: str, ver: str) -> int:
+    """Rewrite every exact ``crate = "ver"`` requirement line to ``*``."""
+    import re as _re
+    # cargo reports the implied caret — a manifest's "0.5" prints as
+    # "^0.5" in the selection error — so the manifest side matches the
+    # caret optionally.
+    ver_pat = (r"\^?" + _re.escape(ver[1:]) if ver.startswith("^")
+               else _re.escape(ver))
+    # the tail is [ \t] — \s would eat the newline ($-adjacent) and glue
+    # the rewritten line to the next one
+    pat = _re.compile(rf'(?m)^(\s*{crate}\s*=\s*)"{ver_pat}"[ \t]*$')
+    hits = 0
+    for mf in sorted(repo.rglob("Cargo.toml")):
+        if "target" in mf.parts:
+            continue
+        try:
+            text = mf.read_text(encoding="utf-8")
+        except OSError:  # noqa: PERF203 — unreadable manifest is skippable
+            continue
+        new, n = pat.subn(r'\1"*"', text)
+        if n:
+            mf.write_text(new, encoding="utf-8")
+            hits += n
+    return hits
+
+
+def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
+    """Resolve a yanked/unsatisfiable requirement by relaxing it to ``*``.
+
+    ``cargo metadata --no-deps`` is the cheap resolver probe (seconds, no
+    compilation): rc 0 means the tree resolves — zero work. On a
+    dep-selection failure it names exactly one ``crate = "req"``, whose
+    manifest line is rewritten to the wildcard so cargo selects the
+    newest non-yanked. At most three rounds (each round surfaces the next
+    unresolvable requirement). Everything is best-effort and diagnosed:
+    a tree this pass cannot fix materializes exactly as it did before.
+    """
+    import re as _re
+    rounds: list[str] = []
+    _prev_net = os.environ.get("CARGO_NET_OFFLINE")
+    _prev_rustflags = os.environ.get("RUSTFLAGS")
+    try:
+        # the resolution path's env contract (S28-27), scoped to the probe
+        if (repo / "vendor").is_dir():
+            os.environ["CARGO_NET_OFFLINE"] = "true"
+            os.environ["RUSTFLAGS"] = "--cap-lints warn"
+        for _ in range(3):
+            # plain `cargo metadata` (deps INCLUDED): resolves the whole
+            # graph, compiles nothing. (--no-deps skips resolution and
+            # passes yanked trees — live-verified on polars d2504d1d.)
+            proc = _run_shell_tree("cargo metadata --format-version 1",
+                                   cwd=str(repo), timeout=180)
+            if proc.returncode == 0:
+                break
+            out = (proc.stderr or "") + (proc.stdout or "")
+            m = _re.search(
+                r"failed to select a version for the requirement `([^`]+)`",
+                out)
+            if not m:
+                break
+            req = m.group(1).strip()
+            m2 = _re.match(r'^([A-Za-z0-9_.-]+)\s*=\s*"([^"]*)"$', req)
+            if not m2:
+                break
+            crate, ver = m2.groups()
+            _relax_in_manifests(repo, crate, ver)
+            rounds.append(f'{crate}="{ver}" -> "*"')
+    except Exception as exc:  # noqa: BLE001 — repair is best-effort
+        rounds.append(f"error: {type(exc).__name__}: {str(exc)[:80]}")
+    finally:
+        if _prev_net is None:
+            os.environ.pop("CARGO_NET_OFFLINE", None)
+        else:
+            os.environ["CARGO_NET_OFFLINE"] = _prev_net
+        if _prev_rustflags is None:
+            os.environ.pop("RUSTFLAGS", None)
+        else:
+            os.environ["RUSTFLAGS"] = _prev_rustflags
+    if rounds:
+        _DEP_RELAX_DIAG[case_id] = {"rounds": rounds}
+        print(f"  [dep-relax] {case_id}: {'; '.join(rounds)}", flush=True)
+
+
 def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None = None) -> None:
     """Build a git history that produces the case's conflict markers on disk.
 
@@ -990,6 +1082,14 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                         input=archive.stdout, check=True)
             except Exception:  # noqa: BLE001 — best-effort; fall back to single-file
                 pass
+        # S29-110: the yanked-requirement relaxation pass, BEFORE the
+        # conflict history is committed (all three commits carry the
+        # repaired manifest — identical across them, so the rebase never
+        # conflicts on it). Runs only under CAPYBASE_DEP_RELAX=1, only on
+        # rust trees whose resolution is actually broken.
+        if (_DEP_RELAX and case.language == "rust"
+                and (repo / "Cargo.toml").is_file()):
+            _relax_yanked_requirements(repo, case.id)
 
         # For C cases: run the build-prepare step (e.g. ./configure) AFTER the
         # rebase, not before. The rebase creates commits that don't touch the
@@ -1730,6 +1830,18 @@ _PROBE_ENVIRONMENTAL_PATTERNS = (
     "failed to get ", "failed to fetch", "no matching package named",
     "network", "registry error", "does not have a lock file",
     "failed to download",
+    # S29-110: the dependency-SELECTION and cache-integrity classes (the
+    # polars 0017-0026 finding — all ten probes died on "failed to select
+    # a version for the requirement `ahash = \"^0.5\"`", a yanked
+    # requirement that stops fresh resolution before the gate compiles a
+    # single line). Version selection, manifest parse, cache-source and
+    # checksum failures are registry/cache state, never content signal:
+    # identical across the three probe texts by construction, so without
+    # this block they satisfy the strict era-dead condition on an
+    # environment fact.
+    "failed to select a version", "failed to parse manifest",
+    "failed to load source for dependency", "failed to verify the checksum",
+    "unable to get packages", "needs to be updated but --offline",
 )
 
 
@@ -1867,6 +1979,8 @@ def _classify_case(case: "Case") -> dict:
             rec["class"] = "setup_failed"
             rec["error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
             return rec
+        if _DEP_RELAX_DIAG.get(case.id):
+            rec["dep_relax"] = _DEP_RELAX_DIAG[case.id]
         if not (repo / case.path).exists():
             # the no-registry datasets (protobuf/nlohmann/zenodo/fmt
             # without a local clone) materialize without the full tree —
@@ -1911,12 +2025,14 @@ def _classify_case(case: "Case") -> dict:
         elif (case.language == "rust"
                 and _probe_rcs
                 and all(rc not in (0, None) for rc in _probe_rcs)):
-            _infra_markers = ("failed to download", "failed to parse manifest",
-                              "unable to get packages")
+            # S29-110: one marker source — the cargo_infra class reads the
+            # same environmental tuple the probe's decline guard does
+            # (previously a shorter private list that missed the
+            # dep-selection class and routed it to mixed_failures).
             _sigs = " ".join(
                 " ".join(_p.get(k, {}).get("sig") or [])
                 for k in ("current", "replayed", "oracle"))
-            if any(m in _sigs for m in _infra_markers):
+            if any(m in _sigs for m in _PROBE_ENVIRONMENTAL_PATTERNS):
                 # cargo download/manifest/cache infrastructure (the
                 # smoke's tokio catch: a corrupted registry entry) —
                 # never an era signal; era_dead's strict class cannot
