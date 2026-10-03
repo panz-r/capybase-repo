@@ -2096,21 +2096,23 @@ def _classify_case(case: "Case") -> dict:
 
 
 def _cargo_dep_source_errors(output: str) -> bool:
-    """S29-118: True when EVERY error location in the gate output is a
-    cargo dependency source (registry crate or git checkout) — the
-    tree's own code was never compiled. rustc-serialize 0.3.18 / nix
-    0.4.2 class (tikv-0013's era lock pins 2015-2016 crates modern
-    rustc rejects): the failure is content-independent BY CONSTRUCTION
-    and the two-judge machinery (rust_gate_suspect -> rust-analyzer) is
-    its designed handler — delta-2 proved such rows PASS. No `-->`
-    locations at all reads False (conservative: era-dead stays
-    possible)."""
+    """S29-118: True when EVERY error location in the gate output is
+    OUT-OF-TREE — cargo prints workspace members relative to the
+    invocation root (the materialized repo) and everything else
+    absolute, so an all-absolute location set means the tree's own code
+    was never compiled. Covers the registry/git-checkout class
+    (rustc-serialize 0.3.18, nix 0.4.2 — tikv-0013's era lock pins
+    2015-2016 crates modern rustc rejects) AND the std-source notes the
+    dependency macros cite (tikv-0022's rustup toolchain locations):
+    content-independent BY CONSTRUCTION, and the two-judge machinery
+    (rust_gate_suspect -> rust-analyzer) is the designed handler —
+    delta-2 proved such rows PASS. No `-->` locations at all reads
+    False (conservative: era-dead stays possible)."""
     locs = [ln.split("-->", 1)[1].strip()
             for ln in (output or "").splitlines() if "-->" in ln]
     if not locs:
         return False
-    return all((".cargo/registry/src/" in ln or ".cargo/git/checkouts/" in ln)
-               for ln in locs)
+    return all(ln.startswith("/") for ln in locs)
 
 
 def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict | None:
