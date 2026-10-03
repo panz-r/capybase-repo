@@ -1165,6 +1165,21 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
         print(f"  [rebase] {case.id}: rc={r.returncode} "
               f"{_conflict.group(0) if _conflict else _out.strip()[:160]}",
               flush=True)
+        # S29-130: the could-not-apply shape (tikv-0038: the overlay
+        # lands on the dataset's conflict_path and git's replay fails
+        # WITHOUT writing markers — the worktree keeps the current
+        # side's text, the index stays UU). The dataset's synthetic
+        # conflict is not realizable by rebase; the honest class is the
+        # same as the vanishing-conflict class: SAFE_SKIP via
+        # _NoConflictError, not an unsupported-paths escalate.
+        _overlay = repo / case.path
+        if (_conflict is None and "could not apply" in _out
+                and _overlay.exists()
+                and "<<<<<<<" not in _overlay.read_text(errors="replace")):
+            raise _NoConflictError(
+                f"rebase could not apply the replayed patch; the overlay "
+                f"carries the current side's content with no conflict "
+                f"markers ({case.id})")
     if r.returncode == 0:
         # No conflict from git's view — the three versions don't actually
         # conflict at git's merge level (they touch different regions or the
