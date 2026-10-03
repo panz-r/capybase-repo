@@ -1,0 +1,118 @@
+"""S29-112 — the rename rung's None-guard (the dead-on-arrival fix).
+
+The s28 harvest carries 125 repair_rung_error{rung: rename} events, all
+`TypeError: decoding to str: need a bytes-like object, NoneType found`:
+on python 3.14, re.escape(None) raises exactly that, and the rung's
+line-search escaped the symbol BEFORE the None-guard — so every round
+whose failures name no absent member (the common round) crashed the
+rung inside its best-effort wrapper. The fix derives the symbol first,
+declines WITH TELEMETRY when absent (parity with the tree-absent
+trigger), falls back to the accumulated failures (S28-275(a) parity),
+and only then builds the escape.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from capybase.orchestrator import (
+    Orchestrator,
+    _failures_name_compiler_absent_member,
+)
+from capybase.conflict_model import (
+    ConflictSide,
+    ConflictUnit,
+    CandidateResolution,
+)
+
+
+class _FakeJournal:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, et, payload, **kw):
+        self.events.append((et, payload))
+
+
+def _unit(path="src/x.cpp", span=(0, 2)):
+    return ConflictUnit(
+        session_id="s", step_index=1, path=path, language="cpp",
+        conflict_type="UU", unit_id=f"{path}:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="a;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="b;\n"),
+        original_worktree_text="a;\n",
+        marker_span=span,
+    )
+
+
+def _cand(text, cid):
+    return CandidateResolution(
+        candidate_id=cid, unit_id="u", model_name="deterministic",
+        resolved_text=text, prompt_version="p", provenance="structural",
+        self_reported_confidence=0.9, explanation="",
+    )
+
+
+_HINT_FAIL = SimpleNamespace(
+    message="src/x.cpp:2:26: error: 'struct S' has no member named "
+            "'abcd'; did you mean 'abc'?  [-Wpermissive]",
+    validator="c_builds")
+
+_NO_MEMBER_FAIL = SimpleNamespace(
+    message="/w/src/x.cpp:12:3: error: 'class X' has no member 'q'",
+    validator="c_builds")
+
+
+def test_derivation_returns_none_without_a_member_shape():
+    sym, hint = _failures_name_compiler_absent_member([_NO_MEMBER_FAIL])
+    assert sym is None and hint is None
+
+
+def test_derivation_returns_symbol_and_hint():
+    sym, hint = _failures_name_compiler_absent_member([_HINT_FAIL])
+    assert sym == "abcd" and hint == "abc"
+
+
+def test_rung_declines_with_telemetry_when_no_member_named(monkeypatch):
+    """THE 125-event crash shape, driven end-to-end through
+    _whole_file_repair: the failures name no absent member (the
+    tree-absent trigger declined the same round, per duckdb-0020's
+    trace) — the rung must JOURNAL the decline and never raise through
+    the wrapper, i.e. re.escape never sees the None symbol."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _FakeJournal()
+    orch.step = 1
+    orch.git = SimpleNamespace(repo="/tmp")
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        policy=SimpleNamespace(max_whole_file_repair_seconds=1),
+    )
+
+    def _verify_file(*a, **k):
+        return SimpleNamespace(passed=True, hard_failures=[])
+
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    monkeypatch.setattr(
+        "capybase.orchestrator._true_stage_sides",
+        lambda git, path: ({"current": "int q();\n"}, ""))
+    monkeypatch.setattr(
+        orch, "_micro_stage_sides",
+        lambda path: ({"current": "int q();\n"}, ""))
+    accepted = [(_unit(), _cand("int main() {\n  return q();\n}\n", "c0"))]
+    orch._whole_file_repair(
+        "src/x.cpp", accepted, "int main() {\n  return q();\n}\n",
+        [_NO_MEMBER_FAIL], deterministic_only=True)
+    kinds = [e[0] for e in orch.journal.events]
+    # the pin is the RENAME rung: later rungs may error on the partial
+    # fixture (the side_pick rung wants full orchestrator state) — the
+    # contract is that no error names rung rename.
+    rename_errors = [p for et, p in orch.journal.events
+                     if et == "repair_rung_error"
+                     and (p or {}).get("rung") == "rename"]
+    assert not rename_errors
+    assert kinds.count("rename_rung_declined") == 1
+    declined = [p for et, p in orch.journal.events
+                if et == "rename_rung_declined"][0]
+    assert declined["reason"] == "no_compiler_absent_member"

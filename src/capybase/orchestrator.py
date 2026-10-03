@@ -16444,81 +16444,111 @@ class Orchestrator:
                     import re as _re_rn
                     _rn_absent, _rn_hint = (
                         _failures_name_compiler_absent_member(failures))
-                    _rn_buf0 = _resolved_buffer(original, accepted)
-                    _rn_lines = _rn_buf0.split("\n")
-                    _rn_line = None
-                    for _f in failures:
-                        _m = _re_rn.search(
-                            r":(\d+):\d+:.*" + _re_rn.escape(_rn_absent),
-                            getattr(_f, "message", "") or "")
-                        if _m:
-                            _rn_line = int(_m.group(1)) - 1
-                            break
-                    _rn_sides = (
-                        self._micro_stage_sides(path)[0] or {})
-                    _hint_in_tree = _rn_hint and any(
-                        _rn_hint in (t or "")
-                        for t in list(_rn_sides.values()) + [original])
-                    if (_rn_absent is not None and _rn_hint
-                            and _rn_line is not None
-                            and 0 <= _rn_line < len(_rn_lines)
-                            and _hint_in_tree
-                            and _rn_absent in _rn_lines[_rn_line]
-                            and _rn_hint not in _rn_lines[_rn_line]):
-                        _rn_lines[_rn_line] = _rn_lines[_rn_line].replace(
-                            _rn_absent, _rn_hint)
-                        _rn_buf = "\n".join(_rn_lines)
-                        if _rn_buf != _rn_buf0:
-                            _rn_spans = [
-                                (u.marker_span, c.resolved_text)
-                                for u, c in accepted]
-                            _rn_val = self.verification.verify_file(
-                                path, language, original, _rn_spans,
-                                repo_root=str(self.git.repo),
-                                whole_text=_rn_buf,
-                                pristine_side_texts=(
-                                    [t for t in _rn_sides.values()
-                                     if t.strip()] or None),
-                            )
-                            _rn_cleared = not any(
-                                _rn_absent in (getattr(f, "message", "") or "")
-                                for f in _rn_val.hard_failures)
-                            if _rn_val.passed:
-                                _rn_unit = units[0].model_copy(update={
-                                    "marker_span": None,
-                                    "unit_kind": "whole_file"})
-                                _rn_cid = (
-                                        (accepted[fault_idx][1].candidate_id
-                                         if 0 <= fault_idx < len(accepted)
-                                         else unit.unit_id)
-                                        + ":rename")
-                                _rn_cand = CandidateResolution(
-                                    candidate_id=_rn_cid,
-                                    unit_id=unit.unit_id,
-                                    model_name="deterministic",
-                                    resolved_text=_rn_buf,
-                                    prompt_version="deterministic_rename",
-                                    provenance="deterministic_rename",
-                                    self_reported_confidence=0.7,
-                                    explanation=(
-                                        f"S28-302 rename: {_rn_absent} -> "
-                                        f"{_rn_hint} (gcc hint) at line "
-                                        f"{_rn_line + 1}; the splice verifies"),
+                    _rn_trigger_source = "current"
+                    if _rn_absent is None and accumulated_failures:
+                        # S28-275(a) parity with the tree-absent rung: the
+                        # era cascade rotates which error surfaces first,
+                        # so the current round alone may name no member.
+                        _rn_absent, _rn_hint = (
+                            _failures_name_compiler_absent_member(
+                                accumulated_failures))
+                        if _rn_absent is not None:
+                            _rn_trigger_source = "accumulated"
+                    if _rn_absent is None:
+                        # S29-112: the decline is TELEMETRY, not a crash.
+                        # The line-search below escaped a None symbol —
+                        # re.escape(None) raises "TypeError: decoding to
+                        # str: need a bytes-like object, NoneType found"
+                        # on python 3.14 — and the wrapper journaled
+                        # repair_rung_error instead: 125 events in the
+                        # s28 harvest, the rung dead-on-arrival in this
+                        # ladder position (duckdb-0020's trace: the
+                        # tree-absent trigger declined
+                        # no_compiler_absent_member, the rename rung
+                        # crashed re-deriving the same None).
+                        self.journal.emit(
+                            "rename_rung_declined",
+                            {"path": path,
+                             "reason": "no_compiler_absent_member"},
+                            step_index=self.step, path=path)
+                    else:
+                        _rn_buf0 = _resolved_buffer(original, accepted)
+                        _rn_lines = _rn_buf0.split("\n")
+                        _rn_line = None
+                        for _f in failures:
+                            _m = _re_rn.search(
+                                r":(\d+):\d+:.*"
+                                + _re_rn.escape(_rn_absent),
+                                getattr(_f, "message", "") or "")
+                            if _m:
+                                _rn_line = int(_m.group(1)) - 1
+                                break
+                        _rn_sides = (
+                            self._micro_stage_sides(path)[0] or {})
+                        _hint_in_tree = _rn_hint and any(
+                            _rn_hint in (t or "")
+                            for t in list(_rn_sides.values()) + [original])
+                        if (_rn_hint
+                                and _rn_line is not None
+                                and 0 <= _rn_line < len(_rn_lines)
+                                and _hint_in_tree
+                                and _rn_absent in _rn_lines[_rn_line]
+                                and _rn_hint not in _rn_lines[_rn_line]):
+                            _rn_lines[_rn_line] = _rn_lines[_rn_line].replace(
+                                _rn_absent, _rn_hint)
+                            _rn_buf = "\n".join(_rn_lines)
+                            if _rn_buf != _rn_buf0:
+                                _rn_spans = [
+                                    (u.marker_span, c.resolved_text)
+                                    for u, c in accepted]
+                                _rn_val = self.verification.verify_file(
+                                    path, language, original, _rn_spans,
+                                    repo_root=str(self.git.repo),
+                                    whole_text=_rn_buf,
+                                    pristine_side_texts=(
+                                        [t for t in _rn_sides.values()
+                                         if t.strip()] or None),
                                 )
+                                _rn_cleared = not any(
+                                    _rn_absent in (getattr(f, "message", "") or "")
+                                    for f in _rn_val.hard_failures)
+                                if _rn_val.passed:
+                                    _rn_unit = units[0].model_copy(update={
+                                        "marker_span": None,
+                                        "unit_kind": "whole_file"})
+                                    _rn_cid = (
+                                            (accepted[fault_idx][1].candidate_id
+                                             if 0 <= fault_idx < len(accepted)
+                                             else unit.unit_id)
+                                            + ":rename")
+                                    _rn_cand = CandidateResolution(
+                                        candidate_id=_rn_cid,
+                                        unit_id=unit.unit_id,
+                                        model_name="deterministic",
+                                        resolved_text=_rn_buf,
+                                        prompt_version="deterministic_rename",
+                                        provenance="deterministic_rename",
+                                        self_reported_confidence=0.7,
+                                        explanation=(
+                                            f"S28-302 rename: {_rn_absent} -> "
+                                            f"{_rn_hint} (gcc hint) at line "
+                                            f"{_rn_line + 1}; the splice verifies"),
+                                    )
+                                    self.journal.emit(
+                                        "rename_rung_applied",
+                                        {"path": path, "symbol": _rn_absent,
+                                         "hint": _rn_hint,
+                                         "trigger_source": _rn_trigger_source,
+                                         "line": _rn_line + 1},
+                                        step_index=self.step, path=path)
+                                    return [(_rn_unit, _rn_cand)]
                                 self.journal.emit(
-                                    "rename_rung_applied",
+                                    "rename_rung_declined",
                                     {"path": path, "symbol": _rn_absent,
                                      "hint": _rn_hint,
-                                     "line": _rn_line + 1},
+                                     "target_error_cleared": _rn_cleared,
+                                     "reason": "gate_still_fails"},
                                     step_index=self.step, path=path)
-                                return [(_rn_unit, _rn_cand)]
-                            self.journal.emit(
-                                "rename_rung_declined",
-                                {"path": path, "symbol": _rn_absent,
-                                 "hint": _rn_hint,
-                                 "target_error_cleared": _rn_cleared,
-                                 "reason": "gate_still_fails"},
-                                step_index=self.step, path=path)
                 except Exception as _rn_exc:  # noqa: BLE001 — best-effort
                     try:
                         self.journal.emit(
