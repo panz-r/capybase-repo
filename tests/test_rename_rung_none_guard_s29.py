@@ -157,3 +157,58 @@ def test_rung_declines_no_rename_hint_shape(monkeypatch):
     assert len(declined) == 1
     assert declined[0]["reason"] == "no_rename_hint"
     assert declined[0]["symbol"] == "abcd"
+
+
+def test_exptok_variant_loop_prev_line_tail_wins_end_to_end(monkeypatch):
+    """S29-113's loop driven through _whole_file_repair: the ladder
+    reaches exptok (tree-absent and rename both decline on the
+    memberless expected-token failure), the reported-pos insert fails
+    the gate, the prev-line-tail insert passes, and the rung returns
+    its candidate with the variant named on both events."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _FakeJournal()
+    orch.step = 1
+    orch.git = SimpleNamespace(repo="/tmp")
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        policy=SimpleNamespace(max_whole_file_repair_seconds=1),
+    )
+
+    buf = "struct S {\n\tint abc;\n}\nint f(S s) { return s.abc; }\n"
+
+    def _verify_file(*a, **k):
+        whole = k.get("whole_text") or ""
+        ok = "};" in whole
+        return SimpleNamespace(
+            passed=ok,
+            hard_failures=([SimpleNamespace(message="still broken")]
+                           if not ok else []))
+
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    monkeypatch.setattr(
+        "capybase.orchestrator._true_stage_sides",
+        lambda git, path: ({"current": ""}, ""))
+    monkeypatch.setattr(
+        orch, "_micro_stage_sides", lambda path: ({}, ""))
+    accepted = [(_unit("src/x.cpp", (0, 1)),
+                 # no trailing newline: the splice replaces lines 0-1 verbatim
+                 _cand("struct S {\n\tint abc;", "c0"))]
+    fail = SimpleNamespace(
+        message="src/x.cpp:4:1: error: expected "
+                "\u2018;\u2019 after struct definition",
+        validator="c_builds")
+    out = orch._whole_file_repair(
+        "src/x.cpp", accepted, buf, [fail], deterministic_only=True)
+    rename_errors = [p for et, p in orch.journal.events
+                     if et == "repair_rung_error"
+                     and (p or {}).get("rung") in ("rename", "expected_token")]
+    assert not rename_errors
+    declined = [p for et, p in orch.journal.events
+                if et == "exptok_declined"]
+    assert [d["variant"] for d in declined] == ["reported_pos"]
+    applied = [p for et, p in orch.journal.events
+               if et == "expected_token_applied"]
+    assert len(applied) == 1 and applied[0]["variant"] == "prev_line_tail"
+    assert applied[0]["line"] == 3  # the struct's closing brace line
+    assert out is not None and out[0][1].candidate_id.endswith(":exptok")
+    assert "\n};" in out[0][1].resolved_text

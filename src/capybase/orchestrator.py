@@ -16358,6 +16358,26 @@ class Orchestrator:
                             },
                             step_index=self.step, path=path,
                         )
+        # S29-115 (the S27-extend-21 lesson, second instance): the
+        # deterministic rungs' apply paths built their candidates from a
+        # bare ``unit`` this method never binds before the stcreloc rung
+        # and the model section (the only two stores) — so every
+        # gate-passing rung round crashed UnboundLocalError inside its
+        # best-effort wrapper and journaled repair_rung_error instead of
+        # returning the candidate. Zero *_applied events across every
+        # preserved flight (harvest + trials); the bands attributed to
+        # "no rung applies yet" died HERE, not at their triggers. The
+        # attributed unit, normalized once after all attribution
+        # reassignments, is the candidate owner for every rung below.
+        if not units:
+            # an empty accepted list cannot apply any rung (the rungs'
+            # declines need no unit) — bind None so the registry-only
+            # call shape (the C4 rotation tests) stays on its feet
+            _rung_unit = None
+        else:
+            if not (0 <= fault_idx < len(units)):
+                fault_idx = max(0, min(fault_idx, len(units) - 1))
+            _rung_unit = units[fault_idx]
         if not skip_deterministic:
             # F4-HOISTED (s27-extend-12): the side-pick runs FIRST in the
             # beam. Its old position (after the attribution logic) was
@@ -16570,11 +16590,11 @@ class Orchestrator:
                                     _rn_cid = (
                                             (accepted[fault_idx][1].candidate_id
                                              if 0 <= fault_idx < len(accepted)
-                                             else unit.unit_id)
+                                             else _rung_unit.unit_id)
                                             + ":rename")
                                     _rn_cand = CandidateResolution(
                                         candidate_id=_rn_cid,
-                                        unit_id=unit.unit_id,
+                                        unit_id=_rung_unit.unit_id,
                                         model_name="deterministic",
                                         resolved_text=_rn_buf,
                                         prompt_version="deterministic_rename",
@@ -16674,11 +16694,11 @@ class Orchestrator:
                                     (accepted[fault_idx][1]
                                      .candidate_id
                                      if 0 <= fault_idx < len(accepted)
-                                     else unit.unit_id)
+                                     else _rung_unit.unit_id)
                                     + ":exptok")
                             _et_cand = CandidateResolution(
                                 candidate_id=_et_cid,
-                                unit_id=unit.unit_id,
+                                unit_id=_rung_unit.unit_id,
                                 model_name="deterministic",
                                 resolved_text=_et_buf,
                                 prompt_version=(
@@ -16803,7 +16823,7 @@ class Orchestrator:
                                 + f":hunksub-{_hs_side}")
                             _hs_cand_new = CandidateResolution(
                                 candidate_id=_hs_cid,
-                                unit_id=unit.unit_id,
+                                unit_id=_rung_unit.unit_id,
                                 model_name="deterministic",
                                 resolved_text=_hs_buf,
                                 prompt_version="deterministic_hunk_substitution",
@@ -16939,11 +16959,11 @@ class Orchestrator:
                                         (accepted[fault_idx][1]
                                          .candidate_id
                                          if 0 <= fault_idx < len(accepted)
-                                         else unit.unit_id)
+                                         else _rung_unit.unit_id)
                                         + ":indblock")
                                     _ib_cand = CandidateResolution(
                                         candidate_id=_ib_cid,
-                                        unit_id=unit.unit_id,
+                                        unit_id=_rung_unit.unit_id,
                                         model_name="deterministic",
                                         resolved_text=_ib_buf,
                                         prompt_version=(
@@ -17032,11 +17052,11 @@ class Orchestrator:
                                             (accepted[fault_idx][1]
                                              .candidate_id
                                              if 0 <= fault_idx < len(accepted)
-                                             else unit.unit_id)
+                                             else _rung_unit.unit_id)
                                             + ":parenclose")
                                         _pc_cand = CandidateResolution(
                                             candidate_id=_pc_cid,
-                                            unit_id=unit.unit_id,
+                                            unit_id=_rung_unit.unit_id,
                                             model_name="deterministic",
                                             resolved_text=_pc_buf,
                                             prompt_version=(
@@ -17118,8 +17138,8 @@ class Orchestrator:
                                     candidate_id=(
                                         (accepted[fault_idx][1].candidate_id
                                          if 0 <= fault_idx < len(accepted)
-                                         else unit.unit_id) + ":mismatchclose"),
-                                    unit_id=unit.unit_id,
+                                         else _rung_unit.unit_id) + ":mismatchclose"),
+                                    unit_id=_rung_unit.unit_id,
                                     model_name="deterministic",
                                     resolved_text=_mc_new,
                                     prompt_version="deterministic_mismatch_closer",
@@ -17194,8 +17214,8 @@ class Orchestrator:
                                     candidate_id=(
                                         (accepted[fault_idx][1].candidate_id
                                          if 0 <= fault_idx < len(accepted)
-                                         else unit.unit_id) + ":tripquote"),
-                                    unit_id=unit.unit_id,
+                                         else _rung_unit.unit_id) + ":tripquote"),
+                                    unit_id=_rung_unit.unit_id,
                                     model_name="deterministic",
                                     resolved_text=_tq_new,
                                     prompt_version="deterministic_triple_quote",
