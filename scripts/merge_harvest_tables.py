@@ -55,7 +55,12 @@ def main() -> int:
 
     counts = Counter(r.get("verdict", "?") for r in merged)
     total = len(merged)
-    real = total - counts.get("SAFE_SKIP", 0)
+    # S29-131: SAFE_SKIP is a terminal_reason, never a verdict (the
+    # verdict chain reads ESCALATE for those rows) — the denominator
+    # must exclude by terminal reason or the skipped rows stay counted.
+    safe_skips = sum(1 for r in merged
+                     if r.get("terminal_reason") == "SAFE_SKIP")
+    real = total - safe_skips
     pw = sum(counts.get(v, 0) for v in ("PASS", "WORKING"))
     print(f"merged rows: {total} (identical re-runs: {identical})")
     print("verdict changes:")
@@ -67,6 +72,9 @@ def main() -> int:
     for v, n in sorted(counts.items()):
         if v not in ORDER:
             print(f"  {v:18s} {n:5d}")
+    if safe_skips:
+        print(f"  (SAFE_SKIP rows excluded from the denominator: "
+              f"{safe_skips})")
     if real:
         print(f"real-conflict PASS: {counts.get('PASS', 0)}/{real} "
               f"= {counts.get('PASS', 0) / real:.1%}")
