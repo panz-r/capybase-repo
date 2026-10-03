@@ -11133,6 +11133,41 @@ class Orchestrator:
         )
         return _det
 
+    def _terminal_beam_rescue(self, path: str, substrate: list,
+                              failures: list):
+        """S29-117: the terminal arms' companion — route the per-unit-
+        stall terminal exit into the FULL deterministic beam.
+
+        The terminal arms carry two rungs (the pystring closer + the
+        boundary-glue pair); this hands the SAME substrate (accepted
+        splices + each escalated unit's best attempt) and failures to
+        ``_whole_file_repair`` with ``deterministic_only=True`` — the
+        mismatch closer, indblock, the expected-token/rename family, the
+        hunk substitution, the side-picks. Zero model requests. The
+        beam's conservative accept (gate re-verify per rung) guards the
+        rescue; a beam exception journals and declines. Returns the
+        replacement ``accepted`` list, or None to let the escalation
+        stand."""
+        if not substrate:
+            return None
+        self.journal.emit(
+            "terminal_beam_engaged",
+            {"path": path, "substrate_units": len(substrate)},
+            step_index=self.step, path=path,
+        )
+        try:
+            return self._whole_file_repair(
+                path, substrate,
+                substrate[0][0].original_worktree_text,
+                failures, deterministic_only=True)
+        except Exception as exc:  # noqa: BLE001 — the rescue is best-effort
+            self.journal.emit(
+                "terminal_beam_error",
+                {"path": path,
+                 "error": f"{type(exc).__name__}: {str(exc)[:120]}"},
+                step_index=self.step, path=path)
+            return None
+
     def _terminal_path_arms(self, path: str, substrate: list,
                             failures: list):
         """S28-233/243 (queue item 4): the deterministic arms at the
@@ -12092,6 +12127,33 @@ class Orchestrator:
                             {"path": path},
                             step_index=result.step_index, path=path,
                         )
+                    elif getattr(
+                            getattr(self.config, "future", None),
+                            "enable_terminal_beam", False):
+                        # S29-117: THE TERMINAL BEAM — the arms carry two
+                        # rungs; the full deterministic beam (the mismatch
+                        # closer, indblock, the expected-token/rename
+                        # family, the hunk substitution) lives in
+                        # _whole_file_repair's deterministic section,
+                        # which never starts on this population
+                        # (S28-233 CARRIER-2: whole_file_repair ROUNDS: 0
+                        # — cython-0054's journal: 3 candidates drawn,
+                        # all rejected per-unit, escalation). Route the
+                        # SAME substrate + failures into the beam;
+                        # deterministic_only=True — zero model requests,
+                        # and the beam's conservative gate re-verify
+                        # guards the rescue exactly like the arms'.
+                        _beam = self._terminal_beam_rescue(
+                            path, _substrate, _esc_failures)
+                        if _beam is not None:
+                            accepted = _beam
+                            accepted_by_path[path] = accepted
+                            escalated_units = []
+                            self.journal.emit(
+                                "terminal_beam_rescued",
+                                {"path": path},
+                                step_index=result.step_index, path=path,
+                            )
                 # Wholesale winner floor — escalation rescue (clap-0004
                 # class): a wholesale-rewrite file whose cascade gave up
                 # still has its correct whole-file answer in the merge index

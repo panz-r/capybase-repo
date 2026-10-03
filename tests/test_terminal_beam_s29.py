@@ -1,0 +1,153 @@
+"""S29-117 — the terminal beam: the per-unit-stall exit reaches the
+full deterministic beam.
+
+The terminal arms carry two rungs (pystring closer + boundary glue);
+the mismatch closer, indblock and the rest of the deterministic beam
+live in _whole_file_repair, which never starts on the per-unit-stall
+population (S28-233 CARRIER-2: whole_file_repair ROUNDS: 0 —
+cython-0054's journal: 3 candidates drawn, all rejected per-unit,
+terminal_arms_declined x2, escalation). The routing hands the SAME
+substrate + failures to the beam, deterministic-only, and its
+conservative gate re-verify guards the rescue.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from capybase.orchestrator import Orchestrator
+from capybase.conflict_model import (
+    ConflictSide,
+    ConflictUnit,
+    CandidateResolution,
+)
+
+
+class _FakeJournal:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, et, payload, **kw):
+        self.events.append((et, payload))
+
+
+def _unit(path="src/m.py", span=(0, 2)):
+    return ConflictUnit(
+        session_id="s", step_index=1, path=path, language="python",
+        conflict_type="UU", unit_id=f"{path}:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="a\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="b\n"),
+        original_worktree_text="a\n",
+        marker_span=span,
+    )
+
+
+def _cand(text, cid):
+    return CandidateResolution(
+        candidate_id=cid, unit_id="u", model_name="deterministic",
+        resolved_text=text, prompt_version="p", provenance="structural",
+        self_reported_confidence=0.9, explanation="",
+    )
+
+
+def _orch():
+    orch = object.__new__(Orchestrator)
+    orch.journal = _FakeJournal()
+    orch.step = 1
+    orch.git = SimpleNamespace(repo="/tmp")
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(enable_terminal_beam=True,
+                               enable_tree_absent_deletion=True),
+        policy=SimpleNamespace(max_whole_file_repair_seconds=1),
+    )
+    return orch
+
+
+def test_routing_returns_beam_output_and_journals_engagement(monkeypatch):
+    orch = _orch()
+    substrate = [(_unit(), _cand("x\n", "c0"))]
+    monkeypatch.setattr(
+        Orchestrator, "_whole_file_repair",
+        lambda self, *a, **k: [(_unit(), _cand("fixed\n", "c0:mc"))])
+    out = orch._terminal_beam_rescue("src/m.py", substrate, [])
+    assert out is not None and out[0][1].candidate_id == "c0:mc"
+    kinds = [e[0] for e in orch.journal.events]
+    assert kinds == ["terminal_beam_engaged"]
+
+
+def test_routing_journals_and_declines_on_beam_exception(monkeypatch):
+    orch = _orch()
+
+    def _boom(self, *a, **k):
+        raise RuntimeError("beam exploded")
+    monkeypatch.setattr(Orchestrator, "_whole_file_repair", _boom)
+    assert orch._terminal_beam_rescue(
+        "src/m.py", [(_unit(), _cand("x\n", "c0"))], []) is None
+    kinds = [e[0] for e in orch.journal.events]
+    assert kinds == ["terminal_beam_engaged", "terminal_beam_error"]
+    assert "beam exploded" in orch.journal.events[1][1]["error"]
+
+
+def test_routing_declines_on_empty_substrate():
+    orch = _orch()
+    assert orch._terminal_beam_rescue("src/m.py", [], []) is None
+    assert orch.journal.events == []
+
+
+def test_beam_reaches_the_python_rungs_on_the_terminal_substrate(
+        monkeypatch):
+    """THE CARRIER-2 SHAPE, end-to-end: the near-miss assembly (accepted
+    splice + the escalated unit's best attempt) carries the mismatched-
+    closer defect; the beam's mismatch-close rung splices the fix and
+    returns the candidate — the exact population the beam never reached
+    before the routing (cython-0054's class)."""
+    orch = _orch()
+    # the rung's exact shape: a '[' block closed with ')'
+    buf = ("def fit(self):\n"
+           "    return self.transform[\n"
+           "        self.batch,\n"
+           "    )\n")
+    u1 = _unit("src/m.py", (0, 1))
+    u2 = _unit("src/m.py", (2, 3))
+    # span-exact texts (no trailing newline): the splice replaces the
+    # span's lines verbatim and the diagnostic's line numbers must hold
+    substrate = [
+        (u1, _cand("def fit(self):\n    return self.transform[", "u1:s0")),
+        (u2, _cand("        self.batch,\n    )", "u2:a1")),
+    ]
+
+    def _verify_file(*a, **k):
+        whole = k.get("whole_text") or ""
+        ok = "self.batch,\n    ]" in whole
+        return SimpleNamespace(
+            passed=ok,
+            hard_failures=([SimpleNamespace(message="still broken")]
+                           if not ok else []))
+
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    monkeypatch.setattr(
+        "capybase.orchestrator._true_stage_sides",
+        lambda git, path: ({"current": ""}, ""))
+    monkeypatch.setattr(orch, "_micro_stage_sides", lambda path: ({}, ""))
+    monkeypatch.setattr(
+        "capybase.orchestrator._whole_file_side_candidates", lambda u: [])
+    # the boundary-echo-strip arm precedes mismatchclose and returns the
+    # attributed unit's own attempt unchanged on this shape — bench it
+    # so the ladder reaches the rung under test
+    monkeypatch.setattr(
+        "capybase.orchestrator._try_boundary_echo_strip",
+        lambda *a, **k: None)
+    fail = SimpleNamespace(
+        message="src/m.py:4:5: closing parenthesis ')' does not match "
+                "opening parenthesis '[' (at line 4)",
+        validator="syntax")
+    out = orch._whole_file_repair(
+        "src/m.py", substrate, buf, [fail], deterministic_only=True)
+    assert out is not None
+    assert out[0][1].candidate_id.endswith(":mismatchclose")
+    assert "self.batch,\n    ]" in out[0][1].resolved_text
+    assert not [p for et, p in orch.journal.events
+                if et == "repair_rung_error"
+                and (p or {}).get("rung") == "mismatchclose"]

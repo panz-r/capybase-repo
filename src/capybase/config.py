@@ -1075,6 +1075,17 @@ class FutureConfig(BaseModel):
     # acceptance. Zero new model requests. Fixture: 0052's trial15
     # sessions (12 draws, zero arm events, Phase 2 never reached).
     enable_terminal_path_arms: bool = True
+    # S29-117 (pilot-gated, default OFF): the terminal arms' companion —
+    # when the two terminal ARMS (pystring closer + boundary glue)
+    # decline, the per-unit-stall terminal exit routes the SAME
+    # substrate + failures into the FULL deterministic beam
+    # (_whole_file_repair, deterministic-only: the mismatch closer,
+    # indblock, the expected-token/rename family, the hunk
+    # substitution). The beam never starts on this population today
+    # (S28-233 CARRIER-2: whole_file_repair ROUNDS: 0 — cython-0054's
+    # journal); its conservative gate re-verify guards the rescue.
+    # Zero model requests. Fixture: cython-0054's session journal.
+    enable_terminal_beam: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.
