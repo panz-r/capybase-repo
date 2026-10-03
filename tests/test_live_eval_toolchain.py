@@ -124,7 +124,10 @@ def _fake_gate(responses):
     return fake
 
 
-_ERA_ERR = "error[E0658]: `#[deprecated]` is experimental\n"
+# the --> line is realistic (rustc always locates tree errors) and
+# inert to the sig (only error lines enter it)
+_ERA_ERR = ("error[E0658]: `#[deprecated]` is experimental\n"
+            "  --> src/lib.rs:9:5\n")
 
 
 class TestProbe:
@@ -241,7 +244,8 @@ def test_mixed_signatures_still_classify(tmp_path, monkeypatch):
     (repo / "src").mkdir(parents=True)
     (repo / "src" / "lib.rs").write_text("fn a() {}\n")
     mixed = ("error: failed to get `sea-query` as a dependency\n"
-             "error[E0658]: `#[deprecated]` is experimental\n")
+             "error[E0658]: `#[deprecated]` is experimental\n"
+             "  --> src/lib.rs:9:5\n")
     monkeypatch.setattr(_M, "_run_shell_tree", _fake_gate([(101, mixed)] * 3))
     probe = _M._toolchain_era_probe(repo, _case(), has_crate=True)
     assert probe is not None and probe["toolchain_dead"] is True
@@ -484,9 +488,14 @@ class TestDepSourceErrors:
                "cf8c6b5b557f/rustc-serialize-0.3.18/src/serialize.rs:145:45\n")
         assert _M._cargo_dep_source_errors(out) is False
 
-    def test_no_locations_read_false(self):
-        assert _M._cargo_dep_source_errors("error: broken\n") is False
-        assert _M._cargo_dep_source_errors("") is False
+    def test_no_locations_read_dep_side(self):
+        # S29-132: a rust output with error lines and no locations is a
+        # non-compilation failure (the tikv-0039 'duplicate key' class)
+        # — environment by construction. The empty output also reads
+        # True, which is inert: the strict class requires non-empty sigs.
+        assert _M._cargo_dep_source_errors("error: duplicate key "
+                                           "`x` in Cargo.lock\n") is True
+        assert _M._cargo_dep_source_errors("") is True
 
     def test_pure_dep_failure_never_classifies(self, tmp_path, monkeypatch):
         """The tikv-0013 probe shape end-to-end: identical

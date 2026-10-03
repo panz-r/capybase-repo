@@ -2152,7 +2152,13 @@ def _cargo_dep_source_errors(output: str) -> bool:
     locs = [ln.split("-->", 1)[1].strip()
             for ln in (output or "").splitlines() if "-->" in ln]
     if not locs:
-        return False
+        # S29-132: a rust output with error lines but NO locations is a
+        # non-compilation failure (manifest/lock parse, git, driver) —
+        # rustc always locates tree-side errors, so no locations means
+        # the tree's own code was never compiled either. The empty-sig
+        # probes cannot reach the strict class (it requires non-empty
+        # sigs), so this default flip is safe.
+        return True
     return all(ln.startswith("/") for ln in locs)
 
 
