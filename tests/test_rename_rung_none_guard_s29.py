@@ -275,3 +275,58 @@ def test_rename_apply_path_returns_candidate_end_to_end(monkeypatch):
     assert applied[0]["trigger_source"] == "current"
     assert out is not None and out[0][1].candidate_id.endswith(":rename")
     assert "return s.abcxyz;" in out[0][1].resolved_text
+
+
+def test_exptok_walk_error_converges_in_round(monkeypatch):
+    """S29-120: the 0063 cascade in miniature — the first insert's gate
+    names the NEXT missing token (the walked error); the rung re-parses
+    its own gate output, enqueues the fresh plan, and converges IN one
+    round instead of one round per step."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _FakeJournal()
+    orch.step = 1
+    orch.git = SimpleNamespace(repo="/tmp")
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        policy=SimpleNamespace(max_whole_file_repair_seconds=1),
+    )
+    buf = ("struct A {\n\tint a;\n}\nstruct B {\n\tint b;\n}\n")
+
+    def _verify_file(*a, **k):
+        whole = k.get("whole_text") or ""
+        if ";;" in whole:
+            return SimpleNamespace(passed=True, hard_failures=[])
+        return SimpleNamespace(
+            passed=False,
+            hard_failures=[SimpleNamespace(
+                message="src/x.cpp:6:1: error: expected "
+                        "\u2018;\u2019 after struct definition",
+                validator="c_builds")])
+
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    monkeypatch.setattr(
+        "capybase.orchestrator._true_stage_sides",
+        lambda git, path: ({"current": ""}, ""))
+    monkeypatch.setattr(
+        orch, "_micro_stage_sides", lambda path: ({}, ""))
+    accepted = [(_unit("src/x.cpp", (0, 1)),
+                 _cand("struct A {\n\tint a;\n}\nstruct B {\n\tint b;\n}",
+                       "c0"))]
+    fail = SimpleNamespace(
+        message="src/x.cpp:4:1: error: expected "
+                "\u2018;\u2019 after struct definition",
+        validator="c_builds")
+    out = orch._whole_file_repair(
+        "src/x.cpp", accepted, buf, [fail], deterministic_only=True)
+    rename_errors = [p for et, p in orch.journal.events
+                     if et == "repair_rung_error"
+                     and (p or {}).get("rung") == "expected_token"]
+    assert not rename_errors
+    declined = [p for et, p in orch.journal.events
+                if et == "exptok_declined"]
+    assert len(declined) >= 2  # the walked plan ran in the SAME round
+    applied = [p for et, p in orch.journal.events
+               if et == "expected_token_applied"]
+    assert len(applied) == 1
+    assert out is not None and out[0][1].candidate_id.endswith(":exptok")
+    assert "\tint b;;" in out[0][1].resolved_text

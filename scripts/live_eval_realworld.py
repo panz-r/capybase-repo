@@ -968,7 +968,12 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
 # an era requirement for a wildcard (cargo picks the newest resolvable),
 # which may jump APIs — the honest outcome is that the gate then fails
 # with REAL compile errors instead of a registry artifact.
-_DEP_RELAX = os.environ.get("CAPYBASE_DEP_RELAX", "") == "1"
+# S29-121: default ON after the targeted slice's behavioral
+# verification (polars 0017/0019 resolve + PASS 1.000 only under the
+# pass; tikv controls unaffected — a resolvable tree is untouched by
+# construction: the relax fires only when cargo metadata FAILS).
+# CAPYBASE_DEP_RELAX=0 disables.
+_DEP_RELAX = os.environ.get("CAPYBASE_DEP_RELAX", "1") != "0"
 _DEP_RELAX_DIAG: dict[str, dict] = {}
 
 
