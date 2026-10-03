@@ -654,6 +654,13 @@ class CaseResult:
     # candidate_accepted — the acceptance shipped content whose
     # buildability nothing in-session proved. Pure journal computation.
     ship_gate_unproven: bool = False
+    # S29-109: the final-buffer preservation pins — the sha256 of the
+    # EXACT text matches_oracle scored (the post-hoc analysis contract:
+    # the divergence study could reconstruct only 13 of 50 rows because
+    # the validations store resolved_text on repair-rung fires alone).
+    # The buffer itself lands in the session's final/resolved-<path>.
+    resolved_sha256: str = ""
+    resolved_bytes: int = 0
     # FR2a flight recorder: the orchestrator's session_id (the per-case artifact
     # root under .rebase-agent/sessions/<session_id>/). Populated when
     # --preserve-flights copies the session dir out; None otherwise. The flight
@@ -3215,6 +3222,40 @@ def _oracle_exempt_errors(probe: dict | None) -> list[str]:
     return [s for s in (o.get("sig") or []) if s]
 
 
+def _preserve_final_buffer(orch, case, repo: Path, res) -> str:
+    """S29-109: persist the case's final buffer and pin it on the row.
+
+    Reads the conflict file from the materialized repo (the exact text
+    matches_oracle scores), writes it to the session's
+    ``final/resolved-<path>`` (``/`` flattened to ``__``, the flight
+    naming convention), and stamps sha256 + byte length on the row. The
+    accept-report carries per-unit notes and the validations store
+    resolved_text on repair-rung fires only — without this write an
+    accepted row's content was unrecoverable post-hoc (the divergence
+    study reconstructed 13 of 50 rows). Advisory: a write failure notes
+    the reason and never blocks the case. Returns the buffer text (or
+    "" when the file is absent).
+    """
+    import hashlib as _hl
+    final = repo / case.path
+    content = final.read_text() if final.exists() else ""
+    if not content:
+        return ""
+    raw = content.encode("utf-8")
+    res.resolved_sha256 = _hl.sha256(raw).hexdigest()
+    res.resolved_bytes = len(raw)
+    try:
+        final_dir = getattr(orch.paths, "final", None)
+        if final_dir is not None:
+            final_dir.mkdir(parents=True, exist_ok=True)
+            (final_dir / ("resolved-" + case.path.replace("/", "__"))
+             ).write_bytes(raw)
+    except Exception as exc:  # noqa: BLE001 — preservation is advisory
+        res.reason = (res.reason + f" | final-buffer write failed: {exc}"
+                      ).strip(" |")
+    return content
+
+
 # S28-140 part 1: opt-in via --oracle-calibrate (measurement-semantics
 # change; the targeted rerun measures it before any default flip).
 _ORACLE_CALIBRATE = False
@@ -3420,6 +3461,15 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                     step_index=getattr(orch, "step", 0))
             except Exception:  # noqa: BLE001 — journaling is advisory
                 pass
+        # S29-109: the final-buffer preservation. The scored text IS this
+        # buffer (matches_oracle reads it below), but the accept-report
+        # carries per-unit notes and the validations store resolved_text
+        # on repair-rung fires only — an accepted row's final content was
+        # unrecoverable post-hoc (37 of the 50 divergence-study rows).
+        # Write it into the session's final/ BEFORE the flight copy so
+        # both the session root and the flight carry it, and pin its sha
+        # on the row.
+        content = _preserve_final_buffer(orch, case, repo, res)
         if flights_dir is not None and res.session_id:
             try:
                 import shutil
@@ -3429,9 +3479,6 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                     shutil.copytree(src, dest, dirs_exist_ok=True)
             except Exception as exc:  # noqa: BLE001 — flight recorder is advisory
                 res.reason = (res.reason + f" | flight copy failed: {exc}").strip(" |")
-        # Read the resolved file.
-        final = repo / case.path
-        content = final.read_text() if final.exists() else ""
         # S28-170(1): the compile-evidence-missing guard — an escalated
         # session whose acceptance_trust proposed FOR REVIEW on missing
         # compile evidence AND whose gate build timed out measured the
