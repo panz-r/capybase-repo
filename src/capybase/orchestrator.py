@@ -21187,11 +21187,20 @@ class Orchestrator:
         # S29-126: the gather summary — the live unmerged state was
         # invisible (the tikv-0038 class: the skip named a file the
         # materialization never overlays, and nothing recorded what git
-        # actually reported as unmerged).
+        # actually reported as unmerged). The state snapshot answers
+        # WHOSE conflict the worktree carries at gather time.
+        _st_lines: list[str] = []
+        try:
+            _st = self.git._run_raw(
+                ["status", "--porcelain"]).decode("utf-8", "replace")
+            _st_lines = [ln for ln in _st.splitlines() if ln.strip()][:12]
+        except Exception:  # noqa: BLE001 — the snapshot is best-effort
+            pass
         self.journal.emit(
             "gather_summary",
             {"unmerged": [{"path": u.path, "mode": u.mode}
-                          for u in unmerged]},
+                          for u in unmerged],
+             "status_head": _st_lines},
             step_index=self.step)
         decision = self.policy.classify(unmerged)
         result.skipped = decision.skipped
