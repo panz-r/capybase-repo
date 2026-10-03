@@ -116,3 +116,44 @@ def test_rung_declines_with_telemetry_when_no_member_named(monkeypatch):
     declined = [p for et, p in orch.journal.events
                 if et == "rename_rung_declined"][0]
     assert declined["reason"] == "no_compiler_absent_member"
+
+
+def test_rung_declines_no_rename_hint_shape(monkeypatch):
+    """Review fix: the trigger's OTHER decline — the failures name an
+    absent member but gcc offers no `did you mean` hint — was silent
+    (the apply guard's _rn_hint term); it now journals the decline so
+    the census sees the engagement."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _FakeJournal()
+    orch.step = 1
+    orch.git = SimpleNamespace(repo="/tmp")
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        policy=SimpleNamespace(max_whole_file_repair_seconds=1),
+    )
+
+    def _verify_file(*a, **k):
+        return SimpleNamespace(passed=True, hard_failures=[])
+
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    monkeypatch.setattr(
+        "capybase.orchestrator._true_stage_sides",
+        lambda git, path: ({"current": ""}, ""))
+    monkeypatch.setattr(
+        orch, "_micro_stage_sides", lambda path: ({}, ""))
+    accepted = [(_unit(), _cand("int main() {\n  return q();\n}\n", "c0"))]
+    no_hint = SimpleNamespace(
+        message="src/x.cpp:2:22: error: 'class X' has no member named 'abcd'",
+        validator="c_builds")
+    orch._whole_file_repair(
+        "src/x.cpp", accepted, "int main() {\n  return q();\n}\n",
+        [no_hint], deterministic_only=True)
+    rename_errors = [p for et, p in orch.journal.events
+                     if et == "repair_rung_error"
+                     and (p or {}).get("rung") == "rename"]
+    assert not rename_errors
+    declined = [p for et, p in orch.journal.events
+                if et == "rename_rung_declined"]
+    assert len(declined) == 1
+    assert declined[0]["reason"] == "no_rename_hint"
+    assert declined[0]["symbol"] == "abcd"

@@ -284,15 +284,22 @@ def test_cache_integrity_failures_never_classify(tmp_path, monkeypatch):
 
 def test_infra_marker_source_is_unified():
     """S29-110: the cargo_infra class and the probe's decline guard read
-    the SAME tuple — the old private _infra_markers list (which missed
-    the dep-selection class) is gone. Pin the markers the class must
-    recognize, including the old private list's members."""
+    the SAME source — the environmental tuple (minus "network", whose
+    substring appears in genuine compile errors) — replacing the old
+    private _infra_markers list (which missed the dep-selection class).
+    Pin the markers the classifier must recognize, including the old
+    private list's members."""
     for m in ("failed to download", "failed to parse manifest",
               "unable to get packages"):
-        assert m in _M._PROBE_ENVIRONMENTAL_PATTERNS
+        assert m in _M._CARGO_INFRA_MARKERS
     for m in ("failed to select a version", "failed to load source for "
               "dependency", "failed to verify the checksum"):
-        assert m in _M._PROBE_ENVIRONMENTAL_PATTERNS
+        assert m in _M._CARGO_INFRA_MARKERS
+    # the review tightening: "network" stays in the probe guard (every
+    # line must match there) but never in the classifier's any-substring
+    # test — a rust error naming a `network*` symbol is content, not infra
+    assert "network" in _M._PROBE_ENVIRONMENTAL_PATTERNS
+    assert "network" not in _M._CARGO_INFRA_MARKERS
 
 
 _DEP_SEL = ("error: failed to select a version for the requirement "
@@ -385,6 +392,32 @@ class TestDepRelax:
 
     def test_capped_at_three_rounds(self, tmp_path, monkeypatch):
         repo = self._tree(tmp_path)
+        (repo / "polars" / "Cargo.toml").write_text(
+            "[dependencies]\nahash = \"0.5\"\nrand = \"0.7\"\n"
+            "tempfile = \"3.2\"\n")
+        reqs = ['ahash = "^0.5"', 'rand = "^0.7"', 'tempfile = "^3.2"',
+                'tempfile = "^3.2"']
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            i = min(len(calls) - 1, 3)
+            out = ("error: failed to select a version for the "
+                   f"requirement `{reqs[i]}`\n")
+            return SimpleNamespace(returncode=101, stdout="", stderr=out)
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        _M._relax_yanked_requirements(repo, "polars-history-0019")
+        assert len(calls) == 3  # the cap — no infinite loop on a stuck tree
+
+    def test_unlineable_requirement_stops_immediately(self, tmp_path,
+                                                      monkeypatch):
+        """Review fix: a requirement whose manifest line is table-form
+        (`crate = { version = ... }`) can never be relaxed by the
+        line-regex — the pass records the miss and stops instead of
+        logging a phantom rewrite and retrying identical metadata."""
+        repo = self._tree(tmp_path)
+        (repo / "polars" / "Cargo.toml").write_text(
+            "[dependencies]\nahash = { version = \"0.5\" }\n")
         calls = []
 
         def fake(cmd, **kw):
@@ -392,7 +425,9 @@ class TestDepRelax:
             return SimpleNamespace(returncode=101, stdout="", stderr=_DEP_SEL)
         monkeypatch.setattr(_M, "_run_shell_tree", fake)
         _M._relax_yanked_requirements(repo, "polars-history-0019")
-        assert len(calls) == 3  # the cap — no infinite loop on a stuck tree
+        assert len(calls) == 1  # no blind retries
+        assert "no line-form requirement found" in (
+            _M._DEP_RELAX_DIAG["polars-history-0019"]["rounds"][0])
 
     def test_materialize_gate(self, tmp_path, monkeypatch):
         """The pass fires from _materialize_conflict only under the flag,

@@ -16523,6 +16523,17 @@ class Orchestrator:
                             if _m:
                                 _rn_line = int(_m.group(1)) - 1
                                 break
+                        if not _rn_hint:
+                            # S29-112 review: the trigger's OTHER decline —
+                            # the compiler names the absent member but no
+                            # `did you mean` hint exists — was silent (the
+                            # apply guard's _rn_hint term); journal it so
+                            # the census can see the engagement.
+                            self.journal.emit(
+                                "rename_rung_declined",
+                                {"path": path, "symbol": _rn_absent,
+                                 "reason": "no_rename_hint"},
+                                step_index=self.step, path=path)
                         _rn_sides = (
                             self._micro_stage_sides(path)[0] or {})
                         _hint_in_tree = _rn_hint and any(

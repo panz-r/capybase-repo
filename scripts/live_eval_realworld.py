@@ -1037,7 +1037,15 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
             if not m2:
                 break
             crate, ver = m2.groups()
-            _relax_in_manifests(repo, crate, ver)
+            # S29-110 review: a 0-hit rewrite (the requirement lives in a
+            # table-form line the line-regex cannot match, e.g.
+            # `ahash = { version = "0.5" }`) would otherwise log a
+            # phantom "-> *" and retry the identical metadata — record
+            # the miss and stop; this pass is line-form only.
+            if not _relax_in_manifests(repo, crate, ver):
+                rounds.append(f'{crate}="{ver}": no line-form requirement '
+                              "found — not retried")
+                break
             rounds.append(f'{crate}="{ver}" -> "*"')
     except Exception as exc:  # noqa: BLE001 — repair is best-effort
         rounds.append(f"error: {type(exc).__name__}: {str(exc)[:80]}")
@@ -1852,6 +1860,16 @@ _PROBE_ENVIRONMENTAL_PATTERNS = (
 )
 
 
+# S29-110: the cargo_infra classifier's marker set — the environmental
+# tuple MINUS "network", whose substring is broad enough to appear in
+# genuine compile errors (any symbol named network*: "cannot find value
+# `network` in this scope"). The probe's _environmental guard keeps
+# "network" (battle-tested since E2; safe there because EVERY signature
+# line must match), but the classifier's any-substring test must not.
+_CARGO_INFRA_MARKERS = tuple(
+    p for p in _PROBE_ENVIRONMENTAL_PATTERNS if p != "network")
+
+
 def _compile_error_signature(
     output: str, language: str, conflict_path: str | None = None,
 ) -> list[str]:
@@ -2033,13 +2051,13 @@ def _classify_case(case: "Case") -> dict:
                 and _probe_rcs
                 and all(rc not in (0, None) for rc in _probe_rcs)):
             # S29-110: one marker source — the cargo_infra class reads the
-            # same environmental tuple the probe's decline guard does
-            # (previously a shorter private list that missed the
-            # dep-selection class and routed it to mixed_failures).
+            # environmental tuple the probe's decline guard does (minus
+            # "network", see _CARGO_INFRA_MARKERS), replacing the old
+            # private list that missed the dep-selection class.
             _sigs = " ".join(
                 " ".join(_p.get(k, {}).get("sig") or [])
                 for k in ("current", "replayed", "oracle"))
-            if any(m in _sigs for m in _PROBE_ENVIRONMENTAL_PATTERNS):
+            if any(m in _sigs for m in _CARGO_INFRA_MARKERS):
                 # cargo download/manifest/cache infrastructure (the
                 # smoke's tokio catch: a corrupted registry entry) —
                 # never an era signal; era_dead's strict class cannot
