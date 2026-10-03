@@ -458,3 +458,65 @@ class TestDepRelax:
         _M._DEP_RELAX_DIAG.clear()
         yield
         _M._DEP_RELAX_DIAG.clear()
+
+
+class TestDepSourceErrors:
+    """S29-118: the dependency-era guard — tikv-0013's era lock dies in
+    rustc-serialize/nix/getopts (registry sources) before the tree's own
+    code compiles; delta-2 PASSED that row through the two-judge
+    machinery, so the strict era-dead class must not fire on the
+    all-dependency-errors shape."""
+
+    def test_all_registry_locations_read_dep_errors(self):
+        out = ("error[E0642]: patterns aren't allowed\n"
+               "  --> /home/x/.cargo/registry/src/index.crates.io-1949"
+               "cf8c6b5b557f/rustc-serialize-0.3.18/src/serialize.rs:145:45\n"
+               "error[E0591]: can't transmute zero-sized type\n"
+               "  --> /home/x/.cargo/git/checkouts/rust-protobuf-9710073d"
+               "97ba1e09/76b317f/src/lib/core.rs:135:28\n")
+        assert _M._cargo_dep_source_errors(out) is True
+
+    def test_any_tree_location_declines(self):
+        out = ("error[E0034]: multiple applicable items in scope\n"
+               "  --> src/server/server.rs:210:22\n"
+               "error[E0642]: patterns aren't allowed\n"
+               "  --> /home/x/.cargo/registry/src/index.crates.io-1949"
+               "cf8c6b5b557f/rustc-serialize-0.3.18/src/serialize.rs:145:45\n")
+        assert _M._cargo_dep_source_errors(out) is False
+
+    def test_no_locations_read_false(self):
+        assert _M._cargo_dep_source_errors("error: broken\n") is False
+        assert _M._cargo_dep_source_errors("") is False
+
+    def test_pure_dep_failure_never_classifies(self, tmp_path, monkeypatch):
+        """The tikv-0013 probe shape end-to-end: identical
+        registry-source failures on all three texts — not era-dead."""
+        repo = tmp_path / "r"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "lib.rs").write_text("fn a() {}\n")
+        dep_out = ("error[E0642]: patterns aren't allowed in functions "
+                   "without bodies\n"
+                   "  --> /home/x/.cargo/registry/src/index.crates.io-1949"
+                   "cf8c6b5b557f/rustc-serialize-0.3.18/src/serialize.rs"
+                   ":145:45\n")
+        monkeypatch.setattr(_M, "_run_shell_tree",
+                            _fake_gate([(101, dep_out)] * 3))
+        probe = _M._toolchain_era_probe(repo, _case(), has_crate=True)
+        assert probe is not None and probe["toolchain_dead"] is False
+        assert probe["probes"]["current"]["dep_errors"] is True
+
+    def test_tree_error_still_classifies(self, tmp_path, monkeypatch):
+        """A tree-side era error (box_syntax in tikv's own components)
+        keeps the strict class: the gate DID see the tree's code."""
+        repo = tmp_path / "r"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "lib.rs").write_text("fn a() {}\n")
+        out = ("error: `box_syntax` has been removed\n"
+               "  --> components/raft/src/store.rs:12:5\n"
+               "error[E0642]: patterns aren't allowed\n"
+               "  --> /home/x/.cargo/registry/src/index.crates.io-1949"
+               "cf8c6b5b557f/rustc-serialize-0.3.18/src/serialize.rs:145:45\n")
+        monkeypatch.setattr(_M, "_run_shell_tree",
+                            _fake_gate([(101, out)] * 3))
+        probe = _M._toolchain_era_probe(repo, _case(), has_crate=True)
+        assert probe is not None and probe["toolchain_dead"] is True

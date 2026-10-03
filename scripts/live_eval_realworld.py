@@ -2095,6 +2095,24 @@ def _classify_case(case: "Case") -> dict:
         _shutil.rmtree(td, ignore_errors=True)
 
 
+def _cargo_dep_source_errors(output: str) -> bool:
+    """S29-118: True when EVERY error location in the gate output is a
+    cargo dependency source (registry crate or git checkout) — the
+    tree's own code was never compiled. rustc-serialize 0.3.18 / nix
+    0.4.2 class (tikv-0013's era lock pins 2015-2016 crates modern
+    rustc rejects): the failure is content-independent BY CONSTRUCTION
+    and the two-judge machinery (rust_gate_suspect -> rust-analyzer) is
+    its designed handler — delta-2 proved such rows PASS. No `-->`
+    locations at all reads False (conservative: era-dead stays
+    possible)."""
+    locs = [ln.split("-->", 1)[1].strip()
+            for ln in (output or "").splitlines() if "-->" in ln]
+    if not locs:
+        return False
+    return all((".cargo/registry/src/" in ln or ".cargo/git/checkouts/" in ln)
+               for ln in locs)
+
+
 def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict | None:
     """Sprint-20 S20.2: compile both pristine sides + the oracle in the
     materialized worktree BEFORE the resolution pipeline runs.
@@ -2142,10 +2160,11 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                 probes[name] = {
                     "rc": proc.returncode,
                     "sig": _compile_error_signature(out, case.language, conflict_path=case.path),
+                    "dep_errors": _cargo_dep_source_errors(out),
                 }
             except Exception as exc:  # noqa: BLE001 — probe is best-effort
                 probes[name] = {
-                    "rc": None, "sig": [],
+                    "rc": None, "sig": [], "dep_errors": False,
                     "error": f"{type(exc).__name__}: {str(exc)[:120]}",
                 }
     finally:
@@ -2212,6 +2231,14 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
         and bool(probes["current"]["sig"])
         and probes["current"]["sig"] == probes["replayed"]["sig"]
         and not _environmental
+        # S29-118: the dependency-era guard — when every error location
+        # in every probe is a cargo dependency source, the gate never
+        # compiled the tree's own code, so "identical errors" carries no
+        # content signal and the strict class would steal rows the
+        # two-judge machinery resolves (tikv-0013: delta-2 PASS, while
+        # its era lock's rustc-serialize/nix/getopts die under modern
+        # rustc before the conflict file is reached).
+        and not all(p.get("dep_errors") for p in probes.values())
     )
     # Conditional-omission dead: full gate green everywhere, but the
     # oracle's own conflict-file target fails — the pass-criterion file is
