@@ -679,6 +679,46 @@ def _failures_name_compiler_absent_member(failures):
     return (seen[0] if seen else (None, None))
 
 
+def _exptok_variants(failures) -> list[tuple[str, int, int, str]]:
+    """S28-303/S29-113: gcc's expected-token diagnostics -> insert plans.
+
+    Parses the FIRST failure naming `error: expected 'TOK'` (ASCII or
+    typographic quotes) with TOK in the rung's splicable set, and returns
+    (variant, line0, col0, token) tuples in try order:
+
+    - ``reported_pos`` — the diagnostic's own line:col (the S28-303
+      behavior, kept first);
+    - ``prev_line_tail`` — append the token at the END of the PREVIOUS
+      line, added only when the tail reads `after struct definition` or
+      `at end of member declaration`: those phrasings mean the previous
+      line lacks the token (gcc points one line past the definition),
+      and the reported-pos insert parses without ever clearing the gate
+      (0063's trace: the error walked 328 -> 329 -> 330 while every
+      insert landed at the reported column). The caller gates each
+      variant and the pass wins; declines journal the variant.
+
+    Returns [] when no failure carries a covered expected-token shape.
+    """
+    import re as _re_et
+    for _f in failures:
+        _m = _re_et.search(
+            r":(\d+):(\d+): error: expected "
+            r"[\u2018']([^'\u2019]+)[\u2019'](.*)",
+            getattr(_f, "message", "") or "")
+        if (_m and _m.group(3) in (";", ",", ")", "]", "}", ">")):
+            line0 = int(_m.group(1)) - 1
+            col0 = int(_m.group(2)) - 1
+            tok = _m.group(3)
+            tail = (_m.group(4) or "").strip()
+            variants = [("reported_pos", line0, col0, tok)]
+            if (tok == ";" and tail.startswith(
+                    ("after struct definition",
+                     "at end of member declaration"))):
+                variants.append(("prev_line_tail", line0 - 1, -1, ";"))
+            return variants
+    return []
+
+
 def _try_boundary_glue(text: str) -> str | None:
     """S28-259/260 (the boundary-glue arm): the cross-unit docstring-seam
     deterministic repair.
@@ -16571,86 +16611,86 @@ class Orchestrator:
                     and f"exptok:{_sig}" not in _tried):
                 _tried.add(f"exptok:{_sig}")
                 try:
-                    import re as _re_et
-                    _et_ins = None
-                    for _f in failures:
-                        _m = _re_et.search(
-                            r":(\d+):(\d+): error: expected "
-                            r"[\u2018']([^'\u2019]+)[\u2019']",
-                            getattr(_f, "message", "") or "")
-                        if (_m and _m.group(3)
-                                in (";", ",", ")", "]", "}", ">")):
-                            _et_ins = (int(_m.group(1)) - 1,
-                                       int(_m.group(2)) - 1, _m.group(3))
-                            break
-                    if _et_ins is not None:
+                    _et_variants = _exptok_variants(failures)
+                    if _et_variants:
                         _et_buf0 = _resolved_buffer(original, accepted)
-                        _et_lines = _et_buf0.split("\n")
-                        _et_l, _et_c, _et_tok = _et_ins
-                        if 0 <= _et_l < len(_et_lines):
+                        _et_unit = None
+                        _et_cand = None
+                        for _et_variant, _et_l, _et_c, _et_tok in _et_variants:
+                            _et_lines = _et_buf0.split("\n")
+                            if not (0 <= _et_l < len(_et_lines)):
+                                continue
                             _et_line = _et_lines[_et_l]
+                            if _et_c < 0:
+                                _et_c = len(_et_line)  # append at the tail
                             _et_c = max(0, min(_et_c, len(_et_line)))
                             _et_lines[_et_l] = (
                                 _et_line[:_et_c] + _et_tok
                                 + _et_line[_et_c:])
                             _et_buf = "\n".join(_et_lines)
-                            if _et_buf != _et_buf0:
-                                _et_spans = [
-                                    (u.marker_span, c.resolved_text)
-                                    for u, c in accepted]
-                                _et_val = self.verification.verify_file(
-                                    path, language, original, _et_spans,
-                                    repo_root=str(self.git.repo),
-                                    whole_text=_et_buf,
-                                    pristine_side_texts=(
-                                        [t for t in (
-                                            self._micro_stage_sides(path)[0]
-                                            or {}).values() if t.strip()]
-                                        or None),
-                                )
-                                if not _et_val.passed:
-                                    # S28-325: silent declines read as
-                                    # "never engaged" — journal the splice-
-                                    # but-gate-fails shape.
-                                    self.journal.emit(
-                                        "exptok_declined",
-                                        {"path": path,
-                                         "token": _et_tok,
-                                         "line": _et_l + 1,
-                                         "gate_still_fails": True},
-                                        step_index=self.step, path=path)
-                                if _et_val.passed:
-                                    _et_unit = units[0].model_copy(update={
-                                        "marker_span": None,
-                                        "unit_kind": "whole_file"})
-                                    _et_cid = (
-                                            (accepted[fault_idx][1]
-                                             .candidate_id
-                                             if 0 <= fault_idx < len(accepted)
-                                             else unit.unit_id)
-                                            + ":exptok")
-                                    _et_cand = CandidateResolution(
-                                        candidate_id=_et_cid,
-                                        unit_id=unit.unit_id,
-                                        model_name="deterministic",
-                                        resolved_text=_et_buf,
-                                        prompt_version=(
-                                            "deterministic_expected_token"),
-                                        provenance="deterministic_expected_token",
-                                        self_reported_confidence=0.7,
-                                        explanation=(
-                                            f"S28-303: inserted {_et_tok!r} "
-                                            f"at line {_et_l + 1}:"
-                                            f"{_et_c + 1} (gcc expected-"
-                                            "token); the splice verifies"),
-                                    )
-                                    self.journal.emit(
-                                        "expected_token_applied",
-                                        {"path": path, "token": _et_tok,
-                                         "line": _et_l + 1,
-                                         "col": _et_c + 1},
-                                        step_index=self.step, path=path)
-                                    return [(_et_unit, _et_cand)]
+                            if _et_buf == _et_buf0:
+                                continue
+                            _et_spans = [
+                                (u.marker_span, c.resolved_text)
+                                for u, c in accepted]
+                            _et_val = self.verification.verify_file(
+                                path, language, original, _et_spans,
+                                repo_root=str(self.git.repo),
+                                whole_text=_et_buf,
+                                pristine_side_texts=(
+                                    [t for t in (
+                                        self._micro_stage_sides(path)[0]
+                                        or {}).values() if t.strip()]
+                                    or None),
+                            )
+                            if not _et_val.passed:
+                                # S28-325: silent declines read as
+                                # "never engaged" — journal the splice-
+                                # but-gate-fails shape.
+                                self.journal.emit(
+                                    "exptok_declined",
+                                    {"path": path,
+                                     "token": _et_tok,
+                                     "line": _et_l + 1,
+                                     "variant": _et_variant,
+                                     "gate_still_fails": True},
+                                    step_index=self.step, path=path)
+                                continue
+                            _et_unit = units[0].model_copy(update={
+                                "marker_span": None,
+                                "unit_kind": "whole_file"})
+                            _et_cid = (
+                                    (accepted[fault_idx][1]
+                                     .candidate_id
+                                     if 0 <= fault_idx < len(accepted)
+                                     else unit.unit_id)
+                                    + ":exptok")
+                            _et_cand = CandidateResolution(
+                                candidate_id=_et_cid,
+                                unit_id=unit.unit_id,
+                                model_name="deterministic",
+                                resolved_text=_et_buf,
+                                prompt_version=(
+                                    "deterministic_expected_token"),
+                                provenance="deterministic_expected_token",
+                                self_reported_confidence=0.7,
+                                explanation=(
+                                    f"S28-303: inserted {_et_tok!r} "
+                                    f"at line {_et_l + 1}:"
+                                    f"{_et_c + 1} (gcc expected-"
+                                    f"token, {_et_variant}); the splice "
+                                      "verifies"),
+                            )
+                            self.journal.emit(
+                                "expected_token_applied",
+                                {"path": path, "token": _et_tok,
+                                 "line": _et_l + 1,
+                                 "col": _et_c + 1,
+                                 "variant": _et_variant},
+                                step_index=self.step, path=path)
+                            break
+                        if _et_unit is not None:
+                            return [(_et_unit, _et_cand)]
                 except Exception as _et_exc:  # noqa: BLE001 — best-effort
                     try:
                         self.journal.emit(
