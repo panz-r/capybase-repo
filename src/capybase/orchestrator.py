@@ -21184,6 +21184,15 @@ class Orchestrator:
         unmerged = self.git.list_unmerged_paths()
         if not unmerged:
             return result
+        # S29-126: the gather summary — the live unmerged state was
+        # invisible (the tikv-0038 class: the skip named a file the
+        # materialization never overlays, and nothing recorded what git
+        # actually reported as unmerged).
+        self.journal.emit(
+            "gather_summary",
+            {"unmerged": [{"path": u.path, "mode": u.mode}
+                          for u in unmerged]},
+            step_index=self.step)
         decision = self.policy.classify(unmerged)
         result.skipped = decision.skipped
         for sk in decision.skipped:
@@ -21208,11 +21217,24 @@ class Orchestrator:
                 result.skipped.append(
                     SkippedPath(entry.path, f"extraction error: {exc}")
                 )
+                # S29-126: silent skips read as mysteries (the tikv-0038
+                # class — the journal ended at conflict_detected with no
+                # extraction events and no diagnosable reason).
+                self.journal.emit(
+                    "path_skipped",
+                    {"path": entry.path,
+                     "reason": f"extraction error: {exc}"},
+                    step_index=self.step, path=entry.path)
                 continue
             if not units:
                 result.skipped.append(
                     SkippedPath(entry.path, "unmerged but no marker blocks")
                 )
+                self.journal.emit(
+                    "path_skipped",
+                    {"path": entry.path,
+                     "reason": "unmerged but no marker blocks"},
+                    step_index=self.step, path=entry.path)
                 continue
             result.units_by_path[entry.path] = units
             # History-awareness (#history-3): stamp replay identity onto each
