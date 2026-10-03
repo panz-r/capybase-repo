@@ -16742,7 +16742,19 @@ class Orchestrator:
                         _et_buf0 = _resolved_buffer(original, accepted)
                         _et_unit = None
                         _et_cand = None
-                        for _et_variant, _et_l, _et_c, _et_tok in _et_variants:
+                        # S29-120: a worklist, not a fixed list — the
+                        # rung's own gate measures the POST-INSERT tree,
+                        # so a failed variant's hard_failures carry the
+                        # WALKED error (0063's trace: 328 -> 329 -> 330,
+                        # one round per step because each round parsed
+                        # the stale round-start failures). Re-parse the
+                        # fresh gate failures and enqueue new plans;
+                        # the cascade converges IN-round. Bounded.
+                        _et_queue = list(_et_variants)
+                        _et_seen = set(_et_queue)
+                        while _et_queue and len(_et_seen) < 10:
+                            _et_variant, _et_l, _et_c, _et_tok = \
+                                _et_queue.pop(0)
                             _et_lines = _et_buf0.split("\n")
                             if not (0 <= _et_l < len(_et_lines)):
                                 continue
@@ -16781,6 +16793,18 @@ class Orchestrator:
                                      "variant": _et_variant,
                                      "gate_still_fails": True},
                                     step_index=self.step, path=path)
+                                # S29-120: the gate just measured the
+                                # POST-INSERT tree — re-parse ITS
+                                # failures and enqueue unseen plans so
+                                # the walked error converges in-round.
+                                try:
+                                    for _p in _exptok_variants(
+                                            _et_val.hard_failures):
+                                        if _p not in _et_seen:
+                                            _et_seen.add(_p)
+                                            _et_queue.append(_p)
+                                except Exception:  # noqa: BLE001
+                                    pass
                                 continue
                             _et_unit = units[0].model_copy(update={
                                 "marker_span": None,
