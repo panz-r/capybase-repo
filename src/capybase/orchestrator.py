@@ -11156,7 +11156,7 @@ class Orchestrator:
             step_index=self.step, path=path,
         )
         try:
-            return self._whole_file_repair(
+            beam = self._whole_file_repair(
                 path, substrate,
                 substrate[0][0].original_worktree_text,
                 failures, deterministic_only=True)
@@ -11167,6 +11167,39 @@ class Orchestrator:
                  "error": f"{type(exc).__name__}: {str(exc)[:120]}"},
                 step_index=self.step, path=path)
             return None
+        if beam is None:
+            return None
+        # The arms' rescue contract, enforced at the routing boundary:
+        # the beam may echo a reduced or unchanged list back (the
+        # echo-strip arm returns the attributed unit's own trial
+        # verbatim, caller-trust — the production loop was supposed to
+        # validate), so the rescue requires a CHANGED assembly that
+        # PASSES the whole-file gate.
+        try:
+            _original = substrate[0][0].original_worktree_text
+            _before = _resolved_buffer(_original, substrate)
+            _after = _resolved_buffer(_original, beam)
+        except Exception:  # noqa: BLE001 — an unsplicable beam output
+            return None
+        if not _after or _after == _before:
+            self.journal.emit(
+                "terminal_beam_declined",
+                {"path": path, "reason": "unchanged_assembly"},
+                step_index=self.step, path=path)
+            return None
+        try:
+            _val = self.verification.verify_file(
+                path, substrate[0][0].language, _original, [],
+                repo_root=str(self.git.repo), whole_text=_after)
+        except Exception:  # noqa: BLE001 — the gate is best-effort
+            return None
+        if not _val.passed:
+            self.journal.emit(
+                "terminal_beam_declined",
+                {"path": path, "reason": "gate_rejects"},
+                step_index=self.step, path=path)
+            return None
+        return beam
 
     def _terminal_path_arms(self, path: str, substrate: list,
                             failures: list):

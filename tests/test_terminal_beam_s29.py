@@ -31,7 +31,7 @@ class _FakeJournal:
         self.events.append((et, payload))
 
 
-def _unit(path="src/m.py", span=(0, 2)):
+def _unit(path="src/m.py", span=(0, 1)):
     return ConflictUnit(
         session_id="s", step_index=1, path=path, language="python",
         conflict_type="UU", unit_id=f"{path}:1:0",
@@ -65,16 +65,62 @@ def _orch():
     return orch
 
 
+def _gate_accepting(accepted_text):
+    def _verify_file(*a, **k):
+        ok = (k.get("whole_text") or "") == accepted_text
+        return SimpleNamespace(
+            passed=ok,
+            hard_failures=([SimpleNamespace(message="no")]
+                           if not ok else []))
+    return _verify_file
+
+
 def test_routing_returns_beam_output_and_journals_engagement(monkeypatch):
     orch = _orch()
     substrate = [(_unit(), _cand("x\n", "c0"))]
     monkeypatch.setattr(
         Orchestrator, "_whole_file_repair",
         lambda self, *a, **k: [(_unit(), _cand("fixed\n", "c0:mc"))])
+    orch.verification = SimpleNamespace(
+        verify_file=_gate_accepting("fixed\n"))
     out = orch._terminal_beam_rescue("src/m.py", substrate, [])
     assert out is not None and out[0][1].candidate_id == "c0:mc"
     kinds = [e[0] for e in orch.journal.events]
     assert kinds == ["terminal_beam_engaged"]
+
+
+def test_routing_declines_an_unchanged_assembly(monkeypatch):
+    """The beam can echo the substrate back (the echo-strip arm returns
+    the attributed unit's own trial verbatim) — a no-op must NOT rescue
+    the escalation."""
+    orch = _orch()
+    substrate = [(_unit(), _cand("x\n", "c0"))]
+    monkeypatch.setattr(
+        Orchestrator, "_whole_file_repair",
+        lambda self, *a, **k: [(_unit(), _cand("x\n", "c0"))])
+    orch.verification = SimpleNamespace(
+        verify_file=_gate_accepting("x\n"))
+    assert orch._terminal_beam_rescue("src/m.py", substrate, []) is None
+    kinds = [e[0] for e in orch.journal.events]
+    assert kinds == ["terminal_beam_engaged", "terminal_beam_declined"]
+    assert orch.journal.events[1][1]["reason"] == "unchanged_assembly"
+
+
+def test_routing_revalidates_the_beam_output(monkeypatch):
+    """The arms' doctrine at the boundary: a CHANGED assembly that fails
+    the whole-file gate does not rescue — the beam's internal gating is
+    not trusted (the echo-strip arm returns caller-trust content)."""
+    orch = _orch()
+    substrate = [(_unit(), _cand("x\n", "c0"))]
+    monkeypatch.setattr(
+        Orchestrator, "_whole_file_repair",
+        lambda self, *a, **k: [(_unit(), _cand("fixed\n", "c0:mc"))])
+    orch.verification = SimpleNamespace(
+        verify_file=_gate_accepting("never matches"))
+    assert orch._terminal_beam_rescue("src/m.py", substrate, []) is None
+    kinds = [e[0] for e in orch.journal.events]
+    assert kinds == ["terminal_beam_engaged", "terminal_beam_declined"]
+    assert orch.journal.events[1][1]["reason"] == "gate_rejects"
 
 
 def test_routing_journals_and_declines_on_beam_exception(monkeypatch):
