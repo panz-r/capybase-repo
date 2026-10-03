@@ -16823,7 +16823,12 @@ class Orchestrator:
                                 + f":hunksub-{_hs_side}")
                             _hs_cand_new = CandidateResolution(
                                 candidate_id=_hs_cid,
-                                unit_id=_rung_unit.unit_id,
+                                # the rung's OWN attributed unit (_hs_hit
+                                # maps the error line into its span, and
+                                # _hs_pairs splices within it) — the
+                                # journal payload below names the same
+                                # unit; S29-116 review alignment
+                                unit_id=_hs_unit.unit_id,
                                 model_name="deterministic",
                                 resolved_text=_hs_buf,
                                 prompt_version="deterministic_hunk_substitution",

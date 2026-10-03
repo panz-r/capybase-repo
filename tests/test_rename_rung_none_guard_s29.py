@@ -212,3 +212,66 @@ def test_exptok_variant_loop_prev_line_tail_wins_end_to_end(monkeypatch):
     assert applied[0]["line"] == 3  # the struct's closing brace line
     assert out is not None and out[0][1].candidate_id.endswith(":exptok")
     assert "\n};" in out[0][1].resolved_text
+
+
+def test_rename_apply_path_returns_candidate_end_to_end(monkeypatch):
+    """The redis-0032 shape through the full ladder: the hint names a
+    distinct symbol present in the sides, the splice swaps it at the
+    error line, the gate passes — the rung RETURNS its candidate (the
+    apply path S29-115 proved had never once executed)."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _FakeJournal()
+    orch.step = 1
+    orch.git = SimpleNamespace(repo="/tmp")
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        policy=SimpleNamespace(max_whole_file_repair_seconds=1),
+    )
+    buf = "struct S { int abc; };\nint f(S s) { return s.abcd; }\n"
+
+    def _verify_file(*a, **k):
+        whole = k.get("whole_text") or ""
+        ok = "s.abcxyz;" in whole
+        return SimpleNamespace(
+            passed=ok,
+            hard_failures=([SimpleNamespace(message="still broken")]
+                           if not ok else []))
+
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    # the hint-bearing side: gcc's `did you mean 'abcxyz'` must exist in
+    # the tree (a side or the original) for the hint-in-tree guard
+    hint_side = "struct S { int abc; };\nint abcxyz;\n"
+    monkeypatch.setattr(
+        "capybase.orchestrator._true_stage_sides",
+        lambda git, path: ({"current": hint_side}, ""))
+    monkeypatch.setattr(
+        orch, "_micro_stage_sides",
+        lambda path: ({"current": hint_side}, ""))
+    monkeypatch.setattr(
+        Orchestrator, "_try_symbol_injection_repair",
+        lambda self, *a, **k: None)
+    monkeypatch.setattr(
+        "capybase.orchestrator._try_gcc_fixit_repair", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "capybase.orchestrator._whole_file_side_candidates",
+        lambda units: [])
+    accepted = [(_unit("src/x.cpp", (0, 1)),
+                 _cand("struct S { int abc; };\nint f(S s) "
+                       "{ return s.abcd; }", "c0"))]
+    fail = SimpleNamespace(
+        message="src/x.cpp:2:26: error: 'struct S' has no member named "
+                "'abcd'; did you mean 'abcxyz'?",
+        validator="c_builds")
+    out = orch._whole_file_repair(
+        "src/x.cpp", accepted, buf, [fail], deterministic_only=True)
+    rename_errors = [p for et, p in orch.journal.events
+                     if et == "repair_rung_error"
+                     and (p or {}).get("rung") == "rename"]
+    assert not rename_errors
+    applied = [p for et, p in orch.journal.events
+               if et == "rename_rung_applied"]
+    assert len(applied) == 1
+    assert applied[0]["symbol"] == "abcd" and applied[0]["hint"] == "abcxyz"
+    assert applied[0]["trigger_source"] == "current"
+    assert out is not None and out[0][1].candidate_id.endswith(":rename")
+    assert "return s.abcxyz;" in out[0][1].resolved_text
