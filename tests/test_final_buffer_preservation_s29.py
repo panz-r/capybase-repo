@@ -116,3 +116,13 @@ def test_row_serialization_carries_the_pins():
                       resolved_sha256="ab" * 32, resolved_bytes=17)
     d = r.__dict__
     assert d["resolved_sha256"] == "ab" * 32 and d["resolved_bytes"] == 17
+
+
+def test_dep_relax_rounds_ride_the_row():
+    """S29-122: the resolution rows carry the relax diagnostics (the
+    merged table must see which trees the pass rewired)."""
+    r = _M.CaseResult(id="x", language="rust", dataset="d",
+                      dep_relax_rounds=['ahash="^0.5" -> "*"'])
+    assert r.__dict__["dep_relax_rounds"] == ['ahash="^0.5" -> "*"']
+    assert _M.CaseResult(
+        id="y", language="rust", dataset="d").dep_relax_rounds is None

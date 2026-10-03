@@ -661,6 +661,11 @@ class CaseResult:
     # The buffer itself lands in the session's final/resolved-<path>.
     resolved_sha256: str = ""
     resolved_bytes: int = 0
+    # S29-122: the yanked-requirement relax's rounds on this case's
+    # materialization (the classify path carried them; the resolution
+    # rows now do too — the merged table must see which trees the pass
+    # rewired). None when the pass did not run or did nothing.
+    dep_relax_rounds: list = None
     # FR2a flight recorder: the orchestrator's session_id (the per-case artifact
     # root under .rebase-agent/sessions/<session_id>/). Populated when
     # --preserve-flights copies the session dir out; None otherwise. The flight
@@ -3354,6 +3359,9 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         repo = Path(td) / "r"
         try:
             _materialize_conflict(case, repo, crate_source=crate_source)
+            if _DEP_RELAX_DIAG.get(case.id):
+                res.dep_relax_rounds = (
+                    _DEP_RELAX_DIAG[case.id].get("rounds") or [])
             if (repo / "vendor").is_dir():
                 os.environ["CARGO_NET_OFFLINE"] = "true"
                 os.environ["RUSTFLAGS"] = "--cap-lints warn"
