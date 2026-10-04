@@ -1015,6 +1015,14 @@ def _relax_in_manifests(repo: Path, crate: str, ver: str) -> int:
     # the tail is [ \t] — \s would eat the newline ($-adjacent) and glue
     # the rewritten line to the next one
     pat = _re.compile(rf'(?m)^(\s*{crate}\s*=\s*)"{ver_pat}"[ \t]*$')
+    # S29-163c: the TABLE form — `crate = { version = "ver" }` (the
+    # sea-orm-0007 shape) — relaxed by wildcarding the version inside
+    # the braces.
+    ver_pat_t = (r"\^?" + _re.escape(ver[1:]) if ver.startswith("^")
+                 else _re.escape(ver))
+    tpat = _re.compile(
+        rf'(?m)^(\s*{crate}\s*=\s*\{{[^}}]*?version\s*=\s*")'
+        + ver_pat_t + '(")')
     hits = 0
     for mf in sorted(repo.rglob("Cargo.toml")):
         if "target" in mf.parts:
@@ -1024,6 +1032,8 @@ def _relax_in_manifests(repo: Path, crate: str, ver: str) -> int:
         except OSError:  # noqa: PERF203 — unreadable manifest is skippable
             continue
         new, n = pat.subn(r'\1"*"', text)
+        if not n:
+            new, n = tpat.subn(r'\1*\2', text)
         if n:
             mf.write_text(new, encoding="utf-8")
             hits += n

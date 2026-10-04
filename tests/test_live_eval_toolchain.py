@@ -415,10 +415,10 @@ class TestDepRelax:
 
     def test_unlineable_requirement_stops_immediately(self, tmp_path,
                                                       monkeypatch):
-        """Review fix: a requirement whose manifest line is table-form
-        (`crate = { version = ... }`) can never be relaxed by the
-        line-regex — the pass records the miss and stops instead of
-        logging a phantom rewrite and retrying identical metadata."""
+        """S29-163c: a requirement whose manifest line is TABLE-form
+        (`crate = { version = ... }`) relaxes via the in-braces version
+        wildcard — the sea-orm-0007 shape (sea-query = { version =
+        "0.18" }) that the ran-None diagnosis named."""
         repo = self._tree(tmp_path)
         (repo / "polars" / "Cargo.toml").write_text(
             "[dependencies]\nahash = { version = \"0.5\" }\n")
@@ -429,9 +429,12 @@ class TestDepRelax:
             return SimpleNamespace(returncode=101, stdout="", stderr=_DEP_SEL)
         monkeypatch.setattr(_M, "_run_shell_tree", fake)
         _M._relax_yanked_requirements(repo, "polars-history-0019")
-        assert len(calls) == 1  # no blind retries
-        assert "no line-form requirement found" in (
-            _M._DEP_RELAX_DIAG["polars-history-0019"]["rounds"][0])
+        # S29-163c: the TABLE form relaxes too — the version inside the
+        # braces wildcards, and the confirmation metadata call runs.
+        assert len(calls) == 2
+        assert 'version = "*"' in (
+            repo / "polars" / "Cargo.toml").read_text()
+        assert "polars-history-0019" in _M._DEP_RELAX_DIAG
 
     def test_materialize_gate(self, tmp_path, monkeypatch):
         """The pass fires from _materialize_conflict only under the flag,
