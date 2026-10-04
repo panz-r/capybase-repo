@@ -3703,7 +3703,10 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             if getattr(e, "event_type", "") in
             ("comment_model_call", "comment_model_call_failed"))
         res.model_comment_involved = _comment_calls > 0
-        res.model_resolution_involved = _counting.calls > _comment_calls
+        _total_calls = getattr(client, "calls", None)
+        res.model_resolution_involved = (
+            None if _total_calls is None
+            else _total_calls > _comment_calls)
         # C post-hoc compile check must run WHILE the repo tree is on disk (the
         # finally below removes it). python/rust checks operate on the content
         # string alone, so they run after cleanup; the C build needs the tree.
