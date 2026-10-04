@@ -1039,6 +1039,12 @@ def run_comment_cegis(
             events.append(("comment_model_call_failed",
                            {"attempt": attempt, "error": str(exc)}))
             break
+        # S29-153/T11: the SUCCESS side of the comment-model call was
+        # never journaled — model_involved counted comment-pass calls
+        # while every cost census read them as resolution draws. The
+        # symmetric emit makes model_comment_involvable computable.
+        events.append(("comment_model_call",
+                       {"attempt": attempt, "len": len(raw or "")}))
         # FR1b: capture the comment-model response.
         trace.append({"boundary": f"attempt_{attempt}", "kind": "response",
                       "content": raw, "ext": "txt"})

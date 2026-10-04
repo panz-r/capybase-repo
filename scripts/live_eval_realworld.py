@@ -670,6 +670,12 @@ class CaseResult:
     # S29-149/T7: the gate-less marker-strip substitution count (0 when
     # the fallback did not run — no residual regions, or the flag off).
     marker_strip_regions: int = 0
+    # S29-153/T11: the model_involved split — resolution draws vs the
+    # comment-reconciliation pass (the flag conflated them; 629 of the
+    # 789 "model-involved deterministic-bucket" rows were comment-only).
+    # None when the run predates the instrumentation.
+    model_resolution_involved: bool | None = None
+    model_comment_involved: bool | None = None
     # FR2a flight recorder: the orchestrator's session_id (the per-case artifact
     # root under .rebase-agent/sessions/<session_id>/). Populated when
     # --preserve-flights copies the session dir out; None otherwise. The flight
@@ -3687,6 +3693,17 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # S28-176(a): the terminal gcc diagnostic, attributed (eval-only).
         res.terminal_error_line, res.failure_head_region = (
             _terminal_error_attribution(_session_events))
+        # S29-153/T11: the model_involved split — the comment pass's
+        # SUCCESS emit (comment_model_call) joined its failure twin, so
+        # the journal distinguishes the call sites: comment-involved iff
+        # either comment event exists, resolution-involved iff any model
+        # call happened outside them.
+        _comment_calls = sum(
+            1 for e in _session_events
+            if getattr(e, "event_type", "") in
+            ("comment_model_call", "comment_model_call_failed"))
+        res.model_comment_involved = _comment_calls > 0
+        res.model_resolution_involved = _counting.calls > _comment_calls
         # C post-hoc compile check must run WHILE the repo tree is on disk (the
         # finally below removes it). python/rust checks operate on the content
         # string alone, so they run after cleanup; the C build needs the tree.
