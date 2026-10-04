@@ -529,3 +529,40 @@ class TestDepSourceErrors:
                             _fake_gate([(101, out)] * 3))
         probe = _M._toolchain_era_probe(repo, _case(), has_crate=True)
         assert probe is not None and probe["toolchain_dead"] is True
+
+
+class TestUnverifiedGuDoor:
+    """S29-150: the UNVERIFIED band extends to the GU door — the 7-row
+    redis/prusaslicer/sea-orm/libuv GU class (sims 0.85-0.99) reads
+    UNVERIFIED (scoreable content, an oracle-failing gate) instead of
+    GATE_UNAVAILABLE. GU stays sub-threshold and when the relabel is
+    off."""
+
+    def _row(self, sim, marker_free=True, relabel=True):
+        r = _M.CaseResult(id="x", language="rust", dataset="d",
+                          escalated=True, matches_oracle=sim,
+                          marker_free=marker_free, oracle_builds=False)
+        import types
+        return r
+
+    def test_high_sim_marker_free_reads_unverified(self, monkeypatch):
+        monkeypatch.setattr(_M, "_UNVERIFIED_RELABEL", True)
+        r = self._row(0.99)
+        assert _M._verdict_chain(r) == "UNVERIFIED"
+
+    def test_sub_threshold_stays_escalate(self, monkeypatch):
+        # no GU door fires sub-threshold — the honest base verdict is
+        # the escalation itself
+        monkeypatch.setattr(_M, "_UNVERIFIED_RELABEL", True)
+        r = self._row(0.60)
+        assert _M._verdict_chain(r) == "ESCALATE"
+
+    def test_relabel_off_stays_gu(self, monkeypatch):
+        monkeypatch.setattr(_M, "_UNVERIFIED_RELABEL", False)
+        r = self._row(0.99)
+        assert _M._verdict_chain(r) == "GATE_UNAVAILABLE"
+
+    def test_marker_laden_stays_gu(self, monkeypatch):
+        monkeypatch.setattr(_M, "_UNVERIFIED_RELABEL", True)
+        r = self._row(0.99, marker_free=False)
+        assert _M._verdict_chain(r) == "GATE_UNAVAILABLE"

@@ -3219,6 +3219,8 @@ def _verdict_chain(r: "CaseResult") -> str:
     if (verdict in ("ESCALATE", "ORACLE_DIVERGENT")
             and getattr(r, "oracle_builds", None) is False
             and r.matches_oracle >= 0.95):
+        if _UNVERIFIED_RELABEL and r.marker_free:
+            return "UNVERIFIED"
         return "GATE_UNAVAILABLE"
     # S28-144(1): an ESCALATED session whose oracle ALSO fails the build
     # is un-passable in this environment — the escalation cannot implicate
@@ -3228,6 +3230,15 @@ def _verdict_chain(r: "CaseResult") -> str:
     if (verdict == "ESCALATE"
             and getattr(r, "oracle_builds", None) is False
             and r.matches_oracle >= 0.80):
+        # S29-150: the UNVERIFIED band extends to the GU door — a
+        # marker-free, scoreable near-resolution (sim >= 0.80) refused
+        # by an oracle-failing gate reads UNVERIFIED (the content may be
+        # right; this environment cannot judge) instead of GU. The 7-row
+        # redis/prusaslicer/sea-orm/libuv GU class (sims 0.85-0.99) is
+        # the population (the S29-142 re-census). GU stays for
+        # sub-threshold rows and when the relabel is off.
+        if _UNVERIFIED_RELABEL and r.marker_free:
+            return "UNVERIFIED"
         return "GATE_UNAVAILABLE"
     return verdict
 
