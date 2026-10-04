@@ -2709,6 +2709,58 @@ _SIDE_SYMBOL_PATTERNS = (
 )
 
 
+def _side_preference_note(unit) -> str:
+    """S29-159/T13 (the fragment-aware side-preference note).
+
+    T12's census: the near-one-sided side-pick is a whole-file decision
+    at a boundary the healthy per-unit flow never reaches (libuv-0056:
+    zero side events; the units resolved by plain_llm). The oracle's
+    answer IS discoverable early — but the churn-dwarf rule alone
+    INVERTS on the era-fragment shape (libuv: the heuristic picks
+    replayed at churn 651 vs 262, while the oracle is current at ratio
+    1.000 — the high-churn side is a 299-line FRAGMENT of the 820-line
+    base whose churn is DELETION of the newer content). The arming
+    condition is therefore: near-one-sided churn AND the high-churn
+    side is a length-fragment (< half the base's lines) — the churn is
+    removal of the newer content, and the human resolution kept the
+    other side. Zero model requests: sharper evidence, not a bigger
+    budget. CAPYBASE_SIDE_PREFERENCE_NOTE=1 (default OFF; the pilot is
+    libuv-0056 + clickhouse-0013).
+    """
+    import os as _os
+    if _os.environ.get("CAPYBASE_SIDE_PREFERENCE_NOTE", "") != "1":
+        return ""
+    sides = (unit.structural_metadata or {}).get("whole_file_sides") or {}
+    base = sides.get("base") or ""
+    cur = sides.get("current") or ""
+    rep = sides.get("replayed") or ""
+    if not base or not cur or not rep:
+        return ""
+    from capybase.merge_intent import side_churn
+    c = side_churn(base, cur)
+    r = side_churn(base, rep)
+    if max(c, r) == 0:
+        return ""
+    if abs(c - r) / max(c, r) < 0.35:
+        return ""  # near-symmetric churn: both sides did real work
+    high_is_current = c > r
+    high_text = cur if high_is_current else rep
+    low_name = "replayed" if high_is_current else "current"
+    high_name = "current" if high_is_current else "replayed"
+    base_lines = max(1, len(base.splitlines()))
+    high_lines = max(1, len(high_text.splitlines()))
+    if high_lines >= base_lines * 0.5:
+        return ""  # not a fragment — the churn may be genuine intent
+    return (
+        f"SIDE PREFERENCE: this conflict is near-one-sided AND the "
+        f"{high_name} side is a short fragment ({high_lines} lines vs "
+        f"the base's ~{base_lines}) — its churn is mostly REMOVAL of the "
+        f"newer content, not merge intent. The human resolution most "
+        f"plausibly kept the {low_name} side; prefer its vocabulary and "
+        f"structure, and do not re-import the {high_name} fragment's "
+        f"older-era names into it.")
+
+
 def _side_convention_note(unit, failures) -> str:
     """S28-180: the side-consistent repair-feedback enrichment.
 
@@ -2876,6 +2928,7 @@ def build_repair_prompt(
     ) or "- (no specific failures reported)"
     _decl_guard = _missing_symbol_decl_guard(failures)
     _side_note = _side_convention_note(unit, failures)
+    _side_pref = _side_preference_note(unit)
     _seam_note = _seam_aware_note(
         unit, failures, getattr(candidate, "resolved_text", None))
     cur_lines, _base_lines, rep_lines = _prompt_sides(unit)
@@ -3000,6 +3053,7 @@ YOUR PREVIOUS ATTEMPT (needs fixing):
 {feedback}
 {_decl_guard}
 {_side_note}
+{_side_pref}
 {_seam_note}
 {_anti_reroll_note(anti_reroll_repeats)}
 HOW YOUR CODE IS TESTED: your snippet is spliced back into the full file and the
