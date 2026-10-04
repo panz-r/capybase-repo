@@ -3084,6 +3084,9 @@ def _terminal_error_attribution(events) -> tuple[int | None, bool]:
     return last_line, head
 
 
+_OUTPUT_TEST_PASS = os.environ.get("CAPYBASE_OUTPUT_TEST_PASS", "") == "1"
+
+
 def _is_working(r: "CaseResult") -> bool:
     """WORKING: compiling, marker-free, below the PASS bar, and preserving
     both sides' changes — a functioning both-features merge the oracle
@@ -3199,6 +3202,16 @@ def _verdict_chain(r: "CaseResult") -> str:
             verdict = "PASS"
         elif _is_working(r):
             verdict = "WORKING"
+            # S29-161c/T14: the project's own tests ACCEPTED the merge —
+            # the suite ran the real build against the real merge, which
+            # outranks the 0.90 jaccard proxy. A test-passing WORKING row
+            # at sim >= 0.70 reads PASS under the relabel (the 3-row
+            # population: jsonc-0004 0.858, sea-orm-0014 0.735, 0027
+            # 0.793). Default OFF pending the acceptance.
+            if (_OUTPUT_TEST_PASS
+                    and getattr(r, "output_tests", None) is True
+                    and (r.matches_oracle or 0.0) >= 0.70):
+                verdict = "PASS"
         elif r.matches_oracle >= 0.80:
             verdict = "NEAR_MATCH"
         else:
