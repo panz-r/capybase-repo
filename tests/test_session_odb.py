@@ -240,9 +240,9 @@ def test_refused_promotion_imports_nothing(
     assert not _ref_exists(repo, IMPORT_NAMESPACE)
 
 
-def test_flag_on_run_never_touches_tempdir(
+def test_run_never_touches_tempdir(
         py_repo_before_rebase):
-    """The isolated run's worktree lives in the session dir, not tempdir:
+    """The run's worktree lives in the session dir, not tempdir:
     its worktree admin entries are invisible to clean's main-repo
     ownership signals, so a tempdir tree would orphan after a crash's
     state-dir sweep. Nothing capybase-named may appear in tempdir."""

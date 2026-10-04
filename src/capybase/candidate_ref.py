@@ -202,7 +202,11 @@ def _matching_retained_candidate(
     if not root.is_dir():
         return None
     want = state["fingerprints"]
-    for sp in sorted(root.glob("*/session_state.json"), reverse=True):
+    # newest FIRST by mtime — lexicographic order is not temporal now
+    # that state dirs carry -2/-3 uniquifier suffixes (the base dir sorts
+    # after its suffixed siblings)
+    for sp in sorted(root.glob("*/session_state.json"),
+                     key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             prior = json.loads(sp.read_text())
         except Exception:  # noqa: BLE001
@@ -730,7 +734,8 @@ def _latest_candidate_state(repo: Path) -> Path | None:
     root = repo / CANDIDATES_DIR
     if not root.is_dir():
         return None
-    states = sorted(root.glob("*/session_state.json"), reverse=True)
+    states = sorted(root.glob("*/session_state.json"),
+                    key=lambda p: p.stat().st_mtime, reverse=True)
     for p in states:
         try:
             if json.loads(p.read_text()).get("outcome") == "success":
