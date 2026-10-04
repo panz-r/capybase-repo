@@ -21272,6 +21272,21 @@ class Orchestrator:
                     step_index=self.step, path=entry.path)
                 continue
             result.units_by_path[entry.path] = units
+            # S29-159b/T13: the EARLY whole-file-sides stash — the
+            # per-unit side-preference note needs the stage blobs at the
+            # PROMPT stage; the S28-245 stash only attached at the
+            # whole-file repair boundary, which the healthy per-unit
+            # flow never reaches (the T12 never-considered class).
+            try:
+                _early_sides, _early_base = _true_stage_sides(
+                    self.git, entry.path)
+                if _early_sides:
+                    _early = {**_early_sides, "base": _early_base}
+                    for _u in units:
+                        _u.structural_metadata.setdefault(
+                            "whole_file_sides", _early)
+            except Exception:  # noqa: BLE001 — the stash is advisory
+                pass
             # History-awareness (#history-3): stamp replay identity onto each
             # unit so history-aware components know which commit they're
             # resolving. The stopped-sha is read once per gather (cheap; it's a
