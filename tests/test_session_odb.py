@@ -159,6 +159,11 @@ def test_successful_run_retains_scratch_and_main_odb_unchanged(
     assert _ref_exists(repo, f"{ANCHORS_NAMESPACE}/{sid}/target")
     # THE invariant: the main ODB is unchanged by a retained run
     assert _odb_objects(repo) == before
+    # the state root is excluded from the USER's git status (the
+    # orchestrator's append lands in the scratch's exclude now — the
+    # session setup must cover the main repo's own)
+    assert ".rebase-agent/" in (
+        repo / ".git" / "info" / "exclude").read_text()
     # the state file carries the isolation shape
     state = json.loads(Path(report.state_path).read_text())
     assert state["scratch_repo"] == str(scratch)

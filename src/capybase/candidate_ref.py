@@ -244,6 +244,26 @@ def _create_session_odb(
     git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/source", source_oid)
     git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/target", target_oid)
     try:
+        # s27-89's .rebase-agent/ exclusion belongs to the MAIN repo: the
+        # state root (candidates + session dirs + this scratch) lives
+        # there, while the orchestrator's own append (it runs inside the
+        # scratch worktree) lands in the scratch's exclude and never
+        # reaches the user's `git status`. Idempotent, best-effort — its
+        # own failure never aborts the run.
+        try:
+            gx = git._run(["rev-parse", "--git-path", "info/exclude"],
+                          what="main info/exclude")
+            if gx.ok and gx.stdout.strip():
+                from pathlib import Path as _P
+                _ex = _P(git.repo) / gx.stdout.strip()
+                _ex.parent.mkdir(parents=True, exist_ok=True)
+                _txt = (_ex.read_text(encoding="utf-8", errors="replace")
+                        if _ex.exists() else "")
+                if ".rebase-agent/" not in _txt:
+                    with open(_ex, "a", encoding="utf-8") as _fh:
+                        _fh.write("\n.rebase-agent/\n")
+        except Exception:  # noqa: BLE001 — visibility is advisory
+            pass
         scratch = (Path(git.repo) / ".rebase-agent" / "sessions"
                    / session_id / "repo")
         scratch.parent.mkdir(parents=True, exist_ok=True)
@@ -318,8 +338,11 @@ def _import_closure(git: GitBackend, state: dict) -> tuple[str, str]:
     if not want or got != want:
         return "", (f"the imported ref reads {str(got)[:8]}, expected "
                     f"{want[:8]} — refusing (never imports blind)")
+    # The closure walk validates that every object of the imported
+    # history is present; rc is the only signal we need, and on a
+    # large history the full object list is not memory worth capturing.
     conn = git._run(["rev-list", "--objects", import_ref],
-                    what="walk the imported closure")
+                    what="walk the imported closure", capture=False)
     if not conn.ok:
         return "", ("the imported closure is incomplete "
                     f"({conn.stderr.strip()[:200]})")
