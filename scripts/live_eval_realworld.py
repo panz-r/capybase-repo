@@ -667,6 +667,9 @@ class CaseResult:
     # rows now do too — the merged table must see which trees the pass
     # rewired). None when the pass did not run or did nothing.
     dep_relax_rounds: list = None
+    # S29-149/T7: the gate-less marker-strip substitution count (0 when
+    # the fallback did not run — no residual regions, or the flag off).
+    marker_strip_regions: int = 0
     # FR2a flight recorder: the orchestrator's session_id (the per-case artifact
     # root under .rebase-agent/sessions/<session_id>/). Populated when
     # --preserve-flights copies the session dir out; None otherwise. The flight
@@ -980,6 +983,15 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
 # construction: the relax fires only when cargo metadata FAILS).
 # CAPYBASE_DEP_RELAX=0 disables.
 _DEP_RELAX = os.environ.get("CAPYBASE_DEP_RELAX", "1") != "0"
+# S29-149/T7: the gate-less marker-strip terminal fallback (default OFF;
+# the pilot is prusaslicer-0089). When a resolution escalates with
+# residual conflict regions in the final buffer and NO gate can run
+# (the prusaslicer GUI-stack class), each region takes its smaller
+# side — the minimal-change side — and the marker-free buffer is what
+# gets scored, preserved, and pinned (marker_strip_regions records the
+# substitution count). CAPYBASE_TERMINAL_MARKER_STRIP=1 enables.
+_TERMINAL_MARKER_STRIP = os.environ.get(
+    "CAPYBASE_TERMINAL_MARKER_STRIP", "") == "1"
 _DEP_RELAX_DIAG: dict[str, dict] = {}
 
 
@@ -3316,6 +3328,43 @@ def _oracle_exempt_errors(probe: dict | None) -> list[str]:
     return [s for s in (o.get("sig") or []) if s]
 
 
+def _strip_conflict_regions(content: str) -> tuple[str, int] | None:
+    """S29-149/T7: resolve every residual conflict region by taking its
+    SMALLER side (the minimal-change side; ties -> ours). The gate-less
+    terminal fallback for shapes where no gate can run (the
+    prusaslicer GUI-stack class): a marker-free buffer scores honestly
+    by sim instead of the row reading GATE_UNAVAILABLE on markers.
+    Returns (marker-free content, region count), or None when no
+    complete region exists (malformed markers -> don't touch)."""
+    lines = content.split("\n")
+    out: list[str] = []
+    regions = 0
+    i, n = 0, len(lines)
+    while i < n:
+        ln = lines[i]
+        if ln.startswith("<<<<<<<"):
+            j = i + 1
+            while j < n and not lines[j].startswith("======="):
+                j += 1
+            if j >= n:
+                return None
+            k = j + 1
+            while k < n and not lines[k].startswith(">>>>>>>"):
+                k += 1
+            if k >= n:
+                return None
+            ours, theirs = lines[i + 1:j], lines[j + 1:k]
+            out.extend(ours if len(ours) <= len(theirs) else theirs)
+            regions += 1
+            i = k + 1
+        else:
+            out.append(ln)
+            i += 1
+    if regions == 0:
+        return None
+    return "\n".join(out), regions
+
+
 def _preserve_final_buffer(orch, case, repo: Path, res) -> str:
     """S29-109: persist the case's final buffer and pin it on the row.
 
@@ -3567,6 +3616,16 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # both the session root and the flight carry it, and pin its sha
         # on the row.
         content = _preserve_final_buffer(orch, case, repo, res)
+        if (_TERMINAL_MARKER_STRIP and res.escalated and content
+                and "<<<<<<<" in content):
+            _stripped = _strip_conflict_regions(content)
+            if _stripped is not None:
+                content, _regions = _stripped
+                res.marker_strip_regions = _regions
+                try:
+                    (repo / case.path).write_text(content, encoding="utf-8")
+                except Exception:  # noqa: BLE001 — best-effort
+                    pass
         if flights_dir is not None and res.session_id:
             try:
                 import shutil
