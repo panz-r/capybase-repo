@@ -3,6 +3,18 @@
 Status: PROPOSED (sprint-28 candidate scope). This document analyzes the
 external proposal against the as-built system and stages the change.
 
+**UPDATE (sprint-29, the ODB-isolation arc): the storage model described
+below is SUPERSEDED.** The candidate mode now runs entirely inside a
+per-session scratch repo that borrows the main repository's objects via
+alternates (always on — the shared-ODB candidate path is removed): the
+candidate branch is scratch-internal, a discarded run is a plain `rm`
+with the main ODB never touched, and promotion imports the candidate's
+closure via a guarded narrow fetch before the compare-and-swap. See
+`src/capybase/candidate_ref.py` (the module docstring) and
+PLAN-LEDGER.md S29-164..168 for the arc. This document remains as the
+record of the original design and the acceptance-subsystem analysis,
+which still holds.
+
 ## Verdict
 
 **The proposal fits, and it completes capybase's own philosophy rather

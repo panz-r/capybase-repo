@@ -116,7 +116,7 @@ class CandidateReport:
                  f"{self.policy_tier})"
                  + (f" — {self.policy_reasons[0]}" if self.policy_reasons
                     else "")),
-                "  promote (P2 will automate; expected-OID CAS):",
+                "  promote (`capybase promote`; the expected-OID CAS):",
                 f"    git update-ref {self.source_ref_full} "
                 f"{self.candidate_oid} {self.source_oid}",
             ]
@@ -393,6 +393,15 @@ def run_candidate_rebase(
             break
         _uniq = ("-2" if _uniq == "" else
                  f"-{int(_uniq[1:]) + 1}")
+    # The candidate BRANCH is scratch-internal (the main repo never sees
+    # it), so the branch probe above cannot see a prior run's name — the
+    # retained STATE DIR is the namespace that must not collide. Probe it
+    # directly; a same-second --fresh rerun takes the next suffix.
+    while (Path(repo) / CANDIDATES_DIR
+           / f"{source_slug}@{ts}{_uniq}").exists():
+        _uniq = ("-2" if _uniq == "" else
+                 f"-{int(_uniq[1:]) + 1}")
+        report.candidate_ref = f"{base_ref}{_uniq}"
     state = {
         "mode": "candidate",
         "created": ts,
@@ -460,7 +469,11 @@ def run_candidate_rebase(
     scratch_git: GitBackend | None = None  # unbound until the scratch exists
     scratch_repo: Path | None = None
     pre_sid: str | None = None
-    candidate_dir = Path(repo) / CANDIDATES_DIR / f"{source_slug}@{ts}"
+    # The uniquifier (computed with the branch name above) guards BOTH
+    # namespaces: two same-second --fresh reruns must not collide on the
+    # retained state dir any more than on the branch name.
+    candidate_dir = (Path(repo) / CANDIDATES_DIR
+                     / f"{source_slug}@{ts}{_uniq}")
     try:
         # 3. The isolated run: pre-generate the session id (the anchors and
         # the scratch path hang off it), anchor the run in the MAIN repo,
@@ -726,11 +739,18 @@ def promote_candidate(
 ) -> PromoteResult:
     """Atomically promote a retained candidate onto its source ref.
 
-    The compare-and-swap: ``git update-ref <source> <candidate_oid>
+    For an isolated candidate (the only shape new runs produce), promotion
+    FIRST imports the candidate's closure from the retained scratch — a
+    guarded narrow fetch onto ``refs/capybase/import/<sid>`` — and only
+    then compares-and-swaps; the import is the one path capybase-produced
+    objects take into the main ODB, and it runs after every refusal gate.
+    The compare-and-swap itself: ``git update-ref <source> <candidate_oid>
     <expected_source_oid>`` — the promotion lands ONLY if the source
     ref still sits at the OID the candidate was tested from; any drift
     (the branch moved, another tool rewrote it) refuses with both OIDs
-    named. Never forces.
+    named. Never forces. A pre-isolation state (no ``scratch_repo``)
+    promotes directly — data compatibility with the removed shared-ODB
+    mode.
     """
     git = GitBackend(repo)
     repo_path = Path(repo)

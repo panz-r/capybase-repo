@@ -337,3 +337,30 @@ class TestCrashLeftoversAreCleanInventory:
         report = clean_capybase_state(repo)
         assert not report.refused
         assert not scratch.exists()
+
+
+def test_same_second_reruns_get_distinct_state_dirs(
+        py_repo_before_rebase, monkeypatch):
+    """The retained state dir carries the branch-name uniquifier: two
+    --fresh reruns in the SAME SECOND must not overwrite each other's
+    audit bundle."""
+    import capybase.candidate_ref as cref_mod
+    repo = py_repo_before_rebase["repo"]
+    real_strftime = cref_mod.time.strftime
+
+    def frozen(fmt, *a, **k):
+        # a constant timestamp for BOTH runs
+        return "20260101-000000" if "%Y" in fmt else real_strftime(fmt, *a, **k)
+
+    monkeypatch.setattr(cref_mod.time, "strftime", frozen)
+    first = _isolated_success(py_repo_before_rebase)
+    engine2 = ResolutionEngine(
+        _config(repo).model,
+        client=CyclingClient([_payload(py_repo_before_rebase["merged_block"])]))
+    second = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=engine2, reuse=False)
+    assert first.would_succeed and second.would_succeed
+    assert Path(first.state_path) != Path(second.state_path)
+    assert Path(first.state_path).is_file()
+    assert Path(second.state_path).is_file()
