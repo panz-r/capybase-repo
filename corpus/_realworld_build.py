@@ -229,6 +229,16 @@ C_TEST_COMMANDS: dict[str, str] = {
     "axum-history": "cargo test --quiet",
     "sea-orm-history": "cargo test --quiet",
     "tokio-history": "cargo test --quiet --lib",
+    # S29-163: duckdb's cmake registers NO ctest tests — the suite runs
+    # via the custom gtest runner at build/test/run (the Makefile's
+    # unittest target). The compound command builds the runner binary
+    # (incremental after the gate's build; the first build's cost rides
+    # the test timeout, which records None — never False) and runs it.
+    # VERIFIED on the duckdb-0014 tree: the binary builds (16MB) and
+    # the runner executes the real suite.
+    "duckdb-history": (
+        "cmake --build build --target unittest -j4 >/dev/null 2>&1; "
+        "build/test/run"),
 }
 
 
