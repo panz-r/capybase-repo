@@ -26,7 +26,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
+import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -36,8 +38,27 @@ from capybase.config import Config
 from capybase.git_backend import GitBackend, GitError
 from capybase.orchestrator import Orchestrator
 from capybase.preflight import run_rebase_preflight
+from capybase.session import new_session_id
 
 _log = logging.getLogger("capybase.candidate_ref")
+
+#: The session-ODB isolation flag (the ODB-isolation arc): under the flag
+#: the whole candidate run happens in a per-session scratch repo whose
+#: object store starts empty and borrows the real repo's via alternates,
+#: so a DISCARDED candidate never places its objects in the user's ODB
+#: and promotion (the narrow fetch import) is the only point where
+#: capybase-produced objects enter it. Default OFF — the flag-off world
+#: keeps the shared-ODB shape and clean's no-gc interim contract.
+SESSION_ODB = os.environ.get("CAPYBASE_SESSION_ODB", "0") == "1"
+
+#: Run-start protective refs (the main repo, pointing at ALREADY-existing
+#: objects — zero ODB growth): they keep source/target alive in the main
+#: ODB even if the user moves their branches mid-run, so the scratch's
+#: alternates-borrowed objects cannot be reclaimed underneath the run.
+ANCHORS_NAMESPACE = "refs/capybase/anchors"
+#: The promotion-import ref (the narrow fetch's landing ref; deleted after
+#: the CAS).
+IMPORT_NAMESPACE = "refs/capybase/import"
 
 #: Namespace for retained candidate branches. Distinct from the backup
 #: (safety copies) and dryrun (throwaway) namespaces so `git branch`
@@ -71,6 +92,9 @@ class CandidateReport:
     policy_decision: str = ""
     policy_tier: str = ""
     policy_reasons: list[str] = field(default_factory=list)
+    #: The retained session-ODB scratch (CAPYBASE_SESSION_ODB success): the
+    #: candidate's objects + branch live HERE, not in the main repo.
+    scratch_repo: str = ""
 
     def summary(self) -> str:
         if self.reused:
@@ -91,6 +115,12 @@ class CandidateReport:
                 f"  candidate @ {self.candidate_oid[:8]} "
                 f"({len(self.steps)} step(s), llm_calls={self.llm_calls})",
                 f"  audit bundle: {self.state_path}",
+            ]
+            if self.scratch_repo:
+                lines.append(
+                    f"  candidate repo: {self.scratch_repo} — inspect with "
+                    f"`git -C {self.scratch_repo} log {self.candidate_ref}`")
+            lines += [
                 (f"  POLICY: {self.policy_decision} (tier "
                  f"{self.policy_tier})"
                  + (f" — {self.policy_reasons[0]}" if self.policy_reasons
@@ -208,6 +238,97 @@ def _matching_retained_candidate(
     return None
 
 
+def _create_session_odb(
+    git: GitBackend, session_id: str, source_oid: str, target_oid: str,
+) -> tuple[GitBackend, Path]:
+    """The session-ODB scratch (CAPYBASE_SESSION_ODB): anchor the run in
+    the MAIN repo, then build an isolated repo whose object store starts
+    empty and borrows the main ODB via alternates. Returns (scratch, path).
+
+    The anchors point at ALREADY-existing objects (zero ODB growth) and
+    keep source/target alive even if the user moves their branches
+    mid-run — the scratch's borrowed objects must not be reclaimable
+    underneath a live run (the shared-clone hazard, named by git's docs).
+    """
+    git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/source", source_oid)
+    git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/target", target_oid)
+    scratch = (Path(git.repo) / ".rebase-agent" / "sessions"
+               / session_id / "repo")
+    scratch.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["git", "init", "-q", "-b", "main", str(scratch)],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise GitError(f"scratch repo init failed: {r.stderr.strip()}")
+    r = git._run(["rev-parse", "--git-path", "objects"],
+                 what="main odb path")
+    main_odb = (Path(git.repo) / r.stdout.strip()).resolve()
+    alt = scratch / ".git" / "objects" / "info" / "alternates"
+    alt.parent.mkdir(parents=True, exist_ok=True)
+    alt.write_text(f"{main_odb}\n", encoding="utf-8")
+    return GitBackend(scratch), scratch
+
+
+def _delete_anchors(git: GitBackend, session_id: str) -> None:
+    """Delete a session's anchor refs (best-effort — cleanup never masks
+    the primary outcome)."""
+    try:
+        out = git._run_ok(
+            ["for-each-ref", "--format=%(refname)",
+             f"{ANCHORS_NAMESPACE}/{session_id}"],
+            what="list session anchors")
+        refs = [r for r in out.splitlines() if r.strip()]
+    except Exception:  # noqa: BLE001
+        refs = [f"{ANCHORS_NAMESPACE}/{session_id}/source",
+                f"{ANCHORS_NAMESPACE}/{session_id}/target"]
+    for ref in refs:
+        try:
+            git.delete_ref(ref)
+        except Exception:  # noqa: BLE001
+            _log.debug("anchor %s already gone", ref, exc_info=True)
+
+
+def _import_closure(git: GitBackend, state: dict) -> tuple[str, str]:
+    """Import a retained isolation candidate's closure scratch -> main.
+
+    The narrow fetch transfers exactly the candidate's closure; the
+    verification chain (import ref == the expected candidate OID, closure
+    walk) runs BEFORE the main repo is mutated by the CAS. Returns
+    ``(import_ref, "")`` on success (or for the legacy shared-ODB shape,
+    which needs no import), ``("", reason)`` on refusal.
+    """
+    scratch = state.get("scratch_repo")
+    if not scratch:
+        return "", ""  # legacy shape — the candidate already lives in main
+    if not Path(scratch).is_dir():
+        return "", (f"the retained scratch repo is gone: {scratch} — "
+                    "re-run the candidate")
+    if git.git_version() < (2, 36):
+        v = ".".join(str(x) for x in git.git_version())
+        return "", (f"git {v} lacks the guarded fetch flags "
+                    "(--no-write-fetch-head / --no-auto-maintenance, "
+                    "git >= 2.36) — upgrade git to promote an isolated "
+                    "candidate")
+    import_ref = f"{IMPORT_NAMESPACE}/{state.get('session_id') or 'unknown'}"
+    cand_ref = state.get("candidate_ref") or "HEAD"
+    res = git._run(
+        ["fetch", "--no-tags", "--no-write-fetch-head",
+         "--no-auto-maintenance", scratch, f"{cand_ref}:{import_ref}"],
+        what="import candidate closure from the scratch")
+    if not res.ok:
+        return "", f"the closure import failed: {res.stderr.strip()[:300]}"
+    want = state.get("candidate_oid") or ""
+    got = git.resolve_ref(import_ref)
+    if not want or got != want:
+        return "", (f"the imported ref reads {str(got)[:8]}, expected "
+                    f"{want[:8]} — refusing (never imports blind)")
+    conn = git._run(["rev-list", "--objects", import_ref],
+                    what="walk the imported closure")
+    if not conn.ok:
+        return "", ("the imported closure is incomplete "
+                    f"({conn.stderr.strip()[:200]})")
+    return import_ref, ""
+
+
 def run_candidate_rebase(
     config: Config,
     repo: str | Path,
@@ -309,6 +430,7 @@ def run_candidate_rebase(
             report.candidate_ref = prior["candidate_ref"].removeprefix(
                 "refs/heads/")
             report.state_path = str(prior_path)
+            report.scratch_repo = prior.get("scratch_repo", "")
             _log.info(
                 "candidate reuse: %s matches all fingerprints",
                 prior_path)
@@ -334,25 +456,49 @@ def run_candidate_rebase(
 
     worktree_path: Path | None = None
     orch = None  # s27-84: bound at construction; the interrupt salvage reads it
+    scratch_git: GitBackend | None = None
+    scratch_repo: Path | None = None
+    pre_sid: str | None = None
     candidate_dir = Path(repo) / CANDIDATES_DIR / f"{source_slug}@{ts}"
     try:
-        # 3. Linked worktree on the candidate branch at the source OID.
-        worktree_path = Path(tempfile.mkdtemp(prefix="capybase-candidate-"))
-        res = git.add_worktree(
-            worktree_path, new_branch=report.candidate_ref,
-            start_point=report.source_oid)
-        if not res.ok:
-            raise GitError(f"worktree add failed: {res.stderr.strip()}")
+        if SESSION_ODB:
+            # The session-ODB cut-over: pre-generate the session id (the
+            # anchors and the scratch path hang off it), anchor the run in
+            # the MAIN repo, then worktree THE SCRATCH — every speculative
+            # object of the run lands in the scratch, never in the main ODB.
+            pre_sid = new_session_id()
+            scratch_git, scratch_repo = _create_session_odb(
+                git, pre_sid, report.source_oid, report.target_oid)
+            worktree_path = Path(tempfile.mkdtemp(prefix="capybase-candidate-"))
+            res = scratch_git.add_worktree(
+                worktree_path, new_branch=report.candidate_ref,
+                start_point=report.source_oid)
+            if not res.ok:
+                raise GitError(f"worktree add failed: {res.stderr.strip()}")
+            # Refs do NOT cross the alternates boundary — rebase onto the
+            # resolved OID (the state file keeps the human-readable target).
+            orch_target = report.target_oid
+        else:
+            # 3. Linked worktree on the candidate branch at the source OID.
+            worktree_path = Path(tempfile.mkdtemp(prefix="capybase-candidate-"))
+            res = git.add_worktree(
+                worktree_path, new_branch=report.candidate_ref,
+                start_point=report.source_oid)
+            if not res.ok:
+                raise GitError(f"worktree add failed: {res.stderr.strip()}")
+            orch_target = target
 
         # 4. The orchestrator's existing loop runs inside, unchanged.
         kwargs = {"repo": str(worktree_path)}
+        if pre_sid is not None:
+            kwargs["session_id"] = pre_sid
         if resolution_engine is not None:
             kwargs["resolution_engine"] = resolution_engine
         orch = Orchestrator(config, **kwargs)
         report.session_id = orch.session_id
         # s27-84: honor the CLI flags — the default candidate mode
         # silently ignored --no-interactive / --no-abort-on-escalation.
-        result = orch.rebase(target, autostash=autostash,
+        result = orch.rebase(orch_target, autostash=autostash,
                              abort_on_escalation=abort_on_escalation,
                              interactive=interactive)
         report.would_succeed = not result.escalated
@@ -413,10 +559,18 @@ def run_candidate_rebase(
                 orch.paths.root, candidate_dir / "session",
                 dirs_exist_ok=True)
         state["outcome"] = "success" if report.would_succeed else "escalated"
+        _run_git = scratch_git if scratch_git is not None else git
         if report.would_succeed:
             report.candidate_oid = _resolve_oid(
-                git, f"refs/heads/{report.candidate_ref}")
+                _run_git, f"refs/heads/{report.candidate_ref}")
             state["candidate_oid"] = report.candidate_oid
+        if scratch_repo is not None:
+            # The isolation shape: the candidate's objects + branch live in
+            # the retained scratch; promote imports them (the only path into
+            # the main ODB).
+            report.scratch_repo = str(scratch_repo)
+            state["scratch_repo"] = str(scratch_repo)
+            state["session_id"] = pre_sid
         state.setdefault("transitions", []).append({
             "name": "completed",
             "outcome": state["outcome"],
@@ -443,22 +597,46 @@ def run_candidate_rebase(
                     dirs_exist_ok=True)
         except Exception:  # noqa: BLE001 — salvage must never mask the interrupt
             pass
-        # The worktree is disposable in BOTH outcomes — the candidate
-        # branch lives in the shared object store; the audit bundle was
-        # copied out above (or salvaged just now). ORDER MATTERS: the
-        # branch deletion must come AFTER remove_worktree (git refuses -D
-        # on a branch checked out in a live worktree).
-        if worktree_path is not None and worktree_path.exists():
-            git.remove_worktree(worktree_path, force=True)
-        git.prune_worktrees()
-        # The in-worktree run's legacy machinery creates backup branches
-        # (capybase/backup/capybase-candidate-<id>@...) in the shared
-        # store — pointless in candidate mode (the source never moved),
-        # in BOTH outcomes. The candidate BRANCH is retained on success
-        # (the artifact) and deleted on escalation (nothing to promote).
-        _delete_candidate_refs(
-            git, report.candidate_ref,
-            delete_branch=not report.would_succeed)
+        # The worktree is disposable in BOTH outcomes — under the flag the
+        # candidate branch lives in the scratch (removed with the worktree's
+        # removal? no: it is retained for promotion or discarded whole);
+        # the audit bundle was copied out above (or salvaged just now).
+        # ORDER MATTERS: the branch deletion must come AFTER remove_worktree
+        # (git refuses -D on a branch checked out in a live worktree).
+        if scratch_git is not None:
+            if worktree_path is not None and worktree_path.exists():
+                scratch_git.remove_worktree(worktree_path, force=True)
+            scratch_git.prune_worktrees()
+            # The legacy in-run backup branches land in the SCRATCH —
+            # pointless in candidate mode (the source never moved); they
+            # die with the scratch on discard and are pruned from the
+            # retained scratch on success. The candidate BRANCH is
+            # scratch-internal: retained on success, gone with the
+            # scratch on escalation.
+            _delete_candidate_refs(
+                scratch_git, report.candidate_ref,
+                delete_branch=not report.would_succeed)
+            if not report.would_succeed:
+                # DISCARD: the scratch (every speculative object of the
+                # run) and the anchors go — rm, never git gc; the main
+                # ODB was never touched.
+                shutil.rmtree(scratch_repo, ignore_errors=True)
+                sid_parent = scratch_repo.parent
+                if sid_parent.is_dir() and not any(sid_parent.iterdir()):
+                    sid_parent.rmdir()
+                _delete_anchors(git, pre_sid)
+        else:
+            if worktree_path is not None and worktree_path.exists():
+                git.remove_worktree(worktree_path, force=True)
+            git.prune_worktrees()
+            # The in-worktree run's legacy machinery creates backup branches
+            # (capybase/backup/capybase-candidate-<id>@...) in the shared
+            # store — pointless in candidate mode (the source never moved),
+            # in BOTH outcomes. The candidate BRANCH is retained on success
+            # (the artifact) and deleted on escalation (nothing to promote).
+            _delete_candidate_refs(
+                git, report.candidate_ref,
+                delete_branch=not report.would_succeed)
         for _sig, _prev in _prev_handlers.items():
             try:
                 signal.signal(_sig, _prev)  # type: ignore[arg-type]
@@ -609,6 +787,14 @@ def promote_candidate(
         )
         return result
 
+    # The session-ODB shape: import the candidate's closure from the
+    # retained scratch BEFORE anything reads the main ODB — promotion is
+    # the only path capybase-produced objects take into the repository.
+    import_ref, import_err = _import_closure(git, state)
+    if import_err:
+        result.refused_reason = import_err
+        return result
+
     # The candidate commit must still exist.
     res = git._run(
         ["cat-file", "-e", f"{result.candidate_oid}^{{commit}}"],
@@ -616,7 +802,8 @@ def promote_candidate(
     if not res.ok:
         result.refused_reason = (
             f"candidate commit {result.candidate_oid[:8]} no longer exists "
-            "in the object store (was it gc'd?)"
+            "in the object store (was it gc'd, or is the retained scratch "
+            "gone?)"
         )
         return result
 
@@ -683,8 +870,26 @@ def promote_candidate(
         _log.debug("promote: state update failed", exc_info=True)
 
     # The candidate branch is consumed (its OID is reachable from the
-    # source now); delete unless asked to keep.
-    if not keep_ref:
+    # source now); delete unless asked to keep — but under the isolation
+    # shape the branch was scratch-internal and died with the scratch
+    # cleanup below.
+    if state.get("scratch_repo"):
+        try:
+            git.delete_ref(import_ref)
+        except Exception:  # noqa: BLE001 — cleanup never masks promotion
+            _log.debug("import ref already gone", exc_info=True)
+        if state.get("session_id"):
+            _delete_anchors(git, state["session_id"])
+        if keep_ref:
+            # --keep-ref under isolation: the ref lives in the scratch, so
+            # keeping it means keeping the scratch.
+            pass
+        else:
+            shutil.rmtree(state["scratch_repo"], ignore_errors=True)
+            sid_parent = Path(state["scratch_repo"]).parent
+            if sid_parent.is_dir() and not any(sid_parent.iterdir()):
+                sid_parent.rmdir()
+    elif not keep_ref:
         cand_ref = state.get("candidate_ref")
         if cand_ref:
             try:
@@ -781,7 +986,29 @@ def publish_candidate(
 
     # THE explicit-lease push. --force-with-lease=<ref>:<oid> refuses when
     # the remote ref is not exactly at the expected OID (it moved since
-    # the snapshot) — the CAS analogue for remotes.
+    # the snapshot) — the CAS analogue for remotes. Under the isolation
+    # shape the candidate's objects live in the retained scratch: push
+    # FROM THERE (the transfer reads the closure through the scratch's
+    # alternates and sends everything the remote needs — the main ODB is
+    # not involved until promote).
+    push_git = git
+    push_dest: str = result.remote
+    scratch = state.get("scratch_repo")
+    if scratch:
+        if not Path(scratch).is_dir():
+            result.refused_reason = (
+                f"the retained scratch repo is gone: {scratch} — "
+                "re-run the candidate")
+            return result
+        u = git._run(["remote", "get-url", result.remote],
+                     what="resolve remote url")
+        if not u.ok:
+            result.refused_reason = (
+                f"cannot resolve remote {result.remote!r}: "
+                f"{u.stderr.strip()[:200]}")
+            return result
+        push_git = GitBackend(scratch)
+        push_dest = u.stdout.strip()
     args = [
         "push", f"--force-with-lease={result.remote_ref}:"
         f"{result.expected_remote_oid}",
@@ -789,10 +1016,10 @@ def publish_candidate(
     if dry_run:
         args.append("--dry-run")
     args += [
-        result.remote,
+        push_dest,
         f"{result.candidate_oid}:{result.remote_ref}",
     ]
-    res = git._run(args, what="publish lease push")
+    res = push_git._run(args, what="publish lease push")
     if not res.ok:
         result.refused_reason = (
             f"lease push refused: {res.stderr.strip()[:200]} — the remote "

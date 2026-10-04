@@ -41,6 +41,11 @@ class SessionPaths:
         # packets + verdicts). Keyed by sha256(content)[:16] so identical
         # content dedupes across attempts and the hash is the replay key.
         self.comment_artifacts = self.root / "comment_artifacts"
+        # The session-ODB scratch (CAPYBASE_SESSION_ODB): an isolated repo
+        # whose object store starts empty and borrows the real repo's via
+        # alternates — every speculative object of the run lands here, the
+        # main ODB receives capybase objects only at promote.
+        self.repo = self.root / "repo"
 
     def mkdirs(self) -> None:
         for d in (

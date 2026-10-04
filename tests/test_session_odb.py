@@ -1,0 +1,255 @@
+"""The session-ODB isolation (CAPYBASE_SESSION_ODB) — the ODB-isolation
+arc's flag-gated build (T17+T18).
+
+The invariants under the flag:
+1. A DISCARDED run leaves the main ODB's object set IDENTICAL (the #11
+   regression invariant — discard = rm, never gc).
+2. A RETAINED (successful) run keeps every speculative object in the
+   scratch repo: the main ODB is still unchanged until PROMOTE.
+3. Promotion is the only import path: the narrow fetch lands the closure
+   on refs/capybase/import/<sid>, verified against the expected OID,
+   then the CAS; import ref + anchors + scratch are cleaned after.
+4. Publish pushes FROM THE SCRATCH (never imports).
+5. Crash-leftover state (anchors, import refs, retained scratches) is
+   ordinary clean inventory.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import capybase.candidate_ref as cr
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.candidate_ref import (
+    ANCHORS_NAMESPACE,
+    IMPORT_NAMESPACE,
+    promote_candidate,
+    publish_candidate,
+    run_candidate_rebase,
+)
+from capybase.cleanup import clean_capybase_state
+from capybase.config import Config
+from capybase.git_backend import GitBackend, GitError
+from capybase.resolution_engine import ResolutionEngine
+
+from tests.conftest import git
+
+
+class CyclingClient:
+    def __init__(self, responses: list[str]):
+        self.responses = list(responses)
+
+    def complete(self, messages, *, model, temperature, max_tokens, json_mode):
+        if len(self.responses) > 1:
+            return LLMResponse(text=self.responses.pop(0))
+        return LLMResponse(text=self.responses[0])
+
+
+class FailingClient:
+    def complete(self, messages, *, model, temperature, max_tokens, json_mode):
+        return LLMResponse(text=json.dumps(
+            {"resolved_text": "    x\n<<<<<<< still\n"}))
+
+
+def _config(repo: Path) -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    return cfg
+
+
+def _payload(text: str) -> str:
+    return json.dumps(
+        {"resolved_text": text, "explanation": "merge",
+         "self_reported_confidence": 0.8})
+
+
+@pytest.fixture
+def odb_flag(monkeypatch):
+    monkeypatch.setattr(cr, "SESSION_ODB", True)
+
+
+def _odb_objects(repo: Path) -> set[str]:
+    r = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch-all-objects",
+         "--batch-check=%(objectname)"],
+        capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return set(r.stdout.split())
+
+
+def _ref_exists(repo: Path, ref: str) -> bool:
+    return git(repo, "rev-parse", "--verify", "--quiet", ref,
+               check=False).returncode == 0
+
+
+def _isolated_success(py_repo_before_rebase) -> object:
+    """A successful flag-on candidate run over the standard fixture."""
+    repo = py_repo_before_rebase["repo"]
+    engine = ResolutionEngine(
+        _config(repo).model,
+        client=CyclingClient([_payload(py_repo_before_rebase["merged_block"])]))
+    report = run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine)
+    assert report.would_succeed, report.summary()
+    return report
+
+
+def test_rail_admits_odb_namespaces(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "c")
+    oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "update-ref", f"{ANCHORS_NAMESPACE}/s1/source", oid)
+    git(repo, "update-ref", f"{IMPORT_NAMESPACE}/s1", oid)
+    g = GitBackend(repo)
+    g.delete_ref(f"{ANCHORS_NAMESPACE}/s1/source")
+    g.delete_ref(f"{IMPORT_NAMESPACE}/s1")
+    assert not _ref_exists(repo, f"{ANCHORS_NAMESPACE}/s1/source")
+    # the rail still guards the user's branches
+    with pytest.raises(GitError):
+        g.delete_ref("refs/heads/main")
+
+
+def test_discarded_run_leaves_main_odb_unchanged(
+        py_repo_before_rebase, odb_flag):
+    """THE #11 invariant: a discarded (escalated) isolated run leaves the
+    main ODB's object set byte-identical — discard = rm, never gc."""
+    repo = py_repo_before_rebase["repo"]
+    feat_before = git(repo, "rev-parse", "feat").stdout.strip()
+    before = _odb_objects(repo)
+    engine = ResolutionEngine(
+        _config(repo).model, client=FailingClient())
+    report = run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine)
+    assert report.escalated, report.summary()
+    assert _odb_objects(repo) == before
+    assert git(repo, "rev-parse", "feat").stdout.strip() == feat_before
+    # anchors + scratch discarded with the run
+    sessions = repo / ".rebase-agent" / "sessions"
+    assert not sessions.exists() or not any(sessions.iterdir())
+    assert not _ref_exists(repo, ANCHORS_NAMESPACE)
+    # no capybase branch ever existed in the main repo
+    assert not git(repo, "branch", "--list",
+                   "capybase/*", check=False).stdout.strip()
+
+
+def test_successful_run_retains_scratch_and_main_odb_unchanged(
+        py_repo_before_rebase, odb_flag):
+    """Retention ≠ import: the successful candidate sits in the scratch;
+    the main ODB receives NOTHING until promote."""
+    repo = py_repo_before_rebase["repo"]
+    before = _odb_objects(repo)
+    report = _isolated_success(py_repo_before_rebase)
+    assert report.scratch_repo
+    scratch = Path(report.scratch_repo)
+    assert scratch.is_dir()
+    # the candidate branch is scratch-internal
+    in_scratch = git(scratch, "branch", "--list",
+                     "capybase/candidate/*").stdout
+    assert in_scratch.strip()
+    assert not git(repo, "branch", "--list", "capybase/*",
+                   check=False).stdout.strip()
+    # anchors exist in the main repo, pointing at the run's OIDs
+    sid = report.session_id
+    assert _ref_exists(repo, f"{ANCHORS_NAMESPACE}/{sid}/source")
+    assert _ref_exists(repo, f"{ANCHORS_NAMESPACE}/{sid}/target")
+    # THE invariant: the main ODB is unchanged by a retained run
+    assert _odb_objects(repo) == before
+    # the state file carries the isolation shape
+    state = json.loads(Path(report.state_path).read_text())
+    assert state["scratch_repo"] == str(scratch)
+    assert state["session_id"] == sid
+    assert state["candidate_oid"] == report.candidate_oid
+
+
+def test_promote_imports_closure_and_cleans(
+        py_repo_before_rebase, odb_flag):
+    repo = py_repo_before_rebase["repo"]
+    report = _isolated_success(py_repo_before_rebase)
+    feat_before = git(repo, "rev-parse", "feat").stdout.strip()
+    result = promote_candidate(repo, state_path=report.state_path,
+                               approve=True)
+    assert result.promoted, result.summary()
+    assert git(repo, "rev-parse", "feat").stdout.strip() \
+        == report.candidate_oid
+    assert feat_before == result.source_oid_before
+    # cleanup: import ref, anchors, scratch all gone
+    assert not _ref_exists(repo, IMPORT_NAMESPACE)
+    assert not _ref_exists(repo, f"{ANCHORS_NAMESPACE}/{report.session_id}")
+    assert not Path(report.scratch_repo).exists()
+    # the promoted closure is reachable from the source branch
+    assert report.candidate_oid in _odb_objects(repo)
+
+
+def test_publish_pushes_from_scratch_without_importing(
+        py_repo_before_rebase, odb_flag):
+    repo = py_repo_before_rebase["repo"]
+    report = _isolated_success(py_repo_before_rebase)
+    before = _odb_objects(repo)
+    # a remote with feat at its current oid (the lease's expectation)
+    bare = repo.parent / "remote.git"
+    git(repo.parent, "init", "-q", "--bare", "remote.git")
+    git(repo, "remote", "add", "origin", str(bare))
+    git(repo, "push", "-q", "origin", "feat")
+    expected = git(bare, "rev-parse", "feat").stdout.strip()
+    state_path = Path(report.state_path)
+    state = json.loads(state_path.read_text())
+    state["remote"] = "origin"
+    state["expected_remote_oid"] = expected
+    state_path.write_text(json.dumps(state, indent=2))
+    result = publish_candidate(repo, state_path=str(state_path),
+                               approve=True)
+    assert result.published, result.summary()
+    # the remote carries the candidate AND its full closure (the base
+    # objects transferred through the scratch's alternates)
+    assert git(bare, "rev-parse", "feat").stdout.strip() \
+        == report.candidate_oid
+    assert git(bare, "cat-file", "-e",
+               f"{report.source_oid}^{{commit}}").returncode == 0
+    # publish NEVER imports: the main ODB is untouched
+    assert _odb_objects(repo) == before
+    assert Path(report.scratch_repo).exists()  # retained until promote
+
+
+class TestCrashLeftoversAreCleanInventory:
+    """Crash boundaries leave ordinary clean inventory (plan test #10)."""
+
+    def test_clean_removes_anchors_import_refs_and_reflogs(self, tmp_path):
+        repo = tmp_path / "r"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "core.logAllRefUpdates", "always")
+        git(repo, "commit", "-q", "--allow-empty", "-m", "c")
+        oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+        git(repo, "update-ref", f"{ANCHORS_NAMESPACE}/s9/source", oid)
+        git(repo, "update-ref", f"{ANCHORS_NAMESPACE}/s9/target", oid)
+        git(repo, "update-ref", f"{IMPORT_NAMESPACE}/s9", oid)
+        assert (repo / ".git" / "logs" / "refs" / "capybase").exists()
+        report = clean_capybase_state(repo)
+        assert not report.refused
+        assert not _ref_exists(repo, ANCHORS_NAMESPACE)
+        assert not _ref_exists(repo, IMPORT_NAMESPACE)
+        assert not (repo / ".git" / "logs" / "refs" / "capybase").exists()
+        # the user's own objects/branches untouched
+        assert _ref_exists(repo, "main")
+
+    def test_clean_removes_retained_scratch(self, tmp_path):
+        repo = tmp_path / "r"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        scratch = repo / ".rebase-agent" / "sessions" / "sid1" / "repo"
+        scratch.mkdir(parents=True)
+        git(scratch, "init", "-q", "-b", "main")
+        report = clean_capybase_state(repo)
+        assert not report.refused
+        assert not scratch.exists()

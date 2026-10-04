@@ -950,7 +950,17 @@ def _run_status(
         lines.append("session       : <none> (no capybase sessions in this repo)")
     else:
         paths = SessionPaths(sid, repo_root)
-        events = Journal(paths).read_events()
+        isolated = not paths.journal.exists() and paths.repo.is_dir()
+        if isolated:
+            # The session-ODB shape: a retained isolated candidate (the
+            # scratch repo — the journal lived in the discarded worktree).
+            lines.append(
+                f"session       : {sid} (retained isolated candidate)")
+            lines.append(f"  scratch     : {paths.repo}")
+            lines.append("  inspect     : git -C "
+                         f".rebase-agent/sessions/{sid}/repo log --all")
+            lines.append("  promote with `capybase promote`; clean removes it")
+        events = [] if isolated else Journal(paths).read_events()
         lines.append(f"session       : {sid} ({len(events)} events)")
         if events:
             # Pull key facts from the journal events.

@@ -386,8 +386,10 @@ class GitBackend:
         """Delete a ref, restricted to capybase's own namespaces (safety rail).
 
         Allows ``refs/heads/capybase/backup/``, ``refs/heads/capybase/candidate/``
-        (candidate-ref mode's retained branches) and ``refs/rebase-agent/``
-        (internal recovery refs — ``capybase clean`` removes those too).
+        (candidate-ref mode's retained branches), ``refs/rebase-agent/``
+        (internal recovery refs — ``capybase clean`` removes those too), and
+        the session-ODB namespaces ``refs/capybase/anchors/`` + ``refs/capybase/
+        import/`` (run-start protective refs and promotion-import refs).
         Refuses anything else so a stray call can never delete the user's
         real branches. Raises :class:`GitError` on a namespace violation.
         """
@@ -398,13 +400,15 @@ class GitBackend:
             "refs/heads/capybase/candidate/",
             "refs/heads/capybase/dryrun/",
             "refs/rebase-agent/",
+            "refs/capybase/anchors/",
+            "refs/capybase/import/",
         )
         if not full.startswith(allowed):
             raise GitError(
                 f"delete_ref refuses to delete {ref!r}: only capybase's own "
                 "namespaces (capybase/backup, capybase/candidate, "
-                "capybase/dryrun, refs/rebase-agent) may be deleted via "
-                "this method"
+                "capybase/dryrun, refs/rebase-agent, refs/capybase/anchors, "
+                "refs/capybase/import) may be deleted via this method"
             )
         self._run_ok(["update-ref", "-d", full], what=f"delete ref {full}")
 

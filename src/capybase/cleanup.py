@@ -7,6 +7,9 @@ everything else is scaffolding this module removes:
 - ``refs/heads/capybase/*`` — candidate, dryrun, and backup branches
   (the whole capybase branch namespace)
 - ``refs/rebase-agent/<session>/*`` — internal recovery/step refs
+- ``refs/capybase/anchors/<session>/*`` + ``refs/capybase/import/<session>``
+  — the session-ODB protective and promotion-import refs
+  (CAPYBASE_SESSION_ODB)
 - linked worktrees OWNED by capybase — identified crash-proof by ANY of
   three signals (branch under ``refs/heads/capybase/*``, admin entry
   name, worktree path prefix), so a crash that deleted the branch or a
@@ -373,7 +376,8 @@ def clean_capybase_state(
         else:  # candidate (and anything future under capybase/)
             report.candidate_branches.append(b)
     rec = git._run_ok(
-        ["for-each-ref", "--format=%(refname)", "refs/rebase-agent"],
+        ["for-each-ref", "--format=%(refname)", "refs/rebase-agent",
+         "refs/capybase/anchors", "refs/capybase/import"],
         what="list recovery refs")
     report.recovery_refs = [r for r in rec.splitlines() if r.strip()]
     report.worktrees = _owned_worktrees(git, repo)
@@ -391,12 +395,20 @@ def clean_capybase_state(
                         what=f"remove worktree {wt}")
     git.prune_worktrees()
 
-    # Branches + recovery refs (delete_ref's namespace rail is the guard).
+    # Branches + recovery refs (delete_ref's namespace rail is the guard;
+    # refs/capybase/{anchors,import} are the session-ODB namespaces).
     for short in (report.candidate_branches + report.dryrun_branches
                   + report.backup_branches):
         git.delete_ref(short)
     for ref in report.recovery_refs:
         git.delete_ref(ref)
+
+    # Session-ODB anchor reflogs: only repos configured with
+    # core.logAllRefUpdates=always create them. Delete capybase's OWN
+    # reflog tree by exact path — never a global expiry.
+    capy_logs = repo / ".git" / "logs" / "refs" / "capybase"
+    if capy_logs.is_dir():
+        shutil.rmtree(capy_logs, ignore_errors=True)
 
     # On-disk state root.
     if state_dir.exists():
