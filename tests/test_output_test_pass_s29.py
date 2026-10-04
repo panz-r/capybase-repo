@@ -42,9 +42,15 @@ def test_test_passing_working_row_reads_pass(monkeypatch):
     assert _M._verdict_chain(_row(0.858)) == "PASS"
 
 
-def test_flag_off_stays_working(monkeypatch):
+def test_flag_explicit_off_stays_working(monkeypatch):
+    """S29-161d: the default is ON (the acceptance); the explicit 0
+    disables."""
     monkeypatch.setattr(_M, "_OUTPUT_TEST_PASS", False)
     assert _M._verdict_chain(_row(0.735)) == "WORKING"
+
+
+def test_default_on_reads_pass():
+    assert _M._verdict_chain(_row(0.735)) == "PASS"
 
 
 def test_sub_070_stays_working(monkeypatch):

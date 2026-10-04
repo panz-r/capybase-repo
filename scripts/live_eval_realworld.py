@@ -3084,7 +3084,10 @@ def _terminal_error_attribution(events) -> tuple[int | None, bool]:
     return last_line, head
 
 
-_OUTPUT_TEST_PASS = os.environ.get("CAPYBASE_OUTPUT_TEST_PASS", "") == "1"
+# S29-161d: default ON after the acceptance (3/3 PASS — jsonc-0004
+# 0.858, sea-orm-0014 0.735, sea-orm-0027 0.793; the tests passed
+# in-run on every row). CAPYBASE_OUTPUT_TEST_PASS=0 disables.
+_OUTPUT_TEST_PASS = os.environ.get("CAPYBASE_OUTPUT_TEST_PASS", "1") != "0"
 
 
 def _is_working(r: "CaseResult") -> bool:
