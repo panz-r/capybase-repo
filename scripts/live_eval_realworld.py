@@ -719,6 +719,9 @@ class CaseResult:
     # verdict regardless of preservation (tests pass = un-gameable merge
     # value: capybase never writes tests). None = no command / couldn't run.
     output_tests: bool | None = None
+    # S29-163: the ran-None rows were undiagnosable — the test output
+    # was pattern-checked and dropped. The tail rides the row.
+    output_tests_detail: str = ""
     # Sprint-20 S20.2: toolchain-era preflight — both pristine sides AND
     # the oracle fail the real gate with identical compile-error
     # signatures (un-passable under this toolchain; the tokio-0109
@@ -3813,6 +3816,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             try:
                 _tp = _run_shell_tree(_test_cmd, cwd=str(repo), timeout=900)
                 _t_out = (_tp.stderr or "") + (_tp.stdout or "")
+                _output_tests_detail = _t_out[-600:]
                 if ("timed out after" in _t_out
                         or getattr(_tp, "timed_out", False)):
                     output_tests_result = None
@@ -3847,6 +3851,10 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     res.api_drift = api_drift_result
     res.api_drift_evidence = api_drift_evidence
     res.output_tests = output_tests_result
+    # S29-163: the ran-None diagnosis rides the row (the harvest's None
+    # rows were undiagnosable — the output was pattern-checked and
+    # dropped).
+    res.output_tests_detail = _output_tests_detail
     res.marker_free = not _contains_markers(content) if content else False
     # Non-code files (markdown, lockfiles, prose): marker-free is the only
     # structural gate. Brace-balance on prose rejects perfect merges — a

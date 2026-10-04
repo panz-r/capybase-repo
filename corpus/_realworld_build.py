@@ -211,7 +211,14 @@ def run_command_at_worktree(
 #: preservation-based WORKING rule still applies). Bounded by the probe's
 #: timeout; suites that cannot run in the sandbox fail honestly to None.
 C_TEST_COMMANDS: dict[str, str] = {
-    "jsonc-history": "ctest --test-dir build --output-on-failure",
+    # S29-163: the command SELF-CONFIGURES — the harvest's ran-None
+    # class: ctest on a never-configured build dir, and the era cmake
+    # needs the policy floor (S29-163's offline diagnosis: jsonc-0004's
+    # suite passes 22/22 in 12.6s once configured).
+    "jsonc-history": (
+        "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "
+        ">/dev/null 2>&1 && cmake --build build -j4 >/dev/null 2>&1 "
+        "&& ctest --test-dir build --output-on-failure"),
     # D9 (s27): redis's TCL suite runs on system tclsh against the built
     # binaries — VERIFIED on a materialized tree (era flag build, then
     # './runtest --single unit/type/string' all-pass). The full suite is
