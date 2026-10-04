@@ -237,8 +237,9 @@ C_TEST_COMMANDS: dict[str, str] = {
     # VERIFIED on the duckdb-0014 tree: the binary builds (16MB) and
     # the runner executes the real suite.
     "duckdb-history": (
-        "cmake --build build --target unittest -j4 >/dev/null 2>&1; "
-        "build/test/run"),
+        "cmake --build build --target unittest -j4 >/dev/null 2>&1 "
+        "&& { build/test/run; exit $?; } "
+        "|| { echo 'error: could not find `cargo`'; exit 1; }"),
 }
 
 
