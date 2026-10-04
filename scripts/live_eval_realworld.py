@@ -3808,6 +3808,11 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # infrastructure failure records None (not False) — an unrunnable
         # suite says nothing about the merge.
         output_tests_result: bool | None = None
+        # S29-163b fix: the tail initializes BEFORE the gate — rows
+        # without a registered command never enter it, and the row
+        # assignment below must not UnboundLocalError on them (the T4
+        # slice caught this live: four SETUP_FAILED rows).
+        _output_tests_detail = ""
         _test_cmd = C_TEST_COMMANDS.get(case.dataset, "")
         if (_test_cmd and content and not res.escalated
                 and not _contains_markers(content)
