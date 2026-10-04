@@ -176,6 +176,13 @@ def test_promote_imports_closure_and_cleans(
     repo = py_repo_before_rebase["repo"]
     report = _isolated_success(py_repo_before_rebase)
     feat_before = git(repo, "rev-parse", "feat").stdout.strip()
+
+    def _reachable(r):
+        out = subprocess.run(
+            ["git", "-C", str(r), "rev-list", "--objects", "--all"],
+            capture_output=True, text=True)
+        return set(out.stdout.split())
+    _reachable_set_before = _reachable(repo)
     result = promote_candidate(repo, state_path=report.state_path,
                                approve=True)
     assert result.promoted, result.summary()
@@ -188,6 +195,22 @@ def test_promote_imports_closure_and_cleans(
     assert not Path(report.scratch_repo).exists()
     # the promoted closure is reachable from the source branch
     assert report.candidate_oid in _odb_objects(repo)
+    # plan test #12, strict form: the ONLY newly-reachable objects are
+    # the promoted history's own — nothing foreign entered the reachable
+    # set (the import ref is gone; the CAS moved exactly one ref)
+    def _reachable(r):
+        out = subprocess.run(
+            ["git", "-C", str(r), "rev-list", "--objects", "--all"],
+            capture_output=True, text=True)
+        return set(out.stdout.split())
+    delta = _reachable(repo) - _reachable_set_before
+    closure = set(subprocess.run(
+        ["git", "-C", str(repo), "rev-list", "--objects",
+         report.candidate_oid],
+        capture_output=True, text=True).stdout.split())
+    assert delta, "the promotion must add the candidate's history"
+    assert delta <= closure
+    assert report.candidate_oid in delta
 
 
 def test_publish_pushes_from_scratch_without_importing(
