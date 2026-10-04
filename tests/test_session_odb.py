@@ -221,6 +221,96 @@ def test_publish_pushes_from_scratch_without_importing(
     assert Path(report.scratch_repo).exists()  # retained until promote
 
 
+def test_refused_promotion_imports_nothing(
+        py_repo_before_rebase, odb_flag):
+    """Every refusal gate runs BEFORE the import: a tier-B promotion
+    without --approve must not leave the closure in the main ODB."""
+    repo = py_repo_before_rebase["repo"]
+    report = _isolated_success(py_repo_before_rebase)
+    before = _odb_objects(repo)
+    state_path = Path(report.state_path)
+    state = json.loads(state_path.read_text())
+    state["policy"] = {"decision": "PROPOSE_FOR_REVIEW", "tier": "B",
+                       "reasons": ["review required"]}
+    state_path.write_text(json.dumps(state, indent=2))
+    result = promote_candidate(repo, state_path=str(state_path))
+    assert not result.promoted
+    assert "acceptance policy" in result.refused_reason
+    # the invariant held: nothing was imported
+    assert _odb_objects(repo) == before
+    assert not _ref_exists(repo, IMPORT_NAMESPACE)
+
+
+def test_flag_on_run_never_touches_tempdir(
+        py_repo_before_rebase, odb_flag):
+    """The isolated run's worktree lives in the session dir, not tempdir:
+    its worktree admin entries are invisible to clean's main-repo
+    ownership signals, so a tempdir tree would orphan after a crash's
+    state-dir sweep. Nothing capybase-named may appear in tempdir."""
+    import tempfile as tf
+    repo = py_repo_before_rebase["repo"]
+
+    def capy_names():
+        return {p.name for p in Path(tf.gettempdir()).iterdir()
+                if p.name.startswith("capybase-")}
+
+    before = capy_names()
+    engine = ResolutionEngine(
+        _config(repo).model, client=FailingClient())
+    run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine)
+    assert capy_names() == before
+
+
+def test_scratch_init_failure_cleans_anchors(
+        py_repo_before_rebase, odb_flag, monkeypatch):
+    """A scratch that never comes up must not leak the protective
+    anchor refs."""
+    repo = py_repo_before_rebase["repo"]
+    real_run = subprocess.run
+
+    def selective(args, *a, **k):
+        if isinstance(args, list) and "init" in args and "main" in args:
+            raise RuntimeError("simulated init failure")
+        return real_run(args, *a, **k)
+
+    monkeypatch.setattr(cr.subprocess, "run", selective)
+    engine = ResolutionEngine(
+        _config(repo).model, client=CyclingClient([_payload("x")]))
+    with pytest.raises(RuntimeError):
+        run_candidate_rebase(
+            _config(repo), repo, "main", resolution_engine=engine)
+    assert not _ref_exists(repo, ANCHORS_NAMESPACE)
+
+
+def test_cas_race_rolls_back_import(
+        py_repo_before_rebase, odb_flag, monkeypatch):
+    """The drift race between the check and the CAS: the transient import
+    ref rolls back (the scratch + anchors survive — the candidate stays
+    retainable; the imported objects age out unreferenced)."""
+    from capybase.git_backend import GitResult
+    repo = py_repo_before_rebase["repo"]
+    report = _isolated_success(py_repo_before_rebase)
+    real_run = GitBackend._run
+
+    def failing(self, args, **k):
+        if args[:2] == ["update-ref", "refs/heads/feat"]:
+            return GitResult(ok=False, returncode=1, stdout="",
+                             stderr="reference updated unexpectedly")
+        return real_run(self, args, **k)
+
+    monkeypatch.setattr(GitBackend, "_run", failing)
+    result = promote_candidate(repo, state_path=report.state_path,
+                               approve=True)
+    assert not result.promoted
+    assert "update-ref refused" in result.refused_reason
+    assert not _ref_exists(repo, IMPORT_NAMESPACE)
+    # the retained artifact survives the refusal
+    assert Path(report.scratch_repo).exists()
+    assert _ref_exists(
+        repo, f"{ANCHORS_NAMESPACE}/{report.session_id}/source")
+
+
 class TestCrashLeftoversAreCleanInventory:
     """Crash boundaries leave ordinary clean inventory (plan test #10)."""
 

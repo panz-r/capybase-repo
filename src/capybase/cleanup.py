@@ -16,7 +16,9 @@ everything else is scaffolding this module removes:
   reboot that wiped the temp dir still leaves a recognizable owner;
   stale registrations are pruned
 - ``.rebase-agent/`` — audit bundles, sessions, journals, prompts,
-  file snapshots (gitignored, but a trace nonetheless)
+  file snapshots (gitignored, but a trace nonetheless); under
+  CAPYBASE_SESSION_ODB this also holds the retained scratch repos
+  with every speculative object of their runs
 
 The OBJECT STORE is never touched: no ``git reflog expire``, no
 ``git gc``. Deleting capybase's branches and worktrees already unpins

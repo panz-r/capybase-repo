@@ -252,19 +252,25 @@ def _create_session_odb(
     """
     git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/source", source_oid)
     git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/target", target_oid)
-    scratch = (Path(git.repo) / ".rebase-agent" / "sessions"
-               / session_id / "repo")
-    scratch.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(["git", "init", "-q", "-b", "main", str(scratch)],
-                       capture_output=True, text=True, timeout=60)
-    if r.returncode != 0:
-        raise GitError(f"scratch repo init failed: {r.stderr.strip()}")
-    r = git._run(["rev-parse", "--git-path", "objects"],
-                 what="main odb path")
-    main_odb = (Path(git.repo) / r.stdout.strip()).resolve()
-    alt = scratch / ".git" / "objects" / "info" / "alternates"
-    alt.parent.mkdir(parents=True, exist_ok=True)
-    alt.write_text(f"{main_odb}\n", encoding="utf-8")
+    try:
+        scratch = (Path(git.repo) / ".rebase-agent" / "sessions"
+                   / session_id / "repo")
+        scratch.parent.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(["git", "init", "-q", "-b", "main", str(scratch)],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise GitError(f"scratch repo init failed: {r.stderr.strip()}")
+        r = git._run(["rev-parse", "--git-path", "objects"],
+                     what="main odb path")
+        main_odb = (Path(git.repo) / r.stdout.strip()).resolve()
+        alt = scratch / ".git" / "objects" / "info" / "alternates"
+        alt.parent.mkdir(parents=True, exist_ok=True)
+        alt.write_text(f"{main_odb}\n", encoding="utf-8")
+    except BaseException:
+        # never leak the anchors: a scratch that never came up means no
+        # run is borrowing anything — the protective refs are pointless
+        _delete_anchors(git, session_id)
+        raise
     return GitBackend(scratch), scratch
 
 
@@ -341,6 +347,11 @@ def run_candidate_rebase(
     interactive: bool = True,
 ) -> CandidateReport:
     """Run the entire rebase on a candidate branch; never touch the source.
+
+    Under ``CAPYBASE_SESSION_ODB=1`` the whole run is isolated in a
+    per-session scratch repo (see the module constants): a discarded
+    candidate's objects never enter the main ODB, and promotion imports
+    them as the only path in.
 
     Raises :class:`~capybase.git_backend.GitError` only on a blocking
     preflight failure (before any worktree exists). Escalations are normal
@@ -469,7 +480,13 @@ def run_candidate_rebase(
             pre_sid = new_session_id()
             scratch_git, scratch_repo = _create_session_odb(
                 git, pre_sid, report.source_oid, report.target_oid)
-            worktree_path = Path(tempfile.mkdtemp(prefix="capybase-candidate-"))
+            # The worktree lives INSIDE the session dir, not tempdir: the
+            # scratch's worktree admin entries are invisible to clean's
+            # main-repo ownership signals, so a crash leftover would
+            # orphan the tree after the state-dir sweep. In-session
+            # placement makes every crash shape cleanup-complete by
+            # construction (the sweep takes the whole session dir).
+            worktree_path = scratch_repo.parent / "wt"
             res = scratch_git.add_worktree(
                 worktree_path, new_branch=report.candidate_ref,
                 start_point=report.source_oid)
@@ -717,6 +734,18 @@ def _latest_candidate_state(repo: Path) -> Path | None:
     return None
 
 
+def _rollback_import(git: GitBackend, import_ref: str) -> None:
+    """Best-effort removal of the transient import ref after a post-import
+    refusal (the scratch + anchors stay — the candidate remains
+    retainable; the imported objects simply age out unreferenced)."""
+    if not import_ref:
+        return
+    try:
+        git.delete_ref(import_ref)
+    except Exception:  # noqa: BLE001 — rollback never masks the refusal
+        _log.debug("import-ref rollback failed", exc_info=True)
+
+
 def promote_candidate(
     repo: str | Path,
     *,
@@ -787,31 +816,12 @@ def promote_candidate(
         )
         return result
 
-    # The session-ODB shape: import the candidate's closure from the
-    # retained scratch BEFORE anything reads the main ODB — promotion is
-    # the only path capybase-produced objects take into the repository.
-    import_ref, import_err = _import_closure(git, state)
-    if import_err:
-        result.refused_reason = import_err
-        return result
-
-    # The candidate commit must still exist.
-    res = git._run(
-        ["cat-file", "-e", f"{result.candidate_oid}^{{commit}}"],
-        what="verify candidate commit")
-    if not res.ok:
-        result.refused_reason = (
-            f"candidate commit {result.candidate_oid[:8]} no longer exists "
-            "in the object store (was it gc'd, or is the retained scratch "
-            "gone?)"
-        )
-        return result
-
-
     # The acceptance policy gates promotion (the design's tier table):
     # AUTO_APPLY promotes; PROPOSE_FOR_REVIEW / STOP require the human's
     # explicit --approve (the review act). "Unknown is not pass" — a
     # candidate whose oracles could not run never silently lands.
+    # ORDER: every refusal gate runs BEFORE the import — a refused
+    # promotion must not leave the closure in the main ODB.
     _policy = state.get("policy") or {}
     _tier = _policy.get("tier", "B")
     if _tier in ("B", "C") and not approve:
@@ -839,12 +849,39 @@ def promote_candidate(
             )
             return result
 
+    # The session-ODB shape: import the candidate's closure from the
+    # retained scratch — promotion is the only path capybase-produced
+    # objects take into the repository, and it happens only after every
+    # refusal gate has passed.
+    import_ref, import_err = _import_closure(git, state)
+    if import_err:
+        result.refused_reason = import_err
+        return result
+
+    # The candidate commit must still exist.
+    res = git._run(
+        ["cat-file", "-e", f"{result.candidate_oid}^{{commit}}"],
+        what="verify candidate commit")
+    if not res.ok:
+        _rollback_import(git, import_ref)
+        result.refused_reason = (
+            f"candidate commit {result.candidate_oid[:8]} no longer exists "
+            "in the object store (was it gc'd, or is the retained scratch "
+            "gone?)"
+        )
+        return result
+
     # THE compare-and-swap.
     res = git._run(
         ["update-ref", result.source_ref, result.candidate_oid,
          result.source_oid_before],
         what="promote update-ref (CAS)")
     if not res.ok:
+        # the drift race hit between the check and the swap: roll the
+        # transient import ref back (the scratch + anchors stay — the
+        # candidate remains retainable); the imported objects become
+        # unreachable and age out under git's maintenance
+        _rollback_import(git, import_ref)
         result.refused_reason = (
             f"update-ref refused: {res.stderr.strip() or 'unknown error'} "
             "(the ref likely moved between the check and the swap)"
