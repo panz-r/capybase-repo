@@ -530,6 +530,11 @@ def run_candidate_rebase(
         if resolution_engine is not None:
             kwargs["resolution_engine"] = resolution_engine
         orch = Orchestrator(config, **kwargs)
+        # The in-run backup branches are scratch-internal and swept by the
+        # teardown in BOTH outcomes — the orchestrator's backup-branch
+        # hints would hand the user a command that fails against the main
+        # repo. The authoritative output is CandidateReport.summary().
+        orch.candidate_mode = True
         report.session_id = orch.session_id
         # s27-84: honor the CLI flags — the default candidate mode
         # silently ignored --no-interactive / --no-abort-on-escalation.

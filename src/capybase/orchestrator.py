@@ -9203,6 +9203,22 @@ class Orchestrator:
             if getattr(sp, "_paused", False):
                 sp.resume()
 
+    def _backup_hint_lines(self, backup_ref: str, start_oid: str) -> list[str]:
+        """The user-facing backup-branch hint — IN-PLACE MODE ONLY.
+
+        Under the candidate mode (the default; the isolated run) the
+        backup branches are scratch-internal and swept by the candidate
+        teardown in both outcomes, so the hint would hand the user a
+        ``git branch -D`` that fails against the main repo.
+        """
+        if getattr(self, "candidate_mode", False):
+            return []
+        return [
+            f"  backup branch {backup_ref} points at the pre-rebase HEAD "
+            f"{start_oid[:8]}; delete it once you've confirmed the result:",
+            f"    git branch -D {backup_ref}",
+        ]
+
     def rebase(
         self,
         target: str,
@@ -9372,12 +9388,10 @@ class Orchestrator:
                 "rebase completed (clean, no conflicts): session=%s steps=%d "
                 "head_after=%s", self.session_id, self.step, head_after[:8],
             )
-            self.out(
-                f"{self._ok('✓ rebase complete, no conflicts (session ' + self.session_id + ')')}\n"
-                f"  backup branch {backup_ref} points at the pre-rebase HEAD "
-                f"{start_oid[:8]}; delete it once you've confirmed the result:\n"
-                f"    git branch -D {backup_ref}"
-            )
+            self.out("\n".join(
+                [self._ok('✓ rebase complete, no conflicts (session '
+                          + self.session_id + ')')]
+                + self._backup_hint_lines(backup_ref, start_oid)))
             return StepResult(step_index=self.step, escalated=False, continued=True)
         # 4b. The rebase stopped on a conflict: drive the resolution loop.
         # Install a SIGTERM/SIGHUP handler so a killed rebase aborts cleanly
@@ -9449,11 +9463,8 @@ class Orchestrator:
                 "head_after=%s", self.session_id, self.step,
                 self.git.head_oid()[:8],
             )
-            self.out(
-                f"  backup branch {backup_ref} points at the pre-rebase HEAD "
-                f"{start_oid[:8]}; delete it once you've confirmed the result:\n"
-                f"    git branch -D {backup_ref}"
-            )
+            self.out("\n".join(
+                self._backup_hint_lines(backup_ref, start_oid)))
         # 6. Interactive fallback (LOOP): on escalation, if a human is at the
         #    terminal and the rebase is still in progress, present the conflict
         #    for an interactive decision before the auto-abort runs. After the
@@ -10518,10 +10529,12 @@ class Orchestrator:
                     f"back {n_lines} line(s) the target branch deleted."
                 ) + "\n"
                 f"  review bundle: {self.paths.final / 'review-bundle.md'}\n"
-                f"  backup branch {backup_ref} points at the pre-rebase HEAD "
-                f"{start_oid[:8]}; the rebase is left stopped. Resolve the "
-                f"resurrections (or set [validation] resurrection_policy = "
-                f"\"warn\" to proceed), then `git rebase --continue`."
+                + (f"  backup branch {backup_ref} points at the pre-rebase "
+                   f"HEAD {start_oid[:8]}\n" if not getattr(
+                       self, "candidate_mode", False) else "")
+                + "  the rebase is left stopped. Resolve the "
+                "resurrections (or set [validation] resurrection_policy = "
+                "\"warn\" to proceed), then `git rebase --continue`."
             )
             return StepResult(
                 step_index=self.step,

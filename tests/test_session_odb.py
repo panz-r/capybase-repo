@@ -369,3 +369,55 @@ def test_same_second_reruns_get_distinct_state_dirs(
     assert Path(first.state_path) != Path(second.state_path)
     assert Path(first.state_path).is_file()
     assert Path(second.state_path).is_file()
+
+
+def test_report_output_has_no_backup_branch_hint(
+        py_repo_before_rebase, capsys):
+    """The in-run backup-branch hint is IN-PLACE MODE ONLY: under the
+    isolation the backup branches are scratch-internal and swept by the
+    teardown — the hint would hand the user a `git branch -D` that
+    fails against the main repo."""
+    repo = py_repo_before_rebase["repo"]
+    _isolated_success(py_repo_before_rebase)
+    out = capsys.readouterr().out
+    assert "git branch -D" not in out
+    assert "backup branch" not in out
+
+
+def test_two_retained_candidates_sequential_promote(
+        py_repo_before_rebase):
+    """Two retained candidates, newest promoted first: the CAS moves feat
+    to the newest, the OLDER candidate's promotion then correctly refuses
+    on drift (its scratch + anchors stay retained), and clean sweeps
+    everything."""
+    repo = py_repo_before_rebase["repo"]
+    engine = ResolutionEngine(
+        _config(repo).model,
+        client=CyclingClient([_payload(py_repo_before_rebase["merged_block"])]))
+    first = run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine)
+    assert first.would_succeed
+    # a second, newer candidate (--fresh bypasses the fingerprint reuse)
+    engine2 = ResolutionEngine(
+        _config(repo).model,
+        client=CyclingClient([_payload(py_repo_before_rebase["merged_block"])]))
+    second = run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine2, reuse=False)
+    assert second.would_succeed
+    assert first.candidate_ref != second.candidate_ref
+    # promote WITHOUT a state: the newest (mtime-ordered) wins
+    result = promote_candidate(repo, approve=True)
+    assert result.promoted, result.summary()
+    assert result.candidate_oid == second.candidate_oid
+    # the older candidate's promotion now refuses on drift — honestly —
+    # and its retained artifact survives
+    older = promote_candidate(repo, state_path=first.state_path,
+                              approve=True)
+    assert not older.promoted
+    assert "DRIFT" in older.summary()
+    assert Path(first.scratch_repo).is_dir()
+    # clean sweeps both retained sessions
+    report = clean_capybase_state(repo)
+    assert not report.refused
+    assert not Path(first.scratch_repo).exists()
+    assert not Path(second.scratch_repo).exists()
