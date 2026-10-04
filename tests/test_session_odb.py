@@ -1,7 +1,7 @@
-"""The session-ODB isolation (CAPYBASE_SESSION_ODB) — the ODB-isolation
-arc's flag-gated build (T17+T18).
+"""The session-ODB isolation — the candidate mode's storage architecture
+(the ODB-isolation arc; always on, the shared-ODB candidate mode removed).
 
-The invariants under the flag:
+The invariants:
 1. A DISCARDED run leaves the main ODB's object set IDENTICAL (the #11
    regression invariant — discard = rm, never gc).
 2. A RETAINED (successful) run keeps every speculative object in the
@@ -22,7 +22,6 @@ from pathlib import Path
 
 import pytest
 
-import capybase.candidate_ref as cr
 from capybase.adapters.llm_openai import LLMResponse
 from capybase.candidate_ref import (
     ANCHORS_NAMESPACE,
@@ -72,11 +71,6 @@ def _payload(text: str) -> str:
          "self_reported_confidence": 0.8})
 
 
-@pytest.fixture
-def odb_flag(monkeypatch):
-    monkeypatch.setattr(cr, "SESSION_ODB", True)
-
-
 def _odb_objects(repo: Path) -> set[str]:
     r = subprocess.run(
         ["git", "-C", str(repo), "cat-file", "--batch-all-objects",
@@ -121,7 +115,7 @@ def test_rail_admits_odb_namespaces(tmp_path):
 
 
 def test_discarded_run_leaves_main_odb_unchanged(
-        py_repo_before_rebase, odb_flag):
+        py_repo_before_rebase):
     """THE #11 invariant: a discarded (escalated) isolated run leaves the
     main ODB's object set byte-identical — discard = rm, never gc."""
     repo = py_repo_before_rebase["repo"]
@@ -144,7 +138,7 @@ def test_discarded_run_leaves_main_odb_unchanged(
 
 
 def test_successful_run_retains_scratch_and_main_odb_unchanged(
-        py_repo_before_rebase, odb_flag):
+        py_repo_before_rebase):
     """Retention ≠ import: the successful candidate sits in the scratch;
     the main ODB receives NOTHING until promote."""
     repo = py_repo_before_rebase["repo"]
@@ -173,7 +167,7 @@ def test_successful_run_retains_scratch_and_main_odb_unchanged(
 
 
 def test_promote_imports_closure_and_cleans(
-        py_repo_before_rebase, odb_flag):
+        py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     report = _isolated_success(py_repo_before_rebase)
     feat_before = git(repo, "rev-parse", "feat").stdout.strip()
@@ -192,7 +186,7 @@ def test_promote_imports_closure_and_cleans(
 
 
 def test_publish_pushes_from_scratch_without_importing(
-        py_repo_before_rebase, odb_flag):
+        py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     report = _isolated_success(py_repo_before_rebase)
     before = _odb_objects(repo)
@@ -222,7 +216,7 @@ def test_publish_pushes_from_scratch_without_importing(
 
 
 def test_refused_promotion_imports_nothing(
-        py_repo_before_rebase, odb_flag):
+        py_repo_before_rebase):
     """Every refusal gate runs BEFORE the import: a tier-B promotion
     without --approve must not leave the closure in the main ODB."""
     repo = py_repo_before_rebase["repo"]
@@ -242,7 +236,7 @@ def test_refused_promotion_imports_nothing(
 
 
 def test_flag_on_run_never_touches_tempdir(
-        py_repo_before_rebase, odb_flag):
+        py_repo_before_rebase):
     """The isolated run's worktree lives in the session dir, not tempdir:
     its worktree admin entries are invisible to clean's main-repo
     ownership signals, so a tempdir tree would orphan after a crash's
@@ -263,7 +257,7 @@ def test_flag_on_run_never_touches_tempdir(
 
 
 def test_scratch_init_failure_cleans_anchors(
-        py_repo_before_rebase, odb_flag, monkeypatch):
+        py_repo_before_rebase, monkeypatch):
     """A scratch that never comes up must not leak the protective
     anchor refs."""
     repo = py_repo_before_rebase["repo"]
@@ -274,7 +268,7 @@ def test_scratch_init_failure_cleans_anchors(
             raise RuntimeError("simulated init failure")
         return real_run(args, *a, **k)
 
-    monkeypatch.setattr(cr.subprocess, "run", selective)
+    monkeypatch.setattr(subprocess, "run", selective)
     engine = ResolutionEngine(
         _config(repo).model, client=CyclingClient([_payload("x")]))
     with pytest.raises(RuntimeError):
@@ -284,7 +278,7 @@ def test_scratch_init_failure_cleans_anchors(
 
 
 def test_cas_race_rolls_back_import(
-        py_repo_before_rebase, odb_flag, monkeypatch):
+        py_repo_before_rebase, monkeypatch):
     """The drift race between the check and the CAS: the transient import
     ref rolls back (the scratch + anchors survive — the candidate stays
     retainable; the imported objects age out unreferenced)."""

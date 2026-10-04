@@ -98,14 +98,22 @@ def test_candidate_success_retains_branch_and_never_touches_source(
     assert _branch_oid(repo, "main") == main_before
     # The candidate branch is retained at the rebased OID.
     cands = _candidate_branches(repo)
-    assert len(cands) == 1, cands
-    assert _branch_oid(repo, cands[0]) == report.candidate_oid
+    assert cands == [], cands  # no capybase branch in the MAIN repo —
+    # the candidate branch is scratch-internal (the isolation shape)
+    scratch = Path(report.scratch_repo)
+    assert scratch.is_dir()
+    in_scratch = git(scratch, "branch", "--list", "capybase/candidate/*").stdout
+    assert in_scratch.strip()
+    assert git(scratch, "rev-parse",
+               f"refs/heads/{report.candidate_ref}").stdout.strip() \
+        == report.candidate_oid
     assert report.candidate_oid != feat_before  # the series actually replayed
     # The state file: OIDs + fingerprints for P2's promotion.
     state = json.loads(Path(report.state_path).read_text())
     assert state["source_oid"] == feat_before
     assert state["target_oid"] == main_before
     assert state["candidate_oid"] == report.candidate_oid
+    assert state["scratch_repo"] == str(scratch)
     assert state["outcome"] == "success"
     assert state["fingerprints"]["config"]
     assert "toolchain" in state["fingerprints"]
@@ -114,10 +122,10 @@ def test_candidate_success_retains_branch_and_never_touches_source(
     assert (session_dir / "journal.jsonl").exists()
     # No orphaned worktree.
     assert _worktree_count(repo) == 1
-    # The in-worktree run's legacy backup branches are pruned (the
-    # source never moved — they're pointless clutter in candidate mode).
+    # The in-run legacy backup branches land in the SCRATCH and are
+    # pruned from it (the source never moved — they're pointless).
     leftovers = [b for b in git(
-        repo, "branch", "--list", "capybase/backup/*").stdout.splitlines()
+        scratch, "branch", "--list", "capybase/backup/*").stdout.splitlines()
         if "candidate" in b]
     assert leftovers == [], leftovers
 
@@ -228,8 +236,13 @@ def test_promote_refuses_on_drift(py_repo_before_rebase):
     assert feat_before[:8] in result.summary()
     # The source was NOT moved to the candidate.
     assert _branch_oid(repo, "feat") == drifted
-    # The candidate branch is retained for inspection.
-    assert len(_candidate_branches(repo)) == 1
+    # The retained candidate survives for inspection (scratch-internal),
+    # and the refusal imported nothing (the drift check precedes it).
+    state = json.loads(Path(report.state_path).read_text())
+    assert Path(state["scratch_repo"]).is_dir()
+    assert git(repo, "rev-parse", "--verify", "--quiet",
+               "refs/capybase/import/" + state["session_id"],
+               check=False).returncode != 0
 
 
 def test_promote_checkout_updates_clean_tree_refuses_dirty(
@@ -352,8 +365,11 @@ def test_reuse_returns_retained_candidate_without_rerunning(
     assert second.llm_calls == 0
     assert _branch_oid(repo, "feat") == feat_before
     assert "reused" in second.summary().lower()
-    # One candidate branch only — reuse didn't create another.
-    assert len(_candidate_branches(repo)) == 1
+    # One candidate only — reuse didn't create another (the branch is
+    # scratch-internal: the main repo has none, the scratch has one).
+    assert _candidate_branches(repo) == []
+    assert git(Path(second.scratch_repo), "branch", "--list",
+               "capybase/candidate/*").stdout.strip()
 
 
 def test_fresh_flag_reruns_despite_matching_candidate(py_repo_before_rebase):

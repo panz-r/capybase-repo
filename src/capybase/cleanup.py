@@ -8,17 +8,16 @@ everything else is scaffolding this module removes:
   (the whole capybase branch namespace)
 - ``refs/rebase-agent/<session>/*`` — internal recovery/step refs
 - ``refs/capybase/anchors/<session>/*`` + ``refs/capybase/import/<session>``
-  — the session-ODB protective and promotion-import refs
-  (CAPYBASE_SESSION_ODB)
+  — the isolation run's protective and promotion-import refs
 - linked worktrees OWNED by capybase — identified crash-proof by ANY of
   three signals (branch under ``refs/heads/capybase/*``, admin entry
   name, worktree path prefix), so a crash that deleted the branch or a
   reboot that wiped the temp dir still leaves a recognizable owner;
   stale registrations are pruned
 - ``.rebase-agent/`` — audit bundles, sessions, journals, prompts,
-  file snapshots (gitignored, but a trace nonetheless); under
-  CAPYBASE_SESSION_ODB this also holds the retained scratch repos
-  with every speculative object of their runs
+  file snapshots (gitignored, but a trace nonetheless); this also
+  holds the retained isolation scratch repos with every speculative
+  object of their runs
 
 The OBJECT STORE is never touched: no ``git reflog expire``, no
 ``git gc``. Deleting capybase's branches and worktrees already unpins

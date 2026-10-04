@@ -1,24 +1,26 @@
-"""Candidate-ref rebase mode (candidate-ref-architecture-design, P1).
+"""Candidate-ref rebase mode (candidate-ref-architecture-design P1 + the
+ODB-isolation arc).
 
 The strongest safety model: NEVER mutate the source branch until the
 complete candidate series has passed all acceptance gates. The whole
-rebase runs on a visible candidate branch
-``capybase/candidate/<source>@<ts>`` in a linked worktree (sharing the
-real repo's object store, so the replayed commits and conflicts are
-genuine); the user's checked-out branch is untouched by construction.
+rebase runs on a candidate branch ``capybase/candidate/<source>@<ts>``
+inside a per-session scratch repo whose object store starts empty and
+borrows the real repo's via alternates — the replayed commits and
+conflicts are genuine (they read the real objects), and every
+speculative object of the run lands in the scratch, never in the
+user's ODB. The user's checked-out branch is untouched by
+construction, and a DISCARDED run is a plain ``rm`` — no gc ever runs
+against the user's repository.
 
-On success the candidate branch + audit bundle (the session's journal /
-prompts / accept reports) are RETAINED — the promotable artifact. On
-escalation the candidate is deleted and the source was never touched.
+On success the scratch repo (with the candidate branch + objects) + the
+audit bundle (the session's journal / prompts / accept reports) are
+RETAINED — the promotable artifact. On escalation the scratch and the
+run's anchor refs are deleted and the source was never touched.
 
-This mirrors :mod:`capybase.dryrun`'s proven worktree lifecycle (preflight
-on the real repo, SIGTERM-safe teardown, backup pruning) with the three
-differences the design demands: a retained branch, an OID/fingerprint
-snapshot (``session_state.json`` — P2's compare-and-swap promotion and
-OID-verified resume consume it), and audit retention.
-
-Promotion (P2) will be ``git update-ref refs/heads/<source> <candidate>
-<expected_source_oid>``; until then the report prints the exact command.
+Promotion is ``git update-ref refs/heads/<source> <candidate>
+<expected_source_oid>`` (the compare-and-swap) preceded by the narrow
+fetch import of the candidate's closure — the ONLY path
+capybase-produced objects take into the user's ODB.
 """
 
 from __future__ import annotations
@@ -26,10 +28,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import shutil
 import subprocess
-import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,18 +42,9 @@ from capybase.session import new_session_id
 
 _log = logging.getLogger("capybase.candidate_ref")
 
-#: The session-ODB isolation flag (the ODB-isolation arc): under the flag
-#: the whole candidate run happens in a per-session scratch repo whose
-#: object store starts empty and borrows the real repo's via alternates,
-#: so a DISCARDED candidate never places its objects in the user's ODB
-#: and promotion (the narrow fetch import) is the only point where
-#: capybase-produced objects enter it. Default OFF — the flag-off world
-#: keeps the shared-ODB shape and clean's no-gc interim contract.
-SESSION_ODB = os.environ.get("CAPYBASE_SESSION_ODB", "0") == "1"
-
 #: Run-start protective refs (the main repo, pointing at ALREADY-existing
-#: objects — zero ODB growth): they keep source/target alive in the main
-#: ODB even if the user moves their branches mid-run, so the scratch's
+#: objects — zero ODB growth): they keep source/target alive even if the
+#: user moves their branches mid-run, so the scratch's
 #: alternates-borrowed objects cannot be reclaimed underneath the run.
 ANCHORS_NAMESPACE = "refs/capybase/anchors"
 #: The promotion-import ref (the narrow fetch's landing ref; deleted after
@@ -92,8 +83,8 @@ class CandidateReport:
     policy_decision: str = ""
     policy_tier: str = ""
     policy_reasons: list[str] = field(default_factory=list)
-    #: The retained session-ODB scratch (CAPYBASE_SESSION_ODB success): the
-    #: candidate's objects + branch live HERE, not in the main repo.
+    #: The retained isolation scratch: the candidate's objects + branch
+    #: live HERE, not in the main repo.
     scratch_repo: str = ""
 
     def summary(self) -> str:
@@ -241,7 +232,7 @@ def _matching_retained_candidate(
 def _create_session_odb(
     git: GitBackend, session_id: str, source_oid: str, target_oid: str,
 ) -> tuple[GitBackend, Path]:
-    """The session-ODB scratch (CAPYBASE_SESSION_ODB): anchor the run in
+    """The session-ODB scratch: anchor the run in
     the MAIN repo, then build an isolated repo whose object store starts
     empty and borrows the main ODB via alternates. Returns (scratch, path).
 
@@ -348,10 +339,9 @@ def run_candidate_rebase(
 ) -> CandidateReport:
     """Run the entire rebase on a candidate branch; never touch the source.
 
-    Under ``CAPYBASE_SESSION_ODB=1`` the whole run is isolated in a
-    per-session scratch repo (see the module constants): a discarded
-    candidate's objects never enter the main ODB, and promotion imports
-    them as the only path in.
+    The whole run is isolated in a per-session scratch repo (see the
+    module constants): a discarded candidate's objects never enter the
+    main ODB, and promotion imports them as the only path in.
 
     Raises :class:`~capybase.git_backend.GitError` only on a blocking
     preflight failure (before any worktree exists). Escalations are normal
@@ -467,48 +457,36 @@ def run_candidate_rebase(
 
     worktree_path: Path | None = None
     orch = None  # s27-84: bound at construction; the interrupt salvage reads it
-    scratch_git: GitBackend | None = None
+    scratch_git: GitBackend | None = None  # unbound until the scratch exists
     scratch_repo: Path | None = None
     pre_sid: str | None = None
     candidate_dir = Path(repo) / CANDIDATES_DIR / f"{source_slug}@{ts}"
     try:
-        if SESSION_ODB:
-            # The session-ODB cut-over: pre-generate the session id (the
-            # anchors and the scratch path hang off it), anchor the run in
-            # the MAIN repo, then worktree THE SCRATCH — every speculative
-            # object of the run lands in the scratch, never in the main ODB.
-            pre_sid = new_session_id()
-            scratch_git, scratch_repo = _create_session_odb(
-                git, pre_sid, report.source_oid, report.target_oid)
-            # The worktree lives INSIDE the session dir, not tempdir: the
-            # scratch's worktree admin entries are invisible to clean's
-            # main-repo ownership signals, so a crash leftover would
-            # orphan the tree after the state-dir sweep. In-session
-            # placement makes every crash shape cleanup-complete by
-            # construction (the sweep takes the whole session dir).
-            worktree_path = scratch_repo.parent / "wt"
-            res = scratch_git.add_worktree(
-                worktree_path, new_branch=report.candidate_ref,
-                start_point=report.source_oid)
-            if not res.ok:
-                raise GitError(f"worktree add failed: {res.stderr.strip()}")
-            # Refs do NOT cross the alternates boundary — rebase onto the
-            # resolved OID (the state file keeps the human-readable target).
-            orch_target = report.target_oid
-        else:
-            # 3. Linked worktree on the candidate branch at the source OID.
-            worktree_path = Path(tempfile.mkdtemp(prefix="capybase-candidate-"))
-            res = git.add_worktree(
-                worktree_path, new_branch=report.candidate_ref,
-                start_point=report.source_oid)
-            if not res.ok:
-                raise GitError(f"worktree add failed: {res.stderr.strip()}")
-            orch_target = target
+        # 3. The isolated run: pre-generate the session id (the anchors and
+        # the scratch path hang off it), anchor the run in the MAIN repo,
+        # then worktree THE SCRATCH — every speculative object of the run
+        # lands in the scratch, never in the main ODB.
+        pre_sid = new_session_id()
+        scratch_git, scratch_repo = _create_session_odb(
+            git, pre_sid, report.source_oid, report.target_oid)
+        # The worktree lives INSIDE the session dir, not tempdir: the
+        # scratch's worktree admin entries are invisible to clean's
+        # main-repo ownership signals, so a crash leftover would
+        # orphan the tree after the state-dir sweep. In-session
+        # placement makes every crash shape cleanup-complete by
+        # construction (the sweep takes the whole session dir).
+        worktree_path = scratch_repo.parent / "wt"
+        res = scratch_git.add_worktree(
+            worktree_path, new_branch=report.candidate_ref,
+            start_point=report.source_oid)
+        if not res.ok:
+            raise GitError(f"worktree add failed: {res.stderr.strip()}")
+        # Refs do NOT cross the alternates boundary — rebase onto the
+        # resolved OID (the state file keeps the human-readable target).
+        orch_target = report.target_oid
 
         # 4. The orchestrator's existing loop runs inside, unchanged.
-        kwargs = {"repo": str(worktree_path)}
-        if pre_sid is not None:
-            kwargs["session_id"] = pre_sid
+        kwargs = {"repo": str(worktree_path), "session_id": pre_sid}
         if resolution_engine is not None:
             kwargs["resolution_engine"] = resolution_engine
         orch = Orchestrator(config, **kwargs)
@@ -614,12 +592,12 @@ def run_candidate_rebase(
                     dirs_exist_ok=True)
         except Exception:  # noqa: BLE001 — salvage must never mask the interrupt
             pass
-        # The worktree is disposable in BOTH outcomes — under the flag the
-        # candidate branch lives in the scratch (removed with the worktree's
-        # removal? no: it is retained for promotion or discarded whole);
-        # the audit bundle was copied out above (or salvaged just now).
-        # ORDER MATTERS: the branch deletion must come AFTER remove_worktree
-        # (git refuses -D on a branch checked out in a live worktree).
+        # The worktree is disposable in BOTH outcomes — the candidate
+        # branch lives in the scratch (retained for promotion or
+        # discarded whole); the audit bundle was copied out above (or
+        # salvaged just now). ORDER MATTERS: the branch deletion must
+        # come AFTER remove_worktree (git refuses -D on a branch checked
+        # out in a live worktree).
         if scratch_git is not None:
             if worktree_path is not None and worktree_path.exists():
                 scratch_git.remove_worktree(worktree_path, force=True)
@@ -642,18 +620,10 @@ def run_candidate_rebase(
                 if sid_parent.is_dir() and not any(sid_parent.iterdir()):
                     sid_parent.rmdir()
                 _delete_anchors(git, pre_sid)
-        else:
-            if worktree_path is not None and worktree_path.exists():
-                git.remove_worktree(worktree_path, force=True)
-            git.prune_worktrees()
-            # The in-worktree run's legacy machinery creates backup branches
-            # (capybase/backup/capybase-candidate-<id>@...) in the shared
-            # store — pointless in candidate mode (the source never moved),
-            # in BOTH outcomes. The candidate BRANCH is retained on success
-            # (the artifact) and deleted on escalation (nothing to promote).
-            _delete_candidate_refs(
-                git, report.candidate_ref,
-                delete_branch=not report.would_succeed)
+        # scratch_git is None only when _create_session_odb itself failed
+        # before the scratch existed — and it cleans its own anchors then;
+        # there is nothing left to tear down (the shared-ODB candidate
+        # mode is removed).
         for _sig, _prev in _prev_handlers.items():
             try:
                 signal.signal(_sig, _prev)  # type: ignore[arg-type]

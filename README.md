@@ -149,13 +149,19 @@ capybase status                      # read-only: latest session + backups
 successful candidate found".
 
 **The default is candidate mode**: `capybase rebase <target>` never mutates
-your branch. The entire replay runs in a linked worktree on a visible
+your branch — or your object store. The entire replay runs in an isolated
+per-session repo that borrows this repository's objects (read-only) on a
 candidate branch `capybase/candidate/<branch>@<ts>`, pinned at the pre-run
-source OID. On success the candidate branch plus an audit bundle
-(`.rebase-agent/candidates/<id>/` — journal, prompts, accept reports, and a
-`session_state.json` recording the source/target OIDs and config/profile/
-toolchain fingerprints) are retained. On escalation the candidate is deleted
-and your branch was never touched — no abort-and-restore dance to get wrong.
+source OID; every object the run creates stays in that scratch. On success
+the scratch plus an audit bundle (`.rebase-agent/candidates/<id>/` — journal,
+prompts, accept reports, and a `session_state.json` recording the
+source/target OIDs and config/profile/toolchain fingerprints) are retained;
+`capybase status` shows the scratch path for inspection. On escalation the
+scratch is simply deleted — your branch was never touched and your
+repository's object database never saw the run — no abort-and-restore dance
+to get wrong, and no garbage left behind. Only `promote` brings the
+candidate's commits into your repository (verifying the expected-OID CAS
+first).
 
 - `--in-place` opts back into the legacy mode (the rebase runs on your
   checked-out branch; a backup branch `capybase/backup/<branch>@<ts>` is
@@ -212,9 +218,10 @@ only capybase's own namespaces — your branches, reflogs, objects, and
 history are never modified. An already-clean repo is a no-op; preview
 with `--dry-run`.
 
-An escalated run has already cleaned up after itself (candidate branch and
-worktree deleted — nothing to promote, nothing retained). After `promote`,
-the candidate branch is deleted too unless `--keep-ref`; the audit bundle
+An escalated run has already cleaned up after itself (the scratch repo
+deleted — nothing to promote, nothing retained). After `promote`, the
+imported result lives on your branch and the scratch is removed too unless
+`--keep-ref` (which keeps the scratch as the record); the audit bundle
 remains as the record of what landed — `capybase clean` removes it when
 you no longer want the record.
 

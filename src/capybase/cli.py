@@ -251,10 +251,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         dest="candidate",
         help="run the entire rebase on a RETAINED candidate branch "
-             "(capybase/candidate/<branch>@<ts>) in a linked worktree — the "
-             "source branch is never touched. On success the candidate branch + "
-             "audit bundle are kept for promotion (the report prints the exact "
-             "expected-OID update-ref). P2 adds `capybase promote`.",
+             "(capybase/candidate/<branch>@<ts>) inside an isolated "
+             "per-session repo that borrows this repository's objects — "
+             "the source branch and the object store are never touched; "
+             "a discarded run leaves nothing behind. On success the "
+             "scratch repo + audit bundle are kept for promotion "
+             "(`capybase promote` imports the result; the expected-OID "
+             "CAS guards the move).",
     )
     inter_group = rb_p.add_mutually_exclusive_group()
     inter_group.add_argument(
