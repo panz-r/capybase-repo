@@ -346,7 +346,7 @@ def _import_closure(git: GitBackend, state: dict) -> tuple[str, str]:
     # history is present; rc is the only signal we need, and on a
     # large history the full object list is not memory worth capturing.
     conn = git._run(["rev-list", "--objects", import_ref],
-                    what="walk the imported closure", capture=False)
+                    what="walk the imported closure", stdout_devnull=True)
     if not conn.ok:
         return "", ("the imported closure is incomplete "
                     f"({conn.stderr.strip()[:200]})")

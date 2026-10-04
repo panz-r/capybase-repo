@@ -106,7 +106,16 @@ class GitBackend:
         input_bytes: bytes | None = None,
         env: dict[str, str] | None = None,
         capture: bool = True,
+        stdout_devnull: bool = False,
     ) -> GitResult:
+        """Run one git command.
+
+        ``stdout_devnull`` discards the child's stdout (memory-safe for
+        commands whose only signal is the rc — a full-history object walk
+        can be tens of MB) while keeping stderr captured for the error
+        message; ``capture=False`` inherits the console and is for
+        commands whose output IS the user-facing result.
+        """
         full_env = os.environ.copy()
         # Force a stable, parseable locale and disable any pager.
         full_env.setdefault("LC_ALL", "C")
@@ -115,13 +124,23 @@ class GitBackend:
         if env:
             full_env.update(env)
         cmd = ["git", "-C", str(self.repo), *args]
+        # stdout: DEVNULL under stdout_devnull, else PIPE under capture,
+        # else inherited (capture=False — the console IS the destination).
+        if stdout_devnull:
+            _out = subprocess.DEVNULL
+        elif capture:
+            _out = subprocess.PIPE
+        else:
+            _out = None
+        _err = subprocess.PIPE if (capture or stdout_devnull) else None
         try:
             if input_bytes is not None:
                 proc = subprocess.run(
                     cmd,
                     input=input_bytes,
                     env=full_env,
-                    capture_output=capture,
+                    stdout=_out,
+                    stderr=_err,
                     timeout=self.timeout_seconds or None,
                 )
             else:
@@ -132,7 +151,8 @@ class GitBackend:
                     cmd,
                     stdin=subprocess.DEVNULL,
                     env=full_env,
-                    capture_output=capture,
+                    stdout=_out,
+                    stderr=_err,
                     timeout=self.timeout_seconds or None,
                 )
         except subprocess.TimeoutExpired:
@@ -142,8 +162,10 @@ class GitBackend:
         res = GitResult(
             ok=proc.returncode == 0,
             returncode=proc.returncode,
-            stdout=proc.stdout.decode("utf-8", errors="replace") if capture else "",
-            stderr=proc.stderr.decode("utf-8", errors="replace") if capture else "",
+            stdout=proc.stdout.decode("utf-8", errors="replace")
+            if proc.stdout is not None else "",
+            stderr=proc.stderr.decode("utf-8", errors="replace")
+            if proc.stderr is not None else "",
         )
         if check:
             res.ensure_ok(what or args[0])
