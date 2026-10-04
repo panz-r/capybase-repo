@@ -14,12 +14,16 @@ everything else is scaffolding this module removes:
   stale registrations are pruned
 - ``.rebase-agent/`` — audit bundles, sessions, journals, prompts,
   file snapshots (gitignored, but a trace nonetheless)
-- the now-unreachable OBJECTS the deleted refs pointed at — reclaimed
-  with ``git reflog expire --expire-unreachable=now --all`` followed
-  by ``git gc --prune=now``, so the repository does not grow. Deleting
-  a branch alone leaves its commits alive in the object store (kept
-  reachable by HEAD's reflog); the expire+gc pair is what makes
-  "clean" real.
+
+The OBJECT STORE is never touched: no ``git reflog expire``, no
+``git gc``. Deleting capybase's branches and worktrees already unpins
+its objects (branch deletion removes the branch's reflog; worktree
+removal removes the worktree's), so they become ordinary unreachable
+objects that git's own maintenance reclaims after its normal grace
+period. A global expire+gc pair here used to destroy the user's
+reflog-protected recovery data (pre-amend/pre-reset commits) and race
+concurrent writers; the safety trade is temporary growth, removed
+entirely by the session-ODB isolation (the ODB-isolation arc).
 
 Safety:
 - An in-progress operation in the MAIN repo: if it is a rebase that
@@ -30,7 +34,8 @@ Safety:
   they never started. Otherwise (a rebase with no capybase attribution,
   or any merge/cherry-pick/revert/bisect) clean refuses: that state
   may be the user's own resumable work.
-- Only capybase's own namespaces are touched (``delete_ref``'s rail).
+- Only capybase's own namespaces are touched (``delete_ref``'s rail);
+  the object store is left to git entirely.
 - The MAIN worktree is never removed; a user branch checked out there
   is left alone even if it somehow carries a capybase name.
 - ``--dry-run`` lists everything and mutates nothing.
@@ -88,7 +93,6 @@ class CleanReport:
     #: non-empty when clean aborted a crashed capybase in-place rebase
     #: (the session id whose records attributed it).
     aborted_session: str = ""
-    gc_ran: bool = False
     git_size_before: int = 0
     git_size_after: int = 0
 
@@ -118,9 +122,10 @@ class CleanReport:
                 f"  object store       : {self.git_size_before} → "
                 f"{self.git_size_after} bytes"
                 + (" (reclaimed)" if self.git_size_after < self.git_size_before
-                   else " (unchanged)" if self.git_size_after == self.git_size_before
-                   else " (grew — unreachable objects survived; "
-                        "investigate reflogs)"))
+                   else " (unchanged)"))
+            lines.append(
+                "  (clean never expires reflogs or runs gc — unreachable "
+                "capybase objects age out under git's own maintenance)")
         for b in self.candidate_branches:
             lines.append(f"    - {b}")
         for b in self.dryrun_branches:
@@ -398,17 +403,10 @@ def clean_capybase_state(
         shutil.rmtree(state_dir, ignore_errors=True)
         report.state_dir_removed = not state_dir.exists()
 
-    # Reclaim the now-unreachable objects so the repo does not grow.
-    # Order matters: unreachable-only expiry first (user reflog entries
-    # pointing at REACHABLE history stay), then prune-now gc.
-    subprocess.run(
-        ["git", "-C", str(repo), "reflog", "expire",
-         "--expire-unreachable=now", "--all"],
-        capture_output=True, text=True, timeout=600)
-    subprocess.run(
-        ["git", "-C", str(repo), "gc", "--prune=now", "--quiet"],
-        capture_output=True, text=True, timeout=1800)
-    report.gc_ran = True
+    # The object store is NEVER touched: no reflog expiry, no gc. The
+    # deleted branches/worktrees already unpinned capybase's objects,
+    # so they are ordinary unreachable objects for git's own
+    # maintenance (see the module docstring for the safety contract).
     report.git_size_after = _dir_size(repo / ".git")
     return report
 

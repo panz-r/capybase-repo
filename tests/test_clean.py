@@ -3,9 +3,11 @@
 Every test builds a hermetic repo, seeds the full state inventory
 (candidate + backup branches, recovery refs, a live worktree, the
 .rebase-agent/ tree, real commits on the candidate branch), and
-asserts the clean contract: capybase's state gone INCLUDING the
-unreachable objects, the user's branches/reflogs/objects untouched,
-and the object store not larger afterwards.
+asserts the clean contract: capybase's refs/worktrees/state gone, its
+objects UNPINNED (no ref, no reflog reaches them) but NEVER purged by
+clean itself, and the user's branches/reflogs/objects untouched —
+including reflog-protected recovery data, which the historical
+reflog-expire + gc --prune=now pair destroyed.
 """
 
 from __future__ import annotations
@@ -38,13 +40,13 @@ def _repo(tmp_path: Path) -> Path:
 
 def _seed_state(repo: Path) -> str:
     """Create the full unpromoted-state inventory; return the candidate tip."""
-    # A real commit on the candidate branch (objects that must be pruned).
+    # A real commit on the candidate branch (objects that must end up
+    # unpinned).
     subprocess.run(
         ["git", "checkout", "-q", "-b", "capybase/candidate/main@20260905-1"],
         cwd=repo, check=True)
-    # Substantial + incompressible so the size assertion reflects real
-    # reclamation (a 2-commit micro-repo's gc packing overhead would
-    # otherwise exceed the reclaimed bytes).
+    # Substantial + incompressible so the object-survival assertions
+    # below track real objects, not metadata.
     import os
     (repo / "g.bin").write_bytes(os.urandom(200_000))
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -83,7 +85,13 @@ def _object_exists(repo: Path, oid: str) -> bool:
     return r.returncode == 0
 
 
-def test_clean_removes_everything_including_objects(tmp_path):
+def _reachable_from_ref_or_reflog(repo: Path, oid: str) -> bool:
+    r = subprocess.run(["git", "rev-list", "--all", "--reflog"],
+                       cwd=repo, capture_output=True, text=True)
+    return oid in r.stdout.split()
+
+
+def test_clean_removes_all_state_objects_never_purged(tmp_path):
     repo = _repo(tmp_path)
     tip = _seed_state(repo)
     assert _object_exists(repo, tip)
@@ -93,9 +101,11 @@ def test_clean_removes_everything_including_objects(tmp_path):
     assert not _ref_exists(repo, "capybase/backup/main@20260905-1")
     assert not _ref_exists(repo, "refs/rebase-agent/abc123/start")
     assert not (repo / ".rebase-agent").exists()
-    # THE no-trace guarantee: the candidate's commits are PRUNED, not
-    # merely unreachable (reflog expiry + gc --prune=now).
-    assert not _object_exists(repo, tip)
+    # The candidate's commits are never purged by clean: this synthetic
+    # seeding commits on the MAIN repo's HEAD, so the tip legitimately
+    # stays reachable from HEAD's reflog — and clean must leave exactly
+    # that (the old global expire destroyed it).
+    assert _object_exists(repo, tip)
     assert report.git_size_after <= report.git_size_before
 
 
@@ -122,7 +132,7 @@ def test_user_state_untouched(tmp_path):
     report = clean_capybase_state(repo)
     assert not report.refused
     assert _ref_exists(repo, "main") and _ref_exists(repo, "my-branch")
-    # Reachable reflog history survives (only UNREACHABLE entries expire).
+    # The user's reflogs are never expired — no entry disappears.
     after = subprocess.run(["git", "reflog", "main"], cwd=repo,
                            capture_output=True, text=True).stdout
     assert after == head_reflog
@@ -141,7 +151,33 @@ def test_live_candidate_worktree_removed(tmp_path):
     assert not report.refused
     assert not wt.exists()
     assert not _ref_exists(repo, "capybase/candidate/main@20260905-1")
-    assert not _object_exists(repo, tip)
+    assert _object_exists(repo, tip)
+
+
+def test_candidate_mode_objects_unpinned_after_clean(tmp_path):
+    """The REAL candidate flow: the commit is made INSIDE a linked
+    worktree, so its HEAD reflog lives in the worktree admin dir and
+    dies with the worktree removal; the branch's reflog dies with the
+    branch. After clean the object is unpinned — reachable from no ref
+    and no reflog — yet it exists: git's own maintenance will age it
+    out, clean never purges. (Regression pin for the teardown's
+    unpinned property.)"""
+    import tempfile
+    repo = _repo(tmp_path)
+    wt = Path(tempfile.mkdtemp(prefix="capybase-candidate-"))
+    subprocess.run(
+        ["git", "worktree", "add", "-b", "capybase/candidate/flow@t",
+         str(wt), "HEAD"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "in-wt"],
+                   cwd=wt, check=True)
+    cand = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt,
+                          capture_output=True, text=True).stdout.strip()
+    report = clean_capybase_state(repo)
+    assert not report.refused
+    assert not wt.exists()
+    assert not _ref_exists(repo, "capybase/candidate/flow@t")
+    assert _object_exists(repo, cand)
+    assert not _reachable_from_ref_or_reflog(repo, cand)
 
 
 def test_refuses_mid_operation(tmp_path, monkeypatch):
@@ -194,7 +230,7 @@ class TestCrashRecovery:
         assert not wt.exists()
         assert not (repo / ".git" / "worktrees").exists() or \
             not any((repo / ".git" / "worktrees").iterdir())
-        assert not _object_exists(repo, tip)
+        assert _object_exists(repo, tip)
 
     def test_reboot_wiped_worktree_dir_admin_pruned(self, tmp_path):
         # The temp dir vanished (reboot); the admin entry survives.
@@ -427,3 +463,110 @@ class TestRunLiveness:
         assert not done.refused
         assert "--abort-in-progress" in done.aborted_session
         assert GitBackend(repo).operation_in_progress() is None
+
+
+class TestUserRecoveryDataNeverPurged:
+    """Clean touches no object-store machinery: a user's reflog-protected
+    recovery objects survive with their normal git grace period intact.
+    (The historical expire+gc pair destroyed exactly these — a commit
+    orphaned by a reset was GONE after a clean.)"""
+
+    def test_amended_away_commit_recoverable(self, tmp_path):
+        repo = _repo(tmp_path)
+        _seed_state(repo)
+        subprocess.run(
+            ["git", "commit", "-q", "--allow-empty", "-m", "precious"],
+            cwd=repo, check=True)
+        precious = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                                  capture_output=True, text=True).stdout.strip()
+        subprocess.run(
+            ["git", "commit", "-q", "--amend", "--allow-empty",
+             "-m", "amended"],
+            cwd=repo, check=True)
+        # precious is now unreachable, protected only by main's reflog.
+        report = clean_capybase_state(repo)
+        assert not report.refused
+        assert _object_exists(repo, precious)
+        r = subprocess.run(["git", "rev-parse", "main@{1}"], cwd=repo,
+                           capture_output=True, text=True)
+        assert r.stdout.strip() == precious  # the original entry survives
+
+    def test_deleted_branch_recovery_window_unchanged(self, tmp_path):
+        repo = _repo(tmp_path)
+        _seed_state(repo)
+        subprocess.run(
+            ["git", "commit", "-q", "--allow-empty", "-m", "victim-tip"],
+            cwd=repo, check=True)
+        victim = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                                capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "reset", "-q", "--hard", "HEAD~1"],
+                       cwd=repo, check=True)
+        # the plan's shape: a branch carrying the orphaned commit, deleted
+        subprocess.run(["git", "branch", "victim", victim], cwd=repo, check=True)
+        subprocess.run(["git", "branch", "-D", "victim"], cwd=repo, check=True)
+        report = clean_capybase_state(repo)
+        assert not report.refused
+        assert _object_exists(repo, victim)
+        # the reflog entry from the commit itself is untouched
+        r = subprocess.run(["git", "rev-parse", "main@{1}"], cwd=repo,
+                           capture_output=True, text=True)
+        assert r.stdout.strip() == victim
+
+    def test_dropped_stash_not_purged(self, tmp_path):
+        repo = _repo(tmp_path)
+        _seed_state(repo)
+        (repo / "f.txt").write_text("stash-me\n")
+        subprocess.run(["git", "add", "f.txt"], cwd=repo, check=True)
+        subprocess.run(["git", "stash"], cwd=repo, check=True)
+        stash_oid = subprocess.run(["git", "rev-parse", "stash"], cwd=repo,
+                                   capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "stash", "drop"], cwd=repo, check=True)
+        report = clean_capybase_state(repo)
+        assert not report.refused
+        # clean neither pruned the dropped stash nor altered anything
+        # about it — its recoverability (git's own grace period) is
+        # exactly as it was after the drop.
+        assert _object_exists(repo, stash_oid)
+
+    def test_loose_hash_object_survives(self, tmp_path):
+        repo = _repo(tmp_path)
+        _seed_state(repo)
+        blob_oid = subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"],
+            input=b"user data nobody references\n", cwd=repo,
+            capture_output=True, check=True).stdout.decode().strip()
+        report = clean_capybase_state(repo)
+        assert not report.refused
+        assert _object_exists(repo, blob_oid)
+
+    def test_log_all_ref_updates_always(self, tmp_path):
+        # core.logAllRefUpdates=always gives reflogs to NON-branch refs
+        # too (refs/rebase-agent/...) — clean must still remove capybase's
+        # state completely (reflog files included) WITHOUT a global expiry.
+        repo = _repo(tmp_path)
+        subprocess.run(
+            ["git", "config", "core.logAllRefUpdates", "always"],
+            cwd=repo, check=True)
+        _seed_state(repo)
+        subprocess.run(
+            ["git", "commit", "-q", "--allow-empty", "-m", "precious"],
+            cwd=repo, check=True)
+        precious = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                                  capture_output=True, text=True).stdout.strip()
+        subprocess.run(
+            ["git", "commit", "-q", "--amend", "--allow-empty",
+             "-m", "amended"],
+            cwd=repo, check=True)
+        main_reflog = subprocess.run(
+            ["git", "reflog", "main"], cwd=repo,
+            capture_output=True, text=True).stdout
+        report = clean_capybase_state(repo)
+        assert not report.refused
+        assert not _ref_exists(repo, "refs/rebase-agent/abc123/start")
+        ra_logs = repo / ".git" / "logs" / "refs" / "rebase-agent"
+        assert not ra_logs.exists() or not any(ra_logs.rglob("*"))
+        assert _object_exists(repo, precious)
+        after = subprocess.run(
+            ["git", "reflog", "main"], cwd=repo,
+            capture_output=True, text=True).stdout
+        assert after == main_reflog  # not one user entry expired

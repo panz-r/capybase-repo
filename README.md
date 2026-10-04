@@ -184,12 +184,16 @@ capybase clean          # --dry-run lists what would go, mutates nothing
 This removes ALL unpromoted capybase state, leaving no trace: candidate,
 dryrun, and backup branches, internal recovery refs, linked worktrees,
 and the `.rebase-agent/` directory (audit bundles, sessions, prompts,
-snapshots) — then expires unreachable reflog entries and runs
-`git gc --prune=now`, so the object store does not keep the deleted
-branches' commits and the repository does not grow. Only promoted work
-persists, as ordinary commits on your branch — so capybase can be run an
-unlimited number of times and a clean in between keeps the repo at its
-pre-capybase size.
+snapshots). Clean never expires reflogs and never runs `git gc`: the
+deleted branches and worktrees already unpin capybase's objects, so
+they become ordinary unreachable objects that git's own maintenance
+reclaims after its normal grace period. That bound is deliberate — it
+is what keeps your own recovery data safe (pre-amend, pre-reset, and
+pre-rebase commits stay recoverable exactly as git guarantees) and it
+removes any risk of racing a concurrent writer. Only promoted work
+persists, as ordinary commits on your branch — so capybase can be run
+an unlimited number of times and a clean in between leaves nothing of
+capybase's behind.
 
 It is crash- and reboot-safe: worktrees are recognized as capybase's from
 any surviving signal (branch name, worktree path, or git's admin entry) —
@@ -204,9 +208,9 @@ by a copied directory). An ACTIVE run is never touched: a liveness lock
 (pid + process start time + the repo path it runs in) detects it — a
 copied directory inherits the original's lock, but the lock names the
 original path, so the copy cleans while the original runs. Clean touches
-only capybase's own namespaces — your branches, reflogs, and history are
-never modified. An already-clean repo is a no-op; preview with
-`--dry-run`.
+only capybase's own namespaces — your branches, reflogs, objects, and
+history are never modified. An already-clean repo is a no-op; preview
+with `--dry-run`.
 
 An escalated run has already cleaned up after itself (candidate branch and
 worktree deleted — nothing to promote, nothing retained). After `promote`,

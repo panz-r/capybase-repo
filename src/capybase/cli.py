@@ -194,8 +194,10 @@ def build_parser() -> argparse.ArgumentParser:
         "clean",
         help="remove ALL unpromoted capybase state, leaving no trace: "
              "candidate/backup branches, recovery refs, linked worktrees, "
-             ".rebase-agent/ — then reflog-expire + gc --prune=now so the "
-             "object store does not keep the deleted branches' commits",
+             ".rebase-agent/ — capybase's objects become unreachable and "
+             "age out under git's own maintenance (clean never expires "
+             "reflogs or runs gc, so your reflog-protected recovery data "
+             "is never touched)",
     )
     cl_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                       help="list what would be removed; mutate nothing")
