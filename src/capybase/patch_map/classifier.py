@@ -51,12 +51,21 @@ def _neighbor_span(hc: HunkChange) -> tuple[int | None, int | None]:
     return hc.source_span.start - 1, hc.source_span.end + 1
 
 
+def _dup_block_enabled() -> bool:
+    """P2c's flag: block-disambiguated anchors. Default OFF — the A/B
+    over the funnel's not-locatable class decides promotion."""
+    import os
+
+    return os.environ.get("CAPYBASE_PATCH_MAP_DUP") == "1"
+
+
 def _anchor_for(
     side: str,
     src_line: int | None,
     pair_map: dict[int, int],
     target_lines: list[str],
     ws_pairs: frozenset[tuple[int, int]] | None = None,
+    source_lines: list[str] | None = None,
 ) -> AnchorEvidence | None:
     if src_line is None or src_line < 1:
         if side == "boundary":
@@ -76,6 +85,31 @@ def _anchor_for(
     # the kind rides the evidence; the transport still compares bytes.
     kind = ("myers_lcs_ws" if t is not None and ws_pairs
             and (src_line - 1, t) in ws_pairs else "myers_lcs")
+    # P2c: the anchor LINE is byte-duplicated in the window, but its
+    # ADJACENT source line (outside the change, byte-stable) may vouch
+    # for it — count candidates by the (line, context-line) pair. The
+    # disambiguation only fires when the LCS-chosen position is itself
+    # the vouched one: LCS authority is never overridden, the block
+    # evidence just confirms WHICH duplicate it sits on.
+    if (duplicates > 1 and t is not None and source_lines is not None
+            and _dup_block_enabled()):
+        vouch = None
+        if side == "before" and src_line >= 2:
+            vouch = source_lines[src_line - 2]   # 0-based: line above
+        elif side == "after" and src_line < len(source_lines):
+            vouch = source_lines[src_line]       # 0-based: line below
+
+        def _vouched_at(i: int) -> bool:
+            j = i - 1 if side == "before" else i + 1
+            return 0 <= j < len(target_lines) and target_lines[j] == vouch
+
+        if vouch is not None and _vouched_at(t):
+            vouched = sum(1 for i in range(lo, hi)
+                          if target_lines[i] == text and _vouched_at(i))
+            if vouched == 1:
+                duplicates = 1
+                if kind == "myers_lcs":
+                    kind = "myers_lcs_dup_block"
     return AnchorEvidence(
         side=side, source_line=src_line, source_text=text,
         target_line=(t + 1) if t is not None else None,
@@ -100,8 +134,10 @@ def classify_change(
     # anchors' match_kind carries the kind.
     ws = frozenset(fm.ws_pairs) if fm.ws_pairs else None
     before_src, after_src = _neighbor_span(hc)
-    before = _anchor_for("before", before_src, pair_map, target_lines, ws)
-    after = _anchor_for("after", after_src, pair_map, target_lines, ws)
+    before = _anchor_for("before", before_src, pair_map, target_lines,
+                         ws, source_lines)
+    after = _anchor_for("after", after_src, pair_map, target_lines,
+                        ws, source_lines)
     anchors = tuple(a for a in (before, after) if a is not None)
 
     tgt_path: str | None = fm.target_path

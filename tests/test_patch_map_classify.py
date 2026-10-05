@@ -191,3 +191,64 @@ def test_end_to_end_s_equals_t_identity(tmp_path):
             assert mc.mapping_kind is MappingKind.ONE_SIDED_ANCHOR
         else:
             assert mc.mapping_kind is MappingKind.TWO_SIDED_ANCHOR
+
+
+# ---------------------------------------------------------------------------
+# P2c (S29-208): block-disambiguated anchors — a byte-duplicated anchor
+# line vouched for by its byte-stable adjacent source line. LCS authority
+# is never overridden: the disambiguation fires only when the LCS-chosen
+# position is itself the vouched one.
+# ---------------------------------------------------------------------------
+
+
+def _dup_anchor_case(monkeypatch, *, flag: str, vouch_dup: bool = False):
+    """S: [ctx0, dup, EDIT, ctx1] — the 'before' anchor line 'dup' has a
+    byte-twin in T. With vouch_dup, T's twin carries the SAME context
+    line too (honestly ambiguous); else only the LCS position extends."""
+    from capybase.patch_map.classifier import _anchor_for
+
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_DUP", flag)
+    source_lines = ["ctx0", "dup", "changed-line", "ctx1"]
+    if vouch_dup:
+        target_lines = ["ctx0", "dup", "ctx0", "dup", "ctx1"]
+    else:
+        target_lines = ["ctx0", "dup", "other", "dup", "ctx1"]
+    pair_map = {1: 1}  # S's 'dup' (0-based 1) -> T[1]; the twin at 3
+    ev = _anchor_for("before", 2, pair_map, target_lines,
+                     source_lines=source_lines)
+    return ev
+
+
+def test_p2c_dup_anchor_vouched_by_unique_context(monkeypatch):
+    ev = _dup_anchor_case(monkeypatch, flag="1")
+    assert ev is not None
+    assert ev.duplicate_count == 1          # disambiguated by the block
+    assert ev.match_kind == "myers_lcs_dup_block"
+    assert ev.target_line == 2              # the LCS-chosen twin, unchanged
+
+
+def test_p2c_genuinely_duplicated_block_stays_ambiguous(monkeypatch):
+    ev = _dup_anchor_case(monkeypatch, flag="1", vouch_dup=True)
+    assert ev.duplicate_count == 2          # the context is duplicated too
+    assert ev.match_kind == "myers_lcs"
+
+
+def test_p2c_lcs_authority_never_overridden(monkeypatch):
+    """The LCS-chosen position does NOT extend (its context differs) —
+    even though another candidate would vouch, the anchor stays weak."""
+    from capybase.patch_map.classifier import _anchor_for
+
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_DUP", "1")
+    source_lines = ["ctxX", "dup", "changed-line", "ctx1"]
+    target_lines = ["ctx0", "dup", "other", "dup", "ctx1"]
+    pair_map = {1: 3}  # the LCS chose the OTHER twin (monotone shape)
+    ev = _anchor_for("before", 2, pair_map, target_lines,
+                     source_lines=source_lines)
+    assert ev.duplicate_count == 2
+    assert ev.match_kind == "myers_lcs"
+
+
+def test_p2c_flag_off_keeps_the_window_rule(monkeypatch):
+    ev = _dup_anchor_case(monkeypatch, flag="0")
+    assert ev.duplicate_count == 2
+    assert ev.match_kind == "myers_lcs"
