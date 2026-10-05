@@ -10496,6 +10496,94 @@ class Orchestrator:
                           self.step)
         return "landed"
 
+    def _try_partial_transport(self, result: StepResult) -> None:
+        """P17b (the M3 arc): partial transport — after the resolver
+        accepted every unit, reconstruct the commit's files from the
+        PRISTINE target (T + APPLY postimages + the resolutions at the
+        residual spans), verify, and install in one shot
+        (restore-first, then write, then stage). Declines — silently
+        for ineligible plans, journaled for eligible ones — to the
+        resolver's own spliced file, which is always correct: the
+        granularity escape hatch is a feature. Fail-open, never a
+        gate."""
+        if not self._patch_map_transport_enabled():
+            return
+        try:
+            cache = getattr(self, "_patch_map_bridge_cache", None)
+            stopped = self.git.rebase_stopped_sha()
+            if cache is None or not stopped or cache.get("stopped") != stopped:
+                return
+            from capybase.patch_map.compose import mapped_evidence
+            from capybase.patch_map.partial import (
+                account,
+                construct_partial,
+                match_residual_units,
+            )
+            from capybase.patch_map.transport import plan_transport
+
+            plan = plan_transport(
+                cache["groups"], cache["mapped_by_path"],
+                cache["target_texts"],
+                commit=stopped, target=self.git.head_oid())
+            acc = account(plan)
+            if not acc.eligible:
+                return  # the ordinary fall-through stands
+            # the residual triples + their units; the resolutions come
+            # from the step's accepted candidates
+            evidence = mapped_evidence(
+                plan, cache["mapped_by_path"], cache["target_texts"])
+            accepted = getattr(self, "_step_accepted_by_path", {}) or {}
+            step_units = [u for pairs in accepted.values()
+                          for u, _c in pairs]
+            cand_by_unit = {u.unit_id: c
+                            for pairs in accepted.values()
+                            for u, c in pairs}
+            match = match_residual_units(evidence, step_units)
+            if match is None:
+                self._shadow_emit("patch_map_partial_declined",
+                                  {"commit": stopped,
+                                   "reason": "unit_granularity_mismatch"},
+                                  self.step)
+                return
+            # every unit of every conflicted path must correspond — a
+            # unit without a triple means a resolution the construction
+            # cannot place
+            matched_units = set(match.values())
+            if any(u.unit_id not in matched_units for u in step_units):
+                self._shadow_emit("patch_map_partial_declined",
+                                  {"commit": stopped,
+                                   "reason": "unmatched_unit"},
+                                  self.step)
+                return
+            residual_lines = {
+                cid: tuple(cand_by_unit[uid].resolved_text.splitlines())
+                for cid, uid in match.items()}
+            results = construct_partial(
+                plan, cache["target_texts"], residual_lines)
+            if results is None:
+                self._shadow_emit("patch_map_partial_declined",
+                                  {"commit": stopped,
+                                   "reason": "construction_violation"},
+                                  self.step)
+                return
+            # install in one shot: restore-first clears the conflicted/
+            # staged state to pristine HEAD (= T at this stop), then the
+            # constructed content lands and stages
+            for path, text in results.items():
+                self.git._run_ok(["checkout", "HEAD", "--", path],
+                                 what=f"partial restore {path}")
+                Path(self.git.repo, path).write_text(text,
+                                                     encoding="utf-8")
+                self.git._run_ok(["add", path], what=f"partial stage {path}")
+            self._shadow_emit(
+                "patch_map_partial",
+                {"commit": stopped, **acc.as_dict(),
+                 "paths": sorted(results)}, self.step)
+        except Exception as exc:  # noqa: BLE001 — fail-open, always
+            self._shadow_emit("patch_map_error",
+                              {"stage": "partial",
+                               "error": str(exc)[:200]}, self.step)
+
     def _attach_patch_map_evidence(self, units) -> None:
         """P16 (the M3 arc): the bridge — attach the mapped (P, T, R)
         evidence to the git-derived units as ADDITIVE structured input
@@ -11773,6 +11861,11 @@ class Orchestrator:
             self._accumulate_coverage_samples(result)
             if result.escalated:
                 break
+            # P17b: partial transport — reconstruct from the pristine
+            # target after the resolver accepted everything, BEFORE the
+            # test gate (the constructed content is what gets gated).
+            # Declines leave the resolver's own file standing.
+            self._try_partial_transport(result)
             # Tests gate continue.
             test_ok = self._run_tests("pre_continue", result)
             if not test_ok and (

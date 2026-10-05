@@ -140,3 +140,95 @@ def test_match_residual_units_exact_and_mismatch():
            {"change_id": "b", "current": ["y = 99"], "replayed": ["Y"]}]
     assert match_residual_units(
         ev2, [unit("u1", "y = 99\n", "Y\n")]) is None
+
+
+# ---------------------------------------------------------------------------
+# P17b: the orchestrator wiring — end-to-end over the canonical mixed
+# shape. The resolver resolves the residual unit; partial transport then
+# reconstructs from pristine T and installs; the continue completes.
+# ---------------------------------------------------------------------------
+
+
+def test_partial_transport_installs_end_to_end(tmp_path):
+    from capybase.adapters.llm_openai import LLMResponse
+    from capybase.candidate_ref import promote_candidate, run_candidate_rebase
+    from capybase.config import Config
+    from capybase.resolution_engine import ResolutionEngine
+    import json
+
+    class ResolvingClient:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            self.calls += 1
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "y = 42", "explanation": "m",
+                 "self_reported_confidence": 0.9}))
+
+    repo, head, tree = _mixed_repo(tmp_path / "e2e")
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    client = ResolvingClient()
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    from pathlib import Path as P
+    journal = P(report.state_path).parent / "session" / "journal.jsonl"
+    events = [json.loads(ln) for ln in journal.read_text().splitlines()]
+    partial = [e["payload"] for e in events
+               if e.get("event_type") == "patch_map_partial"]
+    assert partial, "partial transport never fired"
+    assert partial[0]["applies"] == 1 and partial[0]["residuals"] == 1
+    # the promoted tree carries the CONSTRUCTED content: T + the APPLY
+    # postimage + the resolver's resolution
+    result = promote_candidate(repo, approve=True)
+    assert result.promoted, result.summary()
+    text = git(repo, "show", "feat:f.py").stdout
+    assert text == "h1\nX = 10\nmid\ny = 42\ntail\n"
+
+
+def test_kill_switch_disables_partial_transport(tmp_path):
+    from capybase.adapters.llm_openai import LLMResponse
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.config import Config
+    from capybase.resolution_engine import ResolutionEngine
+    import json
+    import os
+
+    class ResolvingClient:
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "y = 42", "explanation": "m",
+                 "self_reported_confidence": 0.9}))
+
+    repo, head, tree = _mixed_repo(tmp_path / "off")
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    try:
+        report = run_candidate_rebase(
+            cfg, repo, "main",
+            resolution_engine=ResolutionEngine(cfg.model,
+                                               client=ResolvingClient()))
+    finally:
+        del os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"]
+    assert report.would_succeed, report.summary()
+    from pathlib import Path as P
+    journal = P(report.state_path).parent / "session" / "journal.jsonl"
+    events = [json.loads(ln) for ln in journal.read_text().splitlines()]
+    assert not [e for e in events
+                if e.get("event_type") == "patch_map_partial"]
