@@ -1040,6 +1040,72 @@ def _relax_in_manifests(repo: Path, crate: str, ver: str) -> int:
     return hits
 
 
+def _index_versions_with_feature(crate: str, feature: str) -> list[str]:
+    """The sparse registry index: `crate`'s stable, non-yanked versions
+    whose feature set carries `feature`, newest first. Best-effort by
+    contract — the caller falls back to the wildcard on any failure."""
+    import json as _json
+    import urllib.request
+    low = crate.lower()
+    n = len(low)
+    if n == 1:
+        prefix = "1"
+    elif n == 2:
+        prefix = "2"
+    elif n == 3:
+        prefix = f"3/{low[0]}"
+    else:
+        prefix = f"{low[:2]}/{low[2:4]}"
+    url = f"https://index.crates.io/{prefix}/{low}"
+    req = urllib.request.Request(url, headers={"User-Agent": "capybase-eval"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        lines = resp.read().decode("utf-8", errors="replace").splitlines()
+
+    def _key(v: str) -> tuple:
+        return tuple(int("".join(c for c in part if c.isdigit()) or 0)
+                     for part in v.split("."))
+
+    found = []
+    for line in lines:
+        try:
+            e = _json.loads(line)
+        except _json.JSONDecodeError:
+            continue
+        v = e.get("vers", "")
+        if e.get("yanked") or not v or "-" in v:
+            continue
+        if feature in (e.get("features") or {}):
+            found.append(v)
+    return sorted(found, key=_key, reverse=True)
+
+
+def _pin_in_manifests(repo: Path, crate: str, ver: str) -> int:
+    """Pin EVERY requirement line for `crate` (line and table forms, any
+    current value — typically the "*" a previous round wrote) to the
+    exact version."""
+    import re as _re
+    pat = _re.compile(rf'(?m)^(\s*{crate}\s*=\s*)"[^"]*"[ \t]*$')
+    tpat = _re.compile(
+        rf'(?m)^(\s*{crate}\s*=\s*\{{[^}}]*?version\s*=\s*")[^"]*(")')
+    hits = 0
+    for mf in sorted(repo.rglob("Cargo.toml")):
+        if "target" in mf.parts:
+            continue
+        try:
+            text = mf.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        # \g<1>, not \1: a version starting with a digit ("0.26.4")
+        # would make \1<digit> parse as a group reference
+        new, n = pat.subn(rf'\g<1>"{ver}"', text)
+        if not n:
+            new, n = tpat.subn(rf'\g<1>{ver}\g<2>', text)
+        if n:
+            mf.write_text(new, encoding="utf-8")
+            hits += n
+    return hits
+
+
 def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
     """Resolve a yanked/unsatisfiable requirement by relaxing it to ``*``.
 
@@ -1053,6 +1119,10 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
     """
     import re as _re
     rounds: list[str] = []
+    # crates deliberately pinned by the feature-aware branch — the generic
+    # select-error branch must never relax them back to the wildcard
+    # (that would undo the fix and re-select the feature-less newest)
+    _pinned: set[str] = set()
     _prev_net = os.environ.get("CARGO_NET_OFFLINE")
     _prev_rustflags = os.environ.get("RUSTFLAGS")
     try:
@@ -1072,6 +1142,34 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
             m = _re.search(
                 r"failed to select a version for the requirement `([^`]+)`",
                 out)
+            # S29-166's overshoot: AFTER a wildcard round cargo selects
+            # the newest and may fail with the FEATURE shape ("depends on
+            # `X` with feature `f` but `X` does not have that feature") —
+            # the wildcard cast the net too wide. Query the sparse index
+            # and pin the newest stable version that carries the feature.
+            m_feat = _re.search(
+                r"package `[^`]+` depends on `([^`]+)` with feature "
+                r"`([^`]+)` but `[^`]+` does not have that feature", out)
+            if m_feat:
+                tgt, feat = m_feat.group(1), m_feat.group(2)
+                try:
+                    vers = _index_versions_with_feature(tgt, feat)
+                except Exception as exc:  # noqa: BLE001 — index is best-effort
+                    rounds.append(f"{tgt}: feature `{feat}` — index lookup "
+                                  f"failed ({type(exc).__name__})")
+                    break
+                if not vers:
+                    rounds.append(f"{tgt}: feature `{feat}` — no stable "
+                                  "non-yanked version carries it")
+                    break
+                pick = vers[0]
+                if not _pin_in_manifests(repo, tgt, pick):
+                    rounds.append(f'{tgt} -> "{pick}": no manifest line '
+                                  "found — not retried")
+                    break
+                rounds.append(f'{tgt} -> "{pick}" (feature-aware: {feat})')
+                _pinned.add(tgt)
+                continue
             if not m:
                 break
             req = m.group(1).strip()
@@ -1079,6 +1177,10 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
             if not m2:
                 break
             crate, ver = m2.groups()
+            if crate in _pinned:
+                rounds.append(f'{crate}="{ver}": pinned feature-aware — '
+                              "not relaxed back")
+                break
             # S29-110 review: a 0-hit rewrite (the requirement lives in a
             # table-form line the line-regex cannot match, e.g.
             # `ahash = { version = "0.5" }`) would otherwise log a

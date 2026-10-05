@@ -339,6 +339,108 @@ class TestDepRelax:
         monkeypatch.setattr(_M, "_run_shell_tree", fake)
         _M._relax_yanked_requirements(repo, "polars-history-0019")
 
+    _FEAT_SEL = ("error: package `sea-orm` depends on `sea-query` with "
+                 "feature `sqlx-mysql` but `sea-query` does not have that "
+                 "feature\n")
+
+    def _feat_tree(self, tmp_path):
+        repo = tmp_path / "r"
+        (repo / "sea-orm").mkdir(parents=True)
+        (repo / "Cargo.toml").write_text(
+            "[workspace]\nmembers = [\"sea-orm\"]\n")
+        # the post-wildcard state: the earlier round wrote "*"
+        (repo / "sea-orm" / "Cargo.toml").write_text(
+            "[dependencies]\nsea-query = \"*\"\n")
+        return repo
+
+    def test_feature_aware_pin_from_index(self, tmp_path, monkeypatch):
+        """S29-166's overshoot: the wildcard picked sea-query 1.0.2, which
+        lacks `sqlx-mysql`. The pass now reads the sparse index and pins
+        the newest stable version carrying the feature."""
+        repo = self._feat_tree(tmp_path)
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            rc = 101 if len(calls) == 1 else 0
+            out = self._FEAT_SEL if rc else ""
+            return SimpleNamespace(returncode=rc, stdout="", stderr=out)
+
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        monkeypatch.setattr(_M, "_index_versions_with_feature",
+                            lambda c, f: ["0.26.4", "0.12.6"])
+        _M._relax_yanked_requirements(repo, "sea-orm-history-0007")
+        assert (repo / "sea-orm" / "Cargo.toml").read_text() == (
+            "[dependencies]\nsea-query = \"0.26.4\"\n")
+        import json as _json
+        diag = _M._DEP_RELAX_DIAG["sea-orm-history-0007"]["rounds"]
+        assert any("feature-aware: sqlx-mysql" in r for r in diag), diag
+
+    def test_pin_is_never_relaxed_back(self, tmp_path, monkeypatch):
+        """The select-error branch must NOT undo a deliberate feature-aware
+        pin: after the pin, a resolution failure naming the pinned
+        requirement is recorded and the loop stops — the wildcard that
+        re-selects the feature-less newest would undo the fix."""
+        repo = self._feat_tree(tmp_path)
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            if len(calls) == 1:
+                return SimpleNamespace(returncode=101, stdout="",
+                                       stderr=self._FEAT_SEL)
+            # the pin conflicts with another manifest's requirement
+            return SimpleNamespace(
+                returncode=101, stdout="",
+                stderr="error: failed to select a version for the "
+                       'requirement `sea-query = "^0.26.4"`\n')
+
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        monkeypatch.setattr(_M, "_index_versions_with_feature",
+                            lambda c, f: ["0.26.4", "0.12.6"])
+        _M._relax_yanked_requirements(repo, "sea-orm-history-0007")
+        assert (repo / "sea-orm" / "Cargo.toml").read_text() == (
+            "[dependencies]\nsea-query = \"0.26.4\"\n")
+        diag = _M._DEP_RELAX_DIAG["sea-orm-history-0007"]["rounds"]
+        assert any("pinned feature-aware" in r for r in diag), diag
+
+    def test_feature_index_failure_stops_honestly(
+            self, tmp_path, monkeypatch):
+        """The index lookup failing (network, parse) records the reason
+        and stops — the manifest is untouched, today's behavior."""
+        repo = self._feat_tree(tmp_path)
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            rc = 101 if len(calls) == 1 else 0
+            out = self._FEAT_SEL if rc else ""
+            return SimpleNamespace(returncode=rc, stdout="", stderr=out)
+
+        def boom(c, f):
+            raise OSError("index unreachable")
+
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        monkeypatch.setattr(_M, "_index_versions_with_feature", boom)
+        _M._relax_yanked_requirements(repo, "sea-orm-history-0007")
+        # untouched: still the wildcard
+        assert (repo / "sea-orm" / "Cargo.toml").read_text() == (
+            "[dependencies]\nsea-query = \"*\"\n")
+        diag = _M._DEP_RELAX_DIAG["sea-orm-history-0007"]["rounds"]
+        assert any("index lookup failed" in r for r in diag), diag
+
+    def test_pin_in_manifests_covers_line_and_table(self, tmp_path):
+        repo = tmp_path / "r"
+        repo.mkdir()
+        (repo / "Cargo.toml").write_text(
+            '[dependencies]\nsea-query = "*"\nother = { version = "*", '
+            'features = ["x"] }\n')
+        n = _M._pin_in_manifests(repo, "sea-query", "0.26.4")
+        assert n == 1
+        text = (repo / "Cargo.toml").read_text()
+        assert 'sea-query = "0.26.4"' in text
+        assert 'other = { version = "*"' in text  # untouched crate
+
     def test_rewrites_named_requirement_then_stops(self, tmp_path, monkeypatch):
         repo = self._tree(tmp_path)
         fake = self._fake(1)
