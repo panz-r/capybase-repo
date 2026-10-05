@@ -32,9 +32,12 @@ class ShadowStats:
     series_kinds: dict[str, int] = field(default_factory=dict)
     conflicts: int = 0
     conflicts_unambiguous: int = 0
+    conflicts_supported: int = 0
     conflicts_fully_eligible: int = 0
     conflict_kinds: dict[str, int] = field(default_factory=dict)
     conflicts_eligibility_kinds: dict[str, int] = field(default_factory=dict)
+    rescues: int = 0
+    skip_reasons: dict[str, int] = field(default_factory=dict)
     errors: int = 0
 
     @property
@@ -44,6 +47,14 @@ class ShadowStats:
         if self.conflicts == 0:
             return None
         return 100.0 * self.conflicts_unambiguous / self.conflicts
+
+    @property
+    def supported_pct(self) -> float | None:
+        """Of the git-conflicted commits, the % fully SUPPORTED by the
+        transport policy (no UNSUPPORTED change) — the scope stage."""
+        if self.conflicts == 0:
+            return None
+        return 100.0 * self.conflicts_supported / self.conflicts
 
     @property
     def eligible_pct(self) -> float | None:
@@ -77,6 +88,11 @@ class ShadowStats:
         lines.append(
             f"uniquely locatable: {self.conflicts_unambiguous}/"
             f"{self.conflicts} conflicted commits ({locatable})")
+        supported = (f"{self.supported_pct:.1f}%"
+                     if self.supported_pct is not None else "n/a")
+        lines.append(
+            f"transport-supported: {self.conflicts_supported}/"
+            f"{self.conflicts} conflicted commits ({supported})")
         eligible = (f"{self.eligible_pct:.1f}%"
                     if self.eligible_pct is not None else "n/a")
         lines.append(
@@ -87,6 +103,10 @@ class ShadowStats:
                            reverse=True):
             n = self.conflicts_eligibility_kinds[kind]
             lines.append(f"  eligibility {kind:<18} {n:>5}")
+        lines.append(f"rescued          : {self.rescues}")
+        for reason, n in sorted(self.skip_reasons.items(),
+                                key=lambda kv: -kv[1]):
+            lines.append(f"  skipped {reason:<24} {n:>4}")
         if self.errors:
             lines.append(f"errors           : {self.errors}")
         return "\n".join(lines)
@@ -138,8 +158,16 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
                 stats.conflicts_unambiguous += 1
             elig = payload.get("eligibility_counts") or {}
             _add(stats.conflicts_eligibility_kinds, elig)
+            if elig and not elig.get("unsupported"):
+                stats.conflicts_supported += 1
             if _counts_all_transport_eligible(elig):
                 stats.conflicts_fully_eligible += 1
+        elif et == "patch_map_rescued":
+            stats.rescues += 1
+        elif et == "patch_map_transport_skipped":
+            reason = (payload.get("reason") or "unknown")[:40]
+            stats.skip_reasons[reason] = \
+                stats.skip_reasons.get(reason, 0) + 1
         elif et == "patch_map_error":
             stats.errors += 1
 
