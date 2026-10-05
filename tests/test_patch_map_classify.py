@@ -252,3 +252,36 @@ def test_p2c_flag_off_keeps_the_window_rule(monkeypatch):
     ev = _dup_anchor_case(monkeypatch, flag="0")
     assert ev.duplicate_count == 2
     assert ev.match_kind == "myers_lcs"
+
+
+def test_p2c_run_of_identical_lines_vouches_as_a_block(monkeypatch):
+    """The vouching line EQUALS the anchor (a run of duplicates): the
+    (line, context) pair degenerates to a 2-line block match — still
+    position evidence, still LCS-anchored, still unique in-window."""
+    from capybase.patch_map.classifier import _anchor_for
+
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_DUP", "1")
+    source_lines = ["dup", "dup", "changed"]
+    target_lines = ["dup", "dup", "other", "dup"]
+    # S's anchor = line 2 (the second 'dup'); the LCS sits it on T[1]
+    ev = _anchor_for("before", 2, {1: 1}, target_lines,
+                     source_lines=source_lines)
+    assert ev is not None and ev.target_line == 2
+    assert ev.duplicate_count == 1
+    assert ev.match_kind == "myers_lcs_dup_block"
+
+
+def test_p2c_ws_kind_wins_over_dup_block(monkeypatch):
+    """Both evidence kinds on one anchor: the ws refill LOCATED it, so
+    the location kind stays; the disambiguation still lands (duplicates
+    2 -> 1). Evidence composes by precedence, never collides."""
+    from capybase.patch_map.classifier import _anchor_for
+
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_DUP", "1")
+    source_lines = ["ctx0", "dup", "changed-line", "ctx1"]
+    target_lines = ["ctx0", "dup", "other", "dup", "ctx1"]
+    ev = _anchor_for("before", 2, {1: 1}, target_lines,
+                     ws_pairs=frozenset({(1, 1)}),
+                     source_lines=source_lines)
+    assert ev.duplicate_count == 1
+    assert ev.match_kind == "myers_lcs_ws"
