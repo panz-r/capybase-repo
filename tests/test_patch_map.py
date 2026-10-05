@@ -172,6 +172,31 @@ def test_parse_multihunk_line_numbers(tmp_path):
     assert f.changes[1].deleted_lines == ("line35",)
 
 
+def test_parse_root_commit_diff(tmp_path):
+    """--root: a ROOT commit diffs against the empty tree — every file
+    is a creation group (the series' first commit can be a root)."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("content\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "the root commit itself")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    groups = parse_patch(_patch(repo, head))
+    assert len(groups) == 1
+    g = groups[0]
+    assert g.created and g.new_path == "f.txt" and g.old_path is None
+    assert g.changes[0].op == ChangeOp.INSERT
+
+
+def test_parse_empty_input_is_no_groups():
+    """commit_patch returns b'' on ANY failure — an empty patch parses
+    to no groups, never an exception (the P6 shadow layer checks for
+    this explicitly)."""
+    assert parse_patch(b"") == []
+    assert parse_patch("") == []
+
+
 def test_parse_multiline_replacement_is_one_change(tmp_path):
     repo = tmp_path / "r"
     repo.mkdir()

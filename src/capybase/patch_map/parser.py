@@ -1,7 +1,10 @@
 """The typed patch parser (P1): `diff-tree -p --root` bytes -> ChangeGroups.
 
 Pure function, no git invocation — the caller feeds it
-`GitBackend.commit_patch(oid)` output. Handles the shapes `diff-tree`
+`GitBackend.commit_patch(oid)` output. Empty input (commit_patch's
+failure sentinel, ``b''``) parses to no groups — distinguishing
+"empty patch" from "failed git" is the caller's job. Handles the
+shapes `diff-tree`
 plumbing actually emits (verified live, S29-176/C4): ---/+++ file
 headers (authoritative paths, /dev/null for creations/deletions),
 @@ hunk headers with optional counts, space/-/+ body lines, the
