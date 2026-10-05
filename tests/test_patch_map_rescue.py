@@ -178,6 +178,80 @@ def test_non_eligible_conflict_falls_through(tmp_path, monkeypatch):
                 if e.get("event_type") == "patch_map_rescued"]
 
 
+def test_multi_conflict_series_records_the_rescued_commit(tmp_path):
+    """S29-204: in a series with MULTIPLE conflicts, `git rebase --continue`
+    commits the transported commit and exits non-zero at the NEXT conflict
+    stop. The rescue must read that as SUCCESS for its commit (rescued) —
+    not continue_failed (every multi-conflict series mis-recorded the
+    transport as a skip). Commit 2 is a genuine value conflict (both sides
+    rewrote the same line) so the resolver takes it — exactly one model
+    call for the whole series."""
+    repo = tmp_path / "series"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    # commit 1: the transportable adjacent-edit shape (c -> C2)
+    (repo / "f.py").write_text("a\nb\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: c -> C2")
+    first = git(repo, "rev-parse", "HEAD").stdout.strip()
+    # commit 2: rewrites e — main ALSO rewrites e (differently): a value
+    # conflict the transport must refuse (target_diverged)
+    (repo / "f.py").write_text("a\nb\nC2\nd\nE2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: e -> E2")
+    second = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nc\nd\nE-main\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: delete b, e -> E-main")
+    git(repo, "checkout", "-q", "feat")
+
+    class MergingClient:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            self.calls += 1
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "a\nC2\nd\nE2\n", "explanation": "merge",
+                 "self_reported_confidence": 0.9}))
+
+    client = MergingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report.would_succeed, report.summary()
+    events = _journal_events(report)
+    rescued = [e for e in events
+               if e.get("event_type") == "patch_map_rescued"]
+    skipped = [e for e in events
+               if e.get("event_type") == "patch_map_transport_skipped"]
+    # commit 1: RESCUED — its continue hit commit 2's conflict stop
+    assert [e["payload"]["commit"] for e in rescued] == [first]
+    assert not any(e["payload"].get("reason") == "continue_failed"
+                   for e in skipped)
+    # commit 2: the honest skip, then the resolver
+    assert [e["payload"]["commit"] for e in skipped] == [second]
+    assert skipped[0]["payload"]["reason"] in ("target_diverged",
+                                               "one_sided_boundary")
+    # only commit 2 drew candidates (1 draw + the repair loop's possible
+    # retry — per-unit counts vary; the transportable commit drew NONE,
+    # which the rescued/skip ordering above pins)
+    assert client.calls >= 1
+    # the promoted tree carries BOTH: the transported C2 and the model's E2
+    from capybase.candidate_ref import promote_candidate
+    result = promote_candidate(repo, approve=True)
+    assert result.promoted, result.summary()
+    text = git(repo, "show", "feat:f.py").stdout
+    assert "C2" in text and "E2" in text and "b\n" not in text
+
+
 def _journal_events(report) -> list[dict]:
     journal = Path(report.state_path).parent / "session" / "journal.jsonl"
     return [json.loads(line) for line in journal.read_text().splitlines()]

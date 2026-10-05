@@ -10437,6 +10437,25 @@ class Orchestrator:
             self.git._run_ok(["add", path], what=f"rescue stage {path}")
         cont = self.git.continue_rebase()
         if not cont.ok:
+            # A non-zero continue is NOT always a failure: git commits the
+            # transported commit and keeps going — a stop at the NEXT
+            # conflicting commit exits non-zero too. The stopped-sha
+            # discriminates: if the rebase is still in progress at a
+            # DIFFERENT commit, the transport LANDED and the new stop is
+            # the loop's next step (S29-204: every multi-conflict series
+            # mis-recorded its rescued commit as continue_failed — the
+            # funnel undercounted rescued and the audit pointed at the
+            # transport for a regression that never happened).
+            nxt = self.git.rebase_stopped_sha()
+            if (self.git.operation_in_progress() == "rebase"
+                    and nxt and nxt != stopped):
+                self._shadow_emit(
+                    "patch_map_rescued",
+                    {"commit": stopped,
+                     "applies": sum(fp.applies for fp in plan.files),
+                     "satisfied": sum(fp.satisfied for fp in plan.files)},
+                    self.step)
+                return True
             self._shadow_emit("patch_map_transport_skipped",
                               {"commit": stopped,
                                "reason": "continue_failed"}, self.step)
