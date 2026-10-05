@@ -52,11 +52,16 @@ def _neighbor_span(hc: HunkChange) -> tuple[int | None, int | None]:
 
 
 def _dup_block_enabled() -> bool:
-    """P2c's flag: block-disambiguated anchors. Default OFF — the A/B
-    over the funnel's not-locatable class decides promotion."""
+    """P2c, promoted by the M3 draft (P13): block-disambiguated anchors
+    are part of the mapper. Default ON; CAPYBASE_PATCH_MAP_DUP=0 is the
+    DIAGNOSTIC kill switch (A/B and debugging), not an experimental
+    opt-in — the same pattern as the transport flag. The evidence:
+    locatable 26.1% -> 56.5%, ambiguous 38 -> 7, zero resolution-path
+    or model-spend change, LCS owns the position, bytes stay
+    authoritative."""
     import os
 
-    return os.environ.get("CAPYBASE_PATCH_MAP_DUP") == "1"
+    return os.environ.get("CAPYBASE_PATCH_MAP_DUP", "1") != "0"
 
 
 def _anchor_for(

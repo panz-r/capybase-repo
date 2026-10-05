@@ -88,15 +88,20 @@ def test_duplicate_anchor_is_ambiguous(tmp_path):
     repo = tmp_path / "r"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
-    (repo / "f.py").write_text("x = 1\nx = 1\nx = 1\nmiddle\nx = 1\n")
+    # P13: a 4-line duplicate run whose CONTEXT lines duplicate too —
+    # vouch-proof under dup-block (every twin's adjacent line is another
+    # duplicate), so the ambiguity is genuine at any flag state.
+    (repo / "f.py").write_text(
+        "x = 1\nx = 1\nx = 1\nx = 1\nmiddle\nx = 1\n")
     _commit(repo, "base")
     git(repo, "checkout", "-q", "-b", "feat")
     (repo / "f.py").write_text(
-        "x = 1\nx = 1\nNEW\nx = 1\nmiddle\nx = 1\n")
+        "x = 1\nx = 1\nNEW\nx = 1\nx = 1\nmiddle\nx = 1\n")
     head = _commit(repo, "feat: insert NEW between duplicates")
     git(repo, "checkout", "-q", "main")
-    (repo / "f.py").write_text("x = 1\nx = 1\nmiddle\nx = 1\n")
-    main_tip = _commit(repo, "main unchanged content, shifted differently")
+    (repo / "f.py").write_text(
+        "x = 1\nx = 1\nx = 1\nx = 1\nmiddle\nx = 1\nEND\n")
+    main_tip = _commit(repo, "main: tail change only")
     g = GitBackend(repo)
     patch = parse_patch(g.commit_patch(head))
     report = map_versions(
@@ -248,10 +253,27 @@ def test_p2c_lcs_authority_never_overridden(monkeypatch):
     assert ev.match_kind == "myers_lcs"
 
 
-def test_p2c_flag_off_keeps_the_window_rule(monkeypatch):
+def test_p2c_kill_switch_restores_the_window_rule(monkeypatch):
+    """P13: dup-block vouching is DEFAULT-ON; the diagnostic kill
+    switch (CAPYBASE_PATCH_MAP_DUP=0) restores the plain window rule."""
     ev = _dup_anchor_case(monkeypatch, flag="0")
     assert ev.duplicate_count == 2
     assert ev.match_kind == "myers_lcs"
+
+
+def test_p2c_default_on_without_env(monkeypatch):
+    """P13's promotion pin: with NO environment set, the vouching
+    fires — the mapper's intended defaults are what the evaluation
+    tests."""
+    from capybase.patch_map.classifier import _anchor_for
+
+    monkeypatch.delenv("CAPYBASE_PATCH_MAP_DUP", raising=False)
+    ev = _anchor_for(
+        "before", 2, {1: 1},
+        ["ctx0", "dup", "other", "dup", "ctx1"],
+        source_lines=["ctx0", "dup", "changed-line", "ctx1"])
+    assert ev.duplicate_count == 1
+    assert ev.match_kind == "myers_lcs_dup_block"
 
 
 def test_p2c_run_of_identical_lines_vouches_as_a_block(monkeypatch):
