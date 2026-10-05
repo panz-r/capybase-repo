@@ -404,6 +404,41 @@ class TestDepRelax:
         diag = _M._DEP_RELAX_DIAG["sea-orm-history-0007"]["rounds"]
         assert any("pinned feature-aware" in r for r in diag), diag
 
+    def test_second_missing_feature_accumulates(self, tmp_path, monkeypatch):
+        """The multi-feature churn guard: a second missing feature on the
+        same pinned crate must pick a version carrying BOTH features, not
+        one that drops the first."""
+        repo = self._feat_tree(tmp_path)
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            rc = 101 if len(calls) <= 2 else 0
+            if rc:
+                feat = "sqlx-mysql" if len(calls) == 1 else "sqlx-sqlite"
+                out = ("error: package `sea-orm` depends on `sea-query` "
+                       f"with feature `{feat}` but `sea-query` does not "
+                       "have that feature\n")
+            else:
+                out = ""
+            return SimpleNamespace(returncode=rc, stdout="", stderr=out)
+
+        seen = []
+
+        def fake_index(c, feats):
+            seen.append(set(feats) if not isinstance(feats, str) else {feats})
+            return ["0.30.1"] if feats >= {"sqlx-mysql", "sqlx-sqlite"} else (
+                ["0.26.4"] if feats == {"sqlx-mysql"} else ["0.12.6"])
+
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        monkeypatch.setattr(_M, "_index_versions_with_feature", fake_index)
+        _M._relax_yanked_requirements(repo, "sea-orm-history-0007")
+        # the SECOND query carries BOTH features
+        assert seen[0] == {"sqlx-mysql"}
+        assert seen[1] == {"sqlx-mysql", "sqlx-sqlite"}, seen
+        assert (repo / "sea-orm" / "Cargo.toml").read_text() == (
+            "[dependencies]\nsea-query = \"0.30.1\"\n")
+
     def test_feature_index_failure_stops_honestly(
             self, tmp_path, monkeypatch):
         """The index lookup failing (network, parse) records the reason

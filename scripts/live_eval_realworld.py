@@ -1040,10 +1040,13 @@ def _relax_in_manifests(repo: Path, crate: str, ver: str) -> int:
     return hits
 
 
-def _index_versions_with_feature(crate: str, feature: str) -> list[str]:
+def _index_versions_with_feature(crate: str, feature) -> list[str]:
     """The sparse registry index: `crate`'s stable, non-yanked versions
-    whose feature set carries `feature`, newest first. Best-effort by
-    contract — the caller falls back to the wildcard on any failure."""
+    whose feature set carries ALL of `feature` (a str or an iterable —
+    the multi-feature accumulation prevents churn: a second missing
+    feature must not pick a version that drops the first), newest first.
+    Best-effort by contract — the caller falls back to the wildcard on
+    any failure."""
     import json as _json
     import urllib.request
     low = crate.lower()
@@ -1065,6 +1068,7 @@ def _index_versions_with_feature(crate: str, feature: str) -> list[str]:
         return tuple(int("".join(c for c in part if c.isdigit()) or 0)
                      for part in v.split("."))
 
+    want = {feature} if isinstance(feature, str) else set(feature)
     found = []
     for line in lines:
         try:
@@ -1074,7 +1078,7 @@ def _index_versions_with_feature(crate: str, feature: str) -> list[str]:
         v = e.get("vers", "")
         if e.get("yanked") or not v or "-" in v:
             continue
-        if feature in (e.get("features") or {}):
+        if want <= set(e.get("features") or {}):
             found.append(v)
     return sorted(found, key=_key, reverse=True)
 
@@ -1123,6 +1127,7 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
     # select-error branch must never relax them back to the wildcard
     # (that would undo the fix and re-select the feature-less newest)
     _pinned: set[str] = set()
+    _pinned_feats: dict[str, set[str]] = {}
     _prev_net = os.environ.get("CARGO_NET_OFFLINE")
     _prev_rustflags = os.environ.get("RUSTFLAGS")
     try:
@@ -1152,8 +1157,10 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
                 r"`([^`]+)` but `[^`]+` does not have that feature", out)
             if m_feat:
                 tgt, feat = m_feat.group(1), m_feat.group(2)
+                feats = _pinned_feats.setdefault(tgt, set())
+                feats.add(feat)
                 try:
-                    vers = _index_versions_with_feature(tgt, feat)
+                    vers = _index_versions_with_feature(tgt, feats)
                 except Exception as exc:  # noqa: BLE001 — index is best-effort
                     rounds.append(f"{tgt}: feature `{feat}` — index lookup "
                                   f"failed ({type(exc).__name__})")
