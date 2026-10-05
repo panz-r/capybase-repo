@@ -40,6 +40,7 @@ so a session's history context can be replayed in tests.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 
@@ -614,7 +615,6 @@ def future_apply_probe(
             reason="no future source commits touch this region",
         )
     import tempfile
-    from pathlib import Path
 
     worktree_path: str | None = None
     worktree_git = None

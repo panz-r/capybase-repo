@@ -5747,12 +5747,20 @@ class Orchestrator:
         out: Callable[[str], None] = print,
         color: bool = False,
         log_prompts_dir: str | None = None,
+        candidate_mode: bool = False,
     ) -> None:
         from capybase.color import make_styler
 
         self.style = make_styler(color)
         self.git = GitBackend(repo)
         self.session_id = session_id or new_session_id()
+        # The isolated-run flag (S29-171's wart, tightened at S29-200 into a
+        # constructor param): set by every entry point that runs the loop
+        # inside a per-session scratch (the candidate mode, the dry-run
+        # rehearsal). The in-run backup branches are scratch-internal, so
+        # the user-facing backup hints would hand out commands that fail
+        # against the main repo.
+        self.candidate_mode = candidate_mode
         # Paths resolved as a deliberate modify/delete keep_block this session.
         # Excluded from the end-of-rebase silent-resurrection scan: such a keep
         # is an explicit, reviewed resurrection (not a silent undo).
@@ -9211,7 +9219,7 @@ class Orchestrator:
         teardown in both outcomes, so the hint would hand the user a
         ``git branch -D`` that fails against the main repo.
         """
-        if getattr(self, "candidate_mode", False):
+        if self.candidate_mode:
             return []
         return [
             f"  backup branch {backup_ref} points at the pre-rebase HEAD "
@@ -10746,8 +10754,7 @@ class Orchestrator:
                 ) + "\n"
                 f"  review bundle: {self.paths.final / 'review-bundle.md'}\n"
                 + (f"  backup branch {backup_ref} points at the pre-rebase "
-                   f"HEAD {start_oid[:8]}\n" if not getattr(
-                       self, "candidate_mode", False) else "")
+                   f"HEAD {start_oid[:8]}\n" if not self.candidate_mode else "")
                 + "  the rebase is left stopped. Resolve the "
                 "resurrections (or set [validation] resurrection_policy = "
                 "\"warn\" to proceed), then `git rebase --continue`."

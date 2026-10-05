@@ -275,11 +275,19 @@ def test_multicommit_replay_and_futureprobe_under_isolation(
     assert report.escalated or report.would_succeed
     assert capy_names() == before  # the probe's worktree self-cleans
     # THE point of this test: the probe FIRED under the isolation — its
-    # throwaway worktree nested a worktree-of-the-scratch-worktree and
-    # the machinery held (journal event, either verdict)
+    # throwaway worktree nested a worktree-of-the-scratch-worktree (now
+    # session-placed, S29-200b) and the machinery held. VERIFIED FIRING,
+    # not merely non-crashing: parse the journal — the probe event must
+    # exist with probed=true (a worktree-creation failure would read
+    # probed=false and must NOT silently satisfy this pin).
     journal = Path(report.state_path).parent / "session" / "journal.jsonl"
-    events = journal.read_text()
-    assert "future_apply_probe" in events or "future_probe_unavailable" in events
+    probe_events = [
+        json.loads(ln)
+        for ln in journal.read_text().splitlines()
+        if ln.strip() and json.loads(ln).get("event_type") == "future_apply_probe"
+    ]
+    assert any(ev["payload"].get("probed") is True for ev in probe_events), (
+        [ev["payload"] for ev in probe_events])
     if report.escalated:
         assert _odb_objects(repo) == before_odb
     else:
