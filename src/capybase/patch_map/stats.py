@@ -44,6 +44,27 @@ class ShadowStats:
     # the audit bundle's copy — and a fall-through conflict emits its
     # patch_map_conflict twice); keyed by the stopped commit
     seen_conflict_commits: set = field(default_factory=set)
+    # P19: the partial-transport arm — obligation provenance, burden,
+    # and the compose verdicts over the bridge's residual triples
+    partials: int = 0
+    partial_declines: dict[str, int] = field(default_factory=dict)
+    obligation_states: dict[str, int] = field(default_factory=dict)
+    obligation_via: dict[str, int] = field(default_factory=dict)
+    residual_reductions: list = field(default_factory=list)
+    compose_verdicts: dict[str, int] = field(default_factory=dict)
+    model_calls: int = 0
+    seen_partial_commits: set = field(default_factory=set)
+
+    @property
+    def residual_reduction_pct(self) -> float | None:
+        """Mean residual reduction across installed partials:
+        1 - residual_primitives / total_primitives per commit — the
+        resolver-burden comparison (a partial that shrinks the hard
+        problem is succeeding even when it rescues nothing)."""
+        if not self.residual_reductions:
+            return None
+        return 100.0 * sum(self.residual_reductions) / len(
+            self.residual_reductions)
 
     @property
     def locatable_pct(self) -> float | None:
@@ -112,6 +133,30 @@ class ShadowStats:
         for reason, n in sorted(self.skip_reasons.items(),
                                 key=lambda kv: -kv[1]):
             lines.append(f"  skipped {reason:<24} {n:>4}")
+        # P19: the partial arm + the burden comparisons
+        if self.partials or self.partial_declines:
+            declines = sum(self.partial_declines.values())
+            lines.append(f"partial installs : {self.partials} "
+                         f"(declines {declines})")
+            for st, n in sorted(self.obligation_states.items(),
+                                key=lambda kv: -kv[1]):
+                lines.append(f"  obligation {st:<20} {n:>5}")
+            for via, n in sorted(self.obligation_via.items(),
+                                 key=lambda kv: -kv[1]):
+                lines.append(f"  residual via {via:<28} {n:>3}")
+            rr = (f"{self.residual_reduction_pct:.1f}%"
+                  if self.residual_reduction_pct is not None else "n/a")
+            lines.append(f"  residual reduction (mean)     {rr}")
+            for reason, n in sorted(self.partial_declines.items(),
+                                    key=lambda kv: -kv[1]):
+                lines.append(f"  declined {reason:<28} {n:>3}")
+        if self.compose_verdicts:
+            total_cv = sum(self.compose_verdicts.values())
+            lines.append(f"compose verdicts : {total_cv}")
+            for v, n in sorted(self.compose_verdicts.items(),
+                               key=lambda kv: -kv[1]):
+                lines.append(f"  {v:<20} {n:>5}")
+        lines.append(f"model calls      : {self.model_calls}")
         if self.errors:
             lines.append(f"errors           : {self.errors}")
         return "\n".join(lines)
@@ -174,6 +219,36 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
                 stats.conflicts_fully_eligible += 1
         elif et == "patch_map_rescued":
             stats.rescues += 1
+        elif et == "patch_map_partial":
+            commit = str(payload.get("commit") or "")
+            if commit in stats.seen_partial_commits:
+                continue
+            stats.seen_partial_commits.add(commit)
+            stats.partials += 1
+            for o in payload.get("obligations") or []:
+                st = str(o.get("state") or "?")
+                stats.obligation_states[st] = \
+                    stats.obligation_states.get(st, 0) + 1
+                via = o.get("via")
+                if via:
+                    stats.obligation_via[str(via)] = \
+                        stats.obligation_via.get(str(via), 0) + 1
+            total = ((payload.get("applies") or 0)
+                     + (payload.get("satisfied") or 0)
+                     + (payload.get("residuals") or 0))
+            if total:
+                stats.residual_reductions.append(
+                    1.0 - (payload.get("residuals") or 0) / total)
+        elif et == "patch_map_partial_declined":
+            reason = (payload.get("reason") or "unknown")[:40]
+            stats.partial_declines[reason] = \
+                stats.partial_declines.get(reason, 0) + 1
+        elif et == "patch_map_residual":
+            v = str(payload.get("compose_verdict") or "?")
+            stats.compose_verdicts[v] = \
+                stats.compose_verdicts.get(v, 0) + 1
+        elif et == "candidate_generated":
+            stats.model_calls += 1
         elif et == "patch_map_transport_skipped":
             reason = (payload.get("reason") or "unknown")[:40]
             stats.skip_reasons[reason] = \

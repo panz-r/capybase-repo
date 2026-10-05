@@ -10602,13 +10602,23 @@ class Orchestrator:
                 Path(self.git.repo, path).write_text(text,
                                                      encoding="utf-8")
                 self.git._run_ok(["add", path], what=f"partial stage {path}")
+            # P19: the resolved residuals carry their mechanism's
+            # provenance — the per-commit obligation breakdown the
+            # evaluation reads (transport / satisfied / via-what)
+            def _ob_row(o):
+                row = {"id": o.obligation_id, "state": o.state.value}
+                if o.state.value == "resolved_residual":
+                    cand = cand_by_unit.get(match.get(o.obligation_id))
+                    if cand is not None and getattr(cand,
+                                                    "provenance", ""):
+                        row["via"] = cand.provenance
+                return row
+
             self._shadow_emit(
                 "patch_map_partial",
                 {"commit": stopped, **acc.as_dict(),
                  "paths": sorted(results),
-                 "obligations": [{"id": o.obligation_id,
-                                  "state": o.state.value}
-                                 for o in ledger]}, self.step)
+                 "obligations": [_ob_row(o) for o in ledger]}, self.step)
         except Exception as exc:  # noqa: BLE001 — fail-open, always
             self._shadow_emit("patch_map_error",
                               {"stage": "partial",

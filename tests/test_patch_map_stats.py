@@ -228,3 +228,81 @@ def test_double_emitted_conflict_counts_once(tmp_path, monkeypatch):
     assert stats.conflicts == 1  # ONE conflict, counted once
     assert stats.conflicts_unambiguous == 1
     assert stats.conflicts_fully_eligible == 0
+
+
+# ---------------------------------------------------------------------------
+# P19: the partial arm's funnel — obligation provenance, residual
+# reduction, compose verdicts, model burden.
+# ---------------------------------------------------------------------------
+
+
+def _partial_journal(tmp_path: Path) -> Path:
+    """A synthetic session journal carrying the P17b/P18/P16 events."""
+    d = tmp_path / "session"
+    d.mkdir(parents=True)
+    ev = [
+        {"event_type": "patch_map_residual",
+         "payload": {"commit": "c1", "path": "f.py", "change_id": "x1",
+                     "reason": "target_diverged",
+                     "compose_verdict": "residual",
+                     "compose_reason": "overlap"}},
+        {"event_type": "patch_map_partial",
+         "payload": {"commit": "c1", "applies": 8, "satisfied": 4,
+                     "residuals": 3, "paths": ["f.py"],
+                     "obligations": [
+                         {"id": "o1", "state": "transported"},
+                         {"id": "o2", "state": "satisfied"},
+                         {"id": "o3", "state": "resolved_residual",
+                          "via": "deterministic_structural"},
+                         {"id": "o4", "state": "resolved_residual",
+                          "via": "combination_search"},
+                         {"id": "o5", "state": "resolved_residual"},
+                     ]}},
+        {"event_type": "patch_map_partial_declined",
+         "payload": {"commit": "c2", "reason":
+                     "unit_granularity_mismatch"}},
+        {"event_type": "candidate_generated",
+         "payload": {"candidate_id": "k1"}},
+        {"event_type": "candidate_generated",
+         "payload": {"candidate_id": "k2"}},
+    ]
+    (d / "journal.jsonl").write_text(
+        chr(10).join(json.dumps(e) for e in ev), encoding="utf-8")
+    return d.parent
+
+
+def test_partial_arm_funnel(tmp_path):
+    stats = aggregate_roots([_partial_journal(tmp_path)])
+    assert stats.partials == 1
+    assert stats.partial_declines == {"unit_granularity_mismatch": 1}
+    assert stats.obligation_states == {"transported": 1, "satisfied": 1,
+                                       "resolved_residual": 3}
+    assert stats.obligation_via == {"deterministic_structural": 1,
+                                    "combination_search": 1}
+    # 1 - 3/15 = 80%
+    assert stats.residual_reduction_pct == pytest.approx(80.0)
+    assert stats.compose_verdicts == {"residual": 1}
+    assert stats.model_calls == 2
+    s = stats.summary()
+    assert "partial installs : 1 (declines 1)" in s
+    assert "obligation resolved_residual" in s
+    assert "residual reduction (mean)" in s and "80.0%" in s
+    assert "model calls" in s and s.count("model calls") == 1
+    assert "model calls      : 2" in s
+
+
+def test_partial_events_dedup_by_commit(tmp_path):
+    root = _partial_journal(tmp_path)
+    # the journal's TWO-copies shape: same events, one more copy of the
+    # partial row — one commit counts once
+    d2 = root / "session2"
+    d2.mkdir()
+    (d2 / "journal.jsonl").write_text(json.dumps({
+        "event_type": "patch_map_partial",
+        "payload": {"commit": "c1", "applies": 8, "satisfied": 4,
+                    "residuals": 3, "obligations": [
+                        {"id": "o1", "state": "transported"}]}}),
+        encoding="utf-8")
+    stats = aggregate_roots([root])
+    assert stats.partials == 1
+    assert stats.obligation_states["transported"] == 1
