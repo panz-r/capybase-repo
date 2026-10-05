@@ -10399,12 +10399,19 @@ class Orchestrator:
                                "reason": "materialization_violation"},
                               self.step)
             return False
-        # restore the conflicted paths to T, write the transported
-        # results over them, stage, continue (the draft's sequence)
-        for path, text in results.items():
+        # RESTORE-FIRST, uniformly: every conflicted path returns to T
+        # (clearing the conflict with the pre-replay state), then the
+        # APPLY results overwrite. For a fully-SATISFIED plan the
+        # restore IS the resolution — T already holds the postimage —
+        # and the continue proceeds where a write-only path would have
+        # failed with the conflict still live.
+        unmerged = [u.path for u in self.git.list_unmerged_paths()]
+        for path in unmerged:
             self.git._run_ok(["checkout", "HEAD", "--", path],
                              what=f"rescue restore {path}")
+        for path, text in results.items():
             Path(self.git.repo, path).write_text(text, encoding="utf-8")
+        for path in sorted(set(unmerged) | set(results)):
             self.git._run_ok(["add", path], what=f"rescue stage {path}")
         cont = self.git.continue_rebase()
         if not cont.ok:
