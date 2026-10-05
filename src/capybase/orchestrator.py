@@ -10276,6 +10276,7 @@ class Orchestrator:
                     {"commit": c.oid, "target": target_oid,
                      "t_kind": "target_tip",
                      "counts": rep["counts_by_kind"],
+                     "eligibility_counts": rep.get("eligibility_counts", {}),
                      "report": f"patch_map/{c.oid[:12]}.json"}, 0)
         except Exception as exc:  # noqa: BLE001 — shadow is advisory
             self._shadow_emit("patch_map_error",
@@ -10308,6 +10309,7 @@ class Orchestrator:
                 {"commit": stopped, "head": head,
                  "t_kind": "rebased_head",
                  "counts": rep["counts_by_kind"],
+                 "eligibility_counts": rep.get("eligibility_counts", {}),
                  "report": f"patch_map/conflict-{stopped[:12]}.json"},
                 self.step)
         except Exception as exc:  # noqa: BLE001 — shadow is advisory

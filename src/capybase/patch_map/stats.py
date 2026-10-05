@@ -18,9 +18,11 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-#: The kinds that make a conflicted commit "mapped unambiguously" —
-#: the subset Milestone 2's first transport rule would act on.
-TRANSPORT_GRADE = frozenset({"exact", "two_sided_anchor"})
+#: The kinds that make a conflicted commit "uniquely locatable" — a
+#: LOCATABILITY measure, not transport authority (S29-190's hard rule:
+#: eligibility is a separate domain). The transport-eligible statistic
+#: is the second gate, fed by P8's eligibility_counts.
+UNIQUELY_LOCATABLE = frozenset({"exact", "two_sided_anchor"})
 
 
 @dataclass
@@ -30,15 +32,27 @@ class ShadowStats:
     series_kinds: dict[str, int] = field(default_factory=dict)
     conflicts: int = 0
     conflicts_unambiguous: int = 0
+    conflicts_fully_eligible: int = 0
     conflict_kinds: dict[str, int] = field(default_factory=dict)
+    conflicts_eligibility_kinds: dict[str, int] = field(default_factory=dict)
     errors: int = 0
 
     @property
-    def headline_pct(self) -> float | None:
-        """Of the git-conflicted commits, the % mapped unambiguously."""
+    def locatable_pct(self) -> float | None:
+        """Of the git-conflicted commits, the % UNIQUELY LOCATABLE
+        (every change EXACT or TWO_SIDED_ANCHOR) — where, not may."""
         if self.conflicts == 0:
             return None
         return 100.0 * self.conflicts_unambiguous / self.conflicts
+
+    @property
+    def eligible_pct(self) -> float | None:
+        """Of the git-conflicted commits, the % fully transport-ELIGIBLE
+        (every change APPLY or SATISFIED) — the Milestone-2 opportunity
+        number."""
+        if self.conflicts == 0:
+            return None
+        return 100.0 * self.conflicts_fully_eligible / self.conflicts
 
     def summary(self) -> str:
         lines = [
@@ -58,12 +72,21 @@ class ShadowStats:
                            reverse=True):
             n = self.conflict_kinds[kind]
             lines.append(f"  {kind:<20} {n:>5}")
-        headline = (f"{self.headline_pct:.1f}%"
-                    if self.headline_pct is not None else "n/a")
+        locatable = (f"{self.locatable_pct:.1f}%"
+                     if self.locatable_pct is not None else "n/a")
         lines.append(
-            f"HEADLINE         : {self.conflicts_unambiguous}/"
-            f"{self.conflicts} conflicted commits mapped unambiguously "
-            f"({headline})")
+            f"uniquely locatable: {self.conflicts_unambiguous}/"
+            f"{self.conflicts} conflicted commits ({locatable})")
+        eligible = (f"{self.eligible_pct:.1f}%"
+                    if self.eligible_pct is not None else "n/a")
+        lines.append(
+            f"transport-eligible: {self.conflicts_fully_eligible}/"
+            f"{self.conflicts} conflicted commits ({eligible})")
+        for kind in sorted(self.conflicts_eligibility_kinds,
+                           key=self.conflicts_eligibility_kinds.get,
+                           reverse=True):
+            n = self.conflicts_eligibility_kinds[kind]
+            lines.append(f"  eligibility {kind:<18} {n:>5}")
         if self.errors:
             lines.append(f"errors           : {self.errors}")
         return "\n".join(lines)
@@ -72,7 +95,14 @@ class ShadowStats:
 def _counts_all_unambiguous(counts: dict[str, int]) -> bool:
     total = sum(counts.values())
     return total > 0 and all(
-        kind in TRANSPORT_GRADE and n > 0
+        kind in UNIQUELY_LOCATABLE and n > 0
+        for kind, n in counts.items() if n > 0)
+
+
+def _counts_all_transport_eligible(counts: dict[str, int]) -> bool:
+    total = sum(counts.values())
+    return total > 0 and all(
+        kind in ("apply", "satisfied") and n > 0
         for kind, n in counts.items() if n > 0)
 
 
@@ -106,6 +136,10 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             _add(stats.conflict_kinds, counts)
             if _counts_all_unambiguous(counts):
                 stats.conflicts_unambiguous += 1
+            elig = payload.get("eligibility_counts") or {}
+            _add(stats.conflicts_eligibility_kinds, elig)
+            if _counts_all_transport_eligible(elig):
+                stats.conflicts_fully_eligible += 1
         elif et == "patch_map_error":
             stats.errors += 1
 

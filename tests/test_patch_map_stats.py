@@ -17,7 +17,7 @@ from pathlib import Path
 from capybase.adapters.llm_openai import LLMResponse
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
-from capybase.patch_map.stats import TRANSPORT_GRADE, aggregate_roots
+from capybase.patch_map.stats import UNIQUELY_LOCATABLE, aggregate_roots
 from capybase.resolution_engine import ResolutionEngine
 
 from tests.conftest import git
@@ -137,10 +137,21 @@ def test_stats_headline_both_branches(tmp_path):
     stats = aggregate_roots([repo1, repo2])
     assert stats.sessions_scanned >= 2
     assert stats.conflicts == 2
+    # the LOCATABLE headline: the value conflict's edits were uniquely
+    # locatable (stable surrounding anchors); the EOF-adjacent
+    # conflict's replace is ONE_SIDED (2-line file) -> not locatable
     assert stats.conflicts_unambiguous == 1
-    assert stats.headline_pct == 50.0
-    # transport-grade set sanity
-    assert TRANSPORT_GRADE == frozenset({"exact", "two_sided_anchor"})
+    assert stats.locatable_pct == 50.0
+    # THE ELIGIBLE headline (the Milestone-2 opportunity number): the
+    # value conflict's replace is APPLY/BLOCKED-free... it maps
+    # TWO_SIDED but the target line holds 222 (diverged) -> BLOCKED;
+    # the EOF-adjacent conflict is one-sided -> UNSUPPORTED
+    assert stats.conflicts_fully_eligible == 0
+    assert stats.eligible_pct == 0.0
+    assert stats.conflicts_eligibility_kinds.get("blocked", 0) == 1
+    assert stats.conflicts_eligibility_kinds.get("unsupported", 0) == 1
+    # the uniquely-locatable set sanity
+    assert UNIQUELY_LOCATABLE == frozenset({"exact", "two_sided_anchor"})
     # the series denominators exist (every session maps its commits)
     assert stats.series_commits >= 2
     assert sum(stats.series_kinds.values()) >= stats.series_commits
@@ -154,8 +165,8 @@ def test_stats_script_human_summary(tmp_path, capsys):
     from scripts.patch_map_stats import main
     assert main([str(repo)]) == 0
     out = capsys.readouterr().out
-    assert "HEADLINE" in out
-    assert "1/1 conflicted commits mapped unambiguously (100.0%)" in out
+    assert "uniquely locatable: 1/1 conflicted commits (100.0%)" in out
+    assert "transport-eligible: 0/1 conflicted commits (0.0%)" in out
 
 
 def test_stats_script_json(tmp_path):
@@ -170,5 +181,6 @@ def test_stats_script_json(tmp_path):
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
     assert data["conflicts"] >= 1
-    assert data["headline_pct"] == 100.0  # the value conflict maps cleanly
+    assert data["locatable_pct"] == 100.0
+    assert data["eligible_pct"] == 0.0  # the value conflict diverged
     assert data["series_commits"] >= 1

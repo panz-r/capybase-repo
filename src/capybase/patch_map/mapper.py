@@ -107,11 +107,18 @@ def shadow_report_for_commit(
 ) -> dict | None:
     """The full shadow evidence for one replayed commit: Δ(C^→C) mapped
     against ``target_tree`` (P6a: the target tip; P6b: the rebased
-    HEAD). JSON-ready (enums normalized), or None when the commit has
-    no line-shaped patch (empty/merge). Read-only by construction."""
+    HEAD), WITH P8's transport eligibility per change. JSON-ready
+    (enums normalized), or None when the commit has no line-shaped
+    patch (empty/merge). Read-only by construction."""
     import json as _json
     from dataclasses import asdict
 
+    from capybase.patch_map.classifier import classify_group
+    from capybase.patch_map.eligibility import (
+        EligibilityKind,
+        classify_eligibility,
+        is_supported,
+    )
     from capybase.patch_map.parser import parse_patch
 
     patch = git.commit_patch(commit_oid)
@@ -128,9 +135,34 @@ def shadow_report_for_commit(
     report = map_versions(
         git, source_tree, target_tree,
         [(g.old_path, g.new_path) for g in groups])
-    enriched = map_patch(groups, report, git, source_tree, target_tree)
+    by_source = {fm.source_path: fm for fm in report.file_mappings}
+    mapped = []
+    eligibility_counts: dict[str, int] = {}
+    for group in groups:
+        src_path = group.old_path or group.new_path or ""
+        fm = by_source.get(src_path)
+        tgt_path = fm.target_path if fm else src_path
+        source_lines = (_read_lines(git, source_tree, src_path) or [])
+        target_lines = (_read_lines(git, target_tree, tgt_path) or [])
+        mcs = classify_group(group, fm, source_lines, target_lines)
+        mapped.extend(mcs)
+        for hc, mc in zip(group.changes, mcs):
+            supported = is_supported(mc, group)
+            if supported.kind is EligibilityKind.UNSUPPORTED:
+                e = supported
+            else:
+                e = classify_eligibility(mc, hc, target_lines)
+            eligibility_counts[e.kind.value] = \
+                eligibility_counts.get(e.kind.value, 0) + 1
+    enriched = MapReport(
+        source_tree=report.source_tree,
+        target_tree=report.target_tree,
+        file_mappings=report.file_mappings,
+        mapped_changes=tuple(mapped),
+    )
     d = asdict(enriched)
     d["counts_by_kind"] = enriched.counts_by_kind()
+    d["eligibility_counts"] = eligibility_counts
 
     def _enum_default(o):
         if hasattr(o, "value") and hasattr(o, "name"):

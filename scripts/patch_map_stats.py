@@ -40,7 +40,10 @@ def main(argv: list[str] | None = None) -> int:
             "conflicts": stats.conflicts,
             "conflicts_unambiguous": stats.conflicts_unambiguous,
             "conflict_kinds": stats.conflict_kinds,
-            "headline_pct": stats.headline_pct,
+            "locatable_pct": stats.locatable_pct,
+            "conflicts_fully_eligible": stats.conflicts_fully_eligible,
+            "eligible_pct": stats.eligible_pct,
+            "conflicts_eligibility_kinds": stats.conflicts_eligibility_kinds,
             "errors": stats.errors,
         }, indent=2))
     else:
