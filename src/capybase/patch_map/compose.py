@@ -131,3 +131,65 @@ def compose_triple(mc: MappedConflict) -> Composed:
     out.extend(p[pos:])
     return Composed(ComposeVerdict.COMPOSED, ComposeReason.DISJOINT,
                     tuple(out))
+
+
+# ---------------------------------------------------------------------------
+# P16: the bridge — the mapped view as ADDITIVE evidence on the
+# git-derived units. Never a replacement (additive-not-exclusive): the
+# unit keeps git's textual-merge representation; the triple rides
+# structural_metadata["patch_map"] beside it.
+# ---------------------------------------------------------------------------
+
+
+def mapped_evidence(
+    plan, mapped_by_path: dict[str, list], target_texts: dict[str, str],
+) -> list[dict]:
+    """JSON-ready evidence per residual triple: the (P, T, R) lines,
+    both spans, the anchor summaries, and the composer's verdict —
+    the precise region from COMMIT INTENT that git's textual merge
+    could not express. Pure."""
+    from capybase.patch_map.residual import extract_residuals
+
+    out: list[dict] = []
+    for t in extract_residuals(plan, mapped_by_path, target_texts):
+        comp = compose_triple(t)
+        out.append({
+            "path": t.path,
+            "change_id": t.change_id,
+            "operation": t.operation,
+            "reason": t.reason,
+            "base": list(t.base),
+            "current": list(t.current),
+            "replayed": list(t.replayed),
+            "source_span": list(t.source_span),
+            "target_span": list(t.target_span),
+            "anchors": [list(a) for a in t.anchors],
+            "compose": {
+                "verdict": comp.verdict.value,
+                "reason": comp.reason.value,
+                "lines": (list(comp.lines)
+                          if comp.verdict is ComposeVerdict.COMPOSED
+                          else []),
+            },
+        })
+    return out
+
+
+def attach_mapped_evidence(units, evidence_by_path: dict[str, list]) -> int:
+    """Attach the evidence lists to the units of their paths (P16).
+    Duck-typed on purpose — the orchestrator's ConflictUnit and test
+    fakes alike carry ``path`` + ``structural_metadata``. Returns the
+    number of units enriched. ADDITIVE: an existing
+    ``structural_metadata["patch_map"]`` is never overwritten (None
+    silently degrades to zero)."""
+    n = 0
+    for u in units:
+        ev = evidence_by_path.get(u.path)
+        if not ev:
+            continue
+        md = getattr(u, "structural_metadata", None)
+        if md is None or "patch_map" in md:
+            continue
+        md["patch_map"] = ev
+        n += 1
+    return n

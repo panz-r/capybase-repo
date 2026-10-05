@@ -10385,6 +10385,13 @@ class Orchestrator:
         if bundle is None:
             return "fall_through"
         groups, mapped_by_path, target_texts, target_bytes = bundle
+        # P16: the bridge cache — the fall-through gather reuses this
+        # bundle for the same stopped commit (references, not copies);
+        # a mismatched cache is simply recomputed or skipped.
+        self._patch_map_bridge_cache = {
+            "stopped": stopped, "groups": groups,
+            "mapped_by_path": mapped_by_path, "target_texts": target_texts,
+        }
         plan = plan_transport(groups, mapped_by_path, target_texts,
                               commit=stopped, target=head)
         # the P7-compatible conflict event: the conflict HAPPENED (git
@@ -10488,6 +10495,66 @@ class Orchestrator:
                                             for fp in plan.files)},
                           self.step)
         return "landed"
+
+    def _attach_patch_map_evidence(self, units) -> None:
+        """P16 (the M3 arc): the bridge — attach the mapped (P, T, R)
+        evidence to the git-derived units as ADDITIVE structured input
+        (structural_metadata["patch_map"]) and journal one
+        patch_map_residual event per triple for the funnel. The rescue
+        attempt's bundle is reused when it belongs to this stop (it
+        just ran and skipped); otherwise it is recomputed read-only.
+        Fail-open: any error is journaled and swallowed — the evidence
+        is a bonus, never a gate."""
+        if not self._patch_map_transport_enabled():
+            return
+        try:
+            stopped = self.git.rebase_stopped_sha()
+            if not stopped:
+                return
+            cache = getattr(self, "_patch_map_bridge_cache", None)
+            if cache and cache.get("stopped") == stopped:
+                groups = cache["groups"]
+                mapped_by_path = cache["mapped_by_path"]
+                target_texts = cache["target_texts"]
+            else:
+                from capybase.patch_map.mapper import rescue_bundle
+
+                head = self.git.head_oid()
+                if not head:
+                    return
+                bundle = rescue_bundle(self.git, stopped, head)
+                if bundle is None:
+                    return
+                groups, mapped_by_path, target_texts, _tb = bundle
+            from capybase.patch_map.compose import (
+                attach_mapped_evidence,
+                mapped_evidence,
+            )
+            from capybase.patch_map.transport import plan_transport
+
+            plan = plan_transport(
+                groups, mapped_by_path, target_texts,
+                commit=stopped, target=self.git.head_oid())
+            evidence = mapped_evidence(plan, mapped_by_path, target_texts)
+            if not evidence:
+                return
+            by_path: dict[str, list] = {}
+            for e in evidence:
+                by_path.setdefault(e["path"], []).append(e)
+            attach_mapped_evidence(units, by_path)
+            for e in evidence:
+                self._shadow_emit(
+                    "patch_map_residual",
+                    {"commit": stopped, "path": e["path"],
+                     "change_id": e["change_id"],
+                     "reason": e["reason"],
+                     "compose_verdict": e["compose"]["verdict"],
+                     "compose_reason": e["compose"]["reason"]},
+                    self.step)
+        except Exception as exc:  # noqa: BLE001 — fail-open, always
+            self._shadow_emit("patch_map_error",
+                              {"stage": "bridge",
+                               "error": str(exc)[:200]}, self.step)
 
     def _run_future_apply_probe(self, result: StepResult) -> None:
         """ECC-lite future-compatibility probe (#history step 9).
@@ -21595,6 +21662,12 @@ class Orchestrator:
             for u in units:
                 if replayed_oid:
                     u.structural_metadata["replayed_commit_oid"] = replayed_oid
+            # P16 (the M3 bridge): the mapped (P, T, R) view as
+            # ADDITIVE evidence beside git's representation — the
+            # precise region from commit intent that the textual merge
+            # could not express. Never replaces the git view; absent
+            # when the layer is kill-switched.
+            self._attach_patch_map_evidence(units)
             for u in units:
                 self.journal.emit(
                     "conflict_unit_extracted",
