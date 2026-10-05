@@ -252,6 +252,53 @@ def test_multi_conflict_series_records_the_rescued_commit(tmp_path):
     assert "C2" in text and "E2" in text and "b\n" not in text
 
 
+def test_multi_conflict_series_transports_every_link(tmp_path):
+    """THE S29-204 loop pin: BOTH commits of the series are transportable
+    and conflict (each adjacent to main's deletion of b). The rescue must
+    chain: land commit 1, continue into commit 2's stop, land commit 2,
+    complete — two patch_map_rescued events, zero model calls, both
+    adaptations in the promoted tree."""
+    repo = tmp_path / "chain"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nb\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: c -> C2")
+    first = git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "f.py").write_text("a\nb\nC3\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: C2 -> C3")
+    second = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: delete b")
+    git(repo, "checkout", "-q", "feat")
+
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report.would_succeed, report.summary()
+    events = _journal_events(report)
+    rescued = [e["payload"]["commit"] for e in events
+               if e.get("event_type") == "patch_map_rescued"]
+    assert rescued == [first, second]
+    assert not [e for e in events
+                if e.get("event_type") == "patch_map_transport_skipped"]
+    assert client.calls == 0  # the whole series transported
+    from capybase.candidate_ref import promote_candidate
+    result = promote_candidate(repo, approve=True)
+    assert result.promoted, result.summary()
+    text = git(repo, "show", "feat:f.py").stdout
+    assert "C3" in text and "b\n" not in text
+
+
 def _journal_events(report) -> list[dict]:
     journal = Path(report.state_path).parent / "session" / "journal.jsonl"
     return [json.loads(line) for line in journal.read_text().splitlines()]

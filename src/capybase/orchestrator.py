@@ -10344,7 +10344,28 @@ class Orchestrator:
         then treats the step as continued. Any non-TRANSPORTABLE plan,
         materialization violation, or failed continue emits
         patch_map_transport_skipped / patch_map_error and returns False
-        (fail-open to the existing resolver)."""
+        (fail-open to the existing resolver).
+
+        S29-204: a successful continue can stop at the NEXT conflicting
+        commit (git commits the landed pick and keeps going, exiting
+        non-zero at the new stop). The loop attempts the rescue for that
+        stop too — every conflict in a series gets its own attempt — and
+        only lets the step end when the rebase is complete or the
+        current stop falls through to the resolver, which ends the step
+        RESOLVED-CLEAN: the invariant the loop's pre-continue test gate
+        between steps relies on (returning mid-conflict would run the
+        gate against conflict markers)."""
+        while True:
+            outcome = self._rescue_attempt()
+            if outcome != "advanced":
+                return outcome == "landed"
+
+    def _rescue_attempt(self) -> str:
+        """One rescue attempt for the current stop. Returns "landed"
+        (the rebase continued — complete or to be handled by the loop),
+        "advanced" (the transport landed its commit and the rebase
+        stopped at the NEXT conflict), or "fall_through" (the resolver
+        takes the current stop)."""
         import json as _json
 
         from capybase.patch_map.mapper import rescue_bundle
@@ -10356,13 +10377,13 @@ class Orchestrator:
 
         stopped = self.git.rebase_stopped_sha()
         if not stopped:
-            return False
+            return "fall_through"
         head = self.git.head_oid()
         if not head:
-            return False
+            return "fall_through"
         bundle = rescue_bundle(self.git, stopped, head)
         if bundle is None:
-            return False
+            return "fall_through"
         groups, mapped_by_path, target_texts, target_bytes = bundle
         plan = plan_transport(groups, mapped_by_path, target_texts,
                               commit=stopped, target=head)
@@ -10412,14 +10433,14 @@ class Orchestrator:
                                "reason": (plan.reject_reason.value
                                           if plan.reject_reason
                                           else "ineligible")}, self.step)
-            return False
+            return "fall_through"
         results = materialize(plan, target_texts, target_bytes)
         if results is None:
             self._shadow_emit("patch_map_transport_skipped",
                               {"commit": stopped,
                                "reason": "materialization_violation"},
                               self.step)
-            return False
+            return "fall_through"
         # RESTORE-FIRST, uniformly: every conflicted path returns to T
         # (clearing the conflict with the pre-replay state), then the
         # APPLY results overwrite. For a fully-SATISFIED plan the
@@ -10455,18 +10476,18 @@ class Orchestrator:
                      "applies": sum(fp.applies for fp in plan.files),
                      "satisfied": sum(fp.satisfied for fp in plan.files)},
                     self.step)
-                return True
+                return "advanced"
             self._shadow_emit("patch_map_transport_skipped",
                               {"commit": stopped,
                                "reason": "continue_failed"}, self.step)
-            return False
+            return "fall_through"
         self._shadow_emit("patch_map_rescued",
                           {"commit": stopped,
                            "applies": sum(fp.applies for fp in plan.files),
                            "satisfied": sum(fp.satisfied
                                             for fp in plan.files)},
                           self.step)
-        return True
+        return "landed"
 
     def _run_future_apply_probe(self, result: StepResult) -> None:
         """ECC-lite future-compatibility probe (#history step 9).
