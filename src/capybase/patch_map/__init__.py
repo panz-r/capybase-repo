@@ -1,0 +1,23 @@
+"""The patch-map layer (the ODB-arc's sibling: the read-only
+source→target mapping primitive, S29-175/176).
+
+Milestone 1 is read-only by construction: parse a commit's patch into
+typed change groups (parser), compute the monotonic LCS line
+correspondence between two file versions (lcs), and — in the P3/P4
+rounds — classify where every primitive change would belong in the
+target. Nothing here mutates a repository.
+"""
+
+from capybase.patch_map.types import ChangeGroup, ChangeOp, HunkChange, Span
+from capybase.patch_map.parser import parse_patch
+from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines
+
+__all__ = [
+    "ChangeGroup",
+    "ChangeOp",
+    "HunkChange",
+    "Span",
+    "parse_patch",
+    "map_lines",
+    "DiffBudgetExceeded",
+]

@@ -1,0 +1,175 @@
+"""The typed patch parser (P1): `diff-tree -p --root` bytes -> ChangeGroups.
+
+Pure function, no git invocation — the caller feeds it
+`GitBackend.commit_patch(oid)` output. Handles the shapes `diff-tree`
+plumbing actually emits (verified live, S29-176/C4): ---/+++ file
+headers (authoritative paths, /dev/null for creations/deletions),
+@@ hunk headers with optional counts, space/-/+ body lines, the
+"\\ No newline at end of file" marker (never a line), mode-only
+changes (no hunks), "Binary files ... differ" / GIT binary patch, and
+rename/similarity headers tolerated-and-skipped should a source ever
+emit them.
+"""
+
+from __future__ import annotations
+
+import re
+
+from capybase.patch_map.types import ChangeGroup, ChangeOp, HunkChange, Span
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+_DEFUNK_OLD = "--- a/"
+_DEFUNK_NEW = "+++ b/"
+
+
+def _strip_prefix(path: str) -> str:
+    """Strip git's a// b/ prefix; /dev/null stays special (the caller
+    turns it into None)."""
+    if path.startswith('"') and path.endswith('"'):
+        # quoted path (control chars) — minimal unescape, documented v0
+        path = path[1:-1].replace("\\\\", "\x00").replace('\\"', '"')
+        path = path.replace("\x00", "\\")
+    if path.startswith(("a/", "b/")):
+        return path[2:]
+    return path
+
+
+def _flush(
+    del_start: int | None,
+    del_lines: list[str],
+    ins_start: int | None,
+    ins_lines: list[str],
+) -> HunkChange | None:
+    """Decompose a run pair: del+ins adjacent = REPLACE, else the lone
+    run. Empty runs (both None/empty) yield nothing."""
+    if not del_lines and not ins_lines:
+        return None
+    d_span = Span(del_start, del_start + len(del_lines) - 1) if del_start is not None else Span(1, 0)
+    i_span = Span(ins_start, ins_start + len(ins_lines) - 1) if ins_start is not None else Span(1, 0)
+    if del_lines and ins_lines:
+        op = ChangeOp.REPLACE
+    elif del_lines:
+        op = ChangeOp.DELETE
+    else:
+        op = ChangeOp.INSERT
+    return HunkChange(
+        op=op,
+        source_span=d_span,
+        target_span=i_span,
+        deleted_lines=tuple(del_lines),
+        inserted_lines=tuple(ins_lines),
+    )
+
+
+def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
+    """Parse a unified diff into per-file ChangeGroups. Malformed hunks
+    raise ValueError — the caller feeds git's own output."""
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", errors="replace")
+    groups: list[ChangeGroup] = []
+    group: dict | None = None
+    # per-hunk accumulators
+    hunk_changes: list[HunkChange] = []
+    d_start: int | None = None
+    d_lines: list[str] = []
+    i_start: int | None = None
+    i_lines: list[str] = []
+    src_line = tgt_line = 0
+
+    def end_group() -> None:
+        nonlocal group, hunk_changes
+        if group is None:
+            return
+        _end_hunk()
+        groups.append(ChangeGroup(
+            old_path=group["old_path"],
+            new_path=group["new_path"],
+            binary=group["binary"],
+            created=group["created"],
+            deleted=group["deleted"],
+            changes=tuple(hunk_changes),
+        ))
+        group = None
+        hunk_changes = []
+
+    def _end_hunk() -> None:
+        nonlocal d_start, d_lines, i_start, i_lines
+        ch = _flush(d_start, d_lines, i_start, i_lines)
+        if ch is not None:
+            hunk_changes.append(ch)
+        d_start, d_lines, i_start, i_lines = None, [], None, []
+
+    for raw_line in raw.splitlines():
+        line = raw_line.rstrip("\n")
+        if line.startswith("diff --git "):
+            end_group()
+            group = {"old_path": None, "new_path": None, "binary": False,
+                     "created": False, "deleted": False}
+            # fallback paths from the header — BINARY diffs never emit
+            # ---/+++ lines, so the header is the only path source
+            body = line[len("diff --git "):]
+            if " b/" in body:
+                old_p, new_p = body.split(" b/", 1)
+                group["old_path"] = _strip_prefix(
+                    old_p[2:] if old_p.startswith("a/") else old_p)
+                group["new_path"] = _strip_prefix("b/" + new_p)
+            continue
+        if group is None:
+            continue  # preamble (the commit oid line diff-tree prints)
+        if line.startswith("@@ "):
+            _end_hunk()
+            m = _HUNK.match(line)
+            if not m:
+                raise ValueError(f"malformed hunk header: {line!r}")
+            src_line = int(m.group(1))
+            tgt_line = int(m.group(3))
+            continue
+        if line.startswith("--- "):
+            p = line[4:].strip()
+            group["old_path"] = None if p == "/dev/null" else _strip_prefix(p)
+            continue
+        if line.startswith("+++ "):
+            p = line[4:].strip()
+            group["new_path"] = None if p == "/dev/null" else _strip_prefix(p)
+            group["created"] = group["old_path"] is None
+            group["deleted"] = group["new_path"] is None
+            continue
+        if line.startswith("new file mode "):
+            group["created"] = True
+            continue
+        if line.startswith("deleted file mode "):
+            group["deleted"] = True
+            continue
+        if line.startswith(("old mode ", "similarity index ",
+                            "dissimilarity index ", "rename from ",
+                            "rename to ", "copy from ", "copy to ",
+                            "index ")):
+            continue
+        if line.startswith("Binary files") or line == "GIT binary patch":
+            group["binary"] = True
+            continue
+        if line.startswith("\\ No newline at end of file"):
+            continue  # a marker, never a line
+        if line.startswith("-"):
+            if d_start is None:
+                d_start = src_line
+            d_lines.append(line[1:])
+            src_line += 1
+            continue
+        if line.startswith("+"):
+            if i_start is None:
+                i_start = tgt_line
+            i_lines.append(line[1:])
+            tgt_line += 1
+            continue
+        if line.startswith(" ") or line == "":
+            # context: flush any open runs (a space separates changes)
+            _end_hunk()
+            if line:
+                src_line += 1
+                tgt_line += 1
+            continue
+        raise ValueError(f"unexpected diff line: {line!r}")
+    end_group()
+    return groups

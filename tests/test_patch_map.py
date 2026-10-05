@@ -1,0 +1,260 @@
+"""P1+P2: the typed patch parser and the Myers LCS line mapper.
+
+The parser tests feed REAL `git diff-tree -p --root` bytes (via
+GitBackend.commit_patch) — the shapes the shadow layer will actually
+see — plus handcrafted edge shapes (the no-newline marker, binary).
+The mapper tests use a brute-force LCS oracle on small random inputs
+and the structural properties (monotonic, injective, identity) on
+larger ones.
+"""
+
+from __future__ import annotations
+
+import random
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from capybase.git_backend import GitBackend
+from capybase.patch_map import (
+    ChangeGroup,
+    ChangeOp,
+    DiffBudgetExceeded,
+    map_lines,
+    parse_patch,
+)
+from tests.conftest import git
+
+
+def _patch(repo: Path, *oids: str) -> bytes:
+    gb = GitBackend(repo)
+    return gb.commit_patch(*oids)
+
+
+# ---------------------------------------------------------------------------
+# P1: the parser, against real git output
+# ---------------------------------------------------------------------------
+
+def _repo_with_history(tmp_path: Path) -> Path:
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "app.py").write_text("one\ntwo\nthree\n")
+    (repo / "keep.txt").write_text("keep\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    # modify app.py (replace + insert), delete keep.txt, create new.txt
+    (repo / "app.py").write_text("one\nTWO-modified\nthree\nfour\n")
+    git(repo, "rm", "-q", "keep.txt")
+    (repo / "new.txt").write_text("created\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "second")
+    return repo
+
+
+def test_parse_real_patch_replace_delete_create(tmp_path):
+    repo = _repo_with_history(tmp_path)
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    groups = parse_patch(_patch(repo, head))
+    by_old = {g.old_path: g for g in groups}
+    by_new = {g.new_path: g for g in groups}
+    # app.py: the replace of line 2 + the insertion of line 4
+    app = by_old["app.py"]
+    assert not app.binary and not app.created and not app.deleted
+    ops = [c.op for c in app.changes]
+    assert ChangeOp.REPLACE in ops
+    assert ChangeOp.INSERT in ops
+    rep = next(c for c in app.changes if c.op == ChangeOp.REPLACE)
+    assert rep.deleted_lines == ("two",)
+    assert rep.inserted_lines == ("TWO-modified",)
+    assert rep.source_span.start == 2 and rep.source_span.end == 2
+    assert rep.target_span.start == 2 and rep.target_span.end == 2
+    ins = next(c for c in app.changes if c.op == ChangeOp.INSERT)
+    assert ins.inserted_lines == ("four",)
+    assert ins.source_span.is_empty
+    assert ins.target_span.start == 4
+    # keep.txt deleted: a group with new_path None and a DELETE change
+    keep = by_new[None] if None in by_new else next(
+        g for g in groups if g.deleted)
+    assert keep.deleted
+    assert keep.changes and keep.changes[0].op == ChangeOp.DELETE
+    assert keep.changes[0].deleted_lines == ("keep",)
+    # new.txt created: a group with old_path None and an INSERT change
+    new = next(g for g in groups if g.created)
+    assert new.created and new.changes[0].op == ChangeOp.INSERT
+    assert new.changes[0].inserted_lines == ("created",)
+
+
+def test_parse_rename_arrives_as_delete_plus_create(tmp_path):
+    """S29-176/C4, pinned: diff-tree plumbing has no rename detection —
+    a rename is a deleted-file group + a created-file group."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("one\ntwo\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "mv", "f.txt", "g.txt")
+    git(repo, "commit", "-qm", "rename")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    groups = parse_patch(_patch(repo, head))
+    assert any(g.deleted for g in groups)
+    assert any(g.created for g in groups)
+    assert not any(g.old_path and g.new_path and g.old_path != g.new_path
+                   for g in groups)
+
+
+def test_parse_binary_group_has_no_changes(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "keep.txt").write_text("keep\n")
+    (repo / "img.bin").write_bytes(b"\x00\x01\x02\xff")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    (repo / "img.bin").write_bytes(b"\x00\x01\x03\xfe\xfd")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "binary change")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    groups = parse_patch(_patch(repo, head))
+    img = next(g for g in groups if g.old_path == "img.bin"
+               or g.new_path == "img.bin")
+    assert img.binary
+    assert img.changes == ()
+
+
+def test_parse_no_newline_marker_is_not_a_line(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("a")  # no trailing newline
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    (repo / "f.txt").write_text("a\nb")  # still ends without a newline
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "second")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    raw = _patch(repo, head)
+    assert b"\\ No newline at end of file" in raw
+    groups = parse_patch(raw)
+    f = next(g for g in groups if g.new_path == "f.txt")
+    # git rewrites the unterminated last line: the unterminated "a" is
+    # DELETED and terminated "a"+"b" inserted — the marker contributed
+    # no lines of its own
+    assert sum(len(c.inserted_lines) for c in f.changes) == 2
+    assert sum(len(c.deleted_lines) for c in f.changes) == 1
+    assert "b" in [l for c in f.changes for l in c.inserted_lines]
+
+
+def test_parse_multihunk_line_numbers(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("".join(f"line{i}\n" for i in range(1, 41)))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    lines = [f"line{i}" for i in range(1, 41)]
+    lines[4] = "CHANGED-5"
+    lines[34] = "CHANGED-35"
+    (repo / "f.txt").write_text("".join(f"{l}\n" for l in lines))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "two hunks")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    groups = parse_patch(_patch(repo, head))
+    f = groups[0]
+    assert len(f.changes) == 2
+    assert f.changes[0].source_span.start == 5
+    assert f.changes[0].deleted_lines == ("line5",)
+    assert f.changes[1].source_span.start == 35
+    assert f.changes[1].deleted_lines == ("line35",)
+
+
+def test_parse_multiline_replacement_is_one_change(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("a\nb\nc\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    (repo / "f.txt").write_text("a\nX\nY\nZ\nc\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "replace 1 line with 3")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    groups = parse_patch(_patch(repo, head))
+    f = groups[0]
+    assert len(f.changes) == 1
+    c = f.changes[0]
+    assert c.op == ChangeOp.REPLACE
+    assert c.deleted_lines == ("b",)
+    assert c.inserted_lines == ("X", "Y", "Z")
+    assert c.source_span.start == 2 and c.source_span.end == 2
+    assert c.target_span.start == 2 and c.target_span.end == 4
+
+
+# ---------------------------------------------------------------------------
+# P2: the Myers mapper — oracle + properties
+# ---------------------------------------------------------------------------
+
+def _brute_lcs_len(a: list[str], b: list[str]) -> int:
+    # dp table on small inputs — the correctness oracle
+    n, m = len(a), len(b)
+    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            if a[i - 1] == b[j - 1]:
+                dp[i][j] = dp[i - 1][j - 1] + 1
+            else:
+                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
+    return dp[n][m]
+
+
+def test_mapper_matches_brute_force_lcs_on_random_inputs():
+    rng = random.Random(20261005)
+    for _ in range(300):
+        a = [rng.choice("abcde") for _ in range(rng.randrange(0, 13))]
+        b = [rng.choice("abcde") for _ in range(rng.randrange(0, 13))]
+        pairs = map_lines(a, b)
+        assert len(pairs) == _brute_lcs_len(a, b), (a, b, pairs)
+
+
+def _assert_structural(pairs, a, b):
+    for (ia, ib), (ja, jb) in zip(pairs, pairs[1:]):
+        assert ia < ja and ib < jb  # monotonic (hence injective)
+    for ia, ib in pairs:
+        assert a[ia] == b[ib]
+
+
+def test_mapper_identity_is_full_correspondence():
+    lines = [f"line{i}" for i in range(500)]
+    pairs = map_lines(lines, lines)
+    assert pairs == [(i, i) for i in range(500)]
+
+
+def test_mapper_shifted_insertion_keeps_monotonic_pairs():
+    a = ["a", "b", "c"]
+    b = ["x", "y", "a", "b", "z", "c"]
+    pairs = map_lines(a, b)
+    _assert_structural(pairs, a, b)
+    assert len(pairs) == 3  # a, b, c all match
+
+
+def test_mapper_budget_exceeded_on_divergent_input():
+    a = [f"a{i}" for i in range(300)]
+    b = [f"b{i}" for i in range(300)]
+    with pytest.raises(DiffBudgetExceeded):
+        map_lines(a, b, max_d=50)
+
+
+def test_mapper_empty_inputs():
+    assert map_lines([], []) == []
+    assert map_lines(["x"], []) == []
+    assert map_lines([], ["x"]) == []
+
+
+def test_mapper_duplicate_lines_are_injective():
+    a = ["x", "x", "x"]
+    b = ["x", "x"]
+    pairs = map_lines(a, b)
+    _assert_structural(pairs, a, b)
+    assert len(pairs) == 2  # injective: 3 sources cannot match 2 targets
