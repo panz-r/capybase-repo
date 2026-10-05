@@ -17,6 +17,15 @@ from capybase.config import Config
 from capybase.orchestrator import Orchestrator
 from capybase.resolution_engine import ResolutionEngine
 
+@pytest.fixture(autouse=True)
+def _no_patch_map_transport(monkeypatch):
+    """P12's default-on rescue intercepts fully-eligible conflicts
+    before the resolver engages; THIS suite tests the resolver's own
+    machinery, which is the transport's designated fall-through — run
+    it with the kill switch on (the documented P12 semantics)."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+
+
 from tests.conftest import git
 
 

@@ -91,7 +91,9 @@ def test_shadow_series_events_and_reports(
 
 
 def test_shadow_off_by_default(py_repo_before_rebase):
-    """The flag is OFF by default: no patch_map events, no report dir."""
+    """The SERIES flag is OFF by default: no patch_map (up-front) events
+    and no report dir. The transport rescue's conflict events are a
+    different feature (default-on since P12) and do not count here."""
     repo = py_repo_before_rebase["repo"]
     engine = ResolutionEngine(
         _config(repo).model,
@@ -100,7 +102,7 @@ def test_shadow_off_by_default(py_repo_before_rebase):
         _config(repo), repo, "main", resolution_engine=engine)
     assert report.would_succeed
     events = [e for e in _journal_events(report)
-              if e.get("event_type", "").startswith("patch_map")]
+              if e.get("event_type") == "patch_map"]
     assert events == []
 
 

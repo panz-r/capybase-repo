@@ -247,6 +247,17 @@ def build_parser() -> argparse.ArgumentParser:
              "are made — this proves the real pipeline, it doesn't simulate it.",
     )
     rb_p.add_argument(
+        "--no-patch-map",
+        action="store_true",
+        dest="no_patch_map",
+        help="disable the patch-map conflict rescue (the strict "
+             "whole-commit transport attempted when git conflicts); "
+             "the rescue is default-ON and fail-open — this switch is "
+             "the permanent kill switch for baseline A/B and for "
+             "answering 'is this regression the patch adaptation "
+             "layer?'",
+    )
+    rb_p.add_argument(
         "--candidate",
         action="store_true",
         dest="candidate",
@@ -1224,6 +1235,12 @@ def _dispatch_rebase(args, config, orch):
     # equivalent of the new default).
     if not getattr(args, "in_place", False) and not (
             getattr(args, "dry_run", False)):
+        if getattr(args, "no_patch_map", False):
+            # the kill switch: the rescue is default-ON; this is its
+            # operational off switch (P12)
+            import os
+
+            os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
         from capybase.candidate_ref import run_candidate_rebase
         report = run_candidate_rebase(
             config, repo=args.repo, target=args.target,

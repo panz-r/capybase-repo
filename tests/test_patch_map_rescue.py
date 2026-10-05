@@ -77,23 +77,14 @@ def _adjacent_conflict_repo(tmp_path: Path, name: str) -> tuple[Path, str]:
 
 def test_rescue_transports_conflict_without_model(tmp_path):
     """THE rescue: the fully-eligible conflict materializes from the
-    plan — the model is never called — and the rebase completes."""
-    import os
-
+    plan — the model is never called — and the rebase completes.
+    DEFAULT-ON since P12: no environment setup at all."""
     repo, head = _adjacent_conflict_repo(tmp_path, "rescued")
     client = CountingClient()
-    old = os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT")
-    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "1"
-    try:
-        report = run_candidate_rebase(
-            _config(repo), repo, "main",
-            resolution_engine=ResolutionEngine(_config(repo).model,
-                                               client=client))
-    finally:
-        if old is None:
-            os.environ.pop("CAPYBASE_PATCH_MAP_TRANSPORT", None)
-        else:
-            os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = old
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
     assert report.would_succeed, report.summary()
     assert client.calls == 0  # THE point: the rescue needed no model
     # the candidate mode never mutates the repo: promote, THEN read —
@@ -112,7 +103,14 @@ def test_rescue_transports_conflict_without_model(tmp_path):
     assert conflict and conflict[0]["payload"]["t_kind"] == "rebased_head"
 
 
-def test_default_off_conflict_escalates(tmp_path):
+def test_kill_switch_disables_the_rescue(tmp_path, monkeypatch):
+    """P12's permanent kill switch: CAPYBASE_PATCH_MAP_TRANSPORT=0 (or
+    the CLI's --no-patch-map) restores the pure-resolver behavior —
+    the operational way to answer 'is this regression the patch
+    adaptation layer?'"""
+    import os
+
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
     repo, _head = _adjacent_conflict_repo(tmp_path, "off")
     client = CountingClient()
     report = run_candidate_rebase(
@@ -126,7 +124,7 @@ def test_default_off_conflict_escalates(tmp_path):
                 if e.get("event_type") == "patch_map_rescued"]
 
 
-def test_non_eligible_conflict_falls_through(tmp_path):
+def test_non_eligible_conflict_falls_through(tmp_path, monkeypatch):
     """The value conflict (both sides rewrote the same line): the rescue
     attempt records transport_skipped/TARGET_DIVERGED and the existing
     resolver takes over — unchanged."""
@@ -148,18 +146,11 @@ def test_non_eligible_conflict_falls_through(tmp_path):
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "main: 222")
     git(repo, "checkout", "-q", "feat")
-    old = os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT")
-    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "1"
-    try:
-        report = run_candidate_rebase(
-            _config(repo), repo, "main",
-            resolution_engine=ResolutionEngine(
-                _config(repo).model, client=FailingClient()))
-    finally:
-        if old is None:
-            os.environ.pop("CAPYBASE_PATCH_MAP_TRANSPORT", None)
-        else:
-            os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = old
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "1")
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo).model, client=FailingClient()))
     assert report.escalated  # fell through to the resolver
     events = _journal_events(report)
     skipped = [e for e in events

@@ -1,5 +1,7 @@
 """Tests for difficulty-aware routing.
 
+
+
 The legacy ``classify_difficulty`` now delegates to the first-class
 :class:`capybase.classifier.ConflictClassification` (band + reasons); this file
 covers the routing CONTRACT — the simple/complex label that drives the
@@ -20,6 +22,20 @@ from __future__ import annotations
 from capybase.classifier import classify
 from capybase.conflict_model import VerificationFailure, VerificationResult
 from capybase.conflict_model import ConflictSide, ConflictUnit
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_patch_map_transport(monkeypatch):
+    # P12: the default-on rescue intercepts fully-eligible conflicts
+    # before the resolver engages; THIS suite tests the resolver's own
+    # machinery (the transport's designated fall-through), so it runs
+    # with the documented kill switch on.
+    import os
+
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
 
 
 def _unit(

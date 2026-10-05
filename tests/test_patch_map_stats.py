@@ -15,10 +15,21 @@ import json
 from pathlib import Path
 
 from capybase.adapters.llm_openai import LLMResponse
+import pytest
+
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
 from capybase.patch_map.stats import UNIQUELY_LOCATABLE, aggregate_roots
 from capybase.resolution_engine import ResolutionEngine
+
+@pytest.fixture(autouse=True)
+def _no_patch_map_transport(monkeypatch):
+    """P12's default-on rescue intercepts fully-eligible conflicts
+    before the resolver engages; THIS suite tests the resolver's own
+    machinery, which is the transport's designated fall-through — run
+    it with the kill switch on (the documented P12 semantics)."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+
 
 from tests.conftest import git
 

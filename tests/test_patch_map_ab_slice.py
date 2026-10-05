@@ -132,20 +132,23 @@ def _bucket_repo(tmp_path: Path, name: str, base: str, feat: str,
 
 
 def _run(repo: Path, client, *, transport: bool):
+    """transport=False pins the KILL SWITCH (the true baseline);
+    transport=True is the default-on behavior (the env unset)."""
+    import os
+
     old = os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT")
-    if transport:
-        os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "1"
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0" if not transport \
+        else "1"
     try:
         report = run_candidate_rebase(
             _config(repo), repo, "main",
             resolution_engine=ResolutionEngine(_config(repo).model,
                                                client=client))
     finally:
-        if transport:
-            if old is None:
-                os.environ.pop("CAPYBASE_PATCH_MAP_TRANSPORT", None)
-            else:
-                os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = old
+        if old is None:
+            os.environ.pop("CAPYBASE_PATCH_MAP_TRANSPORT", None)
+        else:
+            os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = old
     return report
 
 

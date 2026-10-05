@@ -10237,9 +10237,16 @@ class Orchestrator:
         return os.environ.get("CAPYBASE_PATCH_MAP", "0") == "1"
 
     def _patch_map_transport_enabled(self) -> bool:
+        """P12: the conflict rescue is DEFAULT-ON (the strict
+        whole-commit transport, fail-open to the existing resolver on
+        anything less than full eligibility). The permanent kill
+        switch: CAPYBASE_PATCH_MAP_TRANSPORT=0 (or the CLI's
+        --no-patch-map) — an auto-rebase system must always be able to
+        answer "is this regression the patch adaptation layer?" with a
+        one-switch A/B."""
         import os
 
-        return os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT", "0") == "1"
+        return os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT", "1") != "0"
 
     def _shadow_emit(self, event: str, payload: dict, step: int) -> None:
         self.journal.emit(event, payload, step_index=step)

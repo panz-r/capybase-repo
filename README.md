@@ -163,6 +163,15 @@ to get wrong, and no garbage left behind. Only `promote` brings the
 candidate's commits into your repository (verifying the expected-OID CAS
 first).
 
+- When git conflicts, the patch-map rescue attempts one strict,
+  mechanical adaptation before the resolver engages: if EVERY change
+  in the commit maps uniquely to the target and each target region
+  still matches the change's preimage (or already holds its
+  postimage), the commit is materialized from that plan — no model,
+  deterministic, fully recorded in the audit. Anything less falls
+  through to the resolver unchanged. Default-ON and fail-open;
+  `--no-patch-map` is the permanent kill switch (baseline A/B and
+  "is this regression the patch adaptation layer?").
 - `--in-place` opts back into the legacy mode (the rebase runs on your
   checked-out branch; a backup branch `capybase/backup/<branch>@<ts>` is
   recorded first and escalation aborts back to the original HEAD).

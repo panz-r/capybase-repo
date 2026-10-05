@@ -3,6 +3,8 @@
 being discarded — CEGIS starting one stage earlier, at zero extra model
 calls. Default OFF pending the paired targeted evaluation.
 
+
+
 The contract under test (review-shaped):
   - EPHEMERAL: the seed appears only while no usable LLM candidate exists;
     once the model has produced its own candidate, retries carry the LLM
@@ -20,6 +22,18 @@ from __future__ import annotations
 import json
 
 import pytest
+
+
+import os
+
+
+@pytest.fixture(autouse=True)
+def _no_patch_map_transport(monkeypatch):
+    # P12: the default-on rescue intercepts fully-eligible conflicts
+    # before the resolver engages; THIS suite tests the near-miss
+    # seeding flow (the transport's designated fall-through), so it
+    # runs with the documented kill switch on.
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
 
 from capybase.conflict_model import (
     CandidateResolution, ConflictSide, ConflictUnit, VerificationFailure,
