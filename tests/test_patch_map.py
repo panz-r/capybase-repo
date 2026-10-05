@@ -285,3 +285,19 @@ def test_mapper_duplicate_lines_are_injective():
     pairs = map_lines(a, b)
     _assert_structural(pairs, a, b)
     assert len(pairs) == 2  # injective: 3 sources cannot match 2 targets
+
+
+def test_read_blob_raw_bytes_and_absent(tmp_path):
+    """read_blob returns RAW bytes (a binary blob round-trips exactly)
+    and None for an absent path — the patch-map layer's tree read."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    payload = bytes(range(256)) + b"\ntext tail\n"
+    (repo / "blob.bin").write_bytes(payload)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "binary blob")
+    tree = git(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+    gb = GitBackend(repo)
+    assert gb.read_blob(tree, "blob.bin") == payload
+    assert gb.read_blob(tree, "absent.txt") is None

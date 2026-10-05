@@ -116,20 +116,18 @@ def classify_change(
                     contiguous = False
                     break
         if contiguous and t0 is not None:
-            kind = MappingKind.EXACT
-            tspan = Span(t0 + 1, t0 + len(hc.deleted_lines))
-            if before is not None and before.duplicate_count > 1:
-                pass  # EXACT survives weak neighborhood anchors
+            # EXACT survives weak neighborhood anchors — the deleted
+            # lines' own survival is the stronger evidence
             return MappedChange(
                 change_id=f"{fm.source_path}:{hc.op.value}:{seq}",
                 source_path=fm.source_path,
                 source_span=hc.source_span,
                 target_path=tgt_path,
-                target_span=tspan,
+                target_span=Span(t0 + 1, t0 + len(hc.deleted_lines)),
                 operation=hc.op,
                 anchors=anchors,
-                mapping_kind=kind,
-                reject_reason=reject,
+                mapping_kind=MappingKind.EXACT,
+                reject_reason=None,
             )
 
     if b_map and a_map and before and after:
@@ -163,7 +161,7 @@ def classify_change(
         change_id=f"{fm.source_path}:{hc.op.value}:{seq}",
         source_path=fm.source_path,
         source_span=hc.source_span,
-        target_path=tgt_path if kind is not MappingKind.UNMAPPED else tgt_path,
+        target_path=tgt_path,
         target_span=tspan,
         operation=hc.op,
         anchors=anchors,
