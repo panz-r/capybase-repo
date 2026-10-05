@@ -101,6 +101,23 @@ def test_rescue_transports_conflict_without_model(tmp_path):
     conflict = [e for e in events
                 if e.get("event_type") == "patch_map_conflict"]
     assert conflict and conflict[0]["payload"]["t_kind"] == "rebased_head"
+    # S29-203: the conflict event carries the conflicted paths, and the
+    # journal summarizer (the dryrun + candidate report fold) reads the
+    # rescued step as the conflict it resolved via the transport — never
+    # as "(no conflicts)".
+    assert conflict[0]["payload"]["paths"] == ["f.py"]
+    from capybase.dryrun import RehearsalReport, _summarize_journal
+
+    folded = RehearsalReport(target="main")
+    _summarize_journal(
+        Path(report.state_path).parent / "session" / "journal.jsonl",
+        folded)
+    assert folded.steps, "the rescued step vanished from the fold"
+    step = folded.steps[-1]
+    assert step.files == ["f.py"]
+    assert step.accepted
+    assert not step.escalated
+    assert folded.mechanism_counts.get("patch_map_transport") == 1
 
 
 def test_kill_switch_disables_the_rescue(tmp_path, monkeypatch):

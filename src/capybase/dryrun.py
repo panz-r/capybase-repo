@@ -261,6 +261,23 @@ def _summarize_journal(journal_path: Path, report: RehearsalReport) -> None:
                     report.steps[-1].future_probes_passed += 1
                 else:
                     report.steps[-1].future_probes_failed += 1
+        elif et == "patch_map_conflict" and report.steps:
+            # The transport rescue's conflict row (S29-203): the conflict
+            # HAPPENED — attribute its paths so a rescued step reads as the
+            # conflict it resolved, never as "(no conflicts)". The
+            # git-native conflict_detected emission never fires on the
+            # rescued path (the rescue continues before the gather).
+            paths = payload.get("paths") or []
+            report.steps[-1].files.extend(
+                p for p in paths if p not in report.steps[-1].files)
+        elif et == "patch_map_rescued" and report.steps:
+            # The step's resolution mechanism WAS the transport (zero model
+            # calls) — count it in the provenance breakdown.
+            report.steps[-1].accepted = True
+            report.steps[-1].mechanisms.append("patch_map_transport")
+            report.mechanism_counts["patch_map_transport"] = (
+                report.mechanism_counts.get("patch_map_transport", 0) + 1
+            )
         elif et == "escalated":
             # Attribute to the current step if any, else record globally.
             reason = payload.get("reason", "")

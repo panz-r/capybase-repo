@@ -10376,10 +10376,16 @@ class Orchestrator:
             for mc in mcs:
                 k = mc.mapping_kind.value
                 kind_counts[k] = kind_counts.get(k, 0) + 1
+        # The live conflict's paths ride the event: the journal summarizer
+        # (dryrun + candidate reports) attributes step files from it — a
+        # rescued step must read as the conflict it resolved, not as
+        # "(no conflicts)".
+        conflicted = [u.path for u in self.git.list_unmerged_paths()]
         self._shadow_emit(
             "patch_map_conflict",
             {"commit": stopped, "head": head,
              "t_kind": "rebased_head",
+             "paths": conflicted,
              "counts": kind_counts,
              "eligibility_counts": plan.counts(),
              "report": f"patch_map/conflict-{stopped[:12]}.json"},
@@ -10424,6 +10430,7 @@ class Orchestrator:
         for path in unmerged:
             self.git._run_ok(["checkout", "HEAD", "--", path],
                              what=f"rescue restore {path}")
+
         for path, text in results.items():
             Path(self.git.repo, path).write_text(text, encoding="utf-8")
         for path in sorted(set(unmerged) | set(results)):
