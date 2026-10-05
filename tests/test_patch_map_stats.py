@@ -1,0 +1,162 @@
+"""P7: the shadow statistics — real flag-on sessions folded by the
+aggregator, asserting the denominators and THE HEADLINE.
+
+The headline's both branches: the EOF-adjacent conflict (one-sided
+anchors) is NOT transport-grade -> unambiguous=False; a VALUE conflict
+in a stable-surroundings file (both sides rewrote the same line, the
+neighbors untouched) maps TWO_SIDED -> unambiguous=True. That second
+shape is the arc's motivating case: the conflict whose edit relocates
+perfectly.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.candidate_ref import run_candidate_rebase
+from capybase.config import Config
+from capybase.patch_map.stats import TRANSPORT_GRADE, aggregate_roots
+from capybase.resolution_engine import ResolutionEngine
+
+from tests.conftest import git
+
+
+class CyclingClient:
+    def __init__(self, responses: list[str]):
+        self.responses = list(responses)
+
+    def complete(self, messages, *, model, temperature, max_tokens,
+                 json_mode):
+        if len(self.responses) > 1:
+            return LLMResponse(text=self.responses.pop(0))
+        return LLMResponse(text=self.responses[0])
+
+
+class FailingClient:
+    def complete(self, messages, *, model, temperature, max_tokens,
+                 json_mode):
+        return LLMResponse(text=json.dumps(
+            {"resolved_text": "    x\n<<<<<<< still\n"}))
+
+
+def _config(repo: Path) -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    return cfg
+
+
+def _payload(text: str) -> str:
+    return json.dumps(
+        {"resolved_text": text, "explanation": "merge",
+         "self_reported_confidence": 0.8})
+
+
+def _run_flagged(repo: Path, client):
+    import capybase.orchestrator as om
+
+    class _Env:
+        def __enter__(self):
+            self._old = om.__dict__.get("_PM", None)
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    # the orchestrator reads the env at call time — set it for the run
+    import os
+    old = os.environ.get("CAPYBASE_PATCH_MAP")
+    os.environ["CAPYBASE_PATCH_MAP"] = "1"
+    try:
+        engine = ResolutionEngine(_config(repo).model, client=client)
+        return run_candidate_rebase(
+            _config(repo), repo, "main", resolution_engine=engine)
+    finally:
+        if old is None:
+            os.environ.pop("CAPYBASE_PATCH_MAP", None)
+        else:
+            os.environ["CAPYBASE_PATCH_MAP"] = old
+
+
+def _value_conflict_repo(tmp_path: Path, name: str) -> Path:
+    """Both sides rewrite the SAME line differently (the classic value
+    conflict); the file's other lines are untouched — the conflict's Δ
+    (replace X->Y) maps TWO_SIDED against the rebased HEAD."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "cfg.py").write_text("header\nvalue = 0\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "cfg.py").write_text("header\nvalue = 111\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: value 111")
+    git(repo, "checkout", "-q", "main")
+    (repo / "cfg.py").write_text("header\nvalue = 222\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: value 222")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def test_stats_headline_both_branches(tmp_path):
+    """One clean session (denominators, no conflicts) + two conflict
+    sessions: the EOF-adjacent conflict is NOT transport-grade; the
+    value conflict IS — the headline is the exact fraction."""
+    # session 1: the flag-on conflict — EOF-adjacent replace (one-sided)
+    repo1 = tmp_path / "r1"
+    repo1.mkdir()
+    git(repo1, "init", "-q", "-b", "main")
+    (repo1 / "app.py").write_text('def greet():\n    return "hello"\n')
+    git(repo1, "add", "-A")
+    git(repo1, "commit", "-qm", "base")
+    git(repo1, "checkout", "-q", "-b", "feat")
+    (repo1 / "app.py").write_text('def greet():\n    return "howdy"\n')
+    git(repo1, "add", "-A")
+    git(repo1, "commit", "-qm", "feat: howdy")
+    git(repo1, "checkout", "-q", "main")
+    (repo1 / "app.py").write_text('def greet():\n    return "hi"\n')
+    git(repo1, "add", "-A")
+    git(repo1, "commit", "-qm", "main: hi")
+    git(repo1, "checkout", "-q", "feat")
+    r1 = _run_flagged(repo1, FailingClient())
+    assert r1.escalated
+
+    # session 2: the VALUE conflict — two-sided anchors, transport-grade
+    repo2 = _value_conflict_repo(tmp_path, "r2")
+    r2 = _run_flagged(repo2, FailingClient())
+    assert r2.escalated
+
+    stats = aggregate_roots([repo1, repo2])
+    assert stats.sessions_scanned >= 2
+    assert stats.conflicts == 2
+    assert stats.conflicts_unambiguous == 1
+    assert stats.headline_pct == 50.0
+    # transport-grade set sanity
+    assert TRANSPORT_GRADE == frozenset({"exact", "two_sided_anchor"})
+    # the series denominators exist (every session maps its commits)
+    assert stats.series_commits >= 2
+    assert sum(stats.series_kinds.values()) >= stats.series_commits
+
+
+def test_stats_script_json(tmp_path):
+    """The script's machine-readable form over one repo root."""
+    import subprocess
+    repo = _value_conflict_repo(tmp_path, "r3")
+    _run_flagged(repo, FailingClient())
+    proc = subprocess.run(
+        ["/w/capybase/.venv/bin/python", "/w/capybase/scripts/patch_map_stats.py",
+         "--json", str(repo)],
+        capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["conflicts"] >= 1
+    assert data["headline_pct"] == 100.0  # the value conflict maps cleanly
+    assert data["series_commits"] >= 1

@@ -1,0 +1,132 @@
+"""The shadow statistics aggregator (P7): the patch-map arc's numbers.
+
+Sources: the retained audit bundles' journals — `patch_map` events
+(P6a, the up-front target-tip pass) supply the kind DENOMINATORS;
+`patch_map_conflict` events (P6b, the at-conflict pass against the
+true rebased HEAD) supply THE HEADLINE: of the commits git conflicts
+on, what percentage had every edit mapped unambiguously before the
+conflict happened.
+
+"Unambiguous" = the conflict report's changes are all in the
+transport-grade set {EXACT, TWO_SIDED_ANCHOR} (M2's first rule
+requires exactly that), computable from the event's counts alone.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+#: The kinds that make a conflicted commit "mapped unambiguously" —
+#: the subset Milestone 2's first transport rule would act on.
+TRANSPORT_GRADE = frozenset({"exact", "two_sided_anchor"})
+
+
+@dataclass
+class ShadowStats:
+    sessions_scanned: int = 0
+    series_commits: int = 0
+    series_kinds: dict[str, int] = field(default_factory=dict)
+    conflicts: int = 0
+    conflicts_unambiguous: int = 0
+    conflict_kinds: dict[str, int] = field(default_factory=dict)
+    errors: int = 0
+
+    @property
+    def headline_pct(self) -> float | None:
+        """Of the git-conflicted commits, the % mapped unambiguously."""
+        if self.conflicts == 0:
+            return None
+        return 100.0 * self.conflicts_unambiguous / self.conflicts
+
+    def summary(self) -> str:
+        lines = [
+            f"sessions scanned : {self.sessions_scanned}",
+            f"series commits   : {self.series_commits} "
+            f"(target-tip pass, denominators)",
+        ]
+        total_series = sum(self.series_kinds.values())
+        for kind in sorted(self.series_kinds, key=self.series_kinds.get,
+                           reverse=True):
+            n = self.series_kinds[kind]
+            pct = 100.0 * n / total_series if total_series else 0.0
+            lines.append(f"  {kind:<20} {n:>5}  ({pct:5.1f}%)")
+        lines.append(f"git conflicts    : {self.conflicts} "
+                         f"(at-conflict pass, exact T)")
+        for kind in sorted(self.conflict_kinds, key=self.conflict_kinds.get,
+                           reverse=True):
+            n = self.conflict_kinds[kind]
+            lines.append(f"  {kind:<20} {n:>5}")
+        headline = (f"{self.headline_pct:.1f}%"
+                    if self.headline_pct is not None else "n/a")
+        lines.append(
+            f"HEADLINE         : {self.conflicts_unambiguous}/"
+            f"{self.conflicts} conflicted commits mapped unambiguously "
+            f"({headline})")
+        if self.errors:
+            lines.append(f"errors           : {self.errors}")
+        return "\n".join(lines)
+
+
+def _counts_all_unambiguous(counts: dict[str, int]) -> bool:
+    total = sum(counts.values())
+    return total > 0 and all(
+        kind in TRANSPORT_GRADE and n > 0
+        for kind, n in counts.items() if n > 0)
+
+
+def _add(target: dict[str, int], counts: dict[str, int]) -> None:
+    for kind, n in counts.items():
+        target[kind] = target.get(kind, 0) + n
+
+
+def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
+    """Fold one retained session dir (a `session/` dir holding
+    journal.jsonl, optionally patch_map/ reports)."""
+    journal = session_dir / "journal.jsonl"
+    if not journal.is_file():
+        return
+    stats.sessions_scanned += 1
+    for line in journal.read_text(encoding="utf-8",
+                                  errors="replace").splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            stats.errors += 1
+            continue
+        et = ev.get("event_type", "")
+        payload = ev.get("payload") or {}
+        if et == "patch_map":
+            stats.series_commits += 1
+            _add(stats.series_kinds, payload.get("counts") or {})
+        elif et == "patch_map_conflict":
+            stats.conflicts += 1
+            counts = payload.get("counts") or {}
+            _add(stats.conflict_kinds, counts)
+            if _counts_all_unambiguous(counts):
+                stats.conflicts_unambiguous += 1
+        elif et == "patch_map_error":
+            stats.errors += 1
+
+
+def aggregate_roots(roots: list[Path]) -> ShadowStats:
+    """Scan roots (repo roots, candidates dirs, or direct session dirs)
+    for retained session bundles and fold them all."""
+    stats = ShadowStats()
+    seen: set[Path] = set()
+    for root in roots:
+        root = Path(root)
+        if (root / "journal.jsonl").is_file():
+            candidates = [root]
+        else:
+            candidates = sorted(root.glob("**/journal.jsonl"),
+                                key=lambda p: p.stat().st_mtime,
+                                reverse=True)
+        for j in candidates:
+            session_dir = j.parent
+            if session_dir in seen:
+                continue
+            seen.add(session_dir)
+            aggregate_session(session_dir, stats)
+    return stats
