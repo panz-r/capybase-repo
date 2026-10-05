@@ -106,7 +106,7 @@ def test_plan_and_materialize_stale_context_apply(tmp_path):
     target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
     plan, ttexts, _ = flow.plan_against(target_tree)
     assert plan.verdict is TransportVerdict.TRANSPORTABLE
-    results = materialize(plan, flow.groups, {}, ttexts,
+    results = materialize(plan, ttexts,
                           {"f.py": (flow.g.read_blob(
                               target_tree, "f.py") or b"")})
     assert results is not None
@@ -128,7 +128,7 @@ def test_value_conflict_whole_commit_falls_back(tmp_path):
     plan, _, _ = flow.plan_against(target_tree)
     assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
     assert plan.reject_reason is not None
-    assert materialize(plan, flow.groups, {}, {}, {}) is None
+    assert materialize(plan, {}, {}) is None
 
 
 def test_satisfied_upstreamed_edit(tmp_path):
@@ -142,7 +142,7 @@ def test_satisfied_upstreamed_edit(tmp_path):
     target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
     plan, ttexts, _ = flow.plan_against(target_tree)
     assert plan.verdict is TransportVerdict.TRANSPORTABLE
-    results = materialize(plan, flow.groups, {}, ttexts,
+    results = materialize(plan, ttexts,
                           {"f.py": (flow.g.read_blob(
                               target_tree, "f.py") or b"")})
     # fully SATISFIED: NOTHING to write — the target already holds the
@@ -162,7 +162,7 @@ def test_identity_property_whole_text(tmp_path):
     target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
     plan, ttexts, _ = flow.plan_against(target_tree)
     assert plan.verdict is TransportVerdict.TRANSPORTABLE
-    results = materialize(plan, flow.groups, {}, ttexts,
+    results = materialize(plan, ttexts,
                           {"f.py": (flow.g.read_blob(
                               target_tree, "f.py") or b"")})
     assert results is not None
@@ -179,7 +179,7 @@ def test_idempotence_property(tmp_path):
     flow = _Flow(repo)
     target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
     plan, ttexts, _ = flow.plan_against(target_tree)
-    results = materialize(plan, flow.groups, {}, ttexts,
+    results = materialize(plan, ttexts,
                           {"f.py": (flow.g.read_blob(
                               target_tree, "f.py") or b"")})
     assert results is not None
@@ -194,7 +194,7 @@ def test_idempotence_property(tmp_path):
     assert plan2.verdict is TransportVerdict.TRANSPORTABLE
     assert all(ch.eligibility.kind.value == "satisfied"
                for fp in plan2.files for ch in fp.changes)
-    results2 = materialize(plan2, flow2.groups, {}, ttexts2,
+    results2 = materialize(plan2, ttexts2,
                            {"f.py": (flow2.g.read_blob(
                                result_tree, "f.py") or b"")})
     assert results2 is not None
@@ -212,7 +212,7 @@ def test_target_preservation_property(tmp_path):
     target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
     plan, ttexts, _ = flow.plan_against(target_tree)
     assert plan.verdict is TransportVerdict.TRANSPORTABLE
-    results = materialize(plan, flow.groups, {}, ttexts,
+    results = materialize(plan, ttexts,
                           {"f.py": (flow.g.read_blob(
                               target_tree, "f.py") or b"")})
     assert results is not None
@@ -248,3 +248,31 @@ def test_collision_two_applies_same_slot(tmp_path):
     # distinct boundaries do not collide
     assert _check_collisions([("f.py", Span(3, 2)),
                               ("f.py", Span(5, 4))]) is None
+
+
+def test_group_level_unsupported_blocks_whole_commit(tmp_path):
+    """THE effect-completeness hole, pinned: a commit whose ONLY change
+    is binary (or mode-only, or an empty created file) has NO line
+    changes — the per-change gates would never fire and the verdict
+    would read TRANSPORTABLE with nothing done. The group-level classes
+    block at the group level: one unsupported group -> the normal
+    replay path (the draft's rule)."""
+    from capybase.patch_map.transport import TransportVerdict
+    # binary-only commit
+    repo = tmp_path / "r-bin"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "keep.txt").write_text("keep\n")
+    (repo / "img.bin").write_bytes(b"\x00\x01")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "img.bin").write_bytes(b"\x00\x02\x03")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: binary change")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, _, _ = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
+    assert plan.reject_reason is not None
+    assert plan.reject_reason.value == "binary"

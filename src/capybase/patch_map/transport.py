@@ -111,6 +111,24 @@ def plan_transport(
         mapped = mapped_by_path.get(src_path, [])
         target_lines = (target_texts.get(group.new_path or src_path)
                         or "").splitlines()
+        # THE GROUP-LEVEL UNSUPPORTED CLASSES block BEFORE the change
+        # loop: a binary-only (or mode-only, or empty-created) commit
+        # has NO line changes, so the per-change gates would never fire
+        # and the verdict would read TRANSPORTABLE with nothing done —
+        # the effect-completeness hole. One unsupported group -> the
+        # whole commit takes the normal replay path (the draft's rule).
+        group_blocking: Eligibility | None = None
+        if group.binary:
+            group_blocking = Eligibility(EligibilityKind.UNSUPPORTED,
+                                         EligibilityReason.BINARY)
+        elif group.created or group.deleted:
+            group_blocking = Eligibility(EligibilityKind.UNSUPPORTED,
+                                         EligibilityReason.CREATE_DELETE)
+        elif not group.changes:
+            group_blocking = Eligibility(EligibilityKind.UNSUPPORTED,
+                                         EligibilityReason.MODE_CHANGE)
+        if group_blocking is not None and blocking is None:
+            blocking = group_blocking
         planned: list[PlannedChange] = []
         applies = satisfied = 0
         group_blocking: Eligibility | None = None
@@ -200,16 +218,15 @@ def _check_collisions(
 
 def materialize(
     plan: TransportPlan,
-    groups: list[ChangeGroup],
-    mapped_by_path: dict[str, list[MappedChange]],
     target_texts: dict[str, str],
     target_bytes: dict[str, bytes],
 ) -> dict[str, str] | None:
     """Forward construction from the target lines. Re-verifies every
     APPLY's preimage against the CURRENT target (stale plans are never
     trusted) and rejects collisions; returns {path: new_text} for the
-    files with APPLY changes, or None on any violation. ``target_texts``
-    maps paths to the target BLOB TEXTS."""
+    files with APPLY changes (an EMPTY dict for a fully-SATISFIED
+    commit — nothing to write), or None on any violation.
+    ``target_texts`` maps paths to the target BLOB TEXTS."""
     if plan.verdict is not TransportVerdict.TRANSPORTABLE:
         return None
     results: dict[str, str] = {}
