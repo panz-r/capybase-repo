@@ -1,49 +1,64 @@
-"""Full temp-worktree dry-run rehearsal of a rebase.
+"""Full isolated dry-run rehearsal of a rebase.
 
 The single most confidence-building feature for first real runs: run the
 *entire* rebase — preflight, conflict detection, LLM resolution, validation,
-tests, ``git rebase --continue`` — in a throwaway linked worktree, and report
-whether it would succeed, **without ever moving the user's branch pointer**.
+tests, ``git rebase --continue`` — in a throwaway session-ODB scratch and
+report whether it would succeed, **without ever touching the real repo**.
 
-How it works:
+How it works (the same isolation the candidate mode runs under):
 
 1. Run preflight against the *real* repo (git-only checks). Abort early on a
-   blocking failure — never create a worktree on a bad state.
-2. ``git worktree add`` a linked worktree at HEAD on a throwaway branch
-   ``capybase/dryrun/<session>``. It shares the real repo's object store, so the
-   replayed commits and conflicts are genuine (not synthetic), and it's cheap
-   (no clone).
-3. Construct an :class:`~capybase.orchestrator.Orchestrator` pointed at the
+   blocking failure — never create anything on a bad state.
+2. Snapshot: resolve the target to its OID in the real repo. Refs do not
+   cross the alternates boundary, so the isolated rebase runs onto the OID
+   (the report keeps the human-readable target).
+3. Anchor the run in the real repo (``refs/capybase/anchors/<sid>/{source,
+   target}`` — refs at already-existing objects, zero ODB growth), then build
+   a per-session scratch repo whose object store starts empty and borrows the
+   real ODB via alternates. ``git worktree add`` a worktree of THE SCRATCH at
+   the snapshot HEAD on a throwaway branch ``capybase/dryrun/<session>``. The
+   replayed commits and conflicts are genuine (they read the real objects),
+   and every speculative object of the rehearsal — replayed commits,
+   resolutions, in-run backups — lands in the scratch, never in the user's
+   ODB.
+4. Construct an :class:`~capybase.orchestrator.Orchestrator` pointed at the
    worktree path. capybase writes its ``.rebase-agent/`` session tree *inside*
    the worktree, so the real repo stays untouched.
-4. Drive ``orch.rebase(target, ...)`` exactly as the real command would.
-5. Read the worktree session's journal to build a per-step report.
-6. ``finally``: remove the worktree and delete the throwaway branch. The real
-   branch is unchanged regardless of outcome.
+5. Drive ``orch.rebase(target_oid, ...)`` exactly as the real command would.
+6. Read the worktree session's journal to build a per-step report.
+7. ``finally``: ALWAYS discard — ``rm`` the whole session dir (scratch +
+   worktree; a discard is a plain rm, never gc against the real repo) and
+   delete the anchor refs. The real repo's ODB is byte-identical, its branch
+   list and worktree registrations untouched.
 
-The user's branch pointer is never moved; the real repo's working tree is never
-written. The only side-effect on the real repo is the creation+removal of a
-linked worktree administrative entry (pruned on cleanup).
+The user's branch pointer is never moved; the real repo's working tree is
+never written; nothing capybase-named ever appears in the shared tempdir.
 """
 
 from __future__ import annotations
 
 import logging
-import tempfile
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from capybase.candidate_ref import (
+    _create_session_odb,
+    _delete_anchors,
+    _resolve_oid,
+)
 from capybase.git_backend import GitBackend, GitError
 from capybase.config import Config
 from capybase.orchestrator import Orchestrator
 from capybase.preflight import run_rebase_preflight
-from capybase.session import SessionPaths
+from capybase.session import new_session_id
 
 _log = logging.getLogger("capybase.dryrun")
 
-#: Namespace for the throwaway dry-run branch. Distinct from the backup branch
-#: namespace so ``git branch`` output cleanly separates real backups (from an
-#: actual rebase) from transient dry-run branches.
+#: Namespace for the throwaway dry-run branch. The branch is scratch-internal
+#: (the real repo never sees it); the namespace keeps the rehearsal's branch
+#: distinct within the scratch and matches the legacy ``capybase/dryrun/*``
+#: sweep in ``clean`` for pre-isolation leftovers.
 DRYRUN_BRANCH_PREFIX = "capybase/dryrun"
 
 
@@ -284,16 +299,19 @@ def rehearse_rebase(
     autostash: bool = False,
     resolution_engine=None,
 ) -> RehearsalReport:
-    """Rehearse a full rebase in a throwaway worktree; return a report.
+    """Rehearse a full rebase in an isolated session-ODB scratch; return a report.
 
-    The real repo's branch pointer and working tree are never modified. Real
-    LLM calls are made (that's the point of the rehearsal); pass a fake
-    ``resolution_engine`` for hermetic tests.
+    The real repo is untouched in every dimension: the branch pointer, the
+    working tree, the object store (every speculative object lands in the
+    scratch — a discard is a plain rm), the branch list, the worktree
+    registrations, and the shared tempdir. Real LLM calls are made (that's the
+    point of the rehearsal); pass a fake ``resolution_engine`` for hermetic
+    tests.
 
     Raises nothing on a rebase escalation — that's a normal rehearsal outcome
     captured in the report. Raises :class:`~capybase.git_backend.GitError` only
     on a blocking preflight failure (so the caller can report it before any
-    worktree exists).
+    scratch exists).
     """
     git = GitBackend(repo)
     report = RehearsalReport(target=target, head_before=git.head_oid())
@@ -306,8 +324,17 @@ def rehearse_rebase(
         _log.warning("dry-run preflight blocked: %s", fail.detail)
         raise GitError(f"refusing to dry-run: {fail.detail}")
 
+    # 2. SNAPSHOT: resolve the target to its OID in the REAL repo — refs do
+    #    not cross the alternates boundary, so the isolated rebase runs onto
+    #    the OID (the report keeps the human-readable target). The source
+    #    side is the snapshot HEAD.
+    source_oid = report.head_before
+    target_oid = _resolve_oid(git, target)
+
     worktree_path: Path | None = None
-    dryrun_branch: str | None = None
+    scratch_git: GitBackend | None = None
+    scratch_repo: Path | None = None
+    pre_sid: str | None = None
     # Install a SIGTERM/SIGHUP handler so a killed dry-run (e.g. `timeout`,
     # closing the terminal) still runs the `finally` cleanup below. Python's
     # default SIGTERM terminates immediately WITHOUT running finally, which
@@ -330,32 +357,46 @@ def rehearse_rebase(
             pass  # not in main thread / unsupported — best effort
 
     try:
-        # 2. Linked worktree at HEAD on a throwaway branch. Shares the object
-        #    store (cheap), so the replayed commits/conflicts are genuine.
-        import uuid
-
-        worktree_path = Path(tempfile.mkdtemp(prefix="capybase-dryrun-"))
-        dryrun_session = uuid.uuid4().hex[:12]
-        dryrun_branch = f"{DRYRUN_BRANCH_PREFIX}/{dryrun_session}"
-        res = git.add_worktree(worktree_path, new_branch=dryrun_branch)
+        # 3. The isolated run: anchor the run in the MAIN repo, then build
+        #    the session-ODB scratch and worktree THE SCRATCH — every
+        #    speculative object of the rehearsal (replayed commits,
+        #    resolutions, in-run backups) lands in the scratch, never in
+        #    the user's ODB; the replayed conflicts are genuine (the
+        #    scratch reads the real objects through alternates).
+        pre_sid = new_session_id()
+        scratch_git, scratch_repo = _create_session_odb(
+            git, pre_sid, source_oid, target_oid)
+        # The worktree lives INSIDE the session dir (mirrors the candidate
+        # flow): a crash leftover is cleanup-complete by construction — the
+        # whole session dir is the sweep unit.
+        worktree_path = scratch_repo.parent / "wt"
+        dryrun_branch = f"{DRYRUN_BRANCH_PREFIX}/{pre_sid}"
+        res = scratch_git.add_worktree(
+            worktree_path, new_branch=dryrun_branch, start_point=source_oid)
         if not res.ok:
             report.errors.append(f"worktree add failed: {res.stderr.strip()}")
             _log.error("dry-run worktree add failed: %s", res.stderr.strip())
             return report
 
-        # 3. Orchestrator pointed at the worktree. Its .rebase-agent/ tree lands
-        #    inside the worktree, so the real repo's tree is untouched.
-        kwargs = {"repo": str(worktree_path)}
+        # 4. Orchestrator pointed at the scratch worktree. Its .rebase-agent/
+        #    tree lands inside the worktree, so the real repo's tree is
+        #    untouched. candidate_mode: the in-run backup branches are
+        #    scratch-internal — the orchestrator's backup hints would hand
+        #    the user a command that fails against the main repo.
+        kwargs = {"repo": str(worktree_path), "session_id": pre_sid}
         if resolution_engine is not None:
             kwargs["resolution_engine"] = resolution_engine
         orch = Orchestrator(config, **kwargs)
+        orch.candidate_mode = True
         report.session_id = orch.session_id
 
-        # 4. Drive the real rebase path against the worktree.
-        result = orch.rebase(target, autostash=autostash, abort_on_escalation=True)
+        # 5. Drive the real rebase path against the scratch worktree. Refs
+        #    do not cross the alternates boundary — rebase onto the
+        #    resolved OID (the report keeps the human-readable target).
+        result = orch.rebase(target_oid, autostash=autostash, abort_on_escalation=True)
         report.would_succeed = not result.escalated
 
-        # 5. Fold the worktree journal into the report (steps, files, llm_calls).
+        # 6. Fold the worktree journal into the report (steps, files, llm_calls).
         _summarize_journal(orch.paths.journal, report)
         # History-aware enrichment (#9 step 10): the orchestrator accumulated
         # conflict-chain observations during the rehearsal; surface the chains +
@@ -381,32 +422,25 @@ def rehearse_rebase(
         report.head_after = git.head_oid()  # real repo HEAD — must be unchanged
         return report
     finally:
-        # 6. Tear down the worktree + throwaway branches. Idempotent: a failed
-        #    worktree add leaves nothing to remove. Runs even on a SIGTERM (the
-        #    handler above converts it to an exception that flows here). The
-        #    dry-run's rebase also creates backup branches (capybase/backup/...)
-        #    in the shared object store — those are pointless for a dry-run (the
-        #    real branch never moved), so prune any backups tagged with this
-        #    session's dryrun branch id.
-        if worktree_path is not None and worktree_path.exists():
-            git.remove_worktree(worktree_path, force=True)
-        git.prune_worktrees()
-        if dryrun_branch is not None:
-            # Delete the throwaway dry-run branch AND any backup branches the
-            # orchestrator created during the rehearsal (they carry the dryrun
-            # branch id in their name, e.g. capybase/backup/capybase-dryrun-<id>@...).
-            dryrun_id = dryrun_branch.split("/")[-1]
-            for ref in list(git.list_backup_refs()) + [dryrun_branch]:
-                if dryrun_id in ref:
-                    try:
-                        # Backup refs use the namespace guard; the dryrun branch
-                        # doesn't, so try both delete paths.
-                        if ref.startswith("capybase/backup/"):
-                            git.delete_ref(ref)
-                        else:
-                            git._run(["branch", "-D", ref], what="delete dryrun branch")
-                    except Exception:  # noqa: BLE001 - best-effort cleanup
-                        _log.debug("dry-run branch %s already gone", ref, exc_info=True)
+        # 7. ALWAYS discard: the throwaway branch and the in-run backups are
+        #    scratch-internal (they die with the rm — no branch deletion
+        #    against the main repo), every speculative object dies with the
+        #    scratch (a discard is a plain rm, never gc), and the anchors
+        #    go with them. The real repo's ODB is byte-identical after any
+        #    outcome. Idempotent: a failed worktree add still tears down the
+        #    scratch the snapshot created. Runs even on a SIGTERM (the
+        #    handler above converts it to an exception that flows here).
+        if scratch_git is not None:
+            if worktree_path is not None and worktree_path.exists():
+                scratch_git.remove_worktree(worktree_path, force=True)
+            scratch_git.prune_worktrees()
+        if scratch_repo is not None:
+            shutil.rmtree(scratch_repo.parent, ignore_errors=True)
+            sessions_dir = scratch_repo.parent.parent
+            if sessions_dir.is_dir() and not any(sessions_dir.iterdir()):
+                sessions_dir.rmdir()
+        if pre_sid is not None:
+            _delete_anchors(git, pre_sid)
         # Restore the prior signal handlers so we don't leak the interrupt hook.
         for _sig, _prev in _prev_handlers.items():
             try:

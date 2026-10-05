@@ -10500,6 +10500,15 @@ class Orchestrator:
             # run mode; the cost is a one-time worktree replay per probe.)
             intervening = self._probe_intervening_commits(ctx)
             probe_mode = "sequence_patch" if intervening else "path_patch"
+            # Session-scoped probe-worktree placement: the tree + its admin
+            # entries live under this run's .rebase-agent state (excluded,
+            # swept with the state) instead of the shared tempdir — a crash
+            # in the seconds the probe is live can no longer orphan a tree
+            # no cleanup signal owns.
+            probe_root = (
+                Path(self.paths.repo_root) / ".rebase-agent" / "probe-wt"
+                / self.session_id
+            )
             probe_result = future_apply_probe(
                 self.git,
                 resolved_path=unit.path,
@@ -10507,6 +10516,7 @@ class Orchestrator:
                 future_commits=ctx.future_source_commits_touching_region,
                 mode=probe_mode,
                 intervening_commits=intervening,
+                worktree_root=probe_root,
             )
             # Journal the result for the review bundle + calibration.
             self.journal.emit(

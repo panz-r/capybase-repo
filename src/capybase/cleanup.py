@@ -158,9 +158,11 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
         if branch.startswith("refs/heads/capybase/"):
             return True
         # s27-86: the prefix signal now ALSO requires the worktree to live
-        # in the tempdir — capybase creates candidate/dryrun/futureprobe
-        # worktrees under tempfile.gettempdir(); a user checkout merely
-        # NAMED capybase-candidate-experiment in their home directory must
+        # in the tempdir — capybase's PRE-S29-200 placement created
+        # candidate/dryrun/futureprobe worktrees under tempfile.gettempdir()
+        # (the current machinery places them in-session), so this signal
+        # matches legacy leftovers; a user checkout merely NAMED
+        # capybase-candidate-experiment in their home directory must
         # not be force-removed by the name match alone.
         if admin_name.startswith(OWNED_ADMIN_PREFIXES):
             import tempfile as _tf

@@ -139,6 +139,34 @@ def test_future_apply_probe_cleans_up_worktree(repo: Path):
     assert len(after - before) == 0, "orphaned worktree temp dir left behind"
 
 
+def test_future_apply_probe_worktree_root_keeps_tempdir_clean(
+        repo: Path, tmp_path: Path):
+    """With a caller placement root (S29-200b), the probe worktree lives
+    and dies under it: tempdir gains nothing capybase-named, and the root
+    is left empty — the tree is the run's own state to sweep, so a crash
+    in the seconds the probe is live can no longer orphan it in tempdir."""
+    import tempfile
+
+    ctx = _build_probe_repo(repo)
+    from capybase.git_backend import GitBackend
+    gb = GitBackend(repo)
+    root = tmp_path / "probes"
+    before = set(Path(tempfile.gettempdir()).glob("capybase-futureprobe-*"))
+    result = future_apply_probe(
+        gb, resolved_path="cfg.py", resolved_content=b"def parse():\n    return 2\n",
+        future_commits=[_commit(ctx["future_oid"], ctx["current_oid"],
+                                "Rename parse to load_config", ["cfg.py"], 1)],
+        worktree_root=root,
+    )
+    after = set(Path(tempfile.gettempdir()).glob("capybase-futureprobe-*"))
+    assert len(after - before) == 0, "tempdir gained a probe worktree"
+    # The probe ran to a definitive verdict under the caller's root.
+    assert result.probed is True
+    assert result.future_commit_subject == "Rename parse to load_config"
+    assert root.is_dir()
+    assert not any(root.iterdir()), "the probe's own finally left the tree behind"
+
+
 def test_future_apply_probe_never_raises(repo: Path):
     """A probe failure (e.g. bogus oid) returns probed=False, never raises."""
     from capybase.git_backend import GitBackend

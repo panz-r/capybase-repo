@@ -442,11 +442,11 @@ class GitBackend:
     ) -> GitResult:
         """Create a linked worktree at ``path``.
 
-        Either create it on ``new_branch`` starting at ``start_point`` (used by
-        dry-run so the rehearsal has its own throwaway branch and never moves the
-        user's branch; the candidate-ref mode pins the SNAPSHOT oid explicitly)
-        or ``--detach`` at ``start_point``. Shares the object store, so this is
-        cheap even for large repos.
+        Either create it on ``new_branch`` starting at ``start_point`` (the
+        dry-run and the candidate mode both pin the SNAPSHOT oid explicitly —
+        their throwaway branch is scratch-internal, so the user's branch never
+        moves) or ``--detach`` at ``start_point``. Shares the object store, so
+        this is cheap even for large repos.
         """
         # Exactly one mode: a new throwaway branch, or a detached HEAD. Reject
         # both-set (ambiguous) and neither-set (would check out HEAD on the

@@ -137,7 +137,7 @@ git config core.hooksPath hooks
 
 ```bash
 capybase check                       # git + LLM + tools ready? (no mutation)
-capybase rebase --dry-run <target>   # rehearse in a throwaway worktree
+capybase rebase --dry-run <target>   # rehearse in an isolated session scratch
 capybase rebase <target>             # the WHOLE rebase on a candidate branch
 capybase promote [--approve]         # land a RETAINED candidate (CAS onto the source)
 capybase publish [--approve]         # publish a RETAINED candidate (lease-protected)
@@ -175,7 +175,8 @@ first).
 - `--in-place` opts back into the legacy mode (the rebase runs on your
   checked-out branch; a backup branch `capybase/backup/<branch>@<ts>` is
   recorded first and escalation aborts back to the original HEAD).
-- `--dry-run` stays the throwaway rehearsal (worktree and branch removed).
+- `--dry-run` stays the throwaway rehearsal (an isolated session scratch —
+  discarded whole; the real repo's ODB is byte-untouched).
 - `--fresh` forces a re-run even when a fingerprint-matching retained
   candidate exists (by default, an identical request — same OIDs, config,
   profile, toolchain — REUSES the already-tested candidate with zero model

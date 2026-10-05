@@ -56,7 +56,7 @@ def _capture_probe_call(repo, *, policy_mode, monkeypatch):
     captured: dict = {}
 
     def fake_probe(git, *, resolved_path, resolved_content, future_commits,
-                   max_probes=1, mode="path_patch", intervening_commits=None):
+                   max_probes=1, mode="path_patch", intervening_commits=None, **_kw):
         from capybase.history import FutureApplyResult
         captured["mode"] = mode
         captured["intervening_count"] = len(intervening_commits or [])
@@ -128,7 +128,7 @@ def test_no_intervening_commits_yield_path_patch_regardless_of_mode(repo, monkey
         captured: dict = {}
 
         def fake_probe(git, *, resolved_path, resolved_content, future_commits,
-                       max_probes=1, mode="path_patch", intervening_commits=None):
+                       max_probes=1, mode="path_patch", intervening_commits=None, **_kw):
             from capybase.history import FutureApplyResult
             captured["mode"] = mode
             return FutureApplyResult(probed=True, applies=True,
@@ -180,7 +180,7 @@ def test_no_intervending_when_region_commit_is_first(repo, monkeypatch):
 
     captured: dict = {}
     def fake_probe(git, *, resolved_path, resolved_content, future_commits,
-                   max_probes=1, mode="path_patch", intervening_commits=None):
+                   max_probes=1, mode="path_patch", intervening_commits=None, **_kw):
         from capybase.history import FutureApplyResult
         captured["intervening_count"] = len(intervening_commits or [])
         return FutureApplyResult(probed=True, applies=True,
@@ -226,7 +226,7 @@ def test_failed_probe_escalates_in_strict_mode_with_mode_in_reason(repo, monkeyp
     orch.strictness = StrictnessPolicy(mode="ci")
 
     def fail_probe(git, *, resolved_path, resolved_content, future_commits,
-                   max_probes=1, mode="path_patch", intervening_commits=None):
+                   max_probes=1, mode="path_patch", intervening_commits=None, **_kw):
         from capybase.history import FutureApplyResult
         return FutureApplyResult(probed=True, applies=False,
                                  future_commit_subject="rename",
@@ -265,7 +265,7 @@ def test_failed_probe_does_not_escalate_in_interactive_mode(repo, monkeypatch):
     orch.strictness = StrictnessPolicy(mode="interactive")
 
     def fail_probe(git, *, resolved_path, resolved_content, future_commits,
-                   max_probes=1, mode="path_patch", intervening_commits=None):
+                   max_probes=1, mode="path_patch", intervening_commits=None, **_kw):
         from capybase.history import FutureApplyResult
         return FutureApplyResult(probed=True, applies=False,
                                  future_commit_subject="rename",

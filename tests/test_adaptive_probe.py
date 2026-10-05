@@ -49,7 +49,7 @@ def _run_probe(repo, monkeypatch, *, region, file_commits, policy_mode):
     captured: dict = {}
 
     def fake_probe(git, *, resolved_path, resolved_content, future_commits,
-                   max_probes=1, mode="path_patch", intervening_commits=None):
+                   max_probes=1, mode="path_patch", intervening_commits=None, **_kw):
         from capybase.history import FutureApplyResult
         captured["mode"] = mode
         captured["intervening"] = len(intervening_commits or [])

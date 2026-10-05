@@ -564,6 +564,7 @@ def future_apply_probe(
     max_probes: int = 1,
     mode: str = "path_patch",
     intervening_commits: list[ReplayCommit] | None = None,
+    worktree_root: str | Path | None = None,
 ) -> FutureApplyResult:
     """Check whether the next future source commit's patch applies to the resolution.
 
@@ -599,6 +600,13 @@ def future_apply_probe(
     Returns a :class:`FutureApplyResult`. When no future commits touch the region
     or the probe can't run, returns ``probed=False`` (the pipeline treats it as
     no-signal).
+
+    ``worktree_root``: when the caller provides a placement root, the
+    throwaway probe worktree is created under it (mkdtemp) instead of the
+    shared tempdir — the orchestrator passes its session-scoped scratch so a
+    crash leftover dies with the run's own state instead of orphaning in the
+    tempdir for the seconds the probe is live. Direct callers omit it and
+    get the tempdir placement.
     """
     if not future_commits:
         return FutureApplyResult(
@@ -620,8 +628,17 @@ def future_apply_probe(
                 reason=f"unsafe resolved_path: {resolved_path}",
             )
 
-        # 2. Create a throwaway worktree at the current HEAD.
-        worktree_path = tempfile.mkdtemp(prefix="capybase-futureprobe-")
+        # 2. Create a throwaway worktree at the current HEAD. Under a caller
+        #    placement root the tree lives inside the run's own state (a
+        #    crash leftover is swept with it); tempdir only for direct
+        #    callers without one.
+        if worktree_root is not None:
+            root = Path(worktree_root)
+            root.mkdir(parents=True, exist_ok=True)
+            worktree_path = tempfile.mkdtemp(
+                prefix="capybase-futureprobe-", dir=str(root))
+        else:
+            worktree_path = tempfile.mkdtemp(prefix="capybase-futureprobe-")
         try:
             git.add_worktree(worktree_path, detach=True)
             is_worktree = True
