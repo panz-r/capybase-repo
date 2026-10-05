@@ -125,3 +125,32 @@ def test_shadow_conflict_event_at_conflict_time(
                    / ev["payload"]["report"])
     data = json.loads(report_file.read_text())
     assert data["mapped_changes"]
+
+
+def test_shadow_series_covers_every_commit(
+        py_repo_before_rebase, monkeypatch):
+    """The per-commit loop: a THREE-commit series journals one patch_map
+    event per commit, each with its own report file."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "1")
+    repo = py_repo_before_rebase["repo"]
+    # extend the series: two more feat commits after the conflict commit
+    (repo / "second.txt").write_text("second\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat second")
+    (repo / "third.txt").write_text("third\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat third")
+    engine = ResolutionEngine(
+        _config(repo).model,
+        client=CyclingClient([_payload(py_repo_before_rebase["merged_block"])]))
+    report = run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine)
+    assert report.would_succeed, report.summary()
+    events = [e for e in _journal_events(report)
+              if e.get("event_type") == "patch_map"]
+    assert len(events) == 3, [e["payload"]["commit"] for e in events]
+    commits = {e["payload"]["commit"] for e in events}
+    assert len(commits) == 3  # distinct commits, one each
+    bundle = Path(report.state_path).parent / "session"
+    for ev in events:
+        assert (bundle / ev["payload"]["report"]).is_file()
