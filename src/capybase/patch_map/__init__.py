@@ -23,6 +23,12 @@ from capybase.patch_map.parser import parse_patch
 from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines
 from capybase.patch_map.mapper import map_patch, map_versions
 from capybase.patch_map.residual import MappedConflict, extract_residuals
+from capybase.patch_map.compose import (
+    ComposeReason,
+    ComposeVerdict,
+    Composed,
+    compose_triple,
+)
 
 __all__ = [
     "AnchorEvidence",
@@ -40,5 +46,9 @@ __all__ = [
     "map_patch",
     "map_versions",
     "extract_residuals",
+    "ComposeReason",
+    "ComposeVerdict",
+    "Composed",
+    "compose_triple",
     "DiffBudgetExceeded",
 ]
