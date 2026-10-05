@@ -349,3 +349,111 @@ def test_flag_off_keeps_the_exact_only_mapping(tmp_path, monkeypatch):
     assert fm.evidence == "exact_path+myers_lcs"
     plan, _, _ = flow.plan_against(target_tree)
     assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
+
+
+# ---------------------------------------------------------------------------
+# P14 (the M3 arc): extract_residuals — the (P, T, R) triple bridge data.
+# ---------------------------------------------------------------------------
+
+
+def _bundle(repo: Path, tree: str):
+    from capybase.patch_map.mapper import map_patch, map_versions
+    flow = _Flow(repo)
+    groups = flow.groups
+    report = map_versions(flow.g, flow.parent, tree,
+                          [(g.old_path, g.new_path) for g in groups])
+    enriched = map_patch(groups, report, flow.g, flow.parent, tree)
+    by_path: dict[str, list] = {}
+    for mc in enriched.mapped_changes:
+        by_path.setdefault(mc.source_path, []).append(mc)
+    target_texts = {
+        p: (flow.g.read_blob(tree, p) or b"").decode("utf-8", "replace")
+        for p in by_path}
+    return groups, by_path, target_texts
+
+
+def test_residual_triple_for_value_conflict(tmp_path):
+    """The draft's canonical value conflict: the triple carries exactly
+    P=timeout=10, T=timeout=30, R=timeout=20 — the byte gate refused
+    transport (correctly) and the located region is the precise input
+    the resolver stack wants."""
+    from capybase.patch_map.residual import MappedConflict, extract_residuals
+    from capybase.patch_map.transport import plan_transport
+
+    repo = _build(tmp_path, "res3",
+                  "header\ntimeout = 10\nfooter\n",
+                  "header\ntimeout = 20\nfooter\n",
+                  "header\ntimeout = 30\nfooter\n")
+    tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    groups, by_path, texts = _bundle(repo, tree)
+    plan = plan_transport(groups, by_path, texts,
+                          commit=_Flow(repo).head, target=tree)
+    triples = extract_residuals(plan, by_path, texts)
+    assert len(triples) == 1
+    t = triples[0]
+    assert isinstance(t, MappedConflict)
+    assert t.reason == "target_diverged"
+    assert t.base == ("timeout = 10",)
+    assert t.current == ("timeout = 30",)
+    assert t.replayed == ("timeout = 20",)
+    assert t.source_span == (2, 2) and t.target_span == (2, 2)
+
+
+def test_residual_triple_for_occupied_insertion(tmp_path):
+    """The concurrent-insertion class: base=[], current=[the upstream
+    payload], replayed=[the replay payload] — the two independently
+    introduced bodies at one mapped boundary, with NO ordering choice."""
+    from capybase.patch_map.residual import extract_residuals
+    from capybase.patch_map.transport import plan_transport
+
+    repo = _build(tmp_path, "res4",
+                  "A\nB\n",
+                  "A\nreplay_added();\nB\n",
+                  "A\nupstream_added();\nB\n")
+    tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    groups, by_path, texts = _bundle(repo, tree)
+    plan = plan_transport(groups, by_path, texts,
+                          commit=_Flow(repo).head, target=tree)
+    triples = extract_residuals(plan, by_path, texts)
+    assert len(triples) == 1
+    t = triples[0]
+    assert t.reason == "insertion_slot_occupied"
+    assert t.base == ()
+    assert t.current == ("upstream_added();",)
+    assert t.replayed == ("replay_added();",)
+
+
+def test_no_triples_for_transportable_or_supported(tmp_path):
+    """APPLY/SATISFIED/UNSUPPORTED changes are never triples: the
+    first two are the transport's own answers, the third blocks the
+    whole commit (its class is not a located region)."""
+    from capybase.patch_map.residual import extract_residuals
+    from capybase.patch_map.transport import plan_transport
+
+    repo = _build(tmp_path, "res5",
+                  "a\nb\nc\nd\ne\n",
+                  "a\nb\nC2\nd\ne\n",
+                  "a\nc\nd\ne\n")
+    tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    groups, by_path, texts = _bundle(repo, tree)
+    plan = plan_transport(groups, by_path, texts,
+                          commit=_Flow(repo).head, target=tree)
+    assert plan.verdict is TransportVerdict.TRANSPORTABLE
+    assert extract_residuals(plan, by_path, texts) == []
+
+
+def test_no_triple_when_target_text_unknown(tmp_path):
+    """Unknown target text is not a triple — the caller falls through
+    (unknown is not pass, even at the bridge layer)."""
+    from capybase.patch_map.residual import extract_residuals
+    from capybase.patch_map.transport import plan_transport
+
+    repo = _build(tmp_path, "res6",
+                  "header\ntimeout = 10\nfooter\n",
+                  "header\ntimeout = 20\nfooter\n",
+                  "header\ntimeout = 30\nfooter\n")
+    tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    groups, by_path, texts = _bundle(repo, tree)
+    plan = plan_transport(groups, by_path, texts,
+                          commit=_Flow(repo).head, target=tree)
+    assert extract_residuals(plan, by_path, {}) == []

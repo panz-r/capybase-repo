@@ -1,0 +1,106 @@
+"""P14 (the M3 arc, S29-210): the MappedConflict triple — the bridge
+data for residualization.
+
+For every planned primitive whose target region legitimately diverged
+(``TARGET_DIVERGED``) or whose insertion slot is occupied
+(``INSERTION_SLOT_OCCUPIED``) — the RESIDUAL-precursor classes — the
+byte gate is CORRECT to refuse transport, but the located region is
+precise enough to hand the exact micro-three-way to the rest of the
+stack:
+
+    base     = the change's own preimage (its deleted lines)
+    current  = the mapped target region's current content
+    replayed = the change's own postimage (its inserted lines)
+
+That is the same (P, T, R) shape :class:`ConflictUnit` already carries
+— data, not a decision: this module never composes, orders, or
+resolves anything (the composer is P15; the resolver bridge is P16).
+Pure: built from a plan + target blob texts + the mapper's enriched
+changes; no git, no mutation.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from capybase.patch_map.eligibility import EligibilityReason
+from capybase.patch_map.transport import TransportPlan
+
+#: The residual-precursor reasons: the target diverged from both the
+#: preimage and the postimage, or an insertion's mapped slot holds
+#: independently-introduced material. Every other BLOCKED reason
+#: (one-sided boundary, spans overlap) says the REGION is not precise
+#: enough to triple — those stay whole-commit concerns.
+RESIDUAL_REASONS = frozenset({
+    EligibilityReason.TARGET_DIVERGED,
+    EligibilityReason.INSERTION_SLOT_OCCUPIED,
+})
+
+
+@dataclass(frozen=True)
+class MappedConflict:
+    """One mapped micro-three-way (the M3 draft's bridge type).
+
+    Lines, not blobs: the spans are line coordinates in the same
+    convention the whole patch-map layer uses (1-based inclusive;
+    ``target_span`` the located region in the TARGET, ``source_span``
+    the change's origin in the SOURCE). ``change_id`` joins back to
+    both the plan and the mapper's enriched changes.
+    """
+
+    change_id: str
+    path: str
+    operation: str
+    reason: str
+    base: tuple[str, ...]        # P: the preimage
+    current: tuple[str, ...]     # T: the mapped region's content
+    replayed: tuple[str, ...]    # R: the postimage
+    source_span: tuple[int, int]
+    target_span: tuple[int, int]
+
+
+def extract_residuals(
+    plan: TransportPlan,
+    mapped_by_path: dict[str, list],
+    target_texts: dict[str, str],
+) -> list[MappedConflict]:
+    """Every residual-precursor primitive of ``plan`` as a triple.
+
+    ``current`` is sliced with the SAME guarded formula the byte gate
+    used (the plan's spans, 1-based inclusive; the empty span slices
+    empty), so the triple's current side is byte-for-byte the region
+    eligibility compared — never a re-derivation that could disagree
+    with the gate. Changes whose target text is unknown yield no
+    triple (the caller falls through); UNSUPPORTED changes are never
+    triples (their class blocks the whole commit until P17).
+    """
+    # join by change_id for the source span (the plan preserves the
+    # mapper's ids; the mapper owns the source-side coordinates)
+    source_spans: dict[str, tuple[int, int]] = {}
+    for mcs in mapped_by_path.values():
+        for mc in mcs:
+            source_spans[mc.change_id] = (mc.source_span.start,
+                                          mc.source_span.end)
+    out: list[MappedConflict] = []
+    for fp in plan.files:
+        text = target_texts.get(fp.path)
+        for ch in fp.changes:
+            if ch.eligibility.reason not in RESIDUAL_REASONS:
+                continue
+            if text is None:
+                continue  # unknown target text: not a triple
+            lines = text.splitlines()
+            lo = ch.target_span.start - 1
+            hi = max(lo, ch.target_span.end)
+            out.append(MappedConflict(
+                change_id=ch.change_id,
+                path=fp.path,
+                operation=ch.operation.value,
+                reason=ch.eligibility.reason.value,
+                base=tuple(ch.preimage),
+                current=tuple(lines[lo:hi]),
+                replayed=tuple(ch.postimage),
+                source_span=source_spans.get(ch.change_id, (0, 0)),
+                target_span=(ch.target_span.start, ch.target_span.end),
+            ))
+    return out
