@@ -18,11 +18,21 @@ from __future__ import annotations
 
 from capybase.git_backend import GitBackend
 from capybase.patch_map.classifier import classify_group
-from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines
+from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines, \
+    map_lines_tolerant
 from capybase.patch_map.types import ChangeGroup, FileMapping, MapReport, \
     MappingKind, MappedChange
 
 MAX_LINES = 20_000
+
+
+def _ws_tolerant_enabled() -> bool:
+    """P2b's flag: whitespace-normalized gap refill in the line mapper
+    (reindentation and trailing-whitespace churn locate; content never
+    does). Default OFF — the A/B measurement decides promotion."""
+    import os
+
+    return os.environ.get("CAPYBASE_PATCH_MAP_WS") == "1"
 
 
 def _read_lines(git: GitBackend, tree: str, path: str) -> list[str] | None:
@@ -47,6 +57,18 @@ def _file_mapping(
                             skip_reason="MAPPING_SKIPPED_FILE_TOO_LARGE"),
                 source_lines, target_lines)
     try:
+        if _ws_tolerant_enabled():
+            # P2b: exact first, then the whitespace-normalized refill of
+            # the unmatched gaps. Same pair shape; the ws subset rides
+            # the FileMapping as evidence (anchors mark the kind; the
+            # transport still compares bytes).
+            triples = map_lines_tolerant(source_lines, target_lines)
+            pairs = tuple((i, j) for i, j, _k in triples)
+            ws = tuple((i, j) for i, j, k in triples if k == "ws")
+            return (FileMapping(source_path, target_path, pairs,
+                                evidence="exact_path+myers_lcs+ws_refill",
+                                ws_pairs=ws),
+                    source_lines, target_lines)
         pairs = tuple(map_lines(source_lines, target_lines))
     except DiffBudgetExceeded as exc:
         return (FileMapping(source_path, target_path, (),

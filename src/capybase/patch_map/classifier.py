@@ -56,6 +56,7 @@ def _anchor_for(
     src_line: int | None,
     pair_map: dict[int, int],
     target_lines: list[str],
+    ws_pairs: frozenset[tuple[int, int]] | None = None,
 ) -> AnchorEvidence | None:
     if src_line is None or src_line < 1:
         if side == "boundary":
@@ -71,10 +72,14 @@ def _anchor_for(
         lo, hi = max(0, t - ANCHOR_AMBIGUITY_WINDOW), \
             min(len(target_lines), t + ANCHOR_AMBIGUITY_WINDOW + 1)
         duplicates = sum(1 for line in target_lines[lo:hi] if line == text)
+    # P2b evidence: the anchor's pair came from the whitespace-refill —
+    # the kind rides the evidence; the transport still compares bytes.
+    kind = ("myers_lcs_ws" if t is not None and ws_pairs
+            and (src_line - 1, t) in ws_pairs else "myers_lcs")
     return AnchorEvidence(
         side=side, source_line=src_line, source_text=text,
         target_line=(t + 1) if t is not None else None,
-        match_kind="myers_lcs", duplicate_count=duplicates)
+        match_kind=kind, duplicate_count=duplicates)
 
 
 def _strong(a: AnchorEvidence | None) -> bool:
@@ -91,9 +96,12 @@ def classify_change(
     seq: int,
 ) -> MappedChange:
     pair_map = _pair_map(fm.line_pairs)
+    # P2b: which pairs were located by the whitespace refill — the
+    # anchors' match_kind carries the kind.
+    ws = frozenset(fm.ws_pairs) if fm.ws_pairs else None
     before_src, after_src = _neighbor_span(hc)
-    before = _anchor_for("before", before_src, pair_map, target_lines)
-    after = _anchor_for("after", after_src, pair_map, target_lines)
+    before = _anchor_for("before", before_src, pair_map, target_lines, ws)
+    after = _anchor_for("after", after_src, pair_map, target_lines, ws)
     anchors = tuple(a for a in (before, after) if a is not None)
 
     tgt_path: str | None = fm.target_path

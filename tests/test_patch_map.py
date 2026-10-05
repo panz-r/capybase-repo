@@ -25,6 +25,7 @@ from capybase.patch_map import (
     map_lines,
     parse_patch,
 )
+from capybase.patch_map.lcs import map_lines_tolerant
 from tests.conftest import git
 
 
@@ -256,6 +257,63 @@ def test_mapper_identity_is_full_correspondence():
     lines = [f"line{i}" for i in range(500)]
     pairs = map_lines(lines, lines)
     assert pairs == [(i, i) for i in range(500)]
+
+
+# ---------------------------------------------------------------------------
+# P2b (S29-206): the whitespace-tolerant refill — exact first, strip-keyed
+# Myers over the unmatched gaps; the kind rides the evidence, the transport
+# still compares bytes.
+# ---------------------------------------------------------------------------
+
+
+def test_mapper_tolerant_refills_reindented_gap():
+    a = ["def f():", "    x = 1", "    return x"]
+    b = ["def f():", "\tx = 1", "\treturn x"]
+    out = map_lines_tolerant(a, b)
+    assert [(i, j) for i, j, _k in out] == [(0, 0), (1, 1), (2, 2)]
+    assert [k for _i, _j, k in out] == ["exact", "ws", "ws"]
+
+
+def test_mapper_tolerant_identity_is_all_exact():
+    lines = [f"line{i}" for i in range(200)]
+    out = map_lines_tolerant(lines, lines)
+    assert [(i, j) for i, j, _k in out] == [(i, i) for i in range(200)]
+    assert {k for _i, _j, k in out} == {"exact"}
+    assert map_lines_ws_pairs(out) == []
+
+
+def test_mapper_tolerant_exact_wins_over_normalized():
+    # the byte-equal middle line matches in pass 1 ("exact") even though
+    # BOTH neighbors only strip-match — pass 2 never sees byte-equal lines
+    a = ["  ctx1", "A", "  ctx2"]
+    b = ["ctx1", "A", "ctx2"]
+    out = map_lines_tolerant(a, b)
+    assert [(i, j, k) for i, j, k in out] == [
+        (0, 0, "ws"), (1, 1, "exact"), (2, 2, "ws")]
+
+
+def test_mapper_tolerant_keeps_monotonic_injective_random():
+    rng = random.Random(20260906)
+    pool = ["x = 1", "y = 2", "  z = 3", "\tw = 4", "end"]
+    for _ in range(300):
+        a = [rng.choice(pool) for _ in range(rng.randrange(0, 12))]
+        b = [rng.choice(pool) for _ in range(rng.randrange(0, 12))]
+        out = map_lines_tolerant(a, b)
+        for (ia, ib, _ka), (ja, jb, _kb) in zip(out, out[1:]):
+            assert ia < ja and ib < jb, (a, b, out)
+        for ia, ib, _k in out:
+            assert a[ia].strip() == b[ib].strip(), (a, b, out)
+
+
+def test_mapper_tolerant_budget_exceeded_is_honest():
+    with pytest.raises(DiffBudgetExceeded):
+        map_lines_tolerant([f"{i}\n" for i in range(30)],
+                           [f"{chr(65 + i)}\n" for i in range(30)],
+                           max_d=3)
+
+
+def map_lines_ws_pairs(out):
+    return [(i, j) for i, j, k in out if k == "ws"]
 
 
 def test_mapper_shifted_insertion_keeps_monotonic_pairs():

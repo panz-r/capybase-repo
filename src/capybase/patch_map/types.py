@@ -130,6 +130,11 @@ class FileMapping:
     line_pairs: tuple[tuple[int, int], ...]   # 0-based, monotonic, injective
     evidence: str = "exact_path+myers_lcs"
     skip_reason: str | None = None            # e.g. file too large / absent
+    #: P2b: the subset of pairs located by the whitespace-normalized
+    #: refill (the anchors' match_kind carries the kind; the transport
+    #: still compares BYTES). Empty unless the flag is on and refills
+    #: fired for this file.
+    ws_pairs: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)

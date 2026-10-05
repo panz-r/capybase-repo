@@ -28,12 +28,23 @@ class DiffBudgetExceeded(Exception):
 
 def map_lines(
     a_lines: list[str], b_lines: list[str], *, max_d: int = 4000,
+    key=None,
 ) -> list[tuple[int, int]]:
     """The LCS correspondence between two line lists, 0-based
     ``(a_index, b_index)`` pairs, sorted ascending, monotonic and
     injective: each matched line in one side has exactly one
-    counterpart in the other."""
+    counterpart in the other.
+
+    ``key`` (P2b) optionally remaps each line before comparison — the
+    whitespace-tolerant refill passes ``str.strip`` so reindentation
+    matches while the returned indices still point at the ORIGINAL
+    lines."""
     n, m = len(a_lines), len(b_lines)
+    if key is not None:
+        a_cmp = [key(line) for line in a_lines]
+        b_cmp = [key(line) for line in b_lines]
+    else:
+        a_cmp, b_cmp = a_lines, b_lines
     vmax = n + m
     if vmax == 0:
         return []
@@ -54,7 +65,7 @@ def map_lines(
             else:
                 x = v[vmax + k - 1] + 1
             y = x - k
-            while x < n and y < m and a_lines[x] == b_lines[y]:
+            while x < n and y < m and a_cmp[x] == b_cmp[y]:
                 x += 1
                 y += 1
             v[vmax + k] = x
@@ -94,3 +105,43 @@ def map_lines(
         y -= 1
     pairs.reverse()
     return pairs
+
+
+def map_lines_tolerant(
+    a_lines: list[str], b_lines: list[str], *, max_d: int = 4000,
+) -> list[tuple[int, int, str]]:
+    """P2b: the whitespace-tolerant correspondence — exact matching
+    first, then a Myers refill over each unmatched gap comparing
+    ``str.strip``-normalized lines (reindentation and trailing-whitespace
+    churn match; content changes do not).
+
+    Returns ``(a_index, b_index, kind)`` 0-based, ascending, monotonic
+    and injective; kind is ``"exact"`` for pass-1 pairs and ``"ws"``
+    for refill pairs — the caller keeps the evidence (which anchors
+    were located by normalization) without weakening anything
+    downstream: the transport's eligibility still compares BYTES.
+    Exact matches always win: pass 2 only ever sees lines pass 1 left
+    unmatched."""
+    exact = map_lines(a_lines, b_lines, max_d=max_d)
+    out: list[tuple[int, int, str]] = [(i, j, "exact") for i, j in exact]
+    # The gaps between consecutive exact pairs (and the head/tail edges):
+    # refill each independently — the ranges are anchored by exact pairs,
+    # so refill matches cannot cross one and monotonicity holds globally.
+    bounds: list[tuple[int, int, int, int]] = []  # (a0, a1, b0, b1)
+    prev_a = prev_b = -1
+    for i, j in exact:
+        if i > prev_a + 1 and j > prev_b + 1:
+            bounds.append((prev_a + 1, i, prev_b + 1, j))
+        prev_a, prev_b = i, j
+    if len(a_lines) > prev_a + 1 and len(b_lines) > prev_b + 1:
+        bounds.append((prev_a + 1, len(a_lines),
+                       prev_b + 1, len(b_lines)))
+    for a0, a1, b0, b1 in bounds:
+        try:
+            refill = map_lines(a_lines[a0:a1], b_lines[b0:b1],
+                               max_d=max_d, key=str.strip)
+        except DiffBudgetExceeded:
+            continue  # the gap is too divergent to refill — exact-only
+        out.extend((a0 + i, b0 + j, "ws") for i, j in refill)
+    out.sort()
+    return out

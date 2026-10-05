@@ -276,3 +276,76 @@ def test_group_level_unsupported_blocks_whole_commit(tmp_path):
     assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
     assert plan.reject_reason is not None
     assert plan.reject_reason.value == "binary"
+
+
+# ---------------------------------------------------------------------------
+# P2b (S29-206): the whitespace-refill mapping locates, the transport
+# still compares BYTES — the two layered properties in one fixture pair.
+# ---------------------------------------------------------------------------
+
+
+def test_ws_anchor_locates_and_exact_bytes_apply(tmp_path, monkeypatch):
+    """The positive P2b control: main reindented an UNRELATED line, so
+    the anchors around the change are ws-located (myers_lcs_ws) — and
+    the change itself still applies byte-exactly (TRANSPORTABLE)."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_WS", "1")
+    repo = _build(tmp_path, "ws_apply",
+                  "def f():\n    a = 1\n    b = 2\n    c = 3\n",
+                  "def f():\n    a = 1\n    b = 22\n    c = 3\n",
+                  "def f():\n        a = 1\n    b = 2\n    c = 3\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, _, by_path = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.TRANSPORTABLE
+    kinds = {a.match_kind for mc in by_path["f.py"] for a in mc.anchors}
+    assert "myers_lcs_ws" in kinds
+    results = materialize(
+        plan,
+        {"f.py": "def f():\n        a = 1\n    b = 2\n    c = 3\n"},
+        {"f.py": flow.g.read_blob(target_tree, "f.py") or b""})
+    assert results is not None
+    assert "    b = 22" in results["f.py"]
+    assert "        a = 1" in results["f.py"]  # main's reindent PRESERVED
+
+
+def test_ws_anchor_cannot_fake_an_apply(tmp_path, monkeypatch):
+    """THE byte-strictness pin: the ws refill LOCATES the changed line
+    (tab-reindented on main) — the anchors read myers_lcs_ws, yet the
+    region's bytes match neither preimage nor postimage, so the change
+    is BLOCKED and the whole commit INELIGIBLE. Location tolerance
+    never becomes application tolerance."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_WS", "1")
+    repo = _build(tmp_path, "ws_blocked",
+        "def f():\n    keep = 0\n    b = 2\n    tail = 9\n",
+        "def f():\n    keep = 0\n    b = 22\n    tail = 9\n",
+        "def f():\n    keep = 0\n\tb = 2\n    tail = 9\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, _, by_path = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
+    # the ws pair is the CHANGED LINE itself — the span's location —
+    # so the evidence sits on the file mapping, not on an anchor
+    report = map_versions(flow.g, flow.parent, target_tree,
+                          [("f.py", "f.py")])
+    assert report.file_mappings[0].ws_pairs == ((2, 2),)
+    reasons = {ch.eligibility.reason.value for ch in plan.files[0].changes}
+    assert "target_diverged" in reasons
+
+
+def test_flag_off_keeps_the_exact_only_mapping(tmp_path, monkeypatch):
+    """Default OFF: no refill — the reindented line simply has no
+    counterpart (and the mapping's evidence string is unchanged)."""
+    monkeypatch.delenv("CAPYBASE_PATCH_MAP_WS", raising=False)
+    repo = _build(tmp_path, "ws_off",
+                  "def f():\n    b = 2\n",
+                  "def f():\n    b = 22\n",
+                  "def f():\n\tb = 2\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    report = map_versions(flow.g, flow.parent, target_tree,
+                          [("f.py", "f.py")])
+    fm = report.file_mappings[0]
+    assert fm.ws_pairs == ()
+    assert fm.evidence == "exact_path+myers_lcs"
+    plan, _, _ = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
