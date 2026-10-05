@@ -1,0 +1,102 @@
+"""The PatchMapper facades (P4): the two entry points the design
+defines.
+
+``map_versions`` — given two trees and the changed paths, produce the
+source→target correspondence and the classified MappedChanges. Pure:
+reads blobs through GitBackend, mutates nothing.
+
+``map_patch`` — join an already-parsed patch (ChangeGroups) with an
+already-computed MapReport's file mappings. Milestone 2's transport
+rule will extend HERE, never the mapper.
+
+Max line guard: files over ``max_lines`` report their mapping as
+skipped (MAPPING_SKIPPED_FILE_TOO_LARGE) rather than stalling shadow
+runs (S29-176/C5).
+"""
+
+from __future__ import annotations
+
+from capybase.git_backend import GitBackend
+from capybase.patch_map.classifier import classify_group
+from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines
+from capybase.patch_map.types import ChangeGroup, FileMapping, MapReport, \
+    MappingKind, MappedChange
+
+MAX_LINES = 20_000
+
+
+def _read_lines(git: GitBackend, tree: str, path: str) -> list[str] | None:
+    blob = git.read_blob(tree, path)
+    if blob is None:
+        return None
+    return blob.decode("utf-8", errors="replace").splitlines()
+
+
+def _file_mapping(
+    git: GitBackend, source_tree: str, target_tree: str,
+    source_path: str, target_path: str,
+) -> tuple[FileMapping, list[str], list[str]]:
+    source_lines = _read_lines(git, source_tree, source_path)
+    target_lines = _read_lines(git, target_tree, target_path)
+    if source_lines is None or target_lines is None:
+        return (FileMapping(source_path, target_path, (),
+                            skip_reason="file absent on one side"),
+                source_lines or [], target_lines or [])
+    if len(source_lines) > MAX_LINES or len(target_lines) > MAX_LINES:
+        return (FileMapping(source_path, target_path, (),
+                            skip_reason="MAPPING_SKIPPED_FILE_TOO_LARGE"),
+                source_lines, target_lines)
+    try:
+        pairs = tuple(map_lines(source_lines, target_lines))
+    except DiffBudgetExceeded as exc:
+        return (FileMapping(source_path, target_path, (),
+                            skip_reason=f"diff budget: {exc}"),
+                source_lines, target_lines)
+    return FileMapping(source_path, target_path, pairs), source_lines, target_lines
+
+
+def map_versions(
+    git: GitBackend, source_tree: str, target_tree: str,
+    changed_paths: list[tuple[str | None, str | None]],
+) -> MapReport:
+    """The correspondence for one commit's changed paths between two
+    trees. Each path is an (old, new) pair (either side None for
+    created/deleted files)."""
+    file_mappings: list[FileMapping] = []
+    mapped: list[MappedChange] = []
+    for old_path, new_path in changed_paths:
+        src_path = old_path or new_path
+        assert src_path, "a change group touches at least one path"
+        fm, source_lines, target_lines = _file_mapping(
+            git, source_tree, target_tree, old_path or src_path,
+            new_path or src_path)
+        file_mappings.append(fm)
+    return MapReport(
+        source_tree=source_tree,
+        target_tree=target_tree,
+        file_mappings=tuple(file_mappings),
+        mapped_changes=(),
+    )
+
+
+def map_patch(
+    groups: list[ChangeGroup], report: MapReport,
+    git: GitBackend, source_tree: str, target_tree: str,
+) -> MapReport:
+    """Join parsed change groups with the file mappings: the classified
+    evidence. Returns an enriched copy of the report."""
+    by_source = {fm.source_path: fm for fm in report.file_mappings}
+    mapped: list[MappedChange] = []
+    for group in groups:
+        src_path = group.old_path or group.new_path or ""
+        fm = by_source.get(src_path)
+        source_lines = _read_lines(git, source_tree, src_path) or []
+        tgt_path = fm.target_path if fm else src_path
+        target_lines = _read_lines(git, target_tree, tgt_path) or []
+        mapped.extend(classify_group(group, fm, source_lines, target_lines))
+    return MapReport(
+        source_tree=report.source_tree,
+        target_tree=report.target_tree,
+        file_mappings=report.file_mappings,
+        mapped_changes=tuple(mapped),
+    )

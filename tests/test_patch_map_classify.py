@@ -1,0 +1,193 @@
+"""P3+P4: the classifier and the facades.
+
+The centerpiece is the design document's own motivating example: an
+insertion whose neighbors (init_a(); / init_b();) survive upstream
+changes that shifted and surrounded them — the two-sided mapped
+interval that stale context cannot express.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from capybase.git_backend import GitBackend
+from capybase.patch_map import (
+    MappingKind,
+    map_patch,
+    map_versions,
+    parse_patch,
+)
+from tests.conftest import git
+
+
+def _commit(repo: Path, msg: str) -> str:
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", msg)
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _document_example(tmp_path: Path) -> tuple[Path, str]:
+    """feat edits setup() (inserts enable_tls()); upstream MOVED AROUND
+    it (new logging/network lines). The anchors survive; line numbers
+    shifted."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "setup.c").write_text(
+        "void setup(void) {\n"
+        "    init_a();\n"
+        "    init_b();\n"
+        "}\n")
+    _commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "setup.c").write_text(
+        "void setup(void) {\n"
+        "    init_a();\n"
+        "    enable_tls();\n"
+        "    init_b();\n"
+        "}\n")
+    head = _commit(repo, "feat: enable_tls")
+    git(repo, "checkout", "-q", "main")
+    (repo / "setup.c").write_text(
+        "void setup(void) {\n"
+        "    initialize_logging();\n"
+        "    init_a();\n"
+        "\n"
+        "    configure_network();\n"
+        "    init_b();\n"
+        "}\n")
+    main_tip = _commit(repo, "upstream: logging + network")
+    return repo, head, main_tip
+
+
+def test_two_sided_anchor_survives_upstream_noise(tmp_path):
+    repo, head, main_tip = _document_example(tmp_path)
+    g = GitBackend(repo)
+    patch = parse_patch(g.commit_patch(head))
+    report = map_versions(
+        g, f"{head}^", main_tip,
+        [(grp.old_path, grp.new_path) for grp in patch])
+    enriched = map_patch(patch, report, g, f"{head}^", main_tip)
+    assert len(enriched.mapped_changes) == 1
+    mc = enriched.mapped_changes[0]
+    assert mc.mapping_kind is MappingKind.TWO_SIDED_ANCHOR
+    assert mc.reject_reason is None
+    # the anchors: init_a() and init_b(), both mapped, both unique
+    sides = {a.side: a for a in mc.anchors}
+    assert sides["before"].source_text == "    init_a();"
+    assert sides["after"].source_text == "    init_b();"
+    assert sides["before"].target_line == 3
+    assert sides["after"].target_line == 6
+    assert all(a.duplicate_count == 1 for a in mc.anchors)
+    # the mapped interval is exactly the empty span between them
+    assert mc.target_span == (type(mc.target_span)(4, 5))
+
+
+def test_duplicate_anchor_is_ambiguous(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("x = 1\nx = 1\nx = 1\nmiddle\nx = 1\n")
+    _commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text(
+        "x = 1\nx = 1\nNEW\nx = 1\nmiddle\nx = 1\n")
+    head = _commit(repo, "feat: insert NEW between duplicates")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("x = 1\nx = 1\nmiddle\nx = 1\n")
+    main_tip = _commit(repo, "main unchanged content, shifted differently")
+    g = GitBackend(repo)
+    patch = parse_patch(g.commit_patch(head))
+    report = map_versions(
+        g, f"{head}^", main_tip,
+        [(grp.old_path, grp.new_path) for grp in patch])
+    enriched = map_patch(patch, report, g, f"{head}^", main_tip)
+    mc = enriched.mapped_changes[0]
+    # the NEW line's neighbors are x = 1 lines that repeat in the target
+    assert mc.mapping_kind is MappingKind.AMBIGUOUS
+    assert mc.reject_reason and "weak anchor" in mc.reject_reason
+
+
+def test_unmapped_when_both_neighbors_gone(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("keep\nobsolete_a\nobsolete_b\nobsolete_c\n")
+    _commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text(
+        "keep\nobsolete_a\nINSERT\nobsolete_b\nobsolete_c\n")
+    head = _commit(repo, "feat: insert between doomed lines")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("keep\n")
+    main_tip = _commit(repo, "main: deleted the obsolete block")
+    g = GitBackend(repo)
+    patch = parse_patch(g.commit_patch(head))
+    report = map_versions(
+        g, f"{head}^", main_tip,
+        [(grp.old_path, grp.new_path) for grp in patch])
+    enriched = map_patch(patch, report, g, f"{head}^", main_tip)
+    mc = enriched.mapped_changes[0]
+    # 'keep' is before/after-adjacent? the insertion sits between
+    # obsolete_a and obsolete_b — neither survives in main
+    assert mc.mapping_kind is MappingKind.UNMAPPED
+    assert mc.reject_reason == "no surviving neighbor maps to the target"
+
+
+def test_exact_deletion_when_lines_survive(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\ndoomed1\ndoomed2\nb\n")
+    _commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nb\n")
+    head = _commit(repo, "feat: delete the doomed pair")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("EXTRA\na\ndoomed1\ndoomed2\nb\n")
+    main_tip = _commit(repo, "main: extra line above, the doomed pair survives")
+    g = GitBackend(repo)
+    patch = parse_patch(g.commit_patch(head))
+    report = map_versions(
+        g, f"{head}^", main_tip,
+        [(grp.old_path, grp.new_path) for grp in patch])
+    enriched = map_patch(patch, report, g, f"{head}^", main_tip)
+    mc = enriched.mapped_changes[0]
+    assert mc.mapping_kind is MappingKind.EXACT
+    # the doomed pair still exists in main at lines 3-4
+    assert mc.target_span and (mc.target_span.start, mc.target_span.end) \
+        == (3, 4)
+
+
+def test_end_to_end_s_equals_t_identity(tmp_path):
+    """THE baseline invariant, mapping-layer form: when T == S, every
+    change's target span equals its source span (deletions/replacements
+    land EXACT on the same lines; insertions get the same empty
+    positional span)."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\n")
+    _commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nB1\nB2\nc\nNEW\n")
+    head = _commit(repo, "feat: replace + insert")
+    g = GitBackend(repo)
+    target = head + "~"  # T == S
+    patch = parse_patch(g.commit_patch(head))
+    report = map_versions(
+        g, target, target,
+        [(grp.old_path, grp.new_path) for grp in patch])
+    enriched = map_patch(patch, report, g, target, target)
+    assert enriched.mapped_changes
+    for mc in enriched.mapped_changes:
+        assert mc.target_span == mc.source_span
+        if mc.operation.value == "replace":
+            assert mc.mapping_kind is MappingKind.EXACT
+        elif mc.operation.value == "insert" \
+                and mc.source_span.start > 3:  # the EOF insertion:
+            # its after-side is beyond the file — ONE_SIDED is correct
+            assert mc.mapping_kind is MappingKind.ONE_SIDED_ANCHOR
+        else:
+            assert mc.mapping_kind is MappingKind.TWO_SIDED_ANCHOR

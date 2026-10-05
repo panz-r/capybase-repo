@@ -473,6 +473,14 @@ class GitBackend:
         """Prune stale worktree administrative entries (after a forced removal)."""
         return self._run(["worktree", "prune"], what="worktree prune")
 
+    def read_blob(self, tree_oid: str, path: str) -> bytes | None:
+        """A file's content at a tree, or None when absent (the
+        patch-map layer's tree read; pure, mutates nothing)."""
+        res = self._run(
+            ["cat-file", "blob", f"{tree_oid}:{path}"],
+            what=f"read blob {path}@{tree_oid[:8]}")
+        return res.stdout.encode("utf-8", errors="replace") if res.ok else None
+
     def commit_patch(self, oid: str) -> bytes:
         """The raw patch for commit ``oid`` (``git diff-tree -p --root``), or b''.
 

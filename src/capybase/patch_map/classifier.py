@@ -1,0 +1,201 @@
+"""The classifier (P3): ChangeGroup × line correspondence → MappedChanges.
+
+The rules (S29-176/C3, made precise):
+- Anchors: a change's surviving source neighbors — the line before and
+  after its source span. File boundaries act as a side of their own.
+- An anchor MAPS when the LCS correspondence contains it (only
+  surviving lines are corresponded — an anchor that is itself deleted
+  or rewritten upstream has no match).
+- An anchor is WEAK when its content occurs more than once in the
+  target within :data:`ANCHOR_AMBIGUITY_WINDOW` lines of its mapped
+  position — LCS picks one placement by construction; weakness is
+  about the EVIDENCE, not the algorithm.
+- Classification: both sides mapped+strong+in order → TWO_SIDED_ANCHOR;
+  exactly one side mapped+strong (or a file boundary) →
+  ONE_SIDED_ANCHOR; mapped but weak/out-of-order → AMBIGUOUS; nothing
+  maps → UNMAPPED. For DELETE ops, when every deleted line survives
+  unchanged in T contiguously, the change is EXACT (the strongest
+  evidence: the deletion lands on lines that still exist).
+"""
+
+from __future__ import annotations
+
+from capybase.patch_map.types import (
+    AnchorEvidence,
+    ChangeGroup,
+    ChangeOp,
+    FileMapping,
+    HunkChange,
+    MappingKind,
+    MappedChange,
+    Span,
+)
+
+#: Same-content target lines within this many lines of an anchor's
+#: mapped position make the anchor weak (duplicate anchors, repeated
+#: blocks). Tunable; the corpus cases pin the behavior.
+ANCHOR_AMBIGUITY_WINDOW = 10
+
+
+def _pair_map(line_pairs: tuple[tuple[int, int], ...]) -> dict[int, int]:
+    return {a: b for a, b in line_pairs}
+
+
+def _neighbor_span(hc: HunkChange) -> tuple[int | None, int | None]:
+    """The surviving source neighbors (1-based, None at the boundary):
+    the line before and the line after the change's source span. Pure
+    insertions carry the position as the empty span (start = after-line)."""
+    if hc.op is ChangeOp.INSERT or hc.source_span.is_empty:
+        before = hc.source_span.start - 1
+        return before, before + 1
+    return hc.source_span.start - 1, hc.source_span.end + 1
+
+
+def _anchor_for(
+    side: str,
+    src_line: int | None,
+    pair_map: dict[int, int],
+    target_lines: list[str],
+) -> AnchorEvidence | None:
+    if src_line is None or src_line < 1:
+        if side == "boundary":
+            return AnchorEvidence(side=side, source_line=0,
+                                  source_text="", target_line=None,
+                                  match_kind="boundary")
+        return None
+    t = pair_map.get(src_line - 1)  # pairs are 0-based
+    text = ""
+    duplicates = 1
+    if t is not None:
+        text = target_lines[t]
+        lo, hi = max(0, t - ANCHOR_AMBIGUITY_WINDOW), \
+            min(len(target_lines), t + ANCHOR_AMBIGUITY_WINDOW + 1)
+        duplicates = sum(1 for line in target_lines[lo:hi] if line == text)
+    return AnchorEvidence(
+        side=side, source_line=src_line, source_text=text,
+        target_line=(t + 1) if t is not None else None,
+        match_kind="myers_lcs", duplicate_count=duplicates)
+
+
+def _strong(a: AnchorEvidence | None) -> bool:
+    return a is not None and a.target_line is not None \
+        and a.duplicate_count == 1
+
+
+def classify_change(
+    hc: HunkChange,
+    group: ChangeGroup,
+    fm: FileMapping,
+    source_lines: list[str],
+    target_lines: list[str],
+    seq: int,
+) -> MappedChange:
+    pair_map = _pair_map(fm.line_pairs)
+    before_src, after_src = _neighbor_span(hc)
+    before = _anchor_for("before", before_src, pair_map, target_lines)
+    after = _anchor_for("after", after_src, pair_map, target_lines)
+    anchors = tuple(a for a in (before, after) if a is not None)
+
+    tgt_path: str | None = fm.target_path
+    kind: MappingKind
+    reject: str | None = None
+    tspan: Span | None = None
+
+    b_map = before is not None and before.target_line is not None
+    a_map = after is not None and after.target_line is not None
+
+    # EXACT (deletes only): every deleted line survives unchanged in T,
+    # contiguously — the strongest evidence; the target span is real.
+    if hc.op in (ChangeOp.DELETE, ChangeOp.REPLACE) and hc.deleted_lines:
+        t0 = pair_map.get(hc.source_span.start - 1)
+        contiguous = t0 is not None
+        if contiguous:
+            for off, text in enumerate(hc.deleted_lines):
+                ti = t0 + off
+                if ti >= len(target_lines) or target_lines[ti] != text:
+                    contiguous = False
+                    break
+        if contiguous and t0 is not None:
+            kind = MappingKind.EXACT
+            tspan = Span(t0 + 1, t0 + len(hc.deleted_lines))
+            if before is not None and before.duplicate_count > 1:
+                pass  # EXACT survives weak neighborhood anchors
+            return MappedChange(
+                change_id=f"{fm.source_path}:{hc.op.value}:{seq}",
+                source_path=fm.source_path,
+                source_span=hc.source_span,
+                target_path=tgt_path,
+                target_span=tspan,
+                operation=hc.op,
+                anchors=anchors,
+                mapping_kind=kind,
+                reject_reason=reject,
+            )
+
+    if b_map and a_map and before and after:
+        if (before.duplicate_count == 1 and after.duplicate_count == 1
+                and before.target_line < after.target_line):
+            kind = MappingKind.TWO_SIDED_ANCHOR
+            tspan = Span(before.target_line + 1, after.target_line - 1)
+        else:
+            kind = MappingKind.AMBIGUOUS
+            weak = [a.side for a in (before, after)
+                    if a.duplicate_count > 1] or ["order"]
+            reject = f"weak anchor(s): {', '.join(weak)}"
+    elif (b_map and _strong(before)) or (a_map and _strong(after)):
+        kind = MappingKind.ONE_SIDED_ANCHOR
+        side = before if b_map else after
+        if side.target_line is not None:
+            tspan = (Span(side.target_line + 1, side.target_line)
+                     if side.side == "before"
+                     else Span(side.target_line, side.target_line - 1))
+    elif b_map or a_map:
+        kind = MappingKind.AMBIGUOUS
+        weak = [a.side for a in (before, after)
+                if a is not None and a.duplicate_count > 1]
+        reject = (f"weak anchor(s): {', '.join(weak)}"
+                  if weak else "anchors out of order")
+    else:
+        kind = MappingKind.UNMAPPED
+        reject = "no surviving neighbor maps to the target"
+
+    return MappedChange(
+        change_id=f"{fm.source_path}:{hc.op.value}:{seq}",
+        source_path=fm.source_path,
+        source_span=hc.source_span,
+        target_path=tgt_path if kind is not MappingKind.UNMAPPED else tgt_path,
+        target_span=tspan,
+        operation=hc.op,
+        anchors=anchors,
+        mapping_kind=kind,
+        reject_reason=reject,
+    )
+
+
+def classify_group(
+    group: ChangeGroup,
+    fm: FileMapping | None,
+    source_lines: list[str],
+    target_lines: list[str],
+) -> list[MappedChange]:
+    if fm is None or fm.skip_reason or group.binary or not group.changes:
+        out = []
+        for i, hc in enumerate(group.changes or ()):
+            out.append(MappedChange(
+                change_id=f"{group.old_path or group.new_path}:{hc.op.value}:{i}",
+                source_path=group.old_path or group.new_path or "",
+                source_span=hc.source_span,
+                target_path=None,
+                target_span=None,
+                operation=hc.op,
+                anchors=(),
+                mapping_kind=MappingKind.UNMAPPED,
+                reject_reason=(fm.skip_reason if fm and fm.skip_reason
+                               else "file absent on one side" if fm is None
+                               else "binary file"),
+            ))
+        return out
+    return [
+        classify_change(hc, group, fm, source_lines, target_lines, i)
+        for i, hc in enumerate(group.changes)
+    ]

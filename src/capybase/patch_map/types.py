@@ -77,3 +77,73 @@ class ChangeGroup:
         if self.new_path and self.new_path != self.old_path:
             paths.append(self.new_path)
         return tuple(paths)
+
+
+class MappingKind(Enum):
+    """How confidently a change's location transferred to the target
+    (the deterministic evidence — never collapsed to one number)."""
+
+    EXACT = "exact"                        # deleted lines survive unchanged in T
+    TWO_SIDED_ANCHOR = "two_sided_anchor"  # both neighbors map, strong, in order
+    ONE_SIDED_ANCHOR = "one_sided_anchor"  # one neighbor maps strongly
+    AMBIGUOUS = "ambiguous"                # candidates exist but a side is weak/out of order
+    UNMAPPED = "unmapped"                  # no surviving neighbor maps
+
+
+@dataclass(frozen=True)
+class AnchorEvidence:
+    """One anchor of a mapped interval, with its provenance (S29-176/C3:
+    the provenance chain rides the evidence, not a side channel)."""
+
+    side: str                    # "before" | "after" | "boundary"
+    source_line: int             # 1-based; 0 = the file boundary
+    source_text: str             # the anchor line's content in S
+    target_line: int | None      # 1-based; None = unmapped
+    match_kind: str              # "myers_lcs" (v0)
+    duplicate_count: int = 1     # same-content target lines within the window
+
+
+@dataclass(frozen=True)
+class MappedChange:
+    """The first-class mapped change (the arc's central type): where one
+    primitive edit of S→S' belongs in T, or why it cannot be said."""
+
+    change_id: str
+    source_path: str
+    source_span: Span
+    target_path: str | None
+    target_span: Span | None
+    operation: ChangeOp
+    anchors: tuple[AnchorEvidence, ...]
+    mapping_kind: MappingKind
+    reject_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class FileMapping:
+    """One file's source→target correspondence (the provider seam: v0 is
+    exact-path + Myers LCS; rename/content/symbol providers return the
+    same shape later)."""
+
+    source_path: str
+    target_path: str
+    line_pairs: tuple[tuple[int, int], ...]   # 0-based, monotonic, injective
+    evidence: str = "exact_path+myers_lcs"
+    skip_reason: str | None = None            # e.g. file too large / absent
+
+
+@dataclass(frozen=True)
+class MapReport:
+    """The full read-only evidence for one commit's patch against one
+    target: the audit output the shadow mode exists to produce."""
+
+    source_tree: str
+    target_tree: str
+    file_mappings: tuple[FileMapping, ...]
+    mapped_changes: tuple[MappedChange, ...]
+
+    def counts_by_kind(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for mc in self.mapped_changes:
+            counts[mc.mapping_kind.value] = counts.get(mc.mapping_kind.value, 0) + 1
+        return counts

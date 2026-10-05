@@ -8,16 +8,34 @@ rounds — classify where every primitive change would belong in the
 target. Nothing here mutates a repository.
 """
 
-from capybase.patch_map.types import ChangeGroup, ChangeOp, HunkChange, Span
+from capybase.patch_map.types import (
+    AnchorEvidence,
+    ChangeGroup,
+    ChangeOp,
+    FileMapping,
+    HunkChange,
+    MapReport,
+    MappingKind,
+    MappedChange,
+    Span,
+)
 from capybase.patch_map.parser import parse_patch
 from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines
+from capybase.patch_map.mapper import map_patch, map_versions
 
 __all__ = [
+    "AnchorEvidence",
     "ChangeGroup",
     "ChangeOp",
+    "FileMapping",
     "HunkChange",
+    "MapReport",
+    "MappingKind",
+    "MappedChange",
     "Span",
     "parse_patch",
     "map_lines",
+    "map_patch",
+    "map_versions",
     "DiffBudgetExceeded",
 ]
