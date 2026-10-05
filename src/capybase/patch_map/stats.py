@@ -39,6 +39,11 @@ class ShadowStats:
     rescues: int = 0
     skip_reasons: dict[str, int] = field(default_factory=dict)
     errors: int = 0
+    # the conflict dedup across the scanned journals (a session's
+    # journal can appear in TWO copies — the worktree's nested dir and
+    # the audit bundle's copy — and a fall-through conflict emits its
+    # patch_map_conflict twice); keyed by the stopped commit
+    seen_conflict_commits: set = field(default_factory=set)
 
     @property
     def locatable_pct(self) -> float | None:
@@ -151,6 +156,11 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             stats.series_commits += 1
             _add(stats.series_kinds, payload.get("counts") or {})
         elif et == "patch_map_conflict":
+            commit = str(payload.get("commit") or "")
+            if commit in stats.seen_conflict_commits:
+                continue  # the rescue's attempt + the shadow pass, and
+                # the journal's two copies: ONE conflict
+            stats.seen_conflict_commits.add(commit)
             stats.conflicts += 1
             counts = payload.get("counts") or {}
             _add(stats.conflict_kinds, counts)

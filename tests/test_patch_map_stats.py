@@ -52,6 +52,13 @@ class FailingClient:
             {"resolved_text": "    x\n<<<<<<< still\n"}))
 
 
+class FailingClient:
+    def complete(self, messages, *, model, temperature, max_tokens,
+                 json_mode):
+        return LLMResponse(text=json.dumps(
+            {"resolved_text": "    x\n<<<<<<< still\n"}))
+
+
 def _config(repo: Path) -> Config:
     cfg = Config()
     cfg.model.model = "fake"
@@ -195,3 +202,29 @@ def test_stats_script_json(tmp_path):
     assert data["locatable_pct"] == 100.0
     assert data["eligible_pct"] == 0.0  # the value conflict diverged
     assert data["series_commits"] >= 1
+
+
+def test_double_emitted_conflict_counts_once(tmp_path, monkeypatch):
+    """With BOTH flags on (the shadow series + the transport), a
+    fall-through conflict emits patch_map_conflict twice (the rescue's
+    attempt, then P6b's shadow pass at gather) — the funnel counts each
+    CONFLICT once."""
+    import os
+
+    repo = _value_conflict_repo(tmp_path, "r-both")
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "1")
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "1")
+    engine = ResolutionEngine(_config(repo).model, client=FailingClient())
+    report = run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine)
+    assert report.escalated
+    journal = (Path(report.state_path).parent / "session"
+               / "journal.jsonl")
+    events = [json.loads(line) for line in journal.read_text().splitlines()]
+    emitted = [e for e in events
+               if e.get("event_type") == "patch_map_conflict"]
+    assert len(emitted) == 2, "the double-emission precondition"
+    stats = aggregate_roots([repo])
+    assert stats.conflicts == 1  # ONE conflict, counted once
+    assert stats.conflicts_unambiguous == 1
+    assert stats.conflicts_fully_eligible == 0
