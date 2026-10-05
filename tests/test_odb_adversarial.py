@@ -242,3 +242,47 @@ def test_orphan_object_survives_clean_and_reattaches(tmp_path):
     r = subprocess.run(["git", "-C", str(repo), "rev-parse", "writer"],
                        capture_output=True, text=True)
     assert r.stdout.strip() == orphan
+
+
+def test_multicommit_replay_and_futureprobe_under_isolation(
+        py_repo_before_rebase, tmp_path):
+    """A multi-commit source branch under the isolated flow: commit 2 of
+    feat touches the same region (a future-probe candidate — the throwaway
+    probe worktree nests a worktree-of-the-scratch-worktree), and the
+    second replay may conflict again. Whatever the outcome, the run must
+    complete, leave the main ODB untouched (escalation) or promotable
+    (success), and never touch tempdir."""
+    import tempfile as tf
+    repo = py_repo_before_rebase["repo"]
+    # a SECOND feat commit touching the SAME region (the probe's future
+    # shape — an empty commit would never be flagged as a future commit)
+    (repo / "app.py").write_text(
+        "def greet():\n    return 'howdy'\n# follow-up\n")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "feat follow-up")
+
+    def capy_names():
+        return {p.name for p in Path(tf.gettempdir()).iterdir()
+                if p.name.startswith("capybase-")}
+
+    before = capy_names()
+    before_odb = _odb_objects(repo)
+    engine = ResolutionEngine(
+        _config().model,
+        client=_MergedClient(_payload(py_repo_before_rebase["merged_block"])))
+    report = run_candidate_rebase(
+        _config(), repo, "main", resolution_engine=engine)
+    assert report.escalated or report.would_succeed
+    assert capy_names() == before  # the probe's worktree self-cleans
+    # THE point of this test: the probe FIRED under the isolation — its
+    # throwaway worktree nested a worktree-of-the-scratch-worktree and
+    # the machinery held (journal event, either verdict)
+    journal = Path(report.state_path).parent / "session" / "journal.jsonl"
+    events = journal.read_text()
+    assert "future_apply_probe" in events or "future_probe_unavailable" in events
+    if report.escalated:
+        assert _odb_objects(repo) == before_odb
+    else:
+        result = promote_candidate(repo, state_path=report.state_path,
+                                   approve=True)
+        assert result.promoted, result.summary()
