@@ -146,6 +146,18 @@ def test_stats_headline_both_branches(tmp_path):
     assert sum(stats.series_kinds.values()) >= stats.series_commits
 
 
+def test_stats_script_human_summary(tmp_path, capsys):
+    """The script's default output: the human summary renders the
+    headline line for a repo with a clean-mapping conflict."""
+    repo = _value_conflict_repo(tmp_path, "r4")
+    _run_flagged(repo, FailingClient())
+    from scripts.patch_map_stats import main
+    assert main([str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert "HEADLINE" in out
+    assert "1/1 conflicted commits mapped unambiguously (100.0%)" in out
+
+
 def test_stats_script_json(tmp_path):
     """The script's machine-readable form over one repo root."""
     import subprocess
