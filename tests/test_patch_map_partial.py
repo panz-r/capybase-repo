@@ -232,3 +232,95 @@ def test_kill_switch_disables_partial_transport(tmp_path):
     events = [json.loads(ln) for ln in journal.read_text().splitlines()]
     assert not [e for e in events
                 if e.get("event_type") == "patch_map_partial"]
+
+
+# ---------------------------------------------------------------------------
+# P18: the obligation ledger + the accounting verifier.
+# ---------------------------------------------------------------------------
+
+
+def _ledger_of(tmp_path, resolution=("y = 42",)):
+    repo, head, tree = _mixed_repo(tmp_path / "lg")
+    plan, mpp, tt = _plan_of(repo, head, tree)
+    res_id = next(ch.change_id for fp in plan.files
+                  for ch in fp.changes
+                  if ch.eligibility.kind.value == "blocked")
+    from capybase.patch_map.partial import (
+        construct_partial,
+        obligations_from_plan,
+    )
+    ledger = obligations_from_plan(plan, {res_id: resolution}, mpp)
+    results = construct_partial(plan, tt, {res_id: resolution})
+    return ledger, results, tt
+
+
+def test_ledger_states_and_replacements(tmp_path):
+    from capybase.patch_map.partial import ObligationState
+    ledger, _results, _tt = _ledger_of(tmp_path)
+    states = {o.obligation_id: o.state for o in ledger}
+    kinds = sorted(o.state.value for o in ledger)
+    assert kinds == ["resolved_residual", "transported"]
+    tr = next(o for o in ledger
+              if o.state is ObligationState.TRANSPORTED)
+    assert tr.replacement == ("X = 10",)
+    rr = next(o for o in ledger
+              if o.state is ObligationState.RESOLVED_RESIDUAL)
+    assert rr.replacement == ("y = 42",)
+    assert rr.source_span == (4, 4)  # the mapper's join threaded
+
+
+def test_verify_accounting_accepts_the_construction(tmp_path):
+    from capybase.patch_map.partial import verify_accounting
+    ledger, results, tt = _ledger_of(tmp_path)
+    by_path: dict[str, list] = {}
+    for o in ledger:
+        by_path.setdefault(o.path, []).append(o)
+    for path, obs in by_path.items():
+        assert verify_accounting(results[path], tt[path], obs)
+
+
+def test_verify_accounting_catches_lost_edits(tmp_path):
+    from capybase.patch_map.partial import verify_accounting
+    ledger, results, tt = _ledger_of(tmp_path)
+    # the final LOST the transported postimage (T stands instead)
+    tampered = results["f.py"].replace("X = 10", "x = 1")
+    assert not verify_accounting(tampered, tt["f.py"], ledger)
+
+
+def test_verify_accounting_catches_duplicated_blocks(tmp_path):
+    from capybase.patch_map.partial import verify_accounting
+    ledger, results, tt = _ledger_of(tmp_path)
+    dup = results["f.py"].replace(
+        "X = 10\n", "X = 10\nX = 10\n")
+    assert not verify_accounting(dup, tt["f.py"], ledger)
+
+
+def test_verify_accounting_catches_overwrites(tmp_path):
+    from capybase.patch_map.partial import verify_accounting
+    ledger, results, tt = _ledger_of(tmp_path)
+    stomped = results["f.py"].replace("y = 42", "y = 2")
+    assert not verify_accounting(stomped, tt["f.py"], ledger)
+
+
+def test_obligations_decline_on_blocking(tmp_path):
+    """A blocking change yields no ledger (the whole-commit boundary)."""
+    repo = tmp_path / "b"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_bytes(b"h\n\x00\x01bin\nf\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_bytes(b"h\n\x00\x01changed\nf\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat binary edit")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_bytes(b"h2\n\x00\x01bin\nf\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main")
+    tree = git(repo, "rev-parse", "main").stdout.strip()
+    git(repo, "checkout", "-q", "feat")
+    plan, _mpp, _tt = _plan_of(repo, head, tree)
+    from capybase.patch_map.partial import obligations_from_plan
+    assert obligations_from_plan(plan, {}) is None

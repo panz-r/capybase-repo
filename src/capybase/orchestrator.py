@@ -10566,6 +10566,33 @@ class Orchestrator:
                                    "reason": "construction_violation"},
                                   self.step)
                 return
+            # P18: the obligation ledger + the accounting verifier GATE
+            # acceptance — exactly one terminal state per primitive and
+            # preservation outside the declared regions, checked
+            # independently of the writer (a failed rebuild declines).
+            from capybase.patch_map.partial import (
+                obligations_from_plan,
+                verify_accounting,
+            )
+
+            ledger = obligations_from_plan(
+                plan, residual_lines, cache["mapped_by_path"])
+            by_path: dict[str, list] = {}
+            for o in ledger or []:
+                by_path.setdefault(o.path, []).append(o)
+            ok = results and ledger is not None and all(
+                verify_accounting(
+                    results.get(o.path, ""),
+                    cache["target_texts"].get(o.path, ""),
+                    obs)
+                for o_path, obs in by_path.items() if o_path in results
+            ) and set(by_path) <= set(results)
+            if not ok:
+                self._shadow_emit("patch_map_partial_declined",
+                                  {"commit": stopped,
+                                   "reason": "accounting_violation"},
+                                  self.step)
+                return
             # install in one shot: restore-first clears the conflicted/
             # staged state to pristine HEAD (= T at this stop), then the
             # constructed content lands and stages
@@ -10578,7 +10605,10 @@ class Orchestrator:
             self._shadow_emit(
                 "patch_map_partial",
                 {"commit": stopped, **acc.as_dict(),
-                 "paths": sorted(results)}, self.step)
+                 "paths": sorted(results),
+                 "obligations": [{"id": o.obligation_id,
+                                  "state": o.state.value}
+                                 for o in ledger]}, self.step)
         except Exception as exc:  # noqa: BLE001 — fail-open, always
             self._shadow_emit("patch_map_error",
                               {"stage": "partial",

@@ -22,6 +22,7 @@ Pure: plans + texts + resolutions in, texts out. No git.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 
 from capybase.patch_map.eligibility import (
     EligibilityKind,
@@ -208,3 +209,145 @@ def match_residual_units(evidence: list[dict], units) -> dict[str, str] | None:
     if any(len(ids) > 1 for ids in by_unit.values()):
         return None  # one unit, two regions: granularity mismatch
     return {cid: uid for uid, cids in by_unit.items() for cid in cids}
+
+
+# ---------------------------------------------------------------------------
+# P18: the obligation ledger + the accounting verifier. "Those two
+# properties are more important than another hundred happy-path test
+# fixtures. They make patch-map compositional." Patch obligations only
+# — the generalized obligation graph stays out (the draft's scope).
+# ---------------------------------------------------------------------------
+
+
+class ObligationState(Enum):
+    TRANSPORTED = "transported"            # APPLY, materialized from T
+    SATISFIED = "satisfied"                # already in T, preserved
+    RESOLVED_RESIDUAL = "resolved_residual"  # the resolver's output placed
+
+
+@dataclass(frozen=True)
+class PatchObligation:
+    """One original primitive's account: what it was, where it maps in
+    T, what lands there in the constructed candidate, and its terminal
+    state. ``replacement`` is uniform across states — for SATISFIED it
+    equals the postimage T's region already holds (the walk's no-op),
+    which keeps the verifier one shape."""
+
+    obligation_id: str
+    path: str
+    operation: str
+    source_span: tuple[int, int]
+    target_span: tuple[int, int]
+    preimage: tuple[str, ...]
+    postimage: tuple[str, ...]
+    state: ObligationState
+    replacement: tuple[str, ...] = ()
+
+
+def obligations_from_plan(
+    plan: TransportPlan,
+    residual_lines: dict[str, tuple[str, ...]],
+    mapped_by_path: dict[str, list] | None = None,
+):
+    """The ledger for one plan, or None when any change is blocking
+    (the whole-commit boundary) or a residual lacks its resolution."""
+    source_spans: dict[str, tuple[int, int]] = {}
+    for mcs in (mapped_by_path or {}).values():
+        for mc in mcs:
+            source_spans[mc.change_id] = (mc.source_span.start,
+                                          mc.source_span.end)
+    out: list[PatchObligation] = []
+    for fp in plan.files:
+        for ch in fp.changes:
+            if ch.eligibility.kind is EligibilityKind.APPLY:
+                state = ObligationState.TRANSPORTED
+                rep = ch.postimage
+            elif ch.eligibility.kind is EligibilityKind.SATISFIED:
+                state = ObligationState.SATISFIED
+                rep = ch.postimage
+            elif ch.eligibility.reason in RESIDUAL_REASONS:
+                rep = residual_lines.get(ch.change_id)
+                if rep is None:
+                    return None
+                state = ObligationState.RESOLVED_RESIDUAL
+            else:
+                return None  # blocking: no partial ledger exists
+            out.append(PatchObligation(
+                obligation_id=ch.change_id,
+                path=fp.path,
+                operation=ch.operation.value,
+                source_span=source_spans.get(ch.change_id, (0, 0)),
+                target_span=(ch.target_span.start, ch.target_span.end),
+                preimage=ch.preimage,
+                postimage=ch.postimage,
+                state=state,
+                replacement=tuple(rep),
+            ))
+    if not out:
+        return None  # nothing accountable (e.g. a group-level block:
+        # unsupported groups contribute no change rows at all)
+    return out
+
+
+def verify_accounting(
+    final_text: str, t_text: str, obligations: list[PatchObligation],
+) -> bool:
+    """The two compositional properties, checked independently of the
+    writer:
+
+    1. EXACTLY ONE TERMINAL STATE PER PRIMITIVE, never lost, dupli-
+    cated, or silently overwritten: an independent forward rebuild of
+    T under the ledger's edits must equal the installed candidate
+    byte-for-byte (line-wise + trailing-newline convention) — any
+    lost edit, duplicated block, or stomp breaks the equality.
+    2. PRESERVATION: the rebuild IS T outside the declared regions,
+    so equality proves target-only bytes survived.
+
+    Collision-guarded: overlapping declared regions fail rather than
+    trust an ambiguous rebuild."""
+    if not obligations:
+        return False
+    ids = [o.obligation_id for o in obligations]
+    if len(ids) != len(set(ids)):
+        return False
+    if "\r" in t_text:
+        return False
+    t_lines = t_text.splitlines()
+    edits = [(o.target_span[0], o.target_span[1], o.replacement)
+             for o in obligations]
+    seen: set[tuple[int, int]] = set()
+    for a1, b1, _r1 in edits:
+        if (a1, b1) in seen:
+            return False
+        seen.add((a1, b1))
+        for a2, b2, _r2 in edits:
+            if (a1, b1) != (a2, b2) and not (b1 < a2 or b2 < a1):
+                if b1 >= a1 and b2 >= a2:
+                    return False  # overlapping non-empty regions
+    expected: list[str] = []
+    pos = 1
+    for a, b, rep in sorted(edits, key=lambda e: (e[0], e[1])):
+        lo = a - 1
+        hi = max(lo, b)
+        expected.extend(t_lines[pos - 1:lo])
+        expected.extend(rep)
+        pos = hi + 1
+    expected.extend(t_lines[pos - 1:])
+    if expected != final_text.splitlines():
+        return False
+    if t_text.endswith("\n") != final_text.endswith("\n"):
+        return False
+    # belt: each obligation's replacement is present in the final text
+    final_lines = final_text.splitlines()
+    for o in obligations:
+        if o.replacement and not _contains_block(final_lines, o.replacement):
+            return False
+    return True
+
+
+def _contains_block(lines: list[str], block: tuple[str, ...]) -> bool:
+    n = len(block)
+    for i in range(len(lines) - n + 1):
+        if tuple(lines[i:i + n]) == tuple(block):
+            return True
+    return False
