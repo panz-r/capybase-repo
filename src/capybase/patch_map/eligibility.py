@@ -45,6 +45,7 @@ class EligibilityReason(Enum):
     INSERTION_SLOT_OCCUPIED = "insertion_slot_occupied"
     TARGET_SPANS_OVERLAP = "target_spans_overlap"
     ONE_SIDED_BOUNDARY = "one_sided_boundary"
+    NOT_UNIQUELY_LOCATABLE = "not_uniquely_locatable"
     FILE_MAPPING_UNSUPPORTED = "file_mapping_unsupported"
     BINARY = "binary"
     MODE_CHANGE = "mode_change"
@@ -79,9 +80,14 @@ def is_supported(mc: MappedChange, group: ChangeGroup) -> Eligibility:
         return Eligibility(EligibilityKind.UNSUPPORTED,
                            EligibilityReason.MODE_CHANGE)
     if mc.mapping_kind not in UNIQUELY_LOCATABLE:
-        return Eligibility(
-            EligibilityKind.UNSUPPORTED, EligibilityReason.ONE_SIDED_BOUNDARY,
-            f"mapping kind {mc.mapping_kind.value}")
+        # the funnel's reason distribution distinguishes one-sided
+        # (a neighbor survived) from not-uniquely-locatable (AMBIGUOUS/
+        # UNMAPPED — the locatable stage's rejects)
+        reason = (EligibilityReason.ONE_SIDED_BOUNDARY
+                  if mc.mapping_kind is MappingKind.ONE_SIDED_ANCHOR
+                  else EligibilityReason.NOT_UNIQUELY_LOCATABLE)
+        return Eligibility(EligibilityKind.UNSUPPORTED, reason,
+                           f"mapping kind {mc.mapping_kind.value}")
     return Eligibility(EligibilityKind.APPLY,
                        EligibilityReason.TARGET_MATCHES_PREIMAGE)
 

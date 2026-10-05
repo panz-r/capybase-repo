@@ -136,3 +136,9 @@ def test_support_gate_scope():
                         kind=MappingKind.ONE_SIDED_ANCHOR)
     assert is_supported(one_sided, _group()).reason \
         is EligibilityReason.ONE_SIDED_BOUNDARY
+    # the funnel's reason distribution distinguishes one-sided from
+    # the locatable stage's rejects (AMBIGUOUS/UNMAPPED)
+    ambiguous = _mapped(ChangeOp.REPLACE, Span(2, 2), Span(2, 2),
+                        kind=MappingKind.AMBIGUOUS)
+    assert is_supported(ambiguous, _group()).reason \
+        is EligibilityReason.NOT_UNIQUELY_LOCATABLE
