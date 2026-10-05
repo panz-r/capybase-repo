@@ -38,8 +38,12 @@ def _cycle(tmp_path: Path, name: str, s_lines: list[str],
     git(repo, "checkout", "-q", "main")
     (repo / "f.py").write_text("".join(f"{l}\n" for l in t_lines))
     git(repo, "add", "-A")
-    # T == S is a legitimate case (the identity shapes): no-op commit
+    # T == S is a legitimate case (the identity shapes): no-op commit —
+    # but a REAL failure must not masquerade as one: the tree must be
+    # clean either way
     git(repo, "commit", "-qm", "T (main)", check=False)
+    dirty = git(repo, "status", "--porcelain").stdout.strip()
+    assert not dirty, f"T commit failed for real: {dirty}"
     tip = git(repo, "rev-parse", "HEAD").stdout.strip()
     g = GitBackend(repo)
     groups = parse_patch(g.commit_patch(head))
@@ -258,3 +262,19 @@ def test_property_metamorphic_outside_insertion(tmp_path):
     base_sides = {a.side: a.source_line for a in base_mc.anchors}
     shift_sides = {a.side: a.source_line for a in shift_mc.anchors}
     assert base_sides == shift_sides
+
+
+def test_block_uniqueness_consecutive_identical_lines(tmp_path):
+    """EXACT uniqueness is per BLOCK: deleting a run of three identical
+    lines is uniquely located as a block even though each line
+    duplicates its neighbor — M2's delete unit is the run."""
+    report = _cycle(
+        tmp_path, "block-uniq",
+        ["fn f():", "pass", "pass", "pass", "done"],
+        ["fn f():", "done"],                       # feat deletes the run
+        ["fn f():", "pass", "pass", "pass", "done"],  # T == S
+    )
+    assert len(report.mapped_changes) == 1
+    mc = report.mapped_changes[0]
+    assert mc.mapping_kind is MappingKind.EXACT
+    assert mc.target_span == mc.source_span

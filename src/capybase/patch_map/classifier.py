@@ -117,12 +117,21 @@ def classify_change(
                     contiguous = False
                     unique = False
                     break
-                lo, hi = max(0, ti - ANCHOR_AMBIGUITY_WINDOW), \
-                    min(len(target_lines), ti + ANCHOR_AMBIGUITY_WINDOW + 1)
-                if sum(1 for line in target_lines[lo:hi]
-                       if line == text) > 1:
-                    unique = False  # M2's delete rule: unique mapping
-                    break
+        if unique:
+            # M2's delete rule: UNIQUE mapping — measured per BLOCK (the
+            # run is M2's delete unit), not per line: three consecutive
+            # identical "pass" lines are one uniquely-located block even
+            # though each line duplicates its neighbor
+            block = "\n".join(hc.deleted_lines)
+            lo, hi = max(0, t0 - ANCHOR_AMBIGUITY_WINDOW), \
+                min(len(target_lines),
+                    t0 + len(hc.deleted_lines) + ANCHOR_AMBIGUITY_WINDOW)
+            occurrences = sum(
+                1 for i in range(lo, hi)
+                if target_lines[i:i + len(hc.deleted_lines)] ==
+                list(hc.deleted_lines))
+            if occurrences > 1:
+                unique = False
         if contiguous and unique and t0 is not None:
             # EXACT survives weak neighborhood anchors — the deleted
             # lines' own survival is the stronger evidence
