@@ -37,10 +37,12 @@ def map_lines(
     vmax = n + m
     if vmax == 0:
         return []
-    eff_max_d = min(
-        max_d, max(1, _SNAPSHOT_BYTE_CAP // (4 * (2 * vmax + 1))))
-    # array('i'): 4 bytes/entry, no per-int object overhead
+    # array('i'): compact storage, no per-int object overhead; the cap
+    # math reads the REAL itemsize rather than assuming 4 bytes
     v = array("i", bytes(4 * (2 * vmax + 1)))
+    eff_max_d = min(
+        max_d,
+        max(1, _SNAPSHOT_BYTE_CAP // (v.itemsize * (2 * vmax + 1))))
     snapshots: list[array] = []
     d_final = None
     for d in range(eff_max_d + 1):

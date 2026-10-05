@@ -21,6 +21,7 @@ from capybase.patch_map import (
     ChangeGroup,
     ChangeOp,
     DiffBudgetExceeded,
+    Span,
     map_lines,
     parse_patch,
 )
@@ -72,7 +73,8 @@ def test_parse_real_patch_replace_delete_create(tmp_path):
     assert rep.target_span.start == 2 and rep.target_span.end == 2
     ins = next(c for c in app.changes if c.op == ChangeOp.INSERT)
     assert ins.inserted_lines == ("four",)
-    assert ins.source_span.is_empty
+    # the empty source span is POSITIONAL: inserted after source line 3
+    assert ins.source_span == Span(4, 3)
     assert ins.target_span.start == 4
     # keep.txt deleted: a group with new_path None and a DELETE change
     keep = by_new[None] if None in by_new else next(

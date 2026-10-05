@@ -40,13 +40,20 @@ def _flush(
     del_lines: list[str],
     ins_start: int | None,
     ins_lines: list[str],
+    src_line: int,
+    tgt_line: int,
 ) -> HunkChange | None:
     """Decompose a run pair: del+ins adjacent = REPLACE, else the lone
-    run. Empty runs (both None/empty) yield nothing."""
+    run. Empty runs (both None/empty) yield nothing. An EMPTY side
+    carries its POSITION: git's ``@@ -l,0`` means "after line l", so the
+    empty span is ``Span(l + 1, l)`` — the classifier's anchors need
+    the insertion point, not a positionless marker."""
     if not del_lines and not ins_lines:
         return None
-    d_span = Span(del_start, del_start + len(del_lines) - 1) if del_start is not None else Span(1, 0)
-    i_span = Span(ins_start, ins_start + len(ins_lines) - 1) if ins_start is not None else Span(1, 0)
+    d_span = (Span(del_start, del_start + len(del_lines) - 1)
+              if del_start is not None else Span(src_line, src_line - 1))
+    i_span = (Span(ins_start, ins_start + len(ins_lines) - 1)
+              if ins_start is not None else Span(tgt_line, tgt_line - 1))
     if del_lines and ins_lines:
         op = ChangeOp.REPLACE
     elif del_lines:
@@ -95,7 +102,7 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
 
     def _end_hunk() -> None:
         nonlocal d_start, d_lines, i_start, i_lines
-        ch = _flush(d_start, d_lines, i_start, i_lines)
+        ch = _flush(d_start, d_lines, i_start, i_lines, src_line, tgt_line)
         if ch is not None:
             hunk_changes.append(ch)
         d_start, d_lines, i_start, i_lines = None, [], None, []
