@@ -109,13 +109,21 @@ def classify_change(
     if hc.op in (ChangeOp.DELETE, ChangeOp.REPLACE) and hc.deleted_lines:
         t0 = pair_map.get(hc.source_span.start - 1)
         contiguous = t0 is not None
-        if contiguous:
+        unique = contiguous
+        if unique:
             for off, text in enumerate(hc.deleted_lines):
                 ti = t0 + off
                 if ti >= len(target_lines) or target_lines[ti] != text:
                     contiguous = False
+                    unique = False
                     break
-        if contiguous and t0 is not None:
+                lo, hi = max(0, ti - ANCHOR_AMBIGUITY_WINDOW), \
+                    min(len(target_lines), ti + ANCHOR_AMBIGUITY_WINDOW + 1)
+                if sum(1 for line in target_lines[lo:hi]
+                       if line == text) > 1:
+                    unique = False  # M2's delete rule: unique mapping
+                    break
+        if contiguous and unique and t0 is not None:
             # EXACT survives weak neighborhood anchors — the deleted
             # lines' own survival is the stronger evidence
             return MappedChange(
@@ -153,6 +161,15 @@ def classify_change(
                 if a is not None and a.duplicate_count > 1]
         reject = (f"weak anchor(s): {', '.join(weak)}"
                   if weak else "anchors out of order")
+    elif not source_lines and hc.op is ChangeOp.INSERT \
+            and target_lines is not None:
+        # an empty source file present in T: the insertion point is the
+        # file's single position — the boundary IS the anchor
+        kind = MappingKind.ONE_SIDED_ANCHOR
+        anchors = (AnchorEvidence(side="boundary", source_line=0,
+                                  source_text="", target_line=1,
+                                  match_kind="boundary"),)
+        tspan = Span(1, 0)
     else:
         kind = MappingKind.UNMAPPED
         reject = "no surviving neighbor maps to the target"
