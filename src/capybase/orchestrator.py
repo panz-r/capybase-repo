@@ -9306,6 +9306,9 @@ class Orchestrator:
         #    resolution fails (advisory).
         resolved_target = self.git.resolve_ref(target) or target
         self._history_plan = self._build_rebase_plan(start_oid, resolved_target)
+        if self._patch_map_enabled():
+            # P6a: the UP-FRONT shadow pass — advisory, read-only
+            self._shadow_map_series(resolved_target)
         self._history_service = self._build_history_service(self._history_plan)
         # Branch final-intent summary (#9 step 6): compute once per rebase from
         # the source commits' patches. Rendered into the history prompt block;
@@ -10227,6 +10230,90 @@ class Orchestrator:
             from capybase.conflict_chain import ConflictChainReport
 
             return ConflictChainReport()
+
+    def _patch_map_enabled(self) -> bool:
+        import os
+
+        return os.environ.get("CAPYBASE_PATCH_MAP", "0") == "1"
+
+    def _shadow_emit(self, event: str, payload: dict, step: int) -> None:
+        self.journal.emit(event, payload, step_index=step)
+
+    def _shadow_map_series(self, target_oid: str) -> None:
+        """P6a: the UP-FRONT shadow pass (CAPYBASE_PATCH_MAP) — every
+        source commit's delta mapped against the TARGET TIP. Read-only,
+        advisory: a failure here can never affect the run. The T is an
+        APPROXIMATION for commits after the first (S29-176/C1) — the
+        exact-T pass is _shadow_map_conflict."""
+        import json as _json
+
+        from capybase.patch_map.mapper import shadow_report_for_commit
+
+        try:
+            out_dir = self.paths.root / "patch_map"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            commits = (self._history_plan.source_commits
+                       if self._history_plan else [])
+            for c in commits:
+                try:
+                    rep = shadow_report_for_commit(
+                        self.git, c.oid, target_oid)
+                except Exception as exc:  # noqa: BLE001 — shadow is advisory
+                    self._shadow_emit(
+                        "patch_map_error",
+                        {"stage": "series", "commit": c.oid,
+                         "error": str(exc)[:200]}, 0)
+                    continue
+                if rep is None:
+                    continue  # empty/merge commit: nothing to map
+                path = out_dir / f"{c.oid[:12]}.json"
+                path.write_text(_json.dumps(rep, indent=2),
+                                encoding="utf-8")
+                # RELATIVE to the session root: the worktree dies at
+                # teardown; the report lives on in the audit bundle
+                self._shadow_emit(
+                    "patch_map",
+                    {"commit": c.oid, "target": target_oid,
+                     "t_kind": "target_tip",
+                     "counts": rep["counts_by_kind"],
+                     "report": f"patch_map/{c.oid[:12]}.json"}, 0)
+        except Exception as exc:  # noqa: BLE001 — shadow is advisory
+            self._shadow_emit("patch_map_error",
+                              {"stage": "series",
+                               "error": str(exc)[:200]}, 0)
+
+    def _shadow_map_conflict(self) -> None:
+        """P6b: the AT-CONFLICT shadow pass — map C^ -> the CURRENT
+        (rebased) HEAD, the exact T the patch must apply to. This event
+        feeds the headline statistic: of the conflicts git produced,
+        was every edit mapped unambiguously before resolution?"""
+        import json as _json
+
+        from capybase.patch_map.mapper import shadow_report_for_commit
+
+        try:
+            stopped = self.git.rebase_stopped_sha()
+            if not stopped:
+                return  # apply-only rebase shape: no stopped-sha file
+            head = self.git.head_oid()
+            rep = shadow_report_for_commit(self.git, stopped, head)
+            if rep is None:
+                return
+            out_dir = self.paths.root / "patch_map"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            path = out_dir / f"conflict-{stopped[:12]}.json"
+            path.write_text(_json.dumps(rep, indent=2), encoding="utf-8")
+            self._shadow_emit(
+                "patch_map_conflict",
+                {"commit": stopped, "head": head,
+                 "t_kind": "rebased_head",
+                 "counts": rep["counts_by_kind"],
+                 "report": f"patch_map/conflict-{stopped[:12]}.json"},
+                self.step)
+        except Exception as exc:  # noqa: BLE001 — shadow is advisory
+            self._shadow_emit("patch_map_error",
+                              {"stage": "conflict",
+                               "error": str(exc)[:200]}, self.step)
 
     def _run_future_apply_probe(self, result: StepResult) -> None:
         """ECC-lite future-compatibility probe (#history step 9).
@@ -21250,6 +21337,9 @@ class Orchestrator:
                 step_index=self.step,
                 path=sk.path,
             )
+        if self._patch_map_enabled():
+            # P6b: the AT-CONFLICT shadow pass — the exact T (S29-176/C1)
+            self._shadow_map_conflict()
         for entry in decision.supported:
             self.journal.emit(
                 "conflict_detected",

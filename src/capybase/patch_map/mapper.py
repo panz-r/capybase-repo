@@ -100,3 +100,41 @@ def map_patch(
         file_mappings=report.file_mappings,
         mapped_changes=tuple(mapped),
     )
+
+
+def shadow_report_for_commit(
+    git: GitBackend, commit_oid: str, target_tree: str,
+) -> dict | None:
+    """The full shadow evidence for one replayed commit: Δ(C^→C) mapped
+    against ``target_tree`` (P6a: the target tip; P6b: the rebased
+    HEAD). JSON-ready (enums normalized), or None when the commit has
+    no line-shaped patch (empty/merge). Read-only by construction."""
+    import json as _json
+    from dataclasses import asdict
+
+    from capybase.patch_map.parser import parse_patch
+
+    patch = git.commit_patch(commit_oid)
+    if not patch or not patch.strip():
+        return None
+    groups = parse_patch(patch)
+    if not groups:
+        return None
+    parent = git._run(["rev-parse", f"{commit_oid}^"],
+                      what="shadow commit parent")
+    if not parent.ok:
+        return None
+    source_tree = parent.stdout.strip()
+    report = map_versions(
+        git, source_tree, target_tree,
+        [(g.old_path, g.new_path) for g in groups])
+    enriched = map_patch(groups, report, git, source_tree, target_tree)
+    d = asdict(enriched)
+    d["counts_by_kind"] = enriched.counts_by_kind()
+
+    def _enum_default(o):
+        if hasattr(o, "value") and hasattr(o, "name"):
+            return o.value
+        raise TypeError(repr(o))
+
+    return _json.loads(_json.dumps(d, default=_enum_default))
