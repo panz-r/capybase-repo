@@ -12,6 +12,14 @@ counterpart; maximal match count) are the mpatch primitive's point.
 
 from __future__ import annotations
 
+from array import array
+
+#: The backtrace snapshots' storage cap. Each round snapshots the whole
+#: V array (2*(N+M)+1 entries); without a cap a divergent pair at a
+#: large max_d measures ~half a GB (probed). The effective budget
+#: shrinks to fit — pairs that divergent are hopeless to map anyway.
+_SNAPSHOT_BYTE_CAP = 64 * 1024 * 1024
+
 
 class DiffBudgetExceeded(Exception):
     """The pair's edit distance exceeded ``max_d`` — too divergent to
@@ -29,12 +37,14 @@ def map_lines(
     vmax = n + m
     if vmax == 0:
         return []
-    # v[k + vmax] = the furthest x (a-index) reached on diagonal k
-    v = [0] * (2 * vmax + 1)
-    snapshots: list[list[int]] = []
+    eff_max_d = min(
+        max_d, max(1, _SNAPSHOT_BYTE_CAP // (4 * (2 * vmax + 1))))
+    # array('i'): 4 bytes/entry, no per-int object overhead
+    v = array("i", bytes(4 * (2 * vmax + 1)))
+    snapshots: list[array] = []
     d_final = None
-    for d in range(max_d + 1):
-        snapshots.append(v.copy())  # the state after round d-1
+    for d in range(eff_max_d + 1):
+        snapshots.append(v[:])  # the state after round d-1
         for k in range(-d, d + 1, 2):
             if (k == -d
                     or (k != d and v[vmax + k - 1] < v[vmax + k + 1])):
@@ -53,8 +63,8 @@ def map_lines(
             break
     if d_final is None:
         raise DiffBudgetExceeded(
-            f"edit distance exceeded max_d={max_d} "
-            f"(a={n} lines, b={m} lines)")
+            f"edit distance exceeded the effective budget "
+            f"({eff_max_d} of max_d={max_d}; a={n} lines, b={m} lines)")
     pairs: list[tuple[int, int]] = []
     x, y = n, m
     for d in range(d_final, 0, -1):
