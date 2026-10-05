@@ -170,3 +170,44 @@ def shadow_report_for_commit(
         raise TypeError(repr(o))
 
     return _json.loads(_json.dumps(d, default=_enum_default))
+
+
+def rescue_bundle(
+    git: GitBackend, commit_oid: str, target_tree: str,
+) -> tuple[list[ChangeGroup], dict[str, list], dict[str, str],
+           dict[str, bytes]] | None:
+    """Everything the conflict rescue's plan_transport needs for one
+    stopped commit, read from the repo (P10): (groups, mapped-by-path,
+    target texts, target raw bytes), or None when the commit has no
+    line-shaped patch. Read-only."""
+    from capybase.patch_map.parser import parse_patch
+
+    patch = git.commit_patch(commit_oid)
+    if not patch or not patch.strip():
+        return None
+    groups = parse_patch(patch)
+    if not groups:
+        return None
+    parent = git._run(["rev-parse", f"{commit_oid}^"],
+                      what="rescue commit parent")
+    if not parent.ok:
+        return None
+    source_tree = parent.stdout.strip()
+    report = map_versions(
+        git, source_tree, target_tree,
+        [(g.old_path, g.new_path) for g in groups])
+    enriched = map_patch(groups, report, git, source_tree, target_tree)
+    mapped_by_path: dict[str, list] = {}
+    for mc in enriched.mapped_changes:
+        mapped_by_path.setdefault(mc.source_path, []).append(mc)
+    target_texts: dict[str, str] = {}
+    target_bytes: dict[str, bytes] = {}
+    for fm in report.file_mappings:
+        for path in {fm.source_path, fm.target_path}:
+            if path and path not in target_bytes:
+                blob = git.read_blob(target_tree, path)
+                if blob is not None:
+                    target_bytes[path] = blob
+                    target_texts[path] = blob.decode(
+                        "utf-8", errors="replace")
+    return groups, mapped_by_path, target_texts, target_bytes

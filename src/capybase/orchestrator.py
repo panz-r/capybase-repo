@@ -10236,6 +10236,11 @@ class Orchestrator:
 
         return os.environ.get("CAPYBASE_PATCH_MAP", "0") == "1"
 
+    def _patch_map_transport_enabled(self) -> bool:
+        import os
+
+        return os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT", "0") == "1"
+
     def _shadow_emit(self, event: str, payload: dict, step: int) -> None:
         self.journal.emit(event, payload, step_index=step)
 
@@ -10316,6 +10321,104 @@ class Orchestrator:
             self._shadow_emit("patch_map_error",
                               {"stage": "conflict",
                                "error": str(exc)[:200]}, self.step)
+
+    def _patch_map_rescue(self) -> bool:
+        """P10: attempt the strict whole-commit transport for the
+        stopped commit. Returns True when the conflict was rescued
+        (materialized, staged, `rebase --continue` run) — the caller
+        then treats the step as continued. Any non-TRANSPORTABLE plan,
+        materialization violation, or failed continue emits
+        patch_map_transport_skipped / patch_map_error and returns False
+        (fail-open to the existing resolver)."""
+        import json as _json
+
+        from capybase.patch_map.mapper import rescue_bundle
+        from capybase.patch_map.transport import (
+            TransportVerdict,
+            materialize,
+            plan_transport,
+        )
+
+        stopped = self.git.rebase_stopped_sha()
+        if not stopped:
+            return False
+        head = self.git.head_oid()
+        if not head:
+            return False
+        bundle = rescue_bundle(self.git, stopped, head)
+        if bundle is None:
+            return False
+        groups, mapped_by_path, target_texts, target_bytes = bundle
+        plan = plan_transport(groups, mapped_by_path, target_texts,
+                              commit=stopped, target=head)
+        # the P7-compatible conflict event: the conflict HAPPENED (git
+        # stopped), and its mapping/eligibility counts are the funnel's
+        # the mapping-kind counts come from the BUNDLE's mapped changes
+        # (PlannedChange carries eligibility, not MappingKind — the two
+        # domains stay separate)
+        kind_counts: dict[str, int] = {}
+        for mcs in mapped_by_path.values():
+            for mc in mcs:
+                k = mc.mapping_kind.value
+                kind_counts[k] = kind_counts.get(k, 0) + 1
+        self._shadow_emit(
+            "patch_map_conflict",
+            {"commit": stopped, "head": head,
+             "t_kind": "rebased_head",
+             "counts": kind_counts,
+             "eligibility_counts": plan.counts(),
+             "report": f"patch_map/conflict-{stopped[:12]}.json"},
+            self.step)
+        out_dir = self.paths.root / "patch_map"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"conflict-{stopped[:12]}.json").write_text(
+            _json.dumps({"commit": stopped, "head": head,
+                         "counts": plan.counts(),
+                         "eligibility_counts": plan.counts(),
+                         "files": [{"path": fp.path,
+                                    "changes": [
+                                        {"change_id": ch.change_id,
+                                         "eligibility": ch.eligibility.kind.value,
+                                         "reason": ch.eligibility.reason.value,
+                                         "target_span": [ch.target_span.start,
+                                                         ch.target_span.end]}
+                                        for ch in fp.changes]}
+                                   for fp in plan.files]}, indent=2),
+            encoding="utf-8")
+        if plan.verdict is not TransportVerdict.TRANSPORTABLE:
+            self._shadow_emit("patch_map_transport_skipped",
+                              {"commit": stopped,
+                               "reason": (plan.reject_reason.value
+                                          if plan.reject_reason
+                                          else "ineligible")}, self.step)
+            return False
+        results = materialize(plan, target_texts, target_bytes)
+        if results is None:
+            self._shadow_emit("patch_map_transport_skipped",
+                              {"commit": stopped,
+                               "reason": "materialization_violation"},
+                              self.step)
+            return False
+        # restore the conflicted paths to T, write the transported
+        # results over them, stage, continue (the draft's sequence)
+        for path, text in results.items():
+            self.git._run_ok(["checkout", "HEAD", "--", path],
+                             what=f"rescue restore {path}")
+            Path(self.git.repo, path).write_text(text, encoding="utf-8")
+            self.git._run_ok(["add", path], what=f"rescue stage {path}")
+        cont = self.git.continue_rebase()
+        if not cont.ok:
+            self._shadow_emit("patch_map_transport_skipped",
+                              {"commit": stopped,
+                               "reason": "continue_failed"}, self.step)
+            return False
+        self._shadow_emit("patch_map_rescued",
+                          {"commit": stopped,
+                           "applies": sum(fp.applies for fp in plan.files),
+                           "satisfied": sum(fp.satisfied
+                                            for fp in plan.files)},
+                          self.step)
+        return True
 
     def _run_future_apply_probe(self, result: StepResult) -> None:
         """ECC-lite future-compatibility probe (#history step 9).
@@ -11805,6 +11908,20 @@ class Orchestrator:
     # ------------------------------------------------------------------ step core
 
     def _resolve_step(self) -> StepResult:
+        if self._patch_map_transport_enabled():
+            # P10: the conflict RESCUE — git-first; on a conflict stop,
+            # attempt the strict whole-commit transport against the
+            # pre-replay target. Fully eligible -> materialize, stage,
+            # continue. ANYTHING else -> fall through to the existing
+            # resolver, unchanged.
+            try:
+                if self._patch_map_rescue():
+                    return StepResult(step_index=self.step,
+                                      escalated=False, continued=True)
+            except Exception as exc:  # noqa: BLE001 — fail-open, always
+                self._shadow_emit("patch_map_error",
+                                  {"stage": "rescue",
+                                   "error": str(exc)[:200]}, self.step)
         result = self._gather_step()
         if result.escalated:
             return result
