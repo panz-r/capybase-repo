@@ -1,0 +1,256 @@
+"""The pure transport planner and materializer (P9).
+
+STILL no Git mutation: `plan_transport` folds parsed change groups
+through the support and eligibility gates into a whole-commit verdict
+(TRANSPORTABLE only when EVERY primitive is APPLY or SATISFIED —
+9 safe + 1 blocked = do nothing, per the design), and `materialize`
+turns an accepted plan into result texts by FORWARD CONSTRUCTION from
+the target lines (preservation provable by construction; never
+top-down offset adjustment).
+
+The plan is SELF-CONTAINED — per change it carries the preimage and
+postimage lines (with audit hashes) — so materialization re-verifies
+preconditions against the CURRENT target and builds the result without
+re-deriving anything.
+
+The proof obligations pinned in tests: effect completeness, target
+preservation, precondition consistency (APPLY re-verifies its
+preimage at materialization time — stale plans are never trusted),
+identity (T==S => the result is S'), idempotence (transport against
+the result -> all SATISFIED, bytes unchanged), determinism.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from enum import Enum
+
+from capybase.patch_map.eligibility import (
+    Eligibility,
+    EligibilityKind,
+    EligibilityReason,
+    classify_eligibility,
+    is_supported,
+)
+from capybase.patch_map.types import (
+    ChangeGroup,
+    ChangeOp,
+    MappedChange,
+    Span,
+)
+
+
+class TransportVerdict(Enum):
+    TRANSPORTABLE = "transportable"
+    INELIGIBLE_WHOLE_COMMIT = "ineligible_whole_commit"
+
+
+def _lines_hash(lines: tuple[str, ...] | list[str]) -> str:
+    return hashlib.sha256(
+        "\n".join(lines).encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class PlannedChange:
+    change_id: str
+    source_path: str
+    target_span: Span
+    operation: ChangeOp
+    eligibility: Eligibility
+    preimage: tuple[str, ...]
+    postimage: tuple[str, ...]
+    preimage_hash: str
+    postimage_hash: str
+
+
+@dataclass(frozen=True)
+class FilePlan:
+    path: str
+    changes: tuple[PlannedChange, ...]
+    applies: int
+    satisfied: int
+
+
+@dataclass(frozen=True)
+class TransportPlan:
+    commit: str
+    target: str
+    files: tuple[FilePlan, ...]
+    verdict: TransportVerdict
+    reject_reason: EligibilityReason | None = None
+
+    def counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for fp in self.files:
+            for ch in fp.changes:
+                k = ch.eligibility.kind.value
+                counts[k] = counts.get(k, 0) + 1
+        return counts
+
+
+def plan_transport(
+    groups: list[ChangeGroup],
+    mapped_by_path: dict[str, list[MappedChange]],
+    target_texts: dict[str, str],
+    *,
+    commit: str = "",
+    target: str = "",
+) -> TransportPlan:
+    """The whole-commit plan: TRANSPORTABLE only when every primitive
+    of every group is APPLY or SATISFIED (effect completeness by
+    construction); any UNSUPPORTED/BLOCKED -> INELIGIBLE_WHOLE_COMMIT
+    with the first blocking reason. ``target_texts`` maps paths to the
+    target BLOB TEXTS (the draft's target_blobs) — the line split is
+    the planner's job, never the caller's: a str slices as characters,
+    and a caller pre-splitting wrongly would silently mis-map."""
+    files: list[FilePlan] = []
+    blocking: Eligibility | None = None
+    for group in groups:
+        src_path = group.old_path or group.new_path or ""
+        mapped = mapped_by_path.get(src_path, [])
+        target_lines = (target_texts.get(group.new_path or src_path)
+                        or "").splitlines()
+        planned: list[PlannedChange] = []
+        applies = satisfied = 0
+        group_blocking: Eligibility | None = None
+        for hc, mc in zip(group.changes, mapped):
+            sup = is_supported(mc, group)
+            if sup.kind is EligibilityKind.UNSUPPORTED:
+                if group_blocking is None:
+                    group_blocking = sup
+            else:
+                elig = classify_eligibility(mc, hc, target_lines)
+                if elig.kind is EligibilityKind.BLOCKED and \
+                        group_blocking is None:
+                    group_blocking = elig
+                if elig.kind is EligibilityKind.APPLY:
+                    applies += 1
+                elif elig.kind is EligibilityKind.SATISFIED:
+                    satisfied += 1
+            planned.append(PlannedChange(
+                change_id=mc.change_id,
+                source_path=mc.source_path,
+                target_span=mc.target_span or Span(1, 0),
+                operation=hc.op,
+                eligibility=(sup if sup.kind is EligibilityKind.UNSUPPORTED
+                             else elig),
+                preimage=tuple(hc.deleted_lines),
+                postimage=tuple(hc.inserted_lines),
+                preimage_hash=_lines_hash(hc.deleted_lines),
+                postimage_hash=_lines_hash(hc.inserted_lines),
+            ))
+        files.append(FilePlan(
+            path=group.new_path or src_path,
+            changes=tuple(planned), applies=applies, satisfied=satisfied))
+        if group_blocking is not None and blocking is None:
+            blocking = group_blocking
+    verdict = (TransportVerdict.TRANSPORTABLE if blocking is None
+               else TransportVerdict.INELIGIBLE_WHOLE_COMMIT)
+    return TransportPlan(commit=commit, target=target, files=tuple(files),
+                         verdict=verdict,
+                         reject_reason=blocking.reason if blocking else None)
+
+
+def _plan_changes_for(plan: TransportPlan, path: str) -> list[PlannedChange]:
+    for fp in plan.files:
+        if fp.path == path:
+            return list(fp.changes)
+    return []
+
+
+def _check_collisions(
+    applies: list[tuple[str, Span]],
+) -> Eligibility | None:
+    """Two APPLY operations at the same insertion boundary or on
+    overlapping regions -> BLOCKED (ordering semantics deferred).
+    Empty spans are insertion POINTS: a duplicated point, or a point
+    inside another change's region, collides."""
+    regions: list[tuple[str, int, int]] = []
+    points: list[tuple[str, int]] = []
+    for path, span in applies:
+        if span.is_empty:
+            point = span.start - 1
+            for ppath, plo, phi in regions:
+                if ppath == path and plo <= point <= phi:
+                    return Eligibility(
+                        EligibilityKind.BLOCKED,
+                        EligibilityReason.TARGET_SPANS_OVERLAP)
+            for ppath, ppoint in points:
+                if ppath == path and ppoint == point:
+                    return Eligibility(
+                        EligibilityKind.BLOCKED,
+                        EligibilityReason.TARGET_SPANS_OVERLAP)
+            points.append((path, point))
+        else:
+            lo, hi = span.start - 1, span.end
+            for ppath, plo, phi in regions:
+                if ppath == path and lo < phi and plo < hi:
+                    return Eligibility(
+                        EligibilityKind.BLOCKED,
+                        EligibilityReason.TARGET_SPANS_OVERLAP)
+            for ppath, ppoint in points:
+                if ppath == path and lo <= ppoint <= hi:
+                    return Eligibility(
+                        EligibilityKind.BLOCKED,
+                        EligibilityReason.TARGET_SPANS_OVERLAP)
+            regions.append((path, lo, hi))
+    return None
+
+
+def materialize(
+    plan: TransportPlan,
+    groups: list[ChangeGroup],
+    mapped_by_path: dict[str, list[MappedChange]],
+    target_texts: dict[str, str],
+    target_bytes: dict[str, bytes],
+) -> dict[str, str] | None:
+    """Forward construction from the target lines. Re-verifies every
+    APPLY's preimage against the CURRENT target (stale plans are never
+    trusted) and rejects collisions; returns {path: new_text} for the
+    files with APPLY changes, or None on any violation. ``target_texts``
+    maps paths to the target BLOB TEXTS."""
+    if plan.verdict is not TransportVerdict.TRANSPORTABLE:
+        return None
+    results: dict[str, str] = {}
+    for fp in plan.files:
+        if fp.applies == 0:
+            continue
+        path = fp.path
+        target_text = target_texts.get(path)
+        target_raw = target_bytes.get(path)
+        if target_text is None or target_raw is None:
+            return None
+        if "\r" in target_text:
+            return None  # non-uniform/CRLF endings: v0 refuses
+        target_lines = target_text.splitlines()
+        changes = [ch for ch in fp.changes
+                   if ch.eligibility.kind is EligibilityKind.APPLY]
+        if not changes:
+            continue
+        # PRECONDITION CONSISTENCY: re-verify every APPLY's preimage
+        # against the CURRENT target lines (never trust a stale plan)
+        for ch in changes:
+            lo = ch.target_span.start - 1
+            hi = max(lo, ch.target_span.end)
+            if target_lines[lo:hi] != list(ch.preimage):
+                return None
+        collision = _check_collisions(
+            [(path, ch.target_span) for ch in changes])
+        if collision is not None:
+            return None
+        # FORWARD CONSTRUCTION: the preserved target lines flow through,
+        # each APPLY's postimage materialized at its mapped position
+        ordered = sorted(changes, key=lambda ch: ch.target_span.start)
+        out: list[str] = []
+        prev = 0
+        for ch in ordered:
+            s0 = ch.target_span.start - 1
+            e0 = max(s0, ch.target_span.end)
+            out.extend(target_lines[prev:s0])
+            out.extend(ch.postimage)
+            prev = e0
+        out.extend(target_lines[prev:])
+        trailing = target_raw.endswith(b"\n")
+        results[path] = "\n".join(out) + ("\n" if out and trailing else "")
+    return results

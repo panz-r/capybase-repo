@@ -1,0 +1,250 @@
+"""P9: the pure transport planner and materializer — the six proof
+obligations over real parsed shapes, no Git mutation.
+
+The harness mirrors the production flow: build the repo, take Δ from
+commit_patch, map through the facades, plan, materialize — then assert
+the properties.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from capybase.git_backend import GitBackend
+from capybase.patch_map import (
+    MappingKind,
+    map_patch,
+    map_versions,
+    parse_patch,
+)
+from capybase.patch_map.transport import (
+    TransportVerdict,
+    materialize,
+    plan_transport,
+)
+from tests.conftest import git
+
+
+class _Flow:
+    """The production pipeline over one repo, captured for planning."""
+
+    def __init__(self, repo: Path):
+        self.repo = repo
+        self.g = GitBackend(repo)
+        # THE commit being transported is the FEAT tip (S') — _build
+        # leaves the repo checked out on main, whose own diff is NOT
+        # the patch under test
+        self.head = git(repo, "rev-parse", "feat").stdout.strip()
+        self.parent = f"{self.head}^"
+        self.groups = parse_patch(self.g.commit_patch(self.head))
+        self.target_tree = git(repo, "rev-parse",
+                               "HEAD^{tree}").stdout.strip()
+
+    def plan_against(self, tree: str):
+        target_texts = {
+            path: (self.g.read_blob(tree, path) or b"").decode(
+                "utf-8", errors="replace")
+            for grp in self.groups
+            for path in ((grp.old_path,) if grp.old_path else ())
+            + ((grp.new_path,) if grp.new_path else ())
+        }
+        for grp in self.groups:
+            if grp.new_path and grp.new_path not in target_texts:
+                target_texts[grp.new_path] = ""
+        mapped = {
+            grp.old_path or grp.new_path or "":
+            (lambda rep: [
+                mc for mc in rep.mapped_changes
+                if mc.source_path == (grp.old_path or grp.new_path or "")
+            ])(map_versions(
+                self.g, self.parent, tree,
+                [(grp.old_path, grp.new_path) for grp in self.groups]))
+            for grp in self.groups
+        }
+        # map the whole report ONCE (not per group) for consistency
+        report = map_versions(
+            self.g, self.parent, tree,
+            [(grp.old_path, grp.new_path) for grp in self.groups])
+        enriched = map_patch(self.groups, report, self.g,
+                             self.parent, tree)
+        by_path: dict[str, list] = {}
+        for mc in enriched.mapped_changes:
+            by_path.setdefault(mc.source_path, []).append(mc)
+        plan = plan_transport(self.groups, by_path, target_texts,
+                              commit=self.head, target=tree)
+        return plan, target_texts, by_path
+
+
+def _build(tmp_path: Path, name: str, base: str, feat: str,
+           main: str) -> Path:
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text(base)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text(feat)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S' (feat)")
+    git(repo, "checkout", "-q", "main")
+    if main != base:
+        (repo / "f.py").write_text(main)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "T (main)")
+    return repo
+
+
+def test_plan_and_materialize_stale_context_apply(tmp_path):
+    """The draft's APPLY bucket: stale surrounding context, unchanged
+    preimage — the transport applies and the result is feat's intent."""
+    repo = _build(tmp_path, "apply",
+                  "header\nvalue = 0\nfooter\n",
+                  "header\nvalue = 111\nfooter\n",
+                  "license\nheader\nvalue = 0\nfooter\ntrailer\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, ttexts, _ = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.TRANSPORTABLE
+    results = materialize(plan, flow.groups, {}, ttexts,
+                          {"f.py": (flow.g.read_blob(
+                              target_tree, "f.py") or b"")})
+    assert results is not None
+    # the transported value landed; the target's additions preserved
+    assert "value = 111" in results["f.py"]
+    assert "license" in results["f.py"] and "trailer" in results["f.py"]
+    assert "value = 0" not in results["f.py"]
+
+
+def test_value_conflict_whole_commit_falls_back(tmp_path):
+    """The canonical BLOCK: the same-line differing replacement makes
+    the WHOLE commit INELIGIBLE — nothing transported, fall through."""
+    repo = _build(tmp_path, "blocked",
+                  "header\nvalue = 0\nfooter\n",
+                  "header\nvalue = 111\nfooter\n",
+                  "header\nvalue = 222\nfooter\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, _, _ = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
+    assert plan.reject_reason is not None
+    assert materialize(plan, flow.groups, {}, {}, {}) is None
+
+
+def test_satisfied_upstreamed_edit(tmp_path):
+    """The draft's SATISFIED bucket: the edit was independently
+    upstreamed — the target already holds the postimage."""
+    repo = _build(tmp_path, "satisfied",
+                  "header\nvalue = 0\nfooter\n",
+                  "header\nvalue = 111\nfooter\n",
+                  "header\nvalue = 111\nfooter\nextra\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, ttexts, _ = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.TRANSPORTABLE
+    results = materialize(plan, flow.groups, {}, ttexts,
+                          {"f.py": (flow.g.read_blob(
+                              target_tree, "f.py") or b"")})
+    # fully SATISFIED: NOTHING to write — the target already holds the
+    # postimage, so the result dict is empty by contract
+    assert results == {}
+
+
+def test_identity_property_whole_text(tmp_path):
+    """IDENTITY: T == S => the materialized result is exactly S'."""
+    # an interior replace only: the EOF-insertion shape FALLS THROUGH
+    # by design (one-sided) and must not be part of the identity claim
+    repo = _build(tmp_path, "identity",
+                  "a\nb\nc\n",
+                  "a\nB1\nB2\nc\n",
+                  "a\nb\nc\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, ttexts, _ = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.TRANSPORTABLE
+    results = materialize(plan, flow.groups, {}, ttexts,
+                          {"f.py": (flow.g.read_blob(
+                              target_tree, "f.py") or b"")})
+    assert results is not None
+    assert results["f.py"] == "a\nB1\nB2\nc\n"
+
+
+def test_idempotence_property(tmp_path):
+    """IDEMPOTENCE: transporting the same patch against the RESULT
+    reads all-SATISFIED and leaves the bytes unchanged."""
+    repo = _build(tmp_path, "idem",
+                  "header\nvalue = 0\nfooter\n",
+                  "header\nvalue = 111\nfooter\n",
+                  "license\nheader\nvalue = 0\nfooter\ntrailer\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, ttexts, _ = flow.plan_against(target_tree)
+    results = materialize(plan, flow.groups, {}, ttexts,
+                          {"f.py": (flow.g.read_blob(
+                              target_tree, "f.py") or b"")})
+    assert results is not None
+    first = results["f.py"]
+    # re-plan the SAME delta against the RESULT
+    (repo / "f.py").write_text(first)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "transported")
+    flow2 = _Flow(repo)
+    result_tree = git(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+    plan2, ttexts2, _ = flow2.plan_against(result_tree)
+    assert plan2.verdict is TransportVerdict.TRANSPORTABLE
+    assert all(ch.eligibility.kind.value == "satisfied"
+               for fp in plan2.files for ch in fp.changes)
+    results2 = materialize(plan2, flow2.groups, {}, ttexts2,
+                           {"f.py": (flow2.g.read_blob(
+                               result_tree, "f.py") or b"")})
+    assert results2 is not None
+    assert results2.get("f.py", first) == first  # bytes unchanged
+
+
+def test_target_preservation_property(tmp_path):
+    """PRESERVATION: bytes outside the transported regions are
+    byte-identical to the target — verified by inverse reconstruction."""
+    repo = _build(tmp_path, "preserve",
+                  "a\nb\nc\nd\ne\n",
+                  "a\nb\nX\nd\ne\n",
+                  "TOP\ntop2\na\nb\nc\nd\ne\nBOTTOM\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, ttexts, _ = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.TRANSPORTABLE
+    results = materialize(plan, flow.groups, {}, ttexts,
+                          {"f.py": (flow.g.read_blob(
+                              target_tree, "f.py") or b"")})
+    assert results is not None
+    out_lines = results["f.py"].splitlines()
+    t_lines = ttexts["f.py"].splitlines()
+    # preservation, inverse-reconstructed: the result minus the
+    # POSTIMAGE equals the target minus the PREIMAGE (order kept)
+    out_filtered = [l for l in out_lines if l != "X"]
+    t_filtered = [l for l in t_lines if l != "c"]
+    assert out_filtered == t_filtered
+
+
+def test_determinism_property(tmp_path):
+    """DETERMINISM: same trees + commit => byte-identical plans."""
+    repo = _build(tmp_path, "det",
+                  "a\nb\nc\n",
+                  "a\nX\nc\n",
+                  "top\na\nb\nc\n")
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan1, _, _ = flow.plan_against(target_tree)
+    plan2, _, _ = flow.plan_against(target_tree)
+    assert plan1 == plan2
+
+
+def test_collision_two_applies_same_slot(tmp_path):
+    """Two APPLY operations at one insertion boundary -> the whole
+    commit falls back (ordering semantics deferred)."""
+    from capybase.patch_map.transport import _check_collisions
+    from capybase.patch_map.types import Span
+    e = _check_collisions([("f.py", Span(3, 2)), ("f.py", Span(3, 2))])
+    assert e is not None and e.reason.value == "target_spans_overlap"
+    # distinct boundaries do not collide
+    assert _check_collisions([("f.py", Span(3, 2)),
+                              ("f.py", Span(5, 4))]) is None
