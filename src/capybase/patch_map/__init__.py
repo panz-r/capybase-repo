@@ -22,6 +22,7 @@ from capybase.patch_map.types import (
 from capybase.patch_map.parser import parse_patch
 from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines
 from capybase.patch_map.mapper import map_patch, map_versions
+from capybase.patch_map.residual import MappedConflict, extract_residuals
 
 __all__ = [
     "AnchorEvidence",
@@ -32,10 +33,12 @@ __all__ = [
     "MapReport",
     "MappingKind",
     "MappedChange",
+    "MappedConflict",
     "Span",
     "parse_patch",
     "map_lines",
     "map_patch",
     "map_versions",
+    "extract_residuals",
     "DiffBudgetExceeded",
 ]

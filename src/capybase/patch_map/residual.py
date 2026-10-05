@@ -57,6 +57,11 @@ class MappedConflict:
     replayed: tuple[str, ...]    # R: the postimage
     source_span: tuple[int, int]
     target_span: tuple[int, int]
+    #: The mapping evidence that located the region (the draft's
+    #: anchors): (side, source_line, target_line|None, match_kind,
+    #: duplicate_count) per anchor — provenance the bridge (P16) rides
+    #: on the triple instead of re-plumbing the mapper join.
+    anchors: tuple[tuple[str, int, int | None, str, int], ...] = ()
 
 
 def extract_residuals(
@@ -74,13 +79,19 @@ def extract_residuals(
     triple (the caller falls through); UNSUPPORTED changes are never
     triples (their class blocks the whole commit until P17).
     """
-    # join by change_id for the source span (the plan preserves the
-    # mapper's ids; the mapper owns the source-side coordinates)
+    # join by change_id for the source span + the anchor evidence (the
+    # plan preserves the mapper's ids; the mapper owns source-side
+    # coordinates and the anchors)
     source_spans: dict[str, tuple[int, int]] = {}
+    anchor_ev: dict[str, tuple[tuple[str, int, int | None, str, int], ...]] = {}
     for mcs in mapped_by_path.values():
         for mc in mcs:
             source_spans[mc.change_id] = (mc.source_span.start,
                                           mc.source_span.end)
+            anchor_ev[mc.change_id] = tuple(
+                (a.side, a.source_line, a.target_line, a.match_kind,
+                 a.duplicate_count)
+                for a in mc.anchors)
     out: list[MappedConflict] = []
     for fp in plan.files:
         text = target_texts.get(fp.path)
@@ -102,5 +113,6 @@ def extract_residuals(
                 replayed=tuple(ch.postimage),
                 source_span=source_spans.get(ch.change_id, (0, 0)),
                 target_span=(ch.target_span.start, ch.target_span.end),
+                anchors=anchor_ev.get(ch.change_id, ()),
             ))
     return out

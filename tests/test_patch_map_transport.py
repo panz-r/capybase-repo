@@ -457,3 +457,27 @@ def test_no_triple_when_target_text_unknown(tmp_path):
     plan = plan_transport(groups, by_path, texts,
                           commit=_Flow(repo).head, target=tree)
     assert extract_residuals(plan, by_path, {}) == []
+
+
+def test_residual_triple_carries_anchor_evidence(tmp_path):
+    """S29-211 review: the draft's MappedConflict sketch includes the
+    anchors — the provenance rides the triple (side, lines, kind,
+    duplicate_count), so the P16 bridge never re-plumbs the join."""
+    from capybase.patch_map.residual import extract_residuals
+    from capybase.patch_map.transport import plan_transport
+
+    repo = _build(tmp_path, "res7",
+                  "header\ntimeout = 10\nfooter\n",
+                  "header\ntimeout = 20\nfooter\n",
+                  "header\ntimeout = 30\nfooter\n")
+    tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    groups, by_path, texts = _bundle(repo, tree)
+    plan = plan_transport(groups, by_path, texts,
+                          commit=_Flow(repo).head, target=tree)
+    t = extract_residuals(plan, by_path, texts)[0]
+    sides = {a[0] for a in t.anchors}
+    assert sides == {"before", "after"}
+    assert all(a[3].startswith("myers_lcs") for a in t.anchors)
+    # the two-sided anchors bracket the diverged line (target 2)
+    tl = {a[2] for a in t.anchors}
+    assert tl == {1, 3}
