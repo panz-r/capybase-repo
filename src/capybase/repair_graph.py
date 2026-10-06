@@ -194,7 +194,8 @@ class RepairGraph:
         self._in: dict[Node, list[Edge]] = {}
         self._defined: dict[str, set[str]] = {}   # file -> symbols
         self._referenced: dict[str, set[str]] = {}
-        self._includes: dict[str, set[str]] = {}  # file -> files
+        self._includes: dict[str, set[str]] = {}  # file -> files it includes
+        self._included_by: dict[str, set[str]] = {}  # file -> its includers
         self._edit_meta: dict[str, CandidateEdit] = {}
 
     # -- construction -----------------------------------------------------
@@ -222,12 +223,15 @@ class RepairGraph:
         return {f for f, syms in self._defined.items() if symbol in syms}
 
     def files_including(self, path: str) -> set[str]:
-        """Files that (transitively, depth<=2) include ``path``."""
-        direct = {f for f, incs in self._includes.items() if path in incs}
-        seen, frontier = set(direct), list(direct)
+        """Files that (transitively) include ``path`` — the walk goes
+        UP the include chain via the reverse map (who includes each
+        includer), bounded so a wide include graph cannot become a
+        repository crawl."""
+        seen = set(self._included_by.get(path, ()))
+        frontier = list(seen)
         while frontier:
             f = frontier.pop()
-            for up in self._includes.get(f, ()):
+            for up in self._included_by.get(f, ()):
                 if up not in seen:
                     seen.add(up)
                     frontier.append(up)
@@ -379,6 +383,7 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
                 resolved = _resolve_include(target, files)
                 if resolved and resolved != f:
                     g._includes.setdefault(f, set()).add(resolved)
+                    g._included_by.setdefault(resolved, set()).add(f)
                     g.add_edge(EDGE_INCLUDES, g.nodes[(NODE_FILE, f)],
                                g.nodes[(NODE_FILE, resolved)],
                                provenance=ln.strip()[:80])
@@ -453,11 +458,7 @@ def _mentioned_symbols(d, all_symbols: set[str]) -> set[str]:
     so prose never manufactures evidence."""
     out = set()
     if d.symbol:
-        out.add(d.symbol)
-        if d.symbol not in all_symbols:
-            # still a node — a mentioned-but-missing symbol is itself
-            # signal for the attribution chain
-            pass
+        out.add(d.symbol)  # tool-named: authoritative even if gone from C
     for tok in _IDENT_RE.findall(d.message or ""):
         if tok in all_symbols:
             out.add(tok)

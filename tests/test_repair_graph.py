@@ -138,6 +138,30 @@ def test_include_edge_connects_header_to_tu():
     assert "INCLUDES" in " | ".join(attrs[0].reasons)
 
 
+def test_transitive_include_chain_attributes_depth2():
+    """The C/C++ reality: main.c includes mid.h includes util.h. A util.h
+    edit must attribute for a main.c diagnostic through the TRANSITIVE
+    chain (the review's catch: the first walk went down the include
+    graph and never reached the TU)."""
+    util_t, util_c = "int helper(int v);\n", "long helper(long v);\n"
+    mid_h = '#include "util.h"\n'
+    main_c = '#include "mid.h"\nint run(void) { return helper(1); }\n'
+    edit = CandidateEdit(id="util.h:1-1", file="util.h", span=(1, 1),
+                         before=util_t.strip(), after=util_c.strip(),
+                         provenance="patch_map_transport")
+    diag = Diagnostic(tool="gcc",
+                      message="implicit declaration of function 'helper'",
+                      symbol="helper", path="main.c", line=2)
+    g = build_repair_graph(
+        candidate_texts={"util.h": util_c, "mid.h": mid_h, "main.c": main_c},
+        target_texts={"util.h": util_t, "mid.h": mid_h, "main.c": main_c},
+        edits=[edit], new_diagnostics=[diag])
+    assert g.files_including("util.h") == {"mid.h", "main.c"}
+    attrs = g.attribute("D0:main.c:helper")
+    assert attrs and attrs[0].edit == "util.h:1-1"
+    assert "INCLUDES" in " | ".join(attrs[0].reasons)
+
+
 def test_modified_by_requires_span_overlap():
     """An edit far from any definition adds no modified_by edge; the
     overlapping one does."""
@@ -147,10 +171,9 @@ def test_modified_by_requires_span_overlap():
                              provenance="resolver")])
     assert g.symbols_modified_by("manager.py:99-99") == set()
     g2, _ = _duckdb_graph()
-    assert g2.symbols_modified_by("manager.py:2-2") >= {"GetDefaultDatabase",
-                                                        "HasDefaultDatabase",
-                                                        "DatabaseManager"} \
-        or "GetDefaultDatabase" in g2.symbols_modified_by("manager.py:2-2")
+    mods = g2.symbols_modified_by("manager.py:2-2")
+    assert {"GetDefaultDatabase", "HasDefaultDatabase",
+            "DatabaseManager"} <= mods
 
 
 def test_residual_and_obligation_nodes_land():
