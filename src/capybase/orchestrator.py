@@ -24298,13 +24298,16 @@ class Orchestrator:
                  "--force", wt], capture_output=True, timeout=60)
             shutil.rmtree(wt, ignore_errors=True)
 
-    def _causal_gate_analysis(self, label: str, cmd: str, run, used_cwd):
+    def _causal_gate_analysis(self, label: str, cmd: str, run, used_cwd,
+                              *, confirmation_run: bool = False):
         """P25+P28: classify the candidate gate against the pristine
         target and journal BOTH interpretations from the same execution
         (the harvest's A/B attribution). Evidence only — the DECISIONS
         (the causal authority override, the degraded continue) live in
-        the caller's tail. Returns (conclusion, delta) or (None, None)
-        when the layer is off."""
+        the caller's tail. ``confirmation_run`` tags P31's second look
+        so funnel aggregators never count one regression twice.
+        Returns (conclusion, delta) or (None, None) when the layer is
+        off."""
         from capybase.causal_validation import (
             classify_delta, render_diagnostic)
         if run.passed and getattr(run, "verdict", None) is None:
@@ -24349,7 +24352,8 @@ class Orchestrator:
              "persistent": delta.persistent,
              "resolved": delta.resolved,
              "new_samples": [_render(d) for d in delta.new_diagnostics[:5]],
-             "note": delta.note[:200]},
+             "note": delta.note[:200],
+             "confirmation_run": confirmation_run},
             step_index=self.step)
         return conclusion, delta
 
@@ -24646,7 +24650,7 @@ class Orchestrator:
                     step_index=self.step)
                 run2 = self._run_test_command(cmd, cwd=test_cwd)
                 conclusion2, delta2 = self._causal_gate_analysis(
-                    label, cmd, run2, test_cwd)
+                    label, cmd, run2, test_cwd, confirmation_run=True)
                 if conclusion2 is ValidationConclusion.CANDIDATE_REGRESSION:
                     self.journal.emit(
                         "causal_confirmation_confirmed",

@@ -18,7 +18,7 @@ import pytest
 from capybase.adapters.llm_openai import LLMResponse
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
-from capybase.orchestrator import Orchestrator
+from capybase.orchestrator import Orchestrator, StepResult
 from capybase.resolution_engine import ResolutionEngine
 
 from tests.conftest import git
@@ -266,18 +266,61 @@ def _cand_only_fail_cmd(*, pytest_word: bool) -> str:
     return "sh -c " + shlex.quote(inner) + suffix
 
 
-def _flaky_resolves_cmd(marker: Path) -> str:
-    """The flake resolves the moment the BASELINE's worktree executes
-    (the capybase-causal-* cwd touches the resolve marker and passes):
-    the analyzed candidate run fails, the baseline passes, and the
-    confirmation run - back in the candidate cwd, marker now present -
-    passes too. Deterministic under ANY number of earlier unjournaled
-    executions (they fail without creating the marker)."""
-    import shlex
-    inner = (f'R={marker}; if [ -f "$R" ]; then exit 0; fi; '
-             'case "$PWD" in *capybase-causal*) touch "$R"; exit 0;; *) '
-             "echo 'FAILED tests/t.py::test_x - flaky'; exit 1;; esac")
-    return "sh -c " + shlex.quote(inner) + " # pytest"
+def test_p31_flaky_regression_downgrades_to_unknown(tmp_path, monkeypatch):
+    """P31's machinery, pinned at the seam: the first gate run fails
+    (pytest-class diagnostic), the lazy baseline passes, the first
+    comparison reads CANDIDATE_REGRESSION — and because the validator is
+    potentially nondeterministic, the gate confirmation-runs ONCE. The
+    confirmation passes -> VALIDATION_UNKNOWN: the authority path is
+    never armed and the legacy verdict stands. (The scripted sequence
+    bypasses the side-picker probe, whose own two side-runs would
+    otherwise consume the flake state before the analyzed gate.)"""
+    from types import SimpleNamespace as NS
+
+    monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
+    repo = _value_conflict_repo(tmp_path, "p31-down")
+    cfg = _config(repo, "sh -c 'exit 1' # pytest")
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+
+    failed_run = NS(passed=False, returncode=1, timed_out=False,
+                    stdout="FAILED tests/t.py::test_x - flaky\n",
+                    stderr="",
+                    verdict=NS(kind="failed", summary="1 test failed",
+                               diagnostics=[], is_transient=False))
+    passed_run = NS(passed=True, returncode=0, timed_out=False,
+                    stdout="", stderr="",
+                    verdict=NS(kind="passed", summary="ok", diagnostics=[],
+                               is_transient=False))
+    calls = {"n": 0}
+
+    def _scripted_run(cmd, cwd=None):
+        calls["n"] += 1
+        # execution 1 = the analyzed candidate gate (fails);
+        # execution 2 = the lazy baseline (passes — the flake resolved);
+        # execution 3 = the confirmation (passes). Any further call
+        # (defensive) passes too.
+        return failed_run if calls["n"] == 1 else passed_run
+
+    orch.tests = NS(run=_scripted_run)
+    result = StepResult(step_index=1)
+    ok = orch._run_tests("pre_continue", result)
+    assert ok is False                      # the legacy verdict stands
+    assert not getattr(orch, "_last_tests_compiler_indictment", False)
+    events = [e for e in orch.journal.read_events()]
+    kinds = [e.event_type for e in events]
+    assert "causal_confirmation_started" in kinds
+    assert "causal_confirmation_downgrade" in kinds
+    assert "causal_authority_override" not in kinds
+    causal = [e.payload for e in events
+              if e.event_type == "causal_validation"]
+    assert causal[0]["causal_interpretation"] == "CANDIDATE_REGRESSION"
+    conf = [c for c in causal if c.get("confirmation_run")]
+    assert conf, "the confirmation run was not tagged"
+    # the confirmation PASSED (that IS the disagreement), so it consults
+    # no baseline; the first comparison's baseline ran fresh (execution 2)
+    assert conf[0]["causal_interpretation"] == "VALIDATED_PASS"
+    assert conf[0]["baseline"] is None
+    assert causal[0]["baseline"]["from_cache"] is False
 
 
 def test_p31_reproduced_regression_confirms(tmp_path, monkeypatch):
