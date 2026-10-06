@@ -88,6 +88,21 @@ def test_noop_side_reproduces_the_other_side():
     assert out.lines == tuple(t)
 
 
+def test_delete_immediately_before_insertion_composes():
+    """The draft's nested-boundary case (the third shape of the test
+    arc): upstream DELETES the line the replay's insertion anchors
+    AFTER — the deletion sits immediately before the inserted line.
+    The shape is alignment-unambiguous (a6/a7 anchor the deletion), so
+    the upstream footprint is a clean deletion [a5..a5] and the
+    replay's empty footprint at boundary 2 does not collide
+    (ua < va <= ub is false at va == ua): both intents compose."""
+    out = _compose(["a1", "a4", "a5", "a6", "a7"],
+                   ["a1", "a4", "a6", "a7"],                # upstream: -a5
+                   ["a1", "a4", "X", "a5", "a6", "a7"])     # replay: +X after a4
+    assert out.verdict is ComposeVerdict.COMPOSED
+    assert out.lines == ("a1", "a4", "X", "a6", "a7")
+
+
 def test_insertion_adjacent_to_replaced_block_composes():
     # insertion at the boundary immediately AFTER a replaced block —
     # footprint closure does not collide (before/after are disjoint)

@@ -201,6 +201,49 @@ def test_idempotence_property(tmp_path):
     assert results2.get("f.py", first) == first  # bytes unchanged
 
 
+def test_identity_property_tree_level(tmp_path):
+    """TREE-LEVEL identity (the draft's fifth property, explicitly
+    'at tree level, not just per-file'): T == S for EVERY file of the
+    commit -> the materialized whole tree IS the original commit's
+    tree. Assembled through git plumbing and compared by oid — the
+    per-file pins above could not catch a dropped or re-diffed file."""
+    repo = tmp_path / "identity-tree"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\n")
+    (repo / "g.py").write_text("x\ny\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nB1\nB2\nc\n")
+    (repo / "g.py").write_text("x\nY1\ny\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S' (feat)")
+    feat_tree = git(repo, "rev-parse", "feat^{tree}").stdout.strip()
+    # main never moved: T == S for both files of the commit
+    git(repo, "checkout", "-q", "main")
+
+    flow = _Flow(repo)
+    target_tree = git(repo, "rev-parse", "main^{tree}").stdout.strip()
+    plan, ttexts, _ = flow.plan_against(target_tree)
+    assert plan.verdict is TransportVerdict.TRANSPORTABLE
+    results = materialize(
+        plan, ttexts,
+        {"f.py": flow.g.read_blob(target_tree, "f.py") or b"",
+         "g.py": flow.g.read_blob(target_tree, "g.py") or b""})
+    assert results is not None
+    # assemble the materialized WHOLE tree and compare oids: any file
+    # dropped, re-diffed, or byte-drifted breaks the equality
+    entries = []
+    for path in ("f.py", "g.py"):
+        (repo / path).write_text(results[path])
+        oid = git(repo, "hash-object", "-w", path).stdout.strip()
+        entries.append(f"100644 blob {oid}\t{path}")
+    tree = git(repo, "mktree",
+               input_text="\n".join(entries) + "\n").stdout.strip()
+    assert tree == feat_tree
+
+
 def test_target_preservation_property(tmp_path):
     """PRESERVATION: bytes outside the transported regions are
     byte-identical to the target — verified by inverse reconstruction."""
