@@ -170,6 +170,56 @@ def test_fine_switch_disables_only_the_rescue(tmp_path, monkeypatch):
             if e.get("event_type") == "patch_map_conflict"]
 
 
+def test_cli_flag_sets_the_coarse_switch(monkeypatch):
+    """P21's CLI wiring, pinned at the seam: --no-patch-map must arm
+    the COARSE env before the mode dispatch — the candidate and the
+    dry-run arms both see it (the in-place arm reads the same env at
+    the same call-time gates) — and the FINE flag is untouched."""
+    import os
+    from types import SimpleNamespace as NS
+
+    import capybase.candidate_ref as candidate_ref
+    import capybase.dryrun as dryrun_mod
+    from capybase.cli import _dispatch_rebase
+
+    seen = {}
+
+    def _fake_candidate(config, *, repo, target, **kw):
+        seen["candidate"] = os.environ.get("CAPYBASE_PATCH_MAP")
+        seen["fine_untouched"] = os.environ.get(
+            "CAPYBASE_PATCH_MAP_TRANSPORT")
+        return NS(would_succeed=True, summary=lambda: "")
+
+    def _fake_rehearse(config, *, repo, target, **kw):
+        seen["rehearse"] = os.environ.get("CAPYBASE_PATCH_MAP")
+        return NS(would_succeed=True, summary_history=lambda: "")
+
+    monkeypatch.setattr(candidate_ref, "run_candidate_rebase",
+                        _fake_candidate)
+    monkeypatch.setattr(dryrun_mod, "rehearse_rebase", _fake_rehearse)
+    # setenv RECORDS the pre-state for teardown — delenv on an absent
+    # key records nothing, and the raw os.environ write inside
+    # _dispatch_rebase would then LEAK to every later test in the
+    # session (the coarse switch silently killing their layers).
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "1")
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "1")
+
+    args = NS(no_patch_map=True, in_place=False, dry_run=False,
+              repo="r", target="main", autostash=False, fresh=False,
+              abort_on_escalation=True, interactive=False)
+    assert _dispatch_rebase(args, NS(), None) == 0
+    assert seen["candidate"] == "0"     # the coarse switch, OVERWRITTEN
+    assert seen["fine_untouched"] == "1"  # the fine flag: left alone
+
+    args.dry_run = True
+    assert _dispatch_rebase(args, NS(), None) == 0
+    assert seen["rehearse"] == "0"      # the dry-run arm honors it too
+
+    # belt: pop the key the code under test wrote — no leak can reach
+    # later tests even if the record-restore contract ever slips
+    os.environ.pop("CAPYBASE_PATCH_MAP", None)
+
+
 def test_non_eligible_conflict_falls_through(tmp_path, monkeypatch):
     """The value conflict (both sides rewrote the same line): the rescue
     attempt records transport_skipped/TARGET_DIVERGED and the existing

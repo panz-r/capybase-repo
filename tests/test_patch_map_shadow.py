@@ -92,12 +92,13 @@ def test_shadow_series_events_and_reports(
     assert data["mapped_changes"]
 
 
-def test_shadow_on_by_default(py_repo_before_rebase):
+def test_shadow_on_by_default(py_repo_before_rebase, monkeypatch):
     """P21: the SERIES flag is ON by default (the M3 draft's intended
     defaults, what the corpus-scale evaluation tests) — the up-front
     pass journals patch_map events with NO env set. The transport
     rescue's conflict events are a different feature and do not count
-    here."""
+    here. (delenv: hermetic against an exported coarse switch.)"""
+    monkeypatch.delenv("CAPYBASE_PATCH_MAP", raising=False)
     repo = py_repo_before_rebase["repo"]
     engine = ResolutionEngine(
         _config(repo).model,

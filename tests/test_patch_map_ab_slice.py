@@ -1,6 +1,7 @@
 """P11's adversarial A/B slice: the draft's bucket table, every shape
-run BASELINE (transport off) vs TRANSPORT-ENABLED, looking for
-REGRESSIONS - the transport outcome must never be worse than the
+run BASELINE (the WHOLE layer off — the coarse kill switch, P21's
+consolidated semantics) vs the DEFAULT-ON layer, looking for
+REGRESSIONS - the layer's outcome must never be worse than the
 baseline outcome.
 
 Buckets carry a THREE-WAY expectation:
@@ -134,22 +135,30 @@ def _bucket_repo(tmp_path: Path, name: str, base: str, feat: str,
 def _run(repo: Path, client, *, transport: bool):
     """transport=False pins the COARSE kill switch (the whole layer
     off — the true baseline, P21's consolidated semantics);
-    transport=True is the default-on behavior (the flag explicitly
-    set, the corpus-scale evaluation's intended defaults)."""
+    transport=True runs the pure DEFAULTS (every knob absent — the
+    corpus-scale evaluation's intended configuration). All three env
+    knobs are normalized, so an ambient export cannot contaminate
+    either arm."""
     import os
 
-    old = os.environ.get("CAPYBASE_PATCH_MAP")
-    os.environ["CAPYBASE_PATCH_MAP"] = "0" if not transport else "1"
+    keys = ("CAPYBASE_PATCH_MAP", "CAPYBASE_PATCH_MAP_TRANSPORT",
+            "CAPYBASE_PATCH_MAP_DUP")
+    old = {k: os.environ.get(k) for k in keys}
     try:
+        for k in keys:
+            os.environ.pop(k, None)
+        if not transport:
+            os.environ["CAPYBASE_PATCH_MAP"] = "0"
         report = run_candidate_rebase(
             _config(repo), repo, "main",
             resolution_engine=ResolutionEngine(_config(repo).model,
                                                client=client))
     finally:
-        if old is None:
-            os.environ.pop("CAPYBASE_PATCH_MAP", None)
-        else:
-            os.environ["CAPYBASE_PATCH_MAP"] = old
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
     return report
 
 
