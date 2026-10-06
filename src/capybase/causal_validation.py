@@ -156,22 +156,35 @@ def normalize_path(path: str | None, roots: tuple[str, ...] = ()) -> str | None:
     Strips any of ``roots`` (absolute prefixes: the repo root, the
     candidate scratch worktree, the session dir) so semantically
     identical diagnostics from different materializations compare
-    equal; masks /tmp scratch paths as <tmp> — AFTER the root strip,
-    because candidate worktrees themselves live under /tmp and must
-    normalize to repo-relative, not to <tmp>.
+    equal; LEXICALLY RESOLVES ``.``/``..`` segments (P52: cmake build
+    mirrors emit ``build/src/../../..`` chains that refer to the
+    source file — after the root strip the chain collapses to the
+    canonical repo-relative form); masks /tmp scratch paths as <tmp> —
+    AFTER the root strip, because candidate worktrees themselves live
+    under /tmp and must normalize to repo-relative, not to <tmp>. A
+    path that escapes every known root keeps its leading ``..``
+    segments (visible and conservative: it will not match a canonical
+    source path).
     """
     if not path:
         return None
+    import posixpath
+
     p = path.replace("\\", "/").strip()
     for root in roots:
         r = root.replace("\\", "/").rstrip("/") + "/"
         if p.startswith(r):
             p = p[len(r):]
             break
+    p = posixpath.normpath(p)
     p = _TMP_PATH_RE.sub("<tmp>", p)
     if p.startswith("<tmp>"):
         return p
-    return p.lstrip("./") or None
+    while p.startswith("./"):
+        p = p[2:]                     # a current-dir prefix is noise;
+    return p or None                  # a leading '..' is an ESCAPE
+    # indicator and must survive (conservative: it will not match a
+    # canonical source path)
 
 
 _POS_PREFIX_RE = re.compile(r"^\S+:(\d+):(\d+): ")
@@ -753,3 +766,44 @@ def parse_build_output(text: str, driver_tool: str = "generic",
                 role=ROLE_DERIVATIVE if driver_tool in _DRIVER_TOOLS
                 else None))
     return diags
+
+
+# ---------------------------------------------------------------------------
+# P52: the conservative build-path canonicalizer — the compile_commands
+# half (for copied-into-build files whose paths carry NO ".." chain to
+# resolve). Lexical resolution in normalize_path handles the mirror
+# chains; this handles the rest, declining to ambiguity.
+# ---------------------------------------------------------------------------
+
+def canonicalize_build_path(path: str | None, cc_keys,
+                            build_prefixes: tuple[str, ...] = ("build/",),
+                            ) -> str | None:
+    """Map a diagnostic path living under a known build directory onto
+    the canonical source path from the compile_commands index.
+
+    ``cc_keys`` are canonical repo-relative source paths (from
+    verification._load_compile_commands' ``file`` fields). Rules, in
+    order: exact index hit -> canonical; the path stripped of a build
+    prefix matches EXACTLY ONE index key (unique suffix) -> canonical;
+    anything ambiguous or unknown returns ``path`` UNCHANGED — never a
+    guess among suffix matches (the safe direction: a false non-match
+    costs a mapping, a false match can mutate the wrong file).
+    """
+    if not path:
+        return path
+    p = path.replace("\\", "/").lstrip("./")
+    keys = list(cc_keys)
+    if p in keys:
+        return p
+    if not p.startswith(build_prefixes):
+        return path
+    stripped = p
+    for bp in build_prefixes:
+        if p.startswith(bp):
+            stripped = p[len(bp):]
+            break
+    matches = [k for k in keys
+               if k == stripped or k.endswith("/" + stripped)]
+    if len(matches) == 1:
+        return matches[0]
+    return path

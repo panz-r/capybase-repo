@@ -458,3 +458,43 @@ def test_acceptance_limits_table_is_exhaustive_and_pinned():
     assert "no validation-derived upgrade" in \
         acceptance_limit(VC.VALIDATION_UNKNOWN)
     assert "never accept" in acceptance_limit(VC.CANDIDATE_REGRESSION)
+
+
+# ---------------------------------------------------------------------------
+# P52: the conservative build-path canonicalizer.
+# ---------------------------------------------------------------------------
+
+def test_normalize_path_resolves_build_mirror_chains():
+    """THE P40 live case: cmake's unity-test mirrors emit
+    build/.../../.. chains referring to the source file. After the
+    root strip the chain collapses lexically to the canonical
+    repo-relative form — one diagnostic, one identity."""
+    mirror = "/tmp/wt/build/src/main/capi/v2/../../../../../src/main/capi/v2/x.cpp"
+    plain = "/tmp/wt/src/main/capi/v2/x.cpp"
+    roots = ("/tmp/wt",)
+    assert normalize_path(mirror, roots) == "src/main/capi/v2/x.cpp"
+    assert normalize_path(plain, roots) == "src/main/capi/v2/x.cpp"
+    assert normalize_path(mirror, roots) == normalize_path(plain, roots)
+
+
+def test_escaping_paths_keep_leading_dotdot():
+    """A path escaping every known root keeps its .. segments — visible
+    and conservative (it will not match a canonical source path)."""
+    esc = normalize_path("/tmp/wt/../../outside.cpp", ("/tmp/wt",))
+    assert esc.startswith("..")                  # the escape survives
+    assert esc != "outside.cpp" and esc != "src/outside.cpp"
+
+
+def test_canonicalize_build_path_unique_suffix():
+    from capybase.causal_validation import canonicalize_build_path
+    keys = ["src/gen/config.cpp", "src/main.cpp"]
+    assert canonicalize_build_path("build/gen/config.cpp", keys) == \
+        "src/gen/config.cpp"
+    assert canonicalize_build_path("src/main.cpp", keys) == "src/main.cpp"
+    # ambiguous suffixes are never guessed
+    assert canonicalize_build_path(
+        "build/dup/config.cpp",
+        ["src/a/dup/config.cpp", "src/b/dup/config.cpp"]) == \
+        "build/dup/config.cpp"
+    # non-build paths pass through unchanged
+    assert canonicalize_build_path("src/other.cpp", keys) == "src/other.cpp"

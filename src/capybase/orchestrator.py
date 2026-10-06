@@ -24223,10 +24223,50 @@ class Orchestrator:
         candidate one (cmake-style absolute paths would otherwise
         normalize to <tmp> on one side and repo-relative on the other,
         splitting one diagnostic into two)."""
-        from capybase.causal_validation import parse_build_output
+        from dataclasses import replace as _dc_replace
+        from capybase.causal_validation import (
+            canonicalize_build_path, parse_build_output)
         if roots is None:
             roots = (str(self.git.repo),)
-        return parse_build_output(output, self._causal_tool_for(cmd), roots)
+        diags = parse_build_output(output, self._causal_tool_for(cmd), roots)
+        # P52: canonicalize build-mirror/copied paths onto the compile
+        #_commands source paths (conservative: ambiguity returns the
+        # original unchanged)
+        cc = self._compile_commands_index()
+        if cc:
+            for i, d in enumerate(diags):
+                if d.path and d.path not in cc:
+                    canon = canonicalize_build_path(d.path, cc.keys())
+                    if canon != d.path:
+                        diags[i] = _dc_replace(d, path=canon)
+        return diags
+
+    def _compile_commands_index(self) -> dict[str, str]:
+        """P52's index: canonical repo-relative source paths from
+        compile_commands.json (verification's loader), built once per
+        session. Empty when no compile_commands.json exists."""
+        cached = getattr(self, "_cc_path_index", None)
+        if cached is not None:
+            return cached
+        import posixpath
+
+        index: dict[str, str] = {}
+        try:
+            from capybase.verification import _load_compile_commands
+
+            cc = _load_compile_commands(str(self.git.repo))
+            if cc:
+                repo = str(self.git.repo)
+                for f, (_cmd, d) in cc.items():
+                    rel = f if not d or not f.startswith(d) else \
+                        posixpath.normpath(
+                            posixpath.relpath(f, d))
+                    if not rel.startswith(".."):
+                        index[posixpath.normpath(rel)] = rel
+        except Exception:  # noqa: BLE001 — best-effort
+            index = {}
+        self._cc_path_index = index
+        return index
 
     def _causal_outcome(self, run, cmd: str = ""):
         """(outcome, infra) for a gate run: PASS; UNKNOWN when it could
