@@ -215,3 +215,46 @@ def test_freeform_requires_complete_file():
     assert "GetDefaultDatabase" in app2.new_text
     assert app2.changed_lines == (4,)
 
+
+
+def test_parse_survives_trailing_prose_with_braces():
+    """A valid object followed by model prose containing braces must
+    parse (the greedy regex used to swallow the prose and fail)."""
+    resp = ('{"kind": "REPLACE_SYMBOL", "file": "caller.py", "symbol": '
+            '"old", "replacement": "new"}\n'
+            'I chose this because the rename is evident {see the diff}.')
+    tt = parse_transform_response(resp)
+    assert tt is not None and tt.replacement == "new"
+
+
+def test_prompt_template_json_contract_is_well_formed():
+    """The header's example object is the model's parsing contract —
+    with placeholders filled it must be VALID JSON (the review found a
+    misplaced quote: '"<identifier>, ')."""
+    from capybase.repair_task import _PROMPT_HEADER
+    # the object block: from the {"kind" line to the lone closing }
+    lines = _PROMPT_HEADER.splitlines()
+    i0 = next(i for i, ln in enumerate(lines)
+              if ln.lstrip().startswith('{"kind"'))
+    i1 = next(i for i, ln in enumerate(lines)
+              if ln.rstrip().endswith("}"))
+    block = [ln.split("//")[0] for ln in lines[i0:i1 + 1]]
+    blob = " ".join(block)
+    for placeholder, value in (
+            ("<REPLACE_SYMBOL | UPDATE_CALL | CHANGE_MEMBER_ACCESS | "
+             "EXTEND_SIGNATURE | ADD_ARGUMENT | DELETE_STALE_CALL | "
+             "FREEFORM>", "REPLACE_SYMBOL"),
+            ("<one of the allowed files>", "f.py"),
+            ("<identifier>", "x"),
+            ("<exact call text>", "x()"),
+            ("<replacement text>", "x()"),
+            ("<only for FREEFORM: the complete repaired file>", "x"),
+            ("<one line>", "x"),
+    ):
+        blob = blob.replace(placeholder, value)
+    assert "<" not in blob and ">" not in blob, \
+        f"unfilled placeholder remains: {blob}"
+    parsed = json.loads(blob)
+    assert parsed["kind"] == "REPLACE_SYMBOL"
+    assert parsed["lines"] == [3, 7]
+    assert '"<identifier>, ' not in _PROMPT_HEADER

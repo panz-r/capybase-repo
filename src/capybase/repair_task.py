@@ -85,15 +85,14 @@ This is NOT a re-merge: the portions of the merge already proven correct
 must not be regenerated. Propose the MINIMAL repair for the new failure,
 expressed as ONE typed transformation if possible.
 
-Answer with STRICT JSON, one object:
-{"kind": "<one of REPLACE_SYMBOL | UPDATE_CALL | CHANGE_MEMBER_ACCESS |
-          EXTEND_SIGNATURE | ADD_ARGUMENT | DELETE_STALE_CALL | FREEFORM>",
+Answer with STRICT JSON, one object (fill only the fields your kind uses):
+{"kind": "<REPLACE_SYMBOL | UPDATE_CALL | CHANGE_MEMBER_ACCESS | EXTEND_SIGNATURE | ADD_ARGUMENT | DELETE_STALE_CALL | FREEFORM>",
  "file": "<one of the allowed files>",
- "symbol": "<identifier>, "      // REPLACE_SYMBOL: the stale identifier
+ "symbol": "<identifier>",        // REPLACE_SYMBOL: the stale identifier
  "replacement": "<identifier>",   // REPLACE_SYMBOL: the correct identifier
  "old_call": "<exact call text>", // UPDATE_CALL / DELETE_STALE_CALL
  "new_call": "<replacement text>",// UPDATE_CALL ("" for DELETE_STALE_CALL)
- "lines": [n, ...],               // optional 1-based scoping
+ "lines": [3, 7],                 // optional 1-based scoping
  "code": "<only for FREEFORM: the complete repaired file>",
  "rationale": "<one line>"}
 
@@ -149,34 +148,37 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
 # ---------------------------------------------------------------------------
 
 def parse_transform_response(text: str) -> TypedTransform | None:
-    """Parse the JSON object (tolerating fenced code blocks); None on
-    anything malformed or a kind outside the vocabulary — garbage never
-    becomes an edit."""
+    """Parse the JSON object — robust to fenced blocks AND trailing
+    prose containing braces (scanned with raw_decode from each ``{``,
+    first valid object wins); None on anything malformed or a kind
+    outside the vocabulary — garbage never becomes an edit."""
     if not text:
         return None
-    m = re.search(r"\{.*\}", text, re.DOTALL)
-    if not m:
-        return None
-    try:
-        d = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(d, dict) or d.get("kind") not in TYPED_KINDS:
-        return None
-    lines = d.get("lines") or []
-    if not isinstance(lines, list) or \
-            not all(isinstance(n, int) and n > 0 for n in lines):
-        lines = []
-    return TypedTransform(
-        kind=d["kind"],
-        file=str(d.get("file") or ""),
-        symbol=str(d.get("symbol") or ""),
-        replacement=str(d.get("replacement") or ""),
-        old_call=str(d.get("old_call") or ""),
-        new_call=str(d.get("new_call") or ""),
-        lines=tuple(lines),
-        code=str(d.get("code") or ""),
-        rationale=str(d.get("rationale") or "")[:200])
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            d, _ = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(d, dict) or d.get("kind") not in TYPED_KINDS:
+            continue
+        lines = d.get("lines") or []
+        if not isinstance(lines, list) or \
+                not all(isinstance(n, int) and n > 0 for n in lines):
+            lines = []
+        return TypedTransform(
+            kind=d["kind"],
+            file=str(d.get("file") or ""),
+            symbol=str(d.get("symbol") or ""),
+            replacement=str(d.get("replacement") or ""),
+            old_call=str(d.get("old_call") or ""),
+            new_call=str(d.get("new_call") or ""),
+            lines=tuple(lines),
+            code=str(d.get("code") or ""),
+            rationale=str(d.get("rationale") or "")[:200])
+    return None
 
 
 # ---------------------------------------------------------------------------
