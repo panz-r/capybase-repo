@@ -225,19 +225,24 @@ class RepairGraph:
     def files_defining(self, symbol: str) -> set[str]:
         return {f for f, syms in self._defined.items() if symbol in syms}
 
-    def files_including(self, path: str) -> set[str]:
+    def files_including(self, path: str,
+                        max_depth: int | None = None) -> set[str]:
         """Files that (transitively) include ``path`` — the walk goes
         UP the include chain via the reverse map (who includes each
-        includer), bounded so a wide include graph cannot become a
-        repository crawl."""
-        seen = set(self._included_by.get(path, ()))
-        frontier = list(seen)
+        includer). ``max_depth`` bounds the chain length (BFS depth);
+        None walks the whole chain. Always node-bounded so a wide
+        include graph cannot become a repository crawl."""
+        seen: set[str] = set()
+        frontier = [(path, 0)]
         while frontier:
-            f = frontier.pop()
+            f, d = frontier.pop()
             for up in self._included_by.get(f, ()):
-                if up not in seen:
-                    seen.add(up)
-                    frontier.append(up)
+                if up in seen:
+                    continue
+                if max_depth is not None and d + 1 > max_depth:
+                    continue
+                seen.add(up)
+                frontier.append((up, d + 1))
             if len(seen) > 64:  # a bounded walk, not a repo crawl
                 break
         return seen
@@ -575,7 +580,8 @@ def extract_repair_cluster(
             _include(edit.file, f"attributed edit {a.edit}: {reason}")
     for sym in sorted(mentioned):
         for f in sorted(g.files_defining(sym)):
-            within = bool(set(occurs) & g.files_including(f)) or f in occurs
+            within = bool(set(occurs) & g.files_including(
+                f, max_depth=max_distance)) or f in occurs
             if within or any(e.file == f for e in ranked_edits):
                 _include(f, f"DEFINES {sym} (within include distance "
                           f"<= {max_distance})")

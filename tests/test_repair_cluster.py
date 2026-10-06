@@ -175,6 +175,41 @@ def test_distance_cap_excludes_far_definitions():
 
 
 def test_unknown_diagnostic_returns_none():
-    c, _ = _duckdb_cluster()
-    g2 = _duckdb_cluster()[1]
-    assert extract_repair_cluster(g2, "nope", candidate_texts={}) is None
+    _, g = _duckdb_cluster()
+    assert extract_repair_cluster(g, "nope", candidate_texts={}) is None
+
+
+def test_distance_cap_enforced_by_depth():
+    """THE review catch: max_distance must actually bound the include
+    walk (the first implementation walked the whole chain — a depth-3
+    definition site wrongly counted as 'within distance 2'). Chain:
+    main.c -> mid1.h -> mid2.h -> far.h; far.h defines the mentioned
+    symbol; the edit sits in mid1.h. far.h is at depth 3 from main.c:
+    excluded at max_distance=2, present at 3."""
+    from capybase.repair_graph import CandidateEdit
+
+    texts = {
+        "far.h": "int deep(int v);\n",
+        "mid2.h": '#include "far.h"\n',
+        "mid1.h": '#include "mid2.h"\n',
+        "main.c": '#include "mid1.h"\nint run(void){ return deep(1); }\n',
+    }
+    edit = CandidateEdit(id="mid1.h:1-1", file="mid1.h", span=(1, 1),
+                         before="#include <old.h>",
+                         after='#include "mid2.h"',
+                         provenance="patch_map_transport")
+    diag = Diagnostic(tool="gcc",
+                      message="implicit declaration of function 'deep'",
+                      symbol="deep", path="main.c", line=2)
+    g = build_repair_graph(candidate_texts=texts, target_texts=dict(texts),
+                           edits=[edit], new_diagnostics=[diag])
+    tight = extract_repair_cluster(g, "D0:main.c:deep",
+                                   candidate_texts=texts, max_distance=2)
+    assert "far.h" not in tight.file_paths
+    assert tight.capped is True
+    loose = extract_repair_cluster(g, "D0:main.c:deep",
+                                   candidate_texts=texts, max_distance=3)
+    assert "far.h" in loose.file_paths
+    # the walk itself is depth-bounded
+    assert g.files_including("far.h", max_depth=2) == {"mid2.h", "mid1.h"}
+    assert g.files_including("far.h") == {"mid2.h", "mid1.h", "main.c"}
