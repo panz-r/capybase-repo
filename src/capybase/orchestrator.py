@@ -24176,31 +24176,21 @@ class Orchestrator:
         return "generic"
 
     def _gate_diagnostics(self, cmd: str, output: str, roots=None) -> list:
-        """Parse a gate run's output into typed Diagnostics. Build-ish
-        gates also get the linker scan (undefined/duplicate symbols ride
-        compiler/make output without the word 'error'); a primary-parser
-        diagnostic whose text a linker pattern claimed is dropped so the
-        delta never double-counts one failure. ``roots``: the worktree
-        prefixes to strip — the CALLER's materialization, because a
-        baseline run's absolute paths live under the BASELINE worktree,
-        not the candidate one (cmake-style absolute paths would
-        otherwise normalize to <tmp> on one side and repo-relative on
-        the other, splitting one diagnostic into two)."""
-        from capybase.causal_validation import (
-            normalize_message, parse_diagnostics, parse_linker_diagnostics)
+        """Parse a gate run's output into typed Diagnostics. Content
+        priority over the driving tool (S29-234): a cmake/make-driven
+        build's genuine gcc/rustc/linker lines are ROOT causes wherever
+        they appear, while the driver's own target-failed summaries are
+        DERIVATIVE — fallout stays in the audit but never becomes an
+        independent repair objective. ``roots``: the worktree prefixes
+        to strip — the CALLER's materialization, because a baseline
+        run's absolute paths live under the BASELINE worktree, not the
+        candidate one (cmake-style absolute paths would otherwise
+        normalize to <tmp> on one side and repo-relative on the other,
+        splitting one diagnostic into two)."""
+        from capybase.causal_validation import parse_build_output
         if roots is None:
             roots = (str(self.git.repo),)
-        tool = self._causal_tool_for(cmd)
-        diags = list(parse_diagnostics(output, tool, roots))
-        if tool != "pytest":
-            link = parse_linker_diagnostics(output, roots)
-            if link:
-                claimed = {normalize_message(l.message) for l in link}
-                diags = [d for d in diags
-                         if not any(c in normalize_message(d.message)
-                                    for c in claimed)]
-                diags.extend(link)
-        return diags
+        return parse_build_output(output, self._causal_tool_for(cmd), roots)
 
     def _causal_outcome(self, run, cmd: str = ""):
         """(outcome, infra) for a gate run: PASS; UNKNOWN when it could
@@ -24338,6 +24328,9 @@ class Orchestrator:
                            "tree_oid": (baseline.tree_oid or "")[:12],
                            "from_cache": from_cache} if baseline else None),
              "new": len(delta.new_diagnostics),
+             "root_new": len(delta.root_new_diagnostics),
+             "escalated": delta.escalated,
+             "deescalated": delta.deescalated,
              "persistent": delta.persistent,
              "resolved": delta.resolved,
              "new_samples": [_render(d) for d in delta.new_diagnostics[:5]],
@@ -24609,6 +24602,7 @@ class Orchestrator:
         # (the shadow still journals there).
         if hasattr(self, "_causal_enabled") and self._causal_enabled():
             from capybase.causal_validation import (ValidationConclusion,
+                                                    acceptance_limit,
                                                     render_diagnostic)
             causal_conclusion, delta = None, None
             try:
@@ -24627,8 +24621,10 @@ class Orchestrator:
                 # diagnostics — proven candidate-caused by construction,
                 # they are both the escalation evidence and the CEGIS
                 # feedback (pre-existing failures never pollute it).
+                # ROOT causes only (S29-234): build-driver summaries are
+                # fallout of a root, not independent repair objectives.
                 new_only = [render_diagnostic(d)
-                            for d in delta.new_diagnostics[:10]]
+                            for d in delta.root_new_diagnostics[:10]]
                 self._last_tests_compiler_indictment = True
                 self._last_attributed_merge_errors = new_only
                 self._last_gate_cmd = cmd
@@ -24636,6 +24632,7 @@ class Orchestrator:
                     "causal_authority_override",
                     {"label": label,
                      "new_diagnostics": new_only[:5],
+                     "acceptance_limit": acceptance_limit(causal_conclusion),
                      "tests_required": bool(getattr(
                          self.config.tests, "required", False))},
                     step_index=self.step)
@@ -24652,7 +24649,9 @@ class Orchestrator:
                       "(degraded evidence)")
                 self.journal.emit(
                     "causal_gate_continue",
-                    {"label": label, "conclusion": "NO_NEW_REGRESSION"},
+                    {"label": label, "conclusion": "NO_NEW_REGRESSION",
+                     "acceptance_limit": acceptance_limit(
+                         ValidationConclusion.NO_NEW_REGRESSION)},
                     step_index=self.step)
                 self.out(
                     "  " + self._warn(

@@ -59,12 +59,34 @@ class ValidationConclusion(str, Enum):
 
 
 class Relation(str, Enum):
-    """P25's per-diagnostic delta state."""
+    """P25's per-diagnostic delta state.
+
+    Identity (the fingerprint) and STATE (effective severity) are split
+    (S29-234, amending the S29-232 adaptation): the same diagnostic
+    crossing a nonfatal->fatal boundary is NOT persistent — it is
+    ESCALATED, causal worsening that prevents NO_NEW_REGRESSION. A
+    fatal->nonfatal crossing is DEESCALATED: improvement, distinct from
+    RESOLVED (the diagnostic still exists)."""
 
     NEW = "NEW"
     PERSISTENT = "PERSISTENT"
     RESOLVED = "RESOLVED"
+    ESCALATED = "ESCALATED"
+    DEESCALATED = "DEESCALATED"
     UNKNOWN_RELATION = "UNKNOWN_RELATION"
+
+
+#: Diagnostic roles (S29-234): root causes drive repair prompts, progress
+#: measurement, cluster generation, and retry decisions; derivatives
+#: (make/ninja/cmake target-failed and build-driver summaries) stay in the
+#: audit but are never independent repair objectives. Unknown stays
+#: unclassified rather than guessed.
+ROLE_ROOT = "root_cause"
+ROLE_DERIVATIVE = "derivative"
+
+_ROOT_TOOLS = {"rustc", "cargo", "gcc", "clang", "cc", "linker", "ld",
+               "pytest"}
+_DRIVER_TOOLS = {"make", "cmake", "ninja"}
 
 
 @dataclass(frozen=True)
@@ -87,6 +109,10 @@ class Diagnostic:
     col: int | None = None
     severity: str = "error"        # "error" | "warning"
     failure_class: str | None = None   # missing_symbol | duplicate_symbol | ...
+    # ROOT_CAUSE vs DERIVATIVE (build-driver summaries) vs None
+    # (unclassified): identity excludes this — it is state, and the
+    # full set stays in the audit regardless of role.
+    role: str | None = None
 
 
 @dataclass(frozen=True)
@@ -230,7 +256,7 @@ def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diag
             pending = Diagnostic(
                 tool="rustc", message=msg, code=hm.group("code"),
                 symbol=_first_symbol(msg),
-                severity=hm.group("sev"))
+                severity=hm.group("sev"), role=ROLE_ROOT)
             out.append(pending)
     return out
 
@@ -250,7 +276,8 @@ def parse_gcc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diagno
             path=normalize_path(m.group("path"), roots),
             line=int(m.group("line")), col=int(m.group("col")),
             severity="error" if m.group("sev") == "fatal error" or
-            m.group("sev") == "error" else "warning"))
+            m.group("sev") == "error" else "warning",
+            role=ROLE_ROOT))
     return out
 
 
@@ -269,7 +296,7 @@ def parse_linker_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Dia
                 tool="linker",
                 message=f"undefined reference to `{sym}`",
                 symbol=sym,
-                failure_class="missing_symbol"))
+                failure_class="missing_symbol", role=ROLE_ROOT))
             continue
         dm = _LINKER_DUP_RE.search(s)
         if dm:
@@ -278,7 +305,7 @@ def parse_linker_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Dia
                 tool="linker",
                 message=f"duplicate symbol `{sym}`",
                 symbol=sym,
-                failure_class="duplicate_symbol"))
+                failure_class="duplicate_symbol", role=ROLE_ROOT))
     return out
 
 
@@ -294,7 +321,7 @@ def parse_pytest_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Dia
             tool="pytest", message=normalize_message(m.group("msg") or ""),
             symbol=m.group("node"),
             failure_class="test_" + m.group("sev").lower(),
-            severity="error"))
+            severity="error", role=ROLE_ROOT))
     return out
 
 
@@ -319,14 +346,18 @@ def parse_diagnostics(text: str, tool: str,
         out = fn(text, roots)
         if out:
             return out
-    # generic fallback: every line containing "error" is one diagnostic
+    # generic fallback: every line containing "error" is one diagnostic.
+    # Role: build-driver output (make/ninja/cmake) is DERIVATIVE — target-
+    # failed/subcommand-failed summaries are fallout of a root cause, never
+    # independent repair objectives; unknown drivers stay unclassified.
     out = []
     for ln in text.splitlines():
         if "error" in ln.lower():
             path, line, col = parse_position_prefix(ln)
             out.append(Diagnostic(
                 tool=tool, message=normalize_message(ln),
-                path=normalize_path(path, roots), line=line, col=col))
+                path=normalize_path(path, roots), line=line, col=col,
+                role=ROLE_DERIVATIVE if tool in _DRIVER_TOOLS else None))
     return out
 
 
@@ -405,21 +436,53 @@ class DeltaReport:
     new_diagnostics: list[Diagnostic] = field(default_factory=list)  # P27's input
     persistent: int = 0
     resolved: int = 0
+    escalated: int = 0      # nonfatal -> fatal crossings (causal worsening)
+    deescalated: int = 0    # fatal -> nonfatal crossings (improvement)
     unknown_relations: int = 0
     note: str = ""
 
     @property
     def improved(self) -> bool:
-        return self.resolved > 0
+        return self.resolved > 0 or self.deescalated > 0
+
+    @property
+    def root_new_diagnostics(self) -> list:
+        """The repair signal (S29-234): NEW diagnostics classified as
+        root causes. Derivatives (build-driver summaries) and
+        unclassified diagnostics stay in ``new_diagnostics``/the audit
+        but never become independent repair objectives — else a progress
+        metric can improve merely because wrapper output changed."""
+        return [d for d in self.new_diagnostics if d.role == ROLE_ROOT]
+
+
+def effective_severity(d: Diagnostic) -> str:
+    """The execution-relevant state: fatal (errors, failed tests, linker
+    failures) vs nonfatal (warnings). The severity->state collapse is
+    where the S29-232 adaptation is corrected (S29-234): a warning that
+    becomes an error is observable behavior — warning->build-breaking
+    crosses an execution-relevant boundary even when the text is
+    identical."""
+    return "nonfatal" if d.severity == "warning" else "fatal"
+
+
+def _state_counts(diags, roots) -> dict:
+    """identity -> {fatal: n, nonfatal: n, total: n} — the STATE multiset
+    beside the identity multiset."""
+    states: dict = {}
+    for d in diags:
+        fp = DiagnosticFingerprint.of(d, roots)
+        st = states.setdefault(fp, {"fatal": 0, "nonfatal": 0, "total": 0})
+        st[effective_severity(d)] += 1
+        st["total"] += 1
+    return states
 
 
 def _baseline_diagnostics(baseline: ValidationEvidence | None) -> tuple[Diagnostic, ...]:
-    """The baseline's diagnostic SET. A PASS outcome is EVIDENCE the set
-    is empty (the validator ran and found nothing); an UNKNOWN outcome
+    """The baseline's diagnostic SET. A PASS outcome carries its parsed
+    diagnostics (warnings on a passing run are exactly the nonfatal
+    baseline state the ESCALATED comparison needs); an UNKNOWN outcome
     proves nothing (None sentinel)."""
     if baseline is None:
-        return ()
-    if baseline.outcome is ValidatorOutcome.PASS:
         return ()
     return baseline.diagnostics
 
@@ -452,15 +515,24 @@ def classify_delta(baseline: ValidationEvidence | None,
             rep.note = "candidate validation could not run"
         return rep
 
-    # --- candidate PASS: validated pass; baseline failures RESOLVED ---
+    # --- candidate PASS: validated pass; baseline failures RESOLVED or
+    # --- DEESCALATED (fatal -> nonfatal: the diagnostic still exists) ---
     if candidate.outcome is ValidatorOutcome.PASS:
         rep.conclusion = ValidationConclusion.VALIDATED_PASS
         if baseline is not None and baseline.outcome is ValidatorOutcome.FAIL:
+            cand_fps = {DiagnosticFingerprint.of(d, roots)
+                        for d in candidate.diagnostics}
             for fp, n in fingerprint_counts(baseline.diagnostics, roots).items():
-                rep.deltas.append(DiagnosticDelta(Relation.RESOLVED, fp, 0, n))
-                rep.resolved += n
-            if rep.resolved:
-                rep.note = "candidate fixed pre-existing failure(s)"
+                if fp in cand_fps:
+                    rep.deltas.append(DiagnosticDelta(
+                        Relation.DEESCALATED, fp, 0, n))
+                    rep.deescalated += n
+                else:
+                    rep.deltas.append(DiagnosticDelta(
+                        Relation.RESOLVED, fp, 0, n))
+                    rep.resolved += n
+            if rep.resolved or rep.deescalated:
+                rep.note = "candidate fixed or de-escalated pre-existing failure(s)"
         return rep
 
     # --- candidate FAIL: the diagnostic-level delta ---
@@ -477,7 +549,6 @@ def classify_delta(baseline: ValidationEvidence | None,
         # candidate diagnostics cannot be proven new — UNKNOWN (conservative)
         base = None
         rep.note = "baseline failed but yielded no comparable diagnostics"
-
     cand_counts = fingerprint_counts(candidate.diagnostics, roots)
     if base is None:
         rep.conclusion = ValidationConclusion.VALIDATION_UNKNOWN
@@ -488,7 +559,7 @@ def classify_delta(baseline: ValidationEvidence | None,
             rep.note = "candidate failed without parseable diagnostics; no baseline evidence"
         return rep
 
-    base_counts = fingerprint_counts(_baseline_diagnostics(base), roots)
+    base_states = _state_counts(_baseline_diagnostics(base), roots)
     if not cand_counts:
         # a failure with NO parseable diagnostics: outcome-level evidence.
         # On a PASSING baseline the failure itself is candidate-caused
@@ -501,23 +572,46 @@ def classify_delta(baseline: ValidationEvidence | None,
         else:
             rep.conclusion = ValidationConclusion.NO_NEW_REGRESSION
         return rep
+    cand_states = _state_counts(candidate.diagnostics, roots)
     new_fps: set[DiagnosticFingerprint] = set()
-    for fp in set(cand_counts) | set(base_counts):
-        c, b = cand_counts.get(fp, 0), base_counts.get(fp, 0)
-        if c > b:
-            rep.deltas.append(DiagnosticDelta(Relation.NEW, fp, c, b))
+    for fp in set(cand_states) | set(base_states):
+        cs, bs = cand_states.get(fp, {"fatal": 0, "nonfatal": 0, "total": 0}), \
+            base_states.get(fp, {"fatal": 0, "nonfatal": 0, "total": 0})
+        # STATE comparison beside identity: a nonfatal->fatal crossing of
+        # the SAME diagnostic is ESCALATED (causal worsening — it prevents
+        # NO_NEW_REGRESSION); fatal->nonfatal is DEESCALATED (improvement);
+        # added/removed occurrences remain NEW/RESOLVED.
+        escalate = max(0, cs["fatal"] - bs["fatal"])
+        deescalate = max(0, bs["fatal"] - cs["fatal"])
+        new = max(0, cs["total"] - bs["total"])
+        resolved = max(0, bs["total"] - cs["total"])
+        if escalate:
+            rep.deltas.append(DiagnosticDelta(Relation.ESCALATED, fp,
+                                              cs["fatal"], bs["fatal"]))
+            rep.escalated += escalate
+        if deescalate:
+            rep.deltas.append(DiagnosticDelta(Relation.DEESCALATED, fp,
+                                              cs["fatal"], bs["fatal"]))
+            rep.deescalated += deescalate
+        if new:
+            rep.deltas.append(DiagnosticDelta(Relation.NEW, fp,
+                                              cs["total"], bs["total"]))
             new_fps.add(fp)
-        elif b > c:
-            rep.deltas.append(DiagnosticDelta(Relation.RESOLVED, fp, c, b))
-            rep.resolved += b - c
-        else:
-            rep.deltas.append(DiagnosticDelta(Relation.PERSISTENT, fp, c, b))
-            rep.persistent += c
+        if resolved:
+            rep.deltas.append(DiagnosticDelta(Relation.RESOLVED, fp,
+                                              cs["total"], bs["total"]))
+            rep.resolved += resolved
+        persistent = min(cs["total"], bs["total"]) - escalate - deescalate
+        if persistent > 0:
+            rep.deltas.append(DiagnosticDelta(Relation.PERSISTENT, fp,
+                                              cs["total"], bs["total"]))
+            rep.persistent += persistent
     # P27's input: every candidate occurrence of a NEW fingerprint
     rep.new_diagnostics = [d for d in candidate.diagnostics
                            if DiagnosticFingerprint.of(d, roots) in new_fps]
 
-    if any(dd.relation is Relation.NEW for dd in rep.deltas):
+    if any(dd.relation in (Relation.NEW, Relation.ESCALATED)
+           for dd in rep.deltas):
         rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
     else:
         rep.conclusion = ValidationConclusion.NO_NEW_REGRESSION
@@ -537,13 +631,92 @@ def render_diagnostic(d: Diagnostic) -> str:
 
 def new_diagnostics_only(candidate: ValidationEvidence,
                          delta: DeltaReport,
-                         roots: tuple[str, ...] = ()) -> str:
+                         roots: tuple[str, ...] = (),
+                         *, roots_only: bool = False) -> str:
     """P27's feedback text: ONLY the new candidate-caused diagnostics.
-    Pre-existing baseline failures never reach the model's retry prompt."""
+    Pre-existing baseline failures never reach the model's retry prompt.
+    ``roots_only`` (the repair-arc default going forward): ROOT causes
+    only — build-driver summaries are fallout, not repair objectives."""
+    diags = delta.root_new_diagnostics if roots_only \
+        else delta.new_diagnostics
     lines = []
-    for d in delta.new_diagnostics:
+    for d in diags:
         pos = f"{d.path}:{d.line}" if d.path and d.line else ""
         if pos and d.col:
             pos += f":{d.col}"
         lines.append(f"{pos}: {d.message}" if pos else d.message)
     return "\n".join(lines)
+
+# ---------------------------------------------------------------------------
+# S29-234: the acceptance-mapping table (adaptation 2's pin) — the ONE
+# exhaustive mapping from causal conclusion to permissible acceptance
+# behavior. The gate tail is its only enforcer; nothing else interprets
+# these states.
+# ---------------------------------------------------------------------------
+
+ACCEPTANCE_LIMITS = {
+    ValidationConclusion.VALIDATED_PASS:
+        "existing normal acceptance",
+    ValidationConclusion.NO_NEW_REGRESSION:
+        "continue, but weaker evidence (never recorded as a pass)",
+    ValidationConclusion.VALIDATION_UNKNOWN:
+        "no validation-derived upgrade",
+    ValidationConclusion.CANDIDATE_REGRESSION:
+        "never accept or promote on this evidence; repair/escalate",
+}
+
+
+def acceptance_limit(conclusion: ValidationConclusion) -> str:
+    """The maximum permissible acceptance action for a causal conclusion."""
+    return ACCEPTANCE_LIMITS[conclusion]
+
+
+# ---------------------------------------------------------------------------
+# S29-234: the build-output router — content-aware line dispatch so a
+# build-driver command's output yields ROOT diagnostics for the genuine
+# compiler/linker/test lines and DERIVATIVE diagnostics for the driver's
+# own summaries. Each line is claimed by exactly one parser family.
+# ---------------------------------------------------------------------------
+
+def parse_build_output(text: str, driver_tool: str = "generic",
+                       roots: tuple[str, ...] = ()) -> list:
+    """Parse a gate run's output with content priority over the driving
+    tool: gcc/rustc/linker/pytest shapes are roots wherever they appear
+    (a cmake-driven build still emits real gcc diagnostics); the
+    remaining error lines belong to the driver (derivative) or stay
+    unclassified."""
+    gcc_lines: list[str] = []
+    rustc_lines: list[str] = []
+    link_lines: list[str] = []
+    pytest_lines: list[str] = []
+    rest: list[str] = []
+    for ln in text.splitlines():
+        s = ln.strip()
+        if _GCC_DIAG_RE.match(s):
+            gcc_lines.append(ln)
+        elif _RUSTC_HEAD_RE.match(s) or _RUSTC_SPAN_RE.match(ln):
+            rustc_lines.append(ln)
+        elif _LINKER_UNDEF_RE.search(s) or _LINKER_DUP_RE.search(s):
+            link_lines.append(ln)
+        elif _PYTEST_RES_RE.match(s):
+            pytest_lines.append(ln)
+        else:
+            rest.append(ln)
+    diags = []
+    if gcc_lines:
+        diags += parse_gcc_diagnostics("\n".join(gcc_lines), roots)
+    if rustc_lines:
+        diags += parse_rustc_diagnostics("\n".join(rustc_lines), roots)
+    if link_lines:
+        diags += parse_linker_diagnostics("\n".join(link_lines), roots)
+    if pytest_lines:
+        diags += parse_pytest_diagnostics("\n".join(pytest_lines), roots)
+    for ln in rest:
+        if "error" in ln.lower():
+            path, line, col = parse_position_prefix(ln)
+            diags.append(Diagnostic(
+                tool=driver_tool, message=normalize_message(ln),
+                path=normalize_path(path, roots), line=line, col=col,
+                role=ROLE_DERIVATIVE if driver_tool in _DRIVER_TOOLS
+                else None))
+    return diags

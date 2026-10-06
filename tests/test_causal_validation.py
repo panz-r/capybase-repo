@@ -329,3 +329,132 @@ def test_p27_new_diagnostics_only_text():
     assert "new" in txt
     assert "src/b.cpp:9: " in txt
     assert "old" not in txt  # pre-existing failures never reach the model
+
+
+# ---------------------------------------------------------------------------
+# S29-234: the severity STATE split — identity stable, but a nonfatal->
+# fatal crossing is ESCALATED (causal worsening, prevents
+# NO_NEW_REGRESSION); fatal->nonfatal is DEESCALATED (improvement).
+# ---------------------------------------------------------------------------
+
+def warn(msg, path="src/a.cpp", line=10):
+    return Diagnostic(tool="gcc", message=msg, severity="warning",
+                      path=path, line=line)
+
+
+def test_severity_pin1_baseline_pass_warning_candidate_fail_error():
+    """The draft's corrected row: baseline PASS carries warning X;
+    candidate FAILS on error X (same text — e.g. a -Werror promotion or
+    a pragma). NOT persistent: ESCALATED -> CANDIDATE_REGRESSION."""
+    r = classify_delta(ev(VO.PASS, [warn("rule 'x' violated")]),
+                       ev(VO.FAIL, [gcc("rule 'x' violated")]))
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+    assert any(d.relation is Relation.ESCALATED for d in r.deltas)
+    assert r.escalated == 1
+    assert all(d.relation is not Relation.NEW for d in r.deltas)
+
+
+def test_severity_pin2_baseline_fail_error_candidate_pass_warning():
+    """baseline FAIL + error X / candidate PASS + warning X =>
+    improvement via DEESCALATED (the diagnostic still exists)."""
+    r = classify_delta(ev(VO.FAIL, [gcc("rule 'x' violated")]),
+                       ev(VO.PASS, [warn("rule 'x' violated")]))
+    assert r.conclusion is VC.VALIDATED_PASS
+    assert r.improved
+    assert any(d.relation is Relation.DEESCALATED for d in r.deltas)
+    assert r.deescalated == 1
+
+
+def test_severity_pin3_warning_to_warning_cosmetic_is_no_regression():
+    """warning X -> warning X with a cosmetic level change, both gates
+    pass => validated pass, no regression."""
+    r = classify_delta(ev(VO.PASS, [warn("style nit")]),
+                       ev(VO.PASS, [warn("style nit")]))
+    assert r.conclusion is VC.VALIDATED_PASS
+
+
+def test_escalated_prevents_no_new_regression():
+    """The core doctrine change: same identity, warning -> error, BOTH
+    gates fail — the old code read PERSISTENT/NO_NEW_REGRESSION."""
+    r = classify_delta(ev(VO.FAIL, [warn("rule 'x' violated")]),
+                       ev(VO.FAIL, [gcc("rule 'x' violated")]))
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+    assert r.deltas[0].relation is Relation.ESCALATED
+    assert not any(d.relation is Relation.PERSISTENT for d in r.deltas)
+
+
+def test_deescalated_inside_a_failing_gate_counts_improvement():
+    """baseline FAIL error X / candidate FAIL warning X + unrelated NEW:
+    X de-escalates (improvement), Y is still a regression."""
+    r = classify_delta(ev(VO.FAIL, [gcc("rule 'x' violated")]),
+                       ev(VO.FAIL, [warn("rule 'x' violated"),
+                                    gcc("rule 'y' violated")]))
+    assert r.conclusion is VC.CANDIDATE_REGRESSION  # Y NEW
+    assert r.deescalated == 1                       # X improved
+
+
+# ---------------------------------------------------------------------------
+# S29-234: root vs derivative roles + the build-output router.
+# ---------------------------------------------------------------------------
+
+def test_build_output_router_root_vs_derivative():
+    from capybase.causal_validation import ROLE_DERIVATIVE, ROLE_ROOT, \
+        parse_build_output
+    out = parse_build_output(
+        "src/real.cpp:9:3: error: 'foo' was not declared in this scope\n"
+        "gmake[2]: *** [CMakeFiles/x.dir/build.make:79: y] Error 1\n"
+        "gmake[1]: *** [CMakeFiles/Makefile2:10504: all] Error 2\n"
+        "make: *** [Makefile:136: all] Error 2\n",
+        driver_tool="make", roots=ROOTS)
+    roots = [d for d in out if d.role == ROLE_ROOT]
+    derivs = [d for d in out if d.role == ROLE_DERIVATIVE]
+    assert len(roots) == 1 and "foo" in roots[0].message
+    assert len(derivs) == 3  # the driver summaries: fallout, not objectives
+
+
+def test_router_rustc_inside_cargo_output_stays_root():
+    from capybase.causal_validation import ROLE_ROOT, parse_build_output
+    out = parse_build_output(
+        "error[E0433]: failed to resolve: could not find `net` in `tokio`\n"
+        " --> src/main.rs:3:10\n",
+        driver_tool="cargo", roots=ROOTS)
+    assert len(out) == 1
+    assert out[0].role == ROLE_ROOT and out[0].code == "E0433"
+
+
+def test_unknown_driver_lines_stay_unclassified():
+    from capybase.causal_validation import parse_build_output
+    out = parse_build_output("sh: line 1: error: something broke\n",
+                             driver_tool="generic", roots=ROOTS)
+    assert len(out) == 1 and out[0].role is None
+
+
+def test_root_new_diagnostics_excludes_derivatives():
+    from capybase.causal_validation import ROLE_ROOT, parse_build_output
+    out = parse_build_output(
+        "src/real.cpp:9:3: error: boom\n"
+        "make: *** [all] Error 2\n",
+        driver_tool="make", roots=ROOTS)
+    base = ev(VO.PASS)
+    cand = ValidationEvidence(
+        validator="pre_continue", command="make", outcome=VO.FAIL,
+        diagnostics=tuple(out), toolchain="gcc-13")
+    r = classify_delta(base, cand, ROOTS)
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+    assert len(r.new_diagnostics) == 2          # the audit keeps everything
+    assert [d.message for d in r.root_new_diagnostics] == ["boom"]
+
+
+# ---------------------------------------------------------------------------
+# S29-234: the acceptance-mapping table (adaptation 2's pin) — ONE
+# exhaustive mapping, nothing else interprets these states.
+# ---------------------------------------------------------------------------
+
+def test_acceptance_limits_table_is_exhaustive_and_pinned():
+    from capybase.causal_validation import ACCEPTANCE_LIMITS, acceptance_limit
+    assert set(ACCEPTANCE_LIMITS) == set(VC)
+    assert "normal acceptance" in acceptance_limit(VC.VALIDATED_PASS)
+    assert "weaker evidence" in acceptance_limit(VC.NO_NEW_REGRESSION)
+    assert "no validation-derived upgrade" in \
+        acceptance_limit(VC.VALIDATION_UNKNOWN)
+    assert "never accept" in acceptance_limit(VC.CANDIDATE_REGRESSION)
