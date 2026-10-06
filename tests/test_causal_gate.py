@@ -186,3 +186,135 @@ def test_baseline_cache_hits_on_the_second_call(tmp_path):
     _, cached4 = orch._causal_baseline_evidence(
         "pre_continue", "true", str(sub))
     assert cached4 is False
+
+
+# ---------------------------------------------------------------------------
+# P30 (S29-235): NO_NEW_REGRESSION reachability — a target whose gate has
+# a GENUINE pre-existing failure the era probe does not consume, and a
+# candidate that preserves exactly it. Expected: NO_NEW_REGRESSION +
+# gated continuation, through the persistent-diagnostic path.
+# ---------------------------------------------------------------------------
+
+def test_p30_no_new_regression_reachable_end_to_end(tmp_path, monkeypatch):
+    """flag.txt = BREAK lives on MAIN (the pristine target T carries the
+    failure; it is a shell gate, not an era artifact); feat only edits
+    cfg.py. The candidate inherits BREAK from main, the gate fails on
+    BOTH sides with the SAME diagnostic, and the causal layer continues
+    the rebase with degraded evidence. The state is REACHABLE — no dead
+    semantics to remove."""
+    monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
+    repo = tmp_path / "p30"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "cfg.py").write_text("header\nvalue = 0\nfooter\n")
+    (repo / "flag.txt").write_text("KEEP\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "cfg.py").write_text("header\nvalue = 111\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: value 111")   # flag.txt untouched
+    git(repo, "checkout", "-q", "main")
+    (repo / "cfg.py").write_text("header\nvalue = 222\nfooter\n")
+    (repo / "flag.txt").write_text("BREAK\n")        # T's pre-existing failure
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: value 222 + flag BREAK")
+    git(repo, "checkout", "-q", "feat")
+    cmd = ("sh -c \"grep -q KEEP flag.txt || "
+           "{ echo 'error: PRE-EXISTING: flag gate is broken'; exit 1; }\"")
+    cfg = _config(repo, cmd)
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model,
+                                           client=ResolvingClient()))
+    assert report.would_succeed, report.summary()
+    events = _journal_events(report)
+    causal = [e for e in events
+              if e.get("event_type") == "causal_validation"]
+    assert causal
+    ev = causal[0]["payload"]
+    assert ev["causal_interpretation"] == "NO_NEW_REGRESSION"
+    assert ev["persistent"] >= 1                    # the diagnostic path
+    assert ev["baseline"]["outcome"] == "FAIL"      # T genuinely fails
+    assert [e for e in events
+            if e.get("event_type") == "causal_gate_continue"]
+
+
+# ---------------------------------------------------------------------------
+# P31 (S29-235): stability handling — a first-comparison
+# CANDIDATE_REGRESSION on a potentially-nondeterministic validator gets
+# ONE confirmation run; disagreement downgrades to VALIDATION_UNKNOWN
+# and never arms the authority path. Deterministic validators confirm.
+# ---------------------------------------------------------------------------
+
+def _cand_only_fail_cmd(*, pytest_word: bool) -> str:
+    """Deterministic per-materialization discrimination: the candidate and
+    confirmation runs happen in the session worktree; the lazy baseline
+    runs in the capybase-causal-* worktree and gets ITS OWN diagnostic.
+    pytest_word embeds the runner name so the command classifies
+    potentially-nondeterministic; without it the gate is deterministic."""
+    import shlex
+    if pytest_word:
+        cand = "FAILED tests/t.py::test_cand - cand-only"
+        base = "FAILED tests/t.py::test_base - base-only"
+    else:
+        cand = "error: cand-only failure"
+        base = "error: base-only failure"
+    inner = (f'case "$PWD" in *capybase-causal*) echo {base!r}; '
+             f"exit 1;; *) echo {cand!r}; exit 1;; esac")
+    suffix = " # pytest" if pytest_word else ""
+    return "sh -c " + shlex.quote(inner) + suffix
+
+
+def _flaky_resolves_cmd(marker: Path) -> str:
+    """The flake resolves the moment the BASELINE's worktree executes
+    (the capybase-causal-* cwd touches the resolve marker and passes):
+    the analyzed candidate run fails, the baseline passes, and the
+    confirmation run - back in the candidate cwd, marker now present -
+    passes too. Deterministic under ANY number of earlier unjournaled
+    executions (they fail without creating the marker)."""
+    import shlex
+    inner = (f'R={marker}; if [ -f "$R" ]; then exit 0; fi; '
+             'case "$PWD" in *capybase-causal*) touch "$R"; exit 0;; *) '
+             "echo 'FAILED tests/t.py::test_x - flaky'; exit 1;; esac")
+    return "sh -c " + shlex.quote(inner) + " # pytest"
+
+
+def test_p31_reproduced_regression_confirms(tmp_path, monkeypatch):
+    """The confirmation run REPRODUCES the candidate-only failure (same
+    worktree, same diagnostic) -> CANDIDATE_REGRESSION stands and the
+    authority path arms."""
+    monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
+    repo = _value_conflict_repo(tmp_path, "p31-conf")
+    cfg = _config(repo, _cand_only_fail_cmd(pytest_word=True))
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model,
+                                           client=ResolvingClient()))
+    assert not report.would_succeed
+    events = _journal_events(report)
+    assert [e for e in events
+            if e.get("event_type") == "causal_confirmation_confirmed"]
+    assert [e for e in events
+            if e.get("event_type") == "causal_authority_override"]
+
+
+def test_p31_deterministic_validators_never_confirm_run(tmp_path,
+                                                        monkeypatch):
+    """A compile-shaped gate (deterministic class) skips the confirmation
+    entirely — its failures are trusted on the first comparison."""
+    monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
+    repo = _value_conflict_repo(tmp_path, "p31-det")
+    cfg = _config(repo, _cand_only_fail_cmd(pytest_word=False))
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model,
+                                           client=ResolvingClient()))
+    assert not report.would_succeed
+    events = _journal_events(report)
+    assert not [e for e in events
+                if e.get("event_type") == "causal_confirmation_started"]
+    # deterministic candidate-only regression: the authority arms
+    # directly, no confirmation detour
+    assert [e for e in events
+            if e.get("event_type") == "causal_authority_override"]

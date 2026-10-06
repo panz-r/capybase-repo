@@ -24132,6 +24132,21 @@ class Orchestrator:
 
     # ------------------------------------------------------- causal gate (S29-224)
 
+    def _validator_stability(self, cmd: str) -> str:
+        """P31 (S29-235): causal comparison assumes V(T)/V(C) are
+        reproducible. Compilers/linkers/builds are DETERMINISTIC_ENOUGH;
+        test runners and generated integration gates are
+        POTENTIALLY_NONDETERMINISTIC — an apparent candidate-only
+        regression there gets ONE confirmation run before it may arm
+        the causal authority (a single flaky test must never acquire
+        authoritative regression status)."""
+        import re
+
+        if re.search(r"\bpytest\b|\bcargo test\b|\bctest\b|\bgo test\b"
+                     r"|\bmvn test\b|\bunittest\b", cmd or ""):
+            return "potentially_nondeterministic"
+        return "deterministic"
+
     def _causal_enabled(self) -> bool:
         """P29's INTERNAL diagnostic kill switch (never user-facing
         experimental): the differential layer is default-ON;
@@ -24612,6 +24627,42 @@ class Orchestrator:
                 self.journal.emit(
                     "causal_validation_error",
                     {"error": str(exc)[:200]}, step_index=self.step)
+            # P31 (S29-235): stability handling. A first-comparison
+            # CANDIDATE_REGRESSION on a POTENTIALLY_NONDETERMINISTIC
+            # validator gets ONE confirmation run of the same gate
+            # (baseline is cached). Reproduction disagrees -> downgrade
+            # to VALIDATION_UNKNOWN: a single flaky failure never
+            # acquires authoritative causal-regression status (and never
+            # arms the authority path). Deterministic validators skip
+            # this — their failures reproduce or the tree changed.
+            if (causal_decides and delta is not None
+                    and causal_conclusion is ValidationConclusion.CANDIDATE_REGRESSION
+                    and self._validator_stability(cmd)
+                    == "potentially_nondeterministic"):
+                self.journal.emit(
+                    "causal_confirmation_started",
+                    {"label": label,
+                     "stability": "potentially_nondeterministic"},
+                    step_index=self.step)
+                run2 = self._run_test_command(cmd, cwd=test_cwd)
+                conclusion2, delta2 = self._causal_gate_analysis(
+                    label, cmd, run2, test_cwd)
+                if conclusion2 is ValidationConclusion.CANDIDATE_REGRESSION:
+                    self.journal.emit(
+                        "causal_confirmation_confirmed",
+                        {"label": label},
+                        step_index=self.step)
+                else:
+                    causal_conclusion = ValidationConclusion.VALIDATION_UNKNOWN
+                    delta = delta2
+                    self.journal.emit(
+                        "causal_confirmation_downgrade",
+                        {"label": label,
+                         "confirmation": (conclusion2.value
+                                          if conclusion2 else "none"),
+                         "acceptance_limit": acceptance_limit(
+                             ValidationConclusion.VALIDATION_UNKNOWN)},
+                        step_index=self.step)
             if causal_decides and delta is not None and \
                     causal_conclusion is ValidationConclusion.CANDIDATE_REGRESSION:
                 # P26/P27: a NEW candidate-only failure is a regression
