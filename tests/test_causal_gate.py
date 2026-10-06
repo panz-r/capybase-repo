@@ -136,6 +136,14 @@ def test_candidate_regression_blocks_with_new_diagnostics(tmp_path, monkeypatch)
     assert ev["baseline"]["outcome"] == "PASS"
     assert ev["new"] == 1
     assert "candidate-only failure" in ev["new_samples"][0]
+    # P26/P27: a proven-new failure arms the compiler-authority path
+    # (legacy location attribution structurally misses the sibling-file
+    # class) and the CEGIS feedback is the new-only diagnostics
+    override = [e for e in events
+                if e.get("event_type") == "causal_authority_override"]
+    assert override, "the causal regression did not arm the authority path"
+    assert any("candidate-only failure" in ln
+               for ln in override[0]["payload"]["new_diagnostics"])
 
 
 def test_kill_switch_restores_the_legacy_gate(tmp_path, monkeypatch):

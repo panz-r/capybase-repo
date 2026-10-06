@@ -526,6 +526,15 @@ def classify_delta(baseline: ValidationEvidence | None,
     return rep
 
 
+def render_diagnostic(d: Diagnostic) -> str:
+    """The human/model-readable line: position when known, then the
+    normalized message."""
+    pos = f"{d.path}:{d.line}" if d.path and d.line else ""
+    if pos and d.col:
+        pos += f":{d.col}"
+    return f"{pos}: {d.message}" if pos else d.message
+
+
 def new_diagnostics_only(candidate: ValidationEvidence,
                          delta: DeltaReport,
                          roots: tuple[str, ...] = ()) -> str:

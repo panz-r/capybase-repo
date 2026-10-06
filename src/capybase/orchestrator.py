@@ -8710,7 +8710,7 @@ class Orchestrator:
                 {"candidate_id": cand.candidate_id, "side": side_label},
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id,
             )
-            test_ok = self._run_tests(_probe_label, probe)
+            test_ok = self._run_tests(_probe_label, probe, causal_decides=False)
             if test_ok:
                 passed_sides.append((side_label, side_text, cand, validation))
             else:
@@ -24196,15 +24196,17 @@ class Orchestrator:
                 diags.extend(link)
         return diags
 
-    def _causal_outcome(self, run):
+    def _causal_outcome(self, run, cmd: str = ""):
         """(outcome, infra) for a gate run: PASS; UNKNOWN when it could
         not run meaningfully (timeout, uninterpretable rc, no signal);
-        FAIL otherwise."""
+        FAIL otherwise. ``cmd`` keeps the tool inference consistent with
+        the evidence's diagnostic parse (a pytest FAILED line is a
+        signal, not infra)."""
         from capybase.causal_validation import ValidatorOutcome
         verdict_kind = getattr(getattr(run, "verdict", None), "kind", "")
         output = (getattr(run, "stdout", "") or "") + \
                  (getattr(run, "stderr", "") or "")
-        has_signal = bool(self._gate_diagnostics("", output)) or \
+        has_signal = bool(self._gate_diagnostics(cmd, output)) or \
             bool(getattr(run, "returncode", 1) == 1 and output.strip())
         if run.passed:
             return ValidatorOutcome.PASS, False
@@ -24262,7 +24264,7 @@ class Orchestrator:
                 except Exception:  # noqa: BLE001 — mirror best-effort
                     pass
             run2 = self.tests.run(cmd, cwd=cwd)
-            outcome, infra = self._causal_outcome(run2)
+            outcome, infra = self._causal_outcome(run2, cmd)
             output = (getattr(run2, "stdout", "") or "") + \
                      (getattr(run2, "stderr", "") or "")
             ev = ValidationEvidence(
@@ -24280,20 +24282,20 @@ class Orchestrator:
             shutil.rmtree(wt, ignore_errors=True)
 
     def _causal_gate_analysis(self, label: str, cmd: str, run, used_cwd):
-        """P25+P26+P28: classify the candidate gate against the pristine
-        target, journal BOTH interpretations from the same execution
-        (the harvest's A/B attribution), and stash P27's new-only
-        feedback on a regression. Returns (conclusion, delta) or
-        (None, None) when the layer is off."""
+        """P25+P28: classify the candidate gate against the pristine
+        target and journal BOTH interpretations from the same execution
+        (the harvest's A/B attribution). Evidence only — the DECISIONS
+        (the causal authority override, the degraded continue) live in
+        the caller's tail. Returns (conclusion, delta) or (None, None)
+        when the layer is off."""
         from capybase.causal_validation import (
-            Diagnostic, ValidationConclusion, ValidatorOutcome,
-            classify_delta)
+            ValidationConclusion, classify_delta, render_diagnostic)
         if run.passed and getattr(run, "verdict", None) is None:
             return None, None
         tool = self._causal_tool_for(cmd)
         output = (getattr(run, "stdout", "") or "") + \
                  (getattr(run, "stderr", "") or "")
-        outcome, infra = self._causal_outcome(run)
+        outcome, infra = self._causal_outcome(run, cmd)
         from capybase.causal_validation import ValidationEvidence
         cand = ValidationEvidence(
             validator=label, command=cmd, outcome=outcome,
@@ -24308,16 +24310,8 @@ class Orchestrator:
         delta = classify_delta(baseline, cand, roots=(str(self.git.repo),))
         conclusion = delta.conclusion
 
-        def _render(d: Diagnostic) -> str:
-            pos = f"{d.path}:{d.line}" if d.path and d.line else ""
-            if pos and d.col:
-                pos += f":{d.col}"
-            return f"{pos}: {d.message}" if pos else d.message
+        _render = render_diagnostic
 
-        # P27: ONLY new candidate-caused diagnostics reach the CEGIS rung
-        if conclusion is ValidationConclusion.CANDIDATE_REGRESSION:
-            self._last_gate_new_diagnostics = [
-                _render(d) for d in delta.new_diagnostics[:10]]
         # P28: the shadow — both interpretations, one event stream
         self.journal.emit(
             "causal_validation",
@@ -24339,7 +24333,8 @@ class Orchestrator:
             step_index=self.step)
         return conclusion, delta
 
-    def _run_tests(self, label: str, result: StepResult) -> bool:
+    def _run_tests(self, label: str, result: StepResult, *,
+                   causal_decides: bool = True) -> bool:
         cmd = getattr(self.config.tests, label) if hasattr(self.config.tests, label) else None
         if not cmd:
             # Bug #10: when tests.required=True but the per-label command is
@@ -24388,6 +24383,8 @@ class Orchestrator:
             # step must not leak into this step's accept report.
             self._last_test_verdict = None
             self._last_tests_compiler_indictment = False
+            self._last_tests_no_new_regression = False
+            self._last_gate_new_diagnostics = None
             self.journal.emit(
                 "tests_build_skipped_degraded",
                 {"label": label, "command": cmd},
@@ -24593,24 +24590,54 @@ class Orchestrator:
         # the harvest's A/B attribution without running the corpus
         # twice); the gate decision integrates the conclusion (P26/P29).
         # Capability-aware: _run_tests is duck-typed by stub hosts that
-        # carry no causal layer — they run pure-legacy.
+        # carry no causal layer — they run pure-legacy. causal_decides
+        # is False for the side-picker probe: the probe DISCRIMINATES
+        # sides with strong pass/fail evidence, and weak no-new-
+        # regression evidence must not flip its 0-vs-1-passed arithmetic
+        # (the shadow still journals there).
         if hasattr(self, "_causal_enabled") and self._causal_enabled():
-            from capybase.causal_validation import ValidationConclusion
-            causal_conclusion = None
+            from capybase.causal_validation import (ValidationConclusion,
+                                                    render_diagnostic)
+            causal_conclusion, delta = None, None
             try:
-                causal_conclusion, _delta = self._causal_gate_analysis(
+                causal_conclusion, delta = self._causal_gate_analysis(
                     label, cmd, run, test_cwd)
             except Exception as exc:  # noqa: BLE001 — fail-open, always
                 self.journal.emit(
                     "causal_validation_error",
                     {"error": str(exc)[:200]}, step_index=self.step)
-            if not run.passed and causal_conclusion is \
-                    ValidationConclusion.NO_NEW_REGRESSION:
+            if causal_decides and delta is not None and \
+                    causal_conclusion is ValidationConclusion.CANDIDATE_REGRESSION:
+                # P26/P27: a NEW candidate-only failure is a regression
+                # REGARDLESS of which file reports it (the header-edit
+                # class legacy location attribution structurally misses).
+                # Arm the compiler-authority path with the new-only
+                # diagnostics — proven candidate-caused by construction,
+                # they are both the escalation evidence and the CEGIS
+                # feedback (pre-existing failures never pollute it).
+                new_only = [render_diagnostic(d)
+                            for d in delta.new_diagnostics[:10]]
+                self._last_tests_compiler_indictment = True
+                self._last_attributed_merge_errors = new_only
+                self._last_gate_cmd = cmd
+                self.journal.emit(
+                    "causal_authority_override",
+                    {"label": label,
+                     "new_diagnostics": new_only[:5],
+                     "tests_required": bool(getattr(
+                         self.config.tests, "required", False))},
+                    step_index=self.step)
+            if (causal_decides and not run.passed and delta is not None
+                    and causal_conclusion is ValidationConclusion.NO_NEW_REGRESSION):
                 # P26: NO_NEW_REGRESSION is WEAKER evidence than a pass —
                 # the gate continues, recorded as exactly that (never a
                 # pass): the candidate introduced nothing the pristine
                 # target lacked, wherever the diagnostic points.
                 self._last_tests_no_new_regression = True
+                self._last_test_verdict = (
+                    (self._last_test_verdict or "tests failed")
+                    + " — no new regression vs the pristine target "
+                      "(degraded evidence)")
                 self.journal.emit(
                     "causal_gate_continue",
                     {"label": label, "conclusion": "NO_NEW_REGRESSION"},
