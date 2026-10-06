@@ -219,7 +219,8 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
                       f"'{tt.replacement}'" + (f" on lines {tt.lines}"
                                                if tt.lines else ""),
                       tt.rationale),
-            changed_lines=tuple(changed)), ""
+            changed_lines=tuple(changed),
+            rewrites=((tt.symbol, tt.replacement),)), ""
 
     if tt.kind in ("UPDATE_CALL", "DELETE_STALE_CALL"):
         if not tt.old_call:
@@ -234,7 +235,8 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
             evidence=(f"model-proposed {tt.kind}: '{tt.old_call[:60]}' -> "
                       f"'{tt.new_call[:60] or '(removed)'}'",
                       tt.rationale),
-            changed_lines=tuple(changed)), ""
+            changed_lines=tuple(changed),
+            rewrites=((tt.old_call, tt.new_call),)), ""
 
     if tt.kind == "FREEFORM":
         if not tt.code.strip():

@@ -11,6 +11,7 @@ from capybase.cluster_repair import (
     MECH_INJECTION,
     MECH_RENAME,
     MECH_SUBSTITUTION,
+    RepairApplication,
     attempt_cluster_repairs,
     derive_rename,
     parse_suggestion,
@@ -273,3 +274,88 @@ def test_symbol_still_defined_elsewhere_in_candidate_declines():
                                                  "caller.py": caller},
                                    diagnostics=[diag])
     assert apps == []
+
+
+# ---------------------------------------------------------------------------
+# S29-250 (the P39 review): the rewrite-aware obligation guard.
+# ---------------------------------------------------------------------------
+
+def test_guard_rewriting_the_edits_own_lines_is_legitimate():
+    """THE false positive, pinned purely: the stale call lives INSIDE
+    the edit's after-text; the repair's whole-word rewrite touches it.
+    The verbatim guard declined this CORRECT repair; the rewrite-aware
+    guard transforms the after-text by the application's own rewrite
+    and accepts."""
+    from capybase.cluster_repair import repair_erases_edits
+    from capybase.repair_graph import CandidateEdit
+
+    edit = CandidateEdit(
+        id="manager.py:2-5", file="manager.py", span=(2, 5),
+        before="    def CurrentDefaultDatabase(self):\n"
+               "        return 'default'\n"
+               "    def describe(self):\n"
+               "        return 'db:' + self.CurrentDefaultDatabase()",
+        after="    def GetDefaultDatabase(self):\n"
+              "        return 'default'\n"
+              "    def describe(self):\n"
+              "        return 'db:' + self.CurrentDefaultDatabase()",
+        provenance="resolver")
+    # the repair rewrites the stale call in the SAME file
+    app = RepairApplication(
+        file="manager.py",
+        new_text="class DatabaseManager:\n"
+                 "    def GetDefaultDatabase(self):\n"
+                 "        return 'default'\n"
+                 "    def describe(self):\n"
+                 "        return 'db:' + self.GetDefaultDatabase()\n",
+        mechanism="diagnostic_suggested_substitution",
+        evidence=(), changed_lines=(5,),
+        rewrites=(("CurrentDefaultDatabase", "GetDefaultDatabase"),))
+    assert repair_erases_edits(app, [edit]) == []
+
+
+def test_guard_still_declines_the_revert():
+    """Without the rewrite (the free-form revert), the after-text's
+    disappearance is a true erasure — the original P39(b) semantics."""
+    from capybase.cluster_repair import repair_erases_edits
+    from capybase.repair_graph import CandidateEdit
+
+    edit = CandidateEdit(
+        id="manager.py:2-2", file="manager.py", span=(2, 2),
+        before="    def CurrentDefaultDatabase(self):",
+        after="    def dflt(self):", provenance="resolver")
+    app = RepairApplication(
+        file="manager.py",
+        new_text="class DatabaseManager:\n"
+                 "    def CurrentDefaultDatabase(self):\n"
+                 "        return 'default'\n",
+        mechanism="typed_FREEFORM", evidence=(), changed_lines=(2,))
+    assert repair_erases_edits(app, [edit]) == ["manager.py:2-2"]
+
+
+def test_guard_call_rewrites_transform_too():
+    from capybase.cluster_repair import repair_erases_edits
+    from capybase.repair_graph import CandidateEdit
+
+    edit = CandidateEdit(
+        id="caller.py:3-3", file="caller.py", span=(3, 3),
+        before="    return m.CurrentDefaultDatabase()",
+        after="    return m.CurrentDefaultDatabase() + extra()",
+        provenance="resolver")
+    app = RepairApplication(
+        file="caller.py",
+        new_text="    return m.dflt() + extra()\n",
+        mechanism="typed_UPDATE_CALL", evidence=(), changed_lines=(3,),
+        rewrites=(("m.CurrentDefaultDatabase()", "m.dflt()"),))
+    assert repair_erases_edits(app, [edit]) == []
+
+
+def test_guard_ignores_other_files():
+    from capybase.cluster_repair import repair_erases_edits
+    from capybase.repair_graph import CandidateEdit
+
+    edit = CandidateEdit(id="other.py:1-1", file="other.py", span=(1, 1),
+                         before="a", after="b", provenance="x")
+    app = RepairApplication(file="caller.py", new_text="anything",
+                            mechanism="m", evidence=(), changed_lines=(1,))
+    assert repair_erases_edits(app, [edit]) == []

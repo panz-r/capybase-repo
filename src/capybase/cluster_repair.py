@@ -80,6 +80,12 @@ class RepairApplication:
     mechanism: str
     evidence: tuple[str, ...]
     changed_lines: tuple[int, ...]      # 1-based lines touched
+    # the (old, new) rewrites this application performs — the
+    # obligation guard transforms an edit's after-text by them before
+    # its containment check, so a CORRECT repair whose rewrite touches
+    # the edit's own lines (the stale call inside the merged region)
+    # is not falsely declined
+    rewrites: tuple[tuple[str, str], ...] = ()
 
 
 def _rewrite_identifier(text: str, old: str, new: str):
@@ -170,7 +176,8 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                         "compiler suggested" in e for e in evidence)
                         else MECH_RENAME),
                     evidence=tuple(evidence),
-                    changed_lines=tuple(changed)))
+                    changed_lines=tuple(changed),
+                    rewrites=((old, target),)))
         return apps
 
     # --- M3: declaration injection (undeclared identifier) -------------
@@ -223,3 +230,33 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                           f"target/sibling texts: {decl.strip()[:60]}"),
                 changed_lines=(insert_at + 1,)))
     return apps
+
+def repair_erases_edits(application, edits) -> list[str]:
+    """P39(b)'s obligation guard, extracted: the edit ids whose
+    INTRODUCED content the application would erase. The containment
+    check applies the application's OWN rewrites to the edit's
+    after-text first — a repair that correctly rewrites the old symbol
+    inside the edit's lines (the stale call in the merged region) is
+    legitimate; only the disappearance of content the repair cannot
+    account for (the free-form revert) is an erasure."""
+    import re as _re
+
+    erased = []
+    for e in edits:
+        if e.file != application.file:
+            continue
+        after = (e.after or "").strip()
+        if not after:
+            continue
+        expected = after
+        for old, new in application.rewrites:
+            # identifier-shaped pairs take the whole-word boundary;
+            # call-texts (ending in non-word chars like ')') have no
+            # trailing boundary — plain containment applies there
+            if _re.search(rf"\b{_re.escape(old)}\b", expected):
+                expected = _re.sub(rf"\b{_re.escape(old)}\b", new, expected)
+            elif old in expected:
+                expected = expected.replace(old, new)
+        if expected not in application.new_text:
+            erased.append(e.id)
+    return erased

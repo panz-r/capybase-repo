@@ -24459,11 +24459,11 @@ class Orchestrator:
                 # call-site updates, but may not ERASE what an
                 # attributed edit introduced (the free-form revert
                 # that fixes the gate by undoing the merge).
+                from capybase.cluster_repair import repair_erases_edits
+
                 kept = []
                 for a in applications:
-                    reverted = [e.id for e in edits
-                                if e.file == a.file and e.after.strip()
-                                and e.after.strip() not in a.new_text]
+                    reverted = repair_erases_edits(a, edits)
                     if reverted:
                         self.journal.emit(
                             "causal_repair_obligation_guard",
