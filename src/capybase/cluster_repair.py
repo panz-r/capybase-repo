@@ -34,8 +34,10 @@ MECH_SUBSTITUTION = "diagnostic_suggested_substitution"
 MECH_RENAME = "edit_rename_propagation"
 MECH_INJECTION = "declaration_injection"
 
+#: gcc/clang ("did you mean 'X';?") and python's runtime form
+#: ("Did you mean: 'X'?") — capital, colon, optional spacing.
 _DID_YOU_MEAN_RE = re.compile(
-    r"did you mean [.']{0,3}(?P<sym>[A-Za-z_]\w*)[.'?]")
+    r"[Dd]id you mean\s*:?\s*[.`'\"]*(?P<sym>[A-Za-z_]\w*)[.`'\"]?")
 _RUSTC_SIMILAR_RE = re.compile(
     r"(?:a method|an? item|a variant) with a similar name exists: "
     r"[`'\"](?P<sym>[A-Za-z_]\w*)[`'\"]")

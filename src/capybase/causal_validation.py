@@ -223,6 +223,18 @@ _PYTEST_RES_RE = re.compile(
 _BACKTICK_RE = re.compile(r"`([^`]+)`")
 _SQUOTE_RE = re.compile(r"'([^']{1,80})'")
 
+#: A python-runtime exception line (the gate's PRIMARY failure — a
+#: root cause, not driver fallout): "AttributeError: ..." etc.
+_EXC_RE = re.compile(
+    r"^[A-Za-z_][\w.]*(?:Error|Exception|Warning)\b[:\s]")
+#: The traceback position line preceding it (context, never a
+#: diagnostic itself).
+_PY_FILE_RE = re.compile(r'^\s*File "([^"]+)", line (\d+)')
+#: Member-access failure shapes — the MISSING member is the subject.
+_MEMBER_MISSING_RE = re.compile(
+    r"(?:no attribute|has no member|no member|undeclared)"
+    r"\s+[`'\"]?([A-Za-z_]\w*)")
+
 
 def _first_symbol(msg: str) -> str | None:
     """Best-effort first quoted entity — an IDENTITY component when
@@ -689,9 +701,15 @@ def parse_build_output(text: str, driver_tool: str = "generic",
     rustc_lines: list[str] = []
     link_lines: list[str] = []
     pytest_lines: list[str] = []
+    exc_lines: list[tuple[str, tuple[str, int] | None]] = []
     rest: list[str] = []
+    last_file: tuple[str, int] | None = None
     for ln in text.splitlines():
         s = ln.strip()
+        fm = _PY_FILE_RE.match(s)
+        if fm:
+            last_file = (fm.group(1), int(fm.group(2)))
+            continue
         if _GCC_DIAG_RE.match(s):
             gcc_lines.append(ln)
         elif _RUSTC_HEAD_RE.match(s) or _RUSTC_SPAN_RE.match(ln):
@@ -700,6 +718,8 @@ def parse_build_output(text: str, driver_tool: str = "generic",
             link_lines.append(ln)
         elif _PYTEST_RES_RE.match(s):
             pytest_lines.append(ln)
+        elif _EXC_RE.match(s):
+            exc_lines.append((ln, last_file))
         else:
             rest.append(ln)
     diags = []
@@ -711,6 +731,19 @@ def parse_build_output(text: str, driver_tool: str = "generic",
         diags += parse_linker_diagnostics("\n".join(link_lines), roots)
     if pytest_lines:
         diags += parse_pytest_diagnostics("\n".join(pytest_lines), roots)
+    for ln, ctx in exc_lines:
+        msg = normalize_message(ln)
+        # the SUBJECT of the failure: for member-access shapes the
+        # missing member (after "no attribute"/"has no member") — not
+        # the first quoted entity (the owner object), which would
+        # anchor repairs to the wrong name
+        mm = _MEMBER_MISSING_RE.search(msg)
+        sym = mm.group(1) if mm else _first_symbol(msg)
+        diags.append(Diagnostic(
+            tool="runtime", message=msg, symbol=sym,
+            path=(normalize_path(ctx[0], roots) if ctx else None),
+            line=(ctx[1] if ctx else None),
+            severity="error", role=ROLE_ROOT))
     for ln in rest:
         if "error" in ln.lower():
             path, line, col = parse_position_prefix(ln)

@@ -11943,6 +11943,16 @@ class Orchestrator:
                     and self._try_micro_cegis(result))
                 if _micro_repaired:
                     test_ok = True  # re-gate clean — proceed, don't escalate
+                elif (hasattr(self, "_causal_enabled")
+                      and self._causal_enabled()
+                      and self._try_causal_repair(result)):
+                    # P37: the bounded causal CEGIS loop — one more
+                    # earned chance after micro-CEGIS declines, gated on
+                    # lexicographic progress + candidate novelty. Runs
+                    # under REQUIRED gates too: it returns True only
+                    # when the same gate genuinely passes, so it can
+                    # never weaken the required policy.
+                    test_ok = True
                 else:
                     result.escalated = True
                     result.reason = (
@@ -24357,6 +24367,192 @@ class Orchestrator:
             step_index=self.step)
         return conclusion, delta
 
+    def _try_causal_repair(self, result) -> bool:
+        """P37 (S29-235): the bounded causal CEGIS loop — the cluster-
+        aware repair after micro-CEGIS declines. For each ROOT new
+        diagnostic: build the impact graph (P32), extract the bounded
+        cluster (P33), attempt the deterministic repairs (P34); only
+        when determinism declines, pose the model task (P36) and apply
+        its typed proposal under the guards. Every repaired candidate
+        re-runs the SAME gate; progress is the root-based lexicographic
+        key + candidate-fingerprint novelty (no identical candidate
+        twice); ~2 rounds; a stall escalates. Returns True only when
+        the re-gate is clean — the loop never weakens the gate."""
+        from capybase.repair_loop import (
+            LoopState, candidate_fingerprint, delta_progress_key)
+        delta = getattr(self, "_last_causal_delta", None)
+        roots = list(getattr(delta, "root_new_diagnostics", []) or [])
+        cmd = getattr(self, "_last_gate_cmd", None)
+        if not roots or not cmd:
+            return False
+        state = LoopState()
+        prev_key = delta_progress_key(delta)
+        try:
+            for _round in range(state.max_rounds):
+                merged = list(getattr(result, "units_by_path", {}) or {})
+                diag_paths = sorted({d.path for d in roots if d.path})
+                paths = sorted(set(merged) | set(diag_paths))
+                head_tree = self.git.head_oid()
+                proc = __import__("subprocess").run(
+                    ["git", "-C", str(self.git.repo), "rev-parse",
+                     "HEAD^{tree}"], capture_output=True, text=True,
+                    timeout=30)
+                tree_oid = proc.stdout.strip() if proc.returncode == 0 \
+                    else None
+                cand_texts = {}
+                target_texts = {}
+                for pth in paths:
+                    try:
+                        cand_texts[pth] = (self.git.repo / pth).read_text(
+                            encoding="utf-8", errors="replace")
+                    except OSError:
+                        cand_texts[pth] = ""
+                    if tree_oid:
+                        blob = self.git.read_blob(tree_oid, pth)
+                        target_texts[pth] = (blob or b"").decode(
+                            "utf-8", errors="replace")
+                from capybase.repair_graph import (
+                    build_repair_graph, edits_from_diffs,
+                    extract_repair_cluster)
+                from capybase.cluster_repair import attempt_cluster_repairs
+
+                edits = edits_from_diffs(target_texts, cand_texts)
+                graph = build_repair_graph(
+                    candidate_texts=cand_texts, target_texts=target_texts,
+                    edits=edits, new_diagnostics=roots)
+                applications = []
+                for d in roots:
+                    key = None
+                    for i, cand in enumerate(roots):
+                        if cand is d:
+                            key = (f"D{i}:{d.path or '?'}:"
+                                   f"{(d.symbol or '')[:40]}")
+                            break
+                    if key is None:
+                        continue
+                    cluster = extract_repair_cluster(
+                        graph, key, candidate_texts=cand_texts)
+                    if cluster is None:
+                        continue
+                    apps = attempt_cluster_repairs(
+                        cluster, graph=graph, candidate_texts=cand_texts,
+                        target_texts=target_texts, diagnostics=roots)
+                    if not apps:
+                        apps = self._causal_model_repair(
+                            cluster, graph, roots, cand_texts,
+                            target_texts)
+                    applications.extend(apps)
+                if not applications:
+                    self.journal.emit(
+                        "causal_repair_declined",
+                        {"round": state.rounds + 1,
+                         "reason": "no repair application"},
+                        step_index=self.step)
+                    return False
+                projected = dict(cand_texts)
+                for a in applications:
+                    projected[a.file] = a.new_text
+                fp = candidate_fingerprint(projected)
+                verdict = state.verdict(fp, prev_key, len(applications))
+                if verdict in ("novelty", "stall", "exhausted"):
+                    self.journal.emit(
+                        "causal_repair_stalled",
+                        {"round": state.rounds + 1, "verdict": verdict},
+                        step_index=self.step)
+                    return False
+                # apply + stage + re-gate the SAME command
+                for a in applications:
+                    self.git.write_worktree_file(
+                        a.file, a.new_text.encode("utf-8"))
+                try:
+                    self.git.stage_paths([a.file for a in applications])
+                except Exception:  # noqa: BLE001 — staging best-effort
+                    pass
+                self.journal.emit(
+                    "causal_repair_round",
+                    {"round": state.rounds + 1,
+                     "applications": [
+                         {"file": a.file, "mechanism": a.mechanism,
+                          "evidence": list(a.evidence)[:3],
+                          "lines": list(a.changed_lines)[:8]}
+                         for a in applications],
+                     "fingerprint": fp},
+                    step_index=self.step)
+                probe = StepResult(step_index=self.step)
+                ok = bool(self._run_tests("pre_continue", probe,
+                                          causal_decides=True))
+                new_delta = getattr(self, "_last_causal_delta", None)
+                new_key = (delta_progress_key(new_delta)
+                           if new_delta is not None else (0, 0, 0, 0))
+                state.record(fp, new_key)
+                self.journal.emit(
+                    "causal_repair_progress",
+                    {"round": state.rounds,
+                     "progress": [list(prev_key), list(new_key)]},
+                    step_index=self.step)
+                if ok:
+                    self.journal.emit(
+                        "causal_repair_succeeded",
+                        {"rounds": state.rounds}, step_index=self.step)
+                    # the repaired files are staged; the continue commits
+                    # them (the micro-CEGIS staging doctrine)
+                    return True
+                roots = list(getattr(
+                    getattr(self, "_last_causal_delta", None),
+                    "root_new_diagnostics", []) or roots)
+                prev_key = new_key
+            return False
+        except Exception as exc:  # noqa: BLE001 — fail-open, always
+            self.journal.emit(
+                "causal_repair_error",
+                {"error": str(exc)[:200]}, step_index=self.step)
+            return False
+
+    def _causal_model_repair(self, cluster, graph, roots, cand_texts,
+                             target_texts):
+        """P36's model task: only when determinism declined. The typed
+        proposal is applied under the guards; a malformed response is
+        an honest decline (never an edit)."""
+        client = getattr(getattr(self, "resolution_engine", None),
+                         "client", None)
+        if client is None or not callable(getattr(client, "complete",
+                                                 None)):
+            return []
+        from capybase.repair_task import (
+            apply_typed_transform, build_repair_prompt,
+            parse_transform_response)
+
+        diag = next((d for d in roots
+                     if f"D{roots.index(d)}:{d.path or '?'}:"
+                     f"{(d.symbol or '')[:40]}" == cluster.diagnostic), None)
+        if diag is None:
+            return []
+        prompt = build_repair_prompt(cluster, diag)
+        try:
+            resp = client.complete(
+                messages=[{"role": "user", "content": prompt}],
+                model=self.config.model.model, temperature=0.2,
+                max_tokens=4096, json_mode=True)
+        except Exception as exc:  # noqa: BLE001 — the model is best-effort
+            self.journal.emit(
+                "causal_repair_model_error",
+                {"error": str(exc)[:120]}, step_index=self.step)
+            return []
+        tt = parse_transform_response(getattr(resp, "text", "") or "")
+        if tt is None:
+            self.journal.emit(
+                "causal_repair_model_declined",
+                {"reason": "unparseable proposal"}, step_index=self.step)
+            return []
+        app, reason = apply_typed_transform(
+            tt, cluster, graph, cand_texts)
+        if app is None:
+            self.journal.emit(
+                "causal_repair_model_declined",
+                {"reason": reason[:120]}, step_index=self.step)
+            return []
+        return [app]
+
     def _run_tests(self, label: str, result: StepResult, *,
                    causal_decides: bool = True) -> bool:
         cmd = getattr(self.config.tests, label) if hasattr(self.config.tests, label) else None
@@ -24424,6 +24620,7 @@ class Orchestrator:
         self._last_tests_compiler_indictment = False
         self._last_tests_no_new_regression = False
         self._last_gate_new_diagnostics = None
+        self._last_causal_delta = None
         _is_build_gate = bool(_phase2_fallback_build_cmd(cmd))
         # For ``cargo test`` in a workspace (no root Cargo.toml), cargo must run
         # from a member crate's directory — it can't discover the project from
@@ -24680,6 +24877,7 @@ class Orchestrator:
                 # fallout of a root, not independent repair objectives.
                 new_only = [render_diagnostic(d)
                             for d in delta.root_new_diagnostics[:10]]
+                self._last_causal_delta = delta   # P37's loop input
                 self._last_tests_compiler_indictment = True
                 self._last_attributed_merge_errors = new_only
                 self._last_gate_cmd = cmd

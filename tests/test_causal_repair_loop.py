@@ -1,0 +1,253 @@
+"""P37+P38 (S29-235): the bounded causal CEGIS loop — wiring pins and
+the GOLDEN duckdb-0100-shape fixture, end to end through a real gate.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.candidate_ref import run_candidate_rebase
+from capybase.config import Config
+from capybase.resolution_engine import ResolutionEngine
+from capybase.repair_loop import (
+    CONTINUE,
+    DECLINED,
+    EXHAUSTED,
+    NOVELTY,
+    STALL,
+    LoopState,
+    candidate_fingerprint,
+    progress_key,
+)
+
+from tests.conftest import git
+
+
+def _config(repo: Path, gate: str) -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = gate
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    return cfg
+
+
+def _golden_repo(tmp_path: Path, name: str) -> Path:
+    """The duckdb-0100 shape in python: feat renames a method; main
+    edits the same region (the conflict); caller.py keeps the stale
+    call; the gate IMPORTS caller — the AttributeError is the real
+    cross-file diagnostic."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "manager.py").write_text(
+        "class DatabaseManager:\n"
+        "    def HasDefaultDatabase(self):\n"
+        "        return 'default'\n")
+    (repo / "caller.py").write_text(
+        "from manager import DatabaseManager\n"
+        "m = DatabaseManager()\n"
+        "print(m.HasDefaultDatabase())\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "manager.py").write_text(
+        "class DatabaseManager:\n"
+        "    def GetDefaultDatabase(self):\n"
+        "        return 'default'\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: rename Has->Get")
+    git(repo, "checkout", "-q", "main")
+    # main renames the SAME line differently -> a genuine conflict, so
+    # the model resolves it and the gate runs mid-stop (HEAD = main's
+    # tip: the pristine T whose caller still works)
+    (repo / "manager.py").write_text(
+        "class DatabaseManager:\n"
+        "    def CurrentDefaultDatabase(self):\n"
+        "        return 'default'\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: rename Has->Current")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _journal(report) -> list[dict]:
+    j = Path(report.state_path).parent / "session" / "journal.jsonl"
+    return [json.loads(ln) for ln in j.read_text().splitlines()]
+
+
+class ConflictThenRepairClient:
+    """Call 1: the conflict resolution (the rename + main's body).
+    Later calls: repair proposals (overridable)."""
+
+    def __init__(self, repair_responses: list[str] | None = None):
+        self.calls = 0
+        self.repair_asks = 0
+        self.repair_responses = list(repair_responses or [])
+
+    def complete(self, messages, *, model, temperature, max_tokens,
+                 json_mode):
+        self.calls += 1
+        prompt = messages[-1]["content"] if messages else ""
+        if "NOT a re-merge" in prompt:
+            # a repair-proposal ask
+            self.repair_asks += 1
+            if self.repair_responses:
+                return LLMResponse(text=self.repair_responses.pop(0))
+            return LLMResponse(text="not json")
+        # the conflict REGION (the def line + body — the unit's
+        # granularity), producing the renamed method
+        return LLMResponse(text=json.dumps({
+            "resolved_text": ("    def GetDefaultDatabase(self):\n"
+                              "        return 'default'"),
+            "explanation": "merge", "self_reported_confidence": 0.9}))
+
+
+GATE = "python3 caller.py"
+
+
+def test_p38_golden_deterministic_repair_end_to_end(tmp_path):
+    """THE golden fixture: conflict -> model resolves -> the gate fails
+    on the cross-file stale call (a REAL AttributeError diagnostic) ->
+    attribution -> cluster -> M2 edit-rename repair -> re-gate clean ->
+    accepted rebase. Zero model repair calls (determinism closes it)."""
+    repo = _golden_repo(tmp_path, "golden")
+    client = ConflictThenRepairClient()
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _journal(report)
+    kinds = [e["event_type"] for e in events]
+    assert "causal_validation" in kinds
+    assert "causal_repair_round" in kinds
+    assert "causal_repair_succeeded" in kinds
+    round_ev = next(e for e in events
+                    if e["event_type"] == "causal_repair_round")
+    app = round_ev["payload"]["applications"][0]
+    assert app["file"] == "caller.py"
+    assert app["mechanism"] in ("edit_rename_propagation",
+                                "diagnostic_suggested_substitution")
+    assert client.repair_asks == 0  # determinism closed it, no model ask
+    from capybase.candidate_ref import promote_candidate
+    promoted = promote_candidate(repo, approve=True)
+    assert promoted.promoted
+    # the PROMOTED BRANCH carries the repair (the worktree may sit on
+    # the pre-promotion checkout)
+    text = git(repo, "show", "feat:caller.py").stdout
+    assert "GetDefaultDatabase" in text
+    assert "HasDefaultDatabase" not in text
+
+
+def test_model_path_repair_when_determinism_declines(tmp_path):
+    """Determinism declines (the resolution changed TWO identifiers, so
+    no single-token rename); the model proposes UPDATE_CALL; the guards
+    apply it; the re-gate is clean."""
+    repo = _golden_repo(tmp_path, "modelpath")
+    # make the conflict resolution a two-identifier change so
+    # derive_rename declines
+    class TwoTokenClient(ConflictThenRepairClient):
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            prompt = messages[-1]["content"] if messages else ""
+            if "NOT a re-merge" in prompt:
+                assert "UPDATE_CALL" in prompt  # the typed vocabulary ask
+                return LLMResponse(text=json.dumps({
+                    "kind": "UPDATE_CALL", "file": "caller.py",
+                    "old_call": "m.HasDefaultDatabase()",
+                    "new_call": "m.fetch_default_db()",
+                    "rationale": "the renamed API"}))
+            self.calls += 1
+            return LLMResponse(text=json.dumps({
+                "resolved_text": ("    def fetch_default_db(self):\n"
+                                  "        return 'the-default-v2'"),
+                "explanation": "merge",
+                "self_reported_confidence": 0.9}))
+
+    client = TwoTokenClient()
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _journal(report)
+    round_ev = next(e for e in events
+                    if e["event_type"] == "causal_repair_round")
+    assert round_ev["payload"]["applications"][0]["mechanism"] == \
+        "typed_UPDATE_CALL"
+    assert "caller.py" in round_ev["payload"]["applications"][0]["file"]
+
+
+def test_stall_escalates_honestly(tmp_path):
+    """The model returns garbage: no application, the loop declines, the
+    rebase escalates — never a weakened gate."""
+    repo = _golden_repo(tmp_path, "stall")
+
+    class SuggestionProofClient(ConflictThenRepairClient):
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            prompt = messages[-1]["content"] if messages else ""
+            if "NOT a re-merge" in prompt:
+                return LLMResponse(text="garbage {")
+            return LLMResponse(text=json.dumps({
+                "resolved_text": ("    def fetch_default_db(self):\n"
+                                  "        return 'default'"),
+                "explanation": "merge",
+                "self_reported_confidence": 0.9}))
+
+    client = SuggestionProofClient(repair_responses=["garbage {"])
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model, client=client))
+    assert not report.would_succeed
+    events = _journal(report)
+    kinds = [e["event_type"] for e in events]
+    assert "causal_repair_succeeded" not in kinds
+    assert "causal_repair_declined" in kinds or \
+        "causal_repair_model_declined" in kinds
+
+
+# ---------------------------------------------------------------------------
+# The pure controller.
+# ---------------------------------------------------------------------------
+
+def test_progress_key_lexicographic_ordering():
+    assert progress_key(root_new=1, severity_weight=2) < \
+        progress_key(root_new=2, severity_weight=1)
+    assert progress_key(root_new=1, severity_weight=1) < \
+        progress_key(root_new=1, severity_weight=2)
+    assert progress_key(root_new=1, severity_weight=1,
+                        unsatisfied_obligations=0) < \
+        progress_key(root_new=1, severity_weight=1,
+                     unsatisfied_obligations=1)
+
+
+def test_loop_state_verdicts():
+    s = LoopState(max_rounds=2)
+    key0 = (1, 2, 0, 0)
+    assert s.verdict("fp1", key0, applications=1) == CONTINUE
+    s.record("fp1", key0)
+    # the same candidate again is not a second try
+    assert s.verdict("fp1", (0, 0, 0, 0), applications=1) == NOVELTY
+    # no lexicographic progress
+    assert s.verdict("fp2", (1, 2, 0, 0), applications=1) == STALL
+    assert s.verdict("fp3", (2, 4, 0, 0), applications=1) == STALL
+    # progress earns another round until the cap
+    s2 = LoopState(max_rounds=1)
+    s2.record("a", (2, 2, 0, 0))
+    assert s2.verdict("b", (1, 1, 0, 0), applications=1) == EXHAUSTED
+    # nothing produced
+    assert s.verdict("fp5", (0, 0, 0, 0), applications=0) == DECLINED
+
+
+def test_candidate_fingerprint_stability():
+    a = candidate_fingerprint({"x": "1", "y": "2"})
+    b = candidate_fingerprint({"y": "2", "x": "1"})   # order-insensitive
+    c = candidate_fingerprint({"x": "1", "y": "3"})
+    assert a == b and a != c
