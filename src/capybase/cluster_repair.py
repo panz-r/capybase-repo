@@ -96,9 +96,15 @@ def _rewrite_identifier(text: str, old: str, new: str):
 
 
 def _substitution_target(cluster: RepairCluster, graph,
-                         diagnostics: list, old: str) -> str | None:
-    """The unambiguous replacement for ``old`` from the joint evidence,
-    or None (ambiguous/unsupported declines)."""
+                         diagnostics: list, old: str):
+    """(replacement, evidence) for ``old`` from the joint evidence, or
+    (None, []) — ambiguous/unsupported declines. GUARDED: the missing
+    name must be GONE from the candidate (defined nowhere C-side) — a
+    name that still exists in C is a member-access/signature mismatch,
+    and a whole-word rewrite would corrupt its other uses (the shared-
+    method-name catch); that shape belongs to the model task (P36)."""
+    if graph.files_defining_in_candidate(old):
+        return None, []
     votes: dict[str, list[str]] = {}
     # M1: the diagnostic's own suggestion
     for d in diagnostics:
@@ -117,14 +123,16 @@ def _substitution_target(cluster: RepairCluster, graph,
     viable = {s: ev for s, ev in votes.items()
               if graph.files_defining_in_candidate(s)}
     if len(viable) != 1:
-        return None
+        return None, []
     sym, ev = next(iter(viable.items()))
-    # and the evidence must be real: store for the caller via _last_votes
-    _substitution_target.last_evidence = tuple(ev)
-    return sym
-
-
-_substitution_target.last_evidence = ()
+    if graph.files_defining(old) and not \
+            graph.files_defining_in_candidate(old):
+        removed = (f"'{old}' was removed from the candidate by the "
+                   f"attributed edit (target-side definition sites: "
+                   f"{', '.join(sorted(graph.files_defining(old)))})")
+    else:
+        removed = f"'{old}' is not defined anywhere in the candidate"
+    return sym, ev + [removed]
 
 
 def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
@@ -143,11 +151,10 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
     old = diag.symbol
 
     # --- M1/M2: the guarded substitution/rename ------------------------
-    target = _substitution_target(cluster, graph, diagnostics, old)
+    target, vote_evidence = _substitution_target(
+        cluster, graph, diagnostics, old)
     if target is not None:
-        evidence = list(_substitution_target.last_evidence) + [
-            f"'{old}' is no longer defined in the candidate "
-            f"(removed with the attributed edit)",
+        evidence = list(vote_evidence) + [
             f"'{target}' is defined in the candidate "
             f"({', '.join(sorted(graph.files_defining_in_candidate(target)))})",
         ]
@@ -166,9 +173,7 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
 
     # --- M3: declaration injection (undeclared identifier) -------------
     m = _UNDECLARED_RE.search(diag.message or "")
-    missing = m.group("q") or m.group("b") or m.group("c") if m else None
-    if not missing:
-        missing = old if _UNDECLARED_RE.search(diag.message or "") else None
+    missing = (m.group("q") or m.group("b") or m.group("c")) if m else None
     if missing:
         from capybase.verification import find_symbol_declaration_lines
 

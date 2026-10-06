@@ -234,3 +234,42 @@ def test_derive_rename_shapes():
                        before="x = 1", after="y = 2; z = 3",
                        provenance="x")
     assert derive_rename(e2) is None   # not a single-identifier rename
+
+
+def test_symbol_still_defined_elsewhere_in_candidate_declines():
+    """THE review catch: class A KEEPS HasDefaultDatabase; only class
+    M's method was renamed. The missing name still EXISTS in the
+    candidate, so a whole-word rewrite would corrupt a's legitimate
+    call — the deterministic layer must decline (member-access shape;
+    the model task is P36's)."""
+    t_mgr = ("class A:\n    def HasDefaultDatabase(self):\n"
+             "        return 1\n"
+             "class M:\n    def HasDefaultDatabase(self):\n"
+             "        return 2\n")
+    c_mgr = ("class A:\n    def HasDefaultDatabase(self):\n"
+             "        return 1\n"
+             "class M:\n    def GetDefaultDatabase(self):\n"
+             "        return 2\n")
+    caller = ("from mgr import A, M\n"
+              "def f(a, m):\n"
+              "    return a.HasDefaultDatabase() + m.HasDefaultDatabase()\n")
+    edit = CandidateEdit(id="mgr.py:5-5", file="mgr.py", span=(5, 5),
+                         before="    def HasDefaultDatabase(self):",
+                         after="    def GetDefaultDatabase(self):",
+                         provenance="resolver")
+    diag = Diagnostic(tool="gcc", message="'M' has no member "
+                      "'HasDefaultDatabase'; did you mean "
+                      "'GetDefaultDatabase'?",
+                      symbol="HasDefaultDatabase", path="caller.py", line=3)
+    texts = {"mgr.py": c_mgr, "caller.py": caller}
+    g = build_repair_graph(candidate_texts=texts,
+                           target_texts={"mgr.py": t_mgr,
+                                         "caller.py": caller},
+                           edits=[edit], new_diagnostics=[diag])
+    cl = extract_repair_cluster(g, "D0:caller.py:HasDefaultDatabase",
+                                candidate_texts=texts)
+    apps = attempt_cluster_repairs(cl, graph=g, candidate_texts=texts,
+                                   target_texts={"mgr.py": t_mgr,
+                                                 "caller.py": caller},
+                                   diagnostics=[diag])
+    assert apps == []
