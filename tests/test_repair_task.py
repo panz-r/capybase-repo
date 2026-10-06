@@ -1,0 +1,217 @@
+"""P36 (S29-235): the LLM repair problem — the prompt contract, the
+typed transformation vocabulary, and its guarded application.
+"""
+
+from __future__ import annotations
+
+import json
+
+from capybase.causal_validation import Diagnostic
+from capybase.repair_graph import (
+    CandidateEdit,
+    build_repair_graph,
+    extract_repair_cluster,
+)
+from capybase.repair_task import (
+    apply_typed_transform,
+    build_repair_prompt,
+    parse_transform_response,
+)
+
+T_MANAGER = (
+    "class DatabaseManager:\n"
+    "    def HasDefaultDatabase(self):\n"
+    "        return 'default'\n"
+)
+C_MANAGER = (
+    "class DatabaseManager:\n"
+    "    def GetDefaultDatabase(self):\n"
+    "        return 'default'\n"
+)
+T_CALLER = C_CALLER = (
+    "from manager import DatabaseManager\n"
+    "\n"
+    "def describe(m):\n"
+    "    return m.HasDefaultDatabase()\n"
+)
+
+
+def _duckdb():
+    edit = CandidateEdit(
+        id="manager.py:2-2", file="manager.py", span=(2, 2),
+        before="    def HasDefaultDatabase(self):",
+        after="    def GetDefaultDatabase(self):",
+        provenance="resolver", obligation_ids=("PC-1",))
+    texts = {"manager.py": C_MANAGER, "caller.py": C_CALLER}
+    targets = {"manager.py": T_MANAGER, "caller.py": T_CALLER}
+    diag = Diagnostic(tool="gcc", message="'DatabaseManager' has no "
+                      "member 'HasDefaultDatabase'; did you mean "
+                      "'GetDefaultDatabase'?",
+                      symbol="HasDefaultDatabase", path="caller.py", line=4)
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller.py:HasDefaultDatabase", candidate_texts=texts)
+    return cluster, g, diag, texts, targets
+
+
+def test_prompt_carries_the_r5_sections():
+    cluster, _, diag, _, _ = _duckdb()
+    p = build_repair_prompt(
+        cluster, diag,
+        obligation_notes={"PC-1": "preserve the replay-side manager "
+                                  "behavior"},
+        commit_diff="diff --git a/manager.py b/manager.py\n...")
+    for section in (
+            "## The replay obligation this repair must preserve",
+            "PC-1: preserve the replay-side manager behavior",
+            "## What the candidate introduced",
+            "before:", "after:",
+            "## The NEW diagnostic (proven candidate-caused)",
+            "HasDefaultDatabase",
+            "## The allowed repair region",
+            "why it is here",
+            "REPLACE_SYMBOL",
+            "DELETE_STALE_CALL",
+            "FREEFORM",
+            "## The broader commit diff",
+            "Propose the minimal repair now",
+    ):
+        assert section in p, f"missing prompt section: {section}"
+    # never a re-merge: the ask says so
+    assert "NOT a re-merge" in p
+
+
+def test_prompt_stays_in_cluster():
+    cluster, _, diag, texts, _ = _duckdb()
+    p = build_repair_prompt(cluster, diag)
+    assert "manager.py" in p and "caller.py" in p
+    # an unrelated file's content must not appear (there is none here —
+    # assert the allowed region lists exactly the cluster's files)
+    allowed = [ln for ln in p.splitlines() if ln.startswith("### ")]
+    assert [ln[4:].split(" ")[0] for ln in allowed] == \
+        list(cluster.file_paths)
+
+
+def test_parse_transform_response_valid_and_invalid():
+    good = ('```json\n{"kind": "REPLACE_SYMBOL", "file": "caller.py", '
+            '"symbol": "HasDefaultDatabase", "replacement": '
+            '"GetDefaultDatabase", "rationale": "the rename"}\n```')
+    tt = parse_transform_response(good)
+    assert tt is not None and tt.kind == "REPLACE_SYMBOL"
+    assert tt.symbol == "HasDefaultDatabase"
+    assert parse_transform_response(
+        '{"kind": "NUKE_EVERYTHING"}') is None      # outside vocabulary
+    assert parse_transform_response("not json at all") is None
+    assert parse_transform_response("") is None
+    assert parse_transform_response('{"kind": "FREEFORM"}') is not None
+
+
+def test_replace_symbol_applies_with_guard():
+    cluster, g, _, texts, _ = _duckdb()
+    tt = parse_transform_response(
+        '{"kind": "REPLACE_SYMBOL", "file": "caller.py", "symbol": '
+        '"HasDefaultDatabase", "replacement": "GetDefaultDatabase"}')
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.file == "caller.py"
+    assert "GetDefaultDatabase" in app.new_text
+    assert app.mechanism == "typed_REPLACE_SYMBOL"
+    assert "model-proposed" in app.evidence[0]
+
+
+def test_replace_symbol_guard_declines_live_symbols():
+    """The S29-243 lesson carried into the typed layer: an unscoped
+    rewrite of a name still defined in the candidate declines."""
+    c_mgr = ("class A:\n    def meth(self):\n        return 1\n"
+             "class M:\n    def GetDefaultDatabase(self):\n"
+             "        return 2\n")
+    caller = ("from mgr import A, M\n"
+              "def f(a, m):\n"
+              "    return a.meth() + m.GetDefaultDatabase()\n")
+    texts = {"mgr.py": c_mgr, "caller.py": caller}
+    edit = CandidateEdit(id="mgr.py:1-1", file="mgr.py", span=(1, 1),
+                         before="class A:", after="class A:",
+                         provenance="resolver")
+    diag = Diagnostic(tool="gcc", message="'A' has no member 'meth2'",
+                      symbol="meth2", path="caller.py", line=3)
+    g = build_repair_graph(candidate_texts=texts,
+                           target_texts=dict(texts), edits=[edit],
+                           new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:caller.py:meth2",
+                                     candidate_texts=texts)
+    tt = parse_transform_response(
+        '{"kind": "REPLACE_SYMBOL", "file": "caller.py", "symbol": '
+        '"meth", "replacement": "other"}')
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is None
+    assert "still defined" in reason
+    # ...but the SCOPED form applies (explicit lines are the model's
+    # assertion of exactly which occurrences are stale)
+    tt2 = parse_transform_response(
+        '{"kind": "REPLACE_SYMBOL", "file": "caller.py", "symbol": '
+        '"meth", "replacement": "other", "lines": [3]}')
+    app2, r2 = apply_typed_transform(tt2, cluster, g, texts)
+    assert app2 is not None, r2
+    assert "a.other()" in app2.new_text
+
+
+def test_update_call_and_delete_stale_call():
+    cluster, g, _, texts, _ = _duckdb()
+    tt = parse_transform_response(
+        '{"kind": "UPDATE_CALL", "file": "caller.py", "old_call": '
+        '"m.HasDefaultDatabase()", "new_call": '
+        '"m.GetDefaultDatabase()"}')
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert "m.GetDefaultDatabase()" in app.new_text
+
+    tt_del = parse_transform_response(
+        '{"kind": "DELETE_STALE_CALL", "file": "caller.py", '
+        '"old_call": "m.HasDefaultDatabase()", "new_call": ""}')
+    app2, _ = apply_typed_transform(tt_del, cluster, g, texts)
+    assert app2 is not None
+    assert "HasDefaultDatabase" not in app2.new_text
+
+    tt_missing = parse_transform_response(
+        '{"kind": "UPDATE_CALL", "file": "caller.py", "old_call": '
+        '"nope()", "new_call": "x()"}')
+    app3, r3 = apply_typed_transform(tt_missing, cluster, g, texts)
+    assert app3 is None and "not found" in r3
+
+
+def test_outside_cluster_file_rejected():
+    cluster, g, _, texts, _ = _duckdb()
+    tt = parse_transform_response(
+        '{"kind": "REPLACE_SYMBOL", "file": "outsider.py", "symbol": '
+        '"HasDefaultDatabase", "replacement": "GetDefaultDatabase"}')
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is None and "outside the repair cluster" in reason
+
+
+def test_signature_kinds_decline_honestly():
+    cluster, g, _, texts, _ = _duckdb()
+    for kind in ("EXTEND_SIGNATURE", "ADD_ARGUMENT",
+                 "CHANGE_MEMBER_ACCESS"):
+        tt = parse_transform_response(
+            '{"kind": "%s", "file": "manager.py"}' % kind)
+        app, reason = apply_typed_transform(tt, cluster, g, texts)
+        assert app is None
+        assert "P35" in reason
+
+
+def test_freeform_requires_complete_file():
+    cluster, g, _, texts, _ = _duckdb()
+    tt = parse_transform_response(
+        '{"kind": "FREEFORM", "file": "caller.py", "code": ""}')
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is None and "complete repaired file" in reason
+    fixed = C_CALLER.replace("HasDefaultDatabase", "GetDefaultDatabase")
+    tt2 = parse_transform_response(
+        json.dumps({"kind": "FREEFORM", "file": "caller.py",
+                    "code": fixed}))
+    app2, r2 = apply_typed_transform(tt2, cluster, g, texts)
+    assert app2 is not None, r2
+    assert "GetDefaultDatabase" in app2.new_text
+    assert app2.changed_lines == (4,)
+

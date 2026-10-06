@@ -1,0 +1,253 @@
+"""P36 (S29-235's order): the LLM gets a REPAIR problem, not another
+merge problem — the prompt contract, the typed transformation
+vocabulary, and its guarded application.
+
+The prompt (the draft's R5 shape): the obligation, what the candidate
+introduced (the attributed edits' before/after), the NEW root
+diagnostic, the relevant definition snippets from the cluster, the
+allowed repair region (the cluster's files — nothing else), and the
+broader commit diff — then the ask: a TYPED transformation first
+(REPLACE_SYMBOL / UPDATE_CALL / CHANGE_MEMBER_ACCESS /
+EXTEND_SIGNATURE / ADD_ARGUMENT / DELETE_STALE_CALL); free-form code
+only when no typed kind can express the repair. The model never
+regenerates already-proven portions of the merge: application is
+scoped to the cluster and guarded (the S29-243 lesson — an existence
+guard on what gets erased, or explicit line scoping).
+
+The signature/member kinds PARSE but do not yet apply deterministically:
+they are P35's gated cross-file transforms (rename/signature/API
+propagation). An honest decline routes them to free-form.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from capybase.cluster_repair import RepairApplication, _rewrite_identifier
+from capybase.repair_graph import RepairCluster
+
+
+def _rewrite_scoped(text: str, old: str, new: str, lines: tuple[int, ...]):
+    """Whole-word rewrite confined to the proposal's explicit lines —
+    the corruption guard's escape hatch (a scoped rewrite may touch a
+    name that still exists elsewhere)."""
+    rx = re.compile(rf"\b{re.escape(old)}\b")
+    wanted = set(lines)
+    out, changed = [], []
+    for i, ln in enumerate(text.splitlines(keepends=True), start=1):
+        if i in wanted and rx.search(ln):
+            changed.append(i)
+            out.append(rx.sub(new, ln))
+        else:
+            out.append(ln)
+    return "".join(out), changed
+
+#: The typed vocabulary (the draft's list verbatim).
+TYPED_KINDS = (
+    "REPLACE_SYMBOL",
+    "UPDATE_CALL",
+    "CHANGE_MEMBER_ACCESS",
+    "EXTEND_SIGNATURE",
+    "ADD_ARGUMENT",
+    "DELETE_STALE_CALL",
+    "FREEFORM",
+)
+
+#: Kinds this layer applies deterministically; the rest are P35's.
+APPLIABLE_KINDS = ("REPLACE_SYMBOL", "UPDATE_CALL", "DELETE_STALE_CALL")
+
+
+@dataclass(frozen=True)
+class TypedTransform:
+    """The model's repair proposal, typed. ``file`` must be a cluster
+    file; ``lines`` optionally scopes whole-word rewrites to explicit
+    1-based lines (the corruption guard's escape hatch)."""
+
+    kind: str
+    file: str
+    symbol: str = ""
+    replacement: str = ""
+    old_call: str = ""
+    new_call: str = ""
+    lines: tuple[int, ...] = ()
+    code: str = ""                      # FREEFORM payload
+    rationale: str = ""
+
+
+# ---------------------------------------------------------------------------
+# The prompt
+# ---------------------------------------------------------------------------
+
+_PROMPT_HEADER = """You are repairing ONE regression a merge candidate introduced.
+This is NOT a re-merge: the portions of the merge already proven correct
+must not be regenerated. Propose the MINIMAL repair for the new failure,
+expressed as ONE typed transformation if possible.
+
+Answer with STRICT JSON, one object:
+{"kind": "<one of REPLACE_SYMBOL | UPDATE_CALL | CHANGE_MEMBER_ACCESS |
+          EXTEND_SIGNATURE | ADD_ARGUMENT | DELETE_STALE_CALL | FREEFORM>",
+ "file": "<one of the allowed files>",
+ "symbol": "<identifier>, "      // REPLACE_SYMBOL: the stale identifier
+ "replacement": "<identifier>",   // REPLACE_SYMBOL: the correct identifier
+ "old_call": "<exact call text>", // UPDATE_CALL / DELETE_STALE_CALL
+ "new_call": "<replacement text>",// UPDATE_CALL ("" for DELETE_STALE_CALL)
+ "lines": [n, ...],               // optional 1-based scoping
+ "code": "<only for FREEFORM: the complete repaired file>",
+ "rationale": "<one line>"}
+
+Use FREEFORM only when no typed kind can express the repair.
+"""
+
+
+def build_repair_prompt(cluster: RepairCluster, diagnostic,
+                        *, obligation_notes: dict[str, str] | None = None,
+                        commit_diff: str = "") -> str:
+    """Assemble the R5-shaped repair prompt from the cluster's own
+    evidence — in-cluster content only."""
+    parts = [_PROMPT_HEADER]
+
+    parts.append("## The replay obligation this repair must preserve")
+    if cluster.obligations:
+        for ob in cluster.obligations:
+            note = (obligation_notes or {}).get(ob, "")
+            parts.append(f"- {ob}" + (f": {note}" if note else ""))
+    else:
+        parts.append("- (none directly linked; preserve the merged intent)")
+
+    parts.append("\n## What the candidate introduced (the attributed edits)")
+    for e in cluster.edits[:4]:
+        parts.append(f"- {e.id} ({e.provenance or 'edit'}), implementing "
+                     f"{', '.join(e.obligation_ids) or 'no obligation'}:")
+        parts.append(f"  before: {e.before[:200]}")
+        parts.append(f"  after:  {e.after[:200]}")
+
+    parts.append("\n## The NEW diagnostic (proven candidate-caused)")
+    parts.append(f"- {diagnostic.path or '?'}:{diagnostic.line or '?'}: "
+                 f"{diagnostic.message}")
+
+    parts.append("\n## The allowed repair region (cluster files; edit "
+                 "NOTHING else)")
+    for f in cluster.files:
+        parts.append(f"### {f.path} — why it is here: "
+                     f"{'; '.join(f.why)}")
+        parts.append(f.snippet)
+
+    if commit_diff:
+        parts.append("\n## The broader commit diff (context only)")
+        parts.append(commit_diff[:4000])
+
+    parts.append("\n## The symbols involved")
+    parts.append(", ".join(cluster.symbols) or "(none)")
+    parts.append("\nPropose the minimal repair now, as the JSON object.")
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# The response
+# ---------------------------------------------------------------------------
+
+def parse_transform_response(text: str) -> TypedTransform | None:
+    """Parse the JSON object (tolerating fenced code blocks); None on
+    anything malformed or a kind outside the vocabulary — garbage never
+    becomes an edit."""
+    if not text:
+        return None
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(d, dict) or d.get("kind") not in TYPED_KINDS:
+        return None
+    lines = d.get("lines") or []
+    if not isinstance(lines, list) or \
+            not all(isinstance(n, int) and n > 0 for n in lines):
+        lines = []
+    return TypedTransform(
+        kind=d["kind"],
+        file=str(d.get("file") or ""),
+        symbol=str(d.get("symbol") or ""),
+        replacement=str(d.get("replacement") or ""),
+        old_call=str(d.get("old_call") or ""),
+        new_call=str(d.get("new_call") or ""),
+        lines=tuple(lines),
+        code=str(d.get("code") or ""),
+        rationale=str(d.get("rationale") or "")[:200])
+
+
+# ---------------------------------------------------------------------------
+# Guarded application (deterministic; the model only PROPOSES)
+# ---------------------------------------------------------------------------
+
+def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
+                          graph, candidate_texts: dict[str, str],
+                          ) -> tuple[RepairApplication | None, str]:
+    """(application, reason). The cluster is the boundary: a proposal
+    naming an outside file is rejected outright (the accounting
+    verifier's class — the action layer never makes the edit)."""
+    if tt.file not in cluster.file_paths:
+        return None, f"file '{tt.file}' is outside the repair cluster"
+    text = candidate_texts.get(tt.file) or ""
+
+    if tt.kind == "REPLACE_SYMBOL":
+        if not tt.symbol or not tt.replacement:
+            return None, "REPLACE_SYMBOL needs symbol and replacement"
+        if not tt.lines and graph.files_defining_in_candidate(tt.symbol):
+            # the S29-243 guard: the name still exists in C — a whole-
+            # word rewrite would corrupt its other uses unless the
+            # proposal scopes its lines explicitly
+            return None, (f"'{tt.symbol}' is still defined in the "
+                          f"candidate; unscoped rewrite declined "
+                          f"(scope lines or use a call-level kind)")
+        if tt.lines:
+            new_lines, changed = _rewrite_scoped(
+                text, tt.symbol, tt.replacement, tt.lines)
+        else:
+            new_lines, changed = _rewrite_identifier(
+                text, tt.symbol, tt.replacement)
+        if not changed:
+            return None, f"'{tt.symbol}' not found in {tt.file}"
+        return RepairApplication(
+            file=tt.file, new_text=new_lines, mechanism=f"typed_{tt.kind}",
+            evidence=(f"model-proposed {tt.kind} '{tt.symbol}' -> "
+                      f"'{tt.replacement}'" + (f" on lines {tt.lines}"
+                                               if tt.lines else ""),
+                      tt.rationale),
+            changed_lines=tuple(changed)), ""
+
+    if tt.kind in ("UPDATE_CALL", "DELETE_STALE_CALL"):
+        if not tt.old_call:
+            return None, f"{tt.kind} needs old_call"
+        if tt.old_call not in text:
+            return None, f"call text not found in {tt.file}"
+        new_text = text.replace(tt.old_call, tt.new_call)
+        changed = [i for i, ln in enumerate(text.splitlines(), start=1)
+                   if tt.old_call in ln]
+        return RepairApplication(
+            file=tt.file, new_text=new_text, mechanism=f"typed_{tt.kind}",
+            evidence=(f"model-proposed {tt.kind}: '{tt.old_call[:60]}' -> "
+                      f"'{tt.new_call[:60] or '(removed)'}'",
+                      tt.rationale),
+            changed_lines=tuple(changed)), ""
+
+    if tt.kind == "FREEFORM":
+        if not tt.code.strip():
+            return None, "FREEFORM needs the complete repaired file"
+        changed = [i for i, (a, b) in enumerate(
+            zip(text.splitlines(), tt.code.splitlines()), start=1)
+            if a != b]
+        return RepairApplication(
+            file=tt.file, new_text=tt.code,
+            mechanism="typed_FREEFORM",
+            evidence=("model-provided complete file (free-form)",
+                      tt.rationale),
+            changed_lines=tuple(changed[:50])), ""
+
+    # CHANGE_MEMBER_ACCESS / EXTEND_SIGNATURE / ADD_ARGUMENT: parse-
+    # valid, P35's gated cross-file transforms — the honest decline
+    return None, (f"{tt.kind} is a cross-file transform (P35, gated on "
+                  f"measured misses); use a call-level kind or FREEFORM")
