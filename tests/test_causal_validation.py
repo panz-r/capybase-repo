@@ -205,6 +205,20 @@ def test_unknown_baseline_candidate_failure_is_unknown():
     assert r.conclusion is VC.VALIDATION_UNKNOWN
 
 
+def test_baseline_pass_candidate_fails_unexplained_is_regression():
+    """Row 14 generalized: rc!=0 with NO parseable diagnostics on a
+    passing baseline is candidate-caused at outcome level."""
+    r = classify_delta(ev(VO.PASS), ev(VO.FAIL, []))
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+    assert "no parseable diagnostics" in r.note
+
+
+def test_baseline_fails_candidate_unexplained_fail_stays_no_new():
+    r = classify_delta(ev(VO.FAIL, [gcc("era syntax 'box'")]),
+                       ev(VO.FAIL, []))
+    assert r.conclusion is VC.NO_NEW_REGRESSION
+
+
 # ---------------------------------------------------------------------------
 # P23: normalization — positions, paths, toolchains.
 # ---------------------------------------------------------------------------

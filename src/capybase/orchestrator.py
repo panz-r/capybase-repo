@@ -16015,7 +16015,13 @@ class Orchestrator:
         or no gate progress declines and the escalate proceeds exactly as
         before. Journaled end to end.
         """
-        errors = list(getattr(self, "_last_attributed_merge_errors", []) or [])
+        # P27 (S29-224): the CEGIS feedback is the NEW candidate-caused
+        # diagnostics only — pre-existing baseline failures never pollute
+        # a retry prompt (the causal gate stashed the delta at
+        # tests_finished). Falls back to the location-based attribution
+        # when the causal layer is off or produced nothing.
+        errors = (list(getattr(self, "_last_gate_new_diagnostics", None) or [])
+                  or list(getattr(self, "_last_attributed_merge_errors", []) or []))
         enabled = bool(getattr(self.config.future, "enable_micro_cegis", True))
         if not errors or not enabled:
             return False
@@ -24124,6 +24130,215 @@ class Orchestrator:
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)
 
+    # ------------------------------------------------------- causal gate (S29-224)
+
+    def _causal_enabled(self) -> bool:
+        """P29's INTERNAL diagnostic kill switch (never user-facing
+        experimental): the differential layer is default-ON;
+        CAPYBASE_CAUSAL_VALIDATION=0 restores the pure legacy gate."""
+        import os
+
+        return os.environ.get("CAPYBASE_CAUSAL_VALIDATION", "1") != "0"
+
+    def _toolchain_fingerprint(self) -> str:
+        """P24's cache component: the toolchain fingerprint (memoized —
+        a probe per session, best-effort, empty when nothing resolves)."""
+        import subprocess
+
+        cached = getattr(self, "_causal_toolchain_fp", None)
+        if cached is not None:
+            return cached
+        parts = []
+        for probe in (["cargo", "rustc", "--version"],
+                      ["gcc", "-dumpfullversion"],
+                      ["python3", "--version"]):
+            try:
+                proc = subprocess.run(probe, capture_output=True, text=True,
+                                      timeout=10)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    parts.append(proc.stdout.strip().splitlines()[0])
+            except Exception:  # noqa: BLE001 — best-effort
+                continue
+        fp = " | ".join(parts)
+        self._causal_toolchain_fp = fp
+        return fp
+
+    def _causal_tool_for(self, cmd: str) -> str:
+        c = (cmd or "").lower()
+        if "cargo" in c:
+            return "cargo"
+        if "pytest" in c:
+            return "pytest"
+        if any(t in c for t in ("gcc", "g++", "clang", "cc ")):
+            return "gcc"
+        if any(t in c for t in ("make", "cmake", "ninja")):
+            return "make"
+        return "generic"
+
+    def _gate_diagnostics(self, cmd: str, output: str) -> list:
+        """Parse a gate run's output into typed Diagnostics. Build-ish
+        gates also get the linker scan (undefined/duplicate symbols ride
+        compiler/make output without the word 'error'); a primary-parser
+        diagnostic whose text a linker pattern claimed is dropped so the
+        delta never double-counts one failure."""
+        from capybase.causal_validation import (
+            normalize_message, parse_diagnostics, parse_linker_diagnostics)
+        roots = (str(self.git.repo),)
+        tool = self._causal_tool_for(cmd)
+        diags = list(parse_diagnostics(output, tool, roots))
+        if tool != "pytest":
+            link = parse_linker_diagnostics(output, roots)
+            if link:
+                claimed = {normalize_message(l.message) for l in link}
+                diags = [d for d in diags
+                         if not any(c in normalize_message(d.message)
+                                    for c in claimed)]
+                diags.extend(link)
+        return diags
+
+    def _causal_outcome(self, run):
+        """(outcome, infra) for a gate run: PASS; UNKNOWN when it could
+        not run meaningfully (timeout, uninterpretable rc, no signal);
+        FAIL otherwise."""
+        from capybase.causal_validation import ValidatorOutcome
+        verdict_kind = getattr(getattr(run, "verdict", None), "kind", "")
+        output = (getattr(run, "stdout", "") or "") + \
+                 (getattr(run, "stderr", "") or "")
+        has_signal = bool(self._gate_diagnostics("", output)) or \
+            bool(getattr(run, "returncode", 1) == 1 and output.strip())
+        if run.passed:
+            return ValidatorOutcome.PASS, False
+        if getattr(run, "timed_out", False):
+            return ValidatorOutcome.UNKNOWN, False
+        if verdict_kind == "unknown" and not has_signal:
+            return ValidatorOutcome.UNKNOWN, True
+        return ValidatorOutcome.FAIL, False
+
+    def _causal_baseline_evidence(self, label: str, cmd: str, used_cwd):
+        """P24: the LAZY counterfactual — the SAME validator against the
+        pristine target T (a detached worktree at HEAD, the pre-continue
+        tree), via the SAME production runner (budget parity: a baseline
+        timeout and a candidate timeout mean the same thing). Cached by
+        (tree oid + validator + command + toolchain); only ever called
+        on a candidate FAILURE. Fail-open: None when T cannot be
+        materialized."""
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        from capybase.causal_validation import (
+            ValidationEvidence, baseline_cache_key)
+
+        tree_commit = self.git.head_oid() or ""
+        proc = subprocess.run(
+            ["git", "-C", str(self.git.repo), "rev-parse", "HEAD^{tree}"],
+            capture_output=True, text=True, timeout=30)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None, False
+        tree_oid = proc.stdout.strip()
+        key = baseline_cache_key(tree_oid, label, cmd,
+                                 self._toolchain_fingerprint())
+        cache = getattr(self, "_causal_baseline_cache", None)
+        if cache is None:
+            cache = {}
+            self._causal_baseline_cache = cache
+        if key in cache:
+            return cache[key], True
+        wt = tempfile.mkdtemp(prefix="capybase-causal-")
+        added = subprocess.run(
+            ["git", "-C", str(self.git.repo), "worktree", "add", "--detach",
+             wt, tree_commit], capture_output=True, text=True, timeout=120)
+        if added.returncode != 0:
+            shutil.rmtree(wt, ignore_errors=True)
+            return None, False
+        try:
+            cwd = wt
+            if used_cwd:
+                try:
+                    rel = os.path.relpath(str(used_cwd), str(self.git.repo))
+                    if not rel.startswith(".."):
+                        cwd = os.path.join(wt, rel)
+                except Exception:  # noqa: BLE001 — mirror best-effort
+                    pass
+            run2 = self.tests.run(cmd, cwd=cwd)
+            outcome, infra = self._causal_outcome(run2)
+            output = (getattr(run2, "stdout", "") or "") + \
+                     (getattr(run2, "stderr", "") or "")
+            ev = ValidationEvidence(
+                validator=label, command=cmd, outcome=outcome,
+                diagnostics=tuple(self._gate_diagnostics(cmd, output)),
+                tree_oid=tree_oid, toolchain=self._toolchain_fingerprint(),
+                timed_out=bool(getattr(run2, "timed_out", False)),
+                infra_failure=infra)
+            cache[key] = ev
+            return ev, False
+        finally:
+            subprocess.run(
+                ["git", "-C", str(self.git.repo), "worktree", "remove",
+                 "--force", wt], capture_output=True, timeout=60)
+            shutil.rmtree(wt, ignore_errors=True)
+
+    def _causal_gate_analysis(self, label: str, cmd: str, run, used_cwd):
+        """P25+P26+P28: classify the candidate gate against the pristine
+        target, journal BOTH interpretations from the same execution
+        (the harvest's A/B attribution), and stash P27's new-only
+        feedback on a regression. Returns (conclusion, delta) or
+        (None, None) when the layer is off."""
+        from capybase.causal_validation import (
+            Diagnostic, ValidationConclusion, ValidatorOutcome,
+            classify_delta)
+        if run.passed and getattr(run, "verdict", None) is None:
+            return None, None
+        tool = self._causal_tool_for(cmd)
+        output = (getattr(run, "stdout", "") or "") + \
+                 (getattr(run, "stderr", "") or "")
+        outcome, infra = self._causal_outcome(run)
+        from capybase.causal_validation import ValidationEvidence
+        cand = ValidationEvidence(
+            validator=label, command=cmd, outcome=outcome,
+            diagnostics=tuple(self._gate_diagnostics(cmd, output)),
+            toolchain=self._toolchain_fingerprint(),
+            timed_out=bool(getattr(run, "timed_out", False)),
+            infra_failure=infra)
+        baseline, from_cache = None, False
+        if not run.passed:
+            baseline, from_cache = self._causal_baseline_evidence(
+                label, cmd, used_cwd)
+        delta = classify_delta(baseline, cand, roots=(str(self.git.repo),))
+        conclusion = delta.conclusion
+
+        def _render(d: Diagnostic) -> str:
+            pos = f"{d.path}:{d.line}" if d.path and d.line else ""
+            if pos and d.col:
+                pos += f":{d.col}"
+            return f"{pos}: {d.message}" if pos else d.message
+
+        # P27: ONLY new candidate-caused diagnostics reach the CEGIS rung
+        if conclusion is ValidationConclusion.CANDIDATE_REGRESSION:
+            self._last_gate_new_diagnostics = [
+                _render(d) for d in delta.new_diagnostics[:10]]
+        # P28: the shadow — both interpretations, one event stream
+        self.journal.emit(
+            "causal_validation",
+            {"label": label, "command": cmd[:200],
+             "legacy_interpretation": "pass" if run.passed else "fail",
+             "causal_interpretation": conclusion.value,
+             "candidate": {"outcome": cand.outcome.value,
+                           "diagnostics": len(cand.diagnostics),
+                           "timed_out": cand.timed_out},
+             "baseline": ({"outcome": baseline.outcome.value,
+                           "diagnostics": len(baseline.diagnostics),
+                           "tree_oid": (baseline.tree_oid or "")[:12],
+                           "from_cache": from_cache} if baseline else None),
+             "new": len(delta.new_diagnostics),
+             "persistent": delta.persistent,
+             "resolved": delta.resolved,
+             "new_samples": [_render(d) for d in delta.new_diagnostics[:5]],
+             "note": delta.note[:200]},
+            step_index=self.step)
+        return conclusion, delta
+
     def _run_tests(self, label: str, result: StepResult) -> bool:
         cmd = getattr(self.config.tests, label) if hasattr(self.config.tests, label) else None
         if not cmd:
@@ -24186,6 +24401,8 @@ class Orchestrator:
         # invisible at the gate). Extract the error-carrying lines so they
         # surface in the journal and feed the attribution below.
         self._last_tests_compiler_indictment = False
+        self._last_tests_no_new_regression = False
+        self._last_gate_new_diagnostics = None
         _is_build_gate = bool(_phase2_fallback_build_cmd(cmd))
         # For ``cargo test`` in a workspace (no root Cargo.toml), cargo must run
         # from a member crate's directory — it can't discover the project from
@@ -24368,6 +24585,42 @@ class Orchestrator:
                         f"  test-continuity: passed pre-rebase, now failing: {names}"
                     )
                 )
+        # P24-P28 (S29-224): the causal/differential layer. The legacy
+        # verdict stands; on a failure the SAME validator is lazily
+        # evaluated against the pristine target T (cached by
+        # tree+command+toolchain) and the delta classifies the failure.
+        # Both interpretations ride one journal event (P28's shadow —
+        # the harvest's A/B attribution without running the corpus
+        # twice); the gate decision integrates the conclusion (P26/P29).
+        # Capability-aware: _run_tests is duck-typed by stub hosts that
+        # carry no causal layer — they run pure-legacy.
+        if hasattr(self, "_causal_enabled") and self._causal_enabled():
+            from capybase.causal_validation import ValidationConclusion
+            causal_conclusion = None
+            try:
+                causal_conclusion, _delta = self._causal_gate_analysis(
+                    label, cmd, run, test_cwd)
+            except Exception as exc:  # noqa: BLE001 — fail-open, always
+                self.journal.emit(
+                    "causal_validation_error",
+                    {"error": str(exc)[:200]}, step_index=self.step)
+            if not run.passed and causal_conclusion is \
+                    ValidationConclusion.NO_NEW_REGRESSION:
+                # P26: NO_NEW_REGRESSION is WEAKER evidence than a pass —
+                # the gate continues, recorded as exactly that (never a
+                # pass): the candidate introduced nothing the pristine
+                # target lacked, wherever the diagnostic points.
+                self._last_tests_no_new_regression = True
+                self.journal.emit(
+                    "causal_gate_continue",
+                    {"label": label, "conclusion": "NO_NEW_REGRESSION"},
+                    step_index=self.step)
+                self.out(
+                    "  " + self._warn(
+                        f"! {label} failed but introduced nothing new vs "
+                        "the pristine target — continuing "
+                        "(no-new-regression, degraded evidence)"))
+                return True
         return run.passed
 
     def _run_test_command(self, cmd: str, *, cwd: str | None = None):

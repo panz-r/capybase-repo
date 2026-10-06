@@ -489,6 +489,18 @@ def classify_delta(baseline: ValidationEvidence | None,
         return rep
 
     base_counts = fingerprint_counts(_baseline_diagnostics(base), roots)
+    if not cand_counts:
+        # a failure with NO parseable diagnostics: outcome-level evidence.
+        # On a PASSING baseline the failure itself is candidate-caused
+        # (the draft's timeout row, generalized to any unexplained
+        # failure); on a failing baseline there is nothing new to claim.
+        if base.outcome is ValidatorOutcome.PASS:
+            rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
+            rep.note = ("the candidate failed a validator the baseline "
+                        "passed; no parseable diagnostics")
+        else:
+            rep.conclusion = ValidationConclusion.NO_NEW_REGRESSION
+        return rep
     new_fps: set[DiagnosticFingerprint] = set()
     for fp in set(cand_counts) | set(base_counts):
         c, b = cand_counts.get(fp, 0), base_counts.get(fp, 0)
