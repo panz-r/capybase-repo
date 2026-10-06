@@ -197,6 +197,9 @@ class RepairGraph:
         self._includes: dict[str, set[str]] = {}  # file -> files it includes
         self._included_by: dict[str, set[str]] = {}  # file -> its includers
         self._edit_meta: dict[str, CandidateEdit] = {}
+        # (file, symbol) -> 0-based inclusive entity span, for cluster
+        # snippet selection; candidate side wins, target side fills gaps
+        self._entity_spans: dict[tuple[str, str], tuple[int, int]] = {}
 
     # -- construction -----------------------------------------------------
 
@@ -354,6 +357,7 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
         g._referenced[f] = set(_references(text, lang))
         for ent in (_entities(text, lang) or []):
             g._defined[f].add(ent.name)
+            g._entity_spans.setdefault((f, ent.name), ent.span)
             g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                        g.add_node(NODE_SYMBOL, ent.name),
                        provenance=f"{ent.kind} {ent.name} @{ent.span}")
@@ -367,6 +371,7 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
                 if ent.name in g._defined[f]:
                     continue
                 g._defined[f].add(ent.name)
+                g._entity_spans.setdefault((f, ent.name), ent.span)
                 g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                            g.add_node(NODE_SYMBOL, ent.name),
                            provenance=f"target-only: {ent.kind} {ent.name} "
@@ -467,3 +472,161 @@ def _mentioned_symbols(d, all_symbols: set[str]) -> set[str]:
 
 def render_short(d) -> str:
     return f"{d.path or '?'}:{d.line or '?'}: {(d.message or '')[:60]}"
+
+
+# ---------------------------------------------------------------------------
+# P33 (S29-235's order): bounded RepairCluster extraction — from a ROOT
+# diagnostic, a SMALL problem with every file's presence explained.
+# ---------------------------------------------------------------------------
+
+#: Cluster selection defaults (the draft's "cap aggressively": the point
+#: is a problem SMALLER than the merge originally was).
+DEFAULT_MAX_FILES = 6
+DEFAULT_CONTEXT_BUDGET = 12_000
+DEFAULT_MAX_DISTANCE = 2
+_SNIPPET_CONTEXT_LINES = 3
+
+
+@dataclass(frozen=True)
+class ClusterFile:
+    """One file's membership in the cluster — with its WHY (the edge
+    provenance that justified inclusion) and its selected snippet."""
+
+    path: str
+    why: tuple[str, ...]
+    snippet: str
+
+
+@dataclass
+class RepairCluster:
+    diagnostic: str
+    symbols: tuple[str, ...]             # the mentioned symbols involved
+    edits: tuple[CandidateEdit, ...]     # likely-causing, ranked
+    obligations: tuple[str, ...]
+    residuals: tuple[str, ...]
+    files: tuple[ClusterFile, ...]       # capped; every entry justified
+    context_chars: int                   # the budget actually spent
+    capped: bool                         # True if any cap truncated
+
+    @property
+    def file_paths(self) -> tuple[str, ...]:
+        return tuple(f.path for f in self.files)
+
+
+def _merge_spans(spans) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for s, e in sorted(spans):
+        if out and s <= out[-1][1] + _SNIPPET_CONTEXT_LINES:
+            out[-1] = (out[-1][0], max(out[-1][1], e))
+        else:
+            out.append((s, e))
+    return out
+
+
+def extract_repair_cluster(
+    g: RepairGraph, diag_key: str,
+    *, candidate_texts: dict[str, str],
+    max_files: int = DEFAULT_MAX_FILES,
+    context_budget: int = DEFAULT_CONTEXT_BUDGET,
+    max_distance: int = DEFAULT_MAX_DISTANCE,
+) -> RepairCluster | None:
+    """Walk from a ROOT diagnostic toward changed entities and
+    unresolved obligations; return the bounded cluster.
+
+    Priority (the repair needs the failure site AND the change site):
+    1. the diagnostic's own file (OCCURS_IN);
+    2. the files of the top attributed edits (rank order);
+    3. other definition sites of mentioned symbols (include-distance
+       <= max_distance from the diagnostic's file);
+    Lexical coincidence (a file that merely references a mentioned
+    symbol, with no definition, edit, or include path) never enters
+    while a cap holds. Snippets: the relevant entity spans + edit
+    spans with context lines, truncated to the budget in priority
+    order.
+    """
+    diag = g.nodes.get((NODE_DIAGNOSTIC, diag_key))
+    if diag is None:
+        return None
+    mentioned = g.symbols_mentioned_by(diag_key)
+    occurs = [e.dst.key for e in g._out.get(diag, [])
+              if e.kind == EDGE_OCCURS_IN]
+    attributions = g.attribute(diag_key)
+    ranked_edits = [g._edit_meta[a.edit] for a in attributions
+                    if a.edit in g._edit_meta]
+
+    order: list[str] = []
+    why: dict[str, list[str]] = {}
+    capped = False
+
+    def _include(path: str, reason: str) -> None:
+        if path not in why:
+            why[path] = []
+            order.append(path)
+        if reason not in why[path]:
+            why[path].append(reason)
+
+    for f in occurs:
+        _include(f, f"diagnostic OCCURS_IN {f}")
+    for a in attributions:
+        edit = g._edit_meta.get(a.edit)
+        if edit is None:
+            continue
+        for reason in a.reasons:
+            _include(edit.file, f"attributed edit {a.edit}: {reason}")
+    for sym in sorted(mentioned):
+        for f in sorted(g.files_defining(sym)):
+            within = bool(set(occurs) & g.files_including(f)) or f in occurs
+            if within or any(e.file == f for e in ranked_edits):
+                _include(f, f"DEFINES {sym} (within include distance "
+                          f"<= {max_distance})")
+            else:
+                capped = True  # a definition site outside the distance cap
+
+    # apply the file cap in priority order
+    if len(order) > max_files:
+        capped = True
+        order = order[:max_files]
+
+    obligations: list[str] = []
+    for e in ranked_edits:
+        for ob in g.obligations_for(e.id):
+            if ob not in obligations:
+                obligations.append(ob)
+    residuals = [e.src.key for e in g.edges if e.kind == EDGE_MAPPED_FROM
+                 and e.dst.key in order]
+
+    budget_left = context_budget
+    files: list[ClusterFile] = []
+    for path in order:
+        text = candidate_texts.get(path) or ""
+        lines = text.splitlines()
+        spans = []
+        for sym in mentioned:
+            sp = g._entity_spans.get((path, sym))
+            if sp is not None:
+                spans.append(sp)
+        for e in ranked_edits:
+            if e.file == path:
+                spans.append((e.span[0] - 1, e.span[1] - 1))
+        regions = _merge_spans(spans) or [(0, min(len(lines) - 1,
+                                                  2 * _SNIPPET_CONTEXT_LINES))]
+        snippet_lines: list[str] = []
+        for s, ee in regions:
+            lo = max(0, s - _SNIPPET_CONTEXT_LINES)
+            hi = min(len(lines) - 1, ee + _SNIPPET_CONTEXT_LINES)
+            snippet_lines.extend(
+                f"{i + 1:5d}: {lines[i]}" for i in range(lo, hi + 1))
+        snippet = "\n".join(snippet_lines)
+        if len(snippet) > budget_left:
+            snippet = snippet[:max(0, budget_left)]
+            capped = True
+        budget_left -= len(snippet)
+        files.append(ClusterFile(path=path, why=tuple(why[path]),
+                                 snippet=snippet))
+    return RepairCluster(
+        diagnostic=diag_key, symbols=tuple(sorted(mentioned)),
+        edits=tuple(ranked_edits[:max_files]),
+        obligations=tuple(obligations), residuals=tuple(residuals),
+        files=tuple(files),
+        context_chars=context_budget - max(0, budget_left),
+        capped=capped)
