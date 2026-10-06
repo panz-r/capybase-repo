@@ -8627,6 +8627,17 @@ class Orchestrator:
         Only fires when tests are required AND a real test command is configured
         (not the ``true`` no-op) — otherwise there's no way to discriminate.
         """
+        # CAPYBASE_DISABLE_TEST_GATED_SIDE=1 disables the picker
+        # (the CAPYBASE_DISABLE_TAKEOVER precedent): A/B attribution
+        # and repair-arc fixtures that must exercise the
+        # resolver->gate->loop path rather than a verbatim-side
+        # acceptance.
+        import os as _os_side
+
+        if _os_side.environ.get(
+                "CAPYBASE_DISABLE_TEST_GATED_SIDE", "") == "1":
+            return None
+
         # Scope guard: only when the test gate is real (required + a non-trivial
         # command). The no-op ``true`` shim can't discriminate, so decline.
         # Resolve which test command to probe with: prefer ``pre_continue`` (the
@@ -24444,11 +24455,31 @@ class Orchestrator:
                             cluster, graph, roots, cand_texts,
                             target_texts)
                     applications.extend(apps)
+                # P39(b): the obligation guard — a repair may ADD
+                # call-site updates, but may not ERASE what an
+                # attributed edit introduced (the free-form revert
+                # that fixes the gate by undoing the merge).
+                kept = []
+                for a in applications:
+                    reverted = [e.id for e in edits
+                                if e.file == a.file and e.after.strip()
+                                and e.after.strip() not in a.new_text]
+                    if reverted:
+                        self.journal.emit(
+                            "causal_repair_obligation_guard",
+                            {"round": state.rounds + 1, "file": a.file,
+                             "mechanism": a.mechanism,
+                             "erased_edits": reverted[:3]},
+                            step_index=self.step)
+                        continue
+                    kept.append(a)
+                applications = kept
                 if not applications:
                     self.journal.emit(
                         "causal_repair_declined",
                         {"round": state.rounds + 1,
-                         "reason": "no repair application"},
+                         "reason": "no repair application "
+                                   "(obligation guard)"},
                         step_index=self.step)
                     return False
                 projected = dict(cand_texts)

@@ -25,6 +25,17 @@ from capybase.repair_loop import (
 from tests.conftest import git
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_side_picker(monkeypatch):
+    """These fixtures exercise the resolver -> gate -> causal-loop
+    path; the side-picker would otherwise legitimately accept main's
+    verbatim side (its tree is consistent) and bypass the arc."""
+    monkeypatch.setenv("CAPYBASE_DISABLE_TEST_GATED_SIDE", "1")
+
+
 def _config(repo: Path, gate: str) -> Config:
     cfg = Config()
     cfg.model.model = "fake"
@@ -62,15 +73,20 @@ def _golden_repo(tmp_path: Path, name: str) -> Path:
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "feat: rename Has->Get")
     git(repo, "checkout", "-q", "main")
-    # main renames the SAME line differently -> a genuine conflict, so
-    # the model resolves it and the gate runs mid-stop (HEAD = main's
-    # tip: the pristine T whose caller still works)
+    # main renames the method AND its own caller (its tree stays
+    # consistent): feat's replayed rename then conflicts on the def
+    # line, and the model's merged resolution leaves the REBASED caller
+    # (main's name) stale — the cross-file break, with a clean T
     (repo / "manager.py").write_text(
         "class DatabaseManager:\n"
         "    def CurrentDefaultDatabase(self):\n"
         "        return 'default'\n")
+    (repo / "caller.py").write_text(
+        "from manager import DatabaseManager\n"
+        "m = DatabaseManager()\n"
+        "print(m.CurrentDefaultDatabase())\n")
     git(repo, "add", "-A")
-    git(repo, "commit", "-qm", "main: rename Has->Current")
+    git(repo, "commit", "-qm", "main: rename Has->Current everywhere")
     git(repo, "checkout", "-q", "feat")
     return repo
 
@@ -159,13 +175,13 @@ def test_model_path_repair_when_determinism_declines(tmp_path):
                 assert "UPDATE_CALL" in prompt  # the typed vocabulary ask
                 return LLMResponse(text=json.dumps({
                     "kind": "UPDATE_CALL", "file": "caller.py",
-                    "old_call": "m.HasDefaultDatabase()",
-                    "new_call": "m.fetch_default_db()",
+                    "old_call": "m.CurrentDefaultDatabase()",
+                    "new_call": "m.dflt()",
                     "rationale": "the renamed API"}))
             self.calls += 1
             return LLMResponse(text=json.dumps({
-                "resolved_text": ("    def fetch_default_db(self):\n"
-                                  "        return 'the-default-v2'"),
+                "resolved_text": ("    def dflt(self):\n"
+                                  "        return 'x'"),
                 "explanation": "merge",
                 "self_reported_confidence": 0.9}))
 
@@ -195,8 +211,8 @@ def test_stall_escalates_honestly(tmp_path):
             if "NOT a re-merge" in prompt:
                 return LLMResponse(text="garbage {")
             return LLMResponse(text=json.dumps({
-                "resolved_text": ("    def fetch_default_db(self):\n"
-                                  "        return 'default'"),
+                "resolved_text": ("    def dflt(self):\n"
+                                  "        return 'x'"),
                 "explanation": "merge",
                 "self_reported_confidence": 0.9}))
 
@@ -271,3 +287,91 @@ def test_candidate_fingerprint_stability():
     b = candidate_fingerprint({"y": "2", "x": "1"})   # order-insensitive
     c = candidate_fingerprint({"x": "1", "y": "3"})
     assert a == b and a != c
+
+
+# ---------------------------------------------------------------------------
+# P39's remaining adversarial pair.
+# ---------------------------------------------------------------------------
+
+def _compound_gate() -> str:
+    """Y first (the cross-file python break), X after (the non-era
+    pre-existing flag failure baked into main)."""
+    return ("sh -c 'python3 caller.py && { grep -q KEEP flag.txt || "
+            "{ echo \"error: PRE-EXISTING flag gate is broken\"; "
+            "exit 1; }; }'")
+
+
+def test_p39a_x_plus_y_repaired_to_exactly_x(tmp_path):
+    """baseline T fails X; the candidate fails X+Y (the compound gate
+    short-circuits at Y); the repair removes Y; the re-gate fails
+    EXACTLY X -> NO_NEW_REGRESSION (P30's doctrine) carries the
+    degraded continue -> the loop succeeds and the rebase completes
+    with Y gone and X honestly inherited from main."""
+    repo = _golden_repo(tmp_path, "p39a")
+    # bake the non-era pre-existing failure into MAIN (T)
+    git(repo, "checkout", "-q", "main")
+    (repo / "flag.txt").write_text("BREAK\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: flag BREAK")
+    git(repo, "checkout", "-q", "feat")
+    client = ConflictThenRepairClient()
+    cfg = _config(repo, _compound_gate())
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _journal(report)
+    kinds = [e["event_type"] for e in events]
+    assert "causal_repair_succeeded" in kinds
+    assert "causal_gate_continue" in kinds      # the X-only degraded path
+    from capybase.candidate_ref import promote_candidate
+    assert promote_candidate(repo, approve=True).promoted
+    text = git(repo, "show", "feat:caller.py").stdout
+    assert "GetDefaultDatabase" in text         # Y repaired
+    assert git(repo, "show", "feat:flag.txt").stdout.strip() == "BREAK"
+
+
+def test_p39b_obligation_violating_repair_fails(tmp_path):
+    """The repair fixes the NEW diagnostic by REVERTING the merge (a
+    FREEFORM manager.py back at the old API — the gate passes, the
+    replay obligation is erased). The obligation guard must decline
+    the application; the rebase escalates — never a silent intent
+    loss."""
+    repo = _golden_repo(tmp_path, "p39b")
+
+    class RevertingClient(ConflictThenRepairClient):
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            prompt = messages[-1]["content"] if messages else ""
+            if "NOT a re-merge" in prompt:
+                assert "FREEFORM" in prompt
+                return LLMResponse(text=json.dumps({
+                    "kind": "FREEFORM", "file": "manager.py",
+                    # reverting to MAIN's API fixes the gate by undoing
+                    # the merged rename — the obligation violation
+                    "code": ("class DatabaseManager:\n"
+                             "    def CurrentDefaultDatabase(self):\n"
+                             "        return 'default'\n"),
+                    "rationale": "make the caller work again"}))
+            return LLMResponse(text=json.dumps({
+                # a suggestion-proof rename so determinism declines and
+                # the model task is posed
+                "resolved_text": ("    def dflt(self):\n"
+                                  "        return 'x'"),
+                "explanation": "merge",
+                "self_reported_confidence": 0.9}))
+
+    client = RevertingClient()
+    cfg = _config(repo, GATE)
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert not report.would_succeed           # the honest escalation
+    events = _journal(report)
+    kinds = [e["event_type"] for e in events]
+    assert "causal_repair_obligation_guard" in kinds
+    assert "causal_repair_succeeded" not in kinds
+    # and the source branch was never touched (feat's own rename
+    # stands; the candidate was discarded on escalation)
+    text = git(repo, "show", "feat:manager.py").stdout
+    assert "GetDefaultDatabase" in text and "dflt" not in text
