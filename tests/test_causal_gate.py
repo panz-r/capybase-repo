@@ -179,3 +179,10 @@ def test_baseline_cache_hits_on_the_second_call(tmp_path):
     assert ev1.tree_oid == ev2.tree_oid
     _, cached3 = orch._causal_baseline_evidence("pre_continue", "true -v", None)
     assert cached3 is False
+    # the cwd is part of the relevant environment (a multi-crate repo's
+    # probe can compute a different test_cwd for the SAME tree)
+    sub = repo / "crates" / "a"
+    sub.mkdir(parents=True, exist_ok=True)
+    _, cached4 = orch._causal_baseline_evidence(
+        "pre_continue", "true", str(sub))
+    assert cached4 is False

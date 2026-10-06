@@ -24239,8 +24239,13 @@ class Orchestrator:
         if proc.returncode != 0 or not proc.stdout.strip():
             return None, False
         tree_oid = proc.stdout.strip()
-        key = baseline_cache_key(tree_oid, label, cmd,
-                                 self._toolchain_fingerprint())
+        # The cwd is part of the relevant environment (the draft's cache
+        # identity): a multi-crate repo's side-picker probe can compute a
+        # different test_cwd than the step gate for the SAME tree — without
+        # it, the probe would reuse a baseline run from the wrong crate dir.
+        key = baseline_cache_key(
+            tree_oid, label, cmd, self._toolchain_fingerprint(),
+            env={"causal_cwd": str(used_cwd or "")})
         cache = getattr(self, "_causal_baseline_cache", None)
         if cache is None:
             cache = {}
@@ -24289,7 +24294,7 @@ class Orchestrator:
         the caller's tail. Returns (conclusion, delta) or (None, None)
         when the layer is off."""
         from capybase.causal_validation import (
-            ValidationConclusion, classify_delta, render_diagnostic)
+            classify_delta, render_diagnostic)
         if run.passed and getattr(run, "verdict", None) is None:
             return None, None
         tool = self._causal_tool_for(cmd)
