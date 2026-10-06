@@ -103,6 +103,20 @@ def test_delete_immediately_before_insertion_composes():
     assert out.lines == ("a1", "a4", "X", "a6", "a7")
 
 
+def test_delete_immediately_after_insertion_point_composes():
+    """The boundary case's MIRROR (the other predicate corner): upstream
+    deletes the line the replay's insertion anchors BEFORE — the
+    deletion sits immediately AFTER the insertion point. The insertion's
+    left neighbor is the deleted line, so X must anchor to the
+    SURVIVING successor (the order-bearing coordinate trap): X lands
+    before a5, not lost at the deletion seam."""
+    out = _compose(["a1", "a4", "a5", "a6", "a7"],
+                   ["a1", "a5", "a6", "a7"],                # upstream: -a4
+                   ["a1", "a4", "X", "a5", "a6", "a7"])     # replay: +X after a4
+    assert out.verdict is ComposeVerdict.COMPOSED
+    assert out.lines == ("a1", "X", "a5", "a6", "a7")
+
+
 def test_insertion_adjacent_to_replaced_block_composes():
     # insertion at the boundary immediately AFTER a replaced block —
     # footprint closure does not collide (before/after are disjoint)
