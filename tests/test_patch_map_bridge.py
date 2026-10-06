@@ -106,8 +106,8 @@ def _events(report) -> list[dict]:
 
 def test_kill_switch_disables_the_bridge(tmp_path, monkeypatch):
     """The coarse switch kills the whole active layer — evidence and
-    events both (the documented P21 semantics direction)."""
-    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    events both (the documented P21 semantics)."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
     repo = _bridge_repo(tmp_path / "off")
     client = MergingClient()
     report = run_candidate_rebase(

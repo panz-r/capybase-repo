@@ -28,14 +28,14 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def _no_patch_map_transport(monkeypatch):
-    # P12: the default-on rescue intercepts fully-eligible conflicts
-    # before the resolver engages; THIS suite tests the resolver's own
-    # machinery (the transport's designated fall-through), so it runs
-    # with the documented kill switch on.
+def _no_patch_map(monkeypatch):
+    # P21's coarse kill switch: the whole patch-map layer (shadow
+    # passes + the rescue) is default-ON; THIS suite tests the
+    # resolver's own machinery (the layer's designated fall-through),
+    # so it runs with the layer off.
     import os
 
-    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
 
 
 def _unit(

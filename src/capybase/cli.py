@@ -250,12 +250,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-patch-map",
         action="store_true",
         dest="no_patch_map",
-        help="disable the patch-map conflict rescue (the strict "
-             "whole-commit transport attempted when git conflicts); "
-             "the rescue is default-ON and fail-open — this switch is "
-             "the permanent kill switch for baseline A/B and for "
-             "answering 'is this regression the patch adaptation "
-             "layer?'",
+        help="disable the patch-map layer ENTIRELY (the shadow passes, "
+             "the strict whole-commit transport rescue, partial "
+             "transport, and the mapped-evidence bridge — all "
+             "default-ON and fail-open); the coarse kill switch for "
+             "baseline A/B and for answering 'is this regression the "
+             "patch adaptation layer?'",
     )
     rb_p.add_argument(
         "--candidate",
@@ -1233,14 +1233,17 @@ def _dispatch_rebase(args, config, orch):
     # legacy mutate-and-abort path; --dry-run stays the throwaway
     # rehearsal; an explicit --candidate is still accepted (no-op
     # equivalent of the new default).
+    # P21: the consolidated coarse kill switch — --no-patch-map
+    # disables the WHOLE patch-map layer (the shadow passes, the
+    # transport rescue, partial transport, the bridge evidence), not
+    # just the rescue. Set before the mode dispatch so every path
+    # (candidate / dry-run / in-place) honors it.
+    if getattr(args, "no_patch_map", False):
+        import os
+
+        os.environ["CAPYBASE_PATCH_MAP"] = "0"
     if not getattr(args, "in_place", False) and not (
             getattr(args, "dry_run", False)):
-        if getattr(args, "no_patch_map", False):
-            # the kill switch: the rescue is default-ON; this is its
-            # operational off switch (P12)
-            import os
-
-            os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
         from capybase.candidate_ref import run_candidate_rebase
         report = run_candidate_rebase(
             config, repo=args.repo, target=args.target,

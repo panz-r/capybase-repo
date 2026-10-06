@@ -10240,20 +10240,31 @@ class Orchestrator:
             return ConflictChainReport()
 
     def _patch_map_enabled(self) -> bool:
+        """P21: the layer's master switch, DEFAULT-ON — the M3 draft's
+        intended defaults are what the corpus-scale evaluation tests.
+        CAPYBASE_PATCH_MAP=0 (or the CLI's --no-patch-map) is the ONE
+        coarse kill switch: the shadow passes (P6a/P6b), the transport
+        rescue (P10), partial transport (P17b), and the bridge
+        evidence (P16) all die with it — the one-switch answer to "is
+        this regression the patch adaptation layer?"."""
         import os
 
-        return os.environ.get("CAPYBASE_PATCH_MAP", "0") == "1"
+        return os.environ.get("CAPYBASE_PATCH_MAP", "1") != "0"
 
     def _patch_map_transport_enabled(self) -> bool:
         """P12: the conflict rescue is DEFAULT-ON (the strict
         whole-commit transport, fail-open to the existing resolver on
-        anything less than full eligibility). The permanent kill
-        switch: CAPYBASE_PATCH_MAP_TRANSPORT=0 (or the CLI's
-        --no-patch-map) — an auto-rebase system must always be able to
-        answer "is this regression the patch adaptation layer?" with a
+        anything less than full eligibility). P21: subordinate to the
+        layer's coarse switch — CAPYBASE_PATCH_MAP=0 kills the whole
+        layer, this included; CAPYBASE_PATCH_MAP_TRANSPORT=0 remains
+        the FINE diagnostic (the rescue alone off, the shadow evidence
+        stays) — an auto-rebase system must always be able to answer
+        "is this regression the patch adaptation layer?" with a
         one-switch A/B."""
         import os
 
+        if not self._patch_map_enabled():
+            return False
         return os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT", "1") != "0"
 
     def _shadow_emit(self, event: str, payload: dict, step: int) -> None:

@@ -132,13 +132,14 @@ def _bucket_repo(tmp_path: Path, name: str, base: str, feat: str,
 
 
 def _run(repo: Path, client, *, transport: bool):
-    """transport=False pins the KILL SWITCH (the true baseline);
-    transport=True is the default-on behavior (the env unset)."""
+    """transport=False pins the COARSE kill switch (the whole layer
+    off — the true baseline, P21's consolidated semantics);
+    transport=True is the default-on behavior (the flag explicitly
+    set, the corpus-scale evaluation's intended defaults)."""
     import os
 
-    old = os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT")
-    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0" if not transport \
-        else "1"
+    old = os.environ.get("CAPYBASE_PATCH_MAP")
+    os.environ["CAPYBASE_PATCH_MAP"] = "0" if not transport else "1"
     try:
         report = run_candidate_rebase(
             _config(repo), repo, "main",
@@ -146,9 +147,9 @@ def _run(repo: Path, client, *, transport: bool):
                                                client=client))
     finally:
         if old is None:
-            os.environ.pop("CAPYBASE_PATCH_MAP_TRANSPORT", None)
+            os.environ.pop("CAPYBASE_PATCH_MAP", None)
         else:
-            os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = old
+            os.environ["CAPYBASE_PATCH_MAP"] = old
     return report
 
 

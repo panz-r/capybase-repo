@@ -196,6 +196,8 @@ def test_partial_transport_installs_end_to_end(tmp_path):
 
 
 def test_kill_switch_disables_partial_transport(tmp_path):
+    """P21's coarse switch: CAPYBASE_PATCH_MAP=0 kills the partial
+    transport with the rest of the layer."""
     from capybase.adapters.llm_openai import LLMResponse
     from capybase.candidate_ref import run_candidate_rebase
     from capybase.config import Config
@@ -218,14 +220,14 @@ def test_kill_switch_disables_partial_transport(tmp_path):
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
     cfg.features.structural_resolution = False
-    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    os.environ["CAPYBASE_PATCH_MAP"] = "0"
     try:
         report = run_candidate_rebase(
             cfg, repo, "main",
             resolution_engine=ResolutionEngine(cfg.model,
                                                client=ResolvingClient()))
     finally:
-        del os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"]
+        del os.environ["CAPYBASE_PATCH_MAP"]
     assert report.would_succeed, report.summary()
     from pathlib import Path as P
     journal = P(report.state_path).parent / "session" / "journal.jsonl"

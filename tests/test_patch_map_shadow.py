@@ -1,10 +1,12 @@
 """P6a/P6b: the shadow integration (CAPYBASE_PATCH_MAP).
 
-The shadow pass is READ-ONLY and ADVISORY: flag-on runs produce
-`patch_map` / `patch_map_conflict` journal events and report files,
-and must not change outcomes. P6a maps every source commit against
-the target tip (up-front); P6b maps the stopped commit against the
-TRUE rebased HEAD at conflict time (the headline metric's source).
+The shadow pass is READ-ONLY and ADVISORY: runs produce `patch_map` /
+`patch_map_conflict` journal events and report files, and must not
+change outcomes. P6a maps every source commit against the target tip
+(up-front); P6b maps the stopped commit against the TRUE rebased HEAD
+at conflict time (the headline metric's source). DEFAULT-ON since
+P21's consolidation (the M3 draft's intended defaults);
+CAPYBASE_PATCH_MAP=0 is the coarse kill switch (the whole layer).
 """
 
 from __future__ import annotations
@@ -90,20 +92,40 @@ def test_shadow_series_events_and_reports(
     assert data["mapped_changes"]
 
 
-def test_shadow_off_by_default(py_repo_before_rebase):
-    """The SERIES flag is OFF by default: no patch_map (up-front) events
-    and no report dir. The transport rescue's conflict events are a
-    different feature (default-on since P12) and do not count here."""
+def test_shadow_on_by_default(py_repo_before_rebase):
+    """P21: the SERIES flag is ON by default (the M3 draft's intended
+    defaults, what the corpus-scale evaluation tests) — the up-front
+    pass journals patch_map events with NO env set. The transport
+    rescue's conflict events are a different feature and do not count
+    here."""
     repo = py_repo_before_rebase["repo"]
     engine = ResolutionEngine(
         _config(repo).model,
         client=CyclingClient([_payload(py_repo_before_rebase["merged_block"])]))
     report = run_candidate_rebase(
         _config(repo), repo, "main", resolution_engine=engine)
-    assert report.would_succeed
+    assert report.would_succeed, report.summary()
     events = [e for e in _journal_events(report)
               if e.get("event_type") == "patch_map"]
-    assert events == []
+    assert events, "the shadow pass must be default-ON (P21)"
+
+
+def test_coarse_switch_disables_the_shadow(
+        py_repo_before_rebase, monkeypatch):
+    """P21's coarse kill switch: CAPYBASE_PATCH_MAP=0 (the CLI's
+    --no-patch-map) kills the shadow passes with the rest of the
+    layer — no up-front events, no at-conflict events."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
+    repo = py_repo_before_rebase["repo"]
+    engine = ResolutionEngine(
+        _config(repo).model, client=FailingClient())
+    report = run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine)
+    assert report.escalated  # the resolver took it, as ever
+    events = _journal_events(report)
+    assert not [e for e in events if e.get("event_type") == "patch_map"]
+    assert not [e for e in events
+                if e.get("event_type") == "patch_map_conflict"]
 
 
 def test_shadow_conflict_event_at_conflict_time(

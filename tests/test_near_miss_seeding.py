@@ -28,12 +28,12 @@ import os
 
 
 @pytest.fixture(autouse=True)
-def _no_patch_map_transport(monkeypatch):
-    # P12: the default-on rescue intercepts fully-eligible conflicts
-    # before the resolver engages; THIS suite tests the near-miss
-    # seeding flow (the transport's designated fall-through), so it
-    # runs with the documented kill switch on.
-    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+def _no_patch_map(monkeypatch):
+    # P21's coarse kill switch: the whole patch-map layer (shadow
+    # passes + the rescue) is default-ON; THIS suite tests the
+    # near-miss seeding flow (the layer's designated fall-through), so
+    # it runs with the layer off.
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
 
 from capybase.conflict_model import (
     CandidateResolution, ConflictSide, ConflictUnit, VerificationFailure,
