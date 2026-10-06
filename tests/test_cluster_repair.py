@@ -1,0 +1,236 @@
+"""P34 (S29-235): the existing deterministic machinery over the cluster
+FIRST — substitution from the compiler's own suggestion, edit-derived
+rename propagation, declaration injection. Conservative, in-cluster,
+typed evidence.
+"""
+
+from __future__ import annotations
+
+from capybase.causal_validation import Diagnostic
+from capybase.cluster_repair import (
+    MECH_INJECTION,
+    MECH_RENAME,
+    MECH_SUBSTITUTION,
+    attempt_cluster_repairs,
+    derive_rename,
+    parse_suggestion,
+)
+from capybase.repair_graph import (
+    CandidateEdit,
+    build_repair_graph,
+    extract_repair_cluster,
+)
+
+T_MANAGER = (
+    "class DatabaseManager:\n"
+    "    def HasDefaultDatabase(self):\n"
+    "        return 'default'\n"
+    "    def ListDatabases(self):\n"
+    "        return []\n"
+)
+C_MANAGER = (
+    "class DatabaseManager:\n"
+    "    def GetDefaultDatabase(self):\n"
+    "        return 'default'\n"
+    "    def ListDatabases(self):\n"
+    "        return []\n"
+)
+T_CALLER = C_CALLER = (
+    "from manager import DatabaseManager\n"
+    "\n"
+    "def describe(m):\n"
+    "    return m.HasDefaultDatabase()\n"
+)
+
+
+def _duckdb(**kw):
+    edit = CandidateEdit(
+        id="manager.py:2-2", file="manager.py", span=(2, 2),
+        before="    def HasDefaultDatabase(self):",
+        after="    def GetDefaultDatabase(self):",
+        provenance="resolver", obligation_ids=("PC-1",))
+    texts = {"manager.py": C_MANAGER, "caller.py": C_CALLER}
+    targets = {"manager.py": T_MANAGER, "caller.py": T_CALLER}
+    msg = kw.pop("msg",
+                 "'DatabaseManager' has no member 'HasDefaultDatabase'; "
+                 "did you mean 'GetDefaultDatabase'?")
+    diag = Diagnostic(tool="gcc", message=msg,
+                      symbol=kw.pop("sym", "HasDefaultDatabase"),
+                      path="caller.py", line=4)
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller.py:HasDefaultDatabase", candidate_texts=texts)
+    return attempt_cluster_repairs(
+        cluster, graph=g, candidate_texts=texts, target_texts=targets,
+        diagnostics=[diag]), cluster, g, texts
+
+
+def test_m1_suggested_substitution_repairs_the_caller():
+    apps, cluster, _, _ = _duckdb()
+    assert len(apps) == 1
+    a = apps[0]
+    assert a.file == "caller.py"
+    assert a.mechanism == MECH_SUBSTITUTION
+    assert "GetDefaultDatabase" in a.new_text
+    assert "HasDefaultDatabase" not in a.new_text
+    assert "compiler suggested" in " | ".join(a.evidence)
+    assert a.changed_lines == (4,)
+    # the definition file is NOT rewritten (it already carries the new
+    # name; whole-word old is absent there)
+    assert all(x.file != "manager.py" for x in apps)
+
+
+def test_m2_edit_rename_propagates_without_suggestion():
+    apps, _, _, _ = _duckdb(
+        msg="'DatabaseManager' has no member 'HasDefaultDatabase'")
+    assert apps, "the edit-derived rename should still fire"
+    a = apps[0]
+    assert a.mechanism == MECH_RENAME
+    assert "attributed edit" in " | ".join(a.evidence)
+    assert "GetDefaultDatabase" in a.new_text
+
+
+def test_m1_and_m2_agreeing_is_strongest():
+    apps, _, _, _ = _duckdb()
+    ev = " | ".join(apps[0].evidence)
+    assert "compiler suggested" in ev and "renamed" in ev
+
+
+def test_disagreement_declines():
+    """The compiler suggests X; the edit renamed to Y != X — ambiguity
+    means NO deterministic application (the model task is P36's)."""
+    apps, _, _, _ = _duckdb(
+        msg="'DatabaseManager' has no member 'HasDefaultDatabase'; "
+            "did you mean 'ListDatabases'?")
+    # ListDatabases IS C-defined, so both candidates are viable -> tie
+    assert apps == []
+
+
+def test_whole_word_only():
+    """A longer identifier containing the old name as a substring is
+    not rewritten."""
+    caller = ("from manager import DatabaseManager\n"
+              "def describe(m):\n"
+              "    return m.HasDefaultDatabase() + "
+              "m.HasDefaultDatabaseExtended()\n")
+    texts = {"manager.py": C_MANAGER, "caller.py": caller}
+    edit = CandidateEdit(
+        id="manager.py:2-2", file="manager.py", span=(2, 2),
+        before="    def HasDefaultDatabase(self):",
+        after="    def GetDefaultDatabase(self):",
+        provenance="resolver")
+    diag = Diagnostic(tool="gcc",
+                      message="'DatabaseManager' has no member "
+                              "'HasDefaultDatabase'; did you mean "
+                              "'GetDefaultDatabase'?",
+                      symbol="HasDefaultDatabase", path="caller.py", line=4)
+    g = build_repair_graph(candidate_texts=texts,
+                           target_texts={"manager.py": T_MANAGER,
+                                         "caller.py": caller},
+                           edits=[edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller.py:HasDefaultDatabase", candidate_texts=texts)
+    apps = attempt_cluster_repairs(
+        cluster, graph=g, candidate_texts=texts,
+        target_texts={"manager.py": T_MANAGER, "caller.py": caller},
+        diagnostics=[diag])
+    a = [x for x in apps if x.file == "caller.py"][0]
+    assert "m.GetDefaultDatabase()" in a.new_text
+    assert "HasDefaultDatabaseExtended" in a.new_text  # substring intact
+
+
+def test_outside_cluster_files_never_touched():
+    """A file referencing the old symbol but NOT in the cluster is not
+    rewritten (outside-cluster edits are the verifier's rejection
+    class; the action layer stays in-cluster by construction)."""
+    outsider = ("from manager import DatabaseManager\n"
+                "def other(m):\n"
+                "    return m.HasDefaultDatabase()\n")
+    texts = {"manager.py": C_MANAGER, "caller.py": C_CALLER,
+             "outsider.py": outsider}
+    edit = CandidateEdit(
+        id="manager.py:2-2", file="manager.py", span=(2, 2),
+        before="    def HasDefaultDatabase(self):",
+        after="    def GetDefaultDatabase(self):",
+        provenance="resolver")
+    diag = Diagnostic(tool="gcc",
+                      message="'DatabaseManager' has no member "
+                              "'HasDefaultDatabase'; did you mean "
+                              "'GetDefaultDatabase'?",
+                      symbol="HasDefaultDatabase", path="caller.py", line=4)
+    g = build_repair_graph(candidate_texts=texts,
+                           target_texts={"manager.py": T_MANAGER,
+                                         "caller.py": C_CALLER,
+                                         "outsider.py": outsider},
+                           edits=[edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller.py:HasDefaultDatabase", candidate_texts=texts,
+        max_files=2)
+    assert "outsider.py" not in cluster.file_paths
+    apps = attempt_cluster_repairs(
+        cluster, graph=g, candidate_texts=texts,
+        target_texts={"manager.py": T_MANAGER, "caller.py": C_CALLER,
+                      "outsider.py": outsider},
+        diagnostics=[diag])
+    assert all(a.file != "outsider.py" for a in apps)
+
+
+def test_m3_declaration_injection():
+    """Undeclared identifier whose declaration exists in the cluster's
+    target side: the declaration is injected after the imports."""
+    t_caller = ("from manager import DatabaseManager\n"
+                "from util import helper\n"
+                "def describe(m):\n"
+                "    return helper(m)\n")
+    c_caller = ("from manager import DatabaseManager\n"
+                "def describe(m):\n"
+                "    return helper(m)\n")     # the import was lost
+    texts = {"manager.py": C_MANAGER, "caller.py": c_caller}
+    targets = {"manager.py": T_MANAGER, "caller.py": t_caller}
+    diag = Diagnostic(tool="gcc",
+                      message="'helper' undeclared (first use in this "
+                              "function)", symbol="helper",
+                      path="caller.py", line=3)
+    edit = CandidateEdit(
+        id="caller.py:1-1", file="caller.py", span=(1, 2),
+        before="from manager import DatabaseManager\nfrom util import "
+               "helper\n",
+        after="from manager import DatabaseManager\n",
+        provenance="resolver")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller.py:helper", candidate_texts=texts)
+    apps = attempt_cluster_repairs(
+        cluster, graph=g, candidate_texts=texts, target_texts=targets,
+        diagnostics=[diag])
+    inj = [a for a in apps if a.mechanism == MECH_INJECTION]
+    assert inj, "declaration injection should fire"
+    a = inj[0]
+    assert a.file == "caller.py"
+    assert "from util import helper" in a.new_text
+    # injected after the last remaining import, before the function
+    assert a.new_text.index("from manager") < \
+        a.new_text.index("from util import helper") < \
+        a.new_text.index("def describe")
+
+
+def test_parse_suggestion_families():
+    assert parse_suggestion("error: 'x'; did you mean 'X'?") == "X"
+    assert parse_suggestion(
+        "no method named `foo`; a method with a similar name exists: "
+        "`foo_`") == "foo_"
+    assert parse_suggestion("consider using `bar`") == "bar"
+    assert parse_suggestion("plain error") is None
+
+
+def test_derive_rename_shapes():
+    e = CandidateEdit(id="a:1-1", file="a", span=(1, 1),
+                      before="def old():", after="def new():",
+                      provenance="x")
+    assert derive_rename(e) == ("old", "new")
+    e2 = CandidateEdit(id="a:1-1", file="a", span=(1, 1),
+                       before="x = 1", after="y = 2; z = 3",
+                       provenance="x")
+    assert derive_rename(e2) is None   # not a single-identifier rename

@@ -192,7 +192,8 @@ class RepairGraph:
         self._by_kind: dict[str, set[str]] = {}
         self._out: dict[Node, list[Edge]] = {}
         self._in: dict[Node, list[Edge]] = {}
-        self._defined: dict[str, set[str]] = {}   # file -> symbols
+        self._defined: dict[str, set[str]] = {}   # file -> symbols (C+T)
+        self._defined_c: dict[str, set[str]] = {}  # file -> symbols (C only)
         self._referenced: dict[str, set[str]] = {}
         self._includes: dict[str, set[str]] = {}  # file -> files it includes
         self._included_by: dict[str, set[str]] = {}  # file -> its includers
@@ -224,6 +225,13 @@ class RepairGraph:
 
     def files_defining(self, symbol: str) -> set[str]:
         return {f for f, syms in self._defined.items() if symbol in syms}
+
+    def files_defining_in_candidate(self, symbol: str) -> set[str]:
+        """C-side only — distinguishes 'the suggested symbol EXISTS in
+        the candidate' from target-side definitions (the substitution
+        guard: the replacement must be real in the code being repaired)."""
+        return {f for f, syms in self._defined_c.items()
+                if symbol in syms}
 
     def files_including(self, path: str,
                         max_depth: int | None = None) -> set[str]:
@@ -360,8 +368,10 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
         lang = language_for(f)
         g._defined[f] = set()
         g._referenced[f] = set(_references(text, lang))
+        g._defined_c[f] = set()
         for ent in (_entities(text, lang) or []):
             g._defined[f].add(ent.name)
+            g._defined_c[f].add(ent.name)
             g._entity_spans.setdefault((f, ent.name), ent.span)
             g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                        g.add_node(NODE_SYMBOL, ent.name),

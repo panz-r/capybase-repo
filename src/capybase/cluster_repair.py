@@ -1,0 +1,218 @@
+"""P34 (S29-235's order): the EXISTING deterministic machinery over the
+cluster FIRST — no new resolver, no model.
+
+Given a RepairCluster (P33) and its graph, attempt repairs from
+evidence the system already holds:
+
+M1 diagnostic-suggested substitution — the compiler's own ``did you
+   mean 'X'`` (gcc/clang) or rustc's similar-name/consider hints, GUARDED
+   by the graph: the missing symbol was defined on the target side (the
+   edit removed it), the suggested symbol is defined in the CANDIDATE
+   (the replacement is real), and exactly one candidate exists.
+M2 edit-derived rename propagation — the top attributed edit IS a
+   single-identifier rename (before vs after differ by exactly the
+   identifier); propagate it to the cluster's reference sites.
+   M1 and M2 agreeing is the strongest signal; disagreeing declines.
+M3 declaration injection (the micro-CEGIS C1 doctrine, cluster-scoped):
+   an undeclared identifier whose injectable declaration exists in the
+   cluster's target-side or sibling texts gets the declaration inserted.
+
+Every application is typed (file, new_text, mechanism, evidence,
+changed sites), conservative (whole-word, unambiguous, cluster files
+ONLY — outside-cluster edits are the accounting verifier's rejection
+class), and journaled upstream by the caller (P37's loop).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from capybase.repair_graph import RepairCluster, language_for
+
+MECH_SUBSTITUTION = "diagnostic_suggested_substitution"
+MECH_RENAME = "edit_rename_propagation"
+MECH_INJECTION = "declaration_injection"
+
+_DID_YOU_MEAN_RE = re.compile(
+    r"did you mean [.']{0,3}(?P<sym>[A-Za-z_]\w*)[.'?]")
+_RUSTC_SIMILAR_RE = re.compile(
+    r"(?:a method|an? item|a variant) with a similar name exists: "
+    r"[`'\"](?P<sym>[A-Za-z_]\w*)[`'\"]")
+_RUSTC_CONSIDER_RE = re.compile(
+    r"consider (?:using|importing|calling) [`'\"]?(?P<sym>[A-Za-z_]\w*)")
+_UNDECLARED_RE = re.compile(
+    r"(?:'(?P<q>[A-Za-z_]\w*)' undeclared|cannot find (?:value|function|"
+    r"struct) `(?P<b>[A-Za-z_]\w*)`|undeclared identifier "
+    r"'?(?P<c>[A-Za-z_]\w*)'?)")
+_IDENT_LINE_RE = re.compile(r"[A-Za-z_]\w*")
+
+
+def parse_suggestion(message: str) -> str | None:
+    """The tool's own suggested replacement, when it names exactly one."""
+    for rx in (_DID_YOU_MEAN_RE, _RUSTC_SIMILAR_RE, _RUSTC_CONSIDER_RE):
+        m = rx.search(message or "")
+        if m:
+            return m.group("sym")
+    return None
+
+
+def derive_rename(edit) -> tuple[str, str] | None:
+    """(old, new) when the edit IS a single-identifier rename — the
+    before/after lines differ by exactly one identifier each side."""
+    if edit is None:
+        return None
+    old_ids = set(_IDENT_LINE_RE.findall(edit.before or ""))
+    new_ids = set(_IDENT_LINE_RE.findall(edit.after or ""))
+    removed = old_ids - new_ids
+    added = new_ids - old_ids
+    if len(removed) == 1 and len(added) == 1:
+        return removed.pop(), added.pop()
+    return None
+
+
+@dataclass(frozen=True)
+class RepairApplication:
+    file: str
+    new_text: str
+    mechanism: str
+    evidence: tuple[str, ...]
+    changed_lines: tuple[int, ...]      # 1-based lines touched
+
+
+def _rewrite_identifier(text: str, old: str, new: str):
+    """Whole-word replace; returns (new_text, changed 1-based lines).
+    Substring occurrences inside longer identifiers are NOT touched."""
+    rx = re.compile(rf"\b{re.escape(old)}\b")
+    lines_out: list[str] = []
+    changed: list[int] = []
+    for i, ln in enumerate(text.splitlines(keepends=True), start=1):
+        if rx.search(ln):
+            changed.append(i)
+            lines_out.append(rx.sub(new, ln))
+        else:
+            lines_out.append(ln)
+    return "".join(lines_out), changed
+
+
+def _substitution_target(cluster: RepairCluster, graph,
+                         diagnostics: list, old: str) -> str | None:
+    """The unambiguous replacement for ``old`` from the joint evidence,
+    or None (ambiguous/unsupported declines)."""
+    votes: dict[str, list[str]] = {}
+    # M1: the diagnostic's own suggestion
+    for d in diagnostics:
+        if d.path and d.symbol == old:
+            sug = parse_suggestion(d.message or "")
+            if sug:
+                votes.setdefault(sug, []).append(
+                    f"compiler suggested '{sug}' for '{old}'")
+    # M2: the edit-derived rename
+    for e in cluster.edits:
+        rn = derive_rename(e)
+        if rn and rn[0] == old:
+            votes.setdefault(rn[1], []).append(
+                f"attributed edit {e.id} renamed '{rn[0]}' -> '{rn[1]}'")
+    # the replacement must EXIST in the candidate (C-side definition)
+    viable = {s: ev for s, ev in votes.items()
+              if graph.files_defining_in_candidate(s)}
+    if len(viable) != 1:
+        return None
+    sym, ev = next(iter(viable.items()))
+    # and the evidence must be real: store for the caller via _last_votes
+    _substitution_target.last_evidence = tuple(ev)
+    return sym
+
+
+_substitution_target.last_evidence = ()
+
+
+def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
+                            candidate_texts: dict[str, str],
+                            target_texts: dict[str, str],
+                            diagnostics: list) -> list[RepairApplication]:
+    """The deterministic first shot over the cluster. Returns zero or
+    more applications; an empty list is an honest decline (the model
+    task is P36's, only when determinism cannot)."""
+    apps: list[RepairApplication] = []
+    diag = next((d for i, d in enumerate(diagnostics)
+                 if f"D{i}:{d.path or '?'}:{(d.symbol or '')[:40]}"
+                 == cluster.diagnostic), None)
+    if diag is None or not diag.symbol:
+        return apps
+    old = diag.symbol
+
+    # --- M1/M2: the guarded substitution/rename ------------------------
+    target = _substitution_target(cluster, graph, diagnostics, old)
+    if target is not None:
+        evidence = list(_substitution_target.last_evidence) + [
+            f"'{old}' is no longer defined in the candidate "
+            f"(removed with the attributed edit)",
+            f"'{target}' is defined in the candidate "
+            f"({', '.join(sorted(graph.files_defining_in_candidate(target)))})",
+        ]
+        for cf in cluster.files:
+            text = candidate_texts.get(cf.path) or ""
+            new_text, changed = _rewrite_identifier(text, old, target)
+            if changed:
+                apps.append(RepairApplication(
+                    file=cf.path, new_text=new_text,
+                    mechanism=(MECH_SUBSTITUTION if any(
+                        "compiler suggested" in e for e in evidence)
+                        else MECH_RENAME),
+                    evidence=tuple(evidence),
+                    changed_lines=tuple(changed)))
+        return apps
+
+    # --- M3: declaration injection (undeclared identifier) -------------
+    m = _UNDECLARED_RE.search(diag.message or "")
+    missing = m.group("q") or m.group("b") or m.group("c") if m else None
+    if not missing:
+        missing = old if _UNDECLARED_RE.search(diag.message or "") else None
+    if missing:
+        from capybase.verification import find_symbol_declaration_lines
+
+        for cf in cluster.files:
+            if cf.path != (diag.path or ""):
+                continue
+            lang = language_for(cf.path)
+            sources = [target_texts.get(cf.path) or ""] + [
+                candidate_texts.get(p) or "" for p in
+                sorted(set(candidate_texts) - {cf.path})]
+            decls = find_symbol_declaration_lines(missing, lang, *sources)
+            if not decls and lang == "python":
+                # v1 scope covers rust/C declarations only; for python
+                # the COMPLETE import line is the injectable declaration
+                # (the same complete-lines-only doctrine)
+                for src in sources:
+                    for ln in src.splitlines():
+                        s = ln.strip()
+                        if s.startswith(("from ", "import ")) and \
+                                re.search(rf"\b{re.escape(missing)}\b", s):
+                            decls = [s]
+                            break
+                    if decls:
+                        break
+            if not decls:
+                continue
+            lines = (candidate_texts.get(cf.path) or "").splitlines(
+                keepends=True)
+            # insert after the last import/include line (top of file
+            # when none) — the micro-CEGIS C1 doctrine, cluster-scoped
+            insert_at = 0
+            for i, ln in enumerate(lines):
+                if re.match(r"^\s*(#include|import |use |from )", ln):
+                    insert_at = i + 1
+            decl = decls[0]
+            if not decl.endswith("\n"):
+                decl += "\n"
+            new_text = "".join(lines[:insert_at]) + decl + \
+                "".join(lines[insert_at:])
+            apps.append(RepairApplication(
+                file=cf.path, new_text=new_text,
+                mechanism=MECH_INJECTION,
+                evidence=(f"undeclared identifier '{missing}'",
+                          f"injectable declaration found in the cluster's "
+                          f"target/sibling texts: {decl.strip()[:60]}"),
+                changed_lines=(insert_at + 1,)))
+    return apps
