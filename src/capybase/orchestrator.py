@@ -24379,7 +24379,7 @@ class Orchestrator:
         twice); ~2 rounds; a stall escalates. Returns True only when
         the re-gate is clean — the loop never weakens the gate."""
         from capybase.repair_loop import (
-            LoopState, candidate_fingerprint, delta_progress_key)
+            CONTINUE, LoopState, candidate_fingerprint, delta_progress_key)
         delta = getattr(self, "_last_causal_delta", None)
         roots = list(getattr(delta, "root_new_diagnostics", []) or [])
         cmd = getattr(self, "_last_gate_cmd", None)
@@ -24392,8 +24392,10 @@ class Orchestrator:
                 merged = list(getattr(result, "units_by_path", {}) or {})
                 diag_paths = sorted({d.path for d in roots if d.path})
                 paths = sorted(set(merged) | set(diag_paths))
+                import subprocess
+
                 head_tree = self.git.head_oid()
-                proc = __import__("subprocess").run(
+                proc = subprocess.run(
                     ["git", "-C", str(self.git.repo), "rev-parse",
                      "HEAD^{tree}"], capture_output=True, text=True,
                     timeout=30)
@@ -24453,8 +24455,8 @@ class Orchestrator:
                 for a in applications:
                     projected[a.file] = a.new_text
                 fp = candidate_fingerprint(projected)
-                verdict = state.verdict(fp, prev_key, len(applications))
-                if verdict in ("novelty", "stall", "exhausted"):
+                verdict = state.verdict(fp, len(applications))
+                if verdict != "proceed":
                     self.journal.emit(
                         "causal_repair_stalled",
                         {"round": state.rounds + 1, "verdict": verdict},
@@ -24478,8 +24480,7 @@ class Orchestrator:
                          for a in applications],
                      "fingerprint": fp},
                     step_index=self.step)
-                probe = StepResult(step_index=self.step)
-                ok = bool(self._run_tests("pre_continue", probe,
+                ok = bool(self._run_tests("pre_continue", result,
                                           causal_decides=True))
                 new_delta = getattr(self, "_last_causal_delta", None)
                 new_key = (delta_progress_key(new_delta)
@@ -24497,6 +24498,14 @@ class Orchestrator:
                     # the repaired files are staged; the continue commits
                     # them (the micro-CEGIS staging doctrine)
                     return True
+                verdict2 = state.post_repair_verdict(new_key, prev_key)
+                if verdict2 != CONTINUE:
+                    self.journal.emit(
+                        "causal_repair_stalled",
+                        {"round": state.rounds, "verdict": verdict2,
+                         "progress": [list(prev_key), list(new_key)]},
+                        step_index=self.step)
+                    return False
                 roots = list(getattr(
                     getattr(self, "_last_causal_delta", None),
                     "root_new_diagnostics", []) or roots)

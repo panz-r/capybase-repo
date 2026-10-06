@@ -71,17 +71,27 @@ class LoopState:
         if self.best_key is None or key < self.best_key:
             self.best_key = key
 
-    def verdict(self, fingerprint: str, key: tuple,
+    def verdict(self, fingerprint: str,
                 applications: int) -> str:
-        """The round's outcome given the REPAIRED candidate's
-        fingerprint and progress key (applications == what this round
-        produced; 0 means the repair layer declined)."""
+        """The PRE-apply round gate: 0 applications declines; a
+        candidate already attempted is not a second try; otherwise the
+        round may proceed. (The progress and caps verdicts live in
+        :meth:`post_repair_verdict` — the repaired candidate's key is
+        only knowable AFTER the re-gate.)"""
         if applications == 0:
             return DECLINED
         if fingerprint in self.seen:
             return NOVELTY
-        if self.best_key is not None and key >= self.best_key:
-            return STALL
+        return "proceed"
+
+    def post_repair_verdict(self, new_key: tuple,
+                            prev_key: tuple) -> str:
+        """The POST-re-gate round gate: STRICT lexicographic
+        improvement earns another round; equality or regression is a
+        stall (the fix-A/create-B cycle cannot masquerade as
+        productivity); the rounds cap is exhaustion."""
         if self.rounds >= self.max_rounds:
             return EXHAUSTED
+        if not (new_key < prev_key):
+            return STALL
         return CONTINUE

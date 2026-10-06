@@ -229,21 +229,41 @@ def test_progress_key_lexicographic_ordering():
 
 
 def test_loop_state_verdicts():
+    """The pre-apply gate declines on zero applications and refuses a
+    repeat candidate; progress/caps live in the POST-repair verdict."""
     s = LoopState(max_rounds=2)
-    key0 = (1, 2, 0, 0)
-    assert s.verdict("fp1", key0, applications=1) == CONTINUE
-    s.record("fp1", key0)
-    # the same candidate again is not a second try
-    assert s.verdict("fp1", (0, 0, 0, 0), applications=1) == NOVELTY
-    # no lexicographic progress
-    assert s.verdict("fp2", (1, 2, 0, 0), applications=1) == STALL
-    assert s.verdict("fp3", (2, 4, 0, 0), applications=1) == STALL
-    # progress earns another round until the cap
-    s2 = LoopState(max_rounds=1)
-    s2.record("a", (2, 2, 0, 0))
-    assert s2.verdict("b", (1, 1, 0, 0), applications=1) == EXHAUSTED
-    # nothing produced
-    assert s.verdict("fp5", (0, 0, 0, 0), applications=0) == DECLINED
+    assert s.verdict("fp1", applications=0) == DECLINED
+    assert s.verdict("fp1", applications=1) == "proceed"
+    s.record("fp1", (2, 2, 0, 0))
+    assert s.verdict("fp1", applications=1) == NOVELTY
+    # strict improvement earns another round; equality/regression stalls
+    assert s.post_repair_verdict((1, 1, 0, 0), (2, 2, 0, 0)) == CONTINUE
+    assert s.post_repair_verdict((2, 2, 0, 0), (2, 2, 0, 0)) == STALL
+    assert s.post_repair_verdict((3, 3, 0, 0), (2, 2, 0, 0)) == STALL
+
+
+def test_two_round_case_gets_its_second_round():
+    """THE review catch, as a simulation: fix-A-creates-B needs TWO
+    rounds — (2,2) -> (1,1) -> (0,0). The old pre-apply verdict
+    compared the round's PRE-key against the recorded best and stalled
+    round 2 unconditionally (prev_key == best_key by construction);
+    the corrected sequencing lets strict improvement earn the round."""
+    s = LoopState(max_rounds=2)
+    prev_key = (2, 2, 0, 0)
+    assert s.verdict("fp1", applications=1) == "proceed"
+    s.record("fp1", (1, 1, 0, 0))              # round 1 re-gate
+    assert s.post_repair_verdict((1, 1, 0, 0), prev_key) == CONTINUE
+    prev_key = (1, 1, 0, 0)
+    assert s.verdict("fp2", applications=1) == "proceed"
+    s.record("fp2", (0, 0, 0, 0))              # round 2 re-gate — at the
+    # floor the gate is CLEAN and the loop returns success BEFORE any
+    # verdict; exhaustion is only consulted when a round improved but
+    # the gate still fails (a would-be round 3):
+    s3 = LoopState(max_rounds=2)
+    s3.record("a", (3, 3, 0, 0))
+    assert s3.post_repair_verdict((2, 2, 0, 0), (3, 3, 0, 0)) == CONTINUE
+    s3.record("b", (2, 2, 0, 0))
+    assert s3.post_repair_verdict((1, 1, 0, 0), (2, 2, 0, 0)) == EXHAUSTED
 
 
 def test_candidate_fingerprint_stability():
