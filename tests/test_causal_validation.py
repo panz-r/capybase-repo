@@ -236,6 +236,26 @@ def test_path_normalization_strips_worktree_roots():
     assert a == b
 
 
+def test_cross_worktree_absolute_paths_compare_equal():
+    """THE baseline-vs-candidate materialization: the candidate wt and
+    the fresh baseline worktree are DIFFERENT /tmp prefixes, and
+    cmake-style builds emit ABSOLUTE paths — the parse must carry BOTH
+    roots or one side's diagnostic normalizes to <tmp> and the same
+    pre-existing failure splits into false RESOLVED+NEW (the false
+    CANDIDATE_REGRESSION direction)."""
+    cand_wt = "/tmp/capybase/sessions/abc/wt"
+    base_wt = "/tmp/capybase-causal-k123"
+    cand_text = (f"{cand_wt}/src/unrelated.cpp:417:9: error: "
+                 "'foo' was not declared in this scope")
+    base_text = (f"{base_wt}/src/unrelated.cpp:417:9: error: "
+                 "'foo' was not declared in this scope")
+    d_cand = parse_diagnostics(cand_text, "gcc", roots=(cand_wt,))[0]
+    d_base = parse_diagnostics(base_text, "gcc", roots=(cand_wt, base_wt))[0]
+    assert d_cand.path == "src/unrelated.cpp"
+    assert d_base.path == "src/unrelated.cpp"
+    assert DiagnosticFingerprint.of(d_cand) == DiagnosticFingerprint.of(d_base)
+
+
 def test_message_normalization_strips_position_and_tmp():
     assert normalize_message("src/a.cpp:417:9: error: boom") == "error: boom"
     assert normalize_message("/tmp/x1.cpp:2:5: error: boom") == "error: boom"

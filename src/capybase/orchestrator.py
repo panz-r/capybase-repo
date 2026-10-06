@@ -24175,15 +24175,21 @@ class Orchestrator:
             return "make"
         return "generic"
 
-    def _gate_diagnostics(self, cmd: str, output: str) -> list:
+    def _gate_diagnostics(self, cmd: str, output: str, roots=None) -> list:
         """Parse a gate run's output into typed Diagnostics. Build-ish
         gates also get the linker scan (undefined/duplicate symbols ride
         compiler/make output without the word 'error'); a primary-parser
         diagnostic whose text a linker pattern claimed is dropped so the
-        delta never double-counts one failure."""
+        delta never double-counts one failure. ``roots``: the worktree
+        prefixes to strip — the CALLER's materialization, because a
+        baseline run's absolute paths live under the BASELINE worktree,
+        not the candidate one (cmake-style absolute paths would
+        otherwise normalize to <tmp> on one side and repo-relative on
+        the other, splitting one diagnostic into two)."""
         from capybase.causal_validation import (
             normalize_message, parse_diagnostics, parse_linker_diagnostics)
-        roots = (str(self.git.repo),)
+        if roots is None:
+            roots = (str(self.git.repo),)
         tool = self._causal_tool_for(cmd)
         diags = list(parse_diagnostics(output, tool, roots))
         if tool != "pytest":
@@ -24274,7 +24280,8 @@ class Orchestrator:
                      (getattr(run2, "stderr", "") or "")
             ev = ValidationEvidence(
                 validator=label, command=cmd, outcome=outcome,
-                diagnostics=tuple(self._gate_diagnostics(cmd, output)),
+                diagnostics=tuple(self._gate_diagnostics(
+                    cmd, output, roots=(str(self.git.repo), wt))),
                 tree_oid=tree_oid, toolchain=self._toolchain_fingerprint(),
                 timed_out=bool(getattr(run2, "timed_out", False)),
                 infra_failure=infra)
