@@ -24946,7 +24946,8 @@ class Orchestrator:
         if filled:
             return filled
         # --- rung 3: the bounded typed kinds (FREEFORM withheld) --------
-        got = attempt(3, "typed_plan", TYPED_KINDS[:-1],
+        typed_only = tuple(k for k in TYPED_KINDS if k != "FREEFORM")
+        got = attempt(3, "typed_plan", typed_only,
                       note=RUNG_NOTES["typed"])
         if got:
             return got

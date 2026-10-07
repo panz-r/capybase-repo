@@ -248,3 +248,21 @@ def test_parse_enforces_the_rung_vocabulary():
     assert parse_transform_response(freeform) is not None
     assert parse_transform_response(
         freeform, allowed_kinds=("REPLACE_SYMBOL", "UPDATE_CALL")) is None
+
+
+def test_typed_vocabulary_membership_not_order():
+    """Rung 3 withholds FREEFORM by MEMBERSHIP, not position — a kind
+    appended after FREEFORM must not leak into the typed rung."""
+    from capybase.repair_task import RUNG_NOTES, TYPED_KINDS
+    assert "FREEFORM" in TYPED_KINDS
+    typed_only = tuple(k for k in TYPED_KINDS if k != "FREEFORM")
+    assert "FREEFORM" not in typed_only
+    assert set(typed_only) | {"FREEFORM"} == set(TYPED_KINDS)
+    # the parse enforcement agrees with the same construction
+    freeform = json.dumps({"kind": "FREEFORM", "file": "f.py",
+                           "code": "x\n", "rationale": "r"})
+    assert parse_transform_response(
+        freeform, allowed_kinds=typed_only) is None
+    # the rung notes reference the budget constant, not a literal
+    import capybase.repair_task as rt
+    assert str(rt.FREEFORM_MAX_DIFF_LINES) in RUNG_NOTES["freeform"]
