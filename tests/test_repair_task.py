@@ -18,6 +18,7 @@ from capybase.repair_graph import (
     extract_repair_cluster,
 )
 from capybase.repair_task import (
+    TypedTransform,
     apply_typed_transform,
     build_repair_prompt,
     parse_transform_response,
@@ -219,6 +220,65 @@ def test_freeform_requires_complete_file():
     assert app2 is not None, r2
     assert "GetDefaultDatabase" in app2.new_text
     assert app2.changed_lines == (4,)
+
+
+# ---------------------------------------------------------------------------
+# P59 (S29-253): FREEFORM demotion — the last rung under a small REAL
+# diff budget; the SAME plan verifier still applies downstream.
+# ---------------------------------------------------------------------------
+
+def test_p59_freeform_budget_is_a_real_line_diff():
+    """The budget measures difflib opcodes, not positional zip: ONE
+    insertion near the top of a long file is ONE changed line — the old
+    zip comparison counted every line after the insertion point and
+    would have misjudged the same repair."""
+    cluster, g, _, texts, _ = _duckdb()
+    lines = [f"line {i}" for i in range(1, 51)]
+    big = dict(texts)
+    big["caller.py"] = "\n".join(lines) + "\n"
+    inserted = lines[:2] + ["def helper():", "    return 0"] + lines[2:]
+    tt = TypedTransform(kind="FREEFORM", file="caller.py",
+                        code="\n".join(inserted) + "\n",
+                        rationale="add a helper")
+    app, reason = apply_typed_transform(tt, cluster, g, big)
+    assert app is not None, reason
+    assert app.changed_lines == (3, 4)      # the insertion, exactly
+    assert "+2/-0" in app.evidence[0]
+
+
+def test_p59_freeform_over_budget_declines():
+    """A whole-file rewrite beyond the budget is an honest DECLINE (the
+    reason carries the measured size), never a silent trim."""
+    cluster, g, _, texts, _ = _duckdb()
+    lines = [f"line {i}" for i in range(1, 51)]
+    big = dict(texts)
+    big["caller.py"] = "\n".join(lines) + "\n"
+    rewritten = [f"LINE {i}" for i in range(1, 51)]
+    tt = TypedTransform(kind="FREEFORM", file="caller.py",
+                        code="\n".join(rewritten) + "\n",
+                        rationale="rewrite everything")
+    app, reason = apply_typed_transform(tt, cluster, g, big)
+    assert app is None
+    assert "budget" in reason and "100 changed lines" in reason
+
+
+def test_p59_freeform_rides_the_plan_verifier():
+    """The SAME plan verifier clause: a FREEFORM application flows into
+    build_repair_plan + verify_plan like every other operation — the
+    no-op guard rejects a payload equal to the candidate text even
+    though the diff budget passed it."""
+    from capybase.cluster_repair import build_repair_plan, verify_plan
+    cluster, g, _, texts, _ = _duckdb()
+    tt = TypedTransform(kind="FREEFORM", file="caller.py",
+                        code=texts["caller.py"], rationale="no change")
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason          # diff 0 is within the budget
+    plan = build_repair_plan([app], origin="model",
+                             scope=tuple(sorted(cluster.file_paths)),
+                             expected_effect="eliminate D0")
+    assert plan is not None
+    reasons = verify_plan(plan, texts, [])
+    assert any("no-op" in r for r in reasons)
 
 
 

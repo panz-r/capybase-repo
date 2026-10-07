@@ -21,6 +21,7 @@ propagation). An honest decline routes them to free-form.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from dataclasses import dataclass, field
@@ -59,6 +60,13 @@ TYPED_KINDS = (
 #: Kinds this layer applies deterministically; the rest are P35's.
 APPLIABLE_KINDS = ("REPLACE_SYMBOL", "UPDATE_CALL", "DELETE_STALE_CALL",
                    "REPLACE_REGION")
+
+#: P59: the FREEFORM demotion — the last rung's whole-file rewrite is
+#: bounded by a small diff budget (real changed lines, difflib-measured).
+#: Over budget = an honest decline; the typed kinds and REPLACE_REGION
+#: are the expressed path. The target is rarity approaching zero (the
+#: P40 live event — 1 attempt, guard-declined — is the baseline).
+FREEFORM_MAX_DIFF_LINES = 40
 
 
 @dataclass(frozen=True)
@@ -103,7 +111,9 @@ Answer with STRICT JSON, one object (fill only the fields your kind uses):
  "code": "<only for FREEFORM: the complete repaired file>",
  "rationale": "<one line>"}
 
-Use FREEFORM only when no typed kind can express the repair.
+Use FREEFORM only when no typed kind can express the repair. A FREEFORM
+rewrite is DECLINED when it changes more than 40 lines — narrow it or
+use a typed kind.
 """
 
 
@@ -296,17 +306,39 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
             rewrites=((tt.old_text, tt.new_text),)), ""
 
     if tt.kind == "FREEFORM":
+        # P59: the demoted last rung — accepted only within a small
+        # REAL diff budget (difflib opcodes; the old zip comparison
+        # counted every line after an insertion as changed). Over
+        # budget is an honest decline, never a silent trim; the
+        # plan verifier (scope, no-op, obligations, paths) still
+        # applies downstream — every application flows through it.
         if not tt.code.strip():
             return None, "FREEFORM needs the complete repaired file"
-        changed = [i for i, (a, b) in enumerate(
-            zip(text.splitlines(), tt.code.splitlines()), start=1)
-            if a != b]
+        matcher = difflib.SequenceMatcher(
+            autojunk=False, a=text.splitlines(),
+            b=tt.code.splitlines())
+        added = removed = 0
+        touched: list[int] = []
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal":
+                continue
+            removed += i2 - i1
+            added += j2 - j1
+            touched.extend(range(j1 + 1, j2 + 1))
+        if added + removed > FREEFORM_MAX_DIFF_LINES:
+            return None, (f"FREEFORM diff exceeds the budget "
+                          f"({added + removed} changed lines > "
+                          f"{FREEFORM_MAX_DIFF_LINES}); use a typed "
+                          f"kind or REPLACE_REGION, or narrow the "
+                          f"rewrite")
         return RepairApplication(
             file=tt.file, new_text=tt.code,
             mechanism="typed_FREEFORM",
-            evidence=("model-provided complete file (free-form)",
+            evidence=(f"model-provided complete file (free-form; "
+                      f"+{added}/-{removed} lines, budget "
+                      f"{FREEFORM_MAX_DIFF_LINES})",
                       tt.rationale),
-            changed_lines=tuple(changed[:50])), ""
+            changed_lines=tuple(sorted(touched))), ""
 
     # CHANGE_MEMBER_ACCESS / EXTEND_SIGNATURE / ADD_ARGUMENT: parse-
     # valid, P35's gated cross-file transforms — the honest decline
