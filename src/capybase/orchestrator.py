@@ -24501,6 +24501,10 @@ class Orchestrator:
         the re-gate is clean — the loop never weakens the gate."""
         from capybase.repair_loop import (
             CONTINUE, LoopState, candidate_fingerprint, delta_progress_key)
+        # P54: a snapshot from a PREVIOUS invocation must never be
+        # restored against the CURRENT candidate — clear it before
+        # anything can throw.
+        self._last_causal_snapshot = None
         delta = getattr(self, "_last_causal_delta", None)
         roots = list(getattr(delta, "root_new_diagnostics", []) or [])
         cmd = getattr(self, "_last_gate_cmd", None)

@@ -10,7 +10,7 @@ from pathlib import Path
 from capybase.adapters.llm_openai import LLMResponse
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
-from capybase.orchestrator import Orchestrator
+from capybase.orchestrator import Orchestrator, StepResult
 from capybase.resolution_engine import ResolutionEngine
 from capybase.repair_loop import (
     CONTINUE,
@@ -470,3 +470,17 @@ def test_p54_stall_declines_before_applying(tmp_path, monkeypatch):
     assert "causal_repair_rolled_back" not in kinds   # nothing applied
     # the source branch never carried a repair
     assert "dflt" not in git(repo, "show", "feat:manager.py").stdout
+
+
+def test_p54_stale_snapshot_cleared_on_entry(tmp_path):
+    """The transactional seam: a snapshot from a PREVIOUS invocation
+    must never be restored against the CURRENT candidate — the loop
+    clears the stash before anything can throw."""
+    repo = _golden_repo(tmp_path, "p54-stale")
+    cfg = _config(repo, "true")
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    orch._last_causal_snapshot = {"tree": None,
+                                  "files": {"manager.py": b"stale"}}
+    result = StepResult(step_index=1)
+    assert orch._try_causal_repair(result) is False   # no delta: declines
+    assert orch._last_causal_snapshot is None         # cleared on entry
