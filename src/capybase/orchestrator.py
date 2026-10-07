@@ -24548,6 +24548,8 @@ class Orchestrator:
                     candidate_texts=cand_texts, target_texts=target_texts,
                     edits=edits, new_diagnostics=roots)
                 applications = []
+                model_touched = False
+                cluster_scope: set[str] = set()
                 for d in roots:
                     key = None
                     for i, cand in enumerate(roots):
@@ -24568,6 +24570,10 @@ class Orchestrator:
                         apps = self._causal_model_repair(
                             cluster, graph, roots, cand_texts,
                             target_texts)
+                        if apps:
+                            model_touched = True
+                    if apps:
+                        cluster_scope.update(cluster.file_paths)
                     applications.extend(apps)
                 # P39(b): the obligation guard — a repair may ADD
                 # call-site updates, but may not ERASE what an
@@ -24596,6 +24602,29 @@ class Orchestrator:
                                    "(obligation guard)"},
                         step_index=self.step)
                     return False
+                # P55: BOTH paths produce the same bounded RepairPlan —
+                # deterministic and model output are mechanically
+                # comparable from here on.
+                from capybase.cluster_repair import build_repair_plan
+                root_keys = [f"D{i}:{d.path or '?'}:"
+                             f"{(d.symbol or '')[:40]}"
+                             for i, d in enumerate(roots)]
+                plan = build_repair_plan(
+                    applications, origin="model" if model_touched
+                    else "deterministic",
+                    scope=tuple(sorted(cluster_scope)),
+                    expected_effect=f"eliminate "
+                                    f"{', '.join(root_keys[:3])}",
+                    evidence=tuple(sorted(
+                        {e for a in applications for e in a.evidence})))
+                if plan is None:
+                    self.journal.emit(
+                        "causal_repair_declined",
+                        {"round": state.rounds + 1,
+                         "reason": "plan construction declined "
+                                   "(op count / scope)"},
+                        step_index=self.step)
+                    return False
                 projected = dict(cand_texts)
                 for a in applications:
                     projected[a.file] = a.new_text
@@ -24612,25 +24641,28 @@ class Orchestrator:
                 # restores exactly (success KEEPS the repaired state:
                 # the continue commits it).
                 snapshot = self._snapshot_candidate_state(
-                    [a.file for a in applications])
+                    [a.file for a in plan.operations])
                 self._last_causal_snapshot = snapshot   # the outer
                 # except-handler restores from this if apply explodes
                 # apply + stage + re-gate the SAME command
-                for a in applications:
+                for a in plan.operations:
                     self.git.write_worktree_file(
                         a.file, a.new_text.encode("utf-8"))
                 try:
-                    self.git.stage_paths([a.file for a in applications])
+                    self.git.stage_paths(
+                        [a.file for a in plan.operations])
                 except Exception:  # noqa: BLE001 — staging best-effort
                     pass
                 self.journal.emit(
                     "causal_repair_round",
                     {"round": state.rounds + 1,
+                     "plan_id": plan.plan_id, "origin": plan.origin,
+                     "expected_effect": plan.expected_effect[:120],
                      "applications": [
                          {"file": a.file, "mechanism": a.mechanism,
                           "evidence": list(a.evidence)[:3],
                           "lines": list(a.changed_lines)[:8]}
-                         for a in applications],
+                         for a in plan.operations],
                      "fingerprint": fp},
                     step_index=self.step)
                 ok = bool(self._run_tests("pre_continue", result,
@@ -24656,7 +24688,7 @@ class Orchestrator:
                 verdict2 = state.post_repair_verdict(new_key, prev_key)
                 if verdict2 != CONTINUE:
                     self._restore_candidate_state(
-                        snapshot, [a.file for a in applications])
+                        snapshot, [a.file for a in plan.operations])
                     self.journal.emit(
                         "causal_repair_stalled",
                         {"round": state.rounds, "verdict": verdict2,

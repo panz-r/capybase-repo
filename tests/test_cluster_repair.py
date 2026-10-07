@@ -359,3 +359,59 @@ def test_guard_ignores_other_files():
     app = RepairApplication(file="caller.py", new_text="anything",
                             mechanism="m", evidence=(), changed_lines=(1,))
     assert repair_erases_edits(app, [edit]) == []
+
+
+# ---------------------------------------------------------------------------
+# P55 (S29-253): the unified RepairPlan IR — both paths produce the
+# same bounded representation.
+# ---------------------------------------------------------------------------
+
+def test_repair_plan_ir_and_id_stability():
+    from capybase.cluster_repair import RepairApplication, build_repair_plan
+    ops = [RepairApplication(file="caller.py", new_text="new\n",
+                             mechanism="m", evidence=("e",),
+                             changed_lines=(4,),
+                             rewrites=(("old", "new"),))]
+    p1 = build_repair_plan(ops, origin="deterministic",
+                           scope=("caller.py",),
+                           expected_effect="eliminate D0")
+    p2 = build_repair_plan(ops, origin="deterministic",
+                           scope=("caller.py",),
+                           expected_effect="eliminate D0")
+    assert p1 is not None and p2 is not None
+    assert p1.plan_id == p2.plan_id          # deterministic identity
+    assert p1.origin == "deterministic"
+    assert p1.scope == ("caller.py",)
+    assert p1.expected_effect == "eliminate D0"
+    assert p1.operations == ops
+
+
+def test_repair_plan_declines_over_count_and_scope():
+    from capybase.cluster_repair import MAX_PLAN_OPERATIONS, \
+        RepairApplication, build_repair_plan
+    ops = [RepairApplication(file=f"f{i}.py", new_text="x", mechanism="m",
+                             evidence=(), changed_lines=(1,))
+           for i in range(MAX_PLAN_OPERATIONS + 1)]
+    assert build_repair_plan(ops, origin="deterministic",
+                             scope=tuple(o.file for o in ops),
+                             expected_effect="e") is None  # count cap
+    one = RepairApplication(file="caller.py", new_text="x", mechanism="m",
+                            evidence=(), changed_lines=(1,))
+    assert build_repair_plan([one], origin="deterministic",
+                             scope=("manager.py",),
+                             expected_effect="e") is None  # outside scope
+    assert build_repair_plan([], origin="deterministic",
+                             scope=("caller.py",),
+                             expected_effect="e") is None  # empty declines
+
+
+def test_repair_plan_origin_tracks_the_source_path():
+    from capybase.cluster_repair import RepairApplication, build_repair_plan
+    op = RepairApplication(file="caller.py", new_text="x", mechanism="m",
+                           evidence=(), changed_lines=(1,))
+    det = build_repair_plan([op], origin="deterministic",
+                            scope=("caller.py",), expected_effect="e")
+    mod = build_repair_plan([op], origin="model",
+                            scope=("caller.py",), expected_effect="e")
+    assert det.plan_id != mod.plan_id      # provenance is in the id
+    assert det.origin == "deterministic" and mod.origin == "model"

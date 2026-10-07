@@ -260,3 +260,56 @@ def repair_erases_edits(application, edits) -> list[str]:
         if expected not in application.new_text:
             erased.append(e.id)
     return erased
+
+
+# ---------------------------------------------------------------------------
+# P55 (S29-253's order): the unified RepairPlan IR — deterministic code
+# and the model produce the SAME bounded representation, so their
+# output is mechanically comparable. The plan verifier (P57) and the
+# model protocol (P69) build on this.
+# ---------------------------------------------------------------------------
+
+MAX_PLAN_OPERATIONS = 6
+
+
+@dataclass
+class RepairPlan:
+    """An atomic repair plan: ALL operations apply together or none.
+
+    origin: "deterministic" | "model" — provenance, not authority
+    (the same verifier judges both).
+    """
+
+    plan_id: str
+    origin: str
+    operations: list                 # [RepairApplication]
+    evidence: tuple[str, ...]
+    scope: tuple[str, ...]           # the allowed files
+    expected_effect: str
+
+
+def build_repair_plan(operations, *, origin: str, scope,
+                      expected_effect: str,
+                      evidence: tuple[str, ...] = ()) -> RepairPlan | None:
+    """Assemble and pre-validate a plan at CONSTRUCTION time: no
+    operations declines; more than MAX_PLAN_OPERATIONS declines; an
+    operation outside the scope declines (the build-time half of the
+    plan verifier — P57 adds the full pre-apply validation)."""
+    ops = list(operations)
+    if not ops:
+        return None
+    if len(ops) > MAX_PLAN_OPERATIONS:
+        return None
+    files = {o.file for o in ops}
+    if not files <= set(scope):
+        return None
+    import hashlib
+
+    sig = hashlib.sha256("\x00".join(
+        [origin, expected_effect]
+        + [f"{o.file}:{o.mechanism}:{o.changed_lines}" for o in ops]
+    ).encode()).hexdigest()[:12]
+    return RepairPlan(
+        plan_id=f"{origin}-{sig}", origin=origin, operations=ops,
+        evidence=tuple(evidence), scope=tuple(scope),
+        expected_effect=expected_effect)

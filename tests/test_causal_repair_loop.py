@@ -146,6 +146,8 @@ def test_p38_golden_deterministic_repair_end_to_end(tmp_path):
     assert "causal_repair_succeeded" in kinds
     round_ev = next(e for e in events
                     if e["event_type"] == "causal_repair_round")
+    assert round_ev["payload"]["origin"] == "deterministic"
+    assert round_ev["payload"]["plan_id"]
     app = round_ev["payload"]["applications"][0]
     assert app["file"] == "caller.py"
     assert app["mechanism"] in ("edit_rename_propagation",
