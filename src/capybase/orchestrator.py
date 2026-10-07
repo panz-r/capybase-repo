@@ -24548,7 +24548,7 @@ class Orchestrator:
                     candidate_texts=cand_texts, target_texts=target_texts,
                     edits=edits, new_diagnostics=roots)
                 applications = []
-                model_touched = False
+                app_origins: list[str] = []
                 cluster_scope: set[str] = set()
                 for d in roots:
                     key = None
@@ -24566,15 +24566,16 @@ class Orchestrator:
                     apps = attempt_cluster_repairs(
                         cluster, graph=graph, candidate_texts=cand_texts,
                         target_texts=target_texts, diagnostics=roots)
+                    origin = "deterministic"
                     if not apps:
                         apps = self._causal_model_repair(
                             cluster, graph, roots, cand_texts,
                             target_texts)
-                        if apps:
-                            model_touched = True
+                        origin = "model"
                     if apps:
                         cluster_scope.update(cluster.file_paths)
                     applications.extend(apps)
+                    app_origins.extend([origin] * len(apps))
                 # P39(b): the obligation guard — a repair may ADD
                 # call-site updates, but may not ERASE what an
                 # attributed edit introduced (the free-form revert
@@ -24582,7 +24583,8 @@ class Orchestrator:
                 from capybase.cluster_repair import repair_erases_edits
 
                 kept = []
-                for a in applications:
+                kept_origins = []
+                for i, a in enumerate(applications):
                     reverted = repair_erases_edits(a, edits)
                     if reverted:
                         self.journal.emit(
@@ -24593,6 +24595,7 @@ class Orchestrator:
                             step_index=self.step)
                         continue
                     kept.append(a)
+                    kept_origins.append(app_origins[i])
                 applications = kept
                 if not applications:
                     self.journal.emit(
@@ -24610,7 +24613,8 @@ class Orchestrator:
                              f"{(d.symbol or '')[:40]}"
                              for i, d in enumerate(roots)]
                 plan = build_repair_plan(
-                    applications, origin="model" if model_touched
+                    applications,
+                    origin="model" if "model" in kept_origins
                     else "deterministic",
                     scope=tuple(sorted(cluster_scope)),
                     expected_effect=f"eliminate "
