@@ -117,14 +117,27 @@ Use FREEFORM only when no typed kind can express the repair.
 """
 
 
+#: P69: the model protocol's operations[] hard max — deliberately LOW
+#: (the plan IR allows 6; the model gets 4). A repair spanning more
+#: sites belongs to the deterministic ladder or the next round.
+MODEL_MAX_OPERATIONS = 4
+
 #: P68: the rung-specific closing instructions — the hierarchical
 #: routing narrows the vocabulary as it escalates.
 RUNG_NOTES = {
-    "typed": "Answer with ONE of the listed typed kinds. FREEFORM is "
-             "NOT available at this level.",
+    "typed": "Answer with ONE of the listed typed kinds — as one "
+             "object, or as {\"operations\": [<objects>]} when the "
+             "repair spans several sites (declaration + definition + "
+             f"callers); at most {MODEL_MAX_OPERATIONS} operations, "
+             "and the ENTIRE plan applies only if every operation "
+             "validates. FREEFORM is NOT available at this level.",
     "replace_region": ("Answer with kind REPLACE_REGION only: quote the "
                        "old_text VERBATIM from the file (exact bytes, "
-                       "whitespace included) and keep new_text minimal."),
+                       "whitespace included) and keep new_text minimal. "
+                       "Multi-site repairs may use {\"operations\": "
+                       "[...]} (at most "
+                       f"{MODEL_MAX_OPERATIONS} operations) — the whole "
+                       "plan applies only if every operation validates."),
     "freeform": "Answer with kind FREEFORM: the complete repaired file "
                 "(it is DECLINED if it changes more than "
                 f"{FREEFORM_MAX_DIFF_LINES} lines).",
@@ -196,19 +209,39 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
 # The response
 # ---------------------------------------------------------------------------
 
-def parse_transform_response(text: str, *,
-                             allowed_kinds: tuple[str, ...] | None = None
-                             ) -> TypedTransform | None:
-    """Parse the JSON object — robust to fenced blocks AND trailing
-    prose containing braces (scanned with raw_decode from each ``{``,
-    first valid object wins); None on anything malformed or a kind
-    outside the vocabulary — garbage never becomes an edit. P68:
-    ``allowed_kinds`` narrows the accepted vocabulary (a rung-3
-    response carrying FREEFORM declines — the routing's discipline is
-    enforced at parse, not just in the prompt)."""
-    if not text:
+def _parse_transform_object(d, kinds) -> TypedTransform | None:
+    """One validated operation object -> TypedTransform, or None. The
+    field validation both parse paths share."""
+    if not isinstance(d, dict) or d.get("kind") not in kinds:
         return None
-    kinds = allowed_kinds if allowed_kinds is not None else TYPED_KINDS
+    lines = d.get("lines") or []
+    if not isinstance(lines, list) or \
+            not all(isinstance(n, int) and n > 0 for n in lines):
+        lines = []
+    # a malformed occurrence DECLINES the whole response — a garbage
+    # value silently becoming 0 would mean replace-ALL
+    occurrence = d.get("occurrence") or 0
+    if isinstance(occurrence, bool) or \
+            not isinstance(occurrence, int) or occurrence < 0:
+        return None
+    return TypedTransform(
+        kind=d["kind"],
+        file=str(d.get("file") or ""),
+        symbol=str(d.get("symbol") or ""),
+        replacement=str(d.get("replacement") or ""),
+        old_call=str(d.get("old_call") or ""),
+        new_call=str(d.get("new_call") or ""),
+        lines=tuple(lines),
+        code=str(d.get("code") or ""),
+        rationale=str(d.get("rationale") or "")[:200],
+        old_text=str(d.get("old_text") or ""),
+        new_text=str(d.get("new_text") or ""),
+        occurrence=occurrence)
+
+
+def _first_json_object(text: str):
+    """The robust scan: fenced blocks AND trailing prose containing
+    braces (raw_decode from each ``{``, first valid object wins)."""
     decoder = json.JSONDecoder()
     for i, ch in enumerate(text):
         if ch != "{":
@@ -217,32 +250,54 @@ def parse_transform_response(text: str, *,
             d, _ = decoder.raw_decode(text, i)
         except json.JSONDecodeError:
             continue
-        if not isinstance(d, dict) or d.get("kind") not in kinds:
-            continue
-        lines = d.get("lines") or []
-        if not isinstance(lines, list) or \
-                not all(isinstance(n, int) and n > 0 for n in lines):
-            lines = []
-        # a malformed occurrence DECLINES the whole response — a
-        # garbage value silently becoming 0 would mean replace-ALL
-        occurrence = d.get("occurrence") or 0
-        if isinstance(occurrence, bool) or \
-                not isinstance(occurrence, int) or occurrence < 0:
-            return None
-        return TypedTransform(
-            kind=d["kind"],
-            file=str(d.get("file") or ""),
-            symbol=str(d.get("symbol") or ""),
-            replacement=str(d.get("replacement") or ""),
-            old_call=str(d.get("old_call") or ""),
-            new_call=str(d.get("new_call") or ""),
-            lines=tuple(lines),
-            code=str(d.get("code") or ""),
-            rationale=str(d.get("rationale") or "")[:200],
-            old_text=str(d.get("old_text") or ""),
-            new_text=str(d.get("new_text") or ""),
-            occurrence=occurrence)
+        if isinstance(d, dict):
+            return d
     return None
+
+
+def parse_transform_response(text: str, *,
+                             allowed_kinds: tuple[str, ...] | None = None
+                             ) -> TypedTransform | None:
+    """Parse the SINGLE-object response — robust to fenced blocks AND
+    trailing prose containing braces; None on anything malformed or a
+    kind outside the vocabulary — garbage never becomes an edit. P68:
+    ``allowed_kinds`` narrows the accepted vocabulary (a rung-3
+    response carrying FREEFORM declines — the routing's discipline is
+    enforced at parse, not just in the prompt). P69: the operations[]
+    form belongs to :func:`parse_transform_plan`; this function keeps
+    its single-object contract."""
+    if not text:
+        return None
+    kinds = allowed_kinds if allowed_kinds is not None else TYPED_KINDS
+    return _parse_transform_object(_first_json_object(text), kinds)
+
+
+def parse_transform_plan(text: str, *,
+                         allowed_kinds: tuple[str, ...] | None = None,
+                         max_ops: int = MODEL_MAX_OPERATIONS) \
+        -> list[TypedTransform] | None:
+    """P69: parse the model's repair PLAN — either the single-object
+    form (one operation) or the multi-operation form
+    ``{"operations": [...]}``. ATOMIC PARSING: a non-list, an empty
+    list, an over-max list, or ANY malformed operation declines the
+    WHOLE response (None) — a half-parseable plan must never become a
+    half-plan."""
+    if not text:
+        return None
+    kinds = allowed_kinds if allowed_kinds is not None else TYPED_KINDS
+    d = _first_json_object(text)
+    if d is None:
+        return None
+    if "operations" in d:
+        ops = d.get("operations")
+        if not isinstance(ops, list) or not ops or len(ops) > max_ops:
+            return None
+        parsed = [_parse_transform_object(o, kinds) for o in ops]
+        if any(p is None for p in parsed):
+            return None
+        return parsed
+    single = _parse_transform_object(d, kinds)
+    return [single] if single is not None else None
 
 
 # ---------------------------------------------------------------------------

@@ -266,3 +266,139 @@ def test_typed_vocabulary_membership_not_order():
     # the rung notes reference the budget constant, not a literal
     import capybase.repair_task as rt
     assert str(rt.FREEFORM_MAX_DIFF_LINES) in RUNG_NOTES["freeform"]
+
+
+# ---------------------------------------------------------------------------
+# P69 (S29-253's M6-D): multi-operation PLANS in the model protocol —
+# operations[] with a low hard max; ATOMIC parsing, ATOMIC per-op
+# guards, and the whole-plan verifier downstream: nothing applies
+# until the entire plan validates.
+# ---------------------------------------------------------------------------
+
+def test_parse_plan_accepts_both_forms():
+    from capybase.repair_task import parse_transform_plan
+    single = json.dumps({"kind": "REPLACE_REGION", "file": "f.py",
+                         "old_text": "a", "new_text": "b"})
+    ops = parse_transform_plan(single)
+    assert ops is not None and len(ops) == 1
+    multi = json.dumps({"operations": [
+        {"kind": "REPLACE_REGION", "file": "f.py",
+         "old_text": "a", "new_text": "b"},
+        {"kind": "REPLACE_REGION", "file": "g.py",
+         "old_text": "c", "new_text": "d"},
+    ]})
+    ops2 = parse_transform_plan(multi)
+    assert ops2 is not None and len(ops2) == 2
+    assert [o.file for o in ops2] == ["f.py", "g.py"]
+
+
+def test_parse_plan_is_atomic():
+    """A half-parseable plan is NO plan: one malformed operation
+    declines the whole response."""
+    from capybase.repair_task import parse_transform_plan
+    bad = json.dumps({"operations": [
+        {"kind": "REPLACE_REGION", "file": "f.py",
+         "old_text": "a", "new_text": "b"},
+        {"kind": "NOPE", "file": "g.py"},
+    ]})
+    assert parse_transform_plan(bad) is None
+    # a malformed occurrence inside ANY operation declines all
+    bad2 = json.dumps({"operations": [
+        {"kind": "REPLACE_REGION", "file": "f.py",
+         "old_text": "a", "new_text": "b"},
+        {"kind": "REPLACE_REGION", "file": "g.py",
+         "old_text": "c", "new_text": "d", "occurrence": "two"},
+    ]})
+    assert parse_transform_plan(bad2) is None
+    # shape failures
+    assert parse_transform_plan('{"operations": []}') is None
+    assert parse_transform_plan('{"operations": "x"}') is None
+    assert parse_transform_plan('{"operations": [1, 2]}') is None
+
+
+def test_parse_plan_hard_max():
+    """The low hard max: 5 operations decline even though all parse
+    (the plan IR allows 6; the model gets 4)."""
+    from capybase.repair_task import MODEL_MAX_OPERATIONS, \
+        parse_transform_plan
+    assert MODEL_MAX_OPERATIONS == 4
+    five = json.dumps({"operations": [
+        {"kind": "REPLACE_REGION", "file": f"f{i}.py",
+         "old_text": "a", "new_text": "b"} for i in range(5)]})
+    assert parse_transform_plan(five) is None
+    four = json.dumps({"operations": [
+        {"kind": "REPLACE_REGION", "file": f"f{i}.py",
+         "old_text": "a", "new_text": "b"} for i in range(4)]})
+    assert parse_transform_plan(four) is not None
+
+
+def test_multi_op_plan_applies_atomically(tmp_path):
+    """The draft's shape: declaration + caller repaired by ONE plan —
+    two operations, both applied, the ladder names the count."""
+    def_edit = CandidateEdit(id="lib.py:1-1", file="lib.py", span=(1, 1),
+                             before="def connect(host):",
+                             after="def connect(host, port):",
+                             provenance="resolver")
+    texts = {"lib.py": C_LIB, "caller.py": C_CALLER}
+    targets = {"lib.py": T_LIB, "caller.py": T_CALLER}
+    diag = Diagnostic(tool="py", symbol="connect", path="caller.py",
+                      line=1,
+                      message="connect() missing 1 required positional "
+                              "argument: 'port'")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[def_edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:caller.py:connect",
+                                     candidate_texts=texts)
+    client = _RecordingClient([json.dumps({"operations": [
+        {"kind": "REPLACE_REGION", "file": "lib.py",
+         "old_text": "return host",
+         "new_text": "return host or 8080", "rationale": "the def"},
+        {"kind": "REPLACE_REGION", "file": "caller.py",
+         "old_text": "connect('h')",
+         "new_text": "connect('h', 8080)", "rationale": "the caller"},
+    ]})])
+    orch = _orch(tmp_path, client)
+    apps = orch._causal_model_repair(cluster, g, [diag], texts, targets)
+    assert len(apps) == 2
+    assert {a.file for a in apps} == {"lib.py", "caller.py"}
+    asks = [p for p in client.prompts if "NOT a re-merge" in p]
+    assert len(asks) == 1
+    assert "operations" in asks[0]      # the multi-op contract stated
+
+
+def test_multi_op_one_bad_operation_declines_all(tmp_path):
+    """ATOMICITY: the second operation's preimage is missing — the
+    WHOLE plan declines (the first operation's edit never surfaces),
+    and the ladder escalates to the next rung."""
+    def_edit = CandidateEdit(id="lib.py:1-1", file="lib.py", span=(1, 1),
+                             before="def connect(host):",
+                             after="def connect(host, port):",
+                             provenance="resolver")
+    texts = {"lib.py": C_LIB, "caller.py": C_CALLER}
+    targets = {"lib.py": T_LIB, "caller.py": T_CALLER}
+    diag = Diagnostic(tool="py", symbol="connect", path="caller.py",
+                      line=1,
+                      message="connect() missing 1 required positional "
+                              "argument: 'port'")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[def_edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:caller.py:connect",
+                                     candidate_texts=texts)
+    client = _RecordingClient([
+        json.dumps({"operations": [
+            {"kind": "REPLACE_REGION", "file": "lib.py",
+             "old_text": "return host", "new_text": "return host or 1"},
+            {"kind": "REPLACE_REGION", "file": "caller.py",
+             "old_text": "NO SUCH PREIMAGE", "new_text": "x"},
+        ]}),
+        json.dumps({"kind": "REPLACE_REGION", "file": "caller.py",
+                    "old_text": "connect('h')",
+                    "new_text": "connect('h', 8080)",
+                    "rationale": "x"}),
+    ])
+    orch = _orch(tmp_path, client)
+    apps = orch._causal_model_repair(cluster, g, [diag], texts, targets)
+    assert len(apps) == 1
+    assert apps[0].file == "caller.py"   # the ESCALATION's app only
+    asks = [p for p in client.prompts if "NOT a re-merge" in p]
+    assert len(asks) == 2                # the plan rung, then rung 4

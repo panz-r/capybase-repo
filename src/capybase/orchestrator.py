@@ -24895,7 +24895,7 @@ class Orchestrator:
             return []
         from capybase.repair_task import (
             RUNG_NOTES, TYPED_KINDS, apply_typed_transform,
-            build_repair_prompt, parse_transform_response)
+            build_repair_prompt, parse_transform_plan)
 
         diag = next((d for d in roots
                      if f"D{roots.index(d)}:{d.path or '?'}:"
@@ -24917,28 +24917,37 @@ class Orchestrator:
                     {"rung": rung, "error": str(exc)[:120]},
                     step_index=self.step)
                 return None
-            tt = parse_transform_response(
+            ops = parse_transform_plan(
                 getattr(resp, "text", "") or "", allowed_kinds=kinds)
-            if tt is None:
+            if not ops:
                 self.journal.emit(
                     "causal_repair_model_declined",
                     {"rung": rung, "reason": "unparseable or "
                                              "out-of-vocabulary proposal"},
                     step_index=self.step)
                 return None
-            app, reason = apply_typed_transform(
-                tt, cluster, graph, cand_texts)
-            if app is None:
-                self.journal.emit(
-                    "causal_repair_model_declined",
-                    {"rung": rung, "reason": reason[:120]},
-                    step_index=self.step)
-                return None
+            # P69: ATOMIC APPLICATION — every operation must pass its
+            # own guard; one decline rejects the WHOLE plan (the loop
+            # then verifies the surviving plan atomically too, so
+            # nothing is applied until the entire plan validates)
+            apps = []
+            for idx, tt in enumerate(ops):
+                app, reason = apply_typed_transform(
+                    tt, cluster, graph, cand_texts)
+                if app is None:
+                    self.journal.emit(
+                        "causal_repair_model_declined",
+                        {"rung": rung,
+                         "reason": f"operation {idx}: {reason[:100]}"},
+                        step_index=self.step)
+                    return None
+                apps.append(app)
             self.journal.emit(
                 "causal_repair_model_rung",
-                {"rung": rung, "name": name, "accepted": True},
+                {"rung": rung, "name": name, "accepted": True,
+                 "operations": len(apps)},
                 step_index=self.step)
-            return [app]
+            return apps
 
         # --- rung 2: fill a deterministic template's parameter ----------
         filled = self._model_template_fill(cluster, graph, diag,
