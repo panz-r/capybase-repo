@@ -486,3 +486,150 @@ def test_p54_stale_snapshot_cleared_on_entry(tmp_path):
     result = StepResult(step_index=1)
     assert orch._try_causal_repair(result) is False   # no delta: declines
     assert orch._last_causal_snapshot is None         # cleared on entry
+
+
+# ---------------------------------------------------------------------------
+# P58 (S29-253): the exact-rollback PROPERTY — any failed attempt leaves
+# tree OID + index + worktree EXACTLY at the pre-attempt state. Not
+# example-tested: seeded-random states and attempts, full equivalence
+# every iteration. Complements P54's mechanism tests with the property.
+# ---------------------------------------------------------------------------
+
+def _p58_content(rng) -> bytes:
+    kind = rng.randrange(6)
+    if kind == 0:
+        return b""                                   # empty file
+    if kind == 1:                                    # arbitrary binary
+        return bytes(rng.randrange(256)
+                     for _ in range(rng.randrange(1, 64)))
+    if kind == 2:
+        return ("héllo wörld # %d\n" % rng.randrange(1000)) \
+            .encode() * rng.randrange(1, 4)          # non-ascii
+    if kind == 3:
+        return b"line\r\n" * rng.randrange(1, 6)     # CRLF
+    if kind == 4:
+        return b"\x00" + b"Z" * rng.randrange(1, 40)  # NUL-leading
+    return ("def f%d():\n    return %d\n"
+            % (rng.randrange(100), rng.randrange(100))).encode()
+
+
+def test_p58_rollback_property_random_states(tmp_path):
+    """Over seeded-random pre-attempt states (absent / clean / staged-vs-
+    worktree divergence; empty, binary, NUL-leading, CRLF, unicode bytes)
+    and seeded-random attempts (overwrite, delete, create, stage -A),
+    restore returns tree OID, `git status --porcelain`, and every
+    touched path's existence+bytes to EXACTLY the pre-attempt state."""
+    import random
+
+    from tests.test_causal_gate import _value_conflict_repo
+    rng = random.Random(0xC0FFEE)
+    paths = ["cfg.py", "src/deep/mod.rs", "data.bin", "empty.txt",
+             "uni.md"]
+    for i in range(12):
+        base = tmp_path / f"p58-{i}"
+        base.mkdir()
+        repo = _value_conflict_repo(base, "p58")
+        cfg = _config(repo, "true")
+        orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+
+        # a random PRE-ATTEMPT state: each path absent, clean, or
+        # dirty (index content C, diverging worktree content D)
+        for p in paths:
+            if rng.random() < 0.2:
+                continue                              # absent
+            target = repo / p
+            target.parent.mkdir(parents=True, exist_ok=True)
+            staged = _p58_content(rng)
+            target.write_bytes(staged)
+            git(repo, "add", "--", p)
+            if rng.random() < 0.4:                    # unstaged divergence
+                work = _p58_content(rng)
+                if work != staged:
+                    target.write_bytes(work)
+        before_tree = git(repo, "write-tree").stdout.strip()
+        before_status = git(repo, "status", "--porcelain").stdout
+        snapshot = orch._snapshot_candidate_state(paths)
+        assert snapshot["tree"] == before_tree
+
+        # a random ATTEMPT: overwrite / delete / create per path, then
+        # stage everything (production order: the attempt mutates AND
+        # stages). Force at least one real mutation per iteration.
+        mutated = False
+        for p in paths:
+            target = repo / p
+            roll = rng.random()
+            if roll < 0.4 and target.exists():
+                target.write_bytes(_p58_content(rng))
+                mutated = True
+            elif roll < 0.6 and target.exists():
+                target.unlink()
+                mutated = True
+            elif roll < 0.8 and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(_p58_content(rng))
+                mutated = True
+        if not mutated:
+            (repo / paths[0]).write_bytes(_p58_content(rng) + b"# t")
+        git(repo, "add", "-A")
+        assert git(repo, "write-tree").stdout.strip() != before_tree
+
+        orch._restore_candidate_state(snapshot, paths)
+
+        # THE PROPERTY: full equivalence, every iteration
+        assert git(repo, "write-tree").stdout.strip() == before_tree
+        assert git(repo, "status", "--porcelain").stdout == before_status
+        for p in paths:
+            data = snapshot["files"].get(p)
+            target = repo / p
+            if data is None:
+                assert not target.exists(), (i, p)
+            else:
+                assert target.exists(), (i, p)
+                assert target.read_bytes() == data, (i, p)
+
+
+def test_p58_rollback_leaves_untouched_paths_alone(tmp_path):
+    """The contract boundary: restore is exact ON THE TOUCHED SET — a
+    pre-existing file outside it survives the rollback byte-for-byte,
+    and junk the attempt created outside it is the caller's to name in
+    `touched` (pinned deliberately, not an accident)."""
+    from tests.test_causal_gate import _value_conflict_repo
+    repo = _value_conflict_repo(tmp_path, "p58-boundary")
+    cfg = _config(repo, "true")
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    bystander = repo / "bystander.txt"
+    bystander.write_bytes(b"untouched by the repair\n")
+
+    snapshot = orch._snapshot_candidate_state(["cfg.py"])
+    (repo / "cfg.py").write_bytes(b"repaired\n")
+    (repo / "stray-artifact.txt").write_bytes(b"attempt junk\n")
+    git(repo, "add", "-A")
+
+    orch._restore_candidate_state(snapshot, ["cfg.py"])
+
+    assert (repo / "cfg.py").read_bytes() == b"header\nvalue = 111\nfooter\n"
+    assert bystander.read_bytes() == b"untouched by the repair\n"
+    assert (repo / "stray-artifact.txt").exists()   # outside the touched set
+
+
+def test_p58_degraded_snapshot_still_restores_worktree(tmp_path):
+    """The degraded mode: when write-tree failed pre-attempt (tree=None),
+    restore still repairs every touched worktree byte and deletes the
+    attempt's creations — only the index reset is unavailable (pinned:
+    no exception, exact bytes)."""
+    from tests.test_causal_gate import _value_conflict_repo
+    repo = _value_conflict_repo(tmp_path, "p58-degraded")
+    orch = Orchestrator(_config(repo, "true"), repo=str(repo),
+                        resolution_engine=None)
+    original = (repo / "cfg.py").read_bytes()
+    snapshot = {"tree": None, "files": {"cfg.py": original,
+                                        "created.txt": None}}
+
+    (repo / "cfg.py").write_bytes(b"half-applied repair\n")
+    (repo / "created.txt").write_bytes(b"attempt artifact\n")
+    git(repo, "add", "-A")
+
+    orch._restore_candidate_state(snapshot, ["cfg.py", "created.txt"])
+
+    assert (repo / "cfg.py").read_bytes() == original
+    assert not (repo / "created.txt").exists()
