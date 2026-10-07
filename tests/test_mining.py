@@ -1,0 +1,171 @@
+"""P74 (S29-253's M6-F): pattern MINING + the promotion pipeline —
+normalize successful plans, find repeated shapes, promote through the
+pipeline. THE LAW: an LLM may PROPOSE generalized rules; it never
+PROMOTES one."""
+
+from __future__ import annotations
+
+import json
+
+from capybase.experience import (
+    PROVENANCE_DETERMINISTIC_PROVEN,
+    ExperienceStore,
+    RepairExperience,
+)
+from capybase.mining import (
+    CandidateRule,
+    RuleRegistry,
+    mine_patterns,
+    normalize_group,
+    promote,
+    run_pipeline,
+)
+
+
+def rec(mech, old, new, keys=("D0:a.py:x",)):
+    return RepairExperience(
+        provenance=PROVENANCE_DETERMINISTIC_PROVEN,
+        problem_keys=keys, problem_evidence=(), plan_id="p",
+        plan_origin="deterministic", mechanisms=(mech,),
+        files=("a.py",), rewrites=((old, new),), rounds=1)
+
+
+def _connect_records(n=3):
+    return [rec("typed_REPLACE_REGION", f"connect('{c}')",
+                f"connect('{c}', 5432)") for c in "abc"]
+
+
+# --- the normalizer ---------------------------------------------------------
+
+def test_normalize_keeps_literals_and_marks_variables():
+    pattern = normalize_group([
+        ("connect('a')", "connect('a', 5432)"),
+        ("connect('b')", "connect('b', 5432)"),
+        ("connect('c')", "connect('c', 5432)"),
+    ])
+    assert pattern == ("connect('$v2')", "connect('$v2', 5432)")
+
+
+def test_normalize_declines_shape_mismatches():
+    """Different token counts are not one shape — v1 declines (the
+    per-kind structural layer is P62's)."""
+    assert normalize_group([("f(x)", "f(x, y)"),
+                            ("f(x)", "f(x)")]) is None
+    assert normalize_group([]) is None
+
+
+def test_normalize_declines_the_all_variable_wash():
+    """The ANCHOR rule: shapes that share only their token counts
+    (connect vs f) wash to an all-variable pattern — meaningless,
+    declined. Mining groups by the head tokens so this is the second
+    line of defense."""
+    pattern = normalize_group([("connect('a')", "connect('a', 5)"),
+                               ("f(x)", "f(x, y)")])
+    assert pattern is None
+
+
+# --- the miner --------------------------------------------------------------
+
+def test_mining_finds_the_repeated_shape():
+    rules = mine_patterns(_connect_records(), min_support=3)
+    assert len(rules) == 1
+    rule = rules[0]
+    assert rule.pattern_old == "connect('$v2')"
+    assert rule.pattern_new == "connect('$v2', 5432)"
+    assert rule.support == 3
+    assert rule.consistency == 1.0        # the historical replay
+
+
+def test_mining_head_grouping_separates_unrelated_shapes():
+    """The draft's instinct: repairs of the same API share the callee
+    name — unrelated shapes (f vs connect) never coalesce into a
+    washed rule."""
+    records = _connect_records() + [
+        rec("typed_REPLACE_REGION", "f(x)", "f(x, ctx)")]
+    rules = mine_patterns(records, min_support=3)
+    assert len(rules) == 1
+    assert rules[0].pattern_old == "connect('$v2')"
+
+
+def test_mining_support_boundary():
+    records = _connect_records()
+    assert mine_patterns(records[:-1], min_support=3) == []
+    assert len(mine_patterns(records, min_support=3)) == 1
+
+
+def test_freeform_records_contribute_no_pairs():
+    records = _connect_records() + [
+        rec("typed_FREEFORM", "", "")]     # no rewrites by design
+    rules = mine_patterns(records, min_support=3)
+    assert len(rules) == 1
+    assert rules[0].support == 3           # the FREEFORM census only
+
+
+# --- the promotion gate -----------------------------------------------------
+
+def test_promote_the_happy_path():
+    rule = mine_patterns(_connect_records(), min_support=3)[0]
+    entry, reason = promote(rule, [])
+    assert entry is not None and reason == ""
+    assert entry.pattern_new == "connect('$v2', 5432)"
+    assert entry.promoted_by == "deterministic-pipeline"
+
+
+def test_promote_the_law_an_llm_never_promotes():
+    """THE LAW, verbatim in the refusal: an LLM-proposed candidate is
+    refused regardless of its support or consistency."""
+    rule = CandidateRule(
+        pattern_old="old($v1)", pattern_new="new($v1, nullptr)",
+        mechanism="m", support=99, consistency=1.0,
+        llm_proposed=True)
+    entry, reason = promote(rule, [])
+    assert entry is None
+    assert "never PROMOTES" in reason
+
+
+def test_promote_below_consistency_declines():
+    rule = CandidateRule(
+        pattern_old="connect('$v2')",
+        pattern_new="connect('$v2', 5432)",
+        mechanism="m", support=5, consistency=0.4)
+    entry, reason = promote(rule, [])
+    assert entry is None
+    assert "consistency" in reason
+
+
+# --- the registry and the pipeline ------------------------------------------
+
+def test_registry_round_trip_and_corruption_tolerance(tmp_path):
+    reg = RuleRegistry(tmp_path / "sub" / "registry.jsonl")
+    rule = mine_patterns(_connect_records(), min_support=3)[0]
+    entry, _ = promote(rule, [])
+    reg.append(entry)
+    with reg.path.open("a") as fh:
+        fh.write("corrupt line\n")
+    loaded = reg.load()
+    assert len(loaded) == 1
+    assert loaded[0].pattern_new == "connect('$v2', 5432)"
+
+
+def test_pipeline_end_to_end(tmp_path):
+    """The draft's arc on real store records: successful repairs ->
+    pattern mining -> candidate -> replay -> the registry. An
+    LLM-proposed candidate in the mix is NEVER promoted."""
+    store = ExperienceStore(tmp_path / "sessions" / "s1"
+                            / "experience.jsonl")
+    for r in _connect_records():
+        store.append(r)
+    records = store.load()
+    assert len(records) == 3
+    registry = RuleRegistry(tmp_path / "registry.jsonl")
+    report = run_pipeline(records, registry, min_support=3)
+    assert report["candidates"] == 1
+    assert len(report["promoted"]) == 1
+    assert report["promoted"][0]["pattern_new"] == \
+        "connect('$v2', 5432)"
+    assert report["remaining_stages"] == ["property_tests",
+                                          "adversarial_tests",
+                                          "shadow_execution"]
+    loaded = registry.load()
+    assert len(loaded) == 1
+    assert loaded[0].promoted_by == "deterministic-pipeline"

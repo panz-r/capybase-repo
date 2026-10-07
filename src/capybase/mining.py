@@ -1,0 +1,292 @@
+"""P74 (S29-253's M6-F): pattern MINING + the promotion pipeline —
+normalize successful plans from the experience stores, find repeated
+shapes (N repairs of old($x) -> new($x, literal) => a candidate
+rule), and promote through the pipeline: successful repairs ->
+pattern mining -> candidate generalized rule -> historical replay ->
+the deterministic rule registry.
+
+THE LAW (verbatim): an LLM may PROPOSE generalized rules; it never
+PROMOTES one. A candidate carries llm_proposed; promote() refuses
+those outright — the registry only ever receives rules the
+deterministic pipeline validated.
+
+V1 HONESTY: the historical replay is SHAPE-level — a candidate
+pattern must reproduce every constituent record's (old -> new)
+transformation (joint anti-unification over token-aligned shapes;
+the property/adversarial and shadow-execution stages need live
+corpora and are the gates' work, declared in the pipeline report's
+remaining_stages)."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+#: A shape needs at least this many agreeing records to become a
+#: candidate rule (the draft's "15 repairs" instinct, scaled for
+#: unit runs; the pipeline caller sets the real threshold).
+DEFAULT_MIN_SUPPORT = 3
+
+#: Replay consistency required for promotion (v1: every constituent
+#: record must be reproduced — the shapes are the rule's own evidence).
+DEFAULT_MIN_CONSISTENCY = 1.0
+
+_TOKEN_RE = re.compile(r"\w+|\W+")
+
+
+def _tokens(text: str) -> list[str]:
+    return _TOKEN_RE.findall(text)
+
+
+def _token_spans(text: str) -> list[tuple[str, int, int]]:
+    """(token, start, end) — the spans cover the string contiguously,
+    so literal positions reconstruct the EXEMPLAR's exact spacing."""
+    return [(m.group(0), m.start(), m.end())
+            for m in _TOKEN_RE.finditer(text)]
+
+
+def normalize_group(pairs: list[tuple[str, str]]) \
+        -> tuple[str, str] | None:
+    """Joint anti-unification of TOKEN-ALIGNED pairs: per position, a
+    side stays LITERAL when every pair agrees there (reconstructed
+    from the first pair's exact bytes) and becomes $vN where it
+    varies. None when the shapes are not token-aligned (v1 declines —
+    cross-shape generalization is P62's structural layer's work, per
+    kind)."""
+    if not pairs:
+        return None
+    tokenized = [(_tokens(o), _tokens(n)) for o, n in pairs]
+    counts = {(len(o), len(n)) for o, n in tokenized}
+    if len(counts) != 1:
+        return None
+    (n_old, n_new), = counts
+    spans_old = _token_spans(pairs[0][0])
+    spans_new = _token_spans(pairs[0][1])
+    out_old: list[str] = []
+    out_new: list[str] = []
+    for i in range(n_old):
+        olds = {t[i] for t, _ in tokenized}
+        out_old.append(spans_old[i][0] if len(olds) == 1
+                       else f"$v{i}")
+    for i in range(n_new):
+        news = {t[i] for _, t in tokenized}
+        out_new.append(spans_new[i][0] if len(news) == 1
+                       else f"$v{i}")
+    # the ANCHOR rule: a pattern with no literal position on a side
+    # carries no information (any shape washes to all-variables) —
+    # decline it; the group needs genuinely shared structure
+    if not any(not part.startswith("$v")
+               for part in out_old) or \
+            not any(not part.startswith("$v")
+                    for part in out_new):
+        return None
+    return "".join(out_old), "".join(out_new)
+
+
+@dataclass
+class CandidateRule:
+    """A mined, generalized transformation awaiting promotion."""
+
+    pattern_old: str
+    pattern_new: str
+    mechanism: str
+    support: int
+    consistency: float = 0.0
+    llm_proposed: bool = False
+    example_keys: tuple[str, ...] = field(default_factory=tuple)
+    created_at: str = field(default_factory=lambda: datetime.now(
+        timezone.utc).isoformat(timespec="seconds"))
+
+    @staticmethod
+    def _side_regex(pattern_text: str):
+        """The side's anchored matcher: literal segments stay literal
+        (re.split keeps $vN isolated, so no re-tokenization of glued
+        markers — the probe caught that), each $vN matches any text
+        non-greedily."""
+        parts = re.split(r"(\$v\d+)", pattern_text)
+        out = ["^"]
+        for part in parts:
+            out.append(re.escape(part) if not part.startswith("$v")
+                       else ".*?")
+        out.append("$")
+        return re.compile("".join(out), re.DOTALL)
+
+    def matches(self, old: str, new: str) -> bool:
+        """The pattern reproduces this transformation: anchored
+        literals on BOTH sides, $vN variables free (a glob over the
+        exact exemplar spacing)."""
+        return bool(self._side_regex(self.pattern_old)
+                    .match(old)) and \
+            bool(self._side_regex(self.pattern_new).match(new))
+
+
+def mine_patterns(records, *, min_support: int = DEFAULT_MIN_SUPPORT) \
+        -> list[CandidateRule]:
+    """Group the experience records by mechanism, anti-unify each
+    group's rewrite pairs, and emit candidate rules for groups with
+    enough support. A record contributes (mechanism, pair) units;
+    records without rewrites (FREEFORM) contribute the mechanism
+    census only."""
+    groups: dict[tuple[str, str, str], list] = {}
+    for rec in records:
+        for mech, pair in zip(rec.mechanisms, rec.rewrites):
+            key = (mech, pair[0], pair[1])
+            groups.setdefault(key, []).append(rec)
+    # group by (mechanism, HEAD tokens) — the leading word (the
+    # callee/member name) is the natural migration key: repairs of
+    # the same API share it, unrelated shapes never coalesce
+    def _head(text: str) -> str:
+        for tok in _tokens(text):
+            if re.match(r"\w", tok):
+                return tok
+        return ""
+
+    shaped: dict[tuple[str, str, str],
+                 list[tuple[str, str, object]]] = {}
+    for (mech, old, new), recs in groups.items():
+        shaped.setdefault((mech, _head(old), _head(new)),
+                          []).extend([(old, new, r) for r in recs])
+    out: list[CandidateRule] = []
+    for (mech, _ho, _hn), units in shaped.items():
+        if len(units) < min_support:
+            continue
+        pattern = normalize_group([(o, n) for o, n, _r in units])
+        if pattern is None:
+            continue
+        rule = CandidateRule(
+            pattern_old=pattern[0], pattern_new=pattern[1],
+            mechanism=mech, support=len(units),
+            example_keys=tuple(sorted(
+                {k for _o, _n, r in units
+                 for k in r.problem_keys})))
+        matched = sum(1 for o, n, _r in units
+                      if rule.matches(o, n))
+        rule.consistency = matched / len(units)
+        out.append(rule)
+    return sorted(out, key=lambda r: (-r.support, r.mechanism,
+                                      r.pattern_old))
+
+
+@dataclass
+class RegistryEntry:
+    """A PROMOTED rule — part of the deterministic registry."""
+
+    pattern_old: str
+    pattern_new: str
+    mechanism: str
+    support: int
+    consistency: float
+    promoted_at: str = field(default_factory=lambda: datetime.now(
+        timezone.utc).isoformat(timespec="seconds"))
+    promoted_by: str = "deterministic-pipeline"
+
+    def to_dict(self) -> dict:
+        return {"pattern_old": self.pattern_old,
+                "pattern_new": self.pattern_new,
+                "mechanism": self.mechanism,
+                "support": self.support,
+                "consistency": self.consistency,
+                "promoted_at": self.promoted_at,
+                "promoted_by": self.promoted_by}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RegistryEntry | None":
+        try:
+            return cls(
+                pattern_old=str(d["pattern_old"]),
+                pattern_new=str(d["pattern_new"]),
+                mechanism=str(d["mechanism"]),
+                support=int(d["support"]),
+                consistency=float(d["consistency"]),
+                promoted_at=str(d.get("promoted_at") or ""),
+                promoted_by=str(d.get("promoted_by")
+                                or "deterministic-pipeline"))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
+def promote(rule: CandidateRule, records, *,
+            min_consistency: float = DEFAULT_MIN_CONSISTENCY) \
+        -> tuple[RegistryEntry | None, str]:
+    """(entry, reason). THE PIPELINE'S GATE: an LLM-proposed candidate
+    NEVER promotes (the law); the replay consistency must clear the
+    floor; the support must already be real. The entry is NOT written
+    here — the caller owns the registry."""
+    if rule.llm_proposed:
+        return None, ("an LLM may PROPOSE generalized rules; it "
+                      "never PROMOTES one")
+    if rule.consistency < min_consistency:
+        return None, (f"replay consistency {rule.consistency:.2f} < "
+                      f"{min_consistency:.2f}")
+    if rule.support < 1:
+        return None, "no supporting records"
+    return RegistryEntry(
+        pattern_old=rule.pattern_old,
+        pattern_new=rule.pattern_new,
+        mechanism=rule.mechanism,
+        support=rule.support,
+        consistency=rule.consistency), ""
+
+
+class RuleRegistry:
+    """The deterministic rule registry — append-only JSONL."""
+
+    def __init__(self, path: Path | str):
+        self.path = Path(path)
+
+    def append(self, entry: RegistryEntry) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry.to_dict(), ensure_ascii=False)
+                     + "\n")
+
+    def load(self) -> list[RegistryEntry]:
+        if not self.path.exists():
+            return []
+        out: list[RegistryEntry] = []
+        for line in self.path.read_text(
+                encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            entry = RegistryEntry.from_dict(d)
+            if entry is not None:
+                out.append(entry)
+        return out
+
+
+def run_pipeline(records, registry: RuleRegistry, *,
+                 min_support: int = DEFAULT_MIN_SUPPORT,
+                 min_consistency: float = DEFAULT_MIN_CONSISTENCY) \
+        -> dict:
+    """The pipeline, end to end: successful repairs -> pattern mining
+    -> candidate rules -> historical replay (mining computes it) ->
+    promotion into the registry. Returns the report: candidates,
+    promoted entries, declined reasons, and the DECLARED remaining
+    stages (property/adversarial tests, shadow execution) that need
+    live corpora — the gates' work."""
+    candidates = mine_patterns(records, min_support=min_support)
+    promoted: list[RegistryEntry] = []
+    declined: list[dict] = []
+    for rule in candidates:
+        entry, reason = promote(rule, records,
+                                min_consistency=min_consistency)
+        if entry is None:
+            declined.append({"mechanism": rule.mechanism,
+                             "pattern": rule.pattern_old,
+                             "reason": reason})
+            continue
+        registry.append(entry)
+        promoted.append(entry)
+    return {"candidates": len(candidates),
+            "promoted": [e.to_dict() for e in promoted],
+            "declined": declined,
+            "remaining_stages": ["property_tests", "adversarial_tests",
+                                 "shadow_execution"]}
