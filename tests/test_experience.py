@@ -256,3 +256,32 @@ def test_gate_b_instrumentation_rides_the_golden_run(tmp_path):
     authority = events["repair_authority"]
     assert authority["origin"] == "deterministic"
     assert authority["operations"][0]["evidence"]
+
+
+def test_repair_authority_survives_a_store_failure(tmp_path, monkeypatch):
+    """The S29-297 lesson applied to the new event: the authority
+    record emits BEFORE the experience try — a broken store must
+    never eat it (the S29-303 review's probe)."""
+    from tests.test_causal_repair_loop import (
+        ConflictThenRepairClient, _config, _golden_repo, _journal, GATE)
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+    from capybase.experience import ExperienceStore as RealStore
+
+    def broken_append(self, experience):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(RealStore, "append", broken_append)
+    repo = _golden_repo(tmp_path, "authority-fail")
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model,
+            client=ConflictThenRepairClient()))
+    assert report.would_succeed, report.summary()
+    events = {e["event_type"]: e["payload"]
+              for e in _journal(report)}
+    assert "repair_authority" in events          # the record stands
+    assert "causal_repair_experience_failed" in events  # the store's
+    # failure is observable (S29-297) AND did not eat the authority
+    assert events["repair_authority"]["operations"][0]["evidence"]

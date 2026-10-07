@@ -24813,8 +24813,10 @@ class Orchestrator:
                                 if o2 and o2 in expected:
                                     expected = expected.replace(
                                         o2, n2)
-                        if any(expected in (projected.get(f) or "")
-                               for f in projected):
+                        # same-file semantics (repair_erases_edits'
+                        # contract): the edit's after-content belongs
+                        # in ITS file, not anywhere in the tree
+                        if expected in (projected.get(e.file) or ""):
                             preserved += 1
                         else:
                             regressed += 1
@@ -24836,6 +24838,20 @@ class Orchestrator:
                     self.journal.emit(
                         "causal_repair_succeeded",
                         {"rounds": state.rounds}, step_index=self.step)
+                    # P75 Gate B: WHICH EVIDENCE made the repair
+                    # authoritative — emitted BEFORE the experience
+                    # try (the S29-297 lesson: a fail-open around the
+                    # store must never eat telemetry)
+                    self.journal.emit(
+                        "repair_authority",
+                        {"plan_id": plan.plan_id,
+                         "origin": plan.origin,
+                         "operations": [
+                             {"file": a.file,
+                              "mechanism": a.mechanism,
+                              "evidence": list(a.evidence)[:8]}
+                             for a in plan.operations]},
+                        step_index=self.step)
                     # P73: the EXPERIENCE store — every successful
                     # repair yields problem + plan + evidence + outcome
                     # with provenance (fail-open: experience must never
@@ -24873,19 +24889,6 @@ class Orchestrator:
                              "plan_id": plan.plan_id,
                              "rounds": state.rounds,
                              "problem_keys": list(problem_keys)},
-                            step_index=self.step)
-                        # P75 Gate B: WHICH EVIDENCE made the repair
-                        # authoritative — the full per-operation
-                        # ledger of the plan that succeeded
-                        self.journal.emit(
-                            "repair_authority",
-                            {"plan_id": plan.plan_id,
-                             "origin": plan.origin,
-                             "operations": [
-                                 {"file": a.file,
-                                  "mechanism": a.mechanism,
-                                  "evidence": list(a.evidence)[:8]}
-                                 for a in plan.operations]},
                             step_index=self.step)
                     except Exception as exc:  # noqa: BLE001 — fail-open,
                         # but OBSERVABLE: the census must see store
