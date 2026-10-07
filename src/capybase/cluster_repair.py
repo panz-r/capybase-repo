@@ -176,7 +176,7 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
     from capybase.evolution import mine_evolution_relations
     relations = mine_evolution_relations(
         graph, diagnostics, candidate_texts=candidate_texts,
-        target_texts=target_texts, edits=cluster.edits)
+        edits=cluster.edits)
 
     # --- M1/M2: the guarded substitution/rename ------------------------
     target, vote_evidence = _substitution_target(

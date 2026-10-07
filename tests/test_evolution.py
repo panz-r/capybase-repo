@@ -69,7 +69,7 @@ def _shape(**kw):
 def test_golden_case_mines_a_proven_relation_with_retained_evidence():
     g, diags, texts, targets, edits = _shape()
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
-                                    target_texts=targets, edits=edits)
+                                    edits=edits)
     assert len(rels) == 1
     rel = rels[0]
     assert rel.old == "HasDefaultDatabase"
@@ -98,7 +98,7 @@ def test_the_law_a_suggestion_naming_nothing_real_proves_nothing():
         msg="'DatabaseManager' has no member 'HasDefaultDatabase'; "
             "did you mean 'FetchDefaultDatabase'?")
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
-                                    target_texts=targets, edits=())
+                                    edits=())
     assert rels == []
 
 
@@ -124,7 +124,7 @@ def test_the_law_a_name_still_defined_cside_is_not_an_evolution():
     g = build_repair_graph(candidate_texts=texts, target_texts=targets,
                            edits=[edit], new_diagnostics=[diag])
     rels = mine_evolution_relations(g, [diag], candidate_texts=texts,
-                                    target_texts=targets, edits=[edit])
+                                    edits=[edit])
     assert rels == []
 
 
@@ -134,7 +134,7 @@ def test_the_law_without_the_member_shape_no_relation():
     handles the clean rename)."""
     g, diags, texts, targets, edits = _shape(msg="unknown identifier x")
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
-                                    target_texts=targets, edits=edits)
+                                    edits=edits)
     assert rels == []
 
 
@@ -147,7 +147,7 @@ def test_migrated_call_sites_are_retained_as_evidence():
                           "    return m.GetDefaultDatabase()\n"}
     g, diags, _, targets, edits = _shape()
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
-                                    target_texts=targets, edits=edits)
+                                    edits=edits)
     assert len(rels) == 1
     joined = " | ".join(rels[0].evidence)
     assert "migrated call site helper.py:2 references" in joined
@@ -176,7 +176,7 @@ def test_three_callers_of_one_dead_api_are_one_evolution():
     g = build_repair_graph(candidate_texts=texts, target_texts=targets,
                            edits=[edit], new_diagnostics=diags)
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
-                                    target_texts=targets, edits=[edit])
+                                    edits=[edit])
     assert len(rels) == 1
 
 
@@ -204,7 +204,7 @@ def test_applicability_cap_declines_instead_of_truncating():
     g = build_repair_graph(candidate_texts=texts, target_texts=targets,
                            edits=[edit], new_diagnostics=[diag])
     rels = mine_evolution_relations(g, [diag], candidate_texts=texts,
-                                    target_texts=targets, edits=[edit])
+                                    edits=[edit])
     assert rels == []
 
 

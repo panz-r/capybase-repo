@@ -93,13 +93,14 @@ def is_proven(rel: EvolutionRelation) -> bool:
 
 
 def mine_evolution_relations(graph, diagnostics, *, candidate_texts,
-                             target_texts, edits=()) \
-        -> list[EvolutionRelation]:
+                             edits=()) -> list[EvolutionRelation]:
     """Mine relations from the branches: a diagnostic symbol gone
     from the candidate, its candidate replacements (the compiler's
     suggestion, the attributed edit's clean rename), and the
-    structural checks that make the relation provable. Dedup by
-    (old, new) — three callers of one dead API are ONE evolution."""
+    structural checks that make the relation provable. The target-
+    side evidence comes from the graph's indexes (built from the
+    target texts at graph time). Dedup by (old, new) — three callers
+    of one dead API are ONE evolution."""
     relations: list[EvolutionRelation] = []
     seen: set[tuple[str, str]] = set()
     for d in diagnostics:
