@@ -471,6 +471,13 @@ class DeltaReport:
         return self.resolved > 0 or self.deescalated > 0
 
     @property
+    def new_families(self) -> list:
+        """The NEW diagnostics grouped into families (P53): one root
+        plus its driver fallout is ONE repair objective — the unit for
+        counting, prompts, and progress."""
+        return build_families(self.new_diagnostics)
+
+    @property
     def root_new_diagnostics(self) -> list:
         """The repair signal (S29-234): NEW diagnostics classified as
         root causes. Derivatives (build-driver summaries) and
@@ -807,3 +814,55 @@ def canonicalize_build_path(path: str | None, cc_keys,
     if len(matches) == 1:
         return matches[0]
     return path
+
+
+# ---------------------------------------------------------------------------
+# P53 (S29-253's order): diagnostic FAMILIES — one root plus its
+# build-driver fallout is ONE repair objective. Roles (S29-234)
+# classify; families GROUP. Every diagnostic stays in the audit, but
+# counting, repair prompts, and progress treat the family as the unit.
+# ---------------------------------------------------------------------------
+
+@dataclass
+class DiagnosticFamily:
+    family_id: str
+    root: Diagnostic | None            # None = unclassified-only family
+    derivatives: list = field(default_factory=list)
+
+    @property
+    def size(self) -> int:
+        return 1 + len(self.derivatives)
+
+
+def build_families(diags) -> list:
+    """Group an output-ordered diagnostic list into families.
+
+    A ROOT diagnostic opens a family; DERIVATIVE diagnostics attach to
+    the most recent root (driver summaries follow the failure they
+    report); a derivative with no preceding root opens a
+    derivative-only family (a driver failing alone IS the failure);
+    UNCLASSIFIED diagnostics open standalone families (conservative:
+    an error we could not classify keeps its own repair objective).
+    """
+    families: list[DiagnosticFamily] = []
+    current: DiagnosticFamily | None = None
+    for d in diags:
+        if d.role == ROLE_ROOT:
+            current = DiagnosticFamily(
+                family_id=f"{d.tool}:{(d.symbol or d.message)[:32]}"
+                          f"#{len(families)}",
+                root=d)
+            families.append(current)
+        elif d.role == ROLE_DERIVATIVE:
+            if current is not None:
+                current.derivatives.append(d)
+            else:
+                families.append(DiagnosticFamily(
+                    family_id=f"derivative:{d.tool}#{len(families)}",
+                    root=None, derivatives=[d]))
+        else:
+            families.append(DiagnosticFamily(
+                family_id=f"unclassified:{(d.path or '?')}:"
+                          f"{d.line or 0}#{len(families)}",
+                root=None, derivatives=[d]))
+    return families

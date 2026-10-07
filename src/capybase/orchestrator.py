@@ -24420,6 +24420,7 @@ class Orchestrator:
                            "from_cache": from_cache} if baseline else None),
              "new": len(delta.new_diagnostics),
              "root_new": len(delta.root_new_diagnostics),
+             "families": len(delta.new_families),
              "escalated": delta.escalated,
              "deescalated": delta.deescalated,
              "persistent": delta.persistent,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from capybase.causal_validation import (
     Diagnostic,
+    ROLE_DERIVATIVE,
     DiagnosticFingerprint,
     Relation,
     ValidationConclusion as VC,
@@ -498,3 +499,70 @@ def test_canonicalize_build_path_unique_suffix():
         "build/dup/config.cpp"
     # non-build paths pass through unchanged
     assert canonicalize_build_path("src/other.cpp", keys) == "src/other.cpp"
+
+
+# ---------------------------------------------------------------------------
+# P53 (S29-253): diagnostic FAMILIES — one root + its fallout is ONE
+# repair objective.
+# ---------------------------------------------------------------------------
+
+def test_families_root_plus_fallout_is_one_family():
+    """THE duckdb shape: the compiler error + three build-driver
+    summaries = ONE family (one repair objective), all four in the
+    audit."""
+    from capybase.causal_validation import ROLE_DERIVATIVE, ROLE_ROOT, \
+        build_families
+    root = Diagnostic(tool="gcc", message="'x' missing", path="a.cpp",
+                      line=1, role=ROLE_ROOT)
+    d1 = Diagnostic(tool="make", message="target failed", role=ROLE_DERIVATIVE)
+    d2 = Diagnostic(tool="make", message="subcommand failed",
+                    role=ROLE_DERIVATIVE)
+    d3 = Diagnostic(tool="ninja", message="build stopped",
+                    role=ROLE_DERIVATIVE)
+    fams = build_families([root, d1, d2, d3])
+    assert len(fams) == 1
+    assert fams[0].root is root
+    assert len(fams[0].derivatives) == 3
+    assert fams[0].size == 4
+
+
+def test_families_derivative_first_gets_own_family():
+    """A driver failing with NO preceding root is itself the failure —
+    derivative-only family (the unexplained-failure shape)."""
+    from capybase.causal_validation import ROLE_DERIVATIVE, build_families
+    d = Diagnostic(tool="make", message="target failed",
+                   role=ROLE_DERIVATIVE)
+    fams = build_families([d])
+    assert len(fams) == 1
+    assert fams[0].root is None
+    assert fams[0].derivatives == [d]
+
+
+def test_families_unclassified_stays_standalone():
+    """An error we could not classify keeps its own repair objective
+    (conservative: never folded into a neighbor's family)."""
+    from capybase.causal_validation import build_families
+    u1 = Diagnostic(tool="generic", message="mystery one")
+    u2 = Diagnostic(tool="generic", message="mystery two")
+    fams = build_families([u1, u2])
+    assert len(fams) == 2   # standalone each, never merged
+
+
+def test_delta_new_families_count():
+    """The delta's family count: two NEW roots of different fingerprints
+    with one sharing a derivative each -> the families track the roots,
+    and the derivatives ride along."""
+    from capybase.causal_validation import ROLE_ROOT
+    base = ev(VO.PASS)
+    cand = ev(VO.FAIL, [gcc("boom one", path="a.cpp"),
+                        Diagnostic(tool="make", message="target failed",
+                                   role=ROLE_DERIVATIVE),
+                        gcc("boom two", path="b.cpp")])
+    for d in cand.diagnostics:
+        if d.tool == "gcc":
+            object.__setattr__(d, "role", ROLE_ROOT)
+    r = classify_delta(base, cand)
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+    fams = r.new_families
+    assert len(fams) == 2          # two roots -> two objectives
+    assert sum(f.size for f in fams) == 3
