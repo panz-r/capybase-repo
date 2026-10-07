@@ -24550,22 +24550,39 @@ class Orchestrator:
                 applications = []
                 app_origins: list[str] = []
                 cluster_scope: set[str] = set()
-                for d in roots:
-                    key = None
-                    for i, cand in enumerate(roots):
-                        if cand is d:
-                            key = (f"D{i}:{d.path or '?'}:"
-                                   f"{(d.symbol or '')[:40]}")
-                            break
-                    if key is None:
-                        continue
-                    cluster = extract_repair_cluster(
+                # P64: extract per root (the caps apply per component),
+                # then COALESCE roots sharing strong evidence (same
+                # evolved symbol / shared attributed edit / shared
+                # obligation) into ONE RepairProblem per family
+                from capybase.coalesce import coalesce_roots
+                from capybase.evolution import mine_evolution_relations
+                keyed = []
+                for i, d in enumerate(roots):
+                    key = (f"D{i}:{d.path or '?'}:"
+                           f"{(d.symbol or '')[:40]}")
+                    cl = extract_repair_cluster(
                         graph, key, candidate_texts=cand_texts)
-                    if cluster is None:
-                        continue
+                    if cl is not None:
+                        keyed.append((key, d, cl))
+                relations = mine_evolution_relations(
+                    graph, roots, candidate_texts=cand_texts, edits=edits)
+                problems = coalesce_roots(
+                    [k for k, _d, _c in keyed],
+                    [d for _k, d, _c in keyed],
+                    [c for _k, _d, c in keyed])
+                for problem in problems:
+                    if len(problem.keys) > 1:
+                        self.journal.emit(
+                            "causal_repair_coalesced",
+                            {"roots": len(problem.keys),
+                             "keys": list(problem.keys),
+                             "evidence": list(problem.evidence)},
+                            step_index=self.step)
+                    cluster = problem.cluster
                     apps = attempt_cluster_repairs(
                         cluster, graph=graph, candidate_texts=cand_texts,
-                        target_texts=target_texts, diagnostics=roots,
+                        target_texts=target_texts,
+                        diagnostics=problem.diagnostics,
                         chooser=self._portfolio_chooser(),
                         emit=lambda et, payload: self.journal.emit(
                             et, payload, step_index=self.step))

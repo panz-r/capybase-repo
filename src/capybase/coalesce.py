@@ -1,0 +1,108 @@
+"""P64 (S29-253's M6-C): root-family COALESCING — one API break's N
+caller diagnostics become ONE RepairProblem, so one repair attempt
+fixes every caller in one pass (signature migrations are the
+beneficiary: previously N clusters, N attempts, and the one-op-per-
+file doctrine deferred all but the first root's repair).
+
+THE STRONG-EVIDENCE LINKS (the ledger's list, mapped to what the
+branch data can prove): the SAME EVOLVED SYMBOL (the diagnostics name
+the same stale symbol — the classic one-break-N-callers shape); the
+SAME CANDIDATE EDIT (the clusters share an attributed edit — a
+declaration change IS an edit, so the "same declaration change" link
+is this one); the SAME OBLIGATION (the clusters' edits carry a shared
+obligation id). "Same inferred transformation" manifests at v1 as the
+same-evolved-symbol rule (both roots are the old side of one
+relation); family-level linking is future work once the families'
+census shows distinct-symbol shapes.
+
+THE CAPS APPLY PER COMPONENT: each root's cluster is extracted
+bounded (P33's caps); the union merges the extracted components — a
+merge never re-runs the distance walk."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from capybase.repair_graph import ClusterFile, RepairCluster
+
+
+@dataclass
+class RepairProblem:
+    """One coalesced repair unit: co-rooted diagnostics sharing strong
+    evidence, one union cluster, the link evidence retained."""
+
+    keys: tuple[str, ...]
+    diagnostics: list
+    cluster: RepairCluster
+    evidence: tuple[str, ...]
+
+
+def _strong_link(problem: RepairProblem, diag, cluster: RepairCluster) \
+        -> str | None:
+    """The named strong-evidence link between an incoming root and a
+    problem (any member), or None."""
+    if diag.symbol and any(
+            d.symbol == diag.symbol for d in problem.diagnostics):
+        return f"same evolved symbol '{diag.symbol}'"
+    prob_edit_ids = {e.id for e in problem.cluster.edits}
+    shared = sorted(e.id for e in cluster.edits
+                    if e.id in prob_edit_ids)
+    if shared:
+        return f"shared attributed edit {', '.join(shared[:2])}"
+    shared_obl = sorted(set(cluster.obligations)
+                        & set(problem.cluster.obligations))
+    if shared_obl:
+        return f"shared obligation {', '.join(shared_obl[:2])}"
+    return None
+
+
+def _merge_cluster(base: RepairCluster, add: RepairCluster) -> None:
+    """Union ``add`` into ``base`` — files by path (the whys extend,
+    the first snippet stands), edits by id, the rest dedup-ordered."""
+    add_whys: dict[str, tuple[str, ...]] = {
+        f.path: f.why for f in add.files}
+    ordered: list[ClusterFile] = []
+    seen: set[str] = set()
+    for f in list(base.files) + list(add.files):
+        if f.path in seen:
+            continue
+        seen.add(f.path)
+        extra = tuple(w for w in add_whys.get(f.path, ())
+                      if w not in f.why)
+        ordered.append(ClusterFile(path=f.path, why=f.why + extra,
+                                   snippet=f.snippet))
+    base.files = tuple(ordered)   # the first cluster's snippet stands
+    edit_ids = {e.id for e in base.edits}
+    base.edits = base.edits + tuple(
+        e for e in add.edits if e.id not in edit_ids)
+    base.obligations = tuple(dict.fromkeys(
+        base.obligations + add.obligations))
+    base.residuals = tuple(dict.fromkeys(
+        base.residuals + add.residuals))
+    base.symbols = tuple(dict.fromkeys(base.symbols + add.symbols))
+    base.context_chars += add.context_chars
+    base.capped = base.capped or add.capped
+
+
+def coalesce_roots(keys: list[str], diagnostics: list,
+                   clusters: list[RepairCluster]) -> list[RepairProblem]:
+    """Greedy first-match union: each root joins the FIRST problem it
+    shares strong evidence with (deterministic by iteration order), or
+    opens its own. Single-root problems pass through unchanged."""
+    problems: list[RepairProblem] = []
+    for key, diag, cluster in zip(keys, diagnostics, clusters):
+        placed = False
+        for prob in problems:
+            link = _strong_link(prob, diag, cluster)
+            if link:
+                prob.keys = prob.keys + (key,)
+                prob.diagnostics.append(diag)
+                _merge_cluster(prob.cluster, cluster)
+                prob.evidence = prob.evidence + (link,)
+                placed = True
+                break
+        if not placed:
+            problems.append(RepairProblem(
+                keys=(key,), diagnostics=[diag], cluster=cluster,
+                evidence=()))
+    return problems

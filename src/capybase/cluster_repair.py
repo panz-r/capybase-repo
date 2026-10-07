@@ -404,7 +404,10 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                         rf"\b{re.escape(f.symbol)}\b", old or "")]
         # P63: every proven, applicable family is a HYPOTHESIS; the
         # portfolio resolves (identical collapse / deterministic rank /
-        # the model choosing among grounded options)
+        # the model choosing among grounded options). P64: the shape
+        # families may repair EVERY coalesced root's file, not just
+        # the first root's.
+        diag_paths = {d.path for d in diagnostics if d.path}
         hyps = []
         for fam in relevant:
             proven, gev = family_gate(fam, graph, candidate_texts,
@@ -413,10 +416,11 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                 continue
             for cf in cluster.files:
                 text = candidate_texts.get(cf.path) or ""
-                if fam.kind != "IMPORT_UPDATE" and cf.path != diag.path:
-                    continue    # shape families repair the diagnostic's
-                    # own file; the import family may fix any cluster
-                    # file lacking the line
+                if fam.kind != "IMPORT_UPDATE" and \
+                        cf.path not in diag_paths:
+                    continue    # shape families repair the (possibly
+                    # coalesced) diagnostics' own files; the import
+                    # family may fix any cluster file lacking the line
                 # the import family only touches files that actually
                 # REFERENCE the transformed symbol — an unused import
                 # injected into a bystander is not a repair
