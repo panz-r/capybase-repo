@@ -24903,9 +24903,22 @@ class Orchestrator:
         if diag is None:
             return []
 
+        # P70: HYPOTHESES, not a repository dump — the bounded
+        # sections (likely evolution, the relevant declaration,
+        # target-side examples, the callsites) assembled once and
+        # shared by every rung's prompt
+        from capybase.evolution import mine_evolution_relations
+        from capybase.repair_task import build_hypotheses
+        relations = mine_evolution_relations(
+            graph, roots, candidate_texts=cand_texts,
+            edits=cluster.edits)
+        hyps = build_hypotheses(cluster, graph, cand_texts,
+                                target_texts, relations=relations)
+
         def attempt(rung: int, name: str, kinds, *, note=None):
             prompt = build_repair_prompt(
-                cluster, diag, allowed_kinds=kinds, rung_note=note)
+                cluster, diag, allowed_kinds=kinds, rung_note=note,
+                hypotheses=hyps)
             try:
                 resp = client.complete(
                     messages=[{"role": "user", "content": prompt}],

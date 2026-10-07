@@ -144,16 +144,105 @@ RUNG_NOTES = {
 }
 
 
+#: P70: the hypothesis sections' caps — NOT a repository dump: every
+#: section is bounded and symbol-relevant.
+MAX_HYPOTHESES = 3
+MAX_CALLSITES = 5
+MAX_DECL_LINES = 15
+
+
+def build_hypotheses(cluster, graph, candidate_texts, target_texts, *,
+                     relations=(), max_relations: int = MAX_HYPOTHESES,
+                     max_callsites: int = MAX_CALLSITES,
+                     max_decl_lines: int = MAX_DECL_LINES) -> dict:
+    """P70: the bounded hypothesis sections for the repair prompt —
+    the likely evolution relations, the relevant declaration
+    (candidate-side), the target-side examples (what the old API was),
+    and a small callsite set. Dependency-aware selection: only
+    symbols the relations name, only lines the graph's spans justify,
+    everything capped."""
+    from capybase.evolution import is_proven
+
+    ordered = sorted(relations,
+                     key=lambda r: (not is_proven(r), r.old, r.new))
+    rel_lines = []
+    for r in ordered[:max_relations]:
+        tag = "proven" if is_proven(r) else "hypothesis"
+        owner = f", owner {r.owner}" if r.owner else ""
+        rel_lines.append(
+            f"- {r.old!r} -> {r.new!r} ({r.kind}{owner}; {tag}; "
+            f"{len(r.evidence)} evidence signals)")
+    new_syms, old_syms = [], []
+    for r in ordered[:max_relations]:
+        if r.new not in new_syms:
+            new_syms.append(r.new)
+        if r.old not in old_syms:
+            old_syms.append(r.old)
+
+    def _span_lines(path, sym, texts_map):
+        span = graph._entity_spans.get((path, sym))
+        if not span:
+            return None
+        lo, hi = span
+        lines = (texts_map.get(path) or "").splitlines()
+        chunk = lines[lo:hi + 1][:max_decl_lines]
+        if not chunk:
+            return None
+        return f"{path}:{lo + 1}-{lo + len(chunk)}:\n" + \
+            "\n".join(chunk)
+
+    declarations = []
+    for sym in new_syms[:2]:
+        for f in sorted(graph.files_defining_in_candidate(sym))[:1]:
+            rendered = _span_lines(f, sym, candidate_texts)
+            if rendered:
+                declarations.append(rendered)
+                break
+    examples = []
+    for sym in old_syms[:2]:
+        for f in sorted(graph.files_defining(sym))[:1]:
+            rendered = _span_lines(f, sym, target_texts)
+            if rendered:
+                # the TARGET marker rides each line: the section may
+                # scroll away from its header
+                examples.append("target " + rendered)
+                break
+    callsites = []
+    seen: set[tuple[str, int]] = set()
+    for sym in (new_syms + old_syms)[:4]:
+        rx = re.compile(rf"\b{re.escape(sym)}\b")
+        def_files = graph.files_defining_in_candidate(sym)
+        for path in sorted(candidate_texts):
+            if len(callsites) >= max_callsites:
+                break
+            if path in def_files:
+                continue
+            for i, ln in enumerate(
+                    candidate_texts[path].splitlines(), 1):
+                if len(callsites) >= max_callsites:
+                    break
+                if (path, i) in seen or not rx.search(ln):
+                    continue
+                seen.add((path, i))
+                callsites.append(f"{path}:{i}: {ln.strip()[:100]}")
+    return {"relations": rel_lines, "declarations": declarations,
+            "examples": examples, "callsites": callsites}
+
+
 def build_repair_prompt(cluster: RepairCluster, diagnostic,
                         *, obligation_notes: dict[str, str] | None = None,
                         commit_diff: str = "",
                         allowed_kinds: tuple[str, ...] | None = None,
-                        rung_note: str | None = None) -> str:
+                        rung_note: str | None = None,
+                        hypotheses: dict | None = None) -> str:
     """Assemble the R5-shaped repair prompt from the cluster's own
     evidence — in-cluster content only. P68: ``allowed_kinds`` narrows
     the vocabulary contract (the hierarchical routing escalates through
     narrowing rungs); ``rung_note`` replaces the trailing FREEFORM
-    guidance when the rung has its own."""
+    guidance when the rung has its own. P70: ``hypotheses`` (from
+    :func:`build_hypotheses`) adds the bounded hypothesis sections —
+    the likely evolution, the relevant declaration, target-side
+    examples, the callsites — HYPOTHESES, not a repository dump."""
     header = _PROMPT_HEADER
     if allowed_kinds is not None:
         import re as _re
@@ -185,6 +274,24 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
     parts.append("\n## The NEW diagnostic (proven candidate-caused)")
     parts.append(f"- {diagnostic.path or '?'}:{diagnostic.line or '?'}: "
                  f"{diagnostic.message}")
+
+    if hypotheses:
+        rel = hypotheses.get("relations") or []
+        if rel:
+            parts.append("\n## The likely evolution (hypotheses)")
+            parts.extend(rel)
+        decls = hypotheses.get("declarations") or []
+        if decls:
+            parts.append("\n## The relevant declaration (candidate-side)")
+            parts.extend(decls)
+        ex = hypotheses.get("examples") or []
+        if ex:
+            parts.append("\n## Target-side examples (what the old API was)")
+            parts.extend(ex)
+        cs = hypotheses.get("callsites") or []
+        if cs:
+            parts.append("\n## The callsites (candidate)")
+            parts.extend(cs)
 
     parts.append("\n## The allowed repair region (cluster files; edit "
                  "NOTHING else)")
