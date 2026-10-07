@@ -12,6 +12,7 @@ import pytest
 from capybase.experience import (
     PROVENANCES,
     PROVENANCE_DETERMINISTIC_PROVEN,
+    PROVENANCE_HUMAN_ACCEPTED,
     PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED,
     ExperienceStore,
     RepairExperience,
@@ -181,3 +182,45 @@ def test_model_repair_writes_causally_verified(tmp_path):
     assert rec.provenance == PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED
     assert rec.plan_origin == "model"
     assert "typed_UPDATE_CALL" in rec.mechanisms
+
+
+def test_unknown_provenance_is_not_an_experience(tmp_path):
+    """The ladder is CLOSED: an unknown provenance is junk, not a
+    forward-compatibility hole."""
+    store = ExperienceStore(tmp_path / "exp.jsonl")
+    with store.path.open("w") as fh:
+        fh.write(json.dumps({
+            "provenance": "MADE_UP",
+            "plan": {"plan_id": "x"},
+            "problem": {}, "outcome": {}}) + "\n")
+        fh.write(json.dumps({
+            "provenance": PROVENANCE_HUMAN_ACCEPTED,
+            "plan": {"plan_id": "h-1"}, "problem": {},
+            "outcome": {}}) + "\n")
+    loaded = store.load()
+    assert [e.plan_id for e in loaded] == ["h-1"]
+
+
+def test_a_store_failure_is_observable_not_silent(tmp_path, monkeypatch):
+    """Fail-open, but OBSERVABLE: a store append failure journals
+    causal_repair_experience_failed while the success stands."""
+    from tests.test_causal_repair_loop import (
+        ConflictThenRepairClient, _config, _golden_repo, _journal, GATE)
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+    from capybase.experience import ExperienceStore as RealStore
+
+    def broken_append(self, experience):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(RealStore, "append", broken_append)
+    repo = _golden_repo(tmp_path, "exp-fail")
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model,
+            client=ConflictThenRepairClient()))
+    assert report.would_succeed, report.summary()   # the success stands
+    kinds = [e["event_type"] for e in _journal(report)]
+    assert "causal_repair_experience_failed" in kinds
+    assert "causal_repair_succeeded" in kinds

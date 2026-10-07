@@ -88,9 +88,10 @@ class RepairExperience:
             problem = d.get("problem") or {}
             plan = d.get("plan") or {}
             outcome = d.get("outcome") or {}
-            # a record is an EXPERIENCE only with a provenance AND a
-            # plan — anything less is junk (tolerant != accepting)
-            if not d.get("provenance") or not plan.get("plan_id"):
+            # a record is an EXPERIENCE only with a KNOWN provenance
+            # AND a plan — anything less is junk (tolerant != accepting)
+            if d.get("provenance") not in PROVENANCES or \
+                    not plan.get("plan_id"):
                 return None
             return cls(
                 provenance=d["provenance"],

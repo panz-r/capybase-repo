@@ -24812,8 +24812,13 @@ class Orchestrator:
                              "rounds": state.rounds,
                              "problem_keys": list(problem_keys)},
                             step_index=self.step)
-                    except Exception:  # noqa: BLE001 — fail-open
-                        pass
+                    except Exception as exc:  # noqa: BLE001 — fail-open,
+                        # but OBSERVABLE: the census must see store
+                        # failures (the success itself stands)
+                        self.journal.emit(
+                            "causal_repair_experience_failed",
+                            {"error": str(exc)[:160]},
+                            step_index=self.step)
                     # the repaired files are staged; the continue commits
                     # them (the micro-CEGIS staging doctrine)
                     return True
