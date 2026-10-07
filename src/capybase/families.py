@@ -360,21 +360,41 @@ def family_gate(family: TransformationFamily, graph, candidate_texts,
         corroborators += 1
         ev.append(f"{family.sightings} consistent exemplars")
     # (2) migrated call sites: the new shape appears C-side OUTSIDE
-    # the exemplar sources — the branch already uses it
+    # the exemplar sources — the branch already uses it. The boundary
+    # regex matches the applier's: a substring inside another
+    # identifier is not a migrated site.
     new_text = family.new.strip()
     if new_text:
+        site_rx = re.compile(r"(?<![\w.])" + re.escape(new_text))
         sites = []
         for path in sorted(candidate_texts):
             if path in family.source_files:
                 continue
             for i, ln in enumerate(candidate_texts[path].splitlines(), 1):
-                if new_text in ln:
+                if site_rx.search(ln):
                     sites.append(f"{path}:{i}")
         if sites:
             corroborators += 1
             ev.append(f"migrated call site(s) {', '.join(sites[:3])}"
                       + (f" (+{len(sites) - 3} more)" if len(sites) > 3
                          else ""))
+    # (2b) the import family's structural corroboration: the API
+    # symbol is ALREADY referenced in a non-source file that lacks
+    # the new import line — the branch transformed the API and this
+    # file still stands on the old one
+    if family.kind == IMPORT_UPDATE and family.symbol:
+        sym_rx = re.compile(rf"\b{re.escape(family.symbol)}\b")
+        new_line = family.new.strip()
+        for path in sorted(candidate_texts):
+            if path in family.source_files:
+                continue
+            body = candidate_texts[path]
+            if sym_rx.search(body) and                     not any(ln.strip() == new_line
+                            for ln in body.splitlines()):
+                corroborators += 1
+                ev.append(f"'{family.symbol}' is referenced in "
+                          f"{path} without the transformed import")
+                break
     # (3) the compiler's suggestion — rename kinds only, bundled with
     # the core above; NEVER sufficient alone (it is just one vote)
     if rename_kind and suggestion and \
@@ -438,11 +458,19 @@ def apply_family(text: str, family: TransformationFamily) \
                        else family.new + "\n")
             changed = [insert_at + 1]
         return "".join(out), tuple(changed), ""
-    if old not in text:
-        return None, (), f"the old shape is absent"
-    new_text = text.replace(old, family.new)
+    # the boundary guard: the shape must not match INSIDE an
+    # identifier or after a dot-slot — 'm.old(x)' must not rewrite
+    # 'xm.old(x)' (a different receiver) and the bare 'old(x)' must
+    # not rewrite 'bold(x)' or the member call 'obj.old(x)' (the
+    # family's evidence is about THIS shape, not its substrings)
+    pattern = re.compile(r"(?<![\w.])" + re.escape(old))
+    if not pattern.search(text):
+        return None, (), "the old shape is absent"
+    new_text = pattern.sub(family.new.replace("\\", "\\\\"), text)
     if new_text == text:
         return None, (), "no-op"
-    changed = tuple(i for i, ln in enumerate(text.splitlines(), 1)
-                    if old in ln)
-    return new_text, changed, ""
+    lines_with = []
+    for i, ln in enumerate(text.splitlines(), 1):
+        if pattern.search(ln):
+            lines_with.append(i)
+    return new_text, tuple(lines_with), ""

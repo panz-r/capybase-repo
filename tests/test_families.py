@@ -274,6 +274,69 @@ def test_applier_declines_absent_and_noop():
     assert apply_family("f(x)\n", fam2)[0] is None
 
 
+def test_applier_boundary_guard_rejects_substring_shapes():
+    """The S29-273 review's corruption probe: the exact-text replace
+    must not match INSIDE an identifier or after a dot-slot — the
+    family's evidence is about THIS shape, not its substrings."""
+    member = TransformationFamily(
+        kind=MEMBER_SUBSTITUTION, old="m.old(x)", new="m.new(x)",
+        symbol="old", evidence=(), exemplars=(), source_files=(),
+        sightings=2)
+    # 'xm' is a DIFFERENT receiver whose name merely ends in m
+    nt, _ch, _why = apply_family("xm.old(x)\n", member)
+    assert nt is None
+    bare = TransformationFamily(
+        kind=CALL_RENAME, old="old(x)", new="new(x)",
+        symbol="old", evidence=(), exemplars=(), source_files=(),
+        sightings=2)
+    # an identifier suffix; and a member call the bare family cannot
+    # touch (its evidence is about the bare function)
+    nt2, _c2, _w2 = apply_family("bold(x)\n", bare)
+    assert nt2 is None
+    nt3, _c3, _w3 = apply_family("obj.old(x)\n", bare)
+    assert nt3 is None
+    # legitimate sites still apply: line start, after a space
+    nt4, ch4, _w4 = apply_family("old(x)\nreturn old(x)\n", bare)
+    assert nt4 == "new(x)\nreturn new(x)\n" and ch4 == (1, 2)
+
+
+def test_import_family_scope_requires_the_symbol_reference():
+    """The S29-273 review's overreach probe: the import family only
+    applies to files that actually REFERENCE the transformed symbol —
+    an unused import injected into a bystander is not a repair."""
+    from capybase.families import mine_families
+    edit = _edit("lib.py:1-1", "lib.py", "from tools import Tool",
+                 "from tools import Tool, ToolKit")
+    texts = {"lib.py": "from tools import Tool, ToolKit\n",
+             "caller.py": "from tools import Tool\n\n"
+                          "x = ToolKit()\n",
+             "bystander.py": "def shout(s):\n    return s.upper()\n"}
+    g = _graph(texts, {}, [edit], [])
+    fams, _ = mine_families([edit])
+    assert len(fams) == 1 and fams[0].kind == IMPORT_UPDATE
+    fam = fams[0]
+    # the gate proves via 2b: the symbol is referenced in caller.py
+    # without the transformed import
+    proven, ev = family_gate(fam, g, texts)
+    assert proven, ev
+    assert "referenced in caller.py without" in " | ".join(ev)
+    # the applier is symbol-blind (pure) — caller.py gets the line,
+    # the bystander would too; the M4 loop enforces the reference
+    # requirement, pinned here at the loop level:
+    from capybase.cluster_repair import attempt_cluster_repairs as acr
+    diag = Diagnostic(tool="python", symbol="ToolKit", path="caller.py",
+                      line=3, message="name 'ToolKit' is not defined")
+    g2 = _graph(texts, {}, [edit], [diag])
+    cluster = extract_repair_cluster(
+        g2, "D0:caller.py:ToolKit", candidate_texts=texts)
+    if cluster is not None:
+        apps = acr(cluster, graph=g2, candidate_texts=texts,
+                   target_texts={}, diagnostics=[diag])
+        files = {a.file for a in apps if a.mechanism ==
+                 "family_import_update"}
+        assert "bystander.py" not in files
+
+
 def test_applier_import_update_replaces_stale_or_injects():
     fam = TransformationFamily(
         kind=IMPORT_UPDATE, old="from tools import Tool",

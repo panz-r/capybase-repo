@@ -277,6 +277,13 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                     continue    # shape families repair the diagnostic's
                     # own file; the import family may fix any cluster
                     # file lacking the line
+                # the import family only touches files that actually
+                # REFERENCE the transformed symbol — an unused import
+                # injected into a bystander is not a repair
+                if fam.kind == "IMPORT_UPDATE" and fam.symbol and \
+                        not re.search(rf"\b{re.escape(fam.symbol)}\b",
+                                      text):
+                    continue
                 new_text, changed, why = apply_family(text, fam)
                 if new_text is None:
                     continue
