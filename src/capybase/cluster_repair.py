@@ -104,7 +104,7 @@ def _rewrite_identifier(text: str, old: str, new: str):
 
 
 def _substitution_target(cluster: RepairCluster, graph,
-                         diagnostics: list, old: str):
+                         diagnostics: list, old: str, relations=()):
     """(replacement, evidence) for ``old`` from the joint evidence, or
     (None, []) — ambiguous/unsupported declines. GUARDED: the missing
     name must be GONE from the candidate (defined nowhere C-side) — a
@@ -113,6 +113,17 @@ def _substitution_target(cluster: RepairCluster, graph,
     method-name catch); that shape belongs to the model task (P36)."""
     if graph.files_defining_in_candidate(old):
         return None, []
+    # P60: a PROVEN evolution relation IS the substitution proof — its
+    # retained evidence ledger rides the application whole. Ambiguity
+    # (two proven relations naming different successors) declines, the
+    # exactly-one doctrine; unproven shapes fall to the votes below.
+    from capybase.evolution import is_proven
+    proven = [rel for rel in relations
+              if rel.old == old and is_proven(rel)]
+    if len({rel.new for rel in proven}) > 1:
+        return None, []
+    if proven:
+        return proven[0].new, list(proven[0].evidence)
     votes: dict[str, list[str]] = {}
     # M1: the diagnostic's own suggestion
     for d in diagnostics:
@@ -158,9 +169,18 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
         return apps
     old = diag.symbol
 
+    # P60: mine the evolution relations for this cluster's diagnostics
+    # — a proven relation backs the substitution below with its
+    # retained evidence ledger (owner, migrated call sites,
+    # applicability); unproven shapes fall through to the votes.
+    from capybase.evolution import mine_evolution_relations
+    relations = mine_evolution_relations(
+        graph, diagnostics, candidate_texts=candidate_texts,
+        target_texts=target_texts, edits=cluster.edits)
+
     # --- M1/M2: the guarded substitution/rename ------------------------
     target, vote_evidence = _substitution_target(
-        cluster, graph, diagnostics, old)
+        cluster, graph, diagnostics, old, relations=relations)
     if target is not None:
         evidence = list(vote_evidence) + [
             f"'{target}' is defined in the candidate "
