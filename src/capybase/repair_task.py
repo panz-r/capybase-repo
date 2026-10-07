@@ -121,6 +121,12 @@ Use FREEFORM only when no typed kind can express the repair.
 """
 
 
+#: P75/S29-302's defect class (a): the model-task prompt's HARD char
+#: budget — the assembled ask is bounded no matter what the cluster
+#: carries (the 105-root HTTP-400 class). The rung note (the JSON
+#: contract) always survives the trim.
+MAX_PROMPT_CHARS = 48_000
+
 #: P69: the model protocol's operations[] hard max — deliberately LOW
 #: (the plan IR allows 6; the model gets 4). A repair spanning more
 #: sites belongs to the deterministic ladder or the next round.
@@ -319,7 +325,29 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
     parts.append("\nPropose the minimal repair now, as the JSON object.")
     if rung_note:
         parts.append(rung_note)
-    return "\n".join(parts)
+    prompt = "\n".join(parts)
+    # P75: the hard bound — trim the LARGEST snippet sections first
+    # (the diagnostic, obligations, and the JSON contract always
+    # survive); a final hard cut re-appends the rung note so the
+    # output contract is never lost to the trim
+    if len(prompt) > MAX_PROMPT_CHARS:
+        budget = MAX_PROMPT_CHARS
+        if rung_note:
+            budget -= len(rung_note) + 1
+        for i, part in enumerate(parts):
+            if len(part) > 2000 and "<<<UNTRUSTED SOURCE END" not in \
+                    part[:80]:
+                parts[i] = part[:max(200, budget // len(parts))] + \
+                    "\n... (snippet truncated)"
+                prompt = "\n".join(parts)
+            if len(prompt) <= budget:
+                break
+        if len(prompt) > MAX_PROMPT_CHARS:
+            prompt = prompt[:MAX_PROMPT_CHARS - (len(rung_note) + 2
+                                                  if rung_note else 0)]
+            if rung_note:
+                prompt += "\n" + rung_note
+    return prompt
 
 
 # ---------------------------------------------------------------------------

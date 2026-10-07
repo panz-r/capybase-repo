@@ -187,6 +187,28 @@ def normalize_path(path: str | None, roots: tuple[str, ...] = ()) -> str | None:
     # canonical source path)
 
 
+def resolve_dotdot_path(path: str | None,
+                        known_files) -> str | None:
+    """The S29-302 Gate B defect class (b): a diagnostic emitted from
+    INSIDE a build directory carries gate-cwd-relative ../-runs
+    (../../../src/x.cpp). Consuming the leading ../-chain leaves a
+    path that may name a KNOWN repo file exactly — resolve it; any
+    ambiguity (no exact known-file hit) keeps the ORIGINAL (the
+    safe-direction doctrine: a false non-match costs a mapping, a
+    false match mutates the wrong file)."""
+    if not path:
+        return None
+    p = path.replace("\\", "/").strip()
+    if not p.startswith("../"):
+        return path
+    rest = p
+    while rest.startswith("../"):
+        rest = rest[3:]
+    if rest and rest in set(known_files or ()):
+        return rest
+    return path
+
+
 _POS_PREFIX_RE = re.compile(r"^\S+:(\d+):(\d+): ")
 _POS_PATH_ONLY_RE = re.compile(r"^(\S+?):(\d+)(?::(\d+))?: ")
 

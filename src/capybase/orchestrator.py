@@ -24239,7 +24239,33 @@ class Orchestrator:
                     canon = canonicalize_build_path(d.path, cc.keys())
                     if canon != d.path:
                         diags[i] = _dc_replace(d, path=canon)
+        # S29-302's defect class (b): gate-cwd-relative ../-runs name
+        # repo files exactly once the leading chain is consumed
+        tracked = self._tracked_files_index()
+        if tracked:
+            from capybase.causal_validation import resolve_dotdot_path
+            for i, d in enumerate(diags):
+                if d.path and d.path.startswith("../"):
+                    canon = resolve_dotdot_path(d.path, tracked)
+                    if canon != d.path:
+                        diags[i] = _dc_replace(d, path=canon)
         return diags
+
+    def _tracked_files_index(self) -> set[str]:
+        """The repo's tracked paths (git ls-files), cached per session
+        — the known-file set for the ../-run resolver."""
+        cached = getattr(self, "_tracked_files", None)
+        if cached is not None:
+            return cached
+        import subprocess
+
+        proc = subprocess.run(
+            ["git", "-C", str(self.git.repo), "ls-files"],
+            capture_output=True, text=True, timeout=30)
+        files = {ln.replace("\\", "/")
+                 for ln in (proc.stdout or "").splitlines() if ln}
+        self._tracked_files = files
+        return files
 
     def _compile_commands_index(self) -> dict[str, str]:
         """P52's index: canonical repo-relative source paths from
@@ -25112,7 +25138,8 @@ class Orchestrator:
             except Exception as exc:  # noqa: BLE001 — best-effort
                 self.journal.emit(
                     "causal_repair_model_error",
-                    {"rung": rung, "error": str(exc)[:120]},
+                    {"rung": rung, "error": str(exc)[:120],
+                     "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return None
             ops = parse_transform_plan(
@@ -25121,7 +25148,9 @@ class Orchestrator:
                 self.journal.emit(
                     "causal_repair_model_declined",
                     {"rung": rung, "reason": "unparseable or "
-                                             "out-of-vocabulary proposal"},
+                                             "out-of-vocabulary "
+                                             "proposal",
+                     "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return None
             # P69: ATOMIC APPLICATION — every operation must pass its
