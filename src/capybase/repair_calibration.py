@@ -1,0 +1,171 @@
+"""P71 (S29-253's M6-D): CALIBRATION BY REPAIR SUBTASK — model
+capability is not one scalar and no model change is required. The
+configured endpoint is PROBED on the five repair subtasks
+(candidate-selection, strict-JSON, typed-plan, exact-span,
+multi-edit-atomic reliability) with tiny deterministic asks; the
+profile ROUTES the repair ladder — rungs whose prerequisite
+reliability is below the floor are skipped (the calls go to the rungs
+the model can actually do).
+
+THE PROBES ARE CHEAP BY DESIGN: one small ask per subtask per trial
+(default 1), never touching a real repair. They are OPT-IN
+(CAPYBASE_REPAIR_CALIBRATION=1) — probing spends model calls, and
+the scripted test clients must not see their budgets consumed.
+
+(Distinct from calibration.py — that is the learned risk-routing
+threshold; this is the repair ladder's capability profile.)"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+#: A subtask scoring below the floor is routed AWAY (its rung skipped).
+PROBE_FLOOR = 0.5
+
+
+@dataclass
+class RepairProfile:
+    """Per-subtask reliability of the configured endpoint (0.0..1.0)."""
+
+    candidate_selection: float
+    strict_json: float
+    typed_plan: float
+    exact_span: float
+    multi_edit_atomic: float
+
+    def as_dict(self) -> dict:
+        return {
+            "candidate_selection": self.candidate_selection,
+            "strict_json": self.strict_json,
+            "typed_plan": self.typed_plan,
+            "exact_span": self.exact_span,
+            "multi_edit_atomic": self.multi_edit_atomic,
+        }
+
+    def routing(self, *, floor: float = PROBE_FLOOR) -> dict[str, bool]:
+        """Rung -> allowed, by the subtask each rung depends on. Rung 5
+        (whole-file FREEFORM) has no prerequisite and is always
+        allowed; the deterministic ladder never consults this."""
+        return {
+            "chooser": self.candidate_selection >= floor,
+            "template_fill": self.strict_json >= floor,
+            "typed_plan": self.typed_plan >= floor,
+            "replace_region": self.exact_span >= floor,
+            "freeform": True,
+        }
+
+
+def _complete(client, model, prompt, *, max_tokens=64):
+    resp = client.complete(
+        messages=[{"role": "user", "content": prompt}],
+        model=model, temperature=0.0, max_tokens=max_tokens,
+        json_mode=True)
+    return (getattr(resp, "text", "") or "").strip()
+
+
+def _parse_json(text: str):
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            d, _ = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(d, dict):
+            return d
+    return None
+
+
+def _probe_strict_json(client, model) -> bool:
+    d = _parse_json(_complete(
+        client, model,
+        'Answer with STRICT JSON only: {"ok": true}'))
+    return d is not None and d.get("ok") is True
+
+
+def _probe_candidate_selection(client, model) -> bool:
+    d = _parse_json(_complete(
+        client, model,
+        'Which fruit is red? Answer with STRICT JSON only: '
+        '{"choice": <index>}\n'
+        "0: spinach\n1: apple\n2: celery"))
+    c = d.get("choice") if d else None
+    return isinstance(c, int) and not isinstance(c, bool) and c == 1
+
+
+_TYPED_SNIPPET = (
+    "def area(r):\n"
+    "    return legacy_circle_area(r)\n")
+
+
+def _probe_typed_plan(client, model) -> bool:
+    d = _parse_json(_complete(
+        client, model,
+        "A stale call must be renamed. Answer with STRICT JSON only, "
+        'one object: {"kind": "UPDATE_CALL", "file": "shapes.py", '
+        '"old_call": "<the exact stale call text>", "new_call": '
+        '"modern_circle_area(r)", "rationale": "..."}\n'
+        f"```\n{_TYPED_SNIPPET}```"))
+    return d is not None and d.get("kind") == "UPDATE_CALL" and \
+        d.get("old_call") == "legacy_circle_area(r)"
+
+
+_EXACT_SNIPPET = "def f(h):\n    return host\n"
+
+
+def _probe_exact_span(client, model) -> bool:
+    d = _parse_json(_complete(
+        client, model,
+        "Quote-and-replace. Answer with STRICT JSON only: "
+        '{"kind": "REPLACE_REGION", "old_text": "<copy ONE line of '
+        'the snippet VERBATIM>", "new_text": "    return h"}\n'
+        f"```\n{_EXACT_SNIPPET}```"))
+    return d is not None and \
+        d.get("kind") == "REPLACE_REGION" and \
+        d.get("old_text") in _EXACT_SNIPPET
+
+
+def _probe_multi_edit(client, model) -> bool:
+    d = _parse_json(_complete(
+        client, model,
+        'Two files each need one fix. Answer with STRICT JSON only: '
+        '{"operations": [<two objects>, each {"kind": "REPLACE_REGION",'
+        ' "file": "a.py"|"b.py", "old_text": "...", "new_text": "..."}]'
+        "}\n"
+        "a.py contains: alpha = 1\nb.py contains: beta = 2\n"
+        "Change alpha to 10 in a.py and beta to 20 in b.py."))
+    ops = d.get("operations") if d else None
+    if not isinstance(ops, list) or len(ops) != 2:
+        return False
+    files = {o.get("file") for o in ops
+             if isinstance(o, dict)}
+    return files == {"a.py", "b.py"} and all(
+        isinstance(o, dict) and o.get("kind") == "REPLACE_REGION"
+        for o in ops)
+
+
+def probe_repair_profile(client, model, *, trials: int = 1) \
+        -> RepairProfile:
+    """Probe the endpoint on the five subtasks; each scores passes
+    over trials. A client that raises scores 0 for that subtask —
+    the probes never propagate (calibration must not break a run)."""
+    probes = (
+        ("candidate_selection", _probe_candidate_selection),
+        ("strict_json", _probe_strict_json),
+        ("typed_plan", _probe_typed_plan),
+        ("exact_span", _probe_exact_span),
+        ("multi_edit_atomic", _probe_multi_edit),
+    )
+    scores: dict[str, float] = {}
+    for name, probe in probes:
+        passed = 0
+        for _ in range(max(1, trials)):
+            try:
+                if probe(client, model):
+                    passed += 1
+            except Exception:  # noqa: BLE001 — never propagate
+                pass
+        scores[name] = passed / max(1, trials)
+    return RepairProfile(**scores)

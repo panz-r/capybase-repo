@@ -24822,6 +24822,39 @@ class Orchestrator:
                 {"error": str(exc)[:200]}, step_index=self.step)
             return False
 
+    def _repair_calibration(self):
+        """P71: the endpoint's per-subtask capability profile — probed
+        ONCE per run (cached), OPT-IN via CAPYBASE_REPAIR_CALIBRATION=1
+        (probes spend model calls; the default-off keeps scripted
+        clients' budgets intact). Returns (profile, routing) or
+        (None, None) when disabled; never raises."""
+        cached = getattr(self, "_repair_calibration_cache", None)
+        if cached is not None:
+            return cached
+        import os as _os
+        if _os.environ.get("CAPYBASE_REPAIR_CALIBRATION", "") != "1":
+            return None, None
+        client = getattr(getattr(self, "resolution_engine", None),
+                         "client", None)
+        profile = routing = None
+        if client is not None and callable(
+                getattr(client, "complete", None)):
+            try:
+                from capybase.repair_calibration import (
+                    probe_repair_profile)
+                profile = probe_repair_profile(
+                    client, self.config.model.model)
+                routing = profile.routing()
+            except Exception:  # noqa: BLE001 — calibration is
+                profile = routing = None   # best-effort, always
+        self._repair_calibration_cache = (profile, routing)
+        if profile is not None:
+            self.journal.emit(
+                "causal_repair_calibration",
+                {"profile": profile.as_dict(), "routing": routing},
+                step_index=self.step)
+        return profile, routing
+
     def _portfolio_chooser(self):
         """P63: the portfolio's tie-breaker — the model CHOOSES among
         the grounded transformation options (it cannot invent:
@@ -24831,6 +24864,12 @@ class Orchestrator:
                          "client", None)
         if client is None or not callable(
                 getattr(client, "complete", None)):
+            return None
+        # P71: the chooser IS rung 1 — candidate-selection reliability
+        # routes it (an unreliable chooser declines ties immediately,
+        # which the portfolio already treats as the honest outcome)
+        _profile, routing = self._repair_calibration()
+        if routing is not None and not routing.get("chooser", True):
             return None
 
         def choose(options):
@@ -24981,25 +25020,42 @@ class Orchestrator:
                 step_index=self.step)
             return apps
 
+        # P71: the profile routes the ladder — a rung whose
+        # prerequisite subtask is unreliable is SKIPPED (the calls go
+        # to the rungs the model can actually do); rung 5 is always
+        # available. Un-calibrated (the default): every rung runs.
+        _profile, routing = self._repair_calibration()
+        routing = routing or {}
         # --- rung 2: fill a deterministic template's parameter ----------
-        filled = self._model_template_fill(cluster, graph, diag,
-                                           cand_texts, client)
-        if filled:
-            return filled
+        if routing.get("template_fill", True):
+            filled = self._model_template_fill(cluster, graph, diag,
+                                               cand_texts, client)
+            if filled:
+                return filled
         # --- rung 3: the bounded typed kinds (FREEFORM withheld) --------
         typed_only = tuple(k for k in TYPED_KINDS if k != "FREEFORM")
-        got = attempt(3, "typed_plan", typed_only,
-                      note=RUNG_NOTES["typed"])
-        if got:
-            return got
+        if routing.get("typed_plan", True):
+            got = attempt(3, "typed_plan", typed_only,
+                          note=RUNG_NOTES["typed"])
+            if got:
+                return got
         # --- rung 4: exact REPLACE_REGION operations ---------------------
-        got = attempt(4, "replace_region", ("REPLACE_REGION",),
-                      note=RUNG_NOTES["replace_region"])
-        if got:
-            return got
-        # --- rung 5: whole-file FREEFORM (the budgeted last resort) ------
-        return attempt(5, "freeform", ("FREEFORM",),
-                       note=RUNG_NOTES["freeform"]) or []
+        if routing.get("replace_region", True):
+            got = attempt(4, "replace_region", ("REPLACE_REGION",),
+                          note=RUNG_NOTES["replace_region"])
+            if got:
+                return got
+        # --- rung 5: whole-file FREEFORM (the budgeted last resort,
+        # no prerequisite) -----------------------------------------------
+        if routing.get("freeform", True):
+            return attempt(5, "freeform", ("FREEFORM",),
+                           note=RUNG_NOTES["freeform"]) or []
+        self.journal.emit(
+            "causal_repair_model_declined",
+            {"reason": "the calibration profile disabled every "
+                       "model rung"},
+            step_index=self.step)
+        return []
 
     def _model_template_fill(self, cluster, graph, diag, cand_texts,
                              client):
