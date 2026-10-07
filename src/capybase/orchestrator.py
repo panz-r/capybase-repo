@@ -25046,16 +25046,9 @@ class Orchestrator:
             if got:
                 return got
         # --- rung 5: whole-file FREEFORM (the budgeted last resort,
-        # no prerequisite) -----------------------------------------------
-        if routing.get("freeform", True):
-            return attempt(5, "freeform", ("FREEFORM",),
-                           note=RUNG_NOTES["freeform"]) or []
-        self.journal.emit(
-            "causal_repair_model_declined",
-            {"reason": "the calibration profile disabled every "
-                       "model rung"},
-            step_index=self.step)
-        return []
+        # no prerequisite — routing() always allows it) ------------------
+        return attempt(5, "freeform", ("FREEFORM",),
+                       note=RUNG_NOTES["freeform"]) or []
 
     def _model_template_fill(self, cluster, graph, diag, cand_texts,
                              client):
