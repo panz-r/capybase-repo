@@ -217,9 +217,11 @@ class RepairGraph:
         self._included_by: dict[str, set[str]] = {}  # file -> its includers
         self._edit_meta: dict[str, CandidateEdit] = {}
         # P65: how far the lazy expansion has gone; Tier 2 builds on
-        # demand from the pending inputs (the file set + texts)
+        # demand from the pending inputs (the file set + texts + any
+        # compile-units map)
         self.expanded_tier: int = TIER_SYMBOLS
-        self._tier2_pending: tuple[set[str], dict[str, str]] | None = None
+        self._tier2_pending: tuple[set[str], dict[str, str],
+                                   dict[str, str] | None] | None = None
         # (file, symbol) -> 0-based inclusive entity span, for cluster
         # snippet selection; candidate side wins, target side fills gaps
         self._entity_spans: dict[tuple[str, str], tuple[int, int]] = {}
@@ -329,6 +331,8 @@ class RepairGraph:
         pending = self._tier2_pending
         if pending is not None:
             self._build_include_tier(pending[0], pending[1])
+            if pending[2]:
+                self._build_compile_units(pending[2])
             self._tier2_pending = None
         self.expanded_tier = TIER_INCLUDES
 
@@ -550,7 +554,7 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
         if compile_units:
             g._build_compile_units(compile_units)
     else:
-        g._tier2_pending = (files, candidate_texts)
+        g._tier2_pending = (files, candidate_texts, compile_units)
     return g
 
 

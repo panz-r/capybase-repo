@@ -24539,7 +24539,7 @@ class Orchestrator:
                         target_texts[pth] = (blob or b"").decode(
                             "utf-8", errors="replace")
                 from capybase.repair_graph import (
-                    build_repair_graph, edits_from_diffs,
+                    TIER_INCLUDES, build_repair_graph, edits_from_diffs,
                     extract_repair_cluster)
                 from capybase.cluster_repair import attempt_cluster_repairs
 
@@ -24568,7 +24568,7 @@ class Orchestrator:
                     # attributed edits (the expansion is monotone and
                     # cached on the graph for the later roots)
                     if (cl is None or not cl.edits) and \
-                            graph.expanded_tier < 2:
+                            graph.expanded_tier < TIER_INCLUDES:
                         graph.ensure_include_tier()
                         cl = extract_repair_cluster(
                             graph, key, candidate_texts=cand_texts)

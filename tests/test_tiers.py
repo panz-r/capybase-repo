@@ -141,5 +141,23 @@ def test_compile_units_edges_carry_tier2_provenance():
     assert "compile_commands" in e.provenance
 
 
+def test_lazy_stash_preserves_compile_units():
+    """The S29-281 review's find: the lazy stash dropped the
+    compile-units map — a lazy-built graph with compile_units and a
+    later ensure_include_tier must produce the COMPILES_IN edges the
+    eager build would have."""
+    g = build_repair_graph(candidate_texts=_texts(),
+                           target_texts=_targets(), edits=[_edit()],
+                           new_diagnostics=[_diag()], max_tier=1,
+                           compile_units={"lib.py": "helper.py"})
+    assert g.edges_of("compiles_in") == []      # stashed, not dropped
+    g.ensure_include_tier()
+    edges = [e for e in g.edges if e.kind == "compiles_in"]
+    assert len(edges) == 1
+    assert edges[0].src.key == "lib.py"
+    assert edges[0].dst.key == "helper.py"
+    assert "compile_commands" in edges[0].provenance
+
+
 def test_tier_constants_declare_the_frontier():
     assert TIER_SPINE < TIER_SYMBOLS < TIER_INCLUDES < TIER_LANGUAGE
