@@ -716,63 +716,92 @@ def parse_build_output(text: str, driver_tool: str = "generic",
     tool: gcc/rustc/linker/pytest shapes are roots wherever they appear
     (a cmake-driven build still emits real gcc diagnostics); the
     remaining error lines belong to the driver (derivative) or stay
-    unclassified."""
-    gcc_lines: list[str] = []
-    rustc_lines: list[str] = []
-    link_lines: list[str] = []
-    pytest_lines: list[str] = []
-    exc_lines: list[tuple[str, tuple[str, int] | None]] = []
-    rest: list[str] = []
+    unclassified. THE OUTPUT ORDER IS THE TEXT ORDER (P53's grouping
+    attaches fallout to the failure it follows — bucket concatenation
+    would scramble interleaved multi-root builds): each scanned line is
+    claimed by exactly one parser family and diagnostics are sorted by
+    their source-line index."""
+    scanned: list[tuple[int, str, str]] = []   # (index, bucket, line)
     last_file: tuple[str, int] | None = None
-    for ln in text.splitlines():
+    for idx, ln in enumerate(text.splitlines()):
         s = ln.strip()
         fm = _PY_FILE_RE.match(s)
         if fm:
             last_file = (fm.group(1), int(fm.group(2)))
+            scanned.append((idx, "pyfile", ln))
             continue
         if _GCC_DIAG_RE.match(s):
-            gcc_lines.append(ln)
-        elif _RUSTC_HEAD_RE.match(s) or _RUSTC_SPAN_RE.match(ln):
-            rustc_lines.append(ln)
+            scanned.append((idx, "gcc", ln))
+        elif _RUSTC_SPAN_RE.match(ln) or _RUSTC_HEAD_RE.match(s):
+            scanned.append((idx, "rustc", ln))
         elif _LINKER_UNDEF_RE.search(s) or _LINKER_DUP_RE.search(s):
-            link_lines.append(ln)
+            scanned.append((idx, "link", ln))
         elif _PYTEST_RES_RE.match(s):
-            pytest_lines.append(ln)
+            scanned.append((idx, "pytest", ln))
         elif _EXC_RE.match(s):
-            exc_lines.append((ln, last_file))
+            scanned.append((idx, "exc", ln))
         else:
-            rest.append(ln)
-    diags = []
-    if gcc_lines:
-        diags += parse_gcc_diagnostics("\n".join(gcc_lines), roots)
-    if rustc_lines:
-        diags += parse_rustc_diagnostics("\n".join(rustc_lines), roots)
-    if link_lines:
-        diags += parse_linker_diagnostics("\n".join(link_lines), roots)
-    if pytest_lines:
-        diags += parse_pytest_diagnostics("\n".join(pytest_lines), roots)
-    for ln, ctx in exc_lines:
+            scanned.append((idx, "rest", ln))
+
+    def _bucket(name: str) -> list[tuple[int, str]]:
+        return [(i, ln) for i, b, ln in scanned if b == name]
+
+    diags: list[tuple[int, object]] = []
+    gcc = _bucket("gcc")
+    if gcc:
+        for (li, _ln), d in zip(
+                gcc, parse_gcc_diagnostics("\n".join(l for _, l in gcc),
+                                           roots)):
+            diags.append((li, d))
+    rustc = _bucket("rustc")
+    if rustc:
+        # diagnostics correspond 1:1 to HEADER lines (spans retro-attach)
+        heads = [(i, ln) for i, ln in rustc
+                 if _RUSTC_HEAD_RE.match(ln.strip())]
+        ds = parse_rustc_diagnostics("\n".join(ln for _, ln in rustc),
+                                     roots)
+        if len(ds) == len(heads):
+            for (li, _ln), d in zip(heads, ds):
+                diags.append((li, d))
+        else:  # structural surprise: order preserved per-head, best effort
+            diags.extend((heads[j][0] if j < len(heads) else 10 ** 6, d)
+                         for j, d in enumerate(ds))
+    link = _bucket("link")
+    if link:
+        for (li, _ln), d in zip(
+                link, parse_linker_diagnostics(
+                    "\n".join(ln for _, ln in link), roots)):
+            diags.append((li, d))
+    py = _bucket("pytest")
+    if py:
+        for (li, _ln), d in zip(
+                py, parse_pytest_diagnostics(
+                    "\n".join(ln for _, ln in py), roots)):
+            diags.append((li, d))
+    exc = _bucket("exc")
+    for li, ln in exc:
         msg = normalize_message(ln)
-        # the SUBJECT of the failure: for member-access shapes the
-        # missing member (after "no attribute"/"has no member") — not
-        # the first quoted entity (the owner object), which would
-        # anchor repairs to the wrong name
         mm = _MEMBER_MISSING_RE.search(msg)
         sym = mm.group(1) if mm else _first_symbol(msg)
-        diags.append(Diagnostic(
-            tool="runtime", message=msg, symbol=sym,
-            path=(normalize_path(ctx[0], roots) if ctx else None),
-            line=(ctx[1] if ctx else None),
-            severity="error", role=ROLE_ROOT))
-    for ln in rest:
-        if "error" in ln.lower():
-            path, line, col = parse_position_prefix(ln)
-            diags.append(Diagnostic(
-                tool=driver_tool, message=normalize_message(ln),
-                path=normalize_path(path, roots), line=line, col=col,
-                role=ROLE_DERIVATIVE if driver_tool in _DRIVER_TOOLS
-                else None))
-    return diags
+        path = normalize_path(last_file[0], roots) \
+            if last_file else None
+        diags.append((li, Diagnostic(
+            tool="runtime", message=msg, symbol=sym, path=path,
+            line=(last_file[1] if last_file else None),
+            severity="error", role=ROLE_ROOT)))
+    for li, b, ln in scanned:
+        if b != "rest":
+            continue
+        if "error" not in ln.lower():
+            continue
+        path, line, col = parse_position_prefix(ln)
+        diags.append((li, Diagnostic(
+            tool=driver_tool, message=normalize_message(ln),
+            path=normalize_path(path, roots), line=line, col=col,
+            role=ROLE_DERIVATIVE if driver_tool in _DRIVER_TOOLS
+            else None)))
+    diags.sort(key=lambda pair: pair[0])
+    return [d for _, d in diags]
 
 
 # ---------------------------------------------------------------------------

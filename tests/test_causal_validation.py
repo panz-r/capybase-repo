@@ -566,3 +566,30 @@ def test_delta_new_families_count():
     fams = r.new_families
     assert len(fams) == 2          # two roots -> two objectives
     assert sum(f.size for f in fams) == 3
+
+
+def test_parse_output_preserves_text_order_interleaved_roots():
+    """THE P53 review catch: bucket concatenation scrambled interleaved
+    builds — two roots each followed by their own driver fallout came
+    out [A, B, falloutA, falloutB], and the fallout attached to the
+    WRONG root's family. The order-preserving parser keeps each fallout
+    with the root it follows."""
+    from capybase.causal_validation import ROLE_DERIVATIVE, ROLE_ROOT, \
+        build_families, parse_build_output
+    out = ("src/a.cpp:1:9: error: boomA\n"
+           "make[2]: *** [a] Error 1\n"
+           "src/b.cpp:5:3: error: boomB\n"
+           "make[1]: *** [all] Error 2\n")
+    diags = parse_build_output(out, driver_tool="make", roots=("/r",))
+    assert [d.message for d in diags] == \
+        ["boomA", "make[2]: *** [a] Error 1",
+         "boomB", "make[1]: *** [all] Error 2"]
+    roles = [d.role for d in diags]
+    assert roles == [ROLE_ROOT, ROLE_DERIVATIVE,
+                     ROLE_ROOT, ROLE_DERIVATIVE]
+    fams = build_families(diags)
+    assert len(fams) == 2
+    assert fams[0].root.message == "boomA"
+    assert fams[0].derivatives[0].message.startswith("make[2]")
+    assert fams[1].root.message == "boomB"
+    assert fams[1].derivatives[0].message.startswith("make[1]")
