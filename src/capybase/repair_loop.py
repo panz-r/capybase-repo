@@ -23,6 +23,16 @@ SEVERITY_WEIGHT = {"fatal": 2, "nonfatal": 1}
 
 DEFAULT_MAX_ROUNDS = 2
 
+#: P67: the CONDITIONAL third round's scope bound — the cumulative
+#: distinct files repaired across all rounds; two plans' worth of
+#: files (the plan verifier's default budget is 6). Beyond it the
+#: scope has "exploded" and the cap stays at two.
+SCOPE_EXPLOSION_LIMIT = 12
+
+#: P67: the absolute round ceiling — the conditional grant can extend
+#: two to three, never beyond (capability without agent-loop drift).
+MAX_CONDITIONAL_ROUNDS = 3
+
 #: Loop decisions.
 CONTINUE = "continue"      # progress observed; another round is earned
 STALL = "stall"            # no lexicographic progress; escalate
@@ -165,14 +175,42 @@ class LoopState:
             return NOVELTY
         return "proceed"
 
-    def post_repair_verdict(self, new_key: tuple,
-                            prev_key: tuple) -> str:
+    def post_repair_verdict(self, new_key: tuple, prev_key: tuple,
+                            *, lineage=None,
+                            cumulative_scope: int = 0) -> str:
         """The POST-re-gate round gate: STRICT lexicographic
         improvement earns another round; equality or regression is a
         stall (the fix-A/create-B cycle cannot masquerade as
-        productivity); the rounds cap is exhaustion."""
-        if self.rounds >= self.max_rounds:
+        productivity); the rounds cap is exhaustion.
+
+        P67: the CONDITIONAL third round — when the default cap (2) is
+        reached, ONE more round is granted only if the previous root
+        was ELIMINATED (persistent == 0), the surfaced roots are the
+        family's own (unrelated == 0), the obligations and residuals
+        did not regress, and the cumulative repair scope has not
+        exploded. The candidate-novelty condition is enforced by the
+        pre-apply guard INSIDE the granted round (the fingerprint
+        check). Without a lineage, no grant — two remains the cap.
+        The ceiling is absolute: three rounds, never a fourth."""
+        if self.rounds >= MAX_CONDITIONAL_ROUNDS:
             return EXHAUSTED
+        if self.rounds >= self.max_rounds:
+            if not self._third_round_earned(new_key, prev_key,
+                                            lineage, cumulative_scope):
+                return EXHAUSTED
         if not (new_key < prev_key):
             return STALL
         return CONTINUE
+
+    def _third_round_earned(self, new_key: tuple, prev_key: tuple,
+                            lineage, cumulative_scope: int) -> bool:
+        """The P67 grant conditions, each named."""
+        if lineage is None:
+            return False
+        persistent, unrelated, obligations, residuals = new_key[:4]
+        _pp, _pu, prev_obl, prev_res = prev_key[:4]
+        return (persistent == 0            # the previous root eliminated
+                and unrelated == 0          # the surfaced roots in-family
+                and obligations <= prev_obl  # obligations not regressing
+                and residuals <= prev_res
+                and cumulative_scope <= SCOPE_EXPLOSION_LIMIT)

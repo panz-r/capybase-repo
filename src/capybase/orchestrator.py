@@ -24520,8 +24520,12 @@ class Orchestrator:
             for d in roots))
         prev_key = delta_progress_key(delta, lineage=lineage)
         prev_scope: set[str] = set()
+        cum_scope: set[str] = set()   # P67: the explosion guard's unit
         try:
-            for _round in range(state.max_rounds):
+            # P67: the range runs one BEYOND the default cap — the
+            # third round executes only when post_repair_verdict
+            # grants it (the ceiling is absolute at three)
+            for _round in range(state.max_rounds + 1):
                 merged = list(getattr(result, "units_by_path", {}) or {})
                 diag_paths = sorted({d.path for d in roots if d.path})
                 paths = sorted(set(merged) | set(diag_paths))
@@ -24713,6 +24717,7 @@ class Orchestrator:
                     lineage.note_rewrite_family(a.rewrites)
                 scope = {a.file for a in applications}
                 scope_growth = max(0, len(scope) - len(prev_scope))
+                cum_scope |= scope
                 # P54: the transactional boundary — snapshot before
                 # the first byte changes; every give-up path below
                 # restores exactly (success KEEPS the repaired state:
@@ -24766,7 +24771,19 @@ class Orchestrator:
                     # the repaired files are staged; the continue commits
                     # them (the micro-CEGIS staging doctrine)
                     return True
-                verdict2 = state.post_repair_verdict(new_key, prev_key)
+                verdict2 = state.post_repair_verdict(
+                    new_key, prev_key, lineage=lineage,
+                    cumulative_scope=len(cum_scope))
+                if verdict2 == CONTINUE and \
+                        state.rounds >= state.max_rounds:
+                    # P67: the conditional third round was granted
+                    self.journal.emit(
+                        "causal_repair_third_round",
+                        {"granted": True,
+                         "cumulative_scope": len(cum_scope),
+                         "persistent": new_key[0],
+                         "unrelated": new_key[1]},
+                        step_index=self.step)
                 if verdict2 != CONTINUE:
                     self._restore_candidate_state(
                         snapshot, [a.file for a in plan.operations])

@@ -780,3 +780,117 @@ def test_p66_identity_is_path_plus_symbol():
     unrelated = _FakeDelta([_FakeRoot("a.py", "qux")])
     assert delta_progress_key(downstream, lineage=lineage)[1] == 0
     assert delta_progress_key(unrelated, lineage=lineage)[1] == 1
+
+
+# ---------------------------------------------------------------------------
+# P67 (S29-253's M6-C): the CONDITIONAL third round — allowed only when
+# the previous root was eliminated, the surfaced roots are the family's
+# own, obligations/residuals are not regressing, and the repair scope
+# has not exploded; otherwise two remains the cap. Capability without
+# agent-loop drift: the ceiling is absolute at three.
+# ---------------------------------------------------------------------------
+
+def _k(persistent=0, unrelated=0, obl=0, res=0, growth=0, sev=0):
+    return (persistent, unrelated, obl, res, growth, sev)
+
+
+def _state_after_two_rounds():
+    st = LoopState()
+    st.record("fp1", _k())
+    st.record("fp2", _k())
+    return st
+
+
+def test_p67_grant_the_textbook_case():
+    """Round 2 eliminated the original root and the surfaced roots are
+    the family's own, scope bounded -> the third round is earned."""
+    st = _state_after_two_rounds()
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    v = st.post_repair_verdict(
+        _k(persistent=0, unrelated=0), _k(persistent=1),
+        lineage=lineage, cumulative_scope=3)
+    assert v == CONTINUE
+
+
+def test_p67_no_grant_when_the_original_persists():
+    st = _state_after_two_rounds()
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    assert st.post_repair_verdict(
+        _k(persistent=1, unrelated=0), _k(persistent=1),
+        lineage=lineage, cumulative_scope=2) == EXHAUSTED
+
+
+def test_p67_no_grant_when_an_unrelated_root_surfaced():
+    st = _state_after_two_rounds()
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    assert st.post_repair_verdict(
+        _k(persistent=0, unrelated=2), _k(persistent=1),
+        lineage=lineage, cumulative_scope=2) == EXHAUSTED
+
+
+def test_p67_no_grant_when_obligations_regress():
+    st = _state_after_two_rounds()
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    assert st.post_repair_verdict(
+        _k(persistent=0, unrelated=0, obl=2), _k(obl=1),
+        lineage=lineage, cumulative_scope=2) == EXHAUSTED
+
+
+def test_p67_no_grant_when_the_scope_exploded():
+    st = _state_after_two_rounds()
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    from capybase.repair_loop import SCOPE_EXPLOSION_LIMIT
+    assert st.post_repair_verdict(
+        _k(persistent=0, unrelated=0), _k(persistent=1),
+        lineage=lineage,
+        cumulative_scope=SCOPE_EXPLOSION_LIMIT + 1) == EXHAUSTED
+    # exactly at the limit is still grantable
+    assert st.post_repair_verdict(
+        _k(persistent=0, unrelated=0), _k(persistent=1),
+        lineage=lineage,
+        cumulative_scope=SCOPE_EXPLOSION_LIMIT) == CONTINUE
+
+
+def test_p67_no_lineage_no_grant():
+    """Without a lineage the legacy semantics hold exactly: two is the
+    cap, unconditionally."""
+    st = _state_after_two_rounds()
+    assert st.post_repair_verdict(
+        _k(persistent=0, unrelated=0), _k(persistent=1)) == EXHAUSTED
+
+
+def test_p67_the_ceiling_is_absolute():
+    """Three rounds, never a fourth: even a perfect round-3 key gets
+    EXHAUSTED once three rounds have run."""
+    st = LoopState()
+    for fp in ("f1", "f2", "f3"):
+        st.record(fp, _k())
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    assert st.post_repair_verdict(
+        _k(persistent=0, unrelated=0), _k(persistent=1),
+        lineage=lineage, cumulative_scope=1) == EXHAUSTED
+
+
+def test_p67_progress_still_earns_rounds_inside_the_cap():
+    """The grant machinery does not disturb the first two rounds: a
+    strictly better key at round 1 still CONTINUEs."""
+    st = LoopState()
+    st.record("fp1", _k(persistent=1))
+    v = st.post_repair_verdict(
+        _k(persistent=0, unrelated=0), _k(persistent=1),
+        lineage=None)   # no lineage: the legacy 4-slot shape compares
+    # NOTE: keys of different shapes are never mixed within one
+    # invocation — this assertion pins that the cap logic alone does
+    # not block an in-cap improvement (rounds=1 < max_rounds=2).
+    assert v == CONTINUE
+
+
+def test_p67_a_stalled_round_2_stays_stalled():
+    """A round-2 key that is not strictly better stalls regardless of
+    the grant conditions (the grant extends the CAP, not the
+    progress rule)."""
+    st = _state_after_two_rounds()
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    assert st.post_repair_verdict(
+        _k(persistent=0, unrelated=0), _k(persistent=0),
+        lineage=lineage, cumulative_scope=1) == STALL
