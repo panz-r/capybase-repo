@@ -24608,7 +24608,8 @@ class Orchestrator:
                 # P55: BOTH paths produce the same bounded RepairPlan —
                 # deterministic and model output are mechanically
                 # comparable from here on.
-                from capybase.cluster_repair import build_repair_plan
+                from capybase.cluster_repair import (
+                    build_repair_plan, verify_plan)
                 root_keys = [f"D{i}:{d.path or '?'}:"
                              f"{(d.symbol or '')[:40]}"
                              for i, d in enumerate(roots)]
@@ -24627,6 +24628,18 @@ class Orchestrator:
                         {"round": state.rounds + 1,
                          "reason": "plan construction declined "
                                    "(op count / scope)"},
+                        step_index=self.step)
+                    return False
+                # P57: the plan verifier — ONE pre-apply enforcement
+                # point (scope, preimage/no-op, spans, obligations,
+                # budgets, paths). One invalid operation rejects the
+                # ENTIRE plan; nothing has been written yet.
+                plan_reasons = verify_plan(plan, cand_texts, edits)
+                if plan_reasons:
+                    self.journal.emit(
+                        "causal_repair_plan_rejected",
+                        {"round": state.rounds + 1,
+                         "reasons": plan_reasons[:5]},
                         step_index=self.step)
                     return False
                 projected = dict(cand_texts)

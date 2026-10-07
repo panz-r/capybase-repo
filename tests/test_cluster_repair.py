@@ -415,3 +415,119 @@ def test_repair_plan_origin_tracks_the_source_path():
                             scope=("caller.py",), expected_effect="e")
     assert det.plan_id != mod.plan_id      # provenance is in the id
     assert det.origin == "deterministic" and mod.origin == "model"
+
+
+# ---------------------------------------------------------------------------
+# P57 (S29-253): the plan verifier — one pre-apply enforcement point.
+# ---------------------------------------------------------------------------
+
+def _op(file="caller.py", new="x\n", lines=(2,), mech="m",
+        rewrites=()):
+    return RepairApplication(file=file, new_text=new, mechanism=mech,
+                             evidence=(), changed_lines=lines,
+                             rewrites=rewrites)
+
+
+def _plan(op, scope=("caller.py", "manager.py")):
+    from capybase.cluster_repair import build_repair_plan
+    return build_repair_plan([op], origin="deterministic", scope=scope,
+                             expected_effect="e")
+
+
+def test_verify_clean_plan_passes():
+    from capybase.cluster_repair import verify_plan
+    texts = {"caller.py": "old\n"}
+    plan = _plan(_op(new="new\n"))
+    assert verify_plan(plan, texts, []) == []
+
+
+def test_verify_rejects_outside_scope():
+    """Defense-in-depth for directly-constructed plans: build_repair_
+    plan already declines outside-scope ops, so this plan is built by
+    hand to exercise the verifier's own scope check."""
+    from capybase.cluster_repair import RepairPlan, verify_plan
+    plan = RepairPlan(plan_id="t", origin="deterministic",
+                      operations=[_op(file="other.py", new="x\n")],
+                      evidence=(), scope=("caller.py",),
+                      expected_effect="e")
+    reasons = verify_plan(plan, {"other.py": "old\n"}, [])
+    assert any("outside the plan scope" in r for r in reasons)
+
+
+def test_verify_rejects_generated_paths():
+    from capybase.cluster_repair import verify_plan
+    plan = _plan(_op(file="build/gen/x.cpp", new="x\n"),
+                 scope=("build/gen/x.cpp",))
+    reasons = verify_plan(plan, {"build/gen/x.cpp": "old\n"}, [])
+    assert any("forbidden" in r for r in reasons)
+    for evil in ("../escape.cpp", ".rebase-agent/x", "/abs/x.cpp"):
+        plan = _plan(_op(file=evil, new="x\n"), scope=(evil,))
+        reasons = verify_plan(plan, {evil: "old\n"}, [])
+        assert any("forbidden" in r for r in reasons), evil
+
+
+def test_verify_rejects_no_ops():
+    """S29-265's recorded nit becomes a check: an application whose
+    new_text equals the candidate text is a no-op and rejects."""
+    from capybase.cluster_repair import verify_plan
+    plan = _plan(_op(new="same\n"))
+    reasons = verify_plan(plan, {"caller.py": "same\n"}, [])
+    assert any("no-op" in r for r in reasons)
+
+
+def test_verify_rejects_overlapping_spans():
+    """Two operations touching the same file with intersecting changed
+    lines reject the ENTIRE plan (atomicity)."""
+    from capybase.cluster_repair import build_repair_plan, verify_plan
+    ops = [_op(new="a\nb\nc\n", lines=(1, 2)),
+           _op(new="a\nB\nc\n", lines=(2, 3), mech="m2")]
+    plan = build_repair_plan(ops, origin="deterministic",
+                             scope=("caller.py",), expected_effect="e")
+    texts = {"caller.py": "a\nb\nc\n"}
+    reasons = verify_plan(plan, texts, [])
+    assert any("overlapping spans" in r for r in reasons)
+
+
+def test_verify_allows_disjoint_same_file_ops():
+    from capybase.cluster_repair import build_repair_plan, verify_plan
+    ops = [_op(new="A2\nb\nc\n", lines=(1,)),
+           _op(new="a\nb\nC3\n", lines=(3,), mech="m2")]
+    plan = build_repair_plan(ops, origin="deterministic",
+                             scope=("caller.py",), expected_effect="e")
+    assert verify_plan(plan, {"caller.py": "a\nb\nc\n"}, []) == []
+
+
+def test_verify_enforces_budgets():
+    from capybase.cluster_repair import build_repair_plan, verify_plan
+    ops = [_op(file=f"f{i}.py", new="x\n", lines=(1,))
+           for i in range(6)]
+    plan = build_repair_plan(ops, origin="deterministic",
+                             scope=tuple(o.file for o in ops),
+                             expected_effect="e")
+    texts = {o.file: "old\n" for o in ops}
+    assert verify_plan(plan, texts, [], max_changed_files=6) == []
+    reasons = verify_plan(plan, texts, [], max_changed_files=4)
+    assert any("file budget" in r for r in reasons)
+    fat = [_op(file="caller.py", new="x\n", lines=tuple(range(1, 500)),
+               mech=f"m{i}") for i in range(1)]
+    plan2 = build_repair_plan(fat, origin="deterministic",
+                              scope=("caller.py",), expected_effect="e")
+    reasons2 = verify_plan(plan2, {"caller.py": "old\n"}, [],
+                           max_changed_lines=100)
+    assert any("change budget" in r for r in reasons2)
+
+
+def test_verify_rejects_obligation_erasure():
+    """The free-form revert, caught at PLAN level (P39(b) generalized
+    to multi-operation plans)."""
+    from capybase.repair_graph import CandidateEdit
+    from capybase.cluster_repair import repair_erases_edits
+    edit = CandidateEdit(id="manager.py:2-2", file="manager.py",
+                         span=(2, 2), before="    def old(self):",
+                         after="    def dflt(self):", provenance="resolver")
+    plan = _plan(_op(file="manager.py",
+                     new="class M:\n    def old(self):\n"
+                         "        return 1\n",
+                     mech="typed_FREEFORM"))
+    assert repair_erases_edits(plan.operations[0], [edit]) == \
+        ["manager.py:2-2"]

@@ -313,3 +313,67 @@ def build_repair_plan(operations, *, origin: str, scope,
         plan_id=f"{origin}-{sig}", origin=origin, operations=ops,
         evidence=tuple(evidence), scope=tuple(scope),
         expected_effect=expected_effect)
+
+
+# ---------------------------------------------------------------------------
+# P57 (S29-253's order): the PLAN VERIFIER — one pre-apply enforcement
+# point. The scattered guards keep their semantics; this consolidates
+# them over the RepairPlan IR and adds what was missing (span overlaps,
+# budgets, forbidden/generated paths, the no-op guard S29-265
+# recorded). ONE invalid operation rejects the ENTIRE plan.
+# ---------------------------------------------------------------------------
+
+#: Generated/output directories that must never be repair targets.
+FORBIDDEN_PATH_RE = re.compile(
+    r"(^|/)(build|dist|out|target|node_modules|\.rebase-agent|\.git)"
+    r"(/|$)|(\.\./)|^/")
+
+
+def verify_plan(plan, candidate_texts: dict[str, str], edits,
+                *, max_changed_files: int = 6,
+                max_changed_lines: int = 400) -> list[str]:
+    """Validate a RepairPlan BEFORE anything is applied. Returns the
+    rejection reasons (empty = valid). Every check names its
+    operation; the caller rejects the whole plan on any reason
+    (atomicity)."""
+    reasons: list[str] = []
+    file_lines: dict[str, list[set[int]]] = {}
+    total_lines = 0
+    for op in plan.operations:
+        tag = f"{op.file} ({op.mechanism})"
+        # scope + path sanity
+        if op.file not in plan.scope:
+            reasons.append(f"{tag}: outside the plan scope")
+        if FORBIDDEN_PATH_RE.search(op.file.replace("\\", "/")):
+            reasons.append(f"{tag}: forbidden/generated path")
+        # preimage sanity: the candidate text must exist and the
+        # application must CHANGE it (the no-op guard, S29-265)
+        cur = candidate_texts.get(op.file)
+        if cur is None:
+            reasons.append(f"{tag}: absent from the candidate texts")
+            continue
+        if cur == op.new_text:
+            reasons.append(f"{tag}: no-op (new_text == candidate text)")
+        # obligation preservation (S29-250's rewrite-aware erasure)
+        erased = repair_erases_edits(op, edits)
+        if erased:
+            reasons.append(f"{tag}: erases attributed edit(s) "
+                           f"{', '.join(erased[:2])}")
+        # the changed-line bookkeeping (overlap + budget)
+        lines = set(op.changed_lines)
+        if not lines:
+            reasons.append(f"{tag}: declares no changed lines")
+        for other in file_lines.get(op.file, []):
+            if lines & other:
+                reasons.append(f"{tag}: overlapping spans with another "
+                               f"operation in {op.file}")
+                break
+        file_lines.setdefault(op.file, []).append(lines)
+        total_lines += len(lines)
+    if len(file_lines) > max_changed_files:
+        reasons.append(f"file budget exceeded: {len(file_lines)} files "
+                       f"> {max_changed_files}")
+    if total_lines > max_changed_lines:
+        reasons.append(f"change budget exceeded: {total_lines} lines "
+                       f"> {max_changed_lines}")
+    return reasons
