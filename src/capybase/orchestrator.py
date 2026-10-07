@@ -24512,6 +24512,20 @@ class Orchestrator:
         if not roots or not cmd:
             return False
         state = LoopState()
+        # P75 Gate B instrumentation — the funnel's inline events
+        try:
+            from capybase.causal_validation import build_families
+            families = build_families(roots)
+            self.journal.emit("diagnostic_families", {
+                "count": len(families),
+                "sizes": [f.size for f in families][:12]},
+                step_index=self.step)
+        except Exception:  # noqa: BLE001 — telemetry is best-effort
+            pass
+        self.journal.emit("regressions_detected", {
+            "roots": len(roots),
+            "keys": [f"{d.path or '?'}:{(d.symbol or '')[:30]}"
+                     for d in roots[:8]]}, step_index=self.step)
         # P66: the ORIGINAL roots anchor the lineage — persistent
         # original identities still failing vs UNRELATED new roots;
         # downstream reveals (the same family) do not count.
@@ -24603,6 +24617,15 @@ class Orchestrator:
                              "keys": list(problem.keys),
                              "evidence": list(problem.evidence)},
                             step_index=self.step)
+                    # P75 Gate B: the cluster census
+                    self.journal.emit(
+                        "repair_clusters",
+                        {"roots": len(problem.keys),
+                         "files": len(problem.cluster.file_paths),
+                         "edits": len(problem.cluster.edits),
+                         "symbols": len(problem.cluster.symbols),
+                         "coalesced": len(problem.keys) > 1},
+                        step_index=self.step)
                     cluster = problem.cluster
                     apps = attempt_cluster_repairs(
                         cluster, graph=graph, candidate_texts=cand_texts,
@@ -24763,6 +24786,45 @@ class Orchestrator:
                            lineage_progress_key(persistent_roots=0,
                                                 unrelated_new_roots=0))
                 state.record(fp, new_key)
+                # P75 Gate B: the lineage transition + the obligation
+                # accounting, per round
+                try:
+                    new_roots = list(getattr(
+                        new_delta, "root_new_diagnostics", []) or [])
+                    self.journal.emit("root_lineage", {
+                        "eliminated": max(0, prev_key[0]
+                                          - new_key[0]),
+                        "unmasked": max(
+                            0, len(new_roots) - new_key[0]
+                            - new_key[1]),
+                        "persistent": new_key[0],
+                        "unrelated_introduced": new_key[1],
+                        "round": state.rounds},
+                        step_index=self.step)
+                    preserved = regressed = 0
+                    for e in edits:
+                        expected = (e.after or "").strip()
+                        if not expected:
+                            continue
+                        for op in plan.operations:
+                            if op.file != e.file:
+                                continue
+                            for o2, n2 in op.rewrites:
+                                if o2 and o2 in expected:
+                                    expected = expected.replace(
+                                        o2, n2)
+                        if any(expected in (projected.get(f) or "")
+                               for f in projected):
+                            preserved += 1
+                        else:
+                            regressed += 1
+                    self.journal.emit("obligations_accounting", {
+                        "preserved": preserved,
+                        "regressed": regressed,
+                        "round": state.rounds},
+                        step_index=self.step)
+                except Exception:  # noqa: BLE001 — telemetry
+                    pass
                 self.journal.emit(
                     "causal_repair_progress",
                     {"round": state.rounds,
@@ -24811,6 +24873,19 @@ class Orchestrator:
                              "plan_id": plan.plan_id,
                              "rounds": state.rounds,
                              "problem_keys": list(problem_keys)},
+                            step_index=self.step)
+                        # P75 Gate B: WHICH EVIDENCE made the repair
+                        # authoritative — the full per-operation
+                        # ledger of the plan that succeeded
+                        self.journal.emit(
+                            "repair_authority",
+                            {"plan_id": plan.plan_id,
+                             "origin": plan.origin,
+                             "operations": [
+                                 {"file": a.file,
+                                  "mechanism": a.mechanism,
+                                  "evidence": list(a.evidence)[:8]}
+                                 for a in plan.operations]},
                             step_index=self.step)
                     except Exception as exc:  # noqa: BLE001 — fail-open,
                         # but OBSERVABLE: the census must see store
@@ -25006,6 +25081,21 @@ class Orchestrator:
             edits=cluster.edits)
         hyps = build_hypotheses(graph, cand_texts, target_texts,
                                 relations=relations)
+        # P75 Gate B: the inferred-relations census by evidence kind
+        try:
+            by_kind: dict[str, int] = {}
+            for rel in relations:
+                for signal in ("compiler suggested",
+                               "attributed edit",
+                               "migrated call site"):
+                    if any(signal in e for e in rel.evidence):
+                        by_kind[signal] = by_kind.get(signal, 0) + 1
+            self.journal.emit("evolution_relations_inferred", {
+                "count": len(relations),
+                "by_evidence_kind": by_kind},
+                step_index=self.step)
+        except Exception:  # noqa: BLE001 — telemetry
+            pass
 
         def attempt(rung: int, name: str, kinds, *, note=None):
             prompt = build_repair_prompt(

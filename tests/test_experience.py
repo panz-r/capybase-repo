@@ -224,3 +224,35 @@ def test_a_store_failure_is_observable_not_silent(tmp_path, monkeypatch):
     kinds = [e["event_type"] for e in _journal(report)]
     assert "causal_repair_experience_failed" in kinds
     assert "causal_repair_succeeded" in kinds
+
+
+def test_gate_b_instrumentation_rides_the_golden_run(tmp_path):
+    """P75 Gate B's inline events on the golden deterministic repair:
+    regressions_detected, diagnostic_families, repair_clusters,
+    root_lineage (eliminated), obligations_accounting, and
+    repair_authority (the full evidence ledger of the winning plan)."""
+    from tests.test_causal_repair_loop import (
+        ConflictThenRepairClient, _config, _golden_repo, _journal, GATE)
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+    repo = _golden_repo(tmp_path, "gateb")
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model,
+            client=ConflictThenRepairClient()))
+    assert report.would_succeed, report.summary()
+    events = {e["event_type"]: e["payload"]
+              for e in _journal(report)}
+    assert "regressions_detected" in events
+    assert events["regressions_detected"]["roots"] == 1
+    assert "diagnostic_families" in events
+    assert events["diagnostic_families"]["count"] >= 1
+    assert "repair_clusters" in events
+    assert events["repair_clusters"]["files"] >= 1
+    lineage = events["root_lineage"]
+    assert lineage["eliminated"] == 1 and lineage["persistent"] == 0
+    assert events["obligations_accounting"]["preserved"] >= 0
+    authority = events["repair_authority"]
+    assert authority["origin"] == "deterministic"
+    assert authority["operations"][0]["evidence"]
