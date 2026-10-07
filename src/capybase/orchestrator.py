@@ -24500,7 +24500,8 @@ class Orchestrator:
         twice); ~2 rounds; a stall escalates. Returns True only when
         the re-gate is clean — the loop never weakens the gate."""
         from capybase.repair_loop import (
-            CONTINUE, LoopState, candidate_fingerprint, delta_progress_key)
+            CONTINUE, LoopState, RootLineage, candidate_fingerprint,
+            delta_progress_key, lineage_progress_key)
         # P54: a snapshot from a PREVIOUS invocation must never be
         # restored against the CURRENT candidate — clear it before
         # anything can throw.
@@ -24511,7 +24512,14 @@ class Orchestrator:
         if not roots or not cmd:
             return False
         state = LoopState()
-        prev_key = delta_progress_key(delta)
+        # P66: the ORIGINAL roots anchor the lineage — persistent
+        # original identities still failing vs UNRELATED new roots;
+        # downstream reveals (the same family) do not count.
+        lineage = RootLineage(original=tuple(
+            (getattr(d, "path", None), getattr(d, "symbol", ""))
+            for d in roots))
+        prev_key = delta_progress_key(delta, lineage=lineage)
+        prev_scope: set[str] = set()
         try:
             for _round in range(state.max_rounds):
                 merged = list(getattr(result, "units_by_path", {}) or {})
@@ -24698,6 +24706,13 @@ class Orchestrator:
                         {"round": state.rounds + 1, "verdict": verdict},
                         step_index=self.step)
                     return False
+                # P66: the repair's own rewrites name the lineage's
+                # family — a revealed root using those old names is
+                # downstream, not unrelated
+                for a in applications:
+                    lineage.note_rewrite_family(a.rewrites)
+                scope = {a.file for a in applications}
+                scope_growth = max(0, len(scope) - len(prev_scope))
                 # P54: the transactional boundary — snapshot before
                 # the first byte changes; every give-up path below
                 # restores exactly (success KEEPS the repaired state:
@@ -24730,8 +24745,12 @@ class Orchestrator:
                 ok = bool(self._run_tests("pre_continue", result,
                                           causal_decides=True))
                 new_delta = getattr(self, "_last_causal_delta", None)
-                new_key = (delta_progress_key(new_delta)
-                           if new_delta is not None else (0, 0, 0, 0))
+                new_key = (delta_progress_key(new_delta,
+                                              lineage=lineage,
+                                              scope_growth=scope_growth)
+                           if new_delta is not None else
+                           lineage_progress_key(persistent_roots=0,
+                                                unrelated_new_roots=0))
                 state.record(fp, new_key)
                 self.journal.emit(
                     "causal_repair_progress",
@@ -24761,6 +24780,7 @@ class Orchestrator:
                     getattr(self, "_last_causal_delta", None),
                     "root_new_diagnostics", []) or roots)
                 prev_key = new_key
+                prev_scope = scope
             return False
         except Exception as exc:  # noqa: BLE001 — fail-open, always
             snap = getattr(self, "_last_causal_snapshot", None)

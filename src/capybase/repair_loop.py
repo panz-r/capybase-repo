@@ -39,15 +39,96 @@ def progress_key(*, root_new: int, severity_weight: int,
             unsatisfied_obligations, unresolved_residuals)
 
 
-def delta_progress_key(delta, ) -> tuple:
-    """The key for a causal DeltaReport (the orchestrator's form). The
-    obligation/residual slots fill from the repair loop's ledger when
-    integrated; zero means 'no accounting signal available this round'."""
-    weight = sum(SEVERITY_WEIGHT.get(
+def lineage_progress_key(*, persistent_roots: int,
+                         unrelated_new_roots: int,
+                         unsatisfied_obligations: int = 0,
+                         unresolved_residuals: int = 0,
+                         repair_scope_growth: int = 0,
+                         severity_weight: int = 0) -> tuple:
+    """P66: the ROOT-LINEAGE progress vector — LOWER is better.
+
+    (persistent_previous_roots, UNRELATED_new_roots,
+    unsatisfied_obligations, unresolved_residuals,
+    repair_scope_growth, severity_weight). DOWNSTREAM new roots (the
+    same cluster/family as an original root — same evolved symbol,
+    the repair's own rewrites' old names) do NOT count against
+    progress: compilers mask downstream errors, and fixing an earlier
+    failure revealing the next frontier of the SAME break is genuine
+    productivity. Unrelated new roots DO count. Elimination of the
+    previous causal root earns strong priority: persistent dropping
+    dominates every other slot. repair_scope_growth penalizes a
+    repair whose footprint grows across rounds (P67's explosion
+    guard reads the same slot). S29-234's severity STATE split rides
+    as the TAIL tiebreaker (the draft's vector verbatim, plus the
+    house amendment at the end)."""
+    return (persistent_roots, unrelated_new_roots,
+            unsatisfied_obligations, unresolved_residuals,
+            repair_scope_growth, severity_weight)
+
+
+@dataclass
+class RootLineage:
+    """P66: the ORIGINAL root identities anchoring the lineage —
+    persistent = an original (path, symbol) still failing; downstream
+    = a new root in the lineage's family. The family STARTS as the
+    original symbols themselves (the same-evolved-symbol rule) and
+    grows with the rewrites OF lineage-owned names — a revealed root
+    naming the old OR the new name of a lineage rewrite is
+    downstream. A rewrite of an UNRELATED name joins nothing: the
+    fix-A/create-B cycle must keep counting against progress."""
+
+    original: tuple[tuple[str | None, str], ...]
+    downstream_symbols: set[str] = field(default_factory=set)
+
+    def __post_init__(self):
+        self.downstream_symbols |= {
+            sym for _p, sym in self.original if sym}
+
+    def note_rewrite_family(self, rewrites) -> None:
+        """The repair's rewrites OF lineage-owned names extend the
+        family with both names (old and new) — the revealed frontier
+        may name either."""
+        for old, new in rewrites or ():
+            if old and any(old == sym for _p, sym in self.original):
+                self.downstream_symbols.add(old)
+                if new:
+                    self.downstream_symbols.add(new)
+
+
+def _root_weight(roots) -> int:
+    return sum(SEVERITY_WEIGHT.get(
         "fatal" if (getattr(d, "severity", "error") != "warning")
-        else "nonfatal", 1) for d in delta.root_new_diagnostics)
-    return progress_key(root_new=len(delta.root_new_diagnostics),
-                        severity_weight=weight)
+        else "nonfatal", 1) for d in roots)
+
+
+def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
+                       scope_growth: int = 0) -> tuple:
+    """The key for a causal DeltaReport (the orchestrator's form).
+
+    Without a ``lineage`` the LEGACY 4-slot key (root_new, severity,
+    obligations, residuals) — every pre-P66 caller and pin unchanged.
+    With one, the P66 lineage vector: persistent = an original
+    (path, symbol) still failing; unrelated = a new root OUTSIDE the
+    lineage's family (downstream roots do not count). The severity
+    weight covers the roots that count (persistent + unrelated)."""
+    roots = list(getattr(delta, "root_new_diagnostics", []) or [])
+    if lineage is None:
+        return progress_key(root_new=len(roots),
+                            severity_weight=_root_weight(roots))
+    original = set(lineage.original)
+    persistent = [r for r in roots
+                  if (getattr(r, "path", None),
+                      getattr(r, "symbol", "")) in original]
+    unrelated = [r for r in roots
+                 if (getattr(r, "path", None),
+                     getattr(r, "symbol", "")) not in original
+                 and getattr(r, "symbol", "") not in
+                 lineage.downstream_symbols]
+    return lineage_progress_key(
+        persistent_roots=len(persistent),
+        unrelated_new_roots=len(unrelated),
+        repair_scope_growth=max(0, scope_growth),
+        severity_weight=_root_weight(persistent + unrelated))
 
 
 def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:

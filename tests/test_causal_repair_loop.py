@@ -19,7 +19,10 @@ from capybase.repair_loop import (
     NOVELTY,
     STALL,
     LoopState,
+    RootLineage,
     candidate_fingerprint,
+    delta_progress_key,
+    lineage_progress_key,
     progress_key,
 )
 
@@ -633,3 +636,147 @@ def test_p58_degraded_snapshot_still_restores_worktree(tmp_path):
 
     assert (repo / "cfg.py").read_bytes() == original
     assert not (repo / "created.txt").exists()
+
+
+# ---------------------------------------------------------------------------
+# P66 (S29-253's M6-C): ROOT-LINEAGE progress — the vector becomes
+# (persistent_previous_roots, UNRELATED_new_roots, unsatisfied
+# obligations, unresolved residuals, repair_scope_growth, severity):
+# DOWNSTREAM new roots (the same family) do not count against
+# progress; unrelated ones do; elimination of the original causal
+# root dominates. The frontier tests carry over; the downstream/
+# unrelated split is the new pin.
+# ---------------------------------------------------------------------------
+
+class _FakeRoot:
+    def __init__(self, path, symbol, severity="error"):
+        self.path = path
+        self.symbol = symbol
+        self.severity = severity
+
+
+class _FakeDelta:
+    def __init__(self, roots):
+        self.root_new_diagnostics = roots
+
+
+def _lineage(*roots):
+    from capybase.repair_loop import RootLineage
+    return RootLineage(original=tuple(
+        (r.path, r.symbol) for r in roots))
+
+
+def test_p66_the_legacy_key_is_unchanged_without_a_lineage():
+    d = _FakeDelta([_FakeRoot("a.py", "foo")])
+    assert delta_progress_key(d) == (1, 2, 0, 0)   # the legacy 4-slot
+    d2 = _FakeDelta([_FakeRoot("a.py", "foo", "warning")])
+    assert delta_progress_key(d2) == (1, 1, 0, 0)
+
+
+def test_p66_frontier_downstream_reveal_earns_the_round():
+    """The draft's first frontier test, previously FAILING: the old
+    root removed + one downstream root revealed — the legacy key saw
+    1->1 and stalled; the lineage key sees the elimination."""
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    entry = _FakeDelta([_FakeRoot("a.py", "foo")])
+    after = _FakeDelta([_FakeRoot("b.py", "foo")])   # same symbol:
+    lineage.note_rewrite_family((("foo", "foo2"),))  # downstream
+    assert delta_progress_key(entry, lineage=lineage) == \
+        (1, 0, 0, 0, 0, 2)
+    assert delta_progress_key(after, lineage=lineage) == \
+        (0, 0, 0, 0, 0, 0)
+    assert delta_progress_key(after, lineage=lineage) < \
+        delta_progress_key(entry, lineage=lineage)    # CONTINUE
+
+
+def test_p66_frontier_two_downstream_reveals_earn_the_round():
+    """+2 downstream roots (raw counts WORSEN 1->3) — the frontier
+    moved; the round is earned."""
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    lineage.note_rewrite_family((("foo", "foo2"),))
+    entry = _FakeDelta([_FakeRoot("a.py", "foo")])
+    after = _FakeDelta([_FakeRoot("b.py", "foo"),
+                        _FakeRoot("c.py", "foo"),
+                        _FakeRoot("d.py", "foo")])
+    assert delta_progress_key(after, lineage=lineage) < \
+        delta_progress_key(entry, lineage=lineage)
+
+
+def test_p66_unrelated_new_roots_count_against_progress():
+    """The unrelated/downstream split — the new pin: a persistent
+    original root PLUS an unrelated new root is a STALL."""
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    entry = _FakeDelta([_FakeRoot("a.py", "foo")])
+    after = _FakeDelta([_FakeRoot("a.py", "foo"),
+                        _FakeRoot("z.py", "unrelated")])
+    assert delta_progress_key(after, lineage=lineage) > \
+        delta_progress_key(entry, lineage=lineage)    # STALL
+
+
+def test_p66_elimination_dominates_even_with_unrelated_noise():
+    """Elimination of the previous causal root earns STRONG priority:
+    the original gone + two unrelated new roots still beats the
+    original failing."""
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    entry = _FakeDelta([_FakeRoot("a.py", "foo")])
+    after = _FakeDelta([_FakeRoot("x.py", "u1"),
+                        _FakeRoot("y.py", "u2")])
+    assert delta_progress_key(after, lineage=lineage) < \
+        delta_progress_key(entry, lineage=lineage)    # CONTINUE
+
+
+def test_p66_persistent_root_with_nothing_new_stalls():
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    entry = _FakeDelta([_FakeRoot("a.py", "foo")])
+    after = _FakeDelta([_FakeRoot("a.py", "foo")])
+    assert delta_progress_key(after, lineage=lineage) == \
+        delta_progress_key(entry, lineage=lineage)    # not <
+
+
+def test_p66_scope_growth_penalizes_a_growing_footprint():
+    """The fifth slot: the same roots but a bigger repair footprint is
+    NOT progress (P67's explosion guard reads the same slot)."""
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    entry = _FakeDelta([_FakeRoot("a.py", "foo")])
+    after_same_scope = _FakeDelta([_FakeRoot("a.py", "foo")])
+    k_entry = delta_progress_key(entry, lineage=lineage)
+    k_same = delta_progress_key(after_same_scope, lineage=lineage,
+                                scope_growth=0)
+    k_grown = delta_progress_key(after_same_scope, lineage=lineage,
+                                 scope_growth=3)
+    assert k_same == k_entry
+    assert k_grown > k_same                           # growth stalls
+
+
+def test_p66_severity_rides_as_the_tail_tiebreaker():
+    """S29-234's severity STATE split rides BEYOND the draft's vector:
+    equal root counts break ties on the counting roots' severity."""
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    entry = _FakeDelta([_FakeRoot("a.py", "foo", "error")])
+    after = _FakeDelta([_FakeRoot("a.py", "foo", "warning")])
+    assert delta_progress_key(after, lineage=lineage) < \
+        delta_progress_key(entry, lineage=lineage)    # de-escalated
+
+
+def test_p66_note_rewrite_family_scopes_downstream():
+    """Only the lineage's OWN old names join the family — a rewrite
+    of an unrelated name does not make its roots downstream, and a
+    rewrite OF a lineage name makes its roots downstream."""
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    lineage.note_rewrite_family((("bar", "bar2"),))   # not the lineage
+    after_bar = _FakeDelta([_FakeRoot("z.py", "bar")])
+    assert delta_progress_key(after_bar, lineage=lineage)[1] == 1
+    lineage.note_rewrite_family((("foo", "foo2"),))
+    after_foo = _FakeDelta([_FakeRoot("z.py", "foo")])
+    assert delta_progress_key(after_foo, lineage=lineage)[1] == 0
+
+
+def test_p66_identity_is_path_plus_symbol():
+    """A root at a DIFFERENT path with the lineage's symbol is
+    downstream; a root with a different symbol at the SAME path is
+    unrelated."""
+    lineage = _lineage(_FakeRoot("a.py", "foo"))
+    downstream = _FakeDelta([_FakeRoot("b.py", "foo")])
+    unrelated = _FakeDelta([_FakeRoot("a.py", "qux")])
+    assert delta_progress_key(downstream, lineage=lineage)[1] == 0
+    assert delta_progress_key(unrelated, lineage=lineage)[1] == 1
