@@ -24590,6 +24590,11 @@ class Orchestrator:
                     [k for k, _d, _c in keyed],
                     [d for _k, d, _c in keyed],
                     [c for _k, _d, c in keyed])
+                problem_keys: tuple[str, ...] = ()
+                problem_evidence: tuple[str, ...] = ()
+                for problem in problems:
+                    problem_keys += problem.keys
+                    problem_evidence += problem.evidence
                 for problem in problems:
                     if len(problem.keys) > 1:
                         self.journal.emit(
@@ -24769,6 +24774,46 @@ class Orchestrator:
                     self.journal.emit(
                         "causal_repair_succeeded",
                         {"rounds": state.rounds}, step_index=self.step)
+                    # P73: the EXPERIENCE store — every successful
+                    # repair yields problem + plan + evidence + outcome
+                    # with provenance (fail-open: experience must never
+                    # be worth breaking a successful repair)
+                    try:
+                        from capybase.experience import (
+                            PROVENANCE_DETERMINISTIC_PROVEN,
+                            PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED,
+                            ExperienceStore, RepairExperience)
+                        provenance = (
+                            PROVENANCE_DETERMINISTIC_PROVEN
+                            if plan.origin == "deterministic" else
+                            PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED)
+                        record = RepairExperience(
+                            provenance=provenance,
+                            problem_keys=problem_keys,
+                            problem_evidence=problem_evidence,
+                            plan_id=plan.plan_id,
+                            plan_origin=plan.origin,
+                            mechanisms=tuple(
+                                a.mechanism for a in plan.operations),
+                            files=tuple(
+                                a.file for a in plan.operations),
+                            rewrites=tuple(
+                                pair for a in plan.operations
+                                for pair in a.rewrites),
+                            rounds=state.rounds,
+                            candidate_fingerprint=fp)
+                        store = ExperienceStore(
+                            self.journal.paths.root / "experience.jsonl")
+                        store.append(record)
+                        self.journal.emit(
+                            "causal_repair_experience",
+                            {"provenance": provenance,
+                             "plan_id": plan.plan_id,
+                             "rounds": state.rounds,
+                             "problem_keys": list(problem_keys)},
+                            step_index=self.step)
+                    except Exception:  # noqa: BLE001 — fail-open
+                        pass
                     # the repaired files are staged; the continue commits
                     # them (the micro-CEGIS staging doctrine)
                     return True

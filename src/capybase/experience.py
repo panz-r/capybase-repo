@@ -1,0 +1,145 @@
+"""P73 (S29-253's M6-F): the repair EXPERIENCE store — every
+successful repair yields RepairProblem + RepairPlan + evidence +
+validation outcome, stored with provenance. Today's model repair
+becomes tomorrow's deterministic mechanism (P74's miner reads these
+stores); the store is the raw material, the miner is the learner.
+
+THE PROVENANCE LADDER (the draft's four, verbatim):
+DETERMINISTIC_PROVEN — the plan was deterministic and the causal
+re-gate proved it; MODEL_PLAN_CAUSALLY_VERIFIED — the model produced
+the plan and the causal re-gate proved it; HUMAN_ACCEPTED and
+POST_MERGE_CI_CONFIRMED are LATER-STAGE upgrades (a human or the
+post-merge CI confirms a repair that shipped) — v1 writes only the
+first two; the upgrade path belongs to the harvest/CI flow.
+
+THE STORE IS JSONL, APPEND-ONLY, SCHEMA-VERSIONED: one record per
+successful repair, tolerant readers (a corrupt line skips, never
+fails — experience must never be worth breaking a run over)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+PROVENANCE_DETERMINISTIC_PROVEN = "DETERMINISTIC_PROVEN"
+PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED = "MODEL_PLAN_CAUSALLY_VERIFIED"
+PROVENANCE_HUMAN_ACCEPTED = "HUMAN_ACCEPTED"
+PROVENANCE_POST_MERGE_CI_CONFIRMED = "POST_MERGE_CI_CONFIRMED"
+
+PROVENANCES = (
+    PROVENANCE_DETERMINISTIC_PROVEN,
+    PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED,
+    PROVENANCE_HUMAN_ACCEPTED,
+    PROVENANCE_POST_MERGE_CI_CONFIRMED,
+)
+
+SCHEMA_VERSION = 1
+
+
+@dataclass
+class RepairExperience:
+    """One successful repair's full account — the problem, the plan,
+    the evidence, the outcome, the provenance. SHAPES not contents:
+    the rewrites pairs are the raw material P74 normalizes into
+    patterns; file contents are never stored."""
+
+    provenance: str
+    problem_keys: tuple[str, ...]
+    problem_evidence: tuple[str, ...]
+    plan_id: str
+    plan_origin: str
+    mechanisms: tuple[str, ...]
+    files: tuple[str, ...]
+    rewrites: tuple[tuple[str, str], ...]
+    rounds: int
+    candidate_fingerprint: str = ""
+    created_at: str = ""
+    schema_version: int = SCHEMA_VERSION
+    obligations: tuple[str, ...] = field(default_factory=tuple)
+
+    def __post_init__(self):
+        if not self.created_at:
+            self.created_at = datetime.now(timezone.utc).isoformat(
+                timespec="seconds")
+
+    def to_dict(self) -> dict:
+        return {
+            "schema_version": self.schema_version,
+            "provenance": self.provenance,
+            "problem": {"keys": list(self.problem_keys),
+                        "evidence": list(self.problem_evidence)},
+            "plan": {"plan_id": self.plan_id,
+                     "origin": self.plan_origin,
+                     "mechanisms": list(self.mechanisms),
+                     "files": list(self.files),
+                     "rewrites": [list(pair) for pair in self.rewrites],
+                     "evidence_obligations": list(self.obligations)},
+            "outcome": {"rounds": self.rounds,
+                        "candidate_fingerprint":
+                            self.candidate_fingerprint},
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "RepairExperience | None":
+        try:
+            problem = d.get("problem") or {}
+            plan = d.get("plan") or {}
+            outcome = d.get("outcome") or {}
+            # a record is an EXPERIENCE only with a provenance AND a
+            # plan — anything less is junk (tolerant != accepting)
+            if not d.get("provenance") or not plan.get("plan_id"):
+                return None
+            return cls(
+                provenance=d["provenance"],
+                problem_keys=tuple(problem.get("keys") or ()),
+                problem_evidence=tuple(problem.get("evidence") or ()),
+                plan_id=str(plan.get("plan_id") or ""),
+                plan_origin=str(plan.get("origin") or ""),
+                mechanisms=tuple(plan.get("mechanisms") or ()),
+                files=tuple(plan.get("files") or ()),
+                rewrites=tuple(tuple(pair) for pair in
+                               (plan.get("rewrites") or ())),
+                rounds=int(outcome.get("rounds") or 0),
+                candidate_fingerprint=str(
+                    outcome.get("candidate_fingerprint") or ""),
+                created_at=str(d.get("created_at") or ""),
+                schema_version=int(d.get("schema_version")
+                                   or SCHEMA_VERSION),
+                obligations=tuple(plan.get("evidence_obligations") or ()))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
+class ExperienceStore:
+    """Append-only JSONL, one record per successful repair."""
+
+    def __init__(self, path: Path | str):
+        self.path = Path(path)
+
+    def append(self, experience: RepairExperience) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(experience.to_dict(),
+                                ensure_ascii=False) + "\n")
+
+    def load(self) -> list[RepairExperience]:
+        """Tolerant read: a corrupt line skips, never fails."""
+        if not self.path.exists():
+            return []
+        out: list[RepairExperience] = []
+        for line in self.path.read_text(encoding="utf-8",
+                                        errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            exp = RepairExperience.from_dict(d)
+            if exp is not None:
+                out.append(exp)
+        return out

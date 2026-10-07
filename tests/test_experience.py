@@ -1,0 +1,183 @@
+"""P73 (S29-253's M6-F): the repair EXPERIENCE store — every
+successful repair yields problem + plan + evidence + outcome with
+provenance; today's model repair becomes tomorrow's deterministic
+mechanism (P74's raw material)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from capybase.experience import (
+    PROVENANCES,
+    PROVENANCE_DETERMINISTIC_PROVEN,
+    PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED,
+    ExperienceStore,
+    RepairExperience,
+)
+
+
+def test_provenance_ladder_is_the_drafts_four():
+    assert PROVENANCES == (
+        "DETERMINISTIC_PROVEN",
+        "MODEL_PLAN_CAUSALLY_VERIFIED",
+        "HUMAN_ACCEPTED",
+        "POST_MERGE_CI_CONFIRMED",
+    )
+
+
+def test_store_round_trip(tmp_path):
+    store = ExperienceStore(tmp_path / "sessions" / "s1"
+                            / "experience.jsonl")
+    exp = RepairExperience(
+        provenance=PROVENANCE_DETERMINISTIC_PROVEN,
+        problem_keys=("D0:caller.py:old", "D1:caller2.py:old"),
+        problem_evidence=("same evolved symbol 'old'",),
+        plan_id="deterministic-abc123",
+        plan_origin="deterministic",
+        mechanisms=("edit_rename_propagation",),
+        files=("caller.py", "caller2.py"),
+        rewrites=(("old", "new"),),
+        rounds=1, candidate_fingerprint="fp123",
+        obligations=("PC-1",))
+    store.append(exp)
+    loaded = store.load()
+    assert len(loaded) == 1
+    got = loaded[0]
+    assert got.provenance == exp.provenance
+    assert got.problem_keys == exp.problem_keys
+    assert got.rewrites == exp.rewrites
+    assert got.obligations == ("PC-1",)
+    assert got.schema_version == 1
+    assert got.created_at                 # auto-stamped
+
+
+def test_load_tolerates_corruption(tmp_path):
+    """A corrupt line skips, never fails — experience must never be
+    worth breaking a run over."""
+    store = ExperienceStore(tmp_path / "exp.jsonl")
+    store.append(RepairExperience(
+        provenance=PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED,
+        problem_keys=("D0:a.py:x",), problem_evidence=(),
+        plan_id="m-1", plan_origin="model",
+        mechanisms=("typed_REPLACE_REGION",), files=("a.py",),
+        rewrites=(("a", "b"),), rounds=2))
+    with store.path.open("a") as fh:
+        fh.write("{not json at all\n")
+        fh.write(json.dumps({"provenance": "junk"}) + "\n")  # no plan
+    store.append(RepairExperience(
+        provenance=PROVENANCE_DETERMINISTIC_PROVEN,
+        problem_keys=("D1:b.py:y",), problem_evidence=(),
+        plan_id="d-2", plan_origin="deterministic",
+        mechanisms=("declaration_injection",), files=("b.py",),
+        rewrites=(), rounds=1))
+    loaded = store.load()
+    assert len(loaded) == 2
+    assert [e.plan_id for e in loaded] == ["m-1", "d-2"]
+
+
+def test_load_missing_file_is_empty(tmp_path):
+    assert ExperienceStore(tmp_path / "nope.jsonl").load() == []
+
+
+def test_shapes_not_contents():
+    """The record carries the transformation SHAPES (rewrites pairs),
+    never file contents — P74's raw material without the bulk."""
+    exp = RepairExperience(
+        provenance=PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED,
+        problem_keys=("D0:a.py:f",), problem_evidence=(),
+        plan_id="m-1", plan_origin="model",
+        mechanisms=("typed_REPLACE_REGION",), files=("a.py",),
+        rewrites=(("connect('h')", "connect('h', 8080)"),),
+        rounds=1)
+    d = exp.to_dict()
+    blob = json.dumps(d)
+    assert "connect('h', 8080)" in blob          # the SHAPE rides
+    assert d["plan"]["evidence_obligations"] == []
+
+
+# --- the orchestrator integration -------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _no_side_picker(monkeypatch):
+    """The integration tests must route through the causal repair (the
+    side-picker would accept main's side verbatim and never reach
+    it) — and the provenance assertions need the store written."""
+    monkeypatch.setenv("CAPYBASE_DISABLE_TEST_GATED_SIDE", "1")
+
+
+def test_golden_repair_writes_deterministic_proven(tmp_path):
+    """The end-to-end pin: the golden deterministic repair's session
+    carries an experience record with DETERMINISTIC_PROVEN, the
+    problem keys, the plan's mechanisms, and the journal event."""
+    from pathlib import Path
+    from tests.test_causal_repair_loop import (
+        ConflictThenRepairClient, _config, _golden_repo, _journal,
+        GATE)
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+    repo = _golden_repo(tmp_path, "exp-golden")
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model, client=ConflictThenRepairClient()))
+    assert report.would_succeed, report.summary()
+    # the store rides the SESSION root (journal.paths.root)
+    store = ExperienceStore(Path(report.state_path).parent
+                            / "session" / "experience.jsonl")
+    records = store.load()
+    assert records, "the successful repair must leave experience"
+    rec = records[0]
+    assert rec.provenance == PROVENANCE_DETERMINISTIC_PROVEN
+    assert rec.plan_origin == "deterministic"
+    assert rec.problem_keys
+    assert rec.rewrites
+    events = _journal(report)
+    kinds = [e["event_type"] for e in events]
+    assert "causal_repair_experience" in kinds
+
+
+def test_model_repair_writes_causally_verified(tmp_path):
+    """The model-path provenance: the model's plan, causally verified
+    by the re-gate, lands as MODEL_PLAN_CAUSALLY_VERIFIED."""
+    from pathlib import Path
+    from tests.test_causal_repair_loop import (
+        ConflictThenRepairClient, _config, _golden_repo, GATE)
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+
+    from capybase.adapters.llm_openai import LLMResponse
+
+    class TwoTokenClient(ConflictThenRepairClient):
+        def complete(self, messages, *, model, temperature,
+                     max_tokens, json_mode):
+            prompt = messages[-1]["content"] if messages else ""
+            if "NOT a re-merge" in prompt:
+                return LLMResponse(text=json.dumps({
+                    "kind": "UPDATE_CALL", "file": "caller.py",
+                    "old_call": "m.CurrentDefaultDatabase()",
+                    "new_call": "m.dflt()",
+                    "rationale": "the renamed API"}))
+            self.calls += 1
+            return LLMResponse(text=json.dumps({
+                "resolved_text": ("    def dflt(self):\n"
+                                  "        return 'x'"),
+                "explanation": "merge",
+                "self_reported_confidence": 0.9}))
+
+    repo = _golden_repo(tmp_path, "exp-model")
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model, client=TwoTokenClient()))
+    assert report.would_succeed, report.summary()
+    store = ExperienceStore(Path(report.state_path).parent
+                            / "session" / "experience.jsonl")
+    records = store.load()
+    assert records
+    rec = records[0]
+    assert rec.provenance == PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED
+    assert rec.plan_origin == "model"
+    assert "typed_UPDATE_CALL" in rec.mechanisms
