@@ -894,3 +894,25 @@ def test_p67_a_stalled_round_2_stays_stalled():
     assert st.post_repair_verdict(
         _k(persistent=0, unrelated=0), _k(persistent=0),
         lineage=lineage, cumulative_scope=1) == STALL
+
+
+def test_p67_denial_reasons_name_each_failed_condition():
+    """The census must distinguish a condition-denial from a plain cap
+    exhaustion: the reasons name EACH failed condition, and an empty
+    list means the third round is earned."""
+    st = _state_after_two_rounds()
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    reasons = st.third_round_denial_reasons(
+        _k(persistent=1, unrelated=2, obl=3, res=1), _k(obl=2, res=0),
+        lineage, cumulative_scope=99)
+    assert any("persists" in r for r in reasons)
+    assert any("unrelated" in r for r in reasons)
+    assert any("obligations regressed" in r for r in reasons)
+    assert any("residuals regressed" in r for r in reasons)
+    assert any("exploded" in r for r in reasons)
+    assert st.third_round_denial_reasons(
+        _k(persistent=0, unrelated=0), _k(), lineage,
+        cumulative_scope=1) == []
+    # no lineage: the named reason is the absence of the anchor
+    assert st.third_round_denial_reasons(_k(), _k(), None, 0) == \
+        ["no lineage"]

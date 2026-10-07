@@ -195,22 +195,37 @@ class LoopState:
         if self.rounds >= MAX_CONDITIONAL_ROUNDS:
             return EXHAUSTED
         if self.rounds >= self.max_rounds:
-            if not self._third_round_earned(new_key, prev_key,
-                                            lineage, cumulative_scope):
+            if self.third_round_denial_reasons(
+                    new_key, prev_key, lineage, cumulative_scope):
                 return EXHAUSTED
         if not (new_key < prev_key):
             return STALL
         return CONTINUE
 
-    def _third_round_earned(self, new_key: tuple, prev_key: tuple,
-                            lineage, cumulative_scope: int) -> bool:
-        """The P67 grant conditions, each named."""
+    def third_round_denial_reasons(self, new_key: tuple,
+                                   prev_key: tuple, lineage,
+                                   cumulative_scope: int) -> list[str]:
+        """The P67 grant conditions, each NAMED — empty means the
+        third round is earned. The orchestrator journals the reasons
+        so the census can distinguish a condition-denial from a plain
+        cap exhaustion."""
         if lineage is None:
-            return False
+            return ["no lineage"]
         persistent, unrelated, obligations, residuals = new_key[:4]
         _pp, _pu, prev_obl, prev_res = prev_key[:4]
-        return (persistent == 0            # the previous root eliminated
-                and unrelated == 0          # the surfaced roots in-family
-                and obligations <= prev_obl  # obligations not regressing
-                and residuals <= prev_res
-                and cumulative_scope <= SCOPE_EXPLOSION_LIMIT)
+        reasons: list[str] = []
+        if persistent != 0:
+            reasons.append(f"the previous root persists "
+                           f"(persistent={persistent})")
+        if unrelated != 0:
+            reasons.append(f"an unrelated root surfaced "
+                           f"(unrelated={unrelated})")
+        if obligations > prev_obl:
+            reasons.append("obligations regressed")
+        if residuals > prev_res:
+            reasons.append("residuals regressed")
+        if cumulative_scope > SCOPE_EXPLOSION_LIMIT:
+            reasons.append(f"the repair scope exploded "
+                           f"({cumulative_scope} files > "
+                           f"{SCOPE_EXPLOSION_LIMIT})")
+        return reasons

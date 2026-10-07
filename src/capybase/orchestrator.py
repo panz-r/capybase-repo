@@ -24787,11 +24787,21 @@ class Orchestrator:
                 if verdict2 != CONTINUE:
                     self._restore_candidate_state(
                         snapshot, [a.file for a in plan.operations])
-                    self.journal.emit(
-                        "causal_repair_stalled",
-                        {"round": state.rounds, "verdict": verdict2,
-                         "progress": [list(prev_key), list(new_key)]},
-                        step_index=self.step)
+                    payload = {"round": state.rounds,
+                               "verdict": verdict2,
+                               "progress": [list(prev_key),
+                                            list(new_key)]}
+                    if state.rounds >= state.max_rounds and \
+                            lineage is not None:
+                        # P67: WHY the third round was denied — the
+                        # census distinguishes a condition-denial from
+                        # a plain cap exhaustion
+                        payload["third_round_denied"] = \
+                            state.third_round_denial_reasons(
+                                new_key, prev_key, lineage,
+                                len(cum_scope))
+                    self.journal.emit("causal_repair_stalled", payload,
+                                      step_index=self.step)
                     return False
                 roots = list(getattr(
                     getattr(self, "_last_causal_delta", None),
