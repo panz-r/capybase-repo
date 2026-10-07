@@ -737,7 +737,12 @@ def apply_pattern(text: str, pattern: TransformationPattern) \
             if name in caps and caps[name] != v:
                 return None, (), (), (f"inconsistent capture for "
                                       f"${name} — declining")
-            caps[name] = v
+            # substitution uses the capture VERBATIM (the strip is
+            # the emptiness/consistency test only): a site's interior
+            # spacing is preserved — the transformation adds exactly
+            # the pattern's tokens and never normalizes the rest
+            caps[name] = val or ""
+        caps = {k: caps[k] for k in caps}
         missing = set(_VAR_TOKEN_RE.findall(pattern.new)) - set(caps)
         if missing:
             # defense-in-depth for hand-built patterns: a variable
