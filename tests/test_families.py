@@ -1,0 +1,372 @@
+"""P61 (S29-253's M6-B): the transformation FAMILIES — the twelve
+kinds, the pure classifier, the miner (conflicts decline), the
+EVIDENCE LAW gate (never lexical similarity alone; the suggestion
+alone stays insufficient), the exact-text applier, and the M4
+integration after M1/M2+M3 decline."""
+
+from __future__ import annotations
+
+from capybase.causal_validation import Diagnostic
+from capybase.cluster_repair import attempt_cluster_repairs
+from capybase.families import (
+    ARGUMENT_ADDITION,
+    ARGUMENT_DELETION,
+    ARGUMENT_REORDERING,
+    CALL_RENAME,
+    DECLARATION_SYNC,
+    DEFAULT_ARG_INTRODUCTION,
+    FAMILY_KINDS,
+    FIELD_TO_ACCESSOR,
+    IMPORT_UPDATE,
+    MEMBER_SUBSTITUTION,
+    OWNERSHIP_MOVE,
+    SIGNATURE_PROPAGATION,
+    WRAPPER,
+    TransformationFamily,
+    apply_family,
+    classify_transformation,
+    family_gate,
+    mine_families,
+)
+from capybase.repair_graph import (
+    CandidateEdit,
+    build_repair_graph,
+    extract_repair_cluster,
+)
+
+
+def _edit(id_, file, before, after, span=(1, 1)):
+    return CandidateEdit(id=id_, file=file, span=span, before=before,
+                         after=after, provenance="resolver")
+
+
+def _graph(texts, targets, edits, diags):
+    return build_repair_graph(candidate_texts=texts,
+                              target_texts=targets, edits=edits,
+                              new_diagnostics=diags)
+
+
+# --- the classifier ---------------------------------------------------------
+
+def test_classifier_covers_the_twelve_kinds():
+    pairs = [
+        ("m.old(x)", "m.new(x)", MEMBER_SUBSTITUTION),
+        ("old(x)", "new(x)", CALL_RENAME),
+        ("f(x)", "f(x, cfg)", ARGUMENT_ADDITION),
+        ("f(x, y)", "f(x)", ARGUMENT_DELETION),
+        ("f(a, b)", "f(b, a)", ARGUMENT_REORDERING),
+        ("f(x)", "f(x, 0)", DEFAULT_ARG_INTRODUCTION),
+        ("f(x)", "g(f(x))", WRAPPER),
+        ("def f(a):", "def f(a, b):", DECLARATION_SYNC),
+        ("m.fld", "m.get_fld()", FIELD_TO_ACCESSOR),
+        ('#include "a.h"', '#include "b.h"', IMPORT_UPDATE),
+        ("a.f(x)", "b.f(x)", OWNERSHIP_MOVE),
+    ]
+    for before, after, kind in pairs:
+        assert classify_transformation(before, after) == kind, \
+            (before, after)
+
+
+def test_classifier_never_accepts_lexical_noise():
+    """The vocabulary covers shapes, not similarity: unlike texts,
+    whole-line rewrites, and field renames are NOT transformations."""
+    for before, after in (("alpha beta", "gamma delta"),
+                          ("m.fld", "m.other"),
+                          ("same line", "same line"),
+                          ("return os.path.join(a, b)",
+                           "path = os.path.join(a, b)")):
+        assert classify_transformation(before, after) is None, \
+            (before, after)
+
+
+# --- the miner --------------------------------------------------------------
+
+
+def test_miner_dedups_and_counts_sightings():
+    edits = [_edit("e1", "lib.py", "old(x)", "new(x)"),
+             _edit("e2", "use.py", "old(y)", "new(y)"),
+             _edit("e3", "more.py", "old(z)", "new(z)")]
+    # three DIFFERENT old shapes -> three families, one sighting each;
+    # agreement is per (kind, old, new), not per kind
+    fams, conflicts = mine_families(edits)
+    assert not conflicts
+    assert len(fams) == 3
+    assert all(f.sightings == 1 for f in fams)
+
+
+def test_miner_counts_consistent_sightings():
+    """The SAME old shape migrating to the SAME new shape in two edits
+    is two sightings — the multiple-consistent-exemplars signal."""
+    edits = [_edit("e1", "a.py", "m.old(x)", "m.new(x)"),
+             _edit("e2", "b.py", "m.old(x)", "m.new(x)")]
+    fams, conflicts = mine_families(edits)
+    assert not conflicts
+    assert len(fams) == 1
+    assert fams[0].sightings == 2
+
+
+def test_conflicting_exemplars_decline_the_shape():
+    """The law verbatim: the same old shape migrating to TWO different
+    news is ambiguity — BOTH decline, and the conflict is reported."""
+    edits = [_edit("e1", "a.py", "m.old(x)", "m.new1(x)"),
+             _edit("e2", "b.py", "m.old(x)", "m.new2(x)")]
+    fams, conflicts = mine_families(edits)
+    assert fams == []
+    assert len(conflicts) == 1
+    assert "2 different shapes" in conflicts[0]
+
+
+def test_declaration_sync_also_emits_propagation():
+    """A def-site signature change is BOTH the decl-sync evidence and
+    the propagation evidence — the change reaches the uses."""
+    edits = [_edit("e1", "lib.py", "def connect(host):",
+                   "def connect(host, port):")]
+    fams, conflicts = mine_families(edits)
+    assert not conflicts
+    kinds = sorted(f.kind for f in fams)
+    assert kinds == [DECLARATION_SYNC, SIGNATURE_PROPAGATION]
+    prop = next(f for f in fams if f.kind == SIGNATURE_PROPAGATION)
+    assert prop.symbol == "connect"
+
+
+def test_multiline_edits_are_not_mined():
+    """v1 mines single-line transformations — a hunk pair is a
+    whole-file rewrite wearing the vocabulary."""
+    edits = [_edit("e1", "a.py", "old(x)\nold(y)\n",
+                   "new(x)\nnew(y)\n")]
+    fams, conflicts = mine_families(edits)
+    assert fams == [] and conflicts == []
+
+
+# --- the evidence-law gate --------------------------------------------------
+
+
+def _member_family(**kw):
+    return TransformationFamily(
+        kind=kw.pop("kind", MEMBER_SUBSTITUTION),
+        old=kw.pop("old", "m.old(x)"), new=kw.pop("new", "m.new(x)"),
+        symbol=kw.pop("symbol", "old"), evidence=(), exemplars=(("m.old(x)",
+                                                                "m.new(x)"),),
+        source_files=kw.pop("source_files", ("lib.py",)),
+        sightings=kw.pop("sightings", 1))
+
+
+def test_gate_two_consistent_sightings_prove_a_rename():
+    texts = {"lib.py": "def new(x):\n    return x\n"}
+    g = _graph(texts, {}, [], [])
+    fam = _member_family(sightings=2)
+    proven, ev = family_gate(fam, g, texts)
+    assert proven and "2 consistent exemplars" in " | ".join(ev)
+
+
+def test_gate_single_sighting_with_migrated_callsite_proves():
+    """One exemplar + a migrated call site (the branch already uses
+    the new shape elsewhere) = the two independent signals."""
+    texts = {"lib.py": "def new(x):\n    return x\n",
+             "user.py": "out = m.new(x)\n"}
+    g = _graph(texts, {}, [], [])
+    fam = _member_family()
+    proven, ev = family_gate(fam, g, texts)
+    assert proven and "migrated call site(s) user.py:1" in " | ".join(ev)
+
+
+def test_gate_single_sighting_alone_declines():
+    """THE LAW: one exemplar with no corroboration is NOT enough —
+    lexical agreement of one sighting authorizes nothing."""
+    texts = {"lib.py": "def new(x):\n    return x\n"}
+    g = _graph(texts, {}, [], [])
+    fam = _member_family()
+    proven, ev = family_gate(fam, g, texts)
+    assert not proven
+    assert "no independent corroborator" in " | ".join(ev)
+
+
+def test_gate_the_suggestion_alone_stays_insufficient():
+    """The suggestion is ONE vote. WITHOUT the structural core it
+    proves nothing (the shared-name guard declines even with a
+    suggestion); WITH the core it is the draft's third sufficient
+    combination ('compiler suggestion + old API disappeared + new API
+    exists'); and the core alone without any corroborator declines."""
+    texts = {"lib.py": "def new(x):\n    return x\n"}
+    g = _graph(texts, {}, [], [])
+    fam = _member_family()
+    # the core alone, no corroborator: declined
+    proven, _ = family_gate(fam, g, texts)
+    assert not proven
+    # core + suggestion = the draft's sufficient combination
+    proven2, ev2 = family_gate(fam, g, texts, suggestion="new")
+    assert proven2
+    # the suggestion WITHOUT the core (old still defined): declined
+    texts3 = {"lib.py": "def new(x):\n    return x\n",
+              "other.py": "def old(y):\n    return y\n"}
+    g3 = _graph(texts3, {}, [], [])
+    proven3, ev3 = family_gate(fam, g3, texts3, suggestion="new")
+    assert not proven3 and "shared-name guard" in " | ".join(ev3)
+
+
+def test_gate_new_shape_symbol_must_exist():
+    """The structural core: the new shape's introduced symbol must be
+    defined C-side — a transformation to nothing proves nothing."""
+    texts = {"lib.py": "def unrelated():\n    pass\n"}
+    g = _graph(texts, {}, [], [])
+    fam = _member_family(sightings=3)   # sightings cannot save the core
+    proven, ev = family_gate(fam, g, texts)
+    assert not proven
+    assert "not defined in the candidate" in " | ".join(ev)
+
+
+def test_gate_shared_name_guard_declines_renames():
+    """The stale symbol still defined C-side is the model task's shape
+    — a whole-word family rewrite would corrupt its other uses."""
+    texts = {"lib.py": "def new(x):\n    return x\n",
+             "other.py": "def old(y):\n    return y\n"}
+    g = _graph(texts, {}, [], [])
+    fam = _member_family(sightings=2)
+    proven, ev = family_gate(fam, g, texts)
+    assert not proven
+    assert "shared-name guard" in " | ".join(ev)
+
+
+def test_gate_arg_shape_families_need_no_new_symbol():
+    """Argument-shape families keep the same callee — the core does
+    not demand their VARIABLES be 'defined'; corroborators carry it."""
+    texts = {"lib.py": "def connect(h, p):\n    pass\n",
+             "use.py": "connect(a, b, 8080)\n"}
+    g = _graph(texts, {}, [], [])
+    fam = TransformationFamily(
+        kind=DEFAULT_ARG_INTRODUCTION, old="connect(a)",
+        new="connect(a, 8080)", symbol="connect", evidence=(),
+        exemplars=(("connect(a)", "connect(a, 8080)"),),
+        source_files=("lib.py",), sightings=1)
+    proven, ev = family_gate(fam, g, texts)
+    assert proven
+    # the corroboration is the declaration diff (the def edit) — the
+    # use.py call has different argument text, so verbatim matching
+    # correctly finds no migrated site
+    assert "the declaration diff" in " | ".join(ev)
+
+
+# --- the applier ------------------------------------------------------------
+
+
+def test_applier_replaces_all_occurrences_and_names_lines():
+    fam = TransformationFamily(
+        kind=DEFAULT_ARG_INTRODUCTION, old="connect(a)",
+        new="connect(a, 8080)", symbol="connect", evidence=(),
+        exemplars=(), source_files=(), sightings=1)
+    text = "connect(a)\nother()\nconnect(a)\n"
+    new_text, changed, why = apply_family(text, fam)
+    assert new_text == "connect(a, 8080)\nother()\nconnect(a, 8080)\n"
+    assert changed == (1, 3)
+    assert why == ""
+
+
+def test_applier_declines_absent_and_noop():
+    fam = TransformationFamily(
+        kind=ARGUMENT_ADDITION, old="connect(a)", new="connect(a, p)",
+        symbol="connect", evidence=(), exemplars=(), source_files=(),
+        sightings=1)
+    assert apply_family("nothing here\n", fam)[0] is None
+    fam2 = TransformationFamily(
+        kind=ARGUMENT_ADDITION, old="f(x)", new="f(x)",
+        symbol="f", evidence=(), exemplars=(), source_files=(),
+        sightings=1)
+    assert apply_family("f(x)\n", fam2)[0] is None
+
+
+def test_applier_import_update_replaces_stale_or_injects():
+    fam = TransformationFamily(
+        kind=IMPORT_UPDATE, old="from tools import Tool",
+        new="from tools import Tool, ToolKit", symbol="ToolKit",
+        evidence=(), exemplars=(), source_files=(), sightings=1)
+    # the stale line present -> replaced in place
+    new_text, changed, _ = apply_family("import os\n"
+                                        "from tools import Tool\n"
+                                        "use_tool()\n", fam)
+    assert "from tools import Tool, ToolKit" in new_text
+    assert changed == (2,)
+    # absent -> injected after the last import line
+    new_text2, changed2, _ = apply_family("import os\nuse_tool()\n", fam)
+    assert new_text2.splitlines()[1] == "from tools import Tool, ToolKit"
+    assert changed2 == (2,)
+
+
+# --- the M4 integration -----------------------------------------------------
+
+
+def test_m4_repairs_a_stale_call_the_renames_cannot():
+    """The arc's actual gain, honestly scoped to v1's exact-text
+    doctrine: the candidate migrated one caller (the exemplar pair
+    connect('h') -> connect('h', 5432) mined verbatim from its edit)
+    and changed the def (the declaration diff); a second caller with
+    the IDENTICAL stale call text is repaired deterministically.
+    M1/M2 decline (the name still exists; no rename), M3 declines."""
+    def_edit = _edit("lib.py:1-1", "lib.py", "def connect(host):",
+                     "def connect(host, port):")
+    call_edit = _edit("caller1.py:2-2", "caller1.py",
+                      "return connect('h')",
+                      "return connect('h', 5432)")
+    texts = {"lib.py": "def connect(host, port):\n    return host\n",
+             "caller1.py": "def run1():\n    return connect('h', 5432)\n",
+             "caller2.py": "def run2():\n    return connect('h')\n"}
+    targets = {"lib.py": "def connect(host):\n    return host\n",
+               "caller1.py": "def run1():\n    return connect('h')\n",
+               "caller2.py": texts["caller2.py"]}
+    diag = Diagnostic(tool="python", symbol="connect", path="caller2.py",
+                      line=2,
+                      message="connect() missing 1 required positional "
+                              "argument: 'port'")
+    g = _graph(texts, targets, [def_edit, call_edit], [diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller2.py:connect", candidate_texts=texts)
+    apps = attempt_cluster_repairs(cluster, graph=g,
+                                   candidate_texts=texts,
+                                   target_texts=targets,
+                                   diagnostics=[diag])
+    assert len(apps) == 1
+    a = apps[0]
+    assert a.file == "caller2.py"
+    # a literal added argument classifies as the default-intro family
+    assert a.mechanism == "family_default_arg_introduction"
+    assert "return connect('h', 5432)" in a.new_text
+    joined = " | ".join(a.evidence)
+    assert "exemplar from attributed edit caller1.py:2-2" in joined
+    assert "the declaration diff" in joined
+
+
+def test_m4_the_law_holds_in_the_loop():
+    """The same shape WITHOUT corroboration declines in the loop: the
+    call-shape family mined from one call-site edit, no def change, no
+    migrated site, no suggestion -> no application at all."""
+    call_edit = _edit("caller1.py:2-2", "caller1.py",
+                      "return connect('h')",
+                      "return connect('h', 5432)")
+    texts = {"lib.py": "def connect(host):\n    return host\n",
+             "caller1.py": "def run1():\n    return connect('h', 5432)\n",
+             "caller2.py": "def run2():\n    return connect('h')\n"}
+    targets = {"lib.py": texts["lib.py"],
+               "caller1.py": "def run1():\n    return connect('h')\n",
+               "caller2.py": texts["caller2.py"]}
+    diag = Diagnostic(tool="python", symbol="connect", path="caller2.py",
+                      line=2,
+                      message="connect() missing 1 required positional "
+                              "argument: 'port'")
+    g = _graph(texts, targets, [call_edit], [diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller2.py:connect", candidate_texts=texts)
+    apps = attempt_cluster_repairs(cluster, graph=g,
+                                   candidate_texts=texts,
+                                   target_texts=targets,
+                                   diagnostics=[diag])
+    assert apps == []
+
+
+def test_m4_produces_at_most_one_app_per_file():
+    """The composable-writer doctrine at the family layer: two proven
+    families matching the same file is ambiguity — the file declines
+    entirely (no clobber, ever)."""
+    from capybase.families import mine_families as mf
+    edits = [_edit("e1", "lib.py", "m.old(x)", "m.new(x)"),
+             _edit("e2", "other.py", "m.old(x)", "m.also(x)")]
+    fams, conflicts = mine_families(edits)
+    assert fams == [] and len(conflicts) == 1   # conflict declines both

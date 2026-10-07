@@ -249,6 +249,51 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                           f"injectable declaration found in the cluster's "
                           f"target/sibling texts: {decl.strip()[:60]}"),
                 changed_lines=(insert_at + 1,)))
+
+    # --- M4 (P61): the evidence-gated transformation families ----------
+    # when the name still exists or no rename/injection applies, the
+    # candidate's OWN edits may demonstrate the exact transformation
+    # (signature change, arg shape, wrapper, ...) the stale site needs.
+    if not apps and diag is not None:
+        from capybase.families import (
+            apply_family, family_gate, mine_families)
+        families, _conflicts = mine_families(cluster.edits)
+        sug = parse_suggestion(diag.message or "")
+        relevant = [f for f in families
+                    if f.symbol and re.search(
+                        rf"\b{re.escape(f.symbol)}\b", old or "")]
+        # one app per file (the composable-writer doctrine): the first
+        # PROVEN family wins; a second proven family for the same file
+        # is ambiguity -> the file declines entirely
+        chosen: dict[str, tuple] = {}
+        for fam in relevant:
+            proven, gev = family_gate(fam, graph, candidate_texts,
+                                      suggestion=sug, edits=cluster.edits)
+            if not proven:
+                continue
+            for cf in cluster.files:
+                text = candidate_texts.get(cf.path) or ""
+                if fam.kind != "IMPORT_UPDATE" and cf.path != diag.path:
+                    continue    # shape families repair the diagnostic's
+                    # own file; the import family may fix any cluster
+                    # file lacking the line
+                new_text, changed, why = apply_family(text, fam)
+                if new_text is None:
+                    continue
+                if cf.path in chosen:
+                    chosen[cf.path] = None   # ambiguity: decline the file
+                    continue
+                chosen[cf.path] = (fam, new_text, changed, gev)
+        for path, pick in chosen.items():
+            if pick is None:
+                continue
+            fam, new_text, changed, gev = pick
+            apps.append(RepairApplication(
+                file=path, new_text=new_text,
+                mechanism=f"family_{fam.kind.lower()}",
+                evidence=tuple(gev) + fam.evidence,
+                changed_lines=changed,
+                rewrites=((fam.old, fam.new),)))
     return apps
 
 def repair_erases_edits(application, edits) -> list[str]:
