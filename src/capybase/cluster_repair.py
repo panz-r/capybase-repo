@@ -301,17 +301,23 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
         edits=cluster.edits)
 
     # --- M1/M2: the guarded substitution/rename — as a PORTFOLIO -------
-    # every viable successor is a hypothesis (P63); the ambiguity
-    # verdict belongs to resolve_portfolio
-    candidates = _substitution_candidates(
-        cluster, graph, diagnostics, old, relations=relations)
-    if candidates:
-        hyps = []
+    # every viable successor of EVERY coalesced root symbol is a
+    # hypothesis (P63); the ambiguity verdict belongs to
+    # resolve_portfolio
+    root_symbols: list[str] = []
+    for d in diagnostics:
+        if d.symbol and d.symbol not in root_symbols:
+            root_symbols.append(d.symbol)
+    hyps = []
+    for sym_old in root_symbols:
+        candidates = _substitution_candidates(
+            cluster, graph, diagnostics, sym_old, relations=relations)
         for sym, ev in candidates:
             capps = []
             for cf in cluster.files:
                 text = candidate_texts.get(cf.path) or ""
-                new_text, changed = _rewrite_identifier(text, old, sym)
+                new_text, changed = _rewrite_identifier(text, sym_old,
+                                                        sym)
                 if changed:
                     capps.append(RepairApplication(
                         file=cf.path, new_text=new_text,
@@ -320,7 +326,7 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                             else MECH_RENAME),
                         evidence=tuple(ev),
                         changed_lines=tuple(changed),
-                        rewrites=((old, sym),)))
+                        rewrites=((sym_old, sym),)))
             if capps:
                 # the rank's deterministic validation: a successor the
                 # candidate's OWN attributed edit established outranks
@@ -331,7 +337,8 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                     mechanism=capps[0].mechanism, kind="rename",
                     rank_key=(1, edit_backed, len(ev)),
                     evidence=tuple(ev), applications=capps,
-                    shape=(old, sym)))
+                    shape=(sym_old, sym)))
+    if hyps:
         resolved = resolve_portfolio(hyps, chooser=chooser, emit=emit)
         if resolved:
             return resolved
@@ -399,9 +406,11 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
             pattern_from_family)
         families, _conflicts = mine_families(cluster.edits)
         sug = parse_suggestion(diag.message or "")
+        root_syms = [d.symbol for d in diagnostics if d.symbol]
         relevant = [f for f in families
-                    if f.symbol and re.search(
-                        rf"\b{re.escape(f.symbol)}\b", old or "")]
+                    if f.symbol and any(
+                        re.search(rf"\b{re.escape(f.symbol)}\b", rs)
+                        for rs in root_syms)]
         # P63: every proven, applicable family is a HYPOTHESIS; the
         # portfolio resolves (identical collapse / deterministic rank /
         # the model choosing among grounded options). P64: the shape

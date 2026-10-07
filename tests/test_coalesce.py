@@ -243,3 +243,44 @@ def test_union_cluster_merges_without_losing_justification():
     assert merged.residuals == ("r1",)
     assert merged.context_chars == 15
     assert merged.capped is True
+
+
+def test_coalesced_distinct_symbols_both_get_their_rename():
+    """The S29-279 review's coverage fix, pinned: two roots linked by
+    a shared OBLIGATION, each naming a different stale symbol — M1
+    now gathers candidates for EVERY root symbol, and the portfolio's
+    file-disjoint groups apply both renames."""
+    e1 = CandidateEdit(id="a.py:1-1", file="a.py", span=(1, 1),
+                       before="def foo():", after="def foo2():",
+                       provenance="resolver", obligation_ids=("PC-1",))
+    e2 = CandidateEdit(id="b.py:1-1", file="b.py", span=(1, 1),
+                       before="def bar():", after="def bar2():",
+                       provenance="resolver", obligation_ids=("PC-1",))
+    texts = {"a.py": "def foo2():\n    return 1\n",
+             "b.py": "def bar2():\n    return 2\n",
+             "ca.py": "out = foo()\n", "cb.py": "v = bar()\n"}
+    targets = {"a.py": "def foo():\n    return 1\n",
+               "b.py": "def bar():\n    return 2\n",
+               "ca.py": texts["ca.py"], "cb.py": texts["cb.py"]}
+    d1 = Diagnostic(tool="py", symbol="foo", path="ca.py", line=1,
+                    message="foo is not defined")
+    d2 = Diagnostic(tool="py", symbol="bar", path="cb.py", line=1,
+                    message="bar is not defined")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[e1, e2], new_diagnostics=[d1, d2])
+    keys, cl_d, cl_c = [], [], []
+    for i, d in enumerate((d1, d2)):
+        key = f"D{i}:{d.path}:{d.symbol}"
+        cl = extract_repair_cluster(g, key, candidate_texts=texts)
+        if cl is not None:
+            keys.append(key)
+            cl_d.append(d)
+            cl_c.append(cl)
+    problems = coalesce_roots(keys, cl_d, cl_c)
+    assert len(problems) == 1, "the shared obligation must coalesce"
+    apps = attempt_cluster_repairs(
+        problems[0].cluster, graph=g, candidate_texts=texts,
+        target_texts=targets, diagnostics=problems[0].diagnostics)
+    files = {a.file: a.new_text for a in apps}
+    assert files.get("ca.py") == "out = foo2()\n"
+    assert files.get("cb.py") == "v = bar2()\n"

@@ -24555,7 +24555,6 @@ class Orchestrator:
                 # evolved symbol / shared attributed edit / shared
                 # obligation) into ONE RepairProblem per family
                 from capybase.coalesce import coalesce_roots
-                from capybase.evolution import mine_evolution_relations
                 keyed = []
                 for i, d in enumerate(roots):
                     key = (f"D{i}:{d.path or '?'}:"
@@ -24564,8 +24563,6 @@ class Orchestrator:
                         graph, key, candidate_texts=cand_texts)
                     if cl is not None:
                         keyed.append((key, d, cl))
-                relations = mine_evolution_relations(
-                    graph, roots, candidate_texts=cand_texts, edits=edits)
                 problems = coalesce_roots(
                     [k for k, _d, _c in keyed],
                     [d for _k, d, _c in keyed],

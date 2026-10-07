@@ -98,7 +98,8 @@ def coalesce_roots(keys: list[str], diagnostics: list,
                 prob.keys = prob.keys + (key,)
                 prob.diagnostics.append(diag)
                 _merge_cluster(prob.cluster, cluster)
-                prob.evidence = prob.evidence + (link,)
+                if link not in prob.evidence:
+                    prob.evidence = prob.evidence + (link,)
                 placed = True
                 break
         if not placed:
