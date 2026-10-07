@@ -64,6 +64,31 @@ def test_unique_top_rank_applies_deterministically():
     assert resolutions[-1]["mechanism"] == "family_m"
 
 
+def test_file_disjoint_hypotheses_are_not_competitors():
+    """The S29-277 review's regression probe: a shape family for the
+    diagnostic's file and an import family for another cluster file
+    are COMPATIBLE repairs — both apply; the portfolio's competition
+    is scoped to file-sharing groups only."""
+    h_shape = RepairHypothesis(
+        mechanism="family_default_arg_introduction", kind="k",
+        rank_key=(1, 2, 5), evidence=("e",),
+        applications=[RepairApplication(
+            file="caller.py", new_text="A\n",
+            mechanism="family_x", evidence=("e",), changed_lines=(1,),
+            rewrites=(("o", "n"),))],
+        shape=("o", "n"))
+    h_import = RepairHypothesis(
+        mechanism="family_import_update", kind="k",
+        rank_key=(1, 2, 4), evidence=("e",),
+        applications=[RepairApplication(
+            file="helper.py", new_text="B\n",
+            mechanism="family_import_update", evidence=("e",),
+            changed_lines=(1,), rewrites=(("o", "n"),))],
+        shape=("o", "n"))
+    apps = resolve_portfolio([h_shape, h_import])
+    assert sorted(a.file for a in apps) == ["caller.py", "helper.py"]
+
+
 def test_tie_without_chooser_declines():
     events = []
     apps = resolve_portfolio(

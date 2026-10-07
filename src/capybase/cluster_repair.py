@@ -182,13 +182,39 @@ def resolve_portfolio(hypotheses: list, *, chooser=None, emit=None) \
         -> list[RepairApplication]:
     """P63: the transformation PORTFOLIO — not one guessed transform.
 
-    One admissible hypothesis applies outright. Several: identical
+    Hypotheses are first partitioned into FILE-DISJOINT groups —
+    hypotheses touching disjoint files are compatible repairs, not
+    competitors, and every group resolves independently. Within a
+    group: one admissible hypothesis applies outright; identical
     repairs collapse (the same transformation through different
-    lenses); a UNIQUE top rank applies (deterministic validation);
-    a genuine tie goes to the model CHOOSING among the grounded
-    options — never inventing (choosing precedes inventing). A tie
-    without a chooser, or a failed/garbage choice, declines honestly
-    (the caller's model task remains the last resort)."""
+    lenses); a UNIQUE top rank applies (deterministic validation); a
+    genuine tie goes to the model CHOOSING among the grounded options
+    — never inventing (choosing precedes inventing). A tie without a
+    chooser, or a failed/garbage choice, declines honestly (the
+    caller's model task remains the last resort)."""
+    if not hypotheses:
+        return []
+    groups: list[list] = []
+    for h in hypotheses:
+        hfiles = {a.file for a in h.applications}
+        for grp in groups:
+            if any(a.file in hfiles
+                   for other in grp for a in other.applications):
+                grp.append(h)
+                break
+        else:
+            groups.append([h])
+    resolved: list[RepairApplication] = []
+    for grp in groups:
+        resolved.extend(_resolve_portfolio_group(
+            grp, chooser=chooser, emit=emit))
+    return resolved
+
+
+def _resolve_portfolio_group(hypotheses: list, *, chooser=None,
+                             emit=None) -> list[RepairApplication]:
+    """Resolve ONE file-sharing group of hypotheses (see
+    resolve_portfolio for the doctrine)."""
     if not hypotheses:
         return []
 
