@@ -24909,11 +24909,13 @@ class Orchestrator:
         # shared by every rung's prompt
         from capybase.evolution import mine_evolution_relations
         from capybase.repair_task import build_hypotheses
+        # THIS cluster's diagnostic only — another problem's proven
+        # relations must not displace these in the capped slots
         relations = mine_evolution_relations(
-            graph, roots, candidate_texts=cand_texts,
+            graph, [diag], candidate_texts=cand_texts,
             edits=cluster.edits)
-        hyps = build_hypotheses(cluster, graph, cand_texts,
-                                target_texts, relations=relations)
+        hyps = build_hypotheses(graph, cand_texts, target_texts,
+                                relations=relations)
 
         def attempt(rung: int, name: str, kinds, *, note=None):
             prompt = build_repair_prompt(

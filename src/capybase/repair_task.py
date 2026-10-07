@@ -151,7 +151,7 @@ MAX_CALLSITES = 5
 MAX_DECL_LINES = 15
 
 
-def build_hypotheses(cluster, graph, candidate_texts, target_texts, *,
+def build_hypotheses(graph, candidate_texts, target_texts, *,
                      relations=(), max_relations: int = MAX_HYPOTHESES,
                      max_callsites: int = MAX_CALLSITES,
                      max_decl_lines: int = MAX_DECL_LINES) -> dict:

@@ -62,7 +62,7 @@ def test_hypotheses_carry_the_proven_relation():
     g, texts, targets, diags = _shape()
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
                                     edits=[])
-    hyps = build_hypotheses(None, g, texts, targets, relations=rels)
+    hyps = build_hypotheses(g, texts, targets, relations=rels)
     assert len(hyps["relations"]) == 1
     line = hyps["relations"][0]
     assert "'HasDefaultDatabase' -> 'GetDefaultDatabase'" in line
@@ -75,7 +75,7 @@ def test_the_relevant_declaration_is_the_new_api():
     g, texts, targets, diags = _shape()
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
                                     edits=[])
-    hyps = build_hypotheses(None, g, texts, targets, relations=rels)
+    hyps = build_hypotheses(g, texts, targets, relations=rels)
     assert hyps["declarations"]
     assert "GetDefaultDatabase" in hyps["declarations"][0]
     assert hyps["declarations"][0].startswith("manager.py:")
@@ -85,7 +85,7 @@ def test_target_side_examples_show_the_old_api():
     g, texts, targets, diags = _shape()
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
                                     edits=[])
-    hyps = build_hypotheses(None, g, texts, targets, relations=rels)
+    hyps = build_hypotheses(g, texts, targets, relations=rels)
     assert hyps["examples"]
     assert "HasDefaultDatabase" in hyps["examples"][0]
     assert hyps["examples"][0].startswith("target manager.py:")
@@ -95,7 +95,7 @@ def test_callsites_are_small_and_symbol_relevant():
     g, texts, targets, diags = _shape(extra_callers=3)
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
                                     edits=[])
-    hyps = build_hypotheses(None, g, texts, targets, relations=rels)
+    hyps = build_hypotheses(g, texts, targets, relations=rels)
     assert 1 <= len(hyps["callsites"]) <= MAX_CALLSITES
     joined = " | ".join(hyps["callsites"])
     assert "HasDefaultDatabase" in joined
@@ -112,7 +112,7 @@ def test_callsite_cap_declines_to_the_cap():
         f"x{ i } = m.HasDefaultDatabase()" for i in range(20)) + "\n"
     rels = mine_evolution_relations(g, diags, candidate_texts=texts,
                                     edits=[])
-    hyps = build_hypotheses(None, g, texts, targets, relations=rels)
+    hyps = build_hypotheses(g, texts, targets, relations=rels)
     assert len(hyps["callsites"]) == MAX_CALLSITES
 
 
@@ -125,7 +125,7 @@ def test_relations_capped_at_three():
     extra = [EvolutionRelation(
         old=f"old{i}", new=f"new{i}", kind="MEMBER_REPLACEMENT",
         owner="", evidence=(), applicability=()) for i in range(5)]
-    hyps = build_hypotheses(None, g, texts, targets,
+    hyps = build_hypotheses(g, texts, targets,
                             relations=rels + extra)
     assert len(hyps["relations"]) == 3
 
@@ -136,7 +136,7 @@ def test_the_prompt_carries_the_hypotheses_sections():
                                     edits=[])
     cluster = extract_repair_cluster(g, "D0:caller0.py:HasDefaultDatabase",
                                      candidate_texts=texts)
-    hyps = build_hypotheses(cluster, g, texts, targets, relations=rels)
+    hyps = build_hypotheses(g, texts, targets, relations=rels)
     p = build_repair_prompt(cluster, diags[0], hypotheses=hyps)
     for section in ("## The likely evolution (hypotheses)",
                     "## The relevant declaration (candidate-side)",
@@ -148,8 +148,7 @@ def test_the_prompt_carries_the_hypotheses_sections():
     g2 = build_repair_graph(candidate_texts=texts,
                             target_texts=targets, edits=[],
                             new_diagnostics=diags[:1])
-    hyps2 = build_hypotheses(cluster, g2, texts, targets,
-                             relations=rels)
+    hyps2 = build_hypotheses(g2, texts, targets, relations=rels)
     p2 = build_repair_prompt(cluster, diags[0], hypotheses=hyps2)
     assert "SECRET_UNRELATED_CONTENT" not in p2
 
@@ -189,3 +188,58 @@ def test_the_ladder_asks_carry_the_hypotheses(tmp_path):
     assert "## The likely evolution (hypotheses)" in ask
     assert "'HasDefaultDatabase' -> 'GetDefaultDatabase'" in ask
     assert "## The callsites (candidate)" in ask
+
+
+def test_the_model_task_scopes_hypotheses_to_its_own_diagnostic():
+    """The S29-290 review's scope pin: the model task mines THIS
+    cluster's diagnostic only — another problem's proven relation must
+    not displace these in the capped slots (P64 made roots multi-
+    problem; the prompt stays problem-scoped)."""
+    import json as _json
+    import tempfile
+    from pathlib import Path
+    from tests.test_model_ladder import _RecordingClient, _orch
+    # two independent problems: caller0 (the duckdb shape) and a
+    # second caller whose symbol evolved differently
+    g, texts, targets, diags = _shape(extra_callers=2)
+    texts["other.py"] = "out = other_old(1)\n"
+    targets["other.py"] = texts["other.py"]
+    other_edit = CandidateEdit(id="other.py:1-1", file="other.py",
+                               span=(1, 1), before="other_old(1)",
+                               after="other_new(1)",
+                               provenance="resolver")
+    other_diag = Diagnostic(tool="py", symbol="other_new",
+                            path="other.py", line=1,
+                            message="other_new() missing an argument")
+    g2 = build_repair_graph(candidate_texts=texts,
+                            target_texts=targets,
+                            edits=[other_edit],
+                            new_diagnostics=[other_diag])
+    rels_other = mine_evolution_relations(g2, [other_diag],
+                                          candidate_texts=texts,
+                                          edits=[other_edit])
+    # forge a PROVEN relation for the OTHER problem's symbol
+    from capybase.evolution import EvolutionRelation
+    forged = EvolutionRelation(
+        old="other_old", new="other_new", kind="MEMBER_REPLACEMENT",
+        owner="", evidence=(
+            "compiler suggested 'other_new' for 'other_old'",
+            "'other_old' is absent from the candidate",
+            "'other_new' is defined in the candidate (other.py)"),
+        applicability=())
+    cluster0 = extract_repair_cluster(
+        g, "D0:caller0.py:HasDefaultDatabase", candidate_texts=texts)
+    client = _RecordingClient([_json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller0.py",
+        "old_text": "HasDefaultDatabase()",
+        "new_text": "GetDefaultDatabase()", "rationale": "x"})])
+    orch = _orch(Path(tempfile.mkdtemp()), client)
+    apps = orch._causal_model_repair(cluster0, g, [diags[0]], texts,
+                                     targets)
+    assert len(apps) == 1
+    ask = client.prompts[0]
+    assert "'HasDefaultDatabase' -> 'GetDefaultDatabase'" in ask
+    # the other problem's relation does not appear even though it is
+    # proven and the graph/texts contain its symbols
+    assert "other_old" not in ask and "other_new" not in ask
+    assert rels_other is not None   # (the fixture mined; scope is the point)
