@@ -24546,7 +24546,8 @@ class Orchestrator:
                 edits = edits_from_diffs(target_texts, cand_texts)
                 graph = build_repair_graph(
                     candidate_texts=cand_texts, target_texts=target_texts,
-                    edits=edits, new_diagnostics=roots)
+                    edits=edits, new_diagnostics=roots,
+                    max_tier=1)   # P65: the spine + symbols eagerly
                 applications = []
                 app_origins: list[str] = []
                 cluster_scope: set[str] = set()
@@ -24561,6 +24562,16 @@ class Orchestrator:
                            f"{(d.symbol or '')[:40]}")
                     cl = extract_repair_cluster(
                         graph, key, candidate_texts=cand_texts)
+                    # P65: stop expanding once the repair problem is
+                    # constrained — Tier 2's include walk is the
+                    # FALLBACK for problems the spine left without
+                    # attributed edits (the expansion is monotone and
+                    # cached on the graph for the later roots)
+                    if (cl is None or not cl.edits) and \
+                            graph.expanded_tier < 2:
+                        graph.ensure_include_tier()
+                        cl = extract_repair_cluster(
+                            graph, key, candidate_texts=cand_texts)
                     if cl is not None:
                         keyed.append((key, d, cl))
                 problems = coalesce_roots(

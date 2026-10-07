@@ -1,0 +1,145 @@
+"""P65 (S29-253's M6-C): the TIERED LAZY graph expansion — Tier 0 the
+attribution spine, Tier 1 symbol defs/refs, Tier 2 includes/imports +
+compile_commands relations, Tier 3 the declared language-aware
+frontier. Every edge carries (kind, provenance, tier). A constrained
+repair problem never pays the include walk."""
+
+from __future__ import annotations
+
+from capybase.causal_validation import Diagnostic
+from capybase.repair_graph import (
+    TIER_INCLUDES,
+    TIER_LANGUAGE,
+    TIER_SPINE,
+    TIER_SYMBOLS,
+    build_repair_graph,
+    extract_repair_cluster,
+)
+
+C_LIB = "def connect(host):\n    return host\n"
+C_LIB2 = "def connect(host, port):\n    return host\n"
+C_CALLER = "from lib import connect\n\nout = connect('h')\n"
+
+
+def _texts():
+    return {"lib.py": C_LIB2, "caller.py": C_CALLER,
+            "helper.py": "def unrelated():\n    pass\n"}
+
+
+def _targets():
+    return {"lib.py": C_LIB, "caller.py": C_CALLER,
+            "helper.py": "def unrelated():\n    pass\n"}
+
+
+def _diag():
+    return Diagnostic(tool="py", symbol="connect", path="caller.py",
+                      line=3, message="connect() missing 1 required "
+                                      "positional argument: 'port'")
+
+
+def _edit():
+    from capybase.repair_graph import CandidateEdit
+    return CandidateEdit(id="lib.py:1-1", file="lib.py", span=(1, 1),
+                         before="def connect(host):",
+                         after="def connect(host, port):",
+                         provenance="resolver")
+
+
+def test_eager_default_builds_every_tier():
+    g = build_repair_graph(candidate_texts=_texts(),
+                           target_texts=_targets(), edits=[_edit()],
+                           new_diagnostics=[_diag()])
+    assert g.expanded_tier == TIER_INCLUDES
+    includes = g.edges_of("includes")
+    assert includes and all(e.tier == TIER_INCLUDES
+                            for e in includes)
+    # caller.py includes lib.py (the python import resolution)
+    assert "lib.py" in g._includes.get("caller.py", set())
+
+
+def test_lazy_build_stashes_tier2_and_ensures_on_demand():
+    g = build_repair_graph(candidate_texts=_texts(),
+                           target_texts=_targets(), edits=[_edit()],
+                           new_diagnostics=[_diag()], max_tier=1)
+    assert g.expanded_tier == TIER_SYMBOLS
+    assert g.edges_of("includes") == []      # not built yet
+    # the spine and symbol tiers ARE built
+    assert g.edges_of("modified_by")
+    assert g.edges_of("defines")
+    defines = g.edges_of("defines")
+    assert all(e.tier == TIER_SYMBOLS for e in defines)
+    assert all(e.tier == TIER_SPINE
+               for e in g.edges_of("occurs_in"))
+    # on demand: the same include edges the eager build would have
+    eager = build_repair_graph(candidate_texts=_texts(),
+                               target_texts=_targets(),
+                               edits=[_edit()],
+                               new_diagnostics=[_diag()])
+    g.ensure_include_tier()
+    assert g.expanded_tier == TIER_INCLUDES
+    assert {(e.src.key, e.dst.key) for e in g.edges_of("includes")} == \
+        {(e.src.key, e.dst.key) for e in eager.edges_of("includes")}
+    # monotone: a second ensure is a no-op (no duplicate edges)
+    n = len(g.edges)
+    g.ensure_include_tier()
+    assert len(g.edges) == n
+
+
+def test_constrained_problem_never_pays_the_include_walk():
+    """The constraint stop: a cluster with attributed edits (the
+    problem is constrained) extracts fine at Tier 1 — the graph stays
+    unexpanded."""
+    g = build_repair_graph(candidate_texts=_texts(),
+                           target_texts=_targets(), edits=[_edit()],
+                           new_diagnostics=[_diag()], max_tier=1)
+    cluster = extract_repair_cluster(g, "D0:caller.py:connect",
+                                     candidate_texts=_texts())
+    assert cluster is not None and cluster.edits   # constrained
+    assert g.expanded_tier == TIER_SYMBOLS         # never expanded
+
+
+def test_unconstrained_problem_expands_and_re_extracts():
+    """The fallback: with NO attributed edits the spine leaves the
+    problem unconstrained — Tier 2's include walk brings the change
+    sites within distance and the re-extraction finds them."""
+    # a caller whose include chain reaches lib.py; NO diagnostic
+    # mention of the edited symbol beyond the include distance
+    texts = {"lib.py": C_LIB2, "mid.py": "from lib import connect\n",
+             "leaf.py": "from mid import connect\n\nrun()\n"}
+    targets = {"lib.py": C_LIB, "mid.py": texts["mid.py"],
+               "leaf.py": texts["leaf.py"]}
+    diag = Diagnostic(tool="py", symbol="run", path="leaf.py", line=3,
+                      message="run failed")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[_edit()], new_diagnostics=[diag],
+                           max_tier=1)
+    cluster = extract_repair_cluster(g, "D0:leaf.py:run",
+                                     candidate_texts=texts)
+    unconstrained = cluster is None or not cluster.edits
+    if unconstrained and g.expanded_tier < TIER_INCLUDES:
+        g.ensure_include_tier()
+        cluster = extract_repair_cluster(g, "D0:leaf.py:run",
+                                         candidate_texts=texts)
+    # after the fallback the graph is expanded; a Tier-2-extracted
+    # cluster sees the include chain leaf -> mid -> lib
+    assert g.expanded_tier == TIER_INCLUDES
+    if unconstrained:
+        assert cluster is not None and cluster.edits, \
+            "the include walk must recover the change site"
+
+
+def test_compile_units_edges_carry_tier2_provenance():
+    g = build_repair_graph(candidate_texts=_texts(),
+                           target_texts=_targets(), edits=[_edit()],
+                           new_diagnostics=[_diag()],
+                           compile_units={"lib.py": "helper.py"})
+    edges = [e for e in g.edges if e.kind == "compiles_in"]
+    assert len(edges) == 1
+    e = edges[0]
+    assert e.src.key == "lib.py" and e.dst.key == "helper.py"
+    assert e.tier == TIER_INCLUDES
+    assert "compile_commands" in e.provenance
+
+
+def test_tier_constants_declare_the_frontier():
+    assert TIER_SPINE < TIER_SYMBOLS < TIER_INCLUDES < TIER_LANGUAGE

@@ -75,6 +75,23 @@ class CandidateEdit:
     obligation_ids: tuple[str, ...] = ()
 
 
+#: P65: the expansion TIERS. Tier 0 is the attribution spine
+#: (diagnostics -> edits -> obligations); Tier 1 adds symbol
+#: definitions and references; Tier 2 adds include/import edges and
+#: compile_commands relations; Tier 3 is language-aware information
+#: (declared as the frontier — AST-derived edges are future work).
+#: NOT a full code-property graph: the dependency-aware clustering
+#: and context selection are the adopted ideas. THE PROVENANCE
+#: CONVENTION (P32's, formalized): every edge carries (kind,
+#: provenance, tier) — the provenance names the mechanism that
+#: justified the edge, the tier names the expansion round that
+#: created it.
+TIER_SPINE = 0
+TIER_SYMBOLS = 1
+TIER_INCLUDES = 2
+TIER_LANGUAGE = 3
+
+
 @dataclass(frozen=True)
 class Node:
     kind: str
@@ -87,6 +104,7 @@ class Edge:
     src: Node
     dst: Node
     provenance: str = ""
+    tier: int = TIER_SPINE
 
 
 _LANG_FOR_EXT = {
@@ -198,6 +216,10 @@ class RepairGraph:
         self._includes: dict[str, set[str]] = {}  # file -> files it includes
         self._included_by: dict[str, set[str]] = {}  # file -> its includers
         self._edit_meta: dict[str, CandidateEdit] = {}
+        # P65: how far the lazy expansion has gone; Tier 2 builds on
+        # demand from the pending inputs (the file set + texts)
+        self.expanded_tier: int = TIER_SYMBOLS
+        self._tier2_pending: tuple[set[str], dict[str, str]] | None = None
         # (file, symbol) -> 0-based inclusive entity span, for cluster
         # snippet selection; candidate side wins, target side fills gaps
         self._entity_spans: dict[tuple[str, str], tuple[int, int]] = {}
@@ -211,8 +233,8 @@ class RepairGraph:
         return n
 
     def add_edge(self, kind: str, src: Node, dst: Node,
-                 provenance: str = "") -> Edge:
-        e = Edge(kind, src, dst, provenance)
+                 provenance: str = "", tier: int = TIER_SPINE) -> Edge:
+        e = Edge(kind, src, dst, provenance, tier)
         self.edges.append(e)
         self._out.setdefault(src, []).append(e)
         self._in.setdefault(dst, []).append(e)
@@ -254,6 +276,61 @@ class RepairGraph:
             if len(seen) > 64:  # a bounded walk, not a repo crawl
                 break
         return seen
+
+    # -- P65: the lazy Tier-2 expansion -----------------------------------
+
+    def _build_include_tier(self, files: set[str],
+                            candidate_texts: dict[str, str]) -> None:
+        """The include/import edges (Tier 2) — the same scan
+        build_repair_graph has always run, callable on demand."""
+        for f in sorted(files):
+            text = candidate_texts.get(f) or ""
+            lang = language_for(f)
+            inc_re = _INCLUDE_RES.get(lang)
+            if inc_re is None:
+                continue
+            for ln in text.splitlines():
+                m = inc_re.match(ln)
+                if not m:
+                    continue
+                target = next(gr for gr in m.groups() if gr) \
+                    if m.groups() else None
+                if not target:
+                    continue
+                resolved = _resolve_include(target, files)
+                if resolved and resolved != f:
+                    self._includes.setdefault(f, set()).add(resolved)
+                    self._included_by.setdefault(resolved, set()).add(f)
+                    self.add_edge(
+                        EDGE_INCLUDES, self.nodes[(NODE_FILE, f)],
+                        self.nodes[(NODE_FILE, resolved)],
+                        provenance=ln.strip()[:80],
+                        tier=TIER_INCLUDES)
+        self.expanded_tier = TIER_INCLUDES
+
+    def _build_compile_units(self, compile_units: dict[str, str]) -> None:
+        """Tier 2's compile_commands relations: header -> translation
+        unit edges (derived upstream from a compile_commands index)."""
+        for header, tu in sorted(compile_units.items()):
+            if (NODE_FILE, header) not in self.nodes or \
+                    (NODE_FILE, tu) not in self.nodes:
+                continue
+            self.add_edge(
+                "compiles_in", self.nodes[(NODE_FILE, header)],
+                self.nodes[(NODE_FILE, tu)],
+                provenance="tier2: compile_commands unit",
+                tier=TIER_INCLUDES)
+
+    def ensure_include_tier(self) -> None:
+        """P65: expand to Tier 2 on demand — a no-op once expanded
+        (the expansion is monotone and cached on the graph)."""
+        if self.expanded_tier >= TIER_INCLUDES:
+            return
+        pending = self._tier2_pending
+        if pending is not None:
+            self._build_include_tier(pending[0], pending[1])
+            self._tier2_pending = None
+        self.expanded_tier = TIER_INCLUDES
 
     def symbols_modified_by(self, edit_key: str) -> set[str]:
         n = self.nodes.get((NODE_EDIT, edit_key))
@@ -350,6 +427,8 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
                        obligations=(),
                        residuals=(),
                        new_diagnostics: list = (),
+                       max_tier: int = TIER_INCLUDES,
+                       compile_units: dict[str, str] | None = None,
                        ) -> RepairGraph:
     """Assemble the graph from the candidate's own evidence.
 
@@ -357,6 +436,16 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
     duck-typed (``change_id``/``path``); ``new_diagnostics`` are
     causal_validation Diagnostics (ROOT causes preferred — the caller
     passes ``delta.root_new_diagnostics``).
+
+    P65: ``max_tier`` bounds the eager expansion. The default builds
+    every tier (today's behavior); ``max_tier=TIER_SYMBOLS`` builds
+    the spine + symbol tiers and STASHES the Tier-2 inputs — the
+    include/import edges are then built on demand by
+    :meth:`RepairGraph.ensure_include_tier`, so a constrained repair
+    problem never pays the include walk. ``compile_units`` maps
+    header path -> translation-unit path (derivable from a
+    compile_commands index); each pair becomes a Tier-2 COMPILES_IN
+    edge when provided.
     """
     g = RepairGraph()
     g._index_edit_meta(edits)
@@ -364,6 +453,8 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
     for f in sorted(files):          # pass 1: every node exists before
         g.add_node(NODE_FILE, f)     # any edge references it
     for f in sorted(files):          # pass 2: per-file evidence
+        # (P65: the include/import scan lives in _build_include_tier —
+        # eager when max_tier allows, stashed for on-demand otherwise)
         text = candidate_texts.get(f) or ""
         lang = language_for(f)
         g._defined[f] = set()
@@ -375,7 +466,8 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
             g._entity_spans.setdefault((f, ent.name), ent.span)
             g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                        g.add_node(NODE_SYMBOL, ent.name),
-                       provenance=f"{ent.kind} {ent.name} @{ent.span}")
+                       provenance=f"{ent.kind} {ent.name} @{ent.span}",
+                       tier=TIER_SYMBOLS)
         # T-side definitions: the rename story needs them — a missing
         # symbol's definition site is exactly where the change happened.
         # Provenance marks the side; ``_defined`` is the union (the graph
@@ -390,23 +482,8 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
                 g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                            g.add_node(NODE_SYMBOL, ent.name),
                            provenance=f"target-only: {ent.kind} {ent.name} "
-                                      f"@{ent.span}")
-        inc_re = _INCLUDE_RES.get(lang)
-        if inc_re is not None:
-            for ln in text.splitlines():
-                m = inc_re.match(ln)
-                if not m:
-                    continue
-                target = next(gr for gr in m.groups() if gr) if m.groups() else None
-                if not target:
-                    continue
-                resolved = _resolve_include(target, files)
-                if resolved and resolved != f:
-                    g._includes.setdefault(f, set()).add(resolved)
-                    g._included_by.setdefault(resolved, set()).add(f)
-                    g.add_edge(EDGE_INCLUDES, g.nodes[(NODE_FILE, f)],
-                               g.nodes[(NODE_FILE, resolved)],
-                               provenance=ln.strip()[:80])
+                                      f"@{ent.span}",
+                           tier=TIER_SYMBOLS)
     # every symbol in the graph (defined anywhere) — the mention filter
     all_symbols = set(g._by_kind.get(NODE_SYMBOL, set()))
     for f, refs in g._referenced.items():
@@ -414,7 +491,8 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
             if sym in all_symbols:
                 g.add_edge(EDGE_REFERENCES, g.nodes[(NODE_FILE, f)],
                            g.nodes[(NODE_SYMBOL, sym)],
-                           provenance=f"referenced in {f}")
+                           provenance=f"referenced in {f}",
+                           tier=TIER_SYMBOLS)
     for e in edits:
         en = g.add_node(NODE_EDIT, e.id)
         # modified_by: (a) a C-entity whose (0-based inclusive) span
@@ -467,6 +545,12 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
             g.add_edge(EDGE_DIAGNOSTIC_MENTIONS, dn,
                        g.add_node(NODE_SYMBOL, sym),
                        provenance=f"mentioned in: {d.message[:60]}")
+    if max_tier >= TIER_INCLUDES:
+        g._build_include_tier(files, candidate_texts)
+        if compile_units:
+            g._build_compile_units(compile_units)
+    else:
+        g._tier2_pending = (files, candidate_texts)
     return g
 
 
