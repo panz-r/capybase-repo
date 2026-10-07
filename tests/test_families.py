@@ -433,3 +433,209 @@ def test_m4_produces_at_most_one_app_per_file():
              _edit("e2", "other.py", "m.old(x)", "m.also(x)")]
     fams, conflicts = mine_families(edits)
     assert fams == [] and len(conflicts) == 1   # conflict declines both
+
+
+# ---------------------------------------------------------------------------
+# P62 (S29-253's M6-B): ANTI-UNIFICATION — the proven family's exemplar
+# generalizes into a typed pattern; execution stays deterministic.
+# ---------------------------------------------------------------------------
+
+def _fam(kind, old, new, symbol, sightings=1, source=("lib.py",)):
+    return TransformationFamily(kind=kind, old=old, new=new,
+                                symbol=symbol, evidence=(),
+                                exemplars=((old, new),),
+                                source_files=source,
+                                sightings=sightings)
+
+
+def test_pattern_generalizes_the_p61_gap():
+    """The headline: the exact-text doctrine could not repair a site
+    whose own arguments differ from the exemplar's — the pattern
+    captures them; the API-determined added literal stays literal."""
+    from capybase.families import (
+        DEFAULT_ARG_INTRODUCTION, apply_pattern, pattern_from_family)
+    fam = _fam(DEFAULT_ARG_INTRODUCTION, "connect('h')",
+               "connect('h', 5432)", "connect")
+    pat = pattern_from_family(fam)
+    assert pat is not None
+    assert pat.old == "connect($a1)"
+    assert pat.new == "connect($a1, 5432)"
+    nt, ch, pairs, why = apply_pattern("return connect('other')", pat)
+    assert nt == "return connect('other', 5432)"
+    assert ch == (1,)
+    assert pairs == (("connect('other')", "connect('other', 5432)"),)
+
+
+def test_pattern_member_receiver_generalizes():
+    from capybase.families import (
+        MEMBER_SUBSTITUTION, apply_pattern, pattern_from_family)
+    pat = pattern_from_family(
+        _fam(MEMBER_SUBSTITUTION, "m.old(x)", "m.new(x)", "old"))
+    assert pat.old == "$recv.old($a1)"
+    assert pat.new == "$recv.new($a1)"
+    nt, _c, _p, _w = apply_pattern("v = obj.old(k)", pat)
+    assert nt == "v = obj.new(k)"
+
+
+def test_pattern_def_sync_keeps_the_new_param_name():
+    from capybase.families import (
+        DECLARATION_SYNC, apply_pattern, pattern_from_family)
+    pat = pattern_from_family(
+        _fam(DECLARATION_SYNC, "def connect(host):",
+             "def connect(host, port):", "connect"))
+    assert pat.new == "def connect($a1, port):"
+    nt, _c, _p, _w = apply_pattern("def connect(some_name):", pat)
+    assert nt == "def connect(some_name, port):"
+
+
+def test_pattern_deletion_keeps_the_dropped_argument():
+    from capybase.families import (
+        ARGUMENT_DELETION, apply_pattern, pattern_from_family)
+    pat = pattern_from_family(
+        _fam(ARGUMENT_DELETION, "f(x, 5432)", "f(x)", "f"))
+    assert pat.old == "f($a1, 5432)"      # the dropped arg is literal
+    nt, _c, _p, _w = apply_pattern("f(w, 5432)", pat)
+    assert nt == "f(w)"
+
+
+def test_pattern_reordering_permutes_variables():
+    from capybase.families import (
+        ARGUMENT_REORDERING, apply_pattern, pattern_from_family)
+    pat = pattern_from_family(
+        _fam(ARGUMENT_REORDERING, "f(a, b)", "f(b, a)", "f"))
+    assert pat.new == "f($a2, $a1)"
+    nt, _c, _p, _w = apply_pattern("f(x, y)", pat)
+    assert nt == "f(y, x)"                # NOT the exemplar's own args
+
+
+def test_pattern_wrapper_nests_the_generalized_shape():
+    from capybase.families import (
+        WRAPPER, apply_pattern, pattern_from_family)
+    pat = pattern_from_family(_fam(WRAPPER, "f(x)", "g(f(x))", "f"))
+    assert pat.old == "f($a1)" and pat.new == "g(f($a1))"
+    nt, _c, _p, _w = apply_pattern("h(f(z))", pat)
+    assert nt == "h(g(f(z)))"
+
+
+def test_pattern_never_invents_a_call_argument():
+    """The safety rail: a NON-LITERAL added call argument is that
+    site's own variable — generalizing it would invent a name at the
+    repaired site. The construction declines; exact-text only."""
+    from capybase.families import ARGUMENT_ADDITION, pattern_from_family
+    assert pattern_from_family(
+        _fam(ARGUMENT_ADDITION, "f(x)", "f(x, ctx)", "f")) is None
+    assert pattern_from_family(
+        _fam(ARGUMENT_ADDITION, "f(x)", "f(x, config['k'])", "f")) \
+        is None
+
+
+def test_pattern_declines_var_with_no_capture_source():
+    from capybase.families import (
+        ARGUMENT_ADDITION, apply_pattern, pattern_from_family)
+    # constructed directly: $a9 in new, absent from old — no source
+    from capybase.families import TransformationPattern as TP
+    bad = TP(kind=ARGUMENT_ADDITION, old="f($a1)", new="f($a1, $a9)",
+             symbol="f", variables=("$a1", "$a9"), source="hand",
+             family_old="f(x)", family_new="f(x, y)")
+    # apply_pattern's guard: the matcher captures only $a1; $a9 has
+    # no capture -> the substitution must not silently emit '$a9'
+    nt, _c, _p, why = apply_pattern("f(1)", bad)
+    assert nt is None or "$a9" not in (nt or "")
+
+
+def test_pattern_match_disciplines():
+    """Empty captures, inconsistent repeats, and boundary-adjacent
+    junk all decline the WHOLE application (no partial shapes)."""
+    from capybase.families import DEFAULT_ARG_INTRODUCTION, apply_pattern, \
+        pattern_from_family
+    pat = pattern_from_family(
+        _fam(DEFAULT_ARG_INTRODUCTION, "connect('h')",
+             "connect('h', 5432)", "connect"))
+    # an empty argument is not an instance
+    assert apply_pattern("connect()", pat)[0] is None
+    # a comma-carrying string cannot be captured simply -> no match
+    assert apply_pattern("connect(\"a,b\")", pat)[0] is None
+    # the boundary guard: an identifier suffix is not the callee
+    assert apply_pattern("xconnect('h')", pat)[0] is None
+    # a legitimate site beside noise still applies
+    nt, ch, _p, _w = apply_pattern("connect('a')\nnoise\n", pat)
+    assert nt == "connect('a', 5432)\nnoise\n" and ch == (1,)
+
+
+def test_pattern_noop_declines():
+    from capybase.families import (
+        CALL_RENAME, apply_pattern, pattern_from_family)
+    pat = pattern_from_family(_fam(CALL_RENAME, "old(x)", "new(x)", "old"))
+    assert pat is not None
+    assert apply_pattern("old(x)\n", pat)[0] == "new(x)\n"
+
+
+def test_m4_pattern_fallback_repairs_the_differing_site():
+    """The arc's headline in the loop: caller2's call text DIFFERS
+    from the exemplar's ('other' vs 'h') — the exact family declines,
+    the PROVEN family's pattern repairs it, the mechanism says so,
+    and the concrete pairs ride for the obligation guard."""
+    def_edit = _edit("lib.py:1-1", "lib.py", "def connect(host):",
+                     "def connect(host, port):")
+    call_edit = _edit("caller1.py:2-2", "caller1.py",
+                      "return connect('h')",
+                      "return connect('h', 5432)")
+    texts = {"lib.py": "def connect(host, port):\n    return host\n",
+             "caller1.py": "def run1():\n    return connect('h', 5432)\n",
+             "caller2.py": "def run2():\n    return connect('other')\n"}
+    targets = {"lib.py": "def connect(host):\n    return host\n",
+               "caller1.py": "def run1():\n    return connect('h')\n",
+               "caller2.py": texts["caller2.py"]}
+    diag = Diagnostic(tool="python", symbol="connect", path="caller2.py",
+                      line=2,
+                      message="connect() missing 1 required positional "
+                              "argument: 'port'")
+    g = _graph(texts, targets, [def_edit, call_edit], [diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller2.py:connect", candidate_texts=texts)
+    apps = attempt_cluster_repairs(cluster, graph=g,
+                                   candidate_texts=texts,
+                                   target_texts=targets,
+                                   diagnostics=[diag])
+    assert len(apps) == 1
+    a = apps[0]
+    assert a.mechanism == "pattern_default_arg_introduction"
+    assert "return connect('other', 5432)" in a.new_text
+    # the obligation guard's concrete pairs carry the SITE's own
+    # matched shape (the pattern inherits the exemplar's statement
+    # context, so the pair is the full line)
+    assert ("return connect('other')",
+            "return connect('other', 5432)") in a.rewrites
+    # the retained exemplar ledger still rides
+    assert "exemplar from attributed edit caller1.py:2-2" in \
+        " | ".join(a.evidence)
+
+
+def test_m4_exact_family_still_wins_over_the_pattern():
+    """When the site matches the exemplar VERBATIM, the exact-text
+    family applies (mechanism family_*); the pattern is only the
+    fallback for differing sites."""
+    def_edit = _edit("lib.py:1-1", "lib.py", "def connect(host):",
+                     "def connect(host, port):")
+    call_edit = _edit("caller1.py:2-2", "caller1.py",
+                      "return connect('h')",
+                      "return connect('h', 5432)")
+    texts = {"lib.py": "def connect(host, port):\n    return host\n",
+             "caller1.py": "def run1():\n    return connect('h', 5432)\n",
+             "caller2.py": "def run2():\n    return connect('h')\n"}
+    targets = {"lib.py": "def connect(host):\n    return host\n",
+               "caller1.py": "def run1():\n    return connect('h')\n",
+               "caller2.py": texts["caller2.py"]}
+    diag = Diagnostic(tool="python", symbol="connect", path="caller2.py",
+                      line=2,
+                      message="connect() missing 1 required positional "
+                              "argument: 'port'")
+    g = _graph(texts, targets, [def_edit, call_edit], [diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller2.py:connect", candidate_texts=texts)
+    apps = attempt_cluster_repairs(cluster, graph=g,
+                                   candidate_texts=texts,
+                                   target_texts=targets,
+                                   diagnostics=[diag])
+    assert len(apps) == 1
+    assert apps[0].mechanism == "family_default_arg_introduction"

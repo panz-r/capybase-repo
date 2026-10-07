@@ -256,7 +256,8 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
     # (signature change, arg shape, wrapper, ...) the stale site needs.
     if not apps and diag is not None:
         from capybase.families import (
-            apply_family, family_gate, mine_families)
+            apply_family, apply_pattern, family_gate, mine_families,
+            pattern_from_family)
         families, _conflicts = mine_families(cluster.edits)
         sug = parse_suggestion(diag.message or "")
         relevant = [f for f in families
@@ -285,22 +286,39 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                                       text):
                     continue
                 new_text, changed, why = apply_family(text, fam)
+                mech = f"family_{fam.kind.lower()}"
+                pairs = ((fam.old, fam.new),)
+                if new_text is None and \
+                        fam.kind != "IMPORT_UPDATE":
+                    # P62: the exact shape is absent at this site —
+                    # the family's PROVEN pattern may still match (the
+                    # site's own arguments differ from the exemplar's)
+                    pat = pattern_from_family(fam)
+                    if pat is not None:
+                        ptext, pchanged, ppairs, _pwhy = \
+                            apply_pattern(text, pat)
+                        if ptext is not None:
+                            new_text, changed = ptext, pchanged
+                            pairs = ppairs
+                            mech = f"pattern_{fam.kind.lower()}"
                 if new_text is None:
                     continue
                 if cf.path in chosen:
                     chosen[cf.path] = None   # ambiguity: decline the file
                     continue
-                chosen[cf.path] = (fam, new_text, changed, gev)
+                chosen[cf.path] = (mech, new_text, changed,
+                                   tuple(gev) + tuple(fam.evidence),
+                                   pairs)
         for path, pick in chosen.items():
             if pick is None:
                 continue
-            fam, new_text, changed, gev = pick
+            mech, new_text, changed, gev, pairs = pick
             apps.append(RepairApplication(
                 file=path, new_text=new_text,
-                mechanism=f"family_{fam.kind.lower()}",
-                evidence=tuple(gev) + fam.evidence,
+                mechanism=mech,
+                evidence=tuple(gev),
                 changed_lines=changed,
-                rewrites=((fam.old, fam.new),)))
+                rewrites=pairs))
     return apps
 
 def repair_erases_edits(application, edits) -> list[str]:

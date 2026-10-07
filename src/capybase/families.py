@@ -474,3 +474,273 @@ def apply_family(text: str, family: TransformationFamily) \
         if pattern.search(ln):
             lines_with.append(i)
     return new_text, tuple(lines_with), ""
+
+
+# ---------------------------------------------------------------------------
+# P62 (S29-253's M6-B): ANTI-UNIFICATION MINING — generalize a proven
+# family's exemplar into a TYPED PATTERN ($recv.old($a1) ->
+# $recv.new($a1); connect($a1) -> connect($a1, 5432)) so the exact-text
+# doctrine stops where the site's own argument text differs. The
+# API-DETERMINED tokens stay literal (the new callee/member name, the
+# added literal value, the deleted argument, the new parameter name);
+# the SITE-DETERMINED tokens become capture variables (the receiver,
+# the shared arguments). Discovery is deterministic per-kind structural
+# generalization; the model may aid DISCOVERY later only by proposing
+# pairs that enter through this same mine -> gate -> generalize path.
+# DEPLOYED EXECUTION IS ALWAYS DETERMINISTIC (match + substitute).
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class TransformationPattern:
+    """A generalized transformation with capture variables. ``old``/
+    ``new`` are pattern texts ($recv, $a1, $a2, ...); ``variables``
+    lists them; ``source`` names the family that evidenced the
+    pattern."""
+
+    kind: str
+    old: str
+    new: str
+    symbol: str
+    variables: tuple[str, ...]
+    source: str
+    family_old: str
+    family_new: str
+
+
+_VAR_TOKEN_RE = re.compile(r"\$([A-Za-z_]\w*)")
+
+
+def _generalize_call(shape: str) -> tuple[str, list[str]] | None:
+    """`f(x, y)` / `m.f(x)` -> the shape with its arguments replaced by
+    $aN (names and receivers kept literal), plus the variable list."""
+    m = _MEMBER_CALL_RE.match(shape) or _BARE_CALL_RE.match(shape)
+    if not m:
+        return None
+    gd = m.groupdict()
+    args = _split_args(gd.get("args") or "")
+    names = [f"$a{i}" for i in range(1, len(args) + 1)]
+    recv = gd.get("recv")
+    recv_part = f"$recv." if recv else ""
+    pre = gd.get("pre") or ""
+    post = gd.get("post") or ""
+    return f"{pre}{recv_part}{gd['name']}({', '.join(names)}){post}", names
+
+
+def _align_gen(oa: list[str], na: list[str], *, literal_check: bool) \
+        -> tuple[str, str] | None:
+    """Position-wise generalization of two argument lists: shared
+    tokens become $aN; an extra token in ``na`` stays literal (the
+    API's new value — checked against the literal grammar for CALL
+    arguments, allowed as a parameter name for definitions); an extra
+    token in ``oa`` stays literal (the API dropped it). None when the
+    shapes cannot be safely aligned."""
+    # the permutation check FIRST: an equal-length list whose tokens
+    # are the same multiset in a different order is a REORDERING — the
+    # position-wise branch below would otherwise bake the exemplar's
+    # own tokens into the new pattern as literals
+    if len(oa) == len(na) and len(oa) > 1 and \
+            sorted(oa) == sorted(na) and oa != na:
+        return (", ".join(f"$a{i + 1}" for i in range(len(oa))),
+                ", ".join(f"$a{oa.index(t) + 1}" for t in na))
+    if len(oa) == len(na):
+        old_parts, new_parts = [], []
+        for i, (a, b) in enumerate(zip(oa, na)):
+            if a == b:
+                old_parts.append(f"$a{i + 1}")
+                new_parts.append(f"$a{i + 1}")
+            else:
+                old_parts.append(f"$a{i + 1}")
+                new_parts.append(b)     # the API's own token
+        return ", ".join(old_parts), ", ".join(new_parts)
+    if len(na) == len(oa) + 1:
+        if na[1:] == oa:
+            extra, front = na[0], True
+        elif na[:-1] == oa:
+            extra, front = na[-1], False
+        else:
+            return None
+        if literal_check and not _LITERAL_ARG_RE.match(extra):
+            return None                 # never invent a call argument
+        vars_ = [f"$a{i + 1}" for i in range(len(oa))]
+        new_parts = ([extra] + vars_) if front else (vars_ + [extra])
+        return ", ".join(vars_), ", ".join(new_parts)
+    if len(oa) == len(na) + 1:
+        if oa[1:] == na:
+            extra, front = oa[0], True
+        elif oa[:-1] == na:
+            extra, front = oa[-1], False
+        else:
+            return None
+        vars_ = [f"$a{i + 1}" for i in range(len(na))]
+        old_parts = ([extra] + vars_) if front else (vars_ + [extra])
+        return ", ".join(old_parts), ", ".join(vars_)
+    return None
+
+
+def pattern_from_family(family: TransformationFamily) \
+        -> TransformationPattern | None:
+    """Generalize a family's exemplar into a typed pattern — per-kind
+    structural anti-unification. None when the kind is exact-only
+    (imports) or the generalization would have to INVENT a value the
+    evidence does not determine (a non-literal added call argument)."""
+    k, o, n = family.kind, family.old.strip(), family.new.strip()
+    if k == IMPORT_UPDATE:
+        return None
+    built: tuple[str, str] | None = None
+
+    if k in (ARGUMENT_ADDITION, DEFAULT_ARG_INTRODUCTION,
+             ARGUMENT_DELETION, ARGUMENT_REORDERING,
+             DECLARATION_SYNC, SIGNATURE_PROPAGATION):
+        do_, dn = _DEF_LINE_RE.match(o), _DEF_LINE_RE.match(n)
+        if do_ and dn and do_.group("name") == dn.group("name"):
+            gen = _align_gen(_split_args(do_.group("args")),
+                             _split_args(dn.group("args")),
+                             literal_check=False)
+            if gen:
+                built = (f"def {do_.group('name')}({gen[0]}):",
+                         f"def {dn.group('name')}({gen[1]}):")
+        else:
+            mo, mn = _MEMBER_CALL_RE.match(o), _MEMBER_CALL_RE.match(n)
+            bo, bn = _BARE_CALL_RE.match(o), _BARE_CALL_RE.match(n)
+            if mo and mn and mo.group("pre") == mn.group("pre") and \
+                    mo.group("recv") == mn.group("recv") and \
+                    mo.group("name") == mn.group("name") and \
+                    mo.group("post") == mn.group("post"):
+                gen = _align_gen(_split_args(mo.group("args")),
+                                 _split_args(mn.group("args")),
+                                 literal_check=True)
+                if gen:
+                    built = (f"{mo.group('pre')}{mo.group('recv')}."
+                             f"{mo.group('name')}({gen[0]})"
+                             f"{mo.group('post')}",
+                             f"{mn.group('pre')}{mn.group('recv')}."
+                             f"{mn.group('name')}({gen[1]})"
+                             f"{mn.group('post')}")
+            elif bo and bn and bo.group("pre") == bn.group("pre") and \
+                    bo.group("name") == bn.group("name") and \
+                    bo.group("post") == bn.group("post"):
+                gen = _align_gen(_split_args(bo.group("args")),
+                                 _split_args(bn.group("args")),
+                                 literal_check=True)
+                if gen:
+                    built = (f"{bo.group('pre')}{bo.group('name')}"
+                             f"({gen[0]}){bo.group('post')}",
+                             f"{bn.group('pre')}{bn.group('name')}"
+                             f"({gen[1]}){bn.group('post')}")
+    elif k == MEMBER_SUBSTITUTION:
+        gen = _generalize_call(o)
+        gen2 = _generalize_call(n)
+        if gen and gen2 and gen[1] == gen2[1]:
+            built = (gen[0], gen2[0])
+    elif k == CALL_RENAME:
+        gen = _generalize_call(o)
+        gen2 = _generalize_call(n)
+        if gen and gen2 and gen[1] == gen2[1]:
+            built = (gen[0], gen2[0])
+    elif k == WRAPPER:
+        idx = n.find(o)
+        gen = _generalize_call(o) if idx >= 0 else None
+        if gen:
+            built = (gen[0], n[:idx] + gen[0] + n[idx + len(o):])
+    elif k == FIELD_TO_ACCESSOR:
+        fo = _FIELD_ACCESS_RE.match(o)
+        fn = _MEMBER_CALL_RE.match(n)
+        if fo and fn and fo.group("recv").split(".")[-1] == \
+                fn.group("recv").split(".")[-1] and \
+                fo.group("fld") in fn.group("name"):
+            built = (f"$recv.{fo.group('fld')}",
+                     f"$recv.{fn.group('name')}()")
+    elif k == OWNERSHIP_MOVE:
+        mo, mn = _MEMBER_CALL_RE.match(o), _MEMBER_CALL_RE.match(n)
+        if mo and mn and mo.group("name") == mn.group("name"):
+            gen = _generalize_call(o)
+            gen2 = _generalize_call(n)
+            if gen and gen2 and gen[1] == gen2[1]:
+                built = (gen[0], gen2[0])
+    if not built:
+        return None
+    old_pat, new_pat = built
+    old_vars = set(_VAR_TOKEN_RE.findall(old_pat))
+    new_vars = set(_VAR_TOKEN_RE.findall(new_pat))
+    if not old_vars - {"recv"} and "$recv" not in old_pat:
+        return None                    # a pattern needs a literal anchor
+    if new_vars - old_vars:
+        return None                    # a var with no capture source
+    return TransformationPattern(
+        kind=k, old=old_pat, new=new_pat, symbol=family.symbol,
+        variables=tuple(sorted(old_vars)),
+        source=f"family {family.kind} {family.old!r} -> "
+               f"{family.new!r} ({family.sightings} sighting(s))",
+        family_old=family.old, family_new=family.new)
+
+
+def _pattern_rx(pattern_text: str) -> re.Pattern:
+    """The pattern's matching regex: literals escaped, $recv capturing
+    a receiver expression, $aN capturing a simple (comma/paren-free)
+    argument — and the P61 boundary guard (no match inside an
+    identifier or after a dot-slot)."""
+    out: list[str] = ["(?<![\\w.])"]
+    i = 0
+    for m in _VAR_TOKEN_RE.finditer(pattern_text):
+        out.append(re.escape(pattern_text[i:m.start()]))
+        if m.group(1) == "recv":
+            out.append("(?P<recv>[\\w\\].\\[]+)")
+        else:
+            out.append(f"(?P<{m.group(1)}>[^,()]*)")
+        i = m.end()
+    out.append(re.escape(pattern_text[i:]))
+    return re.compile("".join(out))
+
+
+def apply_pattern(text: str, pattern: TransformationPattern) \
+        -> tuple[str | None, tuple[int, ...],
+                 tuple[tuple[str, str], ...], str]:
+    """(new_text, changed_lines, concrete_pairs, reason). Deterministic
+    execution: every match must capture NON-EMPTY, CONSISTENT values
+    (one invalid site declines the WHOLE application — no partial
+    transformations); the concrete (matched, replacement) pairs ride
+    for the obligation guard."""
+    rx = _pattern_rx(pattern.old)
+    matches = list(rx.finditer(text))
+    if not matches:
+        return None, (), (), "the pattern matches nothing"
+    pairs: list[tuple[str, str]] = []
+    for m in matches:
+        caps: dict[str, str] = {}
+        for name, val in m.groupdict().items():
+            v = (val or "").strip()
+            if not v:
+                return None, (), (), (f"empty capture ${name} — the "
+                                      f"site is not a transformation "
+                                      f"instance")
+            if name in caps and caps[name] != v:
+                return None, (), (), (f"inconsistent capture for "
+                                      f"${name} — declining")
+            caps[name] = v
+        missing = set(_VAR_TOKEN_RE.findall(pattern.new)) - set(caps)
+        if missing:
+            # defense-in-depth for hand-built patterns: a variable
+            # with no capture source is not substitutable
+            return None, (), (), (f"no capture source for "
+                                  f"${sorted(missing)[0]} — declining")
+        replacement = _VAR_TOKEN_RE.sub(
+            lambda mm: caps[mm.group(1)], pattern.new)
+        pairs.append((m.group(0), replacement))
+    out: list[str] = []
+    last = 0
+    lines_with: list[int] = []
+
+    def _line_of(offset: int) -> int:
+        return text.count("\n", 0, offset) + 1
+    for m, (_o, rep) in zip(matches, pairs):
+        out.append(text[last:m.start()])
+        out.append(rep)
+        last = m.end()
+        ln = _line_of(m.start())
+        if ln not in lines_with:
+            lines_with.append(ln)
+    out.append(text[last:])
+    new_text = "".join(out)
+    if new_text == text:
+        return None, (), (), "no-op"
+    return new_text, tuple(lines_with), tuple(pairs), ""
