@@ -25184,9 +25184,14 @@ class Orchestrator:
                 app, reason = apply_typed_transform(
                     tt, cluster, graph, cand_texts)
                 if app is None and tt.kind == "REPLACE_REGION" and \
-                        "needs old_text" in reason:
+                        ("needs old_text" in reason
+                         or "not found" in reason):
                     # P77: the old_text FILL-IN ladder — ground the
-                    # preimage against the cluster's OWN literal lines
+                    # preimage against the cluster's OWN literal
+                    # lines. BOTH registered shapes fire: the response
+                    # LACKING old_text, and a CLAIMED preimage that is
+                    # absent from the file (the model dreamed it — the
+                    # grounded line replaces the dream)
                     app, fillin_used = self._replace_region_ground(
                         tt, cluster, graph, diag, cand_texts, client,
                         rung)

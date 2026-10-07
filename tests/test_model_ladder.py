@@ -384,12 +384,16 @@ def test_multi_op_one_bad_operation_declines_all(tmp_path):
                            edits=[def_edit], new_diagnostics=[diag])
     cluster = extract_repair_cluster(g, "D0:caller.py:connect",
                                      candidate_texts=texts)
+    # the BAD op is an UPDATE_CALL with a dreamed call text — a
+    # non-REPLACE_REGION failure has no fill-in rescue, so the atomic
+    # decline is exercised pure (the dreamed-PREIMAGE shape is now a
+    # P77 rescue case, pinned separately)
     client = _RecordingClient([
         json.dumps({"operations": [
             {"kind": "REPLACE_REGION", "file": "lib.py",
              "old_text": "return host", "new_text": "return host or 1"},
-            {"kind": "REPLACE_REGION", "file": "caller.py",
-             "old_text": "NO SUCH PREIMAGE", "new_text": "x"},
+            {"kind": "UPDATE_CALL", "file": "caller.py",
+             "old_call": "NO SUCH CALL", "new_call": "x"},
         ]}),
         json.dumps({"kind": "REPLACE_REGION", "file": "caller.py",
                     "old_text": "connect('h')",
@@ -574,3 +578,25 @@ def test_fillin_options_come_from_cluster_texts_only(tmp_path):
     # auto-quoted)
     assert "decoy" not in apps[0].new_text
     assert apps[0].rewrites[0][0] == "out = connect('h')"
+
+
+def test_fillin_grounded_on_a_dreamed_preimage(tmp_path):
+    """The registration's SECOND shape: the model CLAIMS an old_text
+    that is absent from the file (it dreamed the preimage) — the
+    ladder fires on 'not found' too, and the diagnostic's line
+    grounds the repair."""
+    g, cluster, diags, texts, targets = _shape()
+    client = _RecordingClient([json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "WRONG PREIMAGE THE MODEL DREAMED",
+        "new_text": "out = connect('h', 8080)",
+        "rationale": "x"})])
+    orch = _orch(tmp_path, client)
+    seen = []
+    orch.journal.emit = lambda et, p, **k: seen.append(
+        (et, dict(p))) if et == "causal_repair_fillin" else None
+    apps = orch._causal_model_repair(cluster, g, diags, texts, targets)
+    assert len(apps) == 1
+    assert apps[0].rewrites[0][0] == "out = connect('h')"
+    modes = [p["mode"] for _e, p in seen if p.get("mode")]
+    assert modes == ["used"]
