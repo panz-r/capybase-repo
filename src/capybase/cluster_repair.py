@@ -103,64 +103,160 @@ def _rewrite_identifier(text: str, old: str, new: str):
     return "".join(lines_out), changed
 
 
-def _substitution_target(cluster: RepairCluster, graph,
-                         diagnostics: list, old: str, relations=()):
-    """(replacement, evidence) for ``old`` from the joint evidence, or
-    (None, []) — ambiguous/unsupported declines. GUARDED: the missing
+def _substitution_candidates(cluster: RepairCluster, graph,
+                             diagnostics: list, old: str, relations=()) \
+        -> list[tuple[str, list[str]]]:
+    """ALL viable successors for a stale symbol — the portfolio's
+    rename hypotheses (P63 retains every admissible hypothesis; the
+    ambiguity verdict belongs to resolve_portfolio, not here).
+    (candidate, evidence) sorted by name; evidence ledgers MERGE when
+    a relation and a vote name the same successor. GUARDED: the stale
     name must be GONE from the candidate (defined nowhere C-side) — a
-    name that still exists in C is a member-access/signature mismatch,
-    and a whole-word rewrite would corrupt its other uses (the shared-
-    method-name catch); that shape belongs to the model task (P36)."""
+    name that still exists in C is a member-access/signature mismatch
+    that belongs to the model task (P36), never to a whole-word
+    rewrite."""
     if graph.files_defining_in_candidate(old):
-        return None, []
-    # P60: a PROVEN evolution relation IS the substitution proof — its
-    # retained evidence ledger rides the application whole. Ambiguity
-    # (two proven relations naming different successors) declines, the
-    # exactly-one doctrine; unproven shapes fall to the votes below.
+        return []
+    cands: dict[str, list[str]] = {}
+    # P60: a PROVEN evolution relation IS a substitution proof — its
+    # retained evidence ledger rides the application whole
     from capybase.evolution import is_proven
-    proven = [rel for rel in relations
-              if rel.old == old and is_proven(rel)]
-    if len({rel.new for rel in proven}) > 1:
-        return None, []
-    if proven:
-        return proven[0].new, list(proven[0].evidence)
-    votes: dict[str, list[str]] = {}
+    for rel in relations:
+        if rel.old == old and is_proven(rel) and rel.new != old:
+            cands.setdefault(rel.new, []).extend(rel.evidence)
     # M1: the diagnostic's own suggestion
     for d in diagnostics:
         if d.path and d.symbol == old:
             sug = parse_suggestion(d.message or "")
-            if sug:
-                votes.setdefault(sug, []).append(
+            if sug and sug != old and \
+                    graph.files_defining_in_candidate(sug):
+                cands.setdefault(sug, []).append(
                     f"compiler suggested '{sug}' for '{old}'")
     # M2: the edit-derived rename
     for e in cluster.edits:
         rn = derive_rename(e)
-        if rn and rn[0] == old:
-            votes.setdefault(rn[1], []).append(
+        if rn and rn[0] == old and rn[1] != old:
+            cands.setdefault(rn[1], []).append(
                 f"attributed edit {e.id} renamed '{rn[0]}' -> '{rn[1]}'")
     # the replacement must EXIST in the candidate (C-side definition)
-    viable = {s: ev for s, ev in votes.items()
+    viable = {s: ev for s, ev in cands.items()
               if graph.files_defining_in_candidate(s)}
-    if len(viable) != 1:
-        return None, []
-    sym, ev = next(iter(viable.items()))
+    if not viable:
+        return []
     if graph.files_defining(old) and not \
             graph.files_defining_in_candidate(old):
-        removed = (f"'{old}' was removed from the candidate by the "
-                   f"attributed edit (target-side definition sites: "
-                   f"{', '.join(sorted(graph.files_defining(old)))})")
+        removed_base = (f"'{old}' was removed from the candidate by the "
+                        f"attributed edit (target-side definition sites: "
+                        f"{', '.join(sorted(graph.files_defining(old)))})")
     else:
-        removed = f"'{old}' is not defined anywhere in the candidate"
-    return sym, ev + [removed]
+        removed_base = f"'{old}' is not defined anywhere in the candidate"
+    out: list[tuple[str, list[str]]] = []
+    for sym in sorted(viable):
+        ev = list(viable[sym])
+        removed = removed_base if not any(
+            "is absent from the candidate" in x for x in ev) else None
+        if removed:
+            ev.append(removed)
+        out.append((sym, ev))
+    return out
+
+
+@dataclass(frozen=True)
+class RepairHypothesis:
+    """P63: one admissible transformation for a stale site — the
+    portfolio's entry. ``rank_key`` is the deterministic ranking
+    (higher wins; compared lexicographically): exactness before
+    generality, then evidence strength. ``applications`` carries the
+    ops (the composable-writer doctrine bounds them to distinct
+    files); ``shape`` is the (old, new) pair the model chooser sees."""
+
+    mechanism: str
+    kind: str
+    rank_key: tuple
+    evidence: tuple
+    applications: list
+    shape: tuple
+
+
+def resolve_portfolio(hypotheses: list, *, chooser=None, emit=None) \
+        -> list[RepairApplication]:
+    """P63: the transformation PORTFOLIO — not one guessed transform.
+
+    One admissible hypothesis applies outright. Several: identical
+    repairs collapse (the same transformation through different
+    lenses); a UNIQUE top rank applies (deterministic validation);
+    a genuine tie goes to the model CHOOSING among the grounded
+    options — never inventing (choosing precedes inventing). A tie
+    without a chooser, or a failed/garbage choice, declines honestly
+    (the caller's model task remains the last resort)."""
+    if not hypotheses:
+        return []
+
+    def _emit(event: str, payload: dict) -> None:
+        if emit:
+            emit(event, payload)
+
+    if len(hypotheses) == 1:
+        _emit("causal_repair_portfolio_resolved",
+              {"resolution": "single",
+               "mechanism": hypotheses[0].mechanism})
+        return list(hypotheses[0].applications)
+    _emit("causal_repair_portfolio",
+          {"count": len(hypotheses),
+           "mechanisms": [h.mechanism for h in hypotheses]})
+    # collapse identical repairs
+    distinct: list[tuple[tuple, object]] = []
+    for h in hypotheses:
+        sig = tuple(sorted((a.file, a.new_text)
+                           for a in h.applications))
+        if not any(sig == seen for seen, _h in distinct):
+            distinct.append((sig, h))
+    if len(distinct) == 1:
+        _emit("causal_repair_portfolio_resolved",
+              {"resolution": "identical",
+               "mechanism": distinct[0][1].mechanism})
+        return list(distinct[0][1].applications)
+    ranked = sorted((h for _sig, h in distinct),
+                    key=lambda h: h.rank_key, reverse=True)
+    top = ranked[0]
+    ties = [h for h in ranked if h.rank_key == top.rank_key]
+    if len(ties) == 1:
+        _emit("causal_repair_portfolio_resolved",
+              {"resolution": "ranked", "mechanism": top.mechanism,
+               "tied": len(ties)})
+        return list(top.applications)
+    options = [{"mechanism": h.mechanism, "kind": h.kind,
+                "old": h.shape[0], "new": h.shape[1],
+                "evidence_count": len(h.evidence)} for h in ties]
+    if chooser is not None:
+        idx = chooser(options)
+        if isinstance(idx, int) and not isinstance(idx, bool) and \
+                0 <= idx < len(ties):
+            _emit("causal_repair_portfolio_resolved",
+                  {"resolution": "model",
+                   "mechanism": ties[idx].mechanism,
+                   "tied": len(ties)})
+            return list(ties[idx].applications)
+        _emit("causal_repair_portfolio_resolved",
+              {"resolution": "declined",
+               "reason": "the model choice failed", "tied": len(ties)})
+        return []
+    _emit("causal_repair_portfolio_resolved",
+          {"resolution": "declined",
+           "reason": "tie without a chooser", "tied": len(ties)})
+    return []
 
 
 def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                             candidate_texts: dict[str, str],
                             target_texts: dict[str, str],
-                            diagnostics: list) -> list[RepairApplication]:
+                            diagnostics: list, chooser=None,
+                            emit=None) -> list[RepairApplication]:
     """The deterministic first shot over the cluster. Returns zero or
     more applications; an empty list is an honest decline (the model
-    task is P36's, only when determinism cannot)."""
+    task is P36's, only when determinism cannot). ``chooser`` is the
+    P63 tie-breaker (the model choosing among grounded options) and
+    ``emit`` the journal callback for the portfolio's resolutions."""
     apps: list[RepairApplication] = []
     diag = next((d for i, d in enumerate(diagnostics)
                  if f"D{i}:{d.path or '?'}:{(d.symbol or '')[:40]}"
@@ -178,27 +274,44 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
         graph, diagnostics, candidate_texts=candidate_texts,
         edits=cluster.edits)
 
-    # --- M1/M2: the guarded substitution/rename ------------------------
-    target, vote_evidence = _substitution_target(
+    # --- M1/M2: the guarded substitution/rename — as a PORTFOLIO -------
+    # every viable successor is a hypothesis (P63); the ambiguity
+    # verdict belongs to resolve_portfolio
+    candidates = _substitution_candidates(
         cluster, graph, diagnostics, old, relations=relations)
-    if target is not None:
-        evidence = list(vote_evidence) + [
-            f"'{target}' is defined in the candidate "
-            f"({', '.join(sorted(graph.files_defining_in_candidate(target)))})",
-        ]
-        for cf in cluster.files:
-            text = candidate_texts.get(cf.path) or ""
-            new_text, changed = _rewrite_identifier(text, old, target)
-            if changed:
-                apps.append(RepairApplication(
-                    file=cf.path, new_text=new_text,
-                    mechanism=(MECH_SUBSTITUTION if any(
-                        "compiler suggested" in e for e in evidence)
-                        else MECH_RENAME),
-                    evidence=tuple(evidence),
-                    changed_lines=tuple(changed),
-                    rewrites=((old, target),)))
-        return apps
+    if candidates:
+        hyps = []
+        for sym, ev in candidates:
+            capps = []
+            for cf in cluster.files:
+                text = candidate_texts.get(cf.path) or ""
+                new_text, changed = _rewrite_identifier(text, old, sym)
+                if changed:
+                    capps.append(RepairApplication(
+                        file=cf.path, new_text=new_text,
+                        mechanism=(MECH_SUBSTITUTION if any(
+                            "compiler suggested" in e for e in ev)
+                            else MECH_RENAME),
+                        evidence=tuple(ev),
+                        changed_lines=tuple(changed),
+                        rewrites=((old, sym),)))
+            if capps:
+                # the rank's deterministic validation: a successor the
+                # candidate's OWN attributed edit established outranks
+                # a bare compiler suggestion — the migration happened
+                edit_backed = 1 if any(
+                    "attributed edit" in e for e in ev) else 0
+                hyps.append(RepairHypothesis(
+                    mechanism=capps[0].mechanism, kind="rename",
+                    rank_key=(1, edit_backed, len(ev)),
+                    evidence=tuple(ev), applications=capps,
+                    shape=(old, sym)))
+        resolved = resolve_portfolio(hyps, chooser=chooser, emit=emit)
+        if resolved:
+            return resolved
+        # a tie declined (no chooser / garbage choice): the other
+        # remedies (M3 injection, M4 shapes) still get their shot —
+        # the old ambiguity fall-through, preserved
 
     # --- M3: declaration injection (undeclared identifier) -------------
     m = _UNDECLARED_RE.search(diag.message or "")
@@ -263,10 +376,10 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
         relevant = [f for f in families
                     if f.symbol and re.search(
                         rf"\b{re.escape(f.symbol)}\b", old or "")]
-        # one app per file (the composable-writer doctrine): the first
-        # PROVEN family wins; a second proven family for the same file
-        # is ambiguity -> the file declines entirely
-        chosen: dict[str, tuple] = {}
+        # P63: every proven, applicable family is a HYPOTHESIS; the
+        # portfolio resolves (identical collapse / deterministic rank /
+        # the model choosing among grounded options)
+        hyps = []
         for fam in relevant:
             proven, gev = family_gate(fam, graph, candidate_texts,
                                       suggestion=sug, edits=cluster.edits)
@@ -288,8 +401,8 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                 new_text, changed, why = apply_family(text, fam)
                 mech = f"family_{fam.kind.lower()}"
                 pairs = ((fam.old, fam.new),)
-                if new_text is None and \
-                        fam.kind != "IMPORT_UPDATE":
+                exact = new_text is not None
+                if not exact and fam.kind != "IMPORT_UPDATE":
                     # P62: the exact shape is absent at this site —
                     # the family's PROVEN pattern may still match (the
                     # site's own arguments differ from the exemplar's)
@@ -303,22 +416,18 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                             mech = f"pattern_{fam.kind.lower()}"
                 if new_text is None:
                     continue
-                if cf.path in chosen:
-                    chosen[cf.path] = None   # ambiguity: decline the file
-                    continue
-                chosen[cf.path] = (mech, new_text, changed,
-                                   tuple(gev) + tuple(fam.evidence),
-                                   pairs)
-        for path, pick in chosen.items():
-            if pick is None:
-                continue
-            mech, new_text, changed, gev, pairs = pick
-            apps.append(RepairApplication(
-                file=path, new_text=new_text,
-                mechanism=mech,
-                evidence=tuple(gev),
-                changed_lines=changed,
-                rewrites=pairs))
+                evidence = tuple(gev) + tuple(fam.evidence)
+                hyps.append(RepairHypothesis(
+                    mechanism=mech, kind=fam.kind,
+                    rank_key=(1 if exact else 0, fam.sightings,
+                              len(evidence)),
+                    evidence=evidence,
+                    applications=[RepairApplication(
+                        file=cf.path, new_text=new_text,
+                        mechanism=mech, evidence=evidence,
+                        changed_lines=changed, rewrites=pairs)],
+                    shape=(fam.old, fam.new)))
+        apps = resolve_portfolio(hyps, chooser=chooser, emit=emit)
     return apps
 
 def repair_erases_edits(application, edits) -> list[str]:

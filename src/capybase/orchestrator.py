@@ -24565,7 +24565,10 @@ class Orchestrator:
                         continue
                     apps = attempt_cluster_repairs(
                         cluster, graph=graph, candidate_texts=cand_texts,
-                        target_texts=target_texts, diagnostics=roots)
+                        target_texts=target_texts, diagnostics=roots,
+                        chooser=self._portfolio_chooser(),
+                        emit=lambda et, payload: self.journal.emit(
+                            et, payload, step_index=self.step))
                     origin = "deterministic"
                     if not apps:
                         apps = self._causal_model_repair(
@@ -24746,6 +24749,58 @@ class Orchestrator:
                 "causal_repair_error",
                 {"error": str(exc)[:200]}, step_index=self.step)
             return False
+
+    def _portfolio_chooser(self):
+        """P63: the portfolio's tie-breaker — the model CHOOSES among
+        the grounded transformation options (it cannot invent:
+        choosing precedes inventing). None when no client exists; a
+        failed or garbage choice is the caller's honest decline."""
+        client = getattr(getattr(self, "resolution_engine", None),
+                         "client", None)
+        if client is None or not callable(
+                getattr(client, "complete", None)):
+            return None
+
+        def choose(options):
+            import json as _json
+            lines = [f"{i}: {o['mechanism']} | {o['old']!r} -> "
+                     f"{o['new']!r} ({o['evidence_count']} evidence "
+                     f"signals)" for i, o in enumerate(options)]
+            prompt = ("A merge-introduced regression can be repaired by "
+                      "exactly one of the evidence-grounded "
+                      "transformations below. Nothing else is on the "
+                      "table — choose the best-grounded one.\n"
+                      + "\n".join(lines)
+                      + '\nAnswer with STRICT JSON only: '
+                        '{"choice": <index>}')
+            try:
+                resp = client.complete(
+                    messages=[{"role": "user", "content": prompt}],
+                    model=self.config.model.model, temperature=0.0,
+                    max_tokens=64, json_mode=True)
+            except Exception:  # noqa: BLE001 — the model is best-effort
+                return None
+            text = (getattr(resp, "text", "") or "").strip()
+            d = None
+            try:
+                d = _json.loads(text)
+            except Exception:
+                decoder = _json.JSONDecoder()
+                for i, ch in enumerate(text):
+                    if ch != "{":
+                        continue
+                    try:
+                        d, _ = decoder.raw_decode(text, i)
+                        break
+                    except Exception:
+                        continue
+            if not isinstance(d, dict):
+                return None
+            c = d.get("choice")
+            if isinstance(c, bool) or not isinstance(c, int):
+                return None
+            return c
+        return choose
 
     def _causal_model_repair(self, cluster, graph, roots, cand_texts,
                              target_texts):

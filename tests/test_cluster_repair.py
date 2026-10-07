@@ -98,14 +98,22 @@ def test_m1_and_m2_agreeing_is_strongest():
     assert "compiler suggested" in ev and "renamed" in ev
 
 
-def test_disagreement_declines():
-    """The compiler suggests X; the edit renamed to Y != X — ambiguity
-    means NO deterministic application (the model task is P36's)."""
+def test_disagreement_resolves_by_rank():
+    """P63 SUPERSEDES the v1 exactly-one decline: the compiler
+    suggests ListDatabases (C-defined here) while the attributed edit
+    renamed to GetDefaultDatabase — two proven successors, two
+    hypotheses. The candidate's OWN migration (the attributed edit,
+    the stronger grounding) outranks the bare suggestion
+    deterministically; the portfolio's journal records the rank."""
     apps, _, _, _ = _duckdb(
         msg="'DatabaseManager' has no member 'HasDefaultDatabase'; "
             "did you mean 'ListDatabases'?")
-    # ListDatabases IS C-defined, so both candidates are viable -> tie
-    assert apps == []
+    assert len(apps) == 1
+    a = apps[0]
+    assert "GetDefaultDatabase" in a.new_text
+    assert "ListDatabases" not in a.new_text
+    assert a.mechanism == MECH_RENAME   # no suggestion in ITS evidence
+    assert any("attributed edit" in e for e in a.evidence)
 
 
 def test_whole_word_only():
