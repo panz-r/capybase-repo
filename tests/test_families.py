@@ -570,6 +570,46 @@ def test_pattern_noop_declines():
     assert apply_pattern("old(x)\n", pat)[0] == "new(x)\n"
 
 
+def test_pattern_never_renames_definition_parameters():
+    """The S29-275 review's corruption probe: an annotation-style def
+    family (def count(n): -> def count(n: int):) must NOT generalize —
+    the equal-count-differing branch would rename the site's parameter
+    while its body still uses the old name. The construction declines;
+    the family stays exact-text."""
+    from capybase.families import DECLARATION_SYNC, pattern_from_family
+    assert pattern_from_family(
+        _fam(DECLARATION_SYNC, "def count(n):", "def count(n: int):",
+             "count")) is None
+
+
+def test_pattern_captures_do_not_span_lines():
+    """A multiline call site is not a simple instance: the capture
+    class excludes newlines, so the site declines instead of being
+    collapsed (which would also under-report the changed lines)."""
+    from capybase.families import (
+        DEFAULT_ARG_INTRODUCTION, apply_pattern, pattern_from_family)
+    pat = pattern_from_family(
+        _fam(DEFAULT_ARG_INTRODUCTION, "connect('h')",
+             "connect('h', 5432)", "connect"))
+    nt, _c, _p, _w = apply_pattern(
+        "x = connect(\n    'other'\n)\n", pat)
+    assert nt is None
+
+
+def test_pattern_ownership_receivers_stay_literal():
+    """The receivers ARE the ownership transformation (A.f -> B.f):
+    literal on both sides — the generalizer used to make the pattern
+    an identity no-op. Other receivers are untouched."""
+    from capybase.families import (
+        OWNERSHIP_MOVE, apply_pattern, pattern_from_family)
+    pat = pattern_from_family(_fam(OWNERSHIP_MOVE, "a.f(x)", "b.f(x)",
+                                   "f"))
+    assert pat is not None
+    assert pat.old == "a.f($a1)" and pat.new == "b.f($a1)"
+    assert apply_pattern("r = a.f(3)", pat)[0] == "r = b.f(3)"
+    assert apply_pattern("r = z.f(3)", pat)[0] is None
+
+
 def test_m4_pattern_fallback_repairs_the_differing_site():
     """The arc's headline in the loop: caller2's call text DIFFERS
     from the exemplar's ('other' vs 'h') — the exact family declines,

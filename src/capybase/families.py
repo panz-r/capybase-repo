@@ -543,15 +543,14 @@ def _align_gen(oa: list[str], na: list[str], *, literal_check: bool) \
         return (", ".join(f"$a{i + 1}" for i in range(len(oa))),
                 ", ".join(f"$a{oa.index(t) + 1}" for t in na))
     if len(oa) == len(na):
-        old_parts, new_parts = [], []
-        for i, (a, b) in enumerate(zip(oa, na)):
-            if a == b:
-                old_parts.append(f"$a{i + 1}")
-                new_parts.append(f"$a{i + 1}")
-            else:
-                old_parts.append(f"$a{i + 1}")
-                new_parts.append(b)     # the API's own token
-        return ", ".join(old_parts), ", ".join(new_parts)
+        # differing tokens at equal counts would generalize the OLD
+        # token but literalize the NEW one — for definitions that is
+        # a PARAM RENAME (the site's body still uses its own name);
+        # unsafe, the family stays exact-text
+        if any(a != b for a, b in zip(oa, na)):
+            return None
+        return (", ".join(f"$a{i + 1}" for i in range(len(oa))),
+                ", ".join(f"$a{i + 1}" for i in range(len(oa))))
     if len(na) == len(oa) + 1:
         if na[1:] == oa:
             extra, front = na[0], True
@@ -651,12 +650,20 @@ def pattern_from_family(family: TransformationFamily) \
             built = (f"$recv.{fo.group('fld')}",
                      f"$recv.{fn.group('name')}()")
     elif k == OWNERSHIP_MOVE:
+        # the receivers ARE the transformation (A.f -> B.f): literal
+        # on both sides; only the arguments generalize
         mo, mn = _MEMBER_CALL_RE.match(o), _MEMBER_CALL_RE.match(n)
-        if mo and mn and mo.group("name") == mn.group("name"):
-            gen = _generalize_call(o)
-            gen2 = _generalize_call(n)
-            if gen and gen2 and gen[1] == gen2[1]:
-                built = (gen[0], gen2[0])
+        if mo and mn and mo.group("name") == mn.group("name") and                 mo.group("recv") != mn.group("recv"):
+            gen = _align_gen(_split_args(mo.group("args")),
+                             _split_args(mn.group("args")),
+                             literal_check=True)
+            if gen:
+                built = (f"{mo.group('pre')}{mo.group('recv')}."
+                         f"{mo.group('name')}({gen[0]})"
+                         f"{mo.group('post')}",
+                         f"{mn.group('pre')}{mn.group('recv')}."
+                         f"{mn.group('name')}({gen[1]})"
+                         f"{mn.group('post')}")
     if not built:
         return None
     old_pat, new_pat = built
@@ -686,7 +693,7 @@ def _pattern_rx(pattern_text: str) -> re.Pattern:
         if m.group(1) == "recv":
             out.append("(?P<recv>[\\w\\].\\[]+)")
         else:
-            out.append(f"(?P<{m.group(1)}>[^,()]*)")
+            out.append(f"(?P<{m.group(1)}>[^,()\\n]*)")
         i = m.end()
     out.append(re.escape(pattern_text[i:]))
     return re.compile("".join(out))
