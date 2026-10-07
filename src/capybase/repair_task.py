@@ -52,11 +52,13 @@ TYPED_KINDS = (
     "EXTEND_SIGNATURE",
     "ADD_ARGUMENT",
     "DELETE_STALE_CALL",
+    "REPLACE_REGION",
     "FREEFORM",
 )
 
 #: Kinds this layer applies deterministically; the rest are P35's.
-APPLIABLE_KINDS = ("REPLACE_SYMBOL", "UPDATE_CALL", "DELETE_STALE_CALL")
+APPLIABLE_KINDS = ("REPLACE_SYMBOL", "UPDATE_CALL", "DELETE_STALE_CALL",
+                   "REPLACE_REGION")
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,11 @@ class TypedTransform:
     lines: tuple[int, ...] = ()
     code: str = ""                      # FREEFORM payload
     rationale: str = ""
+    # P56 REPLACE_REGION: the exact preimage, its replacement, and the
+    # 1-based occurrence (0 = replace every occurrence)
+    old_text: str = ""
+    new_text: str = ""
+    occurrence: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +93,7 @@ must not be regenerated. Propose the MINIMAL repair for the new failure,
 expressed as ONE typed transformation if possible.
 
 Answer with STRICT JSON, one object (fill only the fields your kind uses):
-{"kind": "<REPLACE_SYMBOL | UPDATE_CALL | CHANGE_MEMBER_ACCESS | EXTEND_SIGNATURE | ADD_ARGUMENT | DELETE_STALE_CALL | FREEFORM>",
+{"kind": "<REPLACE_SYMBOL | UPDATE_CALL | CHANGE_MEMBER_ACCESS | EXTEND_SIGNATURE | ADD_ARGUMENT | DELETE_STALE_CALL | REPLACE_REGION | FREEFORM>",
  "file": "<one of the allowed files>",
  "symbol": "<identifier>",        // REPLACE_SYMBOL: the stale identifier
  "replacement": "<identifier>",   // REPLACE_SYMBOL: the correct identifier
@@ -177,7 +184,10 @@ def parse_transform_response(text: str) -> TypedTransform | None:
             new_call=str(d.get("new_call") or ""),
             lines=tuple(lines),
             code=str(d.get("code") or ""),
-            rationale=str(d.get("rationale") or "")[:200])
+            rationale=str(d.get("rationale") or "")[:200],
+        old_text=str(d.get("old_text") or ""),
+        new_text=str(d.get("new_text") or ""),
+        occurrence=int(d.get("occurrence") or 0))
     return None
 
 
@@ -237,6 +247,46 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
                       tt.rationale),
             changed_lines=tuple(changed),
             rewrites=((tt.old_call, tt.new_call),)), ""
+
+    if tt.kind == "REPLACE_REGION":
+        # P56: the exact-span rung — the claimed preimage must exist
+        # VERBATIM (occurrence-indexed when claimed); the replacement
+        # touches only that span by construction. The rewrites pair
+        # rides for the obligation guard (S29-250's semantics).
+        if not tt.old_text:
+            return None, "REPLACE_REGION needs old_text"
+        if tt.occurrence and tt.occurrence < 0:
+            return None, "occurrence must be 1-based (or 0 for all)"
+        occurrences = text.count(tt.old_text)
+        if occurrences == 0:
+            return None, (f"the claimed preimage not found in "
+                          f"{tt.file}")
+        if tt.occurrence and tt.occurrence > occurrences:
+            return None, (f"occurrence {tt.occurrence} claimed but "
+                          f"only {occurrences} exist(s)")
+        if tt.occurrence:
+            pos = -1
+            for _ in range(tt.occurrence):
+                pos = text.find(tt.old_text, pos + 1)
+            new_text = text[:pos] + tt.new_text + \
+                text[pos + len(tt.old_text):]
+            start = pos
+        else:
+            start = text.find(tt.old_text)
+            new_text = text[:start] + tt.new_text + \
+                text[start + len(tt.old_text):]
+        start_line = text.count("\n", 0, start) + 1
+        end_line = start_line + tt.old_text.count("\n")
+        return RepairApplication(
+            file=tt.file, new_text=new_text,
+            mechanism="typed_REPLACE_REGION",
+            evidence=(f"model-proposed REPLACE_REGION of a "
+                      f"{len(tt.old_text)}-char preimage"
+                      + (f" (occurrence {tt.occurrence})"
+                         if tt.occurrence else ""),
+                      tt.rationale),
+            changed_lines=tuple(range(start_line, end_line + 1)),
+            rewrites=((tt.old_text, tt.new_text),)), ""
 
     if tt.kind == "FREEFORM":
         if not tt.code.strip():

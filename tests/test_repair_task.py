@@ -12,6 +12,11 @@ from capybase.repair_graph import (
     build_repair_graph,
     extract_repair_cluster,
 )
+from capybase.repair_graph import (
+    CandidateEdit,
+    build_repair_graph,
+    extract_repair_cluster,
+)
 from capybase.repair_task import (
     apply_typed_transform,
     build_repair_prompt,
@@ -243,7 +248,7 @@ def test_prompt_template_json_contract_is_well_formed():
     for placeholder, value in (
             ("<REPLACE_SYMBOL | UPDATE_CALL | CHANGE_MEMBER_ACCESS | "
              "EXTEND_SIGNATURE | ADD_ARGUMENT | DELETE_STALE_CALL | "
-             "FREEFORM>", "REPLACE_SYMBOL"),
+             "REPLACE_REGION | FREEFORM>", "REPLACE_SYMBOL"),
             ("<one of the allowed files>", "f.py"),
             ("<identifier>", "x"),
             ("<exact call text>", "x()"),
@@ -258,3 +263,90 @@ def test_prompt_template_json_contract_is_well_formed():
     assert parsed["kind"] == "REPLACE_SYMBOL"
     assert parsed["lines"] == [3, 7]
     assert '"<identifier>, ' not in _PROMPT_HEADER
+
+
+# ---------------------------------------------------------------------------
+# P56 (S29-253): REPLACE_REGION — the exact-span rung between semantic
+# transforms and whole-file FREEFORM.
+# ---------------------------------------------------------------------------
+
+def _rr_cluster(texts):
+    edit = CandidateEdit(
+        id="manager.py:2-2", file="manager.py", span=(2, 2),
+        before="x", after="y", provenance="resolver")
+    diag = Diagnostic(tool="gcc", message="boom", symbol="x",
+                      path="caller.py", line=4)
+    g = build_repair_graph(candidate_texts=texts,
+                           target_texts=dict(texts), edits=[edit],
+                           new_diagnostics=[diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller.py:x", candidate_texts=texts)
+    return cluster, g
+
+
+def test_replace_region_exact_span_applies():
+    caller = "from manager import DatabaseManager\nprint(m.old_call(1))\n"
+    texts = {"manager.py": "x = 1\n", "caller.py": caller}
+    cluster, g = _rr_cluster_with_texts(texts)
+    tt = parse_transform_response(json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "m.old_call(1)", "new_text": "m.new_call(1)",
+        "occurrence": 1, "rationale": "the renamed API"}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.mechanism == "typed_REPLACE_REGION"
+    assert "m.new_call(1)" in app.new_text
+    assert app.changed_lines == (2,)
+    # the rewrites pair rides for the obligation guard
+    assert app.rewrites == (("m.old_call(1)", "m.new_call(1)"),)
+
+
+def test_replace_region_occurrence_indexing():
+    caller = "use()\nuse()\n"
+    texts = {"manager.py": "x = 1\n", "caller.py": caller}
+    cluster, g = _rr_cluster_with_texts(texts)
+    tt = parse_transform_response(json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "use()", "new_text": "use_v2()",
+        "occurrence": 2}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.new_text == "use()\nuse_v2()\n"     # only the 2nd changed
+
+
+def test_replace_region_occurrence_beyond_count_declines():
+    caller = "use()\n"
+    texts = {"manager.py": "x = 1\n", "caller.py": caller}
+    cluster, g = _rr_cluster_with_texts(texts)
+    tt = parse_transform_response(json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "use()", "new_text": "v2()", "occurrence": 3}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is None and "only 1" in reason
+
+
+def test_replace_region_missing_preimage_declines():
+    caller = "use()\n"
+    texts = {"manager.py": "x = 1\n", "caller.py": caller}
+    cluster, g = _rr_cluster_with_texts(texts)
+    tt = parse_transform_response(json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "NOT PRESENT", "new_text": "v2()"}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is None and "preimage not found" in reason
+
+
+def _rr_cluster_with_texts(texts):
+    from capybase.causal_validation import Diagnostic
+    from capybase.repair_graph import (
+        CandidateEdit, build_repair_graph, extract_repair_cluster)
+    edit = CandidateEdit(id="manager.py:1-1", file="manager.py",
+                         span=(1, 1), before="x", after="y",
+                         provenance="resolver")
+    diag = Diagnostic(tool="gcc", message="boom", symbol="x",
+                      path="caller.py", line=2)
+    g = build_repair_graph(candidate_texts=texts,
+                           target_texts=dict(texts), edits=[edit],
+                           new_diagnostics=[diag])
+    return (extract_repair_cluster(g, "D0:caller.py:x",
+                                   candidate_texts=texts), g)
