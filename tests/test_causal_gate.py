@@ -361,3 +361,40 @@ def test_p31_deterministic_validators_never_confirm_run(tmp_path,
     # directly, no confirmation detour
     assert [e for e in events
             if e.get("event_type") == "causal_authority_override"]
+
+
+def test_p52_cc_index_absolute_cmake_entries_repo_relative(tmp_path):
+    """THE P52 review catch: cmake emits ABSOLUTE file fields. The cc
+    index must store REPO-RELATIVE canonical paths (an absolute key
+    would make canonicalization return absolute paths that never equal
+    a repo-relative diagnostic — missed attribution through the whole
+    repair chain). The entries use the orchestrator's RESOLVED repo
+    path — production-faithful, since cmake emits paths under the
+    worktree it actually runs in."""
+    import json as _json
+
+    repo = _value_conflict_repo(tmp_path, "ccidx")
+    cfg = _config(repo, "true")
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    resolved = str(orch.git.repo)                      # the resolved root
+    build_dir = resolved + "/build"
+    Path(build_dir).mkdir(parents=True, exist_ok=True)
+    cc_entries = [
+        {"file": resolved + "/src/main/capi/v2/x.cpp",
+         "directory": build_dir, "command": "cc -c x.cpp"},
+        {"file": "src/relative.cpp",
+         "directory": resolved, "command": "cc -c relative.cpp"},
+    ]
+    (Path(build_dir) / "compile_commands.json").write_text(
+        _json.dumps(cc_entries))
+    orch._cc_path_index = None                          # reset the memo
+    idx = orch._compile_commands_index()
+    assert "src/main/capi/v2/x.cpp" in idx
+    assert "src/relative.cpp" in idx
+    assert not any(k.startswith("/") for k in idx), \
+        f"absolute keys leaked: {idx}"
+    # and the build-mirror diagnostic canonicalizes onto the key
+    from capybase.causal_validation import canonicalize_build_path
+    assert canonicalize_build_path(
+        "build/src/main/capi/v2/x.cpp", idx.keys()) \
+        == "src/main/capi/v2/x.cpp"

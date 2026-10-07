@@ -24256,13 +24256,25 @@ class Orchestrator:
 
             cc = _load_compile_commands(str(self.git.repo))
             if cc:
-                repo = str(self.git.repo)
+                repo_prefix = str(self.git.repo).replace("\\", "/")
+                repo_prefix = repo_prefix.rstrip("/") + "/"
                 for f, (_cmd, d) in cc.items():
-                    rel = f if not d or not f.startswith(d) else \
-                        posixpath.normpath(
+                    f = f.replace("\\", "/")
+                    # cmake emits ABSOLUTE file fields — the canonical
+                    # path is repo-relative when the file lives under
+                    # the repo; entries outside it are not indexable
+                    if f.startswith(repo_prefix):
+                        rel = f[len(repo_prefix):]
+                    elif f.startswith(d.replace("\\", "/").rstrip("/")
+                                     + "/"):
+                        rel = posixpath.normpath(
                             posixpath.relpath(f, d))
-                    if not rel.startswith(".."):
-                        index[posixpath.normpath(rel)] = rel
+                    else:
+                        rel = f
+                    if rel.startswith("/") or rel.startswith(".."):
+                        continue          # not repo-relative: unindexable
+                    index[posixpath.normpath(rel)] = \
+                        posixpath.normpath(rel)
         except Exception:  # noqa: BLE001 — best-effort
             index = {}
         self._cc_path_index = index
