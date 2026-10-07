@@ -24253,17 +24253,22 @@ class Orchestrator:
 
     def _tracked_files_index(self) -> set[str]:
         """The repo's tracked paths (git ls-files), cached per session
-        — the known-file set for the ../-run resolver."""
+        — the known-file set for the ../-run resolver. A git failure
+        yields an EMPTY set (the resolver then declines every ../ run
+        — the safe direction), never an exception into the intake."""
         cached = getattr(self, "_tracked_files", None)
         if cached is not None:
             return cached
         import subprocess
 
-        proc = subprocess.run(
-            ["git", "-C", str(self.git.repo), "ls-files"],
-            capture_output=True, text=True, timeout=30)
-        files = {ln.replace("\\", "/")
-                 for ln in (proc.stdout or "").splitlines() if ln}
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(self.git.repo), "ls-files"],
+                capture_output=True, text=True, timeout=30)
+            files = {ln.replace("\\", "/")
+                     for ln in (proc.stdout or "").splitlines() if ln}
+        except Exception:  # noqa: BLE001 — the intake must not crash
+            files = set()
         self._tracked_files = files
         return files
 

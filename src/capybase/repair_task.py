@@ -334,9 +334,10 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
         budget = MAX_PROMPT_CHARS
         if rung_note:
             budget -= len(rung_note) + 1
+        # trim the large sections (the delimiter lines are naturally
+        # short and never reach this branch)
         for i, part in enumerate(parts):
-            if len(part) > 2000 and "<<<UNTRUSTED SOURCE END" not in \
-                    part[:80]:
+            if len(part) > 2000:
                 parts[i] = part[:max(200, budget // len(parts))] + \
                     "\n... (snippet truncated)"
                 prompt = "\n".join(parts)
