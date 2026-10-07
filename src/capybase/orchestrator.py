@@ -24876,48 +24876,188 @@ class Orchestrator:
 
     def _causal_model_repair(self, cluster, graph, roots, cand_texts,
                              target_texts):
-        """P36's model task: only when determinism declined. The typed
-        proposal is applied under the guards; a malformed response is
-        an honest decline (never an edit)."""
+        """P36's model task, now P68's HIERARCHICAL routing. Rung 1
+        (choose among deterministic plans) is the P63 portfolio
+        chooser and runs before this method is ever reached. The
+        model-side ladder: rung 2 fills a deterministic template's
+        parameter; rung 3 produces a bounded typed plan (no FREEFORM);
+        rung 4 exact REPLACE_REGION operations; rung 5 whole-file
+        FREEFORM. The first rung producing an application wins — most
+        models should rarely reach 5 (a weak model may synthesize
+        poorly and still fill parameters or choose reliably). Every
+        rung's output flows through the same plan verifier
+        downstream; a malformed response is an honest decline (never
+        an edit)."""
         client = getattr(getattr(self, "resolution_engine", None),
                          "client", None)
         if client is None or not callable(getattr(client, "complete",
                                                  None)):
             return []
         from capybase.repair_task import (
-            apply_typed_transform, build_repair_prompt,
-            parse_transform_response)
+            RUNG_NOTES, TYPED_KINDS, apply_typed_transform,
+            build_repair_prompt, parse_transform_response)
 
         diag = next((d for d in roots
                      if f"D{roots.index(d)}:{d.path or '?'}:"
                      f"{(d.symbol or '')[:40]}" == cluster.diagnostic), None)
         if diag is None:
             return []
-        prompt = build_repair_prompt(cluster, diag)
-        try:
-            resp = client.complete(
-                messages=[{"role": "user", "content": prompt}],
-                model=self.config.model.model, temperature=0.2,
-                max_tokens=4096, json_mode=True)
-        except Exception as exc:  # noqa: BLE001 — the model is best-effort
+
+        def attempt(rung: int, name: str, kinds, *, note=None):
+            prompt = build_repair_prompt(
+                cluster, diag, allowed_kinds=kinds, rung_note=note)
+            try:
+                resp = client.complete(
+                    messages=[{"role": "user", "content": prompt}],
+                    model=self.config.model.model, temperature=0.2,
+                    max_tokens=4096, json_mode=True)
+            except Exception as exc:  # noqa: BLE001 — best-effort
+                self.journal.emit(
+                    "causal_repair_model_error",
+                    {"rung": rung, "error": str(exc)[:120]},
+                    step_index=self.step)
+                return None
+            tt = parse_transform_response(
+                getattr(resp, "text", "") or "", allowed_kinds=kinds)
+            if tt is None:
+                self.journal.emit(
+                    "causal_repair_model_declined",
+                    {"rung": rung, "reason": "unparseable or "
+                                             "out-of-vocabulary proposal"},
+                    step_index=self.step)
+                return None
+            app, reason = apply_typed_transform(
+                tt, cluster, graph, cand_texts)
+            if app is None:
+                self.journal.emit(
+                    "causal_repair_model_declined",
+                    {"rung": rung, "reason": reason[:120]},
+                    step_index=self.step)
+                return None
             self.journal.emit(
-                "causal_repair_model_error",
-                {"error": str(exc)[:120]}, step_index=self.step)
-            return []
-        tt = parse_transform_response(getattr(resp, "text", "") or "")
-        if tt is None:
+                "causal_repair_model_rung",
+                {"rung": rung, "name": name, "accepted": True},
+                step_index=self.step)
+            return [app]
+
+        # --- rung 2: fill a deterministic template's parameter ----------
+        filled = self._model_template_fill(cluster, graph, diag,
+                                           cand_texts, client)
+        if filled:
+            return filled
+        # --- rung 3: the bounded typed kinds (FREEFORM withheld) --------
+        got = attempt(3, "typed_plan", TYPED_KINDS[:-1],
+                      note=RUNG_NOTES["typed"])
+        if got:
+            return got
+        # --- rung 4: exact REPLACE_REGION operations ---------------------
+        got = attempt(4, "replace_region", ("REPLACE_REGION",),
+                      note=RUNG_NOTES["replace_region"])
+        if got:
+            return got
+        # --- rung 5: whole-file FREEFORM (the budgeted last resort) ------
+        return attempt(5, "freeform", ("FREEFORM",),
+                       note=RUNG_NOTES["freeform"]) or []
+
+    def _model_template_fill(self, cluster, graph, diag, cand_texts,
+                             client):
+        """P68 rung 2: a PROVEN family whose pattern needs a parameter
+        (the non-literal added argument the deterministic layer must
+        not invent). The model fills ONLY that parameter; the
+        application is built DETERMINISTICALLY from the filled
+        template and flows through the same guards."""
+        from capybase.cluster_repair import (
+            RepairApplication, parse_suggestion)
+        from capybase.families import (
+            ARGUMENT_ADDITION, DEFAULT_ARG_INTRODUCTION, apply_pattern,
+            family_gate, mine_families, pattern_from_family)
+        families, _conflicts = mine_families(cluster.edits)
+        sug = parse_suggestion(diag.message or "")
+        for fam in families:
+            if fam.kind not in (ARGUMENT_ADDITION,
+                                DEFAULT_ARG_INTRODUCTION):
+                continue
+            if pattern_from_family(fam) is not None:
+                continue        # no fill needed — determinism handles it
+            proven, _gev = family_gate(fam, graph, cand_texts,
+                                       suggestion=sug,
+                                       edits=cluster.edits)
+            if not proven:
+                continue
+            prompt = (
+                "A merge-introduced regression needs one argument "
+                "added to a call. The candidate's own migration shows "
+                f"the transformation {fam.old!r} -> {fam.new!r}, but "
+                "the new argument's VALUE must come from the "
+                "surrounding code. Answer with STRICT JSON only: "
+                '{"fill": "<one simple expression: an identifier, '
+                'dotted/bracketed access, or a single call — no '
+                'commas, semicolons, or newlines>"}')
+            try:
+                resp = client.complete(
+                    messages=[{"role": "user", "content": prompt}],
+                    model=self.config.model.model, temperature=0.0,
+                    max_tokens=64, json_mode=True)
+            except Exception as exc:  # noqa: BLE001 — best-effort
+                self.journal.emit(
+                    "causal_repair_model_error",
+                    {"rung": 2, "error": str(exc)[:120]},
+                    step_index=self.step)
+                return []
+            import json as _json
+            text = (getattr(resp, "text", "") or "").strip()
+            d = None
+            try:
+                d = _json.loads(text)
+            except Exception:
+                decoder = _json.JSONDecoder()
+                for i, ch in enumerate(text):
+                    if ch != "{":
+                        continue
+                    try:
+                        d, _ = decoder.raw_decode(text, i)
+                        break
+                    except Exception:
+                        continue
+            fill = d.get("fill") if isinstance(d, dict) else None
+            if not isinstance(fill, str) or not fill.strip():
+                self.journal.emit(
+                    "causal_repair_model_declined",
+                    {"rung": 2, "reason": "no usable fill"},
+                    step_index=self.step)
+                return []
+            pat = pattern_from_family(fam, fill=fill.strip())
+            if pat is None:
+                self.journal.emit(
+                    "causal_repair_model_declined",
+                    {"rung": 2, "reason": "the fill failed the "
+                                          "template's grammar"},
+                    step_index=self.step)
+                return []
+            text_file = cand_texts.get(diag.path or "", "")
+            new_text, changed, pairs, _why = apply_pattern(text_file,
+                                                           pat)
+            if new_text is None:
+                self.journal.emit(
+                    "causal_repair_model_declined",
+                    {"rung": 2,
+                     "reason": f"the filled template matched nothing "
+                               f"({_why[:80]})"},
+                    step_index=self.step)
+                return []
             self.journal.emit(
-                "causal_repair_model_declined",
-                {"reason": "unparseable proposal"}, step_index=self.step)
-            return []
-        app, reason = apply_typed_transform(
-            tt, cluster, graph, cand_texts)
-        if app is None:
-            self.journal.emit(
-                "causal_repair_model_declined",
-                {"reason": reason[:120]}, step_index=self.step)
-            return []
-        return [app]
+                "causal_repair_model_rung",
+                {"rung": 2, "name": "template_fill", "accepted": True,
+                 "fill": fill.strip()[:40]},
+                step_index=self.step)
+            return [RepairApplication(
+                file=diag.path, new_text=new_text,
+                mechanism=f"template_fill_{fam.kind.lower()}",
+                evidence=(f"model filled the deterministic template "
+                          f"{pat.old!r} -> {pat.new!r}",
+                          f"family provenance: {pat.source}"),
+                changed_lines=changed, rewrites=pairs)]
+        return []
 
     def _run_tests(self, label: str, result: StepResult, *,
                    causal_decides: bool = True) -> bool:

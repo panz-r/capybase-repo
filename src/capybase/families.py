@@ -68,6 +68,13 @@ _LITERAL_ARG_RE = re.compile(
     r"|True|False|None|true|false|null|nullptr|nullptr_t"
     r")$")
 
+#: P68 rung 2: the template-fill's grammar — an identifier/dotted/
+#: indexed expression with at most one simple call; no newlines,
+#: semicolons, commas, or assignment operators (the fill becomes part
+#: of the new shape verbatim, so the grammar IS the guard).
+_FILL_VALUE_RE = re.compile(
+    r"^[A-Za-z_][\w.\[\]]*(?:\([^()\n]*\))?$")
+
 
 def _split_args(args: str) -> list[str]:
     """Top-level comma split, respecting nesting and quotes."""
@@ -526,8 +533,8 @@ def _generalize_call(shape: str) -> tuple[str, list[str]] | None:
     return f"{pre}{recv_part}{gd['name']}({', '.join(names)}){post}", names
 
 
-def _align_gen(oa: list[str], na: list[str], *, literal_check: bool) \
-        -> tuple[str, str] | None:
+def _align_gen(oa: list[str], na: list[str], *, literal_check: bool,
+               fill: str | None = None) -> tuple[str, str] | None:
     """Position-wise generalization of two argument lists: shared
     tokens become $aN; an extra token in ``na`` stays literal (the
     API's new value — checked against the literal grammar for CALL
@@ -559,7 +566,13 @@ def _align_gen(oa: list[str], na: list[str], *, literal_check: bool) \
         else:
             return None
         if literal_check and not _LITERAL_ARG_RE.match(extra):
-            return None                 # never invent a call argument
+            # never INVENT a call argument — P68 rung 2 lets the model
+            # FILL the template's parameter, but only with a validated
+            # simple expression
+            if fill is None or not _FILL_VALUE_RE.match(fill) or \
+                    len(fill) > MAX_SHAPE_LEN:
+                return None
+            extra = fill
         vars_ = [f"$a{i + 1}" for i in range(len(oa))]
         new_parts = ([extra] + vars_) if front else (vars_ + [extra])
         return ", ".join(vars_), ", ".join(new_parts)
@@ -576,7 +589,8 @@ def _align_gen(oa: list[str], na: list[str], *, literal_check: bool) \
     return None
 
 
-def pattern_from_family(family: TransformationFamily) \
+def pattern_from_family(family: TransformationFamily, *,
+                        fill: str | None = None) \
         -> TransformationPattern | None:
     """Generalize a family's exemplar into a typed pattern — per-kind
     structural anti-unification. None when the kind is exact-only
@@ -607,7 +621,7 @@ def pattern_from_family(family: TransformationFamily) \
                     mo.group("post") == mn.group("post"):
                 gen = _align_gen(_split_args(mo.group("args")),
                                  _split_args(mn.group("args")),
-                                 literal_check=True)
+                                 literal_check=True, fill=fill)
                 if gen:
                     built = (f"{mo.group('pre')}{mo.group('recv')}."
                              f"{mo.group('name')}({gen[0]})"
@@ -620,7 +634,7 @@ def pattern_from_family(family: TransformationFamily) \
                     bo.group("post") == bn.group("post"):
                 gen = _align_gen(_split_args(bo.group("args")),
                                  _split_args(bn.group("args")),
-                                 literal_check=True)
+                                 literal_check=True, fill=fill)
                 if gen:
                     built = (f"{bo.group('pre')}{bo.group('name')}"
                              f"({gen[0]}){bo.group('post')}",

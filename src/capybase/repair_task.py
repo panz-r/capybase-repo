@@ -117,12 +117,42 @@ Use FREEFORM only when no typed kind can express the repair.
 """
 
 
+#: P68: the rung-specific closing instructions — the hierarchical
+#: routing narrows the vocabulary as it escalates.
+RUNG_NOTES = {
+    "typed": "Answer with ONE of the listed typed kinds. FREEFORM is "
+             "NOT available at this level.",
+    "replace_region": ("Answer with kind REPLACE_REGION only: quote the "
+                       "old_text VERBATIM from the file (exact bytes, "
+                       "whitespace included) and keep new_text minimal."),
+    "freeform": "Answer with kind FREEFORM: the complete repaired file "
+                "(it is DECLINED if it changes more than "
+                f"{FREEFORM_MAX_DIFF_LINES} lines).",
+}
+
+
 def build_repair_prompt(cluster: RepairCluster, diagnostic,
                         *, obligation_notes: dict[str, str] | None = None,
-                        commit_diff: str = "") -> str:
+                        commit_diff: str = "",
+                        allowed_kinds: tuple[str, ...] | None = None,
+                        rung_note: str | None = None) -> str:
     """Assemble the R5-shaped repair prompt from the cluster's own
-    evidence — in-cluster content only."""
-    parts = [_PROMPT_HEADER]
+    evidence — in-cluster content only. P68: ``allowed_kinds`` narrows
+    the vocabulary contract (the hierarchical routing escalates through
+    narrowing rungs); ``rung_note`` replaces the trailing FREEFORM
+    guidance when the rung has its own."""
+    header = _PROMPT_HEADER
+    if allowed_kinds is not None:
+        import re as _re
+
+        full = " | ".join(TYPED_KINDS)
+        narrow = " | ".join(allowed_kinds)
+        header = header.replace(full, narrow)
+        if "FREEFORM" not in allowed_kinds:
+            header = _re.sub(
+                r"Use FREEFORM only when no typed kind can express the "
+                r"repair\.\n?", "", header)
+    parts = [header]
 
     parts.append("## The replay obligation this repair must preserve")
     if cluster.obligations:
@@ -157,6 +187,8 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
     parts.append("\n## The symbols involved")
     parts.append(", ".join(cluster.symbols) or "(none)")
     parts.append("\nPropose the minimal repair now, as the JSON object.")
+    if rung_note:
+        parts.append(rung_note)
     return "\n".join(parts)
 
 
@@ -164,13 +196,19 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
 # The response
 # ---------------------------------------------------------------------------
 
-def parse_transform_response(text: str) -> TypedTransform | None:
+def parse_transform_response(text: str, *,
+                             allowed_kinds: tuple[str, ...] | None = None
+                             ) -> TypedTransform | None:
     """Parse the JSON object — robust to fenced blocks AND trailing
     prose containing braces (scanned with raw_decode from each ``{``,
     first valid object wins); None on anything malformed or a kind
-    outside the vocabulary — garbage never becomes an edit."""
+    outside the vocabulary — garbage never becomes an edit. P68:
+    ``allowed_kinds`` narrows the accepted vocabulary (a rung-3
+    response carrying FREEFORM declines — the routing's discipline is
+    enforced at parse, not just in the prompt)."""
     if not text:
         return None
+    kinds = allowed_kinds if allowed_kinds is not None else TYPED_KINDS
     decoder = json.JSONDecoder()
     for i, ch in enumerate(text):
         if ch != "{":
@@ -179,7 +217,7 @@ def parse_transform_response(text: str) -> TypedTransform | None:
             d, _ = decoder.raw_decode(text, i)
         except json.JSONDecodeError:
             continue
-        if not isinstance(d, dict) or d.get("kind") not in TYPED_KINDS:
+        if not isinstance(d, dict) or d.get("kind") not in kinds:
             continue
         lines = d.get("lines") or []
         if not isinstance(lines, list) or \
