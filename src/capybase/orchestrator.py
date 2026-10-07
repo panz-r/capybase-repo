@@ -24691,7 +24691,8 @@ class Orchestrator:
                 # point (scope, preimage/no-op, spans, obligations,
                 # budgets, paths). One invalid operation rejects the
                 # ENTIRE plan; nothing has been written yet.
-                plan_reasons = verify_plan(plan, cand_texts, edits)
+                plan_reasons = verify_plan(plan, cand_texts, edits,
+                                           repo=self.git.repo)
                 if plan_reasons:
                     self.journal.emit(
                         "causal_repair_plan_rejected",

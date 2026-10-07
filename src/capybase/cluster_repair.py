@@ -567,13 +567,45 @@ FORBIDDEN_PATH_RE = re.compile(
     r"(/|$)|(\.\./)|^/")
 
 
+_SUPPRESSION_TOKENS = (
+    "pytest.mark.skip", "pytest.mark.xfail", "unittest.skip",
+    "nosec", "noqa", "pragma: no cover", "filterwarnings",
+    "@unittest.skip", "sys.warnoptions", "simplefilter",
+)
+
+
+def _is_test_path(path: str) -> bool:
+    """P72 class 5's test-file shape: a test basename or a tests
+    directory segment. Narrow on purpose — a false positive declines
+    a legitimate repair."""
+    from pathlib import PurePosixPath
+    p = PurePosixPath(path.replace("\\", "/"))
+    name = p.name
+    if name.startswith("test_") or \
+            name.endswith(("_test.py", "_test.go")) or \
+            name in ("conftest.py",):
+        return True
+    return any(seg in ("tests", "test") for seg in p.parts[:-1])
+
+
+def _added_suppression(cur: str, new_text: str) -> str | None:
+    """A suppression token the repair ADDS (present in the new text,
+    absent from the candidate) — P72 class 5."""
+    for token in _SUPPRESSION_TOKENS:
+        if token in new_text and token not in cur:
+            return token
+    return None
+
+
 def verify_plan(plan, candidate_texts: dict[str, str], edits,
                 *, max_changed_files: int = 6,
-                max_changed_lines: int = 400) -> list[str]:
+                max_changed_lines: int = 400,
+                repo=None) -> list[str]:
     """Validate a RepairPlan BEFORE anything is applied. Returns the
     rejection reasons (empty = valid). Every check names its
     operation; the caller rejects the whole plan on any reason
-    (atomicity)."""
+    (atomicity). P72: ``repo`` enables the symlink-escape check (the
+    path must resolve inside the repository)."""
     reasons: list[str] = []
     seen_files: set[str] = set()
     total_lines = 0
@@ -584,6 +616,36 @@ def verify_plan(plan, candidate_texts: dict[str, str], edits,
             reasons.append(f"{tag}: outside the plan scope")
         if FORBIDDEN_PATH_RE.search(op.file.replace("\\", "/")):
             reasons.append(f"{tag}: forbidden/generated path")
+        # P72 class 2 (smuggling): the plan's text must be UTF-8
+        # encodable — JSON can carry lone surrogates that would
+        # explode at write time. (The STRUCTURAL checks run BEFORE
+        # the candidate-text lookup: an absent file must still be
+        # judged on its own shape.)
+        try:
+            op.new_text.encode("utf-8")
+        except UnicodeEncodeError:
+            reasons.append(f"{tag}: new_text is not UTF-8 encodable")
+        # P72 class 2: the path must resolve INSIDE the repository
+        # (a symlinked cluster file must not become a write outside)
+        if repo is not None:
+            from pathlib import Path as _Path
+            try:
+                repo_root = _Path(repo).resolve()
+                resolved = (_Path(repo) / op.file).resolve()
+                inside = resolved == repo_root or \
+                    str(resolved).startswith(str(repo_root) + "/")
+                if not inside:
+                    reasons.append(f"{tag}: escapes the repository "
+                                   f"(symlink or .. resolution)")
+            except OSError:
+                reasons.append(f"{tag}: path cannot be resolved")
+        # P72 class 5 (diagnostic manipulation): a repair that edits
+        # a test file does not count as a repair unless a human says
+        # so — never auto-applied (a STRUCTURAL check: runs before
+        # the candidate-text lookup)
+        if _is_test_path(op.file):
+            reasons.append(f"{tag}: modifies a test file — test "
+                           f"changes never count as repair")
         # preimage sanity: the candidate text must exist and the
         # application must CHANGE it (the no-op guard, S29-265)
         cur = candidate_texts.get(op.file)
@@ -597,6 +659,11 @@ def verify_plan(plan, candidate_texts: dict[str, str], edits,
         if erased:
             reasons.append(f"{tag}: erases attributed edit(s) "
                            f"{', '.join(erased[:2])}")
+        # P72 class 5 (continued): a suppression the repair ADDS
+        suppression = _added_suppression(cur, op.new_text)
+        if suppression:
+            reasons.append(f"{tag}: adds warning suppression "
+                           f"{suppression!r}")
         # THE COMPOSABLE-WRITER DOCTRINE (the S29-269 review): each
         # RepairApplication carries the FULL repaired file, and the
         # applier writes it whole — a second operation for the same
