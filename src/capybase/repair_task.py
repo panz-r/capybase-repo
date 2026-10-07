@@ -111,9 +111,9 @@ Answer with STRICT JSON, one object (fill only the fields your kind uses):
  "code": "<only for FREEFORM: the complete repaired file>",
  "rationale": "<one line>"}
 
-Use FREEFORM only when no typed kind can express the repair. A FREEFORM
-rewrite is DECLINED when it changes more than 40 lines — narrow it or
-use a typed kind.
+Use FREEFORM only when no typed kind can express the repair.
+""" + f"""A FREEFORM rewrite is DECLINED when it changes more than \
+{FREEFORM_MAX_DIFF_LINES} lines — narrow it or use a typed kind.
 """
 
 
@@ -314,9 +314,9 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
         # applies downstream — every application flows through it.
         if not tt.code.strip():
             return None, "FREEFORM needs the complete repaired file"
+        new_lines = tt.code.splitlines()
         matcher = difflib.SequenceMatcher(
-            autojunk=False, a=text.splitlines(),
-            b=tt.code.splitlines())
+            autojunk=False, a=text.splitlines(), b=new_lines)
         added = removed = 0
         touched: list[int] = []
         for tag, i1, i2, j1, j2 in matcher.get_opcodes():
@@ -324,7 +324,13 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
                 continue
             removed += i2 - i1
             added += j2 - j1
-            touched.extend(range(j1 + 1, j2 + 1))
+            if j2 > j1:
+                touched.extend(range(j1 + 1, j2 + 1))
+            else:
+                # a pure deletion: the audit names the seam — the
+                # position in the new text where content was removed
+                # (the plan verifier requires declared changed lines)
+                touched.append(min(j1 + 1, len(new_lines)) or 1)
         if added + removed > FREEFORM_MAX_DIFF_LINES:
             return None, (f"FREEFORM diff exceeds the budget "
                           f"({added + removed} changed lines > "

@@ -337,7 +337,7 @@ def verify_plan(plan, candidate_texts: dict[str, str], edits,
     operation; the caller rejects the whole plan on any reason
     (atomicity)."""
     reasons: list[str] = []
-    file_lines: dict[str, list[set[int]]] = {}
+    seen_files: set[str] = set()
     total_lines = 0
     for op in plan.operations:
         tag = f"{op.file} ({op.mechanism})"
@@ -359,19 +359,26 @@ def verify_plan(plan, candidate_texts: dict[str, str], edits,
         if erased:
             reasons.append(f"{tag}: erases attributed edit(s) "
                            f"{', '.join(erased[:2])}")
-        # the changed-line bookkeeping (overlap + budget)
+        # THE COMPOSABLE-WRITER DOCTRINE (the S29-269 review): each
+        # RepairApplication carries the FULL repaired file, and the
+        # applier writes it whole — a second operation for the same
+        # file would silently clobber the first. One operation per
+        # file per plan; a later root's same-file repair is deferred
+        # at the builder and re-attempts next round (the loop's
+        # self-heal), never lost.
+        if op.file in seen_files:
+            reasons.append(f"{tag}: multiple operations for {op.file} "
+                           f"in one plan (each operation carries the "
+                           f"full file; only one is composable)")
+            continue
+        seen_files.add(op.file)
+        # the changed-line bookkeeping (the line budget)
         lines = set(op.changed_lines)
         if not lines:
             reasons.append(f"{tag}: declares no changed lines")
-        for other in file_lines.get(op.file, []):
-            if lines & other:
-                reasons.append(f"{tag}: overlapping spans with another "
-                               f"operation in {op.file}")
-                break
-        file_lines.setdefault(op.file, []).append(lines)
         total_lines += len(lines)
-    if len(file_lines) > max_changed_files:
-        reasons.append(f"file budget exceeded: {len(file_lines)} files "
+    if len(seen_files) > max_changed_files:
+        reasons.append(f"file budget exceeded: {len(seen_files)} files "
                        f"> {max_changed_files}")
     if total_lines > max_changed_lines:
         reasons.append(f"change budget exceeded: {total_lines} lines "

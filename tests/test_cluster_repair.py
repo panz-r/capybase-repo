@@ -475,26 +475,25 @@ def test_verify_rejects_no_ops():
     assert any("no-op" in r for r in reasons)
 
 
-def test_verify_rejects_overlapping_spans():
-    """Two operations touching the same file with intersecting changed
-    lines reject the ENTIRE plan (atomicity)."""
+def test_verify_rejects_multiple_ops_per_file():
+    """The composable-writer doctrine (the S29-269 review): each
+    RepairApplication carries the FULL repaired file and the applier
+    writes it whole — a second operation for the same file would
+    silently clobber the first. Overlapping or disjoint, the plan
+    rejects; the deferred root re-attempts next round."""
     from capybase.cluster_repair import build_repair_plan, verify_plan
-    ops = [_op(new="a\nb\nc\n", lines=(1, 2)),
-           _op(new="a\nB\nc\n", lines=(2, 3), mech="m2")]
-    plan = build_repair_plan(ops, origin="deterministic",
-                             scope=("caller.py",), expected_effect="e")
     texts = {"caller.py": "a\nb\nc\n"}
-    reasons = verify_plan(plan, texts, [])
-    assert any("overlapping spans" in r for r in reasons)
-
-
-def test_verify_allows_disjoint_same_file_ops():
-    from capybase.cluster_repair import build_repair_plan, verify_plan
-    ops = [_op(new="A2\nb\nc\n", lines=(1,)),
-           _op(new="a\nb\nC3\n", lines=(3,), mech="m2")]
-    plan = build_repair_plan(ops, origin="deterministic",
-                             scope=("caller.py",), expected_effect="e")
-    assert verify_plan(plan, {"caller.py": "a\nb\nc\n"}, []) == []
+    overlapping = [_op(new="a\nb\nc\n", lines=(1, 2)),
+                   _op(new="a\nB\nc\n", lines=(2, 3), mech="m2")]
+    disjoint = [_op(new="A2\nb\nc\n", lines=(1,)),
+                _op(new="a\nb\nC3\n", lines=(3,), mech="m2")]
+    for ops in (overlapping, disjoint):
+        plan = build_repair_plan(ops, origin="deterministic",
+                                 scope=("caller.py",),
+                                 expected_effect="e")
+        reasons = verify_plan(plan, texts, [])
+        assert any("multiple operations for caller.py" in r
+                   for r in reasons), ops
 
 
 def test_verify_enforces_budgets():

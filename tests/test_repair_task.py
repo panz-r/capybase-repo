@@ -281,6 +281,31 @@ def test_p59_freeform_rides_the_plan_verifier():
     assert any("no-op" in r for r in reasons)
 
 
+def test_p59_freeform_pure_deletion_declares_the_seam():
+    """The S29-269 review's interaction find: a payload that only
+    DELETES lines produces no new-text line numbers from the opcodes —
+    the old touched-set left the application with no declared changed
+    lines and the plan verifier's presence check rejected an otherwise
+    valid repair. The deletion now declares its seam line, and the
+    plan verifies clean end to end."""
+    from capybase.cluster_repair import build_repair_plan, verify_plan
+    cluster, g, _, texts, _ = _duckdb()
+    lines = [f"line {i}" for i in range(1, 21)]
+    big = dict(texts)
+    big["caller.py"] = "\n".join(lines) + "\n"
+    tt = TypedTransform(kind="FREEFORM", file="caller.py",
+                        code="\n".join(lines[:6]) + "\n",
+                        rationale="drop the stale block")
+    app, reason = apply_typed_transform(tt, cluster, g, big)
+    assert app is not None, reason          # +0/-14, within the budget
+    assert app.changed_lines == (6,)        # the seam, declared
+    plan = build_repair_plan([app], origin="model",
+                             scope=tuple(sorted(cluster.file_paths)),
+                             expected_effect="eliminate D0")
+    assert plan is not None
+    assert verify_plan(plan, big, []) == []
+
+
 
 def test_parse_survives_trailing_prose_with_braces():
     """A valid object followed by model prose containing braces must

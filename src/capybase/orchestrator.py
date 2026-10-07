@@ -24584,6 +24584,7 @@ class Orchestrator:
 
                 kept = []
                 kept_origins = []
+                seen_repair_files: set[str] = set()
                 for i, a in enumerate(applications):
                     reverted = repair_erases_edits(a, edits)
                     if reverted:
@@ -24594,6 +24595,22 @@ class Orchestrator:
                              "erased_edits": reverted[:3]},
                             step_index=self.step)
                         continue
+                    # the composable-writer doctrine (the S29-269
+                    # review): each application carries the FULL
+                    # repaired file — a second operation for the same
+                    # file would clobber the first at apply time.
+                    # Defer it honestly; that root re-attempts next
+                    # round (verify_plan enforces the same doctrine).
+                    if a.file in seen_repair_files:
+                        self.journal.emit(
+                            "causal_repair_deferred",
+                            {"round": state.rounds + 1, "file": a.file,
+                             "mechanism": a.mechanism,
+                             "reason": "one operation per file per "
+                                       "plan; re-attempts next round"},
+                            step_index=self.step)
+                        continue
+                    seen_repair_files.add(a.file)
                     kept.append(a)
                     kept_origins.append(app_origins[i])
                 applications = kept
