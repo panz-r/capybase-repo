@@ -25167,6 +25167,7 @@ class Orchestrator:
             # the same-file multi-edit shape) — a silent half-plan via
             # the deferral pass would hide the model's intent.
             apps = []
+            fillin_used = None
             plan_files: set[str] = set()
             for idx, tt in enumerate(ops):
                 if tt.file in plan_files:
@@ -25182,11 +25183,20 @@ class Orchestrator:
                     return None
                 app, reason = apply_typed_transform(
                     tt, cluster, graph, cand_texts)
+                if app is None and tt.kind == "REPLACE_REGION" and \
+                        "needs old_text" in reason:
+                    # P77: the old_text FILL-IN ladder — ground the
+                    # preimage against the cluster's OWN literal lines
+                    app, fillin_used = self._replace_region_ground(
+                        tt, cluster, graph, diag, cand_texts, client,
+                        rung)
                 if app is None:
                     self.journal.emit(
                         "causal_repair_model_declined",
                         {"rung": rung,
-                         "reason": f"operation {idx}: {reason[:100]}"},
+                         "reason": f"operation {idx}: {reason[:100]}"
+                         + (f" (fillin: {fillin_used})"
+                            if fillin_used else "")},
                         step_index=self.step)
                     return None
                 plan_files.add(tt.file)
@@ -25194,7 +25204,8 @@ class Orchestrator:
             self.journal.emit(
                 "causal_repair_model_rung",
                 {"rung": rung, "name": name, "accepted": True,
-                 "operations": len(apps)},
+                 "operations": len(apps),
+                 "fillin": fillin_used},
                 step_index=self.step)
             return apps
 
@@ -25227,6 +25238,99 @@ class Orchestrator:
         # no prerequisite — routing() always allows it) ------------------
         return attempt(5, "freeform", ("FREEFORM",),
                        note=RUNG_NOTES["freeform"]) or []
+
+    def _replace_region_ground(self, tt, cluster, graph, diag,
+                               cand_texts, client, rung):
+        """P77: ground a preimage-less REPLACE_REGION against the
+        cluster's OWN literal lines. Exactly one option -> auto-quote;
+        several -> ONE re-ask with the lines enumerated (the model
+        chooses, never invents); none or an ungroundable result ->
+        (None, 'declined'). Returns (application, marker)."""
+        from capybase.repair_task import (
+            TypedTransform, apply_typed_transform,
+            replace_region_fillins)
+        options = replace_region_fillins(
+            tt, cand_texts, getattr(diag, "path", None),
+            getattr(diag, "line", None))
+        if not options:
+            self.journal.emit(
+                "causal_repair_fillin",
+                {"rung": rung, "mode": "declined", "options": 0},
+                step_index=self.step)
+            return None, "declined"
+
+        def rebuilt(line_text):
+            return TypedTransform(
+                kind="REPLACE_REGION", file=tt.file,
+                old_text=line_text, new_text=tt.new_text,
+                rationale=tt.rationale)
+
+        if len(options) == 1:
+            path, ln, text = options[0]
+            app, _why = apply_typed_transform(
+                rebuilt(text), cluster, graph, cand_texts)
+            marker = "used" if app is not None else "declined"
+            self.journal.emit(
+                "causal_repair_fillin",
+                {"rung": rung, "mode": marker, "options": 1,
+                 "line": f"{path}:{ln}"[:60]},
+                step_index=self.step)
+            return (app, marker) if app is not None else (None, marker)
+        # several options: ONE re-ask, the model chooses among the
+        # literal lines (choosing precedes inventing)
+        import json as _json
+        lines = [f"{i}: {path}:{ln}: {text.strip()[:80]}"
+                 for i, (path, ln, text) in enumerate(options)]
+        prompt = ("Your REPLACE_REGION omitted old_text. The preimage "
+                  "is exactly one of these literal lines from the "
+                  "file:" + "\n".join(lines)
+                  + '\nAnswer with STRICT JSON only: '
+                    '{"choice": <index>}')
+        try:
+            resp = client.complete(
+                messages=[{"role": "user", "content": prompt}],
+                model=self.config.model.model, temperature=0.0,
+                max_tokens=64, json_mode=True)
+        except Exception as exc:  # noqa: BLE001 — best-effort
+            self.journal.emit(
+                "causal_repair_fillin",
+                {"rung": rung, "mode": "declined",
+                 "options": len(options), "error": str(exc)[:80]},
+                step_index=self.step)
+            return None, "declined"
+        text = (getattr(resp, "text", "") or "").strip()
+        d = None
+        try:
+            d = _json.loads(text)
+        except Exception:
+            decoder = _json.JSONDecoder()
+            for i, ch in enumerate(text):
+                if ch != "{":
+                    continue
+                try:
+                    d, _ = decoder.raw_decode(text, i)
+                    break
+                except Exception:
+                    continue
+        c = d.get("choice") if isinstance(d, dict) else None
+        if isinstance(c, bool) or not isinstance(c, int) or \
+                not 0 <= c < len(options):
+            self.journal.emit(
+                "causal_repair_fillin",
+                {"rung": rung, "mode": "declined",
+                 "options": len(options), "reason": "garbage choice"},
+                step_index=self.step)
+            return None, "declined"
+        path, ln, line_text = options[c]
+        app, _why = apply_typed_transform(
+            rebuilt(line_text), cluster, graph, cand_texts)
+        marker = "reask" if app is not None else "declined"
+        self.journal.emit(
+            "causal_repair_fillin",
+            {"rung": rung, "mode": marker, "options": len(options),
+             "line": f"{path}:{ln}"[:60]},
+            step_index=self.step)
+        return (app, marker) if app is not None else (None, marker)
 
     def _model_template_fill(self, cluster, graph, diag, cand_texts,
                              client):

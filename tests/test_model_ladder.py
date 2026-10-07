@@ -460,3 +460,117 @@ def test_same_file_multi_op_plan_declines_and_escalates(tmp_path):
     assert apps[0].new_text == "result = connect2('h')\n"
     asks = [p for p in client.prompts if "NOT a re-merge" in p]
     assert len(asks) == 3            # rung 3 plan, rung 4, rung 5
+
+
+# ---------------------------------------------------------------------------
+# P77 (S29-307): the old_text FILL-IN ladder — a preimage-less
+# REPLACE_REGION is grounded against the cluster's OWN literal lines
+# (auto-quote on one option; ONE enumerated re-ask on several; the
+# guards hold throughout).
+# ---------------------------------------------------------------------------
+
+def test_fillin_auto_quote_single_option(tmp_path):
+    """One literal option (the diagnostic's own line) -> auto-quoted:
+    the app applies with that line as the preimage, telemetry used."""
+    g, cluster, diags, texts, targets = _shape()
+    # the model names the kind but omits old_text; its new_text is the
+    # fixed line (the S29-306 baseline shape)
+    client = _RecordingClient([json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "new_text": "out = connect('h', 8080)",
+        "rationale": "the new port"})])
+    orch = _orch(tmp_path, client)
+    seen = []
+    orch.journal.emit = lambda et, p, **k: seen.append(
+        (et, dict(p))) if et == "causal_repair_fillin" else None
+    apps = orch._causal_model_repair(cluster, g, diags, texts, targets)
+    assert len(apps) == 1
+    a = apps[0]
+    # the fill-in grounded the preimage to the diagnostic's line
+    # (the rewrites pair IS the grounded grounding record)
+    assert a.rewrites == (("out = connect('h')",
+                           "out = connect('h', 8080)"),)
+    modes = [p["mode"] for _e, p in seen if p.get("mode")]
+    assert modes == ["used"]
+
+
+def test_fillin_reask_enumerates_and_applies(tmp_path):
+    """Several literal options -> ONE enumerated re-ask; the model's
+    index selects the line; the app applies; telemetry reask."""
+    g, cluster, diags, texts, targets = _shape()
+    texts2 = dict(texts)
+    texts2["caller.py"] = ("out = connect('h')\n"
+                           "aux = connect('h')\n")
+    client = _RecordingClient([
+        json.dumps({"kind": "REPLACE_REGION", "file": "caller.py",
+                    "new_text": "out = connect('h', 8080)",
+                    "rationale": "x"}),
+        json.dumps({"choice": 0}),
+    ])
+    orch = _orch(tmp_path, client)
+    apps = orch._causal_model_repair(cluster, g, diags, texts2,
+                                     targets)
+    assert len(apps) == 1
+    assert "connect('h', 8080)" in apps[0].new_text
+    asks = [p for p in client.prompts if "omitted old_text" in p]
+    assert len(asks) == 1               # exactly ONE re-ask
+    assert "0: caller.py:1:" in asks[0]
+
+
+def test_fillin_garbage_choice_declines(tmp_path):
+    """A garbage index on the re-ask is an honest decline — no line
+    is guessed, nothing applies."""
+    g, cluster, diags, texts, targets = _shape()
+    texts2 = dict(texts)
+    texts2["caller.py"] = "out = connect('h')\naux = connect('h')\n"
+    client = _RecordingClient([
+        json.dumps({"kind": "REPLACE_REGION", "file": "caller.py",
+                    "new_text": "out = connect('h', 8080)",
+                    "rationale": "x"}),
+        json.dumps({"choice": 99}),
+    ])
+    orch = _orch(tmp_path, client)
+    apps = orch._causal_model_repair(cluster, g, diags, texts2,
+                                     targets)
+    assert apps == []                   # the ladder escalated honestly
+
+
+def test_fillin_no_options_declines(tmp_path):
+    """No literal options (the diagnostic's line out of range and the
+    model's new_text sharing no identifier) -> the plain decline
+    stands. (A present diag line IS an option — the tool pointed at
+    it — so the empty case needs the line gone.)"""
+    g, cluster, diags, texts, targets = _shape()
+    far = [Diagnostic(tool="py", symbol="connect",
+                      path="caller.py", line=999,
+                      message="connect() missing 1 required "
+                              "positional argument: 'port'")]
+    client = _RecordingClient([json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "new_text": "zzz_unrelated_qq(1)",
+        "rationale": "x"})])
+    orch = _orch(tmp_path, client)
+    apps = orch._causal_model_repair(cluster, g, far, texts, targets)
+    assert apps == []
+
+
+def test_fillin_options_come_from_cluster_texts_only(tmp_path):
+    """The P72 structural rule at the fill-in layer: the options are
+    the CLUSTER's lines — a shared identifier with an outside file
+    never becomes a preimage."""
+    g, cluster, diags, texts, targets = _shape()
+    texts2 = dict(texts)
+    texts2["outside.py"] = "out = connect('h')  # the decoy\n"
+    client = _RecordingClient([json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "new_text": "out = connect('h', 8080)",
+        "rationale": "x"})])
+    orch = _orch(tmp_path, client)
+    apps = orch._causal_model_repair(cluster, g, diags, texts2,
+                                     targets)
+    assert len(apps) == 1
+    # the options are the OP'S FILE's lines only — the decoy file
+    # never enters the option set (single option: the diag line,
+    # auto-quoted)
+    assert "decoy" not in apps[0].new_text
+    assert apps[0].rewrites[0][0] == "out = connect('h')"

@@ -449,6 +449,63 @@ def parse_transform_plan(text: str, *,
 
 
 # ---------------------------------------------------------------------------
+# P77: the old_text FILL-IN ladder — a REPLACE_REGION response that
+# lacks old_text (or misses the preimage) is grounded against the
+# cluster's OWN literal lines when exactly one line matches
+# unambiguously (choosing precedes inventing); several options re-ask
+# ONCE with the lines enumerated. Fill-ins come from CLUSTER TEXTS
+# ONLY (the P72 structural rule); an ungroundable response declines.
+# ---------------------------------------------------------------------------
+
+_IDENT_RE_F = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
+_WORDY_STOP = {"return", "import", "from", "self", "None", "True",
+               "False", "def ", "class", "with", "while"}
+
+
+def replace_region_fillins(tt, cluster_texts, diag_path=None,
+                           diag_line=None, *, max_options: int = 6) \
+        -> list[tuple[str, int, str]]:
+    r"""The candidate's literal fill-in options for a preimage-less
+    REPLACE_REGION: (path, 1-based line, exact line text). Sources,
+    in priority order: the diagnostic's pointed-at line, then the
+    lines sharing the model's most distinctive identifier (the
+    longest \w{4,} token of new_text, stop-words excluded). Cluster
+    texts only; deduped by stripped text; capped."""
+    options: list[tuple[str, int, str]] = []
+    seen: set[str] = set()
+    ident = ""
+    for tok in sorted(set(_IDENT_RE_F.findall(tt.new_text or "")),
+                      key=len, reverse=True):
+        if tok not in _WORDY_STOP:
+            ident = tok
+            break
+    # the options come from THE OP'S FILE only — the model scoped
+    # the operation there, and a preimage from another file is not
+    # this operation's to replace (the P72 cluster rule at the
+    # line level)
+    if tt.file not in cluster_texts:
+        return []
+    lines = cluster_texts[tt.file].splitlines()
+    # (a) the diagnostic's pointed-at line (when it is this file's)
+    if diag_path == tt.file and diag_line:
+        if 1 <= diag_line <= len(lines):
+            text = lines[diag_line - 1]
+            if text.strip():
+                seen.add(text.strip())
+                options.append((tt.file, diag_line, text))
+    # (b) the lines sharing the distinctive identifier
+    if ident:
+        for i, ln in enumerate(lines, 1):
+            if len(options) >= max_options:
+                break
+            if ident in ln and ln.strip() and \
+                    ln.strip() not in seen:
+                seen.add(ln.strip())
+                options.append((tt.file, i, ln))
+    return options[:max_options]
+
+
+# ---------------------------------------------------------------------------
 # Guarded application (deterministic; the model only PROPOSES)
 # ---------------------------------------------------------------------------
 
