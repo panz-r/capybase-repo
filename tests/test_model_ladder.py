@@ -402,3 +402,61 @@ def test_multi_op_one_bad_operation_declines_all(tmp_path):
     assert apps[0].file == "caller.py"   # the ESCALATION's app only
     asks = [p for p in client.prompts if "NOT a re-merge" in p]
     assert len(asks) == 2                # the plan rung, then rung 4
+
+
+def test_scanner_skips_non_transform_dicts():
+    """The pre-P69 contract restored (the S29-289 review's regression
+    probe): a decodable but non-transform dict BEFORE the real
+    response is SKIPPED — first VALID object wins, not first object."""
+    from capybase.repair_task import parse_transform_plan, \
+        parse_transform_response
+    text = ('{"note": "thinking"} '
+            '{"kind": "UPDATE_CALL", "file": "f.py", '
+            '"old_call": "a()", "new_call": "b()"}')
+    tt = parse_transform_response(text)
+    assert tt is not None and tt.kind == "UPDATE_CALL"
+    ops = parse_transform_plan(text)
+    assert ops is not None and len(ops) == 1
+
+
+def test_same_file_multi_op_plan_declines_and_escalates(tmp_path):
+    """The S29-289 review's semantics find: two operations for the
+    SAME file cannot be composed (each carries the full file), and a
+    silent half-plan via the deferral pass would hide the model's
+    intent — the plan declines with the named reason and the ladder
+    escalates to rung 5, whose whole-file FREEFORM IS the same-file
+    multi-edit shape."""
+    def_edit = CandidateEdit(id="lib.py:1-1", file="lib.py", span=(1, 1),
+                             before="def connect(host):",
+                             after="def connect(host, port):",
+                             provenance="resolver")
+    texts = {"lib.py": C_LIB, "caller.py": C_CALLER}
+    targets = {"lib.py": T_LIB, "caller.py": T_CALLER}
+    diag = Diagnostic(tool="py", symbol="connect", path="caller.py",
+                      line=1,
+                      message="connect() missing 1 required positional "
+                              "argument: 'port'")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[def_edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:caller.py:connect",
+                                     candidate_texts=texts)
+    client = _RecordingClient([
+        json.dumps({"operations": [
+            {"kind": "REPLACE_REGION", "file": "caller.py",
+             "old_text": "out", "new_text": "result"},
+            {"kind": "REPLACE_REGION", "file": "caller.py",
+             "old_text": "connect", "new_text": "connect2"},
+        ]}),
+        "garbage {",                    # rung 4 declines
+        json.dumps({"kind": "FREEFORM", "file": "caller.py",
+                    "code": "result = connect2('h')\n",
+                    "rationale": "x"}),
+    ])
+    orch = _orch(tmp_path, client)
+    apps = orch._causal_model_repair(cluster, g, [diag], texts, targets)
+    # the ESCALATION's whole-file rewrite stands — not a half-plan
+    assert len(apps) == 1
+    assert apps[0].mechanism == "typed_FREEFORM"
+    assert apps[0].new_text == "result = connect2('h')\n"
+    asks = [p for p in client.prompts if "NOT a re-merge" in p]
+    assert len(asks) == 3            # rung 3 plan, rung 4, rung 5

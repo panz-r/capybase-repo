@@ -241,7 +241,9 @@ def _parse_transform_object(d, kinds) -> TypedTransform | None:
 
 def _first_json_object(text: str):
     """The robust scan: fenced blocks AND trailing prose containing
-    braces (raw_decode from each ``{``, first valid object wins)."""
+    braces (raw_decode from each ``{``, FIRST VALID object wins — a
+    decodable dict that is not a transform payload is SKIPPED and the
+    scan continues, the pre-P69 contract)."""
     decoder = json.JSONDecoder()
     for i, ch in enumerate(text):
         if ch != "{":
@@ -250,7 +252,7 @@ def _first_json_object(text: str):
             d, _ = decoder.raw_decode(text, i)
         except json.JSONDecodeError:
             continue
-        if isinstance(d, dict):
+        if isinstance(d, dict) and ("kind" in d or "operations" in d):
             return d
     return None
 

@@ -24929,9 +24929,25 @@ class Orchestrator:
             # P69: ATOMIC APPLICATION — every operation must pass its
             # own guard; one decline rejects the WHOLE plan (the loop
             # then verifies the surviving plan atomically too, so
-            # nothing is applied until the entire plan validates)
+            # nothing is applied until the entire plan validates).
+            # Same-file multi-op plans decline HONESTLY (the protocol
+            # cannot compose full-file rewrites; rung 5's FREEFORM is
+            # the same-file multi-edit shape) — a silent half-plan via
+            # the deferral pass would hide the model's intent.
             apps = []
+            plan_files: set[str] = set()
             for idx, tt in enumerate(ops):
+                if tt.file in plan_files:
+                    self.journal.emit(
+                        "causal_repair_model_declined",
+                        {"rung": rung,
+                         "reason": f"operation {idx} targets "
+                                   f"{tt.file} again — same-file "
+                                   f"multi-operation plans are not "
+                                   f"composable; use one operation or "
+                                   f"FREEFORM"},
+                        step_index=self.step)
+                    return None
                 app, reason = apply_typed_transform(
                     tt, cluster, graph, cand_texts)
                 if app is None:
@@ -24941,6 +24957,7 @@ class Orchestrator:
                          "reason": f"operation {idx}: {reason[:100]}"},
                         step_index=self.step)
                     return None
+                plan_files.add(tt.file)
                 apps.append(app)
             self.journal.emit(
                 "causal_repair_model_rung",
