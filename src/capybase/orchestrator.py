@@ -24431,6 +24431,63 @@ class Orchestrator:
             step_index=self.step)
         return conclusion, delta
 
+    def _snapshot_candidate_state(self, touched: list[str]) -> dict:
+        """P54: the pre-attempt candidate state — the INDEX tree OID
+        (write-tree; the resolution is staged by now) plus the touched
+        files' worktree bytes. The unit of transactional repair."""
+        import subprocess
+
+        tree = None
+        proc = subprocess.run(
+            ["git", "-C", str(self.git.repo), "write-tree"],
+            capture_output=True, text=True, timeout=30)
+        if proc.returncode == 0:
+            tree = proc.stdout.strip()
+        files: dict[str, bytes] = {}
+        for f in touched:
+            try:
+                files[f] = (Path(self.git.repo) / f).read_bytes()
+            except OSError:
+                files[f] = None
+        return {"tree": tree, "files": files}
+
+    def _restore_candidate_state(self, snapshot: dict,
+                                 touched: list[str]) -> None:
+        """P54: restore the exact pre-attempt state — index to the
+        snapshot tree, touched worktree files to their snapshot bytes,
+        touched files CREATED by the attempt deleted. byte/OID
+        identical is the contract (P58 property-tests it)."""
+        import subprocess
+
+        tree = snapshot.get("tree")
+        if tree:
+            subprocess.run(
+                ["git", "-C", str(self.git.repo), "read-tree", tree],
+                capture_output=True, text=True, timeout=30)
+            tracked = [f for f in touched if snapshot["files"].get(f)
+                       is not None]
+            if tracked:
+                subprocess.run(
+                    ["git", "-C", str(self.git.repo), "checkout-index",
+                     "-f", "--"] + tracked,
+                    capture_output=True, text=True, timeout=60)
+        for f in touched:
+            data = snapshot["files"].get(f)
+            try:
+                if data is None:
+                    target = Path(self.git.repo) / f
+                    if target.exists():
+                        target.unlink()      # created by the attempt
+                else:
+                    (Path(self.git.repo) / f).write_bytes(data)
+            except OSError:  # noqa: BLE001 — best-effort restore
+                continue
+        self.journal.emit(
+            "causal_repair_rolled_back",
+            {"touched": touched[:8],
+             "tree": (tree or "")[:12]},
+            step_index=self.step)
+
     def _try_causal_repair(self, result) -> bool:
         """P37 (S29-235): the bounded causal CEGIS loop — the cluster-
         aware repair after micro-CEGIS declines. For each ROOT new
@@ -24546,6 +24603,14 @@ class Orchestrator:
                         {"round": state.rounds + 1, "verdict": verdict},
                         step_index=self.step)
                     return False
+                # P54: the transactional boundary — snapshot before
+                # the first byte changes; every give-up path below
+                # restores exactly (success KEEPS the repaired state:
+                # the continue commits it).
+                snapshot = self._snapshot_candidate_state(
+                    [a.file for a in applications])
+                self._last_causal_snapshot = snapshot   # the outer
+                # except-handler restores from this if apply explodes
                 # apply + stage + re-gate the SAME command
                 for a in applications:
                     self.git.write_worktree_file(
@@ -24576,6 +24641,8 @@ class Orchestrator:
                      "progress": [list(prev_key), list(new_key)]},
                     step_index=self.step)
                 if ok:
+                    self._last_causal_snapshot = None   # kept: the
+                    # continue commits the repaired state
                     self.journal.emit(
                         "causal_repair_succeeded",
                         {"rounds": state.rounds}, step_index=self.step)
@@ -24584,6 +24651,8 @@ class Orchestrator:
                     return True
                 verdict2 = state.post_repair_verdict(new_key, prev_key)
                 if verdict2 != CONTINUE:
+                    self._restore_candidate_state(
+                        snapshot, [a.file for a in applications])
                     self.journal.emit(
                         "causal_repair_stalled",
                         {"round": state.rounds, "verdict": verdict2,
@@ -24596,6 +24665,13 @@ class Orchestrator:
                 prev_key = new_key
             return False
         except Exception as exc:  # noqa: BLE001 — fail-open, always
+            snap = getattr(self, "_last_causal_snapshot", None)
+            if snap:
+                try:
+                    self._restore_candidate_state(
+                        snap, sorted(snap.get("files", {})))
+                except Exception:  # noqa: BLE001 — restore is best-effort
+                    pass
             self.journal.emit(
                 "causal_repair_error",
                 {"error": str(exc)[:200]}, step_index=self.step)

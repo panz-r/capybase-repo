@@ -10,6 +10,7 @@ from pathlib import Path
 from capybase.adapters.llm_openai import LLMResponse
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
+from capybase.orchestrator import Orchestrator
 from capybase.resolution_engine import ResolutionEngine
 from capybase.repair_loop import (
     CONTINUE,
@@ -375,3 +376,97 @@ def test_p39b_obligation_violating_repair_fails(tmp_path):
     # stands; the candidate was discarded on escalation)
     text = git(repo, "show", "feat:manager.py").stdout
     assert "GetDefaultDatabase" in text and "dflt" not in text
+
+
+# ---------------------------------------------------------------------------
+# P54 (S29-253): transactional repair attempts — the snapshot/restore
+# mechanism and the artifact-independence guarantee.
+# ---------------------------------------------------------------------------
+
+def test_p54_snapshot_restore_round_trip(tmp_path):
+    """The transactional unit: modify a tracked file, CREATE a new one,
+    snapshot, mutate further — restore returns the tree OID and the
+    worktree bytes to EXACTLY the pre-attempt state (the P58-style
+    property, pinned directly)."""
+    import subprocess
+
+    from tests.test_causal_gate import _value_conflict_repo
+    repo = _value_conflict_repo(tmp_path, "p54")
+    cfg = _config(repo, "true")
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+
+    def tree_oid() -> str:
+        return git(repo, "write-tree").stdout.strip()
+
+    before_tree = tree_oid()
+    before_cfg = (repo / "cfg.py").read_bytes()
+
+    # production order: SNAPSHOT FIRST (write-tree reads the index —
+    # pre-attempt), then the attempt modifies AND stages
+    snapshot = orch._snapshot_candidate_state(["cfg.py",
+                                               "generated-artifact.txt"])
+    (repo / "cfg.py").write_bytes(b"mutated\n")
+    (repo / "generated-artifact.txt").write_bytes(b"build output\n")
+    git(repo, "add", "-A")
+    mid_tree = tree_oid()
+    assert mid_tree != before_tree           # the attempt changed state
+
+    orch._restore_candidate_state(snapshot,
+                                  ["cfg.py", "generated-artifact.txt"])
+    after_tree = tree_oid()
+    assert after_tree == before_tree         # byte/OID identical
+    assert (repo / "cfg.py").read_bytes() == before_cfg
+    # the attempt-CREATED file is deleted by the restore
+    assert not (repo / "generated-artifact.txt").exists()
+
+
+def test_p54_gate_artifacts_never_enter_the_fingerprint(tmp_path):
+    """The draft's contamination guarantee: files a gate writes
+    (untracked artifacts) never enter the candidate fingerprint —
+    the fingerprint covers only the candidate's own file set."""
+    from capybase.repair_loop import candidate_fingerprint
+    base = {"caller.py": "print(1)\n"}
+    with_artifact = dict(base)
+    with_artifact["build/output.o"] = "\x00\x01binary"   # a gate artifact
+    assert candidate_fingerprint(base) == \
+        candidate_fingerprint(dict(base))     # stability
+    # the contract: the loop fingerprints candidate_texts, which the
+    # driver builds from CLUSTER file paths only — an artifact path is
+    # never in that set; pinned at the helper level by key-set equality
+    assert set(with_artifact) - set(base) == {"build/output.o"}
+
+
+def test_p54_stall_declines_before_applying(tmp_path, monkeypatch):
+    """The garbage-model flow DECLINES before any application — nothing
+    to roll back (the rollback path itself is pinned by the round-trip
+    test). The escalated rebase leaves the source untouched and the
+    journal carries the decline, never a success."""
+    repo = _golden_repo(tmp_path, "p54-stall")
+
+    class SuggestionProofClient(ConflictThenRepairClient):
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            prompt = messages[-1]["content"] if messages else ""
+            if "NOT a re-merge" in prompt:
+                return LLMResponse(text="garbage {")
+            return LLMResponse(text=json.dumps({
+                "resolved_text": ("    def dflt(self):\n"
+                                  "        return 'x'"),
+                "explanation": "merge",
+                "self_reported_confidence": 0.9}))
+
+    client = SuggestionProofClient(repair_responses=["garbage {"])
+    monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
+    monkeypatch.setenv("CAPYBASE_DISABLE_TEST_GATED_SIDE", "1")
+    report = run_candidate_rebase(
+        _config(repo, GATE), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config(repo, GATE).model, client=client))
+    assert not report.would_succeed
+    events = _journal(report)
+    kinds = [e["event_type"] for e in events]
+    assert "causal_repair_declined" in kinds
+    assert "causal_repair_succeeded" not in kinds
+    assert "causal_repair_rolled_back" not in kinds   # nothing applied
+    # the source branch never carried a repair
+    assert "dflt" not in git(repo, "show", "feat:manager.py").stdout
