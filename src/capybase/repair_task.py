@@ -124,8 +124,11 @@ Use FREEFORM only when no typed kind can express the repair.
 #: P75/S29-302's defect class (a): the model-task prompt's HARD char
 #: budget — the assembled ask is bounded no matter what the cluster
 #: carries (the 105-root HTTP-400 class). The rung note (the JSON
-#: contract) always survives the trim.
-MAX_PROMPT_CHARS = 48_000
+#: contract) always survives the trim. THE GATE C CALIBRATION
+#: (S29-310): the configured endpoint 400s at ~31.5k chars — the
+#: original 48k bound was ABOVE the endpoint's real limit, so the
+#: budget drops to 24k (~25% headroom under the observed ceiling).
+MAX_PROMPT_CHARS = 24_000
 
 #: P69: the model protocol's operations[] hard max — deliberately LOW
 #: (the plan IR allows 6; the model gets 4). A repair spanning more
