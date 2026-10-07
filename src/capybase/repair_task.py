@@ -175,6 +175,12 @@ def parse_transform_response(text: str) -> TypedTransform | None:
         if not isinstance(lines, list) or \
                 not all(isinstance(n, int) and n > 0 for n in lines):
             lines = []
+        # a malformed occurrence DECLINES the whole response — a
+        # garbage value silently becoming 0 would mean replace-ALL
+        occurrence = d.get("occurrence") or 0
+        if isinstance(occurrence, bool) or \
+                not isinstance(occurrence, int) or occurrence < 0:
+            return None
         return TypedTransform(
             kind=d["kind"],
             file=str(d.get("file") or ""),
@@ -185,9 +191,9 @@ def parse_transform_response(text: str) -> TypedTransform | None:
             lines=tuple(lines),
             code=str(d.get("code") or ""),
             rationale=str(d.get("rationale") or "")[:200],
-        old_text=str(d.get("old_text") or ""),
-        new_text=str(d.get("new_text") or ""),
-        occurrence=int(d.get("occurrence") or 0))
+            old_text=str(d.get("old_text") or ""),
+            new_text=str(d.get("new_text") or ""),
+            occurrence=occurrence)
     return None
 
 
@@ -273,10 +279,11 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
             start = pos
         else:
             start = text.find(tt.old_text)
-            new_text = text[:start] + tt.new_text + \
-                text[start + len(tt.old_text):]
+            last = text.rfind(tt.old_text)
+            new_text = text.replace(tt.old_text, tt.new_text)
         start_line = text.count("\n", 0, start) + 1
-        end_line = start_line + tt.old_text.count("\n")
+        end_line = start_line + tt.old_text.count("\n") + \
+            (text.count("\n", start, last) if tt.occurrence == 0 else 0)
         return RepairApplication(
             file=tt.file, new_text=new_text,
             mechanism="typed_REPLACE_REGION",

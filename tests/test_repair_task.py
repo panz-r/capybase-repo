@@ -350,3 +350,20 @@ def _rr_cluster_with_texts(texts):
                            new_diagnostics=[diag])
     return (extract_repair_cluster(g, "D0:caller.py:x",
                                    candidate_texts=texts), g)
+
+
+def test_replace_region_malformed_occurrence_declines():
+    """A garbage occurrence value must decline the whole response —
+    it can never silently become 0 (replace-ALL)."""
+    assert parse_transform_response(
+        '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
+        '"new_text": "b", "occurrence": "two"}') is None
+    assert parse_transform_response(
+        '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
+        '"new_text": "b", "occurrence": true}') is None
+    assert parse_transform_response(
+        '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
+        '"new_text": "b", "occurrence": -2}') is None
+    assert parse_transform_response(
+        '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
+        '"new_text": "b", "occurrence": 2}') is not None
