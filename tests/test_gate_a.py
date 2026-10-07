@@ -237,3 +237,18 @@ def test_every_gate_a_property_has_a_pinned_home():
             content = path.read_text()
             assert f"def {test_name}(" in content, \
                 f"{prop}: home test {test_name} missing in {fname}"
+
+
+def test_hand_built_repeated_variable_pattern_declines():
+    """The S29-301 review's find: a pattern repeating a variable
+    cannot compile (duplicate group names) — apply_pattern declines
+    honestly instead of raising re.error out of the repair path."""
+    from capybase.families import TransformationPattern
+    bad = TransformationPattern(
+        kind="ARGUMENT_ADDITION", old="f($a1) + g($a1)",
+        new="f($a1, 0) + g($a1)", symbol="f", variables=("$a1",),
+        source="hand", family_old="f(x) + g(x)",
+        family_new="f(x, 0) + g(x)")
+    got, _c, _p, why = apply_pattern("f(1) + g(1)", bad)
+    assert got is None
+    assert "cannot compile" in why

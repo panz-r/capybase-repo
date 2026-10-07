@@ -721,7 +721,13 @@ def apply_pattern(text: str, pattern: TransformationPattern) \
     (one invalid site declines the WHOLE application — no partial
     transformations); the concrete (matched, replacement) pairs ride
     for the obligation guard."""
-    rx = _pattern_rx(pattern.old)
+    try:
+        rx = _pattern_rx(pattern.old)
+    except re.error:
+        # a hand-built pattern repeating a variable cannot compile
+        # (duplicate group names) — decline honestly, never crash
+        return None, (), (), ("the pattern repeats a variable and "
+                              "cannot compile")
     matches = list(rx.finditer(text))
     if not matches:
         return None, (), (), "the pattern matches nothing"
@@ -729,20 +735,15 @@ def apply_pattern(text: str, pattern: TransformationPattern) \
     for m in matches:
         caps: dict[str, str] = {}
         for name, val in m.groupdict().items():
-            v = (val or "").strip()
-            if not v:
+            # the strip is the EMPTINESS test only; the substitution
+            # uses the capture VERBATIM — a site's interior spacing
+            # is preserved (the transformation adds exactly the
+            # pattern's tokens and never normalizes the rest)
+            if not (val or "").strip():
                 return None, (), (), (f"empty capture ${name} — the "
                                       f"site is not a transformation "
                                       f"instance")
-            if name in caps and caps[name] != v:
-                return None, (), (), (f"inconsistent capture for "
-                                      f"${name} — declining")
-            # substitution uses the capture VERBATIM (the strip is
-            # the emptiness/consistency test only): a site's interior
-            # spacing is preserved — the transformation adds exactly
-            # the pattern's tokens and never normalizes the rest
             caps[name] = val or ""
-        caps = {k: caps[k] for k in caps}
         missing = set(_VAR_TOKEN_RE.findall(pattern.new)) - set(caps)
         if missing:
             # defense-in-depth for hand-built patterns: a variable
