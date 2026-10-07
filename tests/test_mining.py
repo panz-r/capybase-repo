@@ -105,7 +105,7 @@ def test_freeform_records_contribute_no_pairs():
 
 def test_promote_the_happy_path():
     rule = mine_patterns(_connect_records(), min_support=3)[0]
-    entry, reason = promote(rule, [])
+    entry, reason = promote(rule)
     assert entry is not None and reason == ""
     assert entry.pattern_new == "connect('$v2', 5432)"
     assert entry.promoted_by == "deterministic-pipeline"
@@ -118,7 +118,7 @@ def test_promote_the_law_an_llm_never_promotes():
         pattern_old="old($v1)", pattern_new="new($v1, nullptr)",
         mechanism="m", support=99, consistency=1.0,
         llm_proposed=True)
-    entry, reason = promote(rule, [])
+    entry, reason = promote(rule)
     assert entry is None
     assert "never PROMOTES" in reason
 
@@ -128,7 +128,7 @@ def test_promote_below_consistency_declines():
         pattern_old="connect('$v2')",
         pattern_new="connect('$v2', 5432)",
         mechanism="m", support=5, consistency=0.4)
-    entry, reason = promote(rule, [])
+    entry, reason = promote(rule)
     assert entry is None
     assert "consistency" in reason
 
@@ -138,7 +138,7 @@ def test_promote_below_consistency_declines():
 def test_registry_round_trip_and_corruption_tolerance(tmp_path):
     reg = RuleRegistry(tmp_path / "sub" / "registry.jsonl")
     rule = mine_patterns(_connect_records(), min_support=3)[0]
-    entry, _ = promote(rule, [])
+    entry, _ = promote(rule)
     reg.append(entry)
     with reg.path.open("a") as fh:
         fh.write("corrupt line\n")
@@ -169,3 +169,17 @@ def test_pipeline_end_to_end(tmp_path):
     loaded = registry.load()
     assert len(loaded) == 1
     assert loaded[0].promoted_by == "deterministic-pipeline"
+
+
+def test_member_shapes_coalesce_by_the_callee_head():
+    """The S29-299 review's grouping fix: the receiver VARIES per site
+    while the callee is the migration's constant — m0.old -> m0.new
+    and m1.old -> m1.new are ONE shape, mined with the receiver as
+    the variable."""
+    records = [rec("typed_REPLACE_REGION", f"m{i}.old(x)",
+                   f"m{i}.new(x)") for i in range(3)]
+    rules = mine_patterns(records, min_support=3)
+    assert len(rules) == 1
+    assert rules[0].pattern_old == "$v0.old(x)"
+    assert rules[0].pattern_new == "$v0.new(x)"
+    assert rules[0].consistency == 1.0

@@ -135,14 +135,21 @@ def mine_patterns(records, *, min_support: int = DEFAULT_MIN_SUPPORT) \
         for mech, pair in zip(rec.mechanisms, rec.rewrites):
             key = (mech, pair[0], pair[1])
             groups.setdefault(key, []).append(rec)
-    # group by (mechanism, HEAD tokens) — the leading word (the
-    # callee/member name) is the natural migration key: repairs of
-    # the same API share it, unrelated shapes never coalesce
+    # group by (mechanism, HEAD tokens) — the head is the CALLEE (the
+    # word immediately before the first '('), falling back to the
+    # first word token: the callee is the migration's constant (the
+    # receiver may vary per site — m0.old -> m0.new and m1.old ->
+    # m1.new are ONE migration shape), so repairs of one API coalesce
+    # and unrelated shapes never do
     def _head(text: str) -> str:
-        for tok in _tokens(text):
+        toks = _tokens(text)
+        head = ""
+        for tok in toks:
             if re.match(r"\w", tok):
-                return tok
-        return ""
+                head = tok
+            if tok.startswith("("):
+                break   # the callee was the last word token
+        return head
 
     shaped: dict[tuple[str, str, str],
                  list[tuple[str, str, object]]] = {}
@@ -208,7 +215,7 @@ class RegistryEntry:
             return None
 
 
-def promote(rule: CandidateRule, records, *,
+def promote(rule: CandidateRule, *,
             min_consistency: float = DEFAULT_MIN_CONSISTENCY) \
         -> tuple[RegistryEntry | None, str]:
     """(entry, reason). THE PIPELINE'S GATE: an LLM-proposed candidate
@@ -276,7 +283,7 @@ def run_pipeline(records, registry: RuleRegistry, *,
     promoted: list[RegistryEntry] = []
     declined: list[dict] = []
     for rule in candidates:
-        entry, reason = promote(rule, records,
+        entry, reason = promote(rule,
                                 min_consistency=min_consistency)
         if entry is None:
             declined.append({"mechanism": rule.mechanism,
