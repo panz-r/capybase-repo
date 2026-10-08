@@ -1,0 +1,236 @@
+"""M8 / RP10 (S29-313b, M8-J): the GIT-CLEAN DIFFERENTIAL ORACLE —
+for a case where normal Git replays CLEANLY, construct the
+planner's plan in shadow and INSIST ON TREE-OID EQUALITY. Equality
+is a free correctness example (the planner would have produced
+git's own tree — the harvest's clean-replay set is thousands of
+them); inequality is a measured mismatch with the diff naming
+what diverged. The corpus is the harvest's own clean-replay set,
+and the aggregated rate is RP13's plan-correctness metric — the
+number RP15's Tier-A gate reads.
+
+ONE SCRATCH, BOTH SIDES, ALWAYS DISCARDED (the S29-200 machinery,
+dryrun's import precedent, RP9's teardown pattern): a base commit
+is minted from the target tree, NORMAL git cherry-pick produces
+the ground-truth tree, the scratch resets and the plan's
+operations are applied (plan_simulate's applier — the original-
+coordinates structural checks are the plan side's own gates) and
+written to a second tree. Both trees live in the scratch's ODB,
+are compared BY OID (content addressing makes the comparison
+independent of which side wrote first), diffed for the mismatch
+reasons while both exist, and die with the teardown — the user's
+ODB gains nothing.
+
+THE VERDICT TRI-STATE: CORRECT (clean replay, oids equal);
+MISMATCH (clean replay, oids differ — or the plan side failed to
+construct at all, honestly a mismatch with the structural
+reasons); NOT_CLEAN (git itself conflicted — the oracle DOES NOT
+JUDGE; the conflict path belongs to the rescue (RP12), and a
+not-clean case never enters the correctness denominator).
+
+CONFLICT RESCUE ONLY WHEN A FULLY VERIFIED PLAN EXISTS (RP12's
+law, restated here because this module defines what the rescue
+would be measured against); Tier-A bypass is RP15's GATED
+decision, never a milestone.
+"""
+
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+
+from capybase.candidate_ref import (
+    _create_session_odb,
+    _delete_anchors,
+)
+from capybase.git_backend import GitBackend
+from capybase.plan_simulate import _apply_operations
+from capybase.replay_plan import ReplayPlan
+from capybase.session import new_session_id
+
+
+class OracleVerdict(Enum):
+    CORRECT = "correct"            # clean replay, tree oids equal
+    MISMATCH = "mismatch"          # clean replay, trees differ
+    NOT_CLEAN = "not_clean"        # git itself conflicted — no
+    # verdict; the rescue's territory (RP12), never the
+    # correctness denominator
+
+
+@dataclass(frozen=True)
+class OracleResult:
+    """One case's differential measurement. ``case`` is the
+    caller's identity string (the journal carries it); the trees
+    are RECORDS — their objects died with the teardown."""
+
+    case: str
+    verdict: OracleVerdict
+    git_tree: str = ""
+    plan_tree: str = ""
+    mismatch: tuple[str, ...] = ()
+    main_head_after: str = ""
+
+    def to_event_payload(self) -> dict:
+        """The plan_correctness journal event's payload (the RP13
+        projection's input; RP15's gate reads the aggregate)."""
+        return {"case": self.case,
+                "verdict": self.verdict.value,
+                "git_clean": self.verdict is not
+                OracleVerdict.NOT_CLEAN,
+                "tree_oid_equal": self.verdict is
+                OracleVerdict.CORRECT,
+                "git_tree": self.git_tree,
+                "plan_tree": self.plan_tree,
+                "mismatch": list(self.mismatch)}
+
+
+@dataclass(frozen=True)
+class OracleSummary:
+    """The aggregate over a corpus of results — RP13's
+    plan-correctness metric. NOT_CLEAN cases are EXCLUDED from
+    the denominator (the oracle judges clean-Git cases only)."""
+
+    total: int = 0
+    correct: int = 0
+    mismatch: int = 0
+    not_clean: int = 0
+
+    @property
+    def judged(self) -> int:
+        return self.correct + self.mismatch
+
+    @property
+    def correctness_rate(self) -> "float | None":
+        """None when nothing was judged — an empty corpus has no
+        rate, and RP15's 'essentially perfect' bar never reads a
+        vacuous 1.0."""
+        if not self.judged:
+            return None
+        return self.correct / self.judged
+
+
+def summarize_oracle(results) -> OracleSummary:
+    items = list(results)      # tally and total over ONE pass —
+    # a generator consumed by the loop must not yield total=0
+    tallies = {"correct": 0, "mismatch": 0, "not_clean": 0}
+    for r in items:
+        tallies[r.verdict.value] = \
+            tallies.get(r.verdict.value, 0) + 1
+    return OracleSummary(total=len(items),
+                         correct=tallies["correct"],
+                         mismatch=tallies["mismatch"],
+                         not_clean=tallies["not_clean"])
+
+
+def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
+                            source_oid: str, target_oid: str,
+                            case: str = "") -> OracleResult:
+    """Measure one case. The teardown ALWAYS runs — every outcome
+    leaves the user's repo byte-identical (the objects die with
+    the scratch; a discard is a plain rm)."""
+    session = new_session_id()
+    scratch_git: GitBackend | None = None
+    scratch_repo: Path | None = None
+    head_before = git.head_oid()
+
+    def _done(verdict, git_tree="", plan_tree="", mismatch=()) \
+            -> OracleResult:
+        return OracleResult(case, verdict, git_tree, plan_tree,
+                            tuple(mismatch), git.head_oid())
+
+    try:
+        if not plan.target_tree or not source_oid or not target_oid:
+            return _done(OracleVerdict.MISMATCH,
+                         mismatch=("oracle inputs missing "
+                                   "(source/target/target_tree)"))
+        scratch_git, scratch_repo = _create_session_odb(
+            git, session, source_oid, target_oid)
+
+        def _run(*args, **kw):
+            return scratch_git._run(list(args), **kw)
+
+        # the oracle MINTS commits (base + cherry-pick): the fresh
+        # scratch has no identity of its own — copy the main
+        # repo's, fall back to a fixed one, best-effort
+        for key in ("user.name", "user.email"):
+            val = git._run(["config", key],
+                           what="oracle: read identity")
+            _run("config", key,
+                 val.stdout.strip() if val.ok and val.stdout.strip()
+                 else f"capybase-oracle-{key.split('.')[1]}")
+
+        # -- the base commit: the target tree as a commit the
+        #    scratch can check out --
+        base = _run("commit-tree", plan.target_tree, "-m",
+                    "oracle base")
+        if not base.ok:
+            return _done(OracleVerdict.MISMATCH,
+                         mismatch=("the base commit did not mint: "
+                                   + base.stderr.strip()[:120]))
+        r = _run("reset", "--hard", base.stdout.strip())
+        if not r.ok:
+            return _done(OracleVerdict.MISMATCH,
+                         mismatch=("the scratch did not reset onto "
+                                   "the target: "
+                                   + r.stderr.strip()[:120]))
+
+        # -- git's side: NORMAL cherry-pick, the ground truth --
+        pick = _run("cherry-pick", source_oid)
+        if not pick.ok:
+            # best-effort abort so the scratch state is tidy; the
+            # outcome is already decided
+            _run("cherry-pick", "--abort")
+            return _done(OracleVerdict.NOT_CLEAN)
+        git_tree = _run("rev-parse", "HEAD^{tree}").stdout.strip()
+
+        # -- the plan's side: reset to the target, apply, write --
+        _run("reset", "--hard", base.stdout.strip())
+        touched = sorted({op.file for op in plan.operations})
+        texts = {}
+        for f in touched:
+            rb = _run("show", f":{f}")
+            if rb.ok:
+                texts[f] = rb.stdout.split("\n")
+        new_texts, structural = _apply_operations(
+            texts, plan.operations)
+        if structural:
+            # the plan side could not construct — honestly a
+            # mismatch, with the structural reasons
+            return _done(OracleVerdict.MISMATCH, git_tree=git_tree,
+                         mismatch=structural)
+        for f, lines in new_texts.items():
+            path = Path(scratch_repo) / f
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(lines), encoding="utf-8")
+        add = _run("add", "-A")
+        wt = _run("write-tree")
+        if not (add.ok and wt.ok):
+            return _done(
+                OracleVerdict.MISMATCH, git_tree=git_tree,
+                mismatch=("the plan tree did not write: "
+                          + (add.stderr or wt.stderr)
+                          .strip()[:120]))
+        plan_tree = wt.stdout.strip()
+
+        if plan_tree == git_tree:
+            return _done(OracleVerdict.CORRECT,
+                         git_tree=git_tree, plan_tree=plan_tree)
+
+        # -- unequal: diff the trees WHILE both exist in the
+        #    scratch's ODB — the mismatch names its files --
+        diff = _run("diff", "--name-only", git_tree, plan_tree)
+        names = [ln for ln in diff.stdout.splitlines() if ln]
+        return _done(OracleVerdict.MISMATCH, git_tree=git_tree,
+                     plan_tree=plan_tree,
+                     mismatch=[f"tree differs: {n}" for n in names]
+                     or ["tree differs with no named files"])
+    finally:
+        # ALWAYS DISCARD — same pattern as RP9, worktree-free
+        if scratch_repo is not None:
+            shutil.rmtree(scratch_repo.parent, ignore_errors=True)
+            sessions_dir = scratch_repo.parent.parent
+            if sessions_dir.is_dir() \
+                    and not any(sessions_dir.iterdir()):
+                sessions_dir.rmdir()
+        _delete_anchors(git, session)

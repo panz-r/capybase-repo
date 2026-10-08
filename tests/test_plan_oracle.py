@@ -1,0 +1,210 @@
+"""M8 / RP10 (S29-313b, M8-J): the Git-clean differential oracle —
+normal cherry-pick as ground truth, the plan's tree in the same
+scratch, TREE-OID EQUALITY as the verdict; the tri-state; the
+mismatch diff; the always-discard teardown; the aggregate RP13's
+metric reads.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from corpus._gitshim import git
+from capybase.candidate_ref import ANCHORS_NAMESPACE
+from capybase.patch_map.partial import (
+    ObligationState,
+    PatchObligation,
+)
+from capybase.plan_oracle import (
+    OracleVerdict,
+    run_differential_oracle,
+    summarize_oracle,
+)
+from capybase.replay_plan import build_replay_plan
+
+BASE_TEXT = ("def a():\n"
+             "    return 1\n"
+             "\n"
+             "def b():\n"
+             "    return 2\n")
+
+
+def _oid(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo,
+                          capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def _setup(repo, *, target_touches_f):
+    (repo / "f.py").write_text(BASE_TEXT)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    git(repo, "checkout", "-q", "-b", "src")
+    # the source: f.py line 2 -> return 10 (ON src — a real
+    # commit whose parent is base, so cherry-pick has a merge
+    # base; a root commit would add/add-conflict everything)
+    (repo / "f.py").write_text(BASE_TEXT.replace("return 1",
+                                                 "return 10"))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "source")
+    git(repo, "checkout", "-q", "main")
+    # the target: g.py added (clean case) or the SAME line touched
+    # (the conflict case)
+    if target_touches_f:
+        (repo / "f.py").write_text(BASE_TEXT.replace("return 1",
+                                                     "return 99"))
+    else:
+        (repo / "g.py").write_text("G = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "target")
+    git(repo, "checkout", "-q", "src")
+    return {
+        "source": _oid(repo, "rev-parse", "src"),
+        "target_commit": _oid(repo, "rev-parse", "main"),
+        "target_tree": _oid(repo, "rev-parse", "main^{tree}"),
+    }
+
+
+@pytest.fixture
+def clean_repo(repo, git_backend):
+    ids = _setup(repo, target_touches_f=False)
+    return {"repo": repo, "git": git_backend, **ids}
+
+
+@pytest.fixture
+def conflict_repo(repo, git_backend):
+    ids = _setup(repo, target_touches_f=True)
+    return {"repo": repo, "git": git_backend, **ids}
+
+
+def _plan(sim, content=("    return 10",), span=(2, 2)):
+    obligations = [PatchObligation(
+        obligation_id="O1", path="f.py", operation="MODIFY",
+        source_span=span, target_span=span,
+        preimage=("    return 1",), postimage=tuple(content),
+        state=ObligationState.RESOLVED_RESIDUAL,
+        replacement=tuple(content))]
+    plan = build_replay_plan(
+        obligations, source_commit=sim["source"],
+        target_tree=sim["target_tree"],
+        transport_ops={"O1": {"file": "f.py", "span": span,
+                              "content": tuple(content)}})
+    assert plan is not None
+    return plan
+
+
+def _object_count(sim) -> int:
+    out = subprocess.run(
+        ["git", "count-objects", "-v"], cwd=sim["repo"],
+        capture_output=True, text=True, check=True).stdout
+    counts = dict(line.split(": ") for line in out.splitlines()
+                  if ": " in line)
+    return int(counts["count"]) + int(counts["in-pack"])
+
+
+def _teardown_complete(sim) -> bool:
+    sessions = sim["repo"] / ".rebase-agent" / "sessions"
+    anchors = subprocess.run(
+        ["git", "for-each-ref", ANCHORS_NAMESPACE],
+        cwd=sim["repo"], capture_output=True, text=True,
+        check=True).stdout.strip()
+    return (not sessions.exists()
+            or not any(sessions.iterdir())) and anchors == ""
+
+
+def test_the_free_correctness_example(clean_repo):
+    # the plan reproduces git's own cherry-pick tree: EQUAL oids,
+    # verdict CORRECT — one of the thousands of free examples
+    before = _object_count(clean_repo)
+    head = clean_repo["git"].head_oid()
+    plan = _plan(clean_repo)
+    result = run_differential_oracle(
+        plan, clean_repo["git"],
+        source_oid=clean_repo["source"],
+        target_oid=clean_repo["target_commit"],
+        case="case-1")
+    assert result.verdict is OracleVerdict.CORRECT
+    assert result.git_tree and result.git_tree == result.plan_tree
+    assert result.main_head_after == head
+    assert _object_count(clean_repo) == before
+    assert _teardown_complete(clean_repo)
+
+
+def test_the_mismatch_names_its_files(clean_repo):
+    # the plan writes different content: the oids differ and the
+    # mismatch names f.py (diffed while both trees existed)
+    plan = _plan(clean_repo, content=("    return 99 ;",))
+    result = run_differential_oracle(
+        plan, clean_repo["git"],
+        source_oid=clean_repo["source"],
+        target_oid=clean_repo["target_commit"], case="case-2")
+    assert result.verdict is OracleVerdict.MISMATCH
+    assert result.git_tree and result.plan_tree
+    assert result.git_tree != result.plan_tree
+    assert any("f.py" in m for m in result.mismatch)
+    assert _teardown_complete(clean_repo)
+
+
+def test_the_conflicting_case_is_not_judged(conflict_repo):
+    # git itself conflicts: NOT_CLEAN, no verdict, no trees — the
+    # rescue's territory (RP12), never the correctness
+    # denominator
+    before = _object_count(conflict_repo)
+    plan = _plan(conflict_repo)
+    result = run_differential_oracle(
+        plan, conflict_repo["git"],
+        source_oid=conflict_repo["source"],
+        target_oid=conflict_repo["target_commit"], case="case-3")
+    assert result.verdict is OracleVerdict.NOT_CLEAN
+    assert result.git_tree == "" and result.plan_tree == ""
+    assert _object_count(conflict_repo) == before
+    assert _teardown_complete(conflict_repo)
+
+
+def test_a_structurally_failing_plan_is_an_honest_mismatch(
+        clean_repo):
+    plan = _plan(clean_repo, span=(99, 100))
+    result = run_differential_oracle(
+        plan, clean_repo["git"],
+        source_oid=clean_repo["source"],
+        target_oid=clean_repo["target_commit"], case="case-4")
+    assert result.verdict is OracleVerdict.MISMATCH
+    assert result.plan_tree == ""
+    assert any("does not fit" in m for m in result.mismatch)
+
+
+def test_the_event_payload_carries_the_metric_fields(clean_repo):
+    plan = _plan(clean_repo)
+    result = run_differential_oracle(
+        plan, clean_repo["git"],
+        source_oid=clean_repo["source"],
+        target_oid=clean_repo["target_commit"], case="c/123:abcd")
+    payload = result.to_event_payload()
+    assert payload["case"] == "c/123:abcd"
+    assert payload["verdict"] == "correct"
+    assert payload["git_clean"] is True
+    assert payload["tree_oid_equal"] is True
+    assert payload["git_tree"] == result.git_tree
+    assert payload["mismatch"] == []
+
+
+def test_the_summary_excludes_not_clean_from_the_denominator():
+    from capybase.plan_oracle import OracleResult
+
+    def r(verdict):
+        return OracleResult("c", verdict)
+
+    summary = summarize_oracle(
+        [r(OracleVerdict.CORRECT), r(OracleVerdict.CORRECT),
+         r(OracleVerdict.MISMATCH), r(OracleVerdict.NOT_CLEAN)])
+    assert summary.total == 4
+    assert (summary.correct, summary.mismatch,
+            summary.not_clean) == (2, 1, 1)
+    assert summary.judged == 3          # NOT_CLEAN never judged
+    assert summary.correctness_rate == 2 / 3
+    # an empty corpus has NO rate — RP15's 'essentially perfect'
+    # never reads a vacuous 1.0
+    empty = summarize_oracle([])
+    assert empty.correctness_rate is None
