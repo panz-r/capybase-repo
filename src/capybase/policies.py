@@ -242,3 +242,62 @@ class ReviewContextPolicy(DomainPolicy):
         return self._decision("NO_CONTEXT", keys,
                               _records(fabric, keys),
                               "v1:no-witness")
+
+
+# ---------------------------------------------------------------------------
+# EF-J (S29-255): shadow policy evaluation
+# ---------------------------------------------------------------------------
+
+#: The SHADOW REGISTRY — candidate policy versions developed against
+#: LIVE evidence WITHOUT controlling behavior (the active policy
+#: decides; the shadows observe). EMPTY BY DEFAULT: a shadow exists
+#: exactly when a policy change is being proposed — the development
+#: workflow is: write the candidate class, register_shadow() it, run
+#: the corpus, read policy_shadow_difference (live divergence) plus
+#: the offline replay's override deltas (EF-I, over history); when
+#: adopted, the candidate becomes the active version and
+#: unregisters. The cost with no candidate registered is zero.
+SHADOW_POLICIES: dict[str, type] = {}
+
+
+def register_shadow(policy_cls) -> None:
+    """Register a candidate (idempotent by name; the name it runs
+    under is its own — a shadow REPLACES the active policy's
+    decision in comparison, so name it after the policy it
+    proposes to change, e.g. a RepairPolicy v2 candidate is
+    registered under 'RepairPolicy')."""
+    SHADOW_POLICIES[policy_cls.name] = policy_cls
+
+
+def unregister_shadow(name: str) -> None:
+    SHADOW_POLICIES.pop(name, None)
+
+
+def run_policy_shadows(fabric, keys, active: Decision,
+                       emit=None) -> list[dict]:
+    """EF-J: run every registered shadow candidate over the SAME
+    claims the active policy decided; return (and journal, via
+    ``emit``) one policy_shadow_difference per disagreement. A
+    raising candidate journals policy_shadow_error and never breaks
+    the run (the shadow is observation, fail-open always)."""
+    diffs: list[dict] = []
+    for name in sorted(SHADOW_POLICIES):
+        cls = SHADOW_POLICIES[name]
+        try:
+            shadow = cls().decide_keys(fabric, keys)
+        except Exception as exc:  # noqa: BLE001 — the shadow never
+            if emit:              # gates anything, including itself
+                emit("policy_shadow_error",
+                     {"policy": name, "error": str(exc)[:160]})
+            continue
+        if (shadow.result != active.result
+                or shadow.rule_path != active.rule_path):
+            d = {"policy": name,
+                 "active_result": active.result,
+                 "active_rule": active.rule_path,
+                 "shadow_result": shadow.result,
+                 "shadow_rule": shadow.rule_path}
+            diffs.append(d)
+            if emit:
+                emit("policy_shadow_difference", d)
+    return diffs

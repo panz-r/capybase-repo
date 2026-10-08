@@ -5735,6 +5735,18 @@ def _has_undeclared_side_local_identifier(
     return None
 
 
+def _run_shadows(orch, fabric, decision) -> None:
+    """EF-J: the live policy shadow — every registered candidate
+    runs over the same claims the active policy decided and a
+    disagreement journals policy_shadow_difference (observation,
+    never a gate; an empty registry costs nothing)."""
+    from capybase.policies import run_policy_shadows
+    run_policy_shadows(
+        fabric, list(decision.input_claims), decision,
+        emit=lambda et, payload: orch.journal.emit(
+            et, payload, step_index=orch.step))
+
+
 def _repair_registry_path_for(session_root) -> Path:
     """CX2: the promoted-rule registry's durable location — the
     SESSIONS ROOT by default (the parent of every session dir of the
@@ -10686,11 +10698,13 @@ class Orchestrator:
                     verify_ok=True)
                 from capybase.evidence_fabric import emit_decision
                 from capybase.policies import ObligationPolicy
+                _ob_decision = ObligationPolicy().decide(
+                    fab, ledger, cand_ref)
                 emit_decision(
                     lambda et, payload: self.journal.emit(
                         et, payload, step_index=self.step),
-                    ObligationPolicy().decide(
-                        fab, ledger, cand_ref))
+                    _ob_decision)
+                _run_shadows(self, fab, _ob_decision)
                 self._shadow_emit(
                     "patch_map_fabric_shadow",
                     {"commit": stopped, "agrees": agrees,
@@ -24553,10 +24567,13 @@ class Orchestrator:
                     delta, fab, candidate_ref=cand_ref)
                 from capybase.evidence_fabric import emit_decision
                 from capybase.policies import CausalPolicy
+                _causal_decision = CausalPolicy().decide(
+                    fab, delta, cand_ref)
                 emit_decision(
                     lambda et, payload: self.journal.emit(
                         et, payload, step_index=self.step),
-                    CausalPolicy().decide(fab, delta, cand_ref))
+                    _causal_decision)
+                _run_shadows(self, fab, _causal_decision)
                 self.journal.emit(
                     "causal_fabric_shadow",
                     {"label": label, "agrees": agrees,
@@ -24891,11 +24908,13 @@ class Orchestrator:
                         emit_decision as _emit_decision,
                     )
                     from capybase.policies import RepairPolicy
+                    _repair_decision = RepairPolicy().decide(
+                        _fab, plan, _cand_ref)
                     _emit_decision(
                         lambda et, payload: self.journal.emit(
                             et, payload, step_index=self.step),
-                        RepairPolicy().decide(
-                            _fab, plan, _cand_ref))
+                        _repair_decision)
+                    _run_shadows(self, _fab, _repair_decision)
                     self.journal.emit(
                         "repair_fabric_shadow",
                         {"plan_id": plan.plan_id,
@@ -26291,11 +26310,13 @@ class Orchestrator:
                     recorder=lambda et, payload: self.journal.emit(
                         et, payload, step_index=result.step_index))
                 _unit_ids = [e.unit_id for e in _unit_ev]
+                _accept_decision = AcceptancePolicy().decide(
+                    _fab, _unit_ids, _cand_ref)
                 emit_decision(
                     lambda et, payload: self.journal.emit(
                         et, payload, step_index=result.step_index),
-                    AcceptancePolicy().decide(
-                        _fab, _unit_ids, _cand_ref))
+                    _accept_decision)
+                _run_shadows(self, _fab, _accept_decision)
                 _agrees, _disc = _accept_shadow_parity(
                     _policy, _fab, _unit_ids, _cand_ref)
                 self.journal.emit(
