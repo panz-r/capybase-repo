@@ -1654,6 +1654,34 @@ def _resolve_prompt_parts(
         siblings_block += (
             f"Imports already in this file (do NOT duplicate these):\n{joined}\n\n"
         )
+    # RP18 (the residual handoff): the planner's residual-cluster
+    # evidence — the bounded context of the cluster this unit
+    # belongs to (why the planner deferred it, the known API
+    # evolutions, the mapped regions, the obligations already
+    # carried) — the draft's small-model-problem ask. Folded into
+    # the file-level context block (the existing_imports precedent
+    # — no budget-signature change); every section capped.
+    for _cm in (unit.structural_metadata.get("residual_cluster")
+                or [])[:2]:
+        _lines = [f"Planner context for this conflict "
+                  f"(cluster {_cm.get('key', '?')}):"]
+        _reasons = _cm.get("reasons") or {}
+        if _reasons:
+            _lines.append("  Why the planner deferred this to you:")
+            for _oid, _r in list(_reasons.items())[:4]:
+                _lines.append(f"    - {_oid}: "
+                              + _truncate_lines(_r).strip())
+        for _old, _new, _ev in (_cm.get("evolution") or [])[:3]:
+            _lines.append(f"  Known API evolution: {_old} -> {_new}")
+        for _path, _s1, _s2 in (_cm.get("mapped_regions")
+                                 or [])[:4]:
+            _lines.append(f"  Mapped region: {_path} "
+                          f"{_s1} -> {_s2}")
+        _related = _cm.get("related") or []
+        if _related:
+            _lines.append("  The planner already carried: "
+                          + ", ".join(_related[:6]))
+        siblings_block += "\n".join(_lines) + "\n\n"
     few_shot = ""
     if context.retrieved_examples:
         # Cap at the profile's example_limit (default 2) and truncate each side

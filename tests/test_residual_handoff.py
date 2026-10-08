@@ -21,10 +21,13 @@ from tests.conftest import git
 class Client:
     def __init__(self):
         self.calls = 0
+        self.prompts: list[str] = []
 
     def complete(self, messages, *, model, temperature, max_tokens,
                  json_mode):
         self.calls += 1
+        self.prompts.append("\n".join(
+            str(m.get("content", "")) for m in messages))
         return LLMResponse(text=json.dumps(
             {"resolved_text": "t = 20", "explanation": "splice",
              "self_reported_confidence": 0.8}))
@@ -102,6 +105,16 @@ def test_the_residual_handoff_in_the_live_flow(tmp_path,
                 if e.get("event_type")
                 == "residual_cluster_attached"]
     assert attached and attached[0]["payload"]["units"] >= 1
+    # THE ASK carries the evidence (the review's catch): the
+    # model's prompt includes the planner context — the draft's
+    # small-model-problem shape (why deferred + the region), not a
+    # journaled-but-unconsumed attachment
+    assert any("Planner context for this conflict" in p
+               for p in client.prompts), \
+        "the cluster evidence never reached the model task"
+    the_ask = next(p for p in client.prompts
+                   if "Planner context" in p)
+    assert "Why the planner deferred" in the_ask
 
 
 def test_no_clusters_when_the_plan_succeeds(tmp_path, monkeypatch):
