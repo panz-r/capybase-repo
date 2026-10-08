@@ -95,3 +95,52 @@ def test_tolerance_empty_and_missing(tmp_path):
     assert "(no fabric claims" in explain_session(empty)
     assert "(no fabric claims" in explain_session(
         tmp_path / "nowhere.jsonl")
+
+
+def test_never_overstates_an_unestablished_claim(tmp_path):
+    """The review's wording catch: a claim with model proposals plus
+    only WEAKER deterministic support (a heuristic) reads UNKNOWN —
+    the explanation must say 'deterministic context (not
+    establishing)', never 'established despite them'."""
+    from capybase.evidence_fabric import (
+        CLASS_HEURISTIC,
+        CLASS_MODEL_PROPOSAL,
+        POLARITY_SUPPORT,
+        ClaimState,
+        EvidenceRecord,
+        Fabric,
+    )
+    fab = Fabric()
+    keys = [("MAPS_TO", "region:R1", CAND.text)]
+    fab.declare(*keys[0])
+    for i, (cls, producer) in enumerate(
+            ((CLASS_MODEL_PROPOSAL, "repair/model_ladder"),
+             (CLASS_HEURISTIC, "evolution/mine"))):
+        fab.observe(EvidenceRecord(
+            id=f"r{i}", producer=producer, assertion="observed",
+            polarity=POLARITY_SUPPORT, evidence_class=cls,
+            subjects=(EntityRef.parse("region:R1"),)), claims=keys)
+    assert fab.claim_state(keys[0]) == ClaimState.UNKNOWN
+    path = tmp_path / "journal.jsonl"
+    import json as _json
+    events: list[tuple[str, dict]] = []
+    for c in fab.claims:
+        events.append(("claim_created",
+                       {"claim": [c.predicate, c.subject.text,
+                                  c.obj.text]}))
+    for r in fab.records:
+        for k in fab._attachments:
+            if r.id in fab._attachments[k]:
+                events.append(("evidence_observed", {
+                    "record": r.to_dict(),
+                    "claims": [list(k)]}))
+    path.write_text("\n".join(_json.dumps({
+        "seq": i, "timestamp": "2026-10-07T00:00:00",
+        "session_id": "s", "event_type": et, "payload": p})
+        for i, (et, p) in enumerate(events)) + "\n",
+        encoding="utf-8")
+    text = explain_session(path)
+    assert "deterministic context beside them (not establishing)" \
+        in text
+    assert "established despite them" not in text
+    assert "evolution/mine" in text

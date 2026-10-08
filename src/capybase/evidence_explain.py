@@ -117,7 +117,7 @@ def explain_session(path, *, current: dict | None = None) -> str:
         model = [r for r in support
                  if r.evidence_class == CLASS_MODEL_PROPOSAL]
         if model:
-            established_by = [
+            beside = [
                 r for r in support
                 if r.evidence_class != CLASS_MODEL_PROPOSAL
                 and r.polarity != POLARITY_CONTRADICT]
@@ -128,15 +128,23 @@ def explain_session(path, *, current: dict | None = None) -> str:
                 out.append(f"    {r.producer}"
                            + (f" [{ctx}]" if ctx else ""))
                 out.append(f"      {r.assertion[:110]}")
-            if established_by:
-                out.append(
-                    "    established despite them by: "
-                    + ", ".join(sorted(
-                        r.producer for r in established_by)))
-            else:
+            if not beside:
                 out.append(
                     "    nothing deterministic established this "
                     "claim (a proposal, not a fact)")
+            elif state == "ESTABLISHED":
+                out.append(
+                    "    established despite them by: "
+                    + ", ".join(sorted(
+                        r.producer for r in beside)))
+            else:
+                # deterministic records exist but did NOT establish
+                # (weaker classes / the floor) — never overstate
+                out.append(
+                    "    deterministic context beside them "
+                    "(not establishing): "
+                    + ", ".join(sorted(
+                        r.producer for r in beside)))
         if current is not None:
             stale = [r.id for r in support
                      if freshness(r, current) == "STALE"]
