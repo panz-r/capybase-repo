@@ -22,8 +22,7 @@ from capybase.replay_plan import build_replay_plan
 from capybase.residual_cluster import build_residual_clusters
 
 
-def _rel(old="send", new="send_v2", owner="manager.py",
-         proven=True):
+def _rel(old="send", new="send_v2", owner="Sender", proven=True):
     lines = [f"compiler suggested '{new}' for '{old}'"]
     if proven:
         lines += [f"'{old}' is absent from the candidate",
@@ -43,9 +42,11 @@ def _ob(oid, path, preimage, op="MODIFY", span=(4, 4)):
 
 
 def _caller(oid, path, n):
+    # the member shape (the golden case): Sender.send is the stale
+    # API, Sender().send(n) the stale call
     return _ob(oid, path,
-               ("from manager import send", "",
-                f"def c{n}():", f"    return send({n})"))
+               ("from manager import Sender", "",
+                f"def c{n}():", f"    return Sender().send({n})"))
 
 
 def _three_callers_plan(**kwargs):
@@ -63,17 +64,19 @@ def _three_callers_plan(**kwargs):
 def _graph():
     edit = CandidateEdit(
         id="E1", file="manager.py", span=(2, 3),
-        before="def send(x):", after="def send_v2(x, opts):")
+        before="    def send(self, x):",
+        after="    def send_v2(self, x, opts):")
     texts = {
-        "manager.py": ("def send_v2(x, opts):\n"
-                       "    return x\n"),
+        "manager.py": ("class Sender:\n"
+                       "    def send_v2(self, x, opts):\n"
+                       "        return x\n"),
     }
     for path, n in (("net_a.py", 1), ("net_b.py", 2),
                     ("net_c.py", 3)):
-        texts[path] = ("from manager import send\n"
+        texts[path] = ("from manager import Sender\n"
                        "\n"
                        f"def c{n}():\n"
-                       f"    return send({n})\n")
+                       f"    return Sender().send({n})\n")
     return build_repair_graph(candidate_texts=texts,
                               target_texts=dict(texts),
                               edits=[edit])
@@ -99,14 +102,15 @@ def test_the_seven_content_classes():
                    _caller("O2", "net_b.py", 2),
                    _caller("O3", "net_c.py", 3),
                    _ob("O4", "net_a.py",
-                       ("from manager import send_v2", "",
+                       ("from manager import Sender", "",
                         "def c1():",
-                        "    return send_v2(1, None)"))]
+                        "    return Sender().send_v2(1, None)"))]
     plan = build_replay_plan(
         obligations, source_commit="cafe", target_tree="tree1",
         transport_ops={"O4": {"file": "net_a.py", "span": (4, 4),
                               "content": (
-                                  "    return send_v2(1, None)",)}})
+                                  "    return Sender().send_v2("
+                                  "1, None)",)}})
     assert plan is not None
     clusters = build_residual_clusters(plan, obligations,
                                        relations=[_rel()],
@@ -115,8 +119,9 @@ def test_the_seven_content_classes():
     c = clusters[0]
     # 1. declarations — the new form's site in the symbol tier
     assert c.declarations == [("manager.py", "send_v2")]
-    # 2. definitions — the attributed declaration change's owner
-    assert c.definitions == [("manager.py", "send_v2")]
+    # 2. definitions — the new member's owning ENTITY (the golden
+    #    case's 'DatabaseManager' slot; never a file path)
+    assert c.definitions == [("Sender", "send_v2")]
     # 3. callers — the stale-call sites (the three residuals only;
     #    the transported O4 is NOT a caller)
     assert len(c.callers) == 3
@@ -181,8 +186,8 @@ def test_isolated_residual_stands_as_a_singleton():
 def test_unsupported_joins_by_symbol_with_its_reason():
     obligations = [
         _ob("U1", "net_u.py",
-            ("from manager import send", "", "def u():",
-             "    return send(4)"), op="RENAME"),
+            ("from manager import Sender", "", "def u():",
+             "    return Sender().send(4)"), op="RENAME"),
     ]
     plan = build_replay_plan(obligations, source_commit="cafe",
                              target_tree="tree1")
@@ -197,12 +202,13 @@ def test_unsupported_joins_by_symbol_with_its_reason():
 
 
 def test_resolved_symbol_neighbor_rides_as_context():
-    plan, obligations = _three_callers_plan(
-        resolved_oids=["R1"])
-    obligations = obligations + [
+    obligations = _three_callers_plan()[1] + [
         _ob("R1", "elsewhere.py",
-            ("from manager import send", "", "def r():",
-             "    return send(0)"))]
+            ("from manager import Sender", "", "def r():",
+             "    return Sender().send(0)"))]
+    plan = build_replay_plan(obligations, source_commit="cafe",
+                             target_tree="tree1",
+                             resolved_oids=["R1"])
     plan = build_replay_plan(obligations, source_commit="cafe",
                              target_tree="tree1",
                              resolved_oids=["R1"])
@@ -261,3 +267,58 @@ def test_malformed_plan_raises_loudly():
     with pytest.raises(KeyError):
         build_residual_clusters(plan, obligations,
                                 relations=[_rel()])
+
+
+def test_transitive_closure_of_the_strong_link():
+    # A~B via foo, B~C via bar — A and C share nothing DIRECTLY,
+    # yet one cluster (P64's union semantics: transitive, and a
+    # member twice-linked is still one member); D stays a singleton
+    obligations = [
+        _ob("A", "fa.py", ("", "", "def a():", "    return foo(1)")),
+        _ob("B", "fb.py", ("", "", "def b():",
+                           "    return foo(2) + bar(3)")),
+        _ob("C", "fc.py", ("", "", "def c():", "    return bar(4)")),
+        _ob("D", "fd.py", ("", "", "def d():", "    return baz(5)")),
+    ]
+    plan = build_replay_plan(obligations, source_commit="c0",
+                             target_tree="t0")
+    assert plan is not None
+    clusters = build_residual_clusters(
+        plan, obligations,
+        relations=[_rel(old="foo", new="foo2", owner="Alpha"),
+                   _rel(old="bar", new="bar2", owner="")])
+    assert len(clusters) == 2
+    big = next(c for c in clusters
+               if len(c.obligation_ids) == 3)
+    assert big.obligation_ids == ["A", "B", "C"]
+    # both symbols' relations ride; the ownerless relation (a
+    # module-level evolution) contributes no definitions pair
+    assert big.evolution == [
+        ("bar", "bar2", _rel(old="bar", new="bar2").evidence),
+        ("foo", "foo2", _rel(old="foo", new="foo2").evidence)]
+    assert big.definitions == [("Alpha", "foo2")]
+    assert len(big.callers) == 3
+    singleton = next(c for c in clusters
+                     if c.obligation_ids == ["D"])
+    assert singleton.evolution == []
+
+
+def test_ambiguity_two_new_forms_one_old_symbol():
+    # foo->bar AND foo->baz both proven: the cluster never collapses
+    # the ambiguity (RP1's LIST doctrine) — both candidates ride the
+    # evolution section and the resolver chooses
+    obligations = [
+        _ob("M1", "f1.py", ("", "", "def m():", "    return foo(1)")),
+        _ob("M2", "f2.py", ("", "", "def n():", "    return foo(2)")),
+    ]
+    plan = build_replay_plan(obligations, source_commit="c0",
+                             target_tree="t0")
+    assert plan is not None
+    clusters = build_residual_clusters(
+        plan, obligations,
+        relations=[_rel(old="foo", new="bar"),
+                   _rel(old="foo", new="baz")])
+    assert len(clusters) == 1
+    assert clusters[0].evolution == [
+        ("foo", "bar", _rel(old="foo", new="bar").evidence),
+        ("foo", "baz", _rel(old="foo", new="baz").evidence)]

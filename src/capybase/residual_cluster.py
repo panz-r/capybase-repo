@@ -53,8 +53,11 @@ class ResidualCluster:
     #: 1. declarations — the new forms' sites in the graph's symbol
     #:    tier (file, symbol): where T declares the evolved API
     declarations: list[tuple[str, str]] = field(default_factory=list)
-    #: 2. definitions — the attributed declaration-change sites
-    #:    (the relation's owner file, new symbol)
+    #: 2. definitions — the new member's owning entity (the
+    #:    relation's owner, new symbol): the entity both names hang
+    #:    off ('DatabaseManager' in the golden case) — an entity
+    #:    name, never a file path; empty-owner relations (a
+    #:    module-level function evolution) contribute no pair
     definitions: list[tuple[str, str]] = field(default_factory=list)
     #: 3. callers — the stale-call sites (path, target span) of the
     #:    members whose preimage references an evolved old symbol
