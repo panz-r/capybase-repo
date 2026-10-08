@@ -1,0 +1,299 @@
+"""M8 / RP9 (S29-313b, M8-I): TRANSACTIONAL PLAN SIMULATION —
+P54's transactional pattern at TREE scale, wrapped over the
+S29-200 session-ODB machinery (dryrun.py's established import of
+the scratch lifecycle, followed here). simulate_plan(plan) ->
+scratch tree + validation report; TEARDOWN ALWAYS DISCARDS.
+
+THE TRANSACTION: the main repo is READ-ONLY throughout — the
+simulation borrows its objects through the scratch's alternates,
+and every speculative object (the edited blobs, the constructed
+tree) lands in the scratch's own ODB. A discarded plan creates
+ZERO persistent objects in the user's ODB: the teardown is a
+plain rm of the session dir plus the anchor refs' deletion (a
+discard is never a gc), and it runs on EVERY outcome, failure
+paths included — the dryrun teardown pattern, worktree-free.
+
+THE PIPELINE (the draft's stages, verbatim): scratch candidate
+tree -> structural validation -> obligation accounting -> cheap
+validators -> optional gate.
+
+  construction — the scratch materializes plan.target_tree and
+    the operations are applied; the tree_oid is written ONLY in
+    the scratch (git add -A + write-tree).
+  structural — the application itself is the check: every span
+    fits its file, no two operations overlap in one file (the
+    simulation RE-CHECKS what the plan verifier judges — never
+    trusts the plan's own gates).
+  obligation accounting — RP2's verify_replay_plan re-run over
+    the plan + obligations (skipped honestly when the caller
+    passes no obligations).
+  cheap validators — the built-in brace-balance check over the
+    touched code files plus any caller validators
+    (name, callable(path, text) -> reasons).
+  gate — the OPTIONAL acceptance gate
+    (callable(tree_oid, texts) -> reasons); absent => skipped,
+    and a skip never fails the simulation.
+"""
+
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from capybase.brace_utils import brackets_balanced
+from capybase.candidate_ref import (
+    _create_session_odb,
+    _delete_anchors,
+)
+from capybase.git_backend import GitBackend
+from capybase.replay_plan import ReplayPlan, verify_replay_plan
+from capybase.session import new_session_id
+
+#: the code files the built-in cheap validator brackets-checks
+_CODE_EXTS = {".py", ".c", ".h", ".cpp", ".hpp", ".cc", ".rs",
+              ".js", ".ts", ".go"}
+
+#: the pipeline's registered order — the report's stages render in
+#: THIS order regardless of execution interleaving (the structural
+#: check runs before the tree writes; construction still reports
+#: first because it is the pipeline's first stage)
+_STAGE_ORDER = ("construction", "structural", "obligation_accounting",
+                "cheap_validators", "gate")
+
+
+def _ordered(stages) -> tuple:
+    rank = {n: i for i, n in enumerate(_STAGE_ORDER)}
+    return tuple(sorted(stages, key=lambda s: rank.get(s.name, 99)))
+
+
+@dataclass(frozen=True)
+class SimulationStage:
+    name: str
+    outcome: str          # "pass" | "fail" | "skipped"
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class SimulationReport:
+    """The simulation's account. ``tree_oid`` is the SCRATCH tree
+    (its objects die with the teardown — the oid is the record,
+    not a retrievable object); ``main_head_after`` is the
+    transaction invariant's evidence."""
+
+    ok: bool
+    tree_oid: str = ""
+    stages: tuple[SimulationStage, ...] = ()
+    reasons: tuple[str, ...] = ()
+    touched: tuple[str, ...] = ()
+    main_head_after: str = ""
+
+    def stage(self, name: str) -> SimulationStage:
+        for s in self.stages:
+            if s.name == name:
+                return s
+        return SimulationStage(name, "skipped", "never ran")
+
+
+def _brace_validator(path: str, text: str) -> list[str]:
+    if PurePosixPath(path).suffix.lower() not in _CODE_EXTS:
+        return []
+    if not brackets_balanced(text):
+        return [f"{path}: braces unbalanced after the edit"]
+    return []
+
+
+def _apply_operations(texts, operations):
+    """Apply every operation to a copy of the texts; the
+    application IS the structural check — span fit and pairwise
+    overlap are judged in the ORIGINAL coordinates (an earlier
+    replacement mutates line numbers; validating a later span
+    against the mutated file would misjudge both checks), and the
+    application runs per file in DESCENDING span order so original
+    coordinates stay valid. Returns (new_texts, reasons) — reasons
+    empty means the application was clean."""
+    reasons: list[str] = []
+    per_file: dict[str, list] = {}
+    for op in operations:
+        if op.file not in texts:
+            reasons.append(f"{op.obligation_id}: {op.file} is not "
+                           f"in the target tree")
+            continue
+        lo, hi = op.span
+        if lo < 1 or hi > len(texts[op.file]) or lo > hi:
+            reasons.append(f"{op.obligation_id}: span ({lo}, {hi}) "
+                           f"does not fit {op.file} "
+                           f"({len(texts[op.file])} lines)")
+            continue
+        spans = [sp for (sp, _) in per_file.get(op.file, ())]
+        if any(not (hi < a or b < lo) for a, b in spans):
+            reasons.append(f"{op.obligation_id}: span ({lo}, {hi}) "
+                           f"overlaps another operation in "
+                           f"{op.file}")
+            continue
+        per_file.setdefault(op.file, []).append((op.span, op))
+    work = {p: list(ls) for p, ls in texts.items()}
+    for f, ops in per_file.items():
+        lines = work[f]
+        for (lo, hi), op in sorted(ops, key=lambda x: x[0],
+                                   reverse=True):
+            lines[lo - 1:hi] = list(op.content)
+    return work, reasons
+
+
+def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
+                  obligations=(), validators=(), gate=None) \
+        -> SimulationReport:
+    """Simulate the plan transactionally. The teardown ALWAYS
+    runs — an ok simulation and a failed one leave the same
+    byte-identical main repo behind."""
+    stages: list[SimulationStage] = []
+    reasons: list[str] = []
+    tree_oid = ""
+    session = new_session_id()
+    scratch_git: GitBackend | None = None
+    scratch_repo: Path | None = None
+    head_before = git.head_oid()
+    touched = sorted({op.file for op in plan.operations})
+
+    def _stage(name: str, outcome: str, detail: str = "") -> None:
+        stages.append(SimulationStage(name, outcome, detail))
+
+    try:
+        if not plan.target_tree:
+            _stage("construction", "fail",
+                   "plan identity missing (target_tree)")
+            reasons.append("cannot simulate a plan without its "
+                           "target tree identity")
+            return SimulationReport(
+                False, "", _ordered(stages), tuple(reasons),
+                tuple(touched), git.head_oid())
+
+        # -- construction: the scratch materializes the target --
+        scratch_git, scratch_repo = _create_session_odb(
+            git, session, plan.source_commit, plan.target_tree)
+        r = scratch_git._run(["read-tree", plan.target_tree],
+                             what="simulate: read the target tree")
+        if not r.ok:
+            _stage("construction", "fail", r.stderr.strip()[:200])
+            reasons.append("the target tree did not materialize")
+            return SimulationReport(
+                False, "", _ordered(stages), tuple(reasons),
+                tuple(touched), git.head_oid())
+        r = scratch_git._run(["checkout-index", "-a", "-f"],
+                             what="simulate: checkout the target")
+        if not r.ok:
+            _stage("construction", "fail", r.stderr.strip()[:200])
+            reasons.append("the target files did not materialize")
+            return SimulationReport(
+                False, "", _ordered(stages), tuple(reasons),
+                tuple(touched), git.head_oid())
+
+        # -- structural: apply + re-check (never trust the plan) --
+        texts = {}
+        for f in touched:
+            rb = scratch_git._run(
+                ["show", f":{f}"], what="simulate: read a file")
+            if rb.ok:
+                texts[f] = rb.stdout.split("\n")
+        new_texts, structural = _apply_operations(
+            texts, plan.operations)
+        if structural:
+            _stage("structural", "fail", "; ".join(structural)[:300])
+            reasons.extend(structural)
+        else:
+            _stage("structural", "pass",
+                   f"{len(plan.operations)} operation(s) applied "
+                   f"cleanly")
+
+        # write the edits + the tree — ONLY in the scratch's ODB
+        if not structural:
+            for f, lines in new_texts.items():
+                path = Path(scratch_repo) / f
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("\n".join(lines), encoding="utf-8")
+            add = scratch_git._run(
+                ["add", "-A"], what="simulate: stage the edits")
+            wt = scratch_git._run(
+                ["write-tree"],
+                what="simulate: write the simulated tree")
+            if add.ok and wt.ok:
+                tree_oid = wt.stdout.strip()
+                _stage("construction", "pass",
+                       f"scratch tree {tree_oid[:12]}")
+            else:
+                _stage("construction", "fail",
+                       (add.stderr or wt.stderr).strip()[:200])
+                reasons.append("the simulated tree did not write")
+
+        # -- obligation accounting: RP2's whole-plan judge re-run --
+        if obligations:
+            acct = verify_replay_plan(plan, obligations)
+            if acct:
+                _stage("obligation_accounting", "fail",
+                       "; ".join(acct)[:300])
+                reasons.extend(acct)
+            else:
+                _stage("obligation_accounting", "pass",
+                       "coverage exactly-once over "
+                       f"{len(obligations)} obligation(s)")
+        else:
+            _stage("obligation_accounting", "skipped",
+                   "no obligations provided")
+
+        # -- cheap validators: builtin brace balance + caller's --
+        val_reasons: list[str] = []
+        joined = {f: "\n".join(new_texts.get(f, texts.get(f, ())))
+                  for f in touched}
+        for f, text in sorted(joined.items()):
+            val_reasons.extend(_brace_validator(f, text))
+        for name, fn in validators:
+            for f, text in sorted(joined.items()):
+                try:
+                    val_reasons.extend(
+                        f"{name}: {m}" for m in fn(f, text))
+                except Exception as exc:  # noqa: BLE001 — a broken
+                    # validator is a failed validator, never a crash
+                    val_reasons.append(
+                        f"{name}: validator raised {exc!r}")
+        if val_reasons:
+            _stage("cheap_validators", "fail",
+                   "; ".join(val_reasons)[:300])
+            reasons.extend(val_reasons)
+        else:
+            _stage("cheap_validators", "pass",
+                   "brace balance + caller validators clean")
+
+        # -- the optional gate --
+        if gate is None:
+            _stage("gate", "skipped", "no gate provided")
+        else:
+            try:
+                gate_reasons = list(gate(tree_oid, joined))
+            except Exception as exc:  # noqa: BLE001 — a broken gate
+                gate_reasons = [f"the gate raised {exc!r}"]
+            if gate_reasons:
+                _stage("gate", "fail",
+                       "; ".join(gate_reasons)[:300])
+                reasons.extend(gate_reasons)
+            else:
+                _stage("gate", "pass", "the gate accepted")
+
+        # ok = the tree wrote AND no stage failed (a skipped gate
+        # or skipped accounting never fails a simulation)
+        ok = bool(tree_oid) and not any(s.outcome == "fail"
+                                        for s in stages)
+        return SimulationReport(
+            bool(ok), tree_oid, _ordered(stages), tuple(reasons),
+            tuple(touched), git.head_oid())
+    finally:
+        # ALWAYS DISCARD — the dryrun teardown pattern, worktree-
+        # free: the session dir dies by rm (a discard is never a
+        # gc), the anchors with it, and the main repo's ODB is
+        # byte-identical after ANY outcome
+        if scratch_repo is not None:
+            shutil.rmtree(scratch_repo.parent, ignore_errors=True)
+            sessions_dir = scratch_repo.parent.parent
+            if sessions_dir.is_dir() and not any(sessions_dir.iterdir()):
+                sessions_dir.rmdir()
+        _delete_anchors(git, session)

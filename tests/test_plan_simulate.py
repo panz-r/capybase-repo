@@ -1,0 +1,212 @@
+"""M8 / RP9 (S29-313b, M8-I): transactional plan simulation — the
+S29-200 scratch machinery wrapped as simulate_plan; the five-stage
+pipeline; teardown ALWAYS discards; a discarded plan leaves ZERO
+persistent objects in the user's ODB.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from corpus._gitshim import git
+from capybase.candidate_ref import ANCHORS_NAMESPACE
+from capybase.patch_map.partial import (
+    ObligationState,
+    PatchObligation,
+)
+from capybase.plan_simulate import simulate_plan
+from capybase.replay_plan import (
+    ReplayObligationState,
+    ReplayOperation,
+    ReplayPlan,
+    build_replay_plan,
+)
+
+TARGET_TEXT = ("def a():\n"
+               "    return 1\n"
+               "\n"
+               "def b():\n"
+               "    return 2\n")
+
+
+@pytest.fixture
+def sim_repo(repo, git_backend):
+    (repo / "net.py").write_text(TARGET_TEXT)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "target")
+    tree = subprocess.run(
+        ["git", "rev-parse", "HEAD^{tree}"], cwd=repo,
+        capture_output=True, text=True, check=True).stdout.strip()
+    return {"repo": repo, "git": git_backend,
+            "head": git_backend.head_oid(), "tree": tree}
+
+
+def _obligation(oid="O1", span=(2, 2)):
+    return PatchObligation(
+        obligation_id=oid, path="net.py", operation="MODIFY",
+        source_span=span, target_span=span,
+        preimage=("    return 1",),
+        postimage=("    return 10",),
+        state=ObligationState.RESOLVED_RESIDUAL,
+        replacement=("    return 10",))
+
+
+def _plan(sim, content=("    return 10",), span=(2, 2)):
+    obligations = [_obligation(span=span)]
+    plan = build_replay_plan(
+        obligations, source_commit=sim["head"],
+        target_tree=sim["tree"],
+        transport_ops={"O1": {"file": "net.py", "span": span,
+                              "content": tuple(content)}})
+    assert plan is not None
+    return plan, obligations
+
+
+def _object_count(sim) -> int:
+    out = subprocess.run(
+        ["git", "count-objects", "-v"], cwd=sim["repo"],
+        capture_output=True, text=True, check=True).stdout
+    counts = dict(line.split(": ") for line in out.splitlines()
+                  if ": " in line)
+    return int(counts["count"]) + int(counts["in-pack"])
+
+
+def _teardown_complete(sim) -> bool:
+    repo = sim["repo"]
+    sessions = repo / ".rebase-agent" / "sessions"
+    anchors = subprocess.run(
+        ["git", "for-each-ref", ANCHORS_NAMESPACE], cwd=repo,
+        capture_output=True, text=True, check=True).stdout.strip()
+    return (not sessions.exists() or not any(sessions.iterdir())) \
+        and anchors == ""
+
+
+def test_clean_simulation_leaves_zero_persistent_objects(sim_repo):
+    before = _object_count(sim_repo)
+    plan, obligations = _plan(sim_repo)
+    report = simulate_plan(plan, sim_repo["git"],
+                           obligations=obligations)
+    assert report.ok
+    assert report.tree_oid
+    assert report.touched == ("net.py",)
+    assert [(s.name, s.outcome) for s in report.stages] == [
+        ("construction", "pass"), ("structural", "pass"),
+        ("obligation_accounting", "pass"),
+        ("cheap_validators", "pass"), ("gate", "skipped")]
+    assert all(s.outcome in ("pass", "skipped")
+               for s in report.stages)
+    # THE TRANSACTION: main HEAD unchanged, object count unchanged,
+    # the simulated tree does NOT exist in the main ODB, and the
+    # scratch + anchors are gone — a discard is a plain rm
+    assert report.main_head_after == sim_repo["head"]
+    assert _object_count(sim_repo) == before
+    exists = subprocess.run(
+        ["git", "cat-file", "-e", report.tree_oid],
+        cwd=sim_repo["repo"], capture_output=True)
+    assert exists.returncode != 0
+    assert _teardown_complete(sim_repo)
+
+
+def test_structural_failure_still_tears_down(sim_repo):
+    before = _object_count(sim_repo)
+    plan, _ = _plan(sim_repo, span=(99, 100))
+    report = simulate_plan(plan, sim_repo["git"])
+    assert not report.ok
+    assert report.stage("structural").outcome == "fail"
+    assert any("does not fit" in r for r in report.reasons)
+    assert _object_count(sim_repo) == before
+    assert report.main_head_after == sim_repo["head"]
+    assert _teardown_complete(sim_repo)
+
+
+def test_overlap_operations_re_checked_never_trusted(sim_repo):
+    # a hand-built plan carrying overlapping operations (past the
+    # builder's own validation) — the simulation re-checks
+    plan = ReplayPlan(source_commit=sim_repo["head"],
+                      target_tree=sim_repo["tree"])
+    plan.obligation_states["O1"] = _state()
+    plan.obligation_states["O2"] = _state()
+    plan.operations = [
+        ReplayOperation("O1", "net.py", (2, 3), ("x",), "direct"),
+        ReplayOperation("O2", "net.py", (3, 4), ("y",), "direct")]
+    report = simulate_plan(plan, sim_repo["git"])
+    assert not report.ok
+    assert report.stage("structural").outcome == "fail"
+    assert any("overlaps" in r for r in report.reasons)
+    assert _teardown_complete(sim_repo)
+
+
+def _state():
+    return ReplayObligationState.DIRECT_TRANSPORT
+
+
+def test_obligation_accounting_stage(sim_repo):
+    plan, obligations = _plan(sim_repo)
+    report = simulate_plan(plan, sim_repo["git"],
+                           obligations=obligations)
+    assert report.stage("obligation_accounting").outcome == "pass"
+    # an obligation the plan never accounts => the stage fails
+    # (RP2's whole-plan judge re-run inside the simulation)
+    unaccounted = ReplayPlan(source_commit=sim_repo["head"],
+                             target_tree=sim_repo["tree"])
+    unaccounted.obligation_states["O1"] = _state()
+    unaccounted.operations = [
+        ReplayOperation("O1", "net.py", (2, 2),
+                        ("    return 10",), "direct")]
+    report2 = simulate_plan(unaccounted, sim_repo["git"],
+                            obligations=[_obligation(),
+                                         _obligation("O2",
+                                                     span=(5, 5))])
+    assert report2.stage("obligation_accounting").outcome == "fail"
+    assert not report2.ok
+
+
+def test_cheap_validators_stage(sim_repo):
+    # unbalanced braces in the proposed content => the built-in
+    # cheap validator fails the simulation
+    plan, _ = _plan(sim_repo, content=("    return unbalanced(",))
+    report = simulate_plan(plan, sim_repo["git"])
+    assert report.stage("cheap_validators").outcome == "fail"
+    assert any("unbalanced" in r for r in report.reasons)
+    # a caller validator's reason fails the stage too
+    plan2, _ = _plan(sim_repo)
+    report2 = simulate_plan(
+        plan2, sim_repo["git"],
+        validators=(("style", lambda p, t: [f"{p}: return 10 "
+                                            f"forbidden"]
+                     if "return 10" in t else []),))
+    assert report2.stage("cheap_validators").outcome == "fail"
+    # a RAISING validator is a failed validator, never a crash
+    plan3, _ = _plan(sim_repo)
+    report3 = simulate_plan(
+        plan3, sim_repo["git"],
+        validators=(("boom", lambda p, t: (_ for _ in ()).throw(
+            RuntimeError("x"))),))
+    assert report3.stage("cheap_validators").outcome == "fail"
+    assert any("validator raised" in r for r in report3.reasons)
+
+
+def test_the_optional_gate(sim_repo):
+    plan, obligations = _plan(sim_repo)
+    # no gate => skipped, never a failure
+    r1 = simulate_plan(plan, sim_repo["git"],
+                       obligations=obligations)
+    assert r1.stage("gate").outcome == "skipped"
+    assert r1.ok
+    # a rejecting gate fails the simulation (the optional gate is
+    # still a gate)
+    r2 = simulate_plan(plan, sim_repo["git"],
+                       obligations=obligations,
+                       gate=lambda oid, texts: ["compile failed"])
+    assert r2.stage("gate").outcome == "fail"
+    assert not r2.ok
+    assert any("compile failed" in r for r in r2.reasons)
+    # an accepting gate passes
+    r3 = simulate_plan(plan, sim_repo["git"],
+                       obligations=obligations,
+                       gate=lambda oid, texts: [])
+    assert r3.stage("gate").outcome == "pass"
+    assert r3.ok
+    assert _teardown_complete(sim_repo)
