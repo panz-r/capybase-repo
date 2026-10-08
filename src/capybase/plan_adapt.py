@@ -69,13 +69,23 @@ def adapt_operation(operation: ReplayOperation,
 
 
 def consult_registry(operation: ReplayOperation,
-                     registry_entries) -> list[ReplayOperation]:
+                     registry_entries, *,
+                     symbols=()) -> list[ReplayOperation]:
     """The promoted-registry source: every entry whose pattern
     matches the transport content adapts it (via the pattern layer,
     all-or-nothing per entry — one invalid site declines the whole
-    application), attested by the registry entry's provenance. The
-    match IS the relevance (at plan time there are no diagnostics
-    to gate on — the pattern speaking is the signal)."""
+    application), attested by the registry entry's provenance.
+
+    THE RELEVANCE GATE (the M4 doctrine's plan-time analogue — the
+    review's catch): the pattern matching the CONTENT alone is
+    self-referential (the content obviously contains the old form);
+    a rule matching a BYSTANDer occurrence would rewrite it — the
+    bystander disease M4 cured. ``symbols`` is the obligation's
+    symbol context (the intent walk's obligation->edit->symbol
+    edges — the plan-time analogue of the diagnostic's symbols);
+    when provided, a literal word of the rule's old pattern must
+    appear in it. Without a context the match stands alone — the
+    caller's choice, documented here."""
     from capybase.families import apply_pattern
     from capybase.mining import entry_pattern
 
@@ -86,6 +96,15 @@ def consult_registry(operation: ReplayOperation,
         if pat is None:
             continue    # the entry is outside the rails — the
             # tolerant skip, same as the repair ladder's M5
+        if symbols:
+            import re as _re
+            words = {w for part in _re.split(r"\$v\d+",
+                                             entry.pattern_old)
+                     for w in _re.findall(r"\w+", part)}
+            if not any(_re.search(rf"\b{_re.escape(w)}\b", s)
+                       for w in words for s in symbols):
+                continue    # a bystander match — the rule's shape
+                # is not this obligation's problem
         new_text, _changed, _pairs, _r = apply_pattern(content, pat)
         if new_text is None:
             continue

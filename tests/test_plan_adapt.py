@@ -123,3 +123,31 @@ def test_gather_deduplicates_and_orders():
     gathered2 = gather_adaptations(
         OP, walk_candidates=[], registry_entries=[entry, entry])
     assert len(gathered2) == 1
+
+
+def test_the_bystander_rule_is_gated():
+    """The review's catch — the M4 doctrine's plan-time analogue:
+    a promoted rule matching a BYSTANDER occurrence in the
+    transport content rewrites nothing when the obligation's symbol
+    context says the problem is elsewhere; without a context the
+    match stands alone (the caller's documented choice)."""
+    from capybase.replay_plan import ReplayOperation as Op
+    op = Op(
+        obligation_id="O17", file="caller.py", span=(3, 3),
+        content=("    total = compute(cfg, 11)",
+                 "    log = format('x')"),
+        via="direct")
+    bystander = RegistryEntry(
+        pattern_old="format($v2)", pattern_new="format2($v2)",
+        mechanism="m", support=9, consistency=1.0)
+    related = RegistryEntry(
+        pattern_old="compute($v2, $v4)", pattern_new="compute($v2)",
+        mechanism="m", support=5, consistency=1.0)
+    symbols = ["compute"]        # the obligation's symbol context
+    gated = consult_registry(op, [bystander, related],
+                             symbols=symbols)
+    assert [a.via for a in gated] == \
+        ["registry:compute($v2, $v4)->compute($v2)"]
+    # no context: both stand (the caller's choice, documented)
+    ungated = consult_registry(op, [bystander, related])
+    assert len(ungated) == 2
