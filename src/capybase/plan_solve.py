@@ -1,0 +1,234 @@
+"""M8 / RP4 (S29-313b, M8-D): the WHOLE-COMMIT CONSTRAINT SOLVER —
+small deterministic backtracking with pruning over per-obligation
+CANDIDATE LISTS. NO SAT/SMT (the registered adjustment — unless a
+candidate space ever demands it, none has); the pruning is the
+seven hard constraints checked incrementally, so a partial
+assignment that already violates one is cut before enumeration
+continues.
+
+THE SEVEN HARD CONSTRAINTS (each concrete, each checkable, each
+pinned):
+1. obligation_coverage — every obligation assigned exactly one
+   candidate (the solver's structure; verified over solutions).
+2. operation_non_overlap — no two chosen operations overlap spans
+   in one file (the P57 doctrine).
+3. symbol_evolution_consistency — every chosen transform on an old
+   symbol maps it to the SAME new symbol across the plan (O1
+   choosing compute->fast while O2 chooses compute->v2 is
+   inconsistent).
+4. transformation_compatibility — THE JOINTLY-DECIDED EVOLUTION:
+   if any chosen op transforms symbol X, every chosen op whose
+   content still USES X must also transform it (a plan must not
+   re-introduce the stale call it exists to avoid — the ambiguity
+   that disappears jointly).
+5. decl_def_compatibility — no two chosen ops DEFINE the same
+   symbol differently (definition lines detected by the light
+   def/fn/function heuristic over the content).
+6. mapping_consistency — obligations sharing a SOURCE span (the
+   same original primitive) choose consistently: both edit-
+   producing or both no-edit, never one transported while its twin
+   is silently satisfied.
+7. target_preservation — every op's span lies within its
+   obligation's declared target span (the plan never writes
+   outside the mapped region).
+
+UNIQUE => the plan. MULTIPLE global solutions => preserved and
+deferred (the P63 portfolio doctrine at commit scale: choosing
+precedes inventing, and the choice belongs to the model rung or
+the resolver). ZERO => infeasible, honestly reported with the
+pruned-why.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from capybase.replay_plan import (
+    ReplayObligationState,
+    ReplayOperation,
+)
+
+_DEFINE_RE = re.compile(
+    r"^\s*(?:def|fn|function|class|struct)\s+([A-Za-z_]\w*)")
+
+
+@dataclass(frozen=True)
+class PlanCandidate:
+    """One unit's choice: the terminal state, its operation (None
+    for no-edit states), and the metadata the constraints read
+    (``transforms`` the (old, new) pairs it applies; ``uses`` the
+    symbols its content still uses; ``defines`` the symbols its
+    content defines)."""
+
+    state: ReplayObligationState
+    operation: ReplayOperation | None = None
+    transforms: tuple[tuple[str, str], ...] = ()
+    uses: tuple[str, ...] = ()
+    defines: tuple[str, ...] = ()
+    evidence: tuple[str, ...] = ()
+
+    @classmethod
+    def from_operation(cls, op: ReplayOperation,
+                       symbol_universe=()) -> "PlanCandidate":
+        """Derive the metadata from the operation: the via's
+        transform pair (transform:x->y / registry:p->q) plus a
+        word-scan of the content against the caller's symbol
+        universe for ``uses`` and the definition heuristic for
+        ``defines``."""
+        transforms: list[tuple[str, str]] = []
+        m = re.match(r"^(?:transform|registry):(.+?)->(.+)$",
+                     op.via)
+        if m:
+            transforms.append((m.group(1), m.group(2)))
+        content = "\n".join(op.content)
+        uses = tuple(sorted(
+            s for s in symbol_universe
+            if re.search(rf"\b{re.escape(s)}\b", content)))
+        defines = tuple(sorted({
+            m.group(1) for line in op.content
+            if (m := _DEFINE_RE.match(line))}))
+        return cls(state=ReplayObligationState.TRANSFORMED
+                   if transforms
+                   else ReplayObligationState.DIRECT_TRANSPORT,
+                   operation=op, transforms=tuple(transforms),
+                   uses=uses, defines=defines,
+                   evidence=tuple(op.evidence))
+
+    @property
+    def produces_edit(self) -> bool:
+        return self.operation is not None
+
+
+@dataclass
+class SolveReport:
+    """unique => the assignment ({oid: PlanCandidate}); multiple =>
+    all preserved for the deferral; zero => infeasible with the
+    last pruning reason for each unit (the honest why)."""
+
+    solutions: list[dict] = field(default_factory=list)
+    pruned: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def unique(self) -> bool:
+        return len(self.solutions) == 1
+
+    @property
+    def verdict(self) -> str:
+        return ("unique" if self.unique
+                else "defer" if self.solutions else "infeasible")
+
+
+def _span_overlaps(a, b) -> bool:
+    return not (a[1] < b[0] or b[1] < a[0])
+
+
+def _violates_pair(a_oid: str, a: PlanCandidate, a_span,
+                   b_oid: str, b: PlanCandidate, b_span) -> str | None:
+    """The pair constraints (2-6): the first violation names
+    itself, None when the pair is consistent. Checked
+    incrementally, so the backtracker prunes on it."""
+    if a.operation is not None and b.operation is not None:
+        if (a.operation.file == b.operation.file
+                and _span_overlaps(a.operation.span,
+                                   b.operation.span)):
+            return f"operation_non_overlap: {a_oid}/{b_oid} " \
+                   f"spans overlap in {a.operation.file}"
+    a_map = {o: n for o, n in a.transforms}
+    b_map = {o: n for o, n in b.transforms}
+    for old in set(a_map) & set(b_map):
+        if a_map[old] != b_map[old]:
+            return f"symbol_evolution_consistency: {a_oid} maps " \
+                   f"{old}->{a_map[old]} but {b_oid} maps " \
+                   f"{old}->{b_map[old]}"
+    # the jointly-decided evolution: if either side transforms X,
+    # the other side's content must not still use X untransformed
+    for old in set(a_map) | set(b_map):
+        for oid, c, amap in ((a_oid, a, a_map), (b_oid, b, b_map)):
+            if old in amap:
+                continue
+            other = b if c is a else a
+            other_map = b_map if c is a else a_map
+            if old in other_map and old in c.uses:
+                who = a_oid if c is a else b_oid
+                transformer = b_oid if c is a else a_oid
+                return f"transformation_compatibility: {who} " \
+                       f"still uses {old} while {transformer} " \
+                       f"transforms it — the plan would " \
+                       f"re-introduce the stale call"
+    for sym in set(a.defines) & set(b.defines):
+        # one definition per symbol per plan: two chosen ops BOTH
+        # defining sym is a duplicate definition (a conflict
+        # regardless of body — the review's catch: the weaker
+        # defining-line comparison let identical signatures with
+        # divergent bodies through)
+        return f"decl_def_compatibility: {a_oid} and {b_oid} " \
+               f"both define {sym} — duplicate definition"
+    if a_span == b_span and a_span != (0, 0):
+        if a.produces_edit != b.produces_edit:
+            return f"mapping_consistency: {a_oid} and {b_oid} " \
+                   f"share source span {a_span} but disagree " \
+                   f"on producing an edit"
+    return None
+
+
+def solve_commit(units, *, source_spans=None,
+                 target_spans=None) -> SolveReport:
+    """``units``: [(obligation_id, [PlanCandidate...])] in
+    deterministic order. ``source_spans``: {oid: (s1, s2)} the
+    obligations' DECLARED source spans (constraint 6).
+    ``target_spans``: {oid: (s1, s2)} the declared target regions
+    (constraint 7 — the plan never writes outside the mapped
+    region)."""
+    source_spans = source_spans or {}
+    target_spans = target_spans or {}
+    report = SolveReport()
+    solutions: list[dict] = []
+
+    def _check_target(oid: str, cand: PlanCandidate) -> str | None:
+        if cand.operation is None:
+            return None
+        declared = target_spans.get(oid)
+        if declared is None:
+            return None
+        lo, hi = declared
+        clo, chi = cand.operation.span
+        if not (lo <= clo and chi <= hi):
+            return f"target_preservation: {oid} writes " \
+                   f"{cand.operation.span} outside the declared " \
+                   f"{declared}"
+        return None
+
+    def _backtrack(i: int, chosen: dict):
+        if len(solutions) > 64:
+            return    # bounded: the deferral path never needs the
+            # tail of an exploding space — the first 64 solutions
+            # already prove non-uniqueness
+        if i == len(units):
+            solutions.append(dict(chosen))
+            return
+        oid, cands = units[i]
+        for cand in cands:
+            reason = _check_target(oid, cand)
+            if reason:
+                report.pruned.setdefault(oid, []).append(reason)
+                continue
+            ok = True
+            for other_oid, other in chosen.items():
+                pair = _violates_pair(
+                    oid, cand, source_spans.get(oid, (0, 0)),
+                    other_oid, other,
+                    source_spans.get(other_oid, (0, 0)))
+                if pair:
+                    report.pruned.setdefault(oid, []).append(pair)
+                    ok = False
+                    break
+            if not ok:
+                continue
+            chosen[oid] = cand
+            _backtrack(i + 1, chosen)
+            del chosen[oid]
+
+    _backtrack(0, {})
+    report.solutions = solutions
+    return report
