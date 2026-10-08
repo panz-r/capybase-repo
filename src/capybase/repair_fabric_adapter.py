@@ -78,25 +78,34 @@ def adapt_repair_plan(plan, *, candidate_texts: dict,
     fp = candidate_fingerprint(candidate_texts)
     plan_ref = EntityRef("repair_plan", plan.plan_id)
     keys = plan_claim_keys(plan, cand)
+    # the pass identity is (plan, CANDIDATE CONTENT): a retry of the
+    # SAME plan against a MUTATED candidate is a NEW verification
+    # (the EF-E lesson generalized — what x against-what). Without
+    # this, first-wins swallows the retry's verdict and the stale
+    # rejection shadows the fresh acceptance; WITH it, the freshness
+    # law arbitrates exactly right (stale rejection filtered, the
+    # fresh acceptance establishes; no world supplied -> CONTESTED,
+    # the honest history of both).
+    pass_id = f"{plan.plan_id}:{fp[:12]}"
     fab = Fabric(recorder=recorder)
     for key in keys:
         fab.declare(*key)
     if (getattr(plan, "origin", "") or "") == "model":
         fab.observe(EvidenceRecord(
-            id=f"model-plan:{plan.plan_id}",
+            id=f"model-plan:{pass_id}",
             producer="repair/model_ladder",
             producer_version="p68",
             subjects=(plan_ref,),
             assertion="the model proposed this repair plan",
             polarity=POLARITY_SUPPORT,
             evidence_class=CLASS_MODEL_PROPOSAL,
-            independence_group=f"model:{plan.plan_id}",
+            independence_group=f"model:{pass_id}",
             scope=(cand,),
             raw_details={"scope_fingerprints": {cand.text: fp},
                          "origin": plan.origin}), claims=keys)
     verdict = "established" if not plan_reasons else "rejected"
     fab.observe(EvidenceRecord(
-        id=f"verify-plan:{plan.plan_id}",
+        id=f"verify-plan:{pass_id}",
         producer="cluster_repair/verify_plan",
         producer_version="p57",
         subjects=(plan_ref,),
@@ -109,7 +118,7 @@ def adapt_repair_plan(plan, *, candidate_texts: dict,
         polarity=POLARITY_SUPPORT if not plan_reasons
         else POLARITY_CONTRADICT,
         evidence_class=CLASS_PROOF,
-        independence_group=f"verify-plan:{plan.plan_id}",
+        independence_group=f"verify-plan:{pass_id}",
         scope=(cand,),
         raw_details={"scope_fingerprints": {cand.text: fp},
                      "verdict": verdict,

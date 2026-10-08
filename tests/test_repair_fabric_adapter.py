@@ -61,19 +61,21 @@ def test_ef7_the_model_proposes_the_verifier_establishes():
     fab = Fabric.from_events(events)    # the journal replay
     keys = plan_claim_keys(_plan(), CAND)
     assert [k[0] for k in keys] == list(PLAN_PREDICATES)
+    pid = f"{_plan().plan_id}:{candidate_fingerprint(TEXTS)[:12]}"
     for key in keys:
         assert fab.claim_state(key) == ClaimState.ESTABLISHED
         assert fab.witnesses(key) == (
-            f"model:{_plan().plan_id}", f"verify-plan:{_plan().plan_id}")
+            f"model:{pid}", f"verify-plan:{pid}")
     kinds = [e for e, _p in events]
     assert kinds.count("claim_created") == 3
     assert kinds.count("evidence_observed") == 2   # proposal + proof
     # the deterministic-origin plan: no proposal record at all
     det = _adapt(plan=_plan(origin="deterministic"))
+    det_pid = (f"{_plan(origin='deterministic').plan_id}:"
+               f"{candidate_fingerprint(TEXTS)[:12]}")
     for key in plan_claim_keys(_plan(origin="deterministic"), CAND):
         assert det.claim_state(key) == ClaimState.ESTABLISHED
-        assert det.witnesses(key) == (
-            f"verify-plan:{_plan(origin='deterministic').plan_id}",)
+        assert det.witnesses(key) == (f"verify-plan:{det_pid}",)
     assert not any(
         r.evidence_class == CLASS_MODEL_PROPOSAL for r in det.records)
 
@@ -127,3 +129,36 @@ def test_parity_tamper_names_every_predicate():
     agrees2, discrepancies2 = shadow_parity(
         _plan(), fab, candidate_ref=CAND, plan_reasons=["x"])
     assert not agrees2 and len(discrepancies2) == 3
+
+
+def test_the_retry_against_a_mutated_candidate_is_a_new_pass():
+    """The review's catch (the EF-E lesson generalized): the SAME
+    plan retried after the candidate mutated elsewhere is a NEW
+    verification — the acceptance must LAND (never swallowed by
+    first-wins onto the earlier rejection), and the freshness law
+    arbitrates: no world -> CONTESTED (the honest history of both
+    verdicts); the round-2 world -> the stale rejection filters and
+    the fresh acceptance establishes."""
+    texts_v1 = dict(TEXTS, **{"other.py": "a = 1\n"})
+    texts_v2 = dict(TEXTS, **{"other.py": "a = 2\n"})
+    events: list[tuple[str, dict]] = []
+    adapt_repair_plan(
+        _plan(), candidate_texts=texts_v1, candidate_ref=CAND,
+        plan_reasons=["preimage mismatch"],
+        recorder=lambda et, p: events.append((et, p)))
+    adapt_repair_plan(
+        _plan(), candidate_texts=texts_v2, candidate_ref=CAND,
+        plan_reasons=[],
+        recorder=lambda et, p: events.append((et, p)))
+    fab = Fabric.from_events(events)
+    verdicts = sorted(r.raw_details["verdict"] for r in fab.records
+                      if r.raw_details.get("verdict"))
+    assert verdicts == ["established", "rejected"]   # both landed
+    key = plan_claim_keys(_plan(), CAND)[0]
+    assert fab.claim_state(key) == ClaimState.CONTESTED   # history
+    assert fab.claim_state(key, current={
+        CAND.text: candidate_fingerprint(texts_v2)}) == \
+        ClaimState.ESTABLISHED        # the fresh world arbitrates
+    assert fab.claim_state(key, current={
+        CAND.text: candidate_fingerprint(texts_v1)}) == \
+        ClaimState.REFUTED            # and so does the stale one
