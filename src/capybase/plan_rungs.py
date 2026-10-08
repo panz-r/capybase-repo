@@ -291,6 +291,10 @@ def parse_rung_response(job: ModelPlanJob | None,
                     and len(span) == 2 and _int(span[0])
                     and _int(span[1])):
                 return None
+            if span[0] > span[1]:
+                return None          # inverted spans corrupt
+                # construction; the patch-map convention is
+                # (start, end) with start <= end
             lo, hi = by_id[oid].span
             if not (lo <= span[0] and span[1] <= hi):
                 return None          # outside the declared region

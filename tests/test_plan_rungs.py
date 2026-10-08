@@ -131,6 +131,14 @@ def test_rung4_bounded_plan_operations():
          "span": [1, 3], "content": ["a"]},
         {"obligation_id": "O2", "kind": "MODIFY",
          "span": [8, 9], "content": ["b"]}]}) is None
+    # the review's probe, pinned: an INVERTED span inside a wide
+    # bound was accepted (containment without order) — a corrupt
+    # span that would poison construction
+    assert parse_rung_response(d.job, {"operations": [
+        {"obligation_id": "O1", "kind": "MODIFY",
+         "span": [2, 1], "content": ["a"]},
+        {"obligation_id": "O2", "kind": "MODIFY",
+         "span": [8, 9], "content": ["b"]}]}) is None
     # an obligation silently dropped (coverage)
     assert parse_rung_response(d.job, {"operations": [
         {"obligation_id": "O1", "kind": "MODIFY",
