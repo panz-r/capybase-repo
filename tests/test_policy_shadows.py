@@ -106,6 +106,11 @@ def test_a_disagreeing_candidate_journals_the_difference():
 
 
 def test_a_raising_candidate_never_breaks_the_run():
+    """The registry is NAME-KEYED — one candidate per policy (one
+    proposal at a time). A raising candidate journals its error and
+    the ACTIVE decision is untouched; a healthy replacement then
+    journals its difference — the shadow machinery itself never
+    breaks the run."""
     class Broken(RepairPolicy):
         name = "RepairPolicy"
 
@@ -113,24 +118,46 @@ def test_a_raising_candidate_never_breaks_the_run():
             raise RuntimeError("candidate bug")
 
     class Healthy(RepairPolicy):
-        name = "ReviewContextPolicy"   # a second candidate too
+        name = "RepairPolicy"
 
         def decide_keys(self, fabric, keys, *, current=None):
-            return self._decision("NO_CONTEXT", keys, (),
-                                  "v2:test")
+            return self._decision("DECLINED", keys, (),
+                                  "v2:also-strict")
 
-    register_shadow(Broken)
-    register_shadow(Healthy)
     fab, active = _fab_and_decision()
     events: list[tuple[str, dict]] = []
+    register_shadow(Broken)
     diffs = run_policy_shadows(
         fab, list(active.input_claims), active,
         emit=lambda et, p: events.append((et, p)))
-    kinds = [e for e, _p in events]
-    # the broken candidate journals its error; the healthy one
-    # still runs and its DIFFERENCE is recorded
-    assert "policy_shadow_error" in kinds
-    assert "policy_shadow_difference" in kinds
-    assert {d["policy"] for d in diffs} == {"ReviewContextPolicy"}
+    assert diffs == []          # the broken candidate yields nothing
     errs = [p for e, p in events if e == "policy_shadow_error"]
-    assert "candidate bug" in errs[0]["error"]
+    assert len(errs) == 1 and "candidate bug" in errs[0]["error"]
+    # the healthy replacement (the same name, re-registered)
+    register_shadow(Healthy)
+    diffs2 = run_policy_shadows(
+        fab, list(active.input_claims), active,
+        emit=lambda et, p: events.append((et, p)))
+    assert len(diffs2) == 1
+    assert diffs2[0]["shadow_rule"] == "v2:also-strict"
+    assert [e for e, _p in events].count(
+        "policy_shadow_difference") == 1
+
+
+def test_a_candidate_never_runs_over_another_policys_decision():
+    """The review's catch, pinned: a candidate registered under
+    AcceptancePolicy must not run over a REPAIR decision — the
+    cross-policy leak produced a PHANTOM difference (an acceptance
+    candidate parsing unit ids out of repair_plan refs)."""
+    from capybase.policies import AcceptancePolicy
+
+    class AcceptV2(AcceptancePolicy):
+        name = "AcceptancePolicy"
+
+    register_shadow(AcceptV2)
+    fab, active = _fab_and_decision()   # a REPAIR decision
+    events: list[tuple[str, dict]] = []
+    assert run_policy_shadows(
+        fab, list(active.input_claims), active,
+        emit=lambda et, p: events.append((et, p))) == []
+    assert events == []

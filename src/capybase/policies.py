@@ -282,6 +282,12 @@ def run_policy_shadows(fabric, keys, active: Decision,
     the run (the shadow is observation, fail-open always)."""
     diffs: list[dict] = []
     for name in sorted(SHADOW_POLICIES):
+        # a candidate runs ONLY over its OWN policy's decisions: a
+        # RepairPolicy candidate over acceptance claims would parse
+        # unit ids out of repair_plan refs and decide a phantom
+        # review tier (the review's catch — the cross-policy leak)
+        if name != active.policy_name:
+            continue
         cls = SHADOW_POLICIES[name]
         try:
             shadow = cls().decide_keys(fabric, keys)
