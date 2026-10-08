@@ -25413,6 +25413,41 @@ class Orchestrator:
                  "operations": len(apps),
                  "fillin": fillin_used},
                 step_index=self.step)
+            # EF-G: the accepted invocation as a fabric act — the
+            # MODEL_PROPOSAL record with its calibration context
+            # (P71's routing), the claim permanently UNKNOWN by the
+            # floor (a proposal, never a fact). No parity gate: new
+            # visibility, no legacy decision to mirror. Fail-open.
+            try:
+                from capybase.evidence_fabric import EntityRef
+                from capybase.model_fabric_adapter import (
+                    adapt_model_invocation,
+                )
+                _prof, _routing = self._repair_calibration()
+                _routing = _routing or {}
+                _bucket = {"template_fill": "template_fill",
+                           "typed_plan": "typed_plan",
+                           "replace_region": "replace_region",
+                           "freeform": None}.get(name)
+                adapt_model_invocation(
+                    rung=rung, name=name, candidate_texts=cand_texts,
+                    candidate_ref=EntityRef(
+                        "candidate",
+                        f"{self.session_id}:step{self.step}"),
+                    operations=len(apps),
+                    model=self.config.model.model,
+                    task_family=f"repair_rung_{rung}_{name}",
+                    routing_enabled=(None if _bucket is None else
+                                     bool(_routing.get(_bucket,
+                                                       True))),
+                    prompt_chars=len(prompt), fillin=fillin_used,
+                    recorder=lambda et, payload: self.journal.emit(
+                        et, payload, step_index=self.step))
+            except Exception as exc:  # noqa: BLE001 — fail-open, but
+                self.journal.emit(    # OBSERVABLE
+                    "causal_repair_model_error",
+                    {"rung": rung, "stage": "fabric_adapter",
+                     "error": str(exc)[:120]}, step_index=self.step)
             return apps
 
         # P71: the profile routes the ladder — a rung whose
