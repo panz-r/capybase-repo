@@ -164,7 +164,14 @@ def check_obligation_upstream(obligation, *, target_texts,
         -> UpstreamVerdict:
     """Climb the five levels strongest-first for one obligation;
     the first level that proves wins, and an unproven obligation
-    declines quietly (no level, no skip weight)."""
+    declines quietly (no level, no skip weight).
+
+    Scoping conventions (the commit-level wrapper owns both):
+    ``upstream_patch_id`` is the ALREADY-MATCHED id (matched-ness
+    against the set is check_commit_upstream's job; the verifier
+    re-checks it); ``transformations`` are the obligation's OWN
+    (the wrapper scopes by obligation_id — the claim itself needs
+    only the postimage to use the old form)."""
     oid = obligation.obligation_id
     target_lines = _lines(target_texts.get(obligation.path))
 
@@ -331,8 +338,17 @@ def verify_upstream_report(report: UpstreamReport, obligations, *,
                 reasons.append(f"{oid}: mapped claim without its "
                                f"old->new pair")
                 continue
-            adapted = _rewrite(o.postimage, v.symbols[0],
-                               v.symbols[1])
+            old, new = v.symbols
+            # applicability re-checked, not trusted: a symbol the
+            # postimage does not use makes the rewrite a NO-OP —
+            # a relabeled L2 fact, not a mapped transformation
+            if not _uses_symbol(o.postimage, old):
+                reasons.append(f"{oid}: mapped claim whose old "
+                               f"form {old!r} the postimage does "
+                               f"not use — a no-op mapping is "
+                               f"not a mapping")
+                continue
+            adapted = _rewrite(o.postimage, old, new)
             ok, why = _recheck_block(target_texts, v.where,
                                      adapted)
             if not ok:

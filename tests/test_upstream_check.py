@@ -277,6 +277,41 @@ def test_mapped_claim_recheck_recomputes_the_rewrite():
                    forged, [o], target_texts=texts))
 
 
+def test_forged_noop_mapped_pair_rejected():
+    # the review's probe, pinned: 'zzz' appears nowhere in the
+    # postimage, so the rewrite is a NO-OP and the block's
+    # presence is a plain L2 fact — a relabeled claim is not a
+    # mapped transformation, and the verifier re-checks
+    # applicability instead of trusting the symbols field
+    o = _ob("O2", postimage=("    return foo(1)",))
+    texts = {"net.py": "    return foo(1)\n"}
+    forged = UpstreamReport(
+        verdicts=(UpstreamVerdict(
+            "O2", True,
+            level=UpstreamEvidenceLevel.MAPPED_TRANSFORMATION,
+            via="mapped zzz->yyy", symbols=("zzz", "yyy"),
+            where=("net.py", 1, 1),
+            evidence=("target net.py holds the mapped "
+                      "transformation zzz->yyy (lines 1-1)",)),))
+    reasons = verify_upstream_report(forged, [o],
+                                     target_texts=texts)
+    assert any("no-op mapping" in r for r in reasons)
+
+
+def test_level3_bystander_does_not_shadow_the_applicable():
+    # the climb skips inapplicable transformations (the word-
+    # boundary applicability guard) — an earlier bystander in the
+    # list cannot starve the applicable one behind it
+    o = _ob("O2", postimage=("    return foo(1)",))
+    texts = {"net.py": "    return bar(1)\n"}
+    v = check_obligation_upstream(
+        o, target_texts=texts,
+        transformations=[_t(old="zzz", new="yyy", oid="O2"),
+                         _t(old="foo", new="bar", oid="O2")])
+    assert v.satisfied
+    assert v.symbols == ("foo", "bar")
+
+
 def test_the_report_feeds_rp2_satisfied_oids():
     # the seam: the report's evidence-backed satisfied_oids drive
     # RP2's ALREADY_SATISFIED classification; the unproven
