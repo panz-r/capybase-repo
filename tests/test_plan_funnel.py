@@ -101,6 +101,32 @@ def test_the_funnel_projection(tmp_path):
     assert "not_fully_verified=1" in text
 
 
+def test_correctness_tallies_dedup_by_case(tmp_path):
+    # the RP15 review's probe, pinned: the same 30 oracle cases in
+    # TWO journal copies counted 60 judged — crossing the Tier-A
+    # corpus bar on DOUBLED evidence (a READY verdict on half the
+    # proof); one case, one tally now
+    import json as _json
+
+    for session in ("s1", "s1-copy"):
+        d = tmp_path / session
+        d.mkdir(parents=True)
+        d.joinpath("journal.jsonl").write_text(
+            "\n".join(
+                _json.dumps({
+                    "seq": i + 1, "session_id": session,
+                    "timestamp": "2026-10-08T20:00:00+00:00",
+                    "event_type": "plan_correctness",
+                    "payload": {"case": f"c{i}",
+                                "verdict": "correct"}})
+                for i in range(30)) + "\n")
+    stats = aggregate_roots([tmp_path])
+    assert stats.correctness == {"correct": 30}
+    from capybase.tier_a import consider_from_roots
+    d = consider_from_roots([tmp_path])
+    assert d.judged == 30
+
+
 def test_the_construction_decline_counts_examined(tmp_path):
     # the construction-level decline carries obligations=N (no
     # states): examined + extracted, unclassified => the resolver

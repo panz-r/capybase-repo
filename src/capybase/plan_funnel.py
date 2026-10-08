@@ -77,9 +77,13 @@ class PlanFunnelStats:
     validation_runs: int = 0
     lineage_avoidances: int = 0
     step_seconds: list = field(default_factory=list)
-    # dedup: one commit, one funnel row (the journal-copies lesson)
+    # dedup: one commit, one funnel row; one ORACLE CASE, one
+    # correctness tally (the journal-copies lesson — the Tier-A
+    # gate reads these tallies, and a doubled corpus is half the
+    # evidence crossing the bar)
     seen_commits: set = field(default_factory=set)
     seen_declines: set = field(default_factory=set)
+    seen_cases: set = field(default_factory=set)
 
     # -- the headline metrics ------------------------------------------
 
@@ -266,6 +270,12 @@ def aggregate_session(session_dir: Path,
                 stats.obligations_extracted += int(
                     payload["obligations"] or 0)
         elif et == "plan_correctness":
+            case = str(payload.get("case") or "")
+            if case:
+                if case in stats.seen_cases:
+                    continue    # the duplicated-journal class: one
+                    # case, one tally
+                stats.seen_cases.add(case)
             v = str(payload.get("verdict") or "?")
             stats.correctness[v] = stats.correctness.get(v, 0) + 1
         elif et == "series_lineage_used":
