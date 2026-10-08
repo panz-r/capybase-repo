@@ -119,6 +119,35 @@ def attribute(path, *, producers: list | None = None) -> dict:
     names = sorted(observed) if producers is None else \
         sorted(p for p in producers if p in observed)
 
+    def _touched(producer: str) -> int:
+        # how many decisions' input claims this producer's records
+        # attach to — "support" implies consumption; records no
+        # decision reads are unconsumed, not redundant
+        producer_records = set()
+        for et, payload in events:
+            if et != EVENT_EVIDENCE_OBSERVED or not isinstance(
+                    payload, dict):
+                continue
+            rec = payload.get("record") or {}
+            if str(rec.get("producer") or "") != producer:
+                continue
+            producer_records.add(str(rec.get("id") or ""))
+        touched = 0
+        for dec in decisions:
+            keys = {tuple(k) for k in dec.input_claims}
+            for et, payload in events:
+                if et != EVENT_EVIDENCE_OBSERVED or not isinstance(
+                        payload, dict):
+                    continue
+                rec = payload.get("record") or {}
+                if str(rec.get("id") or "") not in producer_records:
+                    continue
+                if any(tuple(c) in keys
+                       for c in payload.get("claims") or ()):
+                    touched += 1
+                    break
+        return touched
+
     report = {
         "baseline_agreed": baseline_agreed,
         "decisions": len(decisions),
@@ -149,12 +178,15 @@ def attribute(path, *, producers: list | None = None) -> dict:
                     "rule": d["result"][1]})
                 flips_by_producer.setdefault(
                     producer, set()).add(i)
+        touched = _touched(producer)
         report["producers"].append({
             "producer": producer,
             "records": observed[producer],
+            "decisions_consuming": touched,
             "decisions_changed": len(flips),
             "flips": flips[:20],
-            "redundant_support": not flips,
+            "redundant_support": (not flips and touched > 0),
+            "unconsumed": touched == 0,
         })
     # uniqueness: a decision is this producer's UNIQUE contribution
     # when no other single producer's removal changes it
@@ -179,8 +211,12 @@ def render_attribution(report: dict) -> str:
                      "fix the divergence first")
     for e in report["producers"]:
         lines.append(f"  {e['producer']}: {e['records']} record(s)")
-        lines.append(f"    decisions changed: "
-                     f"{e['decisions_changed']}"
+        if e["unconsumed"]:
+            lines.append("    not consumed by any decision")
+            continue
+        lines.append(f"    consuming decisions: "
+                     f"{e['decisions_consuming']}"
+                     f"   changed: {e['decisions_changed']}"
                      f"   unique: {e['unique_wins']}"
                      f"   redundant support: "
                      f"{'yes' if e['redundant_support'] else 'no'}")
