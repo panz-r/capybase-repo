@@ -156,6 +156,59 @@ POLARITIES = frozenset({POLARITY_SUPPORT, POLARITY_CONTRADICT})
 #: unattributed records are ONE witness — the conservative floor.
 UNATTRIBUTED_GROUP = "(unattributed)"
 
+#: raw_details key carrying per-scope-entry fingerprints observed at
+#: record time ({EntityRef.text: fingerprint}) — EF12's freshness
+#: contract between producer and fabric.
+SCOPE_FINGERPRINTS = "scope_fingerprints"
+
+# EF12: the freshness tri-state. FRESH and STALE are observations
+# (every declared input checked: unchanged, or changed); UNVERIFIED
+# is the honest unknown — nothing declared, or a declared entry the
+# current state does not know. Absence of a check is never silently
+# a pass (EF5's law projected onto freshness).
+FRESH = "FRESH"
+STALE = "STALE"
+UNVERIFIED = "UNVERIFIED"
+
+
+def record_scope_fingerprints(record: EvidenceRecord) -> dict:
+    """The record's declared input fingerprints: the
+    SCOPE_FINGERPRINTS map from raw_details, or — when the producer
+    declared exactly ONE scope entry and one source_fingerprint —
+    that single pair (the composite-fingerprint producers: one
+    baseline-cache-style key over one tree)."""
+    declared = record.raw_details.get(SCOPE_FINGERPRINTS)
+    if isinstance(declared, dict):
+        return {str(k): str(v) for k, v in declared.items()}
+    if record.source_fingerprint and len(record.scope) == 1:
+        return {record.scope[0].text: record.source_fingerprint}
+    return {}
+
+
+def freshness(record: EvidenceRecord,
+              current: dict[str, str]) -> str:
+    """EF12's check: FRESH iff every declared scope entry's CURRENT
+    fingerprint matches the observed one; STALE iff ANY declared
+    entry differs (an observed change is a stronger fact than an
+    unknown — STALE wins over UNVERIFIED when both apply);
+    UNVERIFIED when there is nothing to check against."""
+    declared = record_scope_fingerprints(record)
+    if not declared:
+        return UNVERIFIED
+    differs = False
+    missing = False
+    for ref_text, observed in declared.items():
+        now = current.get(ref_text)
+        if now is None:
+            missing = True
+        elif now != observed:
+            differs = True
+    if differs:
+        return STALE
+    if missing:
+        return UNVERIFIED
+    return FRESH
+
 
 @dataclass(frozen=True)
 class EvidenceRecord:
@@ -444,10 +497,24 @@ class Fabric:
 
     def claim_state(self, key, *,
                     establishing: frozenset =
-                    ESTABLISHING_CLASSES) -> str:
+                    ESTABLISHING_CLASSES,
+                    current: dict[str, str] | None = None) -> str:
         """EF11's table over the attached evidence (see ClaimState).
         ``establishing`` is the floor's parameterization — the seam
         EF6's typed policies will own; the default stays PROOF.
+
+        EF12's FRESHNESS LAW (the ``current`` seam): when the
+        caller supplies the CURRENT fingerprints of the world
+        ({EntityRef.text: fingerprint}), only FRESH evidence
+        establishes or refutes — a STALE record (a declared scope
+        entry's fingerprint changed) or an UNVERIFIED one (nothing
+        declared, or the current state does not know a declared
+        entry) stays ATTACHED as context and never reaches
+        authority. ``current=None`` (the default) applies no
+        freshness law — the pre-EF-B behavior for callers that have
+        no world state to check against; the law bites exactly when
+        it can be checked. Revalidation is EXPLICIT: a fresh
+        observation of the same fact, never silence.
 
         READS ARE TOLERANT, WRITES ARE LOUD (the deliberate
         asymmetry): an undeclared claim's state is UNKNOWN — an
@@ -455,6 +522,9 @@ class Fabric:
         observe() REFUSES to attach to an undeclared claim, because
         a silent no-op attachment is a lost observation."""
         recs = self.evidence_for(key)
+        if current is not None:
+            recs = tuple(r for r in recs
+                         if freshness(r, current) == FRESH)
         est = frozenset(establishing)
         proof_up = any(r.polarity == POLARITY_SUPPORT
                        and r.evidence_class in est for r in recs)
@@ -472,6 +542,16 @@ class Fabric:
         if any_up and any_down:
             return ClaimState.CONTESTED
         return ClaimState.UNKNOWN
+
+    def stale_records(self, current: dict[str, str]) \
+            -> tuple[EvidenceRecord, ...]:
+        """The STALE records under a current world state — the
+        audit/explain view (EF15 will render it; the freshness LAW
+        itself is claim_state's ``current`` seam). Witnesses and
+        context counts deliberately INCLUDE stale records: staleness
+        removes AUTHORITY, not visibility."""
+        return tuple(r for r in self.records
+                     if freshness(r, current) == STALE)
 
     # -- persistence (EF14's journal will ride these forms) -------------
 

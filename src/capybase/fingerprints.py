@@ -1,0 +1,121 @@
+"""M7 / EF-B (S29-255): the cross-system FINGERPRINT SERVICE (EF13's
+core) — the six scattered implementations centralized, each
+DOCUMENTING its equivalence semantics, so the subtle divergence
+class (one subsystem hashes paths and another does not, without
+anyone deciding) becomes a decision you have to make ON PURPOSE.
+
+THE SEED SET (the registration's six, consolidated — not invented;
+every formula here is BYTE-EQUIVALENT to its seed, pinned, so a
+call-site migration is a provably safe swap):
+
+1. VALIDATOR COMMAND — causal_validation.command_fingerprint:
+   sha256(validator \\0 command)[:16]. Equivalence: same validator
+   identity + same exact command string. A whitespace change in the
+   command is a DIFFERENT fingerprint (commands are ours, not
+   user prose).
+2. BASELINE CACHE KEY — causal_validation.baseline_cache_key:
+   sha256(tree_oid \\0 validator \\0 command \\0 toolchain \\0 sorted
+   env k=v)[full hex]. Equivalence: same target tree + validator +
+   command + toolchain + RELEVANT environment. A different
+   toolchain or env MUST miss the cache (P24's law — this is the
+   composite the freshness law recomputes).
+3. CANDIDATE STATE — repair_loop.candidate_fingerprint:
+   sha256(sorted "path\\0content" joined \\0)[:16]. Equivalence:
+   the same multiset of (path, content) — path-order-insensitive,
+   content- and path-sensitive. The novelty guard's unit: the same
+   tree twice is not two tries.
+4. DIAGNOSTIC IDENTITY — causal_validation.DiagnosticFingerprint:
+   the position-free tuple (tool, code, failure_class, symbol,
+   NORMALIZED message, NORMALIZED path). Equivalence: two
+   diagnostics match iff the tuples match (message and path are
+   normalized — roots-stripped; LINE NUMBERS ARE OUT, severity is
+   out); matched multisets count multiplicity (the s27-44 doctrine).
+5. TOOLCHAIN — the orchestrator's probed version join: the first
+   line of each resolvable tool's version output, joined with
+   " | " in probe order (cargo/rustc, gcc, python3). Equivalence:
+   same observable tool versions. The probing is environment work
+   (memoized, best-effort — the service hosts the JOIN + the
+   semantics; the probes stay where the environment lives).
+6. TREE — git's tree object id itself, unhashed by us: the anchor
+   every tree-scoped fingerprint composes with. Equivalence: git's
+   own (content + structure). An oid IS its fingerprint.
+
+WHAT IS DELIBERATELY NOT HERE (EF13's remaining types — Region,
+Transformation, RepairPlan, ModelInvocation, PolicyInput): their
+producers do not exist as fingerprints yet (plan_id is an id, not a
+fingerprint service; region/transform fingerprints arrive with the
+patch-map and repair adapters EF-D/EF-F). Centralizing a formula
+nobody computes would be inventing, not consolidating — each lands
+WITH its producer, documented beside these.
+
+THE CONSUMPTION LAW (EF12, on the fabric — see evidence_fabric):
+evidence declares WHAT it was computed against; a relevant input
+change makes it STALE, never silently reused; stale evidence cannot
+establish — only explicit revalidation (a fresh observation) does.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+__all__ = [
+    "command_fingerprint", "baseline_cache_key",
+    "candidate_fingerprint", "diagnostic_identity",
+    "toolchain_join",
+]
+
+
+def command_fingerprint(validator: str, command: str) -> str:
+    """VALIDATOR COMMAND identity (seed 1): sha256(validator \\0
+    command)[:16]. Same formula, byte-identical to
+    causal_validation.command_fingerprint — the pin proves it."""
+    return hashlib.sha256(
+        f"{validator}\x00{command}".encode()).hexdigest()[:16]
+
+
+def baseline_cache_key(tree_oid: str, validator: str, command: str,
+                       toolchain: str | None,
+                       env: dict[str, str] | None = None) -> str:
+    """BASELINE CACHE identity (seed 2): sha256 over tree_oid,
+    validator, command, toolchain, and the SORTED relevant env —
+    full hex. Byte-identical to causal_validation.baseline_cache_key
+    (P24: a different toolchain or relevant env MUST miss)."""
+    parts = [tree_oid, validator, command, toolchain or ""]
+    for k in sorted((env or {}).items()):
+        parts.append(f"{k[0]}={k[1]}")
+    return hashlib.sha256("\x00".join(parts).encode()).hexdigest()
+
+
+def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
+    """CANDIDATE STATE identity (seed 3): sorted path\\0content
+    pairs joined with \\0, sha256[:16]. Path-order-insensitive,
+    content-sensitive. Byte-identical to
+    repair_loop.candidate_fingerprint."""
+    blob = "\x00".join(f"{p}\x00{candidate_texts[p]}"
+                       for p in sorted(candidate_texts))
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+def diagnostic_identity(diagnostic, roots: tuple[str, ...] = ()) \
+        -> tuple:
+    """DIAGNOSTIC identity (seed 4): the position-free tuple —
+    (tool, code, failure_class, symbol, normalized message,
+    normalized path). Delegates to DiagnosticFingerprint.of (the
+    class keeps its behavior; the service names it as THE canonical
+    diagnostic identity so nobody re-hashes a raw path beside it).
+    Equivalence: line numbers and severity are OUT; normalization
+    is IN; multiplicity counts (the multiset doctrine)."""
+    from capybase.causal_validation import DiagnosticFingerprint
+    return DiagnosticFingerprint.of(diagnostic, roots).line_free_key
+
+
+def toolchain_join(probe_outputs: list[str]) -> str:
+    """TOOLCHAIN identity (seed 5): the resolvable tools' first
+    version lines joined with " | " in probe order — byte-identical
+    to the orchestrator's _toolchain_fingerprint join. The probing
+    is the environment's (the orchestrator memoizes it); the JOIN
+    is canonical here so two subsystems cannot disagree about
+    whether tool order or separator matters. Equivalence: same
+    observable tool versions."""
+    return " | ".join(part.strip()
+                      for part in probe_outputs if part.strip())
