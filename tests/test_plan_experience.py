@@ -184,6 +184,65 @@ def test_the_decline_feeds_nothing(tmp_path, monkeypatch):
     assert ExperienceStore(session / "experience.jsonl").load() == []
 
 
+def test_the_tolerated_advisory_failure_is_an_acceptance(
+        tmp_path, monkeypatch):
+    # the review's probe, pinned: a failing ADVISORY gate
+    # (required=False) that the step tolerates and continues past
+    # IS an acceptance — the example must append (the first draft
+    # keyed on the immediate test_ok and lost exactly these)
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = _adjacent_conflict_repo(tmp_path, "advisory")
+    client = CountingClient()
+    cfg = _config(repo)
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "false"      # fails, tolerated
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    session = Path(report.state_path).parent / "session"
+    records = ExperienceStore(session / "experience.jsonl").load()
+    assert len(records) == 1
+    assert records[0].plan_origin == "replay-planner"
+
+
+def test_the_skip_feeds_the_store_too(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = tmp_path / "skipfeed"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nb\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: c -> C2")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: b deleted, c already C2")
+    git(repo, "checkout", "-q", "feat")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report.would_succeed, report.summary()
+    session = Path(report.state_path).parent / "session"
+    records = ExperienceStore(session / "experience.jsonl").load()
+    assert len(records) == 1
+    # the skip's example: every obligation already_satisfied
+    assert records[0].problem_keys
+    events = _journal_events(report)
+    assert any(e.get("event_type") == "replay_plan_skip"
+               for e in events)
+    assert any(e.get("event_type") == "replay_plan_experience"
+               for e in events)
+
+
 def test_the_aggregate_loads_planner_examples(tmp_path):
     # P74's consumption path UNCHANGED: load_aggregate over a
     # sessions root folds the planner example beside repair ones

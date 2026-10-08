@@ -12326,12 +12326,6 @@ class Orchestrator:
             self._try_partial_transport(result)
             # Tests gate continue.
             test_ok = self._run_tests("pre_continue", result)
-            # RP14: the ACCEPTED replays feed the flywheel — only
-            # after the gates pass (a failed gate escalates below
-            # and the pending examples die with the step)
-            if test_ok:
-                self._append_replay_experience()
-                self._step_plan_rescues = []
             if not test_ok and (
                     self.config.tests.required
                     or getattr(self, "_last_tests_compiler_indictment",
@@ -12375,6 +12369,17 @@ class Orchestrator:
                              "errors attributed to a merged file"
                     )
                     break
+            # RP14: the ACCEPTED replays feed the flywheel — the
+            # acceptance is 'the step did not escalate', not 'the
+            # first gate passed': a TOLERATED advisory failure (the
+            # gate failed, required=False, the step continued) is
+            # an acceptance too (probed: the example was lost). A
+            # REPAIRED gate is deliberately EXCLUDED — the gates
+            # accepted the repair's changes, not the planner's
+            # construction, and DETERMINISTIC_PROVEN would overclaim
+            if not result.escalated:
+                self._append_replay_experience()
+            self._step_plan_rescues = []
             # Drift observation (behavioral-regression redesign): runs AFTER the
             # test gate so the step's regressions are known. Mechanism-gated:
             # deterministic resolutions emit no drift (impossible by
