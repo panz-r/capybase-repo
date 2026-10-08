@@ -1,0 +1,247 @@
+"""M8 / RP2 (S29-313b, M8-B): the REPLAY PLAN IR — the commit-level
+analogue of P55's RepairPlan. Seven terminal states, the
+operations[]/residuals[]/evidence[] body, the identity fields
+(source_commit + target_tree — the draft's verbatim header), and
+the two laws:
+
+THE NO-SILENT-SATISFACTION INVARIANT (P18's accounting doctrine at
+commit scale): no replay effect disappears merely because planning
+could not understand it — an obligation with no decidable state is
+RESIDUAL with its reason, never dropped, never quietly satisfied.
+Construction REFUSES an obligation it cannot account; the verifier
+re-checks coverage exactly-once over the plan.
+
+OBSOLETE_WITH_PROOF'S STRONG-EVIDENCE BAR: obsolescence requires
+STRONG target-evolution subsumption evidence — a proven relation
+PLUS the subsumption marker — and NEVER "failed to locate the old
+form". The bar lives in the BUILDER (weak proof falls to RESIDUAL
+with the honest reason) and is re-checked by the VERIFIER (belt:
+a hand-built plan claiming obsolescence on weak evidence is
+rejected whole).
+
+The P55/P57 pattern: construction validates; verify_replay_plan
+judges the WHOLE plan and one reason rejects it; deterministic
+plan_id over the identity fields + the accounted states.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from enum import Enum
+
+
+class ReplayObligationState(Enum):
+    """The seven terminal states (the draft, verbatim)."""
+
+    ALREADY_SATISFIED = "already_satisfied"   # T already has the effect
+    DIRECT_TRANSPORT = "direct_transport"     # the postimage applies as-is
+    TRANSFORMED = "transformed"               # transport + portfolio adaptation
+    RESOLVED = "resolved"                     # the existing resolver stood
+    OBSOLETE_WITH_PROOF = "obsolete_with_proof"  # strong subsumption evidence
+    RESIDUAL = "residual"                     # the honest unknown
+    UNSUPPORTED = "unsupported"               # the operation kind has no mechanism
+
+
+#: The operation kinds the planner can express (anything else is
+#: UNSUPPORTED — an honest terminal state, not an error).
+SUPPORTED_OPERATIONS = frozenset({
+    "APPLY", "NOOP", "MODIFY", "INSERT", "DELETE",
+})
+
+#: The strong-evidence bar for OBSOLETE_WITH_PROOF: the evidence
+#: must carry BOTH the proven-evolution marker and the subsumption
+#: marker. "failed to locate" NEVER qualifies.
+_OBSOLETE_PROOF_MARKER = "proven evolution"
+_OBSOLETE_SUBSUMPTION_MARKER = "subsumes the effect"
+
+
+def meets_obsolete_bar(evidence: tuple[str, ...]) -> bool:
+    """The strong-evidence bar, one place: both markers present."""
+    joined = "\n".join(evidence or ())
+    return (_OBSOLETE_PROOF_MARKER in joined
+            and _OBSOLETE_SUBSUMPTION_MARKER in joined)
+
+
+@dataclass(frozen=True)
+class ReplayOperation:
+    """One planned edit: the constructed content at a span, with
+    the mechanism (``via``) and its attestation."""
+
+    obligation_id: str
+    file: str
+    span: tuple[int, int]
+    content: tuple[str, ...]
+    via: str                      # "direct" | "transform:foo->bar" | ...
+    evidence: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReplayResidual:
+    """One honestly-unplanned obligation: the reason planning
+    stopped, with the evidence it had."""
+
+    obligation_id: str
+    reason: str
+    evidence: tuple[str, ...] = ()
+
+
+@dataclass
+class ReplayPlan:
+    """The commit-level plan. IDENTITY: source_commit + target_tree
+    (the draft's verbatim header); plan_id derives deterministically
+    from the identity + the accounted states."""
+
+    source_commit: str
+    target_tree: str
+    operations: list[ReplayOperation] = field(default_factory=list)
+    residuals: list[ReplayResidual] = field(default_factory=list)
+    obligation_states: dict[str, ReplayObligationState] = field(
+        default_factory=dict)
+    #: the STRONG evidence behind every OBSOLETE_WITH_PROOF claim —
+    #: carried on the plan so the verifier (and any auditor) can
+    #: re-check the bar independently of the builder
+    obsolete_proofs: dict[str, tuple[str, ...]] = field(
+        default_factory=dict)
+    evidence: tuple[str, ...] = ()
+
+    @property
+    def plan_id(self) -> str:
+        blob = "\x00".join(
+            [self.source_commit, self.target_tree]
+            + [f"{oid}:{state.value}"
+               for oid, state in sorted(
+                   self.obligation_states.items())])
+        return f"replay-{hashlib.sha256(blob.encode()).hexdigest()[:12]}"
+
+
+def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    return not (a[1] < b[0] or b[1] < a[0])
+
+
+def build_replay_plan(obligations, *, source_commit: str,
+                      target_tree: str,
+                      satisfied_oids=(),
+                      resolved_oids=(),
+                      transport_ops=None,
+                      transformations=None,
+                      obsolete_proofs=None) -> "ReplayPlan | None":
+    """Classify every obligation into exactly one terminal state
+    and assemble the plan. DECLINES (None) only on structural
+    violations — an obligation that cannot even be accounted is a
+    caller bug, not a plan; the honest-unknown path is RESIDUAL.
+
+    Precedence (deterministic, documented): RESOLVED (the resolver
+    stood) > ALREADY_SATISFIED (no edit needed) > DIRECT_TRANSPORT
+    > TRANSFORMED (a portfolio candidate adapts the transport) >
+    OBSOLETE_WITH_PROOF (the strong bar) > RESIDUAL. UNSUPPORTED is
+    decided FIRST by operation kind — a kind with no mechanism
+    never transports or transforms.
+    """
+    transport_ops = dict(transport_ops or {})
+    transformations = dict(transformations or {})
+    obsolete_proofs = dict(obsolete_proofs or {})
+    plan = ReplayPlan(source_commit=source_commit,
+                      target_tree=target_tree)
+    for o in obligations:
+        oid = o.obligation_id
+        if o.operation not in SUPPORTED_OPERATIONS:
+            plan.obligation_states[oid] = \
+                ReplayObligationState.UNSUPPORTED
+            plan.residuals.append(ReplayResidual(
+                oid, f"operation kind {o.operation} has no "
+                     f"planner mechanism"))
+            continue
+        if oid in set(resolved_oids or ()):
+            plan.obligation_states[oid] = \
+                ReplayObligationState.RESOLVED
+            continue
+        if oid in set(satisfied_oids or ()):
+            plan.obligation_states[oid] = \
+                ReplayObligationState.ALREADY_SATISFIED
+            continue
+        if oid in transport_ops and oid in transformations:
+            op = transport_ops[oid]
+            cand = transformations[oid]
+            plan.obligation_states[oid] = \
+                ReplayObligationState.TRANSFORMED
+            plan.operations.append(ReplayOperation(
+                oid, op["file"], op["span"], op["content"],
+                via=f"transform:{cand.old_symbol}->"
+                    f"{cand.new_symbol}",
+                evidence=tuple(cand.evidence)))
+            continue
+        if oid in transport_ops:
+            op = transport_ops[oid]
+            plan.obligation_states[oid] = \
+                ReplayObligationState.DIRECT_TRANSPORT
+            plan.operations.append(ReplayOperation(
+                oid, op["file"], op["span"], op["content"],
+                via="direct"))
+            continue
+        proof = obsolete_proofs.get(oid)
+        if proof is not None and meets_obsolete_bar(
+                tuple(proof)):
+            plan.obligation_states[oid] = \
+                ReplayObligationState.OBSOLETE_WITH_PROOF
+            plan.obsolete_proofs[oid] = tuple(proof)
+            continue
+        if proof is not None:
+            # the claim failed the strong bar — the honest terminal
+            # state is RESIDUAL with WHY (never silent obsolescence)
+            plan.obligation_states[oid] = \
+                ReplayObligationState.RESIDUAL
+            plan.residuals.append(ReplayResidual(
+                oid, "obsolete claim failed the strong-evidence "
+                     "bar (no proven subsumption)",
+                tuple(proof)))
+            continue
+        plan.obligation_states[oid] = ReplayObligationState.RESIDUAL
+        plan.residuals.append(ReplayResidual(
+            oid, "no decidable state — the honest unknown"))
+    reasons = verify_replay_plan(plan, obligations)
+    if reasons:
+        return None          # construction validates (P55's pattern)
+    return plan
+
+
+def verify_replay_plan(plan: ReplayPlan, obligations) -> list[str]:
+    """The whole-plan judge (P57's pattern): coverage exactly-once
+    (the no-silent-satisfaction invariant), the strong-evidence bar
+    re-checked, non-overlapping spans per file. One reason rejects
+    the ENTIRE plan."""
+    reasons: list[str] = []
+    oids = [o.obligation_id for o in obligations]
+    if len(oids) != len(set(oids)):
+        reasons.append("duplicate obligation ids in the input")
+    accounted = plan.obligation_states
+    for oid in oids:
+        if oid not in accounted:
+            reasons.append(
+                f"{oid}: unaccounted — the no-silent-satisfaction "
+                f"invariant")
+    for oid in accounted:
+        if oid not in set(oids):
+            reasons.append(f"{oid}: state for an unknown obligation")
+    for oid, state in accounted.items():
+        if state is ReplayObligationState.OBSOLETE_WITH_PROOF:
+            if not meets_obsolete_bar(
+                    plan.obsolete_proofs.get(oid, ())):
+                reasons.append(
+                    f"{oid}: OBSOLETE_WITH_PROOF without strong "
+                    f"evidence (the bar: proven evolution + "
+                    f"subsumption)")
+    by_file: dict[str, list[tuple[int, int]]] = {}
+    for op in plan.operations:
+        by_file.setdefault(op.file, []).append(op.span)
+    for f, spans in by_file.items():
+        for i in range(len(spans)):
+            for j in range(i + 1, len(spans)):
+                if _overlaps(spans[i], spans[j]):
+                    reasons.append(
+                        f"{f}: operations {spans[i]} and {spans[j]} "
+                        f"overlap")
+    if not plan.source_commit or not plan.target_tree:
+        reasons.append("identity fields missing "
+                       "(source_commit + target_tree)")
+    return reasons
