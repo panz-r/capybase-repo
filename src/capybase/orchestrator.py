@@ -10681,20 +10681,29 @@ class Orchestrator:
         src_spans = {o.obligation_id: o.source_span
                      for o in obligations}
         pending.append((plan, stopped, src_spans))
-        # RP17: the lineage writes at the LANDING — the same
-        # step's next stop consults it (the multi-landing flow)
-        if not skip:
-            self._write_landing_lineage(plan, stopped, src_spans)
         if not cont.ok:
             # the S29-204 convention: a non-zero continue that
             # stopped at a DIFFERENT commit means the plan LANDED
             nxt = self.git.rebase_stopped_sha()
             if (self.git.operation_in_progress() == "rebase"
                     and nxt and nxt != stopped):
+                # the commit LANDED (git committed it before the
+                # next stop): RP17 writes here — the same step's
+                # next stop consults it (the multi-landing flow)
+                if not skip:
+                    self._write_landing_lineage(plan, stopped,
+                                                src_spans)
                 self._shadow_emit(event, payload, self.step)
                 return "advanced"
             pending.pop()     # the continue failed: not accepted
+            # RP17 review: NO lineage write — the commit never
+            # landed (the first draft wrote BEFORE the ok-branch,
+            # leaving a bogus entry for a declined landing)
             return _decline("continue_failed")
+        # landed cleanly: RP17 writes at the landing — the same
+        # step's next stop consults it
+        if not skip:
+            self._write_landing_lineage(plan, stopped, src_spans)
         self._shadow_emit(event, payload, self.step)
         return "landed"
 
@@ -10841,27 +10850,23 @@ class Orchestrator:
             store = SeriesLineageStore(
                 self._series_store_path())
             written = 0
-            if True:
-                for op in plan.operations:
-                    src = src_spans.get(op.obligation_id,
-                                        (0, 0))
-                    state = plan.obligation_states.get(
-                        op.obligation_id)
-                    digest = _hl.sha256(
-                        "\n".join(op.content)
-                        .encode("utf-8")).hexdigest()
-                    store.append(SeriesLineage(
-                        series_id=self.session_id,
-                        original=EntityRegion("", op.file, src),
-                        current=EntityRegion("", op.file,
-                                             op.span),
-                        evidence=(
-                            "planner "
-                            + (state.value
-                               if state is not None else "?"),
-                            f"region sha256:{digest}",
-                            f"source commit {stopped}")))
-                    written += 1
+            for op in plan.operations:
+                src = src_spans.get(op.obligation_id, (0, 0))
+                state = plan.obligation_states.get(op.obligation_id)
+                digest = _hl.sha256(
+                    "\n".join(op.content)
+                    .encode("utf-8")).hexdigest()
+                store.append(SeriesLineage(
+                    series_id=self.session_id,
+                    original=EntityRegion("", op.file, src),
+                    current=EntityRegion("", op.file, op.span),
+                    evidence=(
+                        "planner "
+                        + (state.value if state is not None
+                           else "?"),
+                        f"region sha256:{digest}",
+                        f"source commit {stopped}")))
+                written += 1
             if written:
                 self._shadow_emit(
                     "series_lineage_updated",

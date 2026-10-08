@@ -183,6 +183,25 @@ def test_the_construction_decline_counts_examined(tmp_path):
     assert stats.satisfied == 0 and stats.transported == 0
 
 
+def test_lineage_metric_requires_a_hit(tmp_path):
+    # the RP17 review's metric catch, pinned: a consult with
+    # hits=0 CONSUMED nothing — counting it inflated 'avoided
+    # fresh mapping'; only hits-gated consults count (deduped by
+    # commit)
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("series_lineage_used", {"commit": "c1", "hits": 0,
+                                 "stale": 0}),
+        ("series_lineage_used", {"commit": "c2", "hits": 2,
+                                 "stale": 1}),
+        ("series_lineage_used", {"commit": "c2", "hits": 2,
+                                 "stale": 1}),   # the second view
+    ])
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    assert stats.lineage_avoidances == 1
+
+
 def test_the_duplicated_decline_folds_once(tmp_path):
     # the review's probe, pinned: a duplicated decline (the
     # journal-copies class) used to double-count obligations,

@@ -288,8 +288,12 @@ def aggregate_session(session_dir: Path,
         elif et == "series_lineage_used":
             # RP17: the consult journals per VIEW (the shadow and
             # the acting rescue both consult); the METRIC counts
-            # COMMITS whose planning consumed lineage — dedup by
-            # the commit the payload names
+            # COMMITS whose planning CONSUMED lineage — a hit, not
+            # a mere consult (the review's catch: hits=0 consults
+            # counted too, inflating 'avoided fresh mapping') —
+            # and dedups by the commit the payload names
+            if not payload.get("hits"):
+                continue
             commit = str(payload.get("commit") or "")
             key = commit or f"?lin:{len(stats.seen_lineage)}"
             if key not in stats.seen_lineage:

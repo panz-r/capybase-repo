@@ -134,6 +134,42 @@ def test_the_stacked_series_consumes_c1_lineage(tmp_path,
         [(e["payload"]) for e in used]
 
 
+def test_a_failed_continue_writes_no_lineage(tmp_path,
+                                              monkeypatch):
+    # the RP17 review's ordering catch, pinned: the lineage write
+    # used to fire BEFORE the continue's outcome was known — a
+    # continue_failed decline left a BOGUS entry for a commit that
+    # never landed; the write now lives in the landed/advanced
+    # branches only
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    from capybase.git_backend import GitBackend
+
+    real_continue = GitBackend.continue_rebase
+
+    def _failing_continue(self):
+        from capybase.git_backend import GitResult
+        return GitResult(ok=False, returncode=1, stdout="",
+                         stderr="boom")
+
+    repo = _stacked_repo(tmp_path, "failed-continue")
+    monkeypatch.setattr(GitBackend, "continue_rebase",
+                        _failing_continue)
+    client = Client()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    monkeypatch.setattr(GitBackend, "continue_rebase",
+                        real_continue)
+    events = _events(report)
+    assert [e for e in events
+            if e.get("event_type")
+            == "replay_plan_rescue_declined"]
+    store = repo / ".rebase-agent" / "series_lineage.jsonl"
+    assert not SeriesLineageStore(store).load(), \
+        "a failed continue must leave no lineage"
+
+
 def test_the_stale_lineage_is_rejected_never_trusted(tmp_path,
                                                      monkeypatch):
     # the series spans SESSIONS (a retry is the same series): run 1
