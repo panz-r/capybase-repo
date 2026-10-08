@@ -10524,6 +10524,12 @@ class Orchestrator:
                             obligations=len(obligations))
         reasons = verify_replay_plan(plan, obligations)
         if reasons:
+            # RP12: the records ride the REJECTED plan too — no
+            # verifier proof, claims UNKNOWN, the policy defers
+            # (the honest rejected shape, pinned at the adapter)
+            self._emit_plan_fabric(plan, report, stopped,
+                                   legacy_rescued=False,
+                                   verify_reasons=reasons)
             return _decline("plan_verification_failed",
                             detail=reasons[0][:160])
         # FULLY VERIFIED: every obligation accounted without the
@@ -10609,7 +10615,8 @@ class Orchestrator:
         return "landed"
 
     def _emit_plan_fabric(self, plan, report, stopped: str,
-                          legacy_rescued: bool) -> None:
+                          legacy_rescued: bool,
+                          verify_reasons=()) -> None:
         """RP12 (M8-K): the Claim+Evidence+Policy+Decision records
         ride the planner's decision (the M7 EF shape) — one claim
         per obligation state, the writer's account + the whole-plan
@@ -10638,7 +10645,8 @@ class Orchestrator:
             fab = adapt_replay_plan(
                 plan, stopped_oid=stopped, candidate_ref=cand_ref,
                 upstream_verdicts=report.verdicts,
-                verify_reasons=(), provider=provider,
+                verify_reasons=verify_reasons,
+                provider=provider,
                 recorder=lambda et, payload: self.journal.emit(
                     et, payload, step_index=self.step))
             decision = PlannerPolicy().decide_keys(

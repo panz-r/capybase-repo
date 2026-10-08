@@ -150,6 +150,27 @@ def test_planner_policy_verdicts():
     assert udecision.rule_path == "v1:unknown-or-mixed"
 
 
+def test_the_rejected_plan_records_ride_the_decline():
+    # the review's probe, pinned: a plan the whole-plan verifier
+    # REJECTED is observed WITHOUT the proof — the writer's word
+    # alone leaves the claims UNKNOWN, the policy defers
+    # (unknown-or-mixed), and parity AGREES with the fall-through;
+    # the orchestrator wires this shape at the
+    # plan_verification_failed decline
+    plan, _ = _rescue_plan()
+    fab = adapt_replay_plan(
+        plan, stopped_oid="c0", candidate_ref=_cand(),
+        verify_reasons=("O17: unaccounted",))
+    keys = plan_claim_keys(plan, _cand())
+    assert fab.claim_state(keys[0]) == "UNKNOWN"
+    decision = PlannerPolicy().decide_keys(fab, keys)
+    assert decision.result == "DEFERRED_TO_RESOLVER"
+    assert decision.rule_path == "v1:unknown-or-mixed"
+    assert plan_shadow_parity(
+        plan, fab, candidate_ref=_cand(),
+        legacy_rescued=False) == (True, [])
+
+
 def test_shadow_parity_both_ways():
     plan, _ = _rescue_plan()
     fab = adapt_replay_plan(plan, stopped_oid="c0",

@@ -267,16 +267,13 @@ class PlannerPolicy(DomainPolicy):
                     current: dict | None = None) -> Decision:
         from capybase.plan_fabric_adapter import (
             PREDICATE_FOR_PLAN_STATE,
+            RESCUE_FAMILY,
         )
+        # ONE source of truth for the rescue family — the adapter's
+        # RESCUE_FAMILY constant (the review's catch: the first
+        # draft re-listed the five states inline, a drift risk)
         rescue_predicates = {
-            PREDICATE_FOR_PLAN_STATE[s]
-            for s in (
-                ReplayObligationState.DIRECT_TRANSPORT,
-                ReplayObligationState.ALREADY_SATISFIED,
-                ReplayObligationState.TRANSFORMED,
-                ReplayObligationState.RESOLVED,
-                ReplayObligationState.OBSOLETE_WITH_PROOF,
-            )}
+            PREDICATE_FOR_PLAN_STATE[s] for s in RESCUE_FAMILY}
         defer_predicates = {
             PREDICATE_FOR_PLAN_STATE[ReplayObligationState.RESIDUAL],
             PREDICATE_FOR_PLAN_STATE[
