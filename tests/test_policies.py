@@ -165,3 +165,28 @@ def test_replay_determinism_of_the_decisions():
     d2 = RepairPolicy().decide(fab, _plan(), CAND)
     assert d1 == d2
     assert d1.to_dict() == d2.to_dict()
+
+
+def test_the_vacuous_report_never_reads_as_disagreement():
+    """The review's catch: an all-UNKNOWN report (the classifier
+    asserted nothing) agreed vacuously in the parity gate while the
+    policy said ASSERTIONS_MISMATCH — contradictory telemetry in one
+    journal. The distinct result: NO_ASSERTIONS."""
+    from capybase.causal_fabric_adapter import (
+        adapt_delta_report,
+        shadow_parity,
+    )
+    from capybase.causal_validation import DeltaReport
+    fp = DiagnosticFingerprint(
+        tool="rustc", code=None, failure_class=None,
+        symbol="x", message="m", path="p")
+    empty = DeltaReport(conclusion=None, deltas=[
+        DiagnosticDelta(Relation.UNKNOWN_RELATION, fp, 1, 0)])
+    fab = adapt_delta_report(
+        empty, validator="cargo", command="cargo check",
+        candidate_ref=CAND, baseline_tree_oid="t1")
+    assert shadow_parity(empty, fab, candidate_ref=CAND) == (True, [])
+    d = CausalPolicy().decide(fab, empty, CAND)
+    assert d.result == "NO_ASSERTIONS"
+    assert d.rule_path == "v1:no-assertions"
+    assert d.evidence_ids == ()

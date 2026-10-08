@@ -137,8 +137,16 @@ class CausalPolicy(DomainPolicy):
         deltas = asserted_deltas(delta_report)
         keys = [delta_claim_key(d.relation, d.fingerprint,
                                 candidate_ref) for d in deltas]
+        if not keys:
+            # the classifier asserted NOTHING (the all-UNKNOWN
+            # report): nothing stands and nothing mismatches — a
+            # distinct result, so a vacuous report never reads as
+            # disagreement (the parity gate agrees vacuously; the
+            # policy must not contradict it in the same journal)
+            return self._decision("NO_ASSERTIONS", keys, (),
+                                  "v1:no-assertions")
         states = _states(fabric, keys)
-        if states and all(s == "ESTABLISHED" for _k, s in states):
+        if all(s == "ESTABLISHED" for _k, s in states):
             result = "ASSERTIONS_STAND"
             rule = "v1:all-established"
         else:
