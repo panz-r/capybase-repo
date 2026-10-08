@@ -61,8 +61,20 @@ import hashlib
 __all__ = [
     "command_fingerprint", "baseline_cache_key",
     "candidate_fingerprint", "diagnostic_identity",
-    "toolchain_join",
+    "diagnostic_ref_id", "toolchain_join",
 ]
+
+
+def diagnostic_ref_id(line_free_key: tuple) -> str:
+    """DIAGNOSTIC REF identity (the seventh formula, arrived WITH its
+    producer — the causal adapter, EF-E): sha256 of the position-free
+    identity tuple joined with \\x00, [:16]. Equivalence: the tuple's
+    — same defect at a different line is the SAME ref; this is the
+    EntityRef stable_id for diagnostic:<id>, so claims about a
+    diagnostic survive line drift between runs."""
+    return hashlib.sha256(
+        "\x00".join(str(part) for part in line_free_key)
+        .encode()).hexdigest()[:16]
 
 
 def command_fingerprint(validator: str, command: str) -> str:

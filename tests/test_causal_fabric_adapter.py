@@ -1,0 +1,162 @@
+"""M7 / EF-E (S29-255): the causal-validation adapter — the delta
+report as fabric acts, the position-free diagnostic identity, the
+multiset doctrine (one claim per distinct fingerprint), the
+UNKNOWN-asserts-nothing law, parity, and EF12 freshness over the
+baseline tree.
+"""
+
+from __future__ import annotations
+
+from capybase.causal_fabric_adapter import (
+    PREDICATE_FOR_RELATION,
+    adapt_delta_report,
+    asserted_deltas,
+    delta_claim_key,
+    diagnostic_ref,
+    shadow_parity,
+)
+from capybase.causal_validation import (
+    Diagnostic,
+    DiagnosticDelta,
+    DiagnosticFingerprint,
+    Relation,
+)
+from capybase.evidence_fabric import (
+    ClaimState,
+    EntityRef,
+    Fabric,
+    freshness,
+)
+from capybase.fingerprints import diagnostic_ref_id
+
+CAND = EntityRef("candidate", "sess-9:step1")
+BASE_OID = "tree0123abcd"
+
+
+def _diag(symbol, message, path="src/a.rs", line=10):
+    return Diagnostic(tool="rustc", message=message, symbol=symbol,
+                      path=path, line=line)
+
+
+def _fp(symbol, message, path="src/a.rs"):
+    return DiagnosticFingerprint(
+        tool="rustc", code=None, failure_class=None, symbol=symbol,
+        message=message, path=path)
+
+
+def _report():
+    """A mixed report: a NEW root (2x multiplicity), a RESOLVED, an
+    ESCALATED, and an UNKNOWN_RELATION the classifier declines to
+    assert."""
+    from capybase.causal_validation import DeltaReport
+    return DeltaReport(
+        conclusion=None,
+        deltas=[
+            DiagnosticDelta(Relation.NEW, _fp("foo", "undeclared 'x'"),
+                            2, 0),
+            DiagnosticDelta(Relation.RESOLVED,
+                            _fp("bar", "unused variable"), 0, 1),
+            DiagnosticDelta(Relation.ESCALATED,
+                            _fp("baz", "type mismatch"), 1, 1),
+            DiagnosticDelta(Relation.UNKNOWN_RELATION,
+                            _fp("qux", "opaque"), 1, 0),
+        ])
+
+
+def _adapt(report=None, recorder=None):
+    return adapt_delta_report(
+        report if report is not None else _report(),
+        validator="cargo", command="cargo check",
+        candidate_ref=CAND, baseline_tree_oid=BASE_OID,
+        recorder=recorder)
+
+
+# --- the identity ------------------------------------------------------
+
+def test_the_diagnostic_ref_is_position_free():
+    a = _diag("foo", "undeclared 'x'", line=10)
+    b = _diag("foo", "undeclared 'x'", line=999)
+    ka = DiagnosticFingerprint.of(a).line_free_key
+    kb = DiagnosticFingerprint.of(b).line_free_key
+    assert ka == kb
+    assert diagnostic_ref_id(ka) == diagnostic_ref_id(kb)
+    assert diagnostic_ref(DiagnosticFingerprint.of(a)).text == \
+        diagnostic_ref(DiagnosticFingerprint.of(b)).text
+    # a different symbol is a different ref
+    c = _diag("food", "undeclared 'x'")
+    assert diagnostic_ref_id(
+        DiagnosticFingerprint.of(c).line_free_key) != \
+        diagnostic_ref_id(ka)
+
+
+# --- the adapter -------------------------------------------------------
+
+def test_asserted_relations_become_established_claims():
+    events: list[tuple[str, dict]] = []
+    fab = _adapt(recorder=lambda et, p: events.append((et, p)))
+    rebuilt = Fabric.from_events(events)   # the journal replay
+    report = _report()
+    assert len(asserted_deltas(report)) == 3   # UNKNOWN excluded
+    for d in asserted_deltas(report):
+        key = delta_claim_key(d.relation, d.fingerprint, CAND)
+        assert rebuilt.claim_state(key) == ClaimState.ESTABLISHED
+    # the predicates map the relations
+    assert PREDICATE_FOR_RELATION[Relation.NEW] == "INTRODUCED"
+    assert PREDICATE_FOR_RELATION[Relation.RESOLVED] == "RESOLVED"
+    assert PREDICATE_FOR_RELATION[Relation.ESCALATED] == "ESCALATED"
+    assert Relation.UNKNOWN_RELATION not in PREDICATE_FOR_RELATION
+    # 3 claims + 3 records; the multiset rides the details (2x NEW
+    # is ONE claim, counts honest)
+    kinds = [e for e, _p in events]
+    assert kinds.count("claim_created") == 3
+    assert kinds.count("evidence_observed") == 3
+    new_key = delta_claim_key(
+        Relation.NEW, _fp("foo", "undeclared 'x'"), CAND)
+    rec = rebuilt.evidence_for(new_key)[0]
+    assert rec.raw_details["candidate_count"] == 2
+    assert rec.raw_details["baseline_count"] == 0
+    # ONE witness: the delta pass — never the comparison counted
+    # beside its inputs
+    assert rebuilt.witnesses(new_key) == \
+        ("delta:" + _cmd_fp(),)
+
+
+def _cmd_fp():
+    from capybase.fingerprints import command_fingerprint
+    return command_fingerprint("cargo", "cargo check")
+
+
+def test_parity_and_its_tamper():
+    report = _report()
+    fab = _adapt()
+    agrees, discrepancies = shadow_parity(report, fab,
+                                          candidate_ref=CAND)
+    assert agrees and discrepancies == []
+    # a fabric WITHOUT the proofs disagrees, every claim named
+    from capybase.evidence_fabric import Fabric as F
+    empty = F()
+    agrees2, discrepancies2 = shadow_parity(report, empty,
+                                            candidate_ref=CAND)
+    assert not agrees2 and len(discrepancies2) == 3
+    assert any("INTRODUCED" in d for d in discrepancies2)
+
+
+def test_freshness_over_the_baseline_tree():
+    """EF12: the records scope to the baseline TREE (the comparison's
+    counterfactual side); a different baseline stales the verdict and
+    the claims lose authority."""
+    fab = _adapt()
+    same = {f"tree:{BASE_OID}": BASE_OID}
+    other = {f"tree:{BASE_OID}": "ffff0000"}
+    key = delta_claim_key(Relation.NEW, _fp("foo", "undeclared 'x'"),
+                          CAND)
+    assert fab.claim_state(key, current=same) == ClaimState.ESTABLISHED
+    assert fab.claim_state(key, current=other) == ClaimState.UNKNOWN
+    assert all(freshness(r, other) == "STALE" for r in fab.records)
+    # no baseline oid (the no-baseline comparison): no scope, the
+    # records ride UNVERIFIED under any world — honest, not stale
+    fab2 = adapt_delta_report(
+        _report(), validator="cargo", command="cargo check",
+        candidate_ref=CAND, baseline_tree_oid="")
+    assert all(freshness(r, same) == "UNVERIFIED"
+               for r in fab2.records)

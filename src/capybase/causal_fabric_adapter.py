@@ -1,0 +1,167 @@
+"""M7 / EF-E (S29-255): the CAUSAL-VALIDATION ADAPTER — the delta
+classifier's report as fabric acts. The second domain adapter: the
+registration's EF3 example ("C7 INTRODUCED_REGRESSION family D2")
+becomes a real claim shape — the candidate INTRODUCES / RESOLVES /
+PERSISTS / ESCALATES / DE-ESCALATES a diagnostic — with ONE PROOF
+record per delta pass.
+
+THE EVIDENCE SHAPE (the EF4 discipline held by construction): the
+delta is the deterministic multiset comparison of the candidate gate
+run against the pristine-baseline run (same validator, same
+command, same toolchain — the baseline_cache_key components). The
+adapter emits ONE record per (pass, fingerprint) — class PROOF (the
+house treats this derivation as authoritative; it gates the repair
+arc), independence_group = the delta pass (derived from the two
+runs, whose identities ride raw_details — the reader can never
+count the comparison as a THIRD witness beside its inputs because
+the adapter never emits the runs as separate witnesses); scope =
+the baseline TREE with its oid as the fingerprint (the map form —
+the comparison's counterfactual side), so EF12's freshness holds
+over the baseline the verdict was computed against.
+
+UNKNOWN_RELATION asserts NOTHING (the classifier's own
+conservative law): no claims, no records — parity over the
+asserted set only.
+
+THE MIGRATION GATE: shadow_parity — every relation the classifier
+asserted must read ESTABLISHED on the fabric; anything else is a
+named discrepancy, journaled, never a gate.
+"""
+
+from __future__ import annotations
+
+from capybase.causal_validation import Relation
+from capybase.evidence_fabric import (
+    CLASS_PROOF,
+    POLARITY_SUPPORT,
+    EntityRef,
+    EvidenceRecord,
+    Fabric,
+)
+from capybase.fingerprints import diagnostic_ref_id
+
+#: The delta relations as claim predicates. UNKNOWN_RELATION is
+#: DELIBERATELY ABSENT — the classifier asserts nothing for unknowns
+#: and so does the adapter (a KeyError here would be a loud
+#: misregistration, exactly right).
+PREDICATE_FOR_RELATION = {
+    Relation.NEW: "INTRODUCED",
+    Relation.PERSISTENT: "PERSISTED",
+    Relation.RESOLVED: "RESOLVED",
+    Relation.ESCALATED: "ESCALATED",
+    Relation.DEESCALATED: "DEESCALATED",
+}
+
+
+def diagnostic_ref(fingerprint) -> EntityRef:
+    """The fingerprint's EntityRef — diagnostic:<ref-id> (the
+    position-free identity; claims survive line drift)."""
+    return EntityRef(
+        "diagnostic", diagnostic_ref_id(fingerprint.line_free_key))
+
+
+def delta_claim_key(relation: Relation, fingerprint,
+                    candidate_ref) -> tuple[str, str, str]:
+    predicate = PREDICATE_FOR_RELATION[relation]
+    return (predicate, diagnostic_ref(fingerprint).text,
+            EntityRef.coerce(candidate_ref).text)
+
+
+def asserted_deltas(delta_report):
+    """The delta entries the classifier actually ASSERTS: a known
+    relation with a nonzero side. Multiplicity rides the record's
+    details — one claim per DISTINCT fingerprint (the multiset
+    doctrine: three occurrences of one defect are one claim, counts
+    honest)."""
+    out = []
+    for d in getattr(delta_report, "deltas", []) or []:
+        if d.relation is Relation.UNKNOWN_RELATION:
+            continue
+        if d.relation not in PREDICATE_FOR_RELATION:
+            continue
+        if not (d.candidate_count or d.baseline_count):
+            continue
+        out.append(d)
+    return out
+
+
+def adapt_delta_report(delta_report, *, validator: str, command: str,
+                       candidate_ref, baseline_tree_oid: str,
+                       command_fp: str = "",
+                       recorder=None) -> Fabric:
+    """One gate comparison's DeltaReport as fabric acts.
+
+    ``command_fp`` (optional, precomputed) keys the pass identity —
+    the group and record ids — so replays and live runs agree; the
+    EF-E hook passes fingerprints.command_fingerprint(validator,
+    command).
+    """
+    from capybase.fingerprints import command_fingerprint
+
+    cand = EntityRef.coerce(candidate_ref)
+    if cand is None:
+        raise ValueError("candidate_ref must be a parseable ref")
+    cmd_fp = command_fp or command_fingerprint(validator, command)
+    base_ref = EntityRef("tree", baseline_tree_oid) \
+        if baseline_tree_oid else None
+    fab = Fabric(recorder=recorder)
+    for d in asserted_deltas(delta_report):
+        fab.declare(PREDICATE_FOR_RELATION[d.relation],
+                    diagnostic_ref(d.fingerprint), cand)
+    for d in asserted_deltas(delta_report):
+        dref = diagnostic_ref(d.fingerprint)
+        key = delta_claim_key(d.relation, d.fingerprint, cand)
+        details = {
+            "relation": d.relation.value,
+            "candidate_count": d.candidate_count,
+            "baseline_count": d.baseline_count,
+            "validator": validator,
+            "command": command[:200],
+            "derivation": ("the deterministic multiset comparison "
+                           "of the candidate gate run against the "
+                           "pristine-baseline run (same validator, "
+                           "command, and toolchain — the "
+                           "baseline_cache_key components)"),
+        }
+        scope: tuple = ()
+        if base_ref is not None:
+            details = {**details,
+                       "scope_fingerprints":
+                           {base_ref.text: baseline_tree_oid}}
+            scope = (base_ref,)
+        fab.observe(EvidenceRecord(
+            id=f"delta:{cmd_fp}:{dref.stable_id}",
+            producer="causal-validation/classify_delta",
+            producer_version="p25",
+            subjects=(dref,),
+            assertion=(f"the delta classifier asserts "
+                       f"{d.relation.value} (candidate "
+                       f"{d.candidate_count}x, baseline "
+                       f"{d.baseline_count}x)"),
+            polarity=POLARITY_SUPPORT,
+            evidence_class=CLASS_PROOF,
+            independence_group=f"delta:{cmd_fp}",
+            scope=scope,
+            raw_details=details), claims=[key])
+    return fab
+
+
+def shadow_parity(delta_report, fabric: Fabric, *,
+                  candidate_ref) -> tuple[bool, list]:
+    """The migration gate: every relation the classifier asserted
+    must read ESTABLISHED (the causal verdict is authoritative in
+    this domain — it gates the repair arc); anything else is a named
+    discrepancy. Unknowns assert nothing and are not checked."""
+    cand = EntityRef.coerce(candidate_ref)
+    if cand is None:
+        return False, ["candidate_ref unparseable"]
+    discrepancies: list[str] = []
+    for d in asserted_deltas(delta_report):
+        key = delta_claim_key(d.relation, d.fingerprint, cand)
+        state = fabric.claim_state(key)
+        if state != "ESTABLISHED":
+            discrepancies.append(
+                f"{d.fingerprint.symbol or d.fingerprint.path}: "
+                f"fabric {state} != legacy ESTABLISHED "
+                f"({PREDICATE_FOR_RELATION[d.relation]})")
+    return (not discrepancies), discrepancies

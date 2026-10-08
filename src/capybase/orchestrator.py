@@ -24519,6 +24519,42 @@ class Orchestrator:
              "note": delta.note[:200],
              "confirmation_run": confirmation_run},
             step_index=self.step)
+        # EF-E (the fabric's causal-validation adapter): the delta
+        # report as fabric ACTS (claims + one PROOF per pass — the
+        # deterministic comparison, its derivation attributed) and
+        # the SHADOW PARITY verdict. Confirmation runs SKIP (P31's
+        # never-count-twice guard); the acts ride the session
+        # journal; a disagreement is OBSERVED, never a gate.
+        if not confirmation_run:
+            try:
+                from capybase.causal_fabric_adapter import (
+                    adapt_delta_report,
+                    shadow_parity,
+                )
+                from capybase.evidence_fabric import EntityRef
+                cand_ref = EntityRef(
+                    "candidate",
+                    f"{self.session_id}:step{self.step}")
+                fab = adapt_delta_report(
+                    delta, validator=label, command=cmd,
+                    candidate_ref=cand_ref,
+                    baseline_tree_oid=(baseline.tree_oid or "")
+                    if baseline else "",
+                    recorder=lambda et, payload: self.journal.emit(
+                        et, payload, step_index=self.step))
+                agrees, discrepancies = shadow_parity(
+                    delta, fab, candidate_ref=cand_ref)
+                self.journal.emit(
+                    "causal_fabric_shadow",
+                    {"label": label, "agrees": agrees,
+                     "claims": len(fab.claims),
+                     "discrepancies": discrepancies[:4]},
+                    step_index=self.step)
+            except Exception as exc:  # noqa: BLE001 — fail-open, but
+                self.journal.emit(    # OBSERVABLE
+                    "causal_validation_error",
+                    {"stage": "fabric_adapter",
+                     "error": str(exc)[:200]}, step_index=self.step)
         return conclusion, delta
 
     def _snapshot_candidate_state(self, touched: list[str]) -> dict:
