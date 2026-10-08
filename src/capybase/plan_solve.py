@@ -142,14 +142,22 @@ def _violates_pair(a_oid: str, a: PlanCandidate, a_span,
                    f"{old}->{a_map[old]} but {b_oid} maps " \
                    f"{old}->{b_map[old]}"
     # the jointly-decided evolution: if either side transforms X,
-    # the other side's content must not still use X untransformed
+    # the other side's content must not still use X untransformed.
+    # The WORD-SCAN of the operation content is the ground truth —
+    # never the precomputed ``uses`` (which derives from the
+    # caller's symbol universe and would SILENTLY switch this
+    # constraint off when that universe is empty or narrow — the
+    # review's catch, probed: a stale call coexisted "uniquely"
+    # with its own evolution)
     for old in set(a_map) | set(b_map):
         for oid, c, amap in ((a_oid, a, a_map), (b_oid, b, b_map)):
             if old in amap:
                 continue
             other = b if c is a else a
             other_map = b_map if c is a else a_map
-            if old in other_map and old in c.uses:
+            if old in other_map and c.operation is not None and \
+                    re.search(rf"\b{re.escape(old)}\b",
+                              "\n".join(c.operation.content)):
                 who = a_oid if c is a else b_oid
                 transformer = b_oid if c is a else a_oid
                 return f"transformation_compatibility: {who} " \

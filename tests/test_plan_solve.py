@@ -159,3 +159,33 @@ def test_infeasible_and_defer_verdicts():
     report2 = solve_commit([("O1", [two, two_b])])
     assert report2.verdict == "defer"
     assert len(report2.solutions) == 2
+
+
+def test_constraint_four_is_universe_independent():
+    """The review's catch: the jointly-decided evolution scans the
+    operation CONTENT (the ground truth), never the precomputed
+    uses — an empty caller universe must not silently switch it
+    off (the probe: a stale call coexisted 'uniquely' with its own
+    evolution)."""
+    from capybase.replay_plan import ReplayOperation
+
+    def op(oid, content, via):
+        return ReplayOperation(
+            obligation_id=oid, file="f.py",
+            span=(3, 3) if oid == "O1" else (8, 8),
+            content=tuple(content), via=via)
+
+    a = PlanCandidate.from_operation(
+        op("O1", ["x = compute_fast(a)"],
+           "transform:compute->compute_fast"), [])   # NO universe
+    b = PlanCandidate.from_operation(
+        op("O2", ["y = compute(b)"], "direct"), [])
+    assert b.uses == ()            # the precompute is empty...
+    report = solve_commit([("O1", [a]), ("O2", [b, _residual("O2")])])
+    # ...but the constraint still bites: the stale-call transport
+    # pruned, O2 falls to residual, the plan is unique WITHOUT the
+    # stale call
+    assert report.verdict == "unique"
+    assert report.solutions[0]["O2"].operation is None
+    assert any("transformation_compatibility" in r
+               for r in report.pruned.get("O2", []))
