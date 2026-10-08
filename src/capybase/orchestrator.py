@@ -10388,6 +10388,197 @@ class Orchestrator:
                               {"stage": "conflict",
                                "error": str(exc)[:200]}, self.step)
 
+    def _replay_planner_enabled(self) -> bool:
+        """RP11/RP16 (the M8 arc): the planner's kill switch —
+        CAPYBASE_REPLAY_PLANNER, DEFAULT OFF until the integration
+        arc's acceptance flips it (RP16 owns the default; the house
+        pattern — every subsystem gets one). Subordinate to the
+        patch-map coarse switch: the planner consumes the bundle."""
+        import os
+
+        if not self._patch_map_enabled():
+            return False
+        return os.environ.get("CAPYBASE_REPLAY_PLANNER", "0") == "1"
+
+    def _plan_rescue(self) -> bool:
+        """RP11 (M8, S29-313b/c's corrected order): the
+        CONFLICT-RESCUE hook — a FULLY VERIFIED ReplayPlan
+        short-circuits to the planned candidate; anything less falls
+        through to the current pipeline UNCHANGED (the planner
+        declines => the existing output). Runs AFTER the strict
+        transport rescue declines — the transport's all-or-nothing
+        verdict stands; the planner accounts the MIXES it rejects
+        (transport + satisfied-with-proof, the already-upstream
+        subsystem's window). Fail-open, never a gate."""
+        while True:
+            outcome = self._plan_rescue_attempt()
+            if outcome != "advanced":
+                return outcome == "landed"
+
+    def _plan_rescue_attempt(self) -> str:
+        """One plan-rescue attempt for the current stop:
+        "landed"/"advanced" (the S29-204 multi-conflict convention —
+        the continue may stop at the NEXT conflict, which is the
+        loop's business, not a failure) or "fall_through" (the
+        resolver takes the stop, exactly as before)."""
+        from capybase.patch_map.mapper import rescue_bundle
+        from capybase.patch_map.transport import plan_transport
+
+        stopped = self.git.rebase_stopped_sha()
+        if not stopped:
+            return "fall_through"
+        head = self.git.head_oid()
+        if not head:
+            return "fall_through"
+        bundle = rescue_bundle(self.git, stopped, head)
+        if bundle is None:
+            return "fall_through"
+        groups, mapped_by_path, target_texts, _tb = bundle
+        plan_t = plan_transport(groups, mapped_by_path, target_texts,
+                                commit=stopped, target=head)
+
+        def _decline(reason: str, **extra) -> str:
+            self._shadow_emit("replay_plan_rescue_declined",
+                              {"commit": stopped, "reason": reason,
+                               **extra}, self.step)
+            return "fall_through"
+
+        # obligations: every planned change, translated into the
+        # planner's operation vocabulary (delete->DELETE,
+        # insert->INSERT, replace->MODIFY; anything else stays
+        # itself and reads UNSUPPORTED — honest)
+        from capybase.patch_map.eligibility import EligibilityKind
+        from capybase.patch_map.partial import (
+            ObligationState,
+            PatchObligation,
+        )
+        _op = {"delete": "DELETE", "insert": "INSERT",
+               "replace": "MODIFY"}
+        mapped_by_id = {mc.change_id: mc
+                        for mcs in mapped_by_path.values()
+                        for mc in mcs}
+        obligations: list = []
+        transport_ops: dict = {}
+        for fp in plan_t.files:
+            for ch in fp.changes:
+                mc = mapped_by_id.get(ch.change_id)
+                src = ((mc.source_span.start, mc.source_span.end)
+                       if mc is not None else (0, 0))
+                tgt = ((ch.target_span.start, ch.target_span.end)
+                       if ch.target_span is not None else (0, 0))
+                obligations.append(PatchObligation(
+                    obligation_id=ch.change_id, path=fp.path,
+                    operation=_op.get(ch.operation.value,
+                                      ch.operation.value.upper()),
+                    source_span=src, target_span=tgt,
+                    preimage=ch.preimage, postimage=ch.postimage,
+                    state=ObligationState.TRANSPORTED,
+                    replacement=()))
+                if (ch.eligibility.kind is EligibilityKind.APPLY
+                        and ch.target_span is not None):
+                    transport_ops[ch.change_id] = {
+                        "file": fp.path, "span": tgt,
+                        "content": ch.postimage}
+        if not obligations:
+            return _decline("empty_ledger")
+
+        # RP6: the EVIDENCE-BACKED satisfied set — L2 (the exact
+        # postimage verbatim anywhere in the pristine target) over
+        # the bundle's texts; the patch-id level needs the upstream
+        # commit set, which the live flow does not carry (the
+        # growth seam). A verify failure degrades to NO upgrades —
+        # the transports stand, the satisfied claims do not.
+        from capybase.upstream_check import (
+            check_commit_upstream,
+            verify_upstream_report,
+        )
+        report = check_commit_upstream(
+            obligations, target_texts=target_texts)
+        if not verify_upstream_report(report, obligations,
+                                      target_texts=target_texts):
+            report = type(report)(())
+        satisfied = set(report.satisfied_oids)
+
+        # RP2: the whole-commit plan + its whole-plan judge
+        from capybase.replay_plan import (
+            ReplayObligationState,
+            build_replay_plan,
+            verify_replay_plan,
+        )
+        target_tree = self.git._run_ok(
+            ["rev-parse", f"{head}^{{tree}}"],
+            what="plan rescue: target tree").strip()
+        plan = build_replay_plan(
+            obligations, source_commit=stopped,
+            target_tree=target_tree,
+            satisfied_oids=sorted(satisfied),
+            transport_ops=transport_ops)
+        if plan is None:
+            return _decline("plan_construction_declined",
+                            obligations=len(obligations))
+        reasons = verify_replay_plan(plan, obligations)
+        if reasons:
+            return _decline("plan_verification_failed",
+                            detail=reasons[0][:160])
+        # FULLY VERIFIED: every obligation accounted without the
+        # resolver — a residual or unsupported state is the honest
+        # fall-through (the resolver's own territory)
+        states = list(plan.obligation_states.values())
+        if any(s in (ReplayObligationState.RESIDUAL,
+                     ReplayObligationState.UNSUPPORTED)
+               for s in states):
+            counts: dict[str, int] = {}
+            for s in states:
+                counts[s.value] = counts.get(s.value, 0) + 1
+            return _decline("not_fully_verified", states=counts)
+
+        # construct: the pristine target + the plan's operations
+        # (RP9's applier — the original-coordinates structural
+        # checks are the construction's own gates)
+        from capybase.plan_simulate import _apply_operations
+        touched = sorted({op.file for op in plan.operations})
+        texts = {f: (target_texts.get(f) or "").split("\n")
+                 for f in touched}
+        new_texts, structural = _apply_operations(
+            texts, plan.operations)
+        if structural:
+            return _decline("construction_violation",
+                            detail=structural[0][:160])
+
+        # install in one shot (the transport landing pattern):
+        # restore-first clears the conflicted/staged state to
+        # pristine HEAD (= T at this stop), the constructed content
+        # lands, everything stages
+        unmerged = [u.path for u in self.git.list_unmerged_paths()]
+        for path in unmerged:
+            self.git._run_ok(["checkout", "HEAD", "--", path],
+                             what=f"plan rescue restore {path}")
+        for path, lines in new_texts.items():
+            Path(self.git.repo, path).write_text(
+                "\n".join(lines), encoding="utf-8")
+        for path in sorted(set(unmerged) | set(new_texts)):
+            self.git._run_ok(["add", path],
+                             what=f"plan rescue stage {path}")
+        cont = self.git.continue_rebase()
+        state_counts: dict[str, int] = {}
+        for s in plan.obligation_states.values():
+            state_counts[s.value] = state_counts.get(s.value, 0) + 1
+        payload = {"commit": stopped, "plan_id": plan.plan_id,
+                   "states": state_counts,
+                   "paths": sorted(new_texts)}
+        if not cont.ok:
+            # the S29-204 convention: a non-zero continue that
+            # stopped at a DIFFERENT commit means the plan LANDED
+            nxt = self.git.rebase_stopped_sha()
+            if (self.git.operation_in_progress() == "rebase"
+                    and nxt and nxt != stopped):
+                self._shadow_emit("replay_plan_rescued", payload,
+                                  self.step)
+                return "advanced"
+            return _decline("continue_failed")
+        self._shadow_emit("replay_plan_rescued", payload, self.step)
+        return "landed"
+
     def _patch_map_rescue(self) -> bool:
         """P10: attempt the strict whole-commit transport for the
         stopped commit. Returns True when the conflict was rescued
@@ -12310,6 +12501,20 @@ class Orchestrator:
                                       escalated=False, continued=True)
             except Exception as exc:  # noqa: BLE001 — fail-open, always
                 self._shadow_emit("patch_map_error",
+                                  {"stage": "rescue",
+                                   "error": str(exc)[:200]}, self.step)
+        # RP11: the conflict-rescue hook — after the strict transport
+        # declines, the planner gets the same stop; a fully verified
+        # ReplayPlan short-circuits to the planned candidate, anything
+        # less falls through to the resolver UNCHANGED (fail-open,
+        # never a gate; the planner's own kill switch defaults OFF)
+        if self._replay_planner_enabled():
+            try:
+                if self._plan_rescue():
+                    return StepResult(step_index=self.step,
+                                      escalated=False, continued=True)
+            except Exception as exc:  # noqa: BLE001 — fail-open, always
+                self._shadow_emit("replay_plan_error",
                                   {"stage": "rescue",
                                    "error": str(exc)[:200]}, self.step)
         result = self._gather_step()

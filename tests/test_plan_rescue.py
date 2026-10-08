@@ -1,0 +1,214 @@
+"""RP11 (the M8 arc, S29-313b/c's corrected order): the
+conflict-rescue integration — a FULLY VERIFIED ReplayPlan
+short-circuits to the planned candidate (no model call); anything
+less falls through to the current pipeline UNCHANGED. The strict
+transport rescue keeps precedence; the planner's own kill switch
+defaults OFF until RP16's acceptance.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.candidate_ref import (
+    promote_candidate,
+    run_candidate_rebase,
+)
+from capybase.config import Config
+from capybase.resolution_engine import ResolutionEngine
+
+from tests.conftest import git
+
+
+class CountingClient:
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, messages, *, model, temperature, max_tokens,
+                 json_mode):
+        self.calls += 1
+        return LLMResponse(text=json.dumps(
+            {"resolved_text": "the model was called", "explanation":
+             "x", "self_reported_confidence": 0.8}))
+
+
+def _config(repo: Path) -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    return cfg
+
+
+def _adjacent_conflict_repo(tmp_path: Path, name: str) -> Path:
+    """base [a,b,c,d,e]; feat replaces c -> C2; main DELETES the
+    adjacent line above — the fully-mappable conflict (one APPLY
+    change)."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nb\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: c -> C2")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: delete b (adjacent)")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _value_conflict_repo(tmp_path: Path, name: str) -> Path:
+    """feat and main rewrite the SAME line differently: one BLOCKED
+    change, nothing transportable, nothing provable — the honest
+    not-fully-verified decline."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("header\nt = 10\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("header\nt = 20\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("header\nt = 30\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _journal_events(report) -> list[dict]:
+    journal = Path(report.state_path).parent / "session" / "journal.jsonl"
+    return [json.loads(line) for line in
+            journal.read_text().splitlines()]
+
+
+def test_plan_rescue_short_circuits_without_model(tmp_path,
+                                                  monkeypatch):
+    # the strict transport rescue OFF (its fine switch — the
+    # planner's window is what the transport's all-or-nothing
+    # verdict rejects or cedes), the planner's switch ON: the
+    # fully-verified plan constructs, stages, continues — the model
+    # is NEVER called and the promoted tree carries the planned
+    # adaptation
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = _adjacent_conflict_repo(tmp_path, "planned")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report.would_succeed, report.summary()
+    assert client.calls == 0        # THE point: no model call
+    result = promote_candidate(repo, approve=True)
+    assert result.promoted, result.summary()
+    text = git(repo, "show", "feat:f.py").stdout
+    assert "C2" in text and "b\n" not in text
+    events = _journal_events(report)
+    rescued = [e for e in events
+               if e.get("event_type") == "replay_plan_rescued"]
+    assert rescued
+    payload = rescued[0]["payload"]
+    assert payload["plan_id"].startswith("replay-")
+    assert payload["states"].get("direct_transport") == 1
+    assert payload["paths"] == ["f.py"]
+
+
+def test_the_strict_transport_keeps_precedence(tmp_path,
+                                                monkeypatch):
+    # the transport at its default (ON) and the planner ON: the
+    # strict whole-commit transport rescues FIRST — the planner is
+    # the SECOND opinion, never a bypass of the transport's own
+    # window
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = _adjacent_conflict_repo(tmp_path, "precedence")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report.would_succeed, report.summary()
+    events = _journal_events(report)
+    assert [e for e in events
+            if e.get("event_type") == "patch_map_rescued"]
+    assert not [e for e in events
+                if e.get("event_type") == "replay_plan_rescued"]
+
+
+def test_not_fully_verified_declines_to_the_resolver(tmp_path,
+                                                     monkeypatch):
+    # the value conflict: one BLOCKED change, no transport, nothing
+    # RP6 can prove — the honest not_fully_verified decline and the
+    # resolver takes the stop exactly as before
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = _value_conflict_repo(tmp_path, "declined")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    events = _journal_events(report)
+    declined = [e for e in events
+                if e.get("event_type")
+                == "replay_plan_rescue_declined"]
+    assert declined
+    assert declined[0]["payload"]["reason"] == "not_fully_verified"
+    # the resolver took the stop (the model answered)
+    assert client.calls > 0
+
+
+def test_the_switch_defaults_off(tmp_path, monkeypatch):
+    # no env setup: CAPYBASE_REPLAY_PLANNER defaults OFF — the
+    # planner hook never fires, behavior identical to pre-RP11
+    monkeypatch.delenv("CAPYBASE_REPLAY_PLANNER", raising=False)
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    repo = _adjacent_conflict_repo(tmp_path, "default-off")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    events = _journal_events(report)
+    assert not [e for e in events
+                if e.get("event_type", "").startswith(
+                    "replay_plan_")]
+    # the resolver took the stop
+    assert client.calls > 0
+
+
+def test_fail_open_never_a_gate(tmp_path, monkeypatch):
+    # a broken plan rescue is contained: the error is journaled and
+    # the resolver takes the stop — the run still completes
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+
+    def _boom(self):
+        raise RuntimeError("planner exploded")
+
+    from capybase.orchestrator import Orchestrator
+    monkeypatch.setattr(Orchestrator, "_plan_rescue_attempt", _boom)
+    repo = _value_conflict_repo(tmp_path, "failopen")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    events = _journal_events(report)
+    errors = [e for e in events
+              if e.get("event_type") == "replay_plan_error"]
+    assert errors and errors[0]["payload"]["stage"] == "rescue"
+    assert client.calls > 0    # the resolver stood
