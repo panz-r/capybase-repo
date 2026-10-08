@@ -1,0 +1,253 @@
+"""M8 / RP7 (S29-313b, M8-F): SERIES LINEAGE — the per-series,
+cross-commit correspondence store (P66's root lineage is per-repair;
+this is per-SERIES). A stacked branch's commits replay onto
+successive trees; each accepted replay records where an entity
+ORIGINALLY lived and where it lives in the CURRENT rebased tree, so
+the next commit in the series starts with high-quality
+correspondence instead of a fresh mapping (RP13's secondary metric:
+how often series lineage avoids fresh mapping).
+
+THE FIELDS (the draft's, verbatim): original entity/region, current
+rebased entity/region, evidence, last_verified_tree.
+
+VERIFICATION BEFORE AUTHORITATIVE USE — the mapped spans must still
+bracket their entities in BOTH trees (the original texts anchor the
+entity; the current texts anchor its rebased site). A lineage that
+fails, or was last verified against a different tree, is STALE:
+recomputed by the caller, never trusted. Re-verification against
+the current tree's texts PROMOTES the entry (a fresh copy carrying
+the new last_verified_tree — the store is append-only; persisting
+the promotion is the caller's append).
+
+THE STORE (the P73 pattern): append-only JSONL, schema-versioned,
+tolerant readers — a corrupt line skips, never fails (lineage must
+never be worth breaking a run over). Tolerant is not accepting: a
+record without its identity fields is junk, not lineage. The
+append-only history means successive states of one entity coexist;
+:func:`latest_lineages` is the last-wins view keyed on the
+ORIGINAL side (the newest current region supersedes).
+
+THE SEAMS: writing at replay time (from the mapper's
+correspondence) is RP17's driver; RP14's accepted-replay store is
+the sibling record with plan provenance. This module is the store +
+the verification, nothing else.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+
+
+@dataclass
+class EntityRegion:
+    """One side of the correspondence: an entity (a symbol/member
+    name; ``""`` for a region-only entry that anchors span
+    correspondence without an entity claim) and its region (path +
+    1-based inclusive line span)."""
+
+    entity: str
+    path: str
+    span: tuple[int, int]
+
+    def to_dict(self) -> dict:
+        return {"entity": self.entity, "path": self.path,
+                "span": [self.span[0], self.span[1]]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "EntityRegion | None":
+        if not isinstance(d, dict):
+            return None
+        span = d.get("span")
+        if not isinstance(span, (list, tuple)) or len(span) != 2:
+            return None
+        try:
+            a, b = int(span[0]), int(span[1])
+        except (TypeError, ValueError):
+            return None
+        path = str(d.get("path") or "")
+        if not path or a < 1 or b < a:
+            return None
+        return cls(entity=str(d.get("entity") or ""), path=path,
+                   span=(a, b))
+
+
+@dataclass
+class SeriesLineage:
+    """One entity's cross-commit correspondence within a series."""
+
+    series_id: str
+    original: EntityRegion
+    current: EntityRegion
+    evidence: tuple[str, ...] = ()
+    last_verified_tree: str = ""
+    created_at: str = ""
+    schema_version: int = SCHEMA_VERSION
+
+    def __post_init__(self):
+        if not self.created_at:
+            self.created_at = datetime.now(timezone.utc).isoformat(
+                timespec="seconds")
+
+    @property
+    def key(self) -> tuple:
+        """The lineage identity: the ORIGINAL side within the
+        series — successive states of one entity share it."""
+        return (self.series_id, self.original.entity,
+                self.original.path, self.original.span)
+
+    def to_dict(self) -> dict:
+        return {
+            "schema_version": self.schema_version,
+            "series_id": self.series_id,
+            "original": self.original.to_dict(),
+            "current": self.current.to_dict(),
+            "evidence": list(self.evidence),
+            "last_verified_tree": self.last_verified_tree,
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "SeriesLineage | None":
+        if not isinstance(d, dict):
+            return None
+        series_id = str(d.get("series_id") or "")
+        original = EntityRegion.from_dict(d.get("original"))
+        current = EntityRegion.from_dict(d.get("current"))
+        # tolerant is not accepting: a record without its identity
+        # (series, both sides) is junk, not lineage
+        if not series_id or original is None or current is None:
+            return None
+        return cls(
+            series_id=series_id, original=original, current=current,
+            evidence=tuple(str(x) for x in (d.get("evidence")
+                                            or ())),
+            last_verified_tree=str(
+                d.get("last_verified_tree") or ""),
+            created_at=str(d.get("created_at") or ""),
+            schema_version=int(d.get("schema_version")
+                               or SCHEMA_VERSION),
+        )
+
+
+def latest_lineages(entries) -> list[SeriesLineage]:
+    """The last-wins view over the append-only history: for each
+    original-side key, the NEWEST record (the most recent current
+    region supersedes — successive states of one entity coexist by
+    design). Deterministic: file order, last occurrence wins."""
+    out: dict[tuple, SeriesLineage] = {}
+    for e in entries:
+        out[e.key] = e
+    return list(out.values())
+
+
+class SeriesLineageStore:
+    """Append-only JSONL (the P73 pattern), one file per series —
+    the per-series layout is the caller's (the store takes the
+    path)."""
+
+    def __init__(self, path: Path | str):
+        self.path = Path(path)
+
+    def append(self, lineage: SeriesLineage) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(lineage.to_dict(),
+                                ensure_ascii=False) + "\n")
+
+    def load(self) -> list[SeriesLineage]:
+        """Tolerant read: a corrupt line skips, never fails."""
+        if not self.path.exists():
+            return []
+        out: list[SeriesLineage] = []
+        for line in self.path.read_text(encoding="utf-8",
+                                        errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            entry = SeriesLineage.from_dict(d)
+            if entry is not None:
+                out.append(entry)
+        return out
+
+
+def _lines(text: str) -> list[str]:
+    return (text or "").split("\n")
+
+
+def _brackets_entity(lines: list[str], span: tuple[int, int],
+                     entity: str) -> bool:
+    """The span still brackets the entity: the name appears
+    word-boundary within the span's lines (S29-273 — 'send' never
+    matches 'sender_note')."""
+    if span[0] < 1 or span[1] > len(lines):
+        return False
+    pat = re.compile(rf"\b{re.escape(entity)}\b")
+    return any(pat.search(ln)
+               for ln in lines[span[0] - 1:span[1]])
+
+
+def verify_lineage(entry: SeriesLineage, *, original_texts,
+                   current_texts) -> list[str]:
+    """The P57 per-entry judge: the mapped spans must still bracket
+    their entities in BOTH trees. Region-only sides (entity "")
+    check fit alone — no entity claim to falsify. One reason is
+    enough to declare the entry stale."""
+    reasons: list[str] = []
+    for side, region, texts in (
+            ("original", entry.original, original_texts),
+            ("current", entry.current, current_texts)):
+        if region.path not in texts:
+            reasons.append(f"{side}: {region.path} absent from the "
+                           f"{side} texts — cannot verify")
+            continue
+        lines = _lines(texts[region.path])
+        if region.span[1] > len(lines) or region.span[0] < 1:
+            reasons.append(f"{side}: span {region.span} no longer "
+                           f"fits {region.path} "
+                           f"({len(lines)} lines) — the region "
+                           f"drifted")
+            continue
+        if region.entity and not _brackets_entity(
+                lines, region.span, region.entity):
+            reasons.append(f"{side}: span {region.span} no longer "
+                           f"brackets entity {region.entity!r} in "
+                           f"{region.path} — the entity moved or "
+                           f"was renamed")
+    return reasons
+
+
+def verify_series_lineage(entries, *, tree: str, original_texts,
+                          current_texts):
+    """Verification before authoritative use, over a series'
+    entries: (verified, stale).
+
+    verified — fresh copies carrying ``last_verified_tree=tree``
+    (promotion; the inputs are never mutated — the store is
+    append-only and persisting the promotion is the caller's
+    append). The span re-check runs EVEN when the entry already
+    claims this tree — the belt catches corrupted or forged
+    records, not just drift.
+
+    stale — (entry, reason) pairs, EXCLUDED from authoritative use:
+    the caller recomputes the correspondence, never trusts the
+    record."""
+    verified: list[SeriesLineage] = []
+    stale: list[tuple[SeriesLineage, str]] = []
+    for e in entries:
+        reasons = verify_lineage(e, original_texts=original_texts,
+                                 current_texts=current_texts)
+        if reasons:
+            stale.append((e, "; ".join(reasons)))
+        else:
+            verified.append(replace(e, last_verified_tree=tree))
+    return verified, stale

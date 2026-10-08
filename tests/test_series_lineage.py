@@ -1,0 +1,214 @@
+"""M8 / RP7 (S29-313b, M8-F): series lineage — the per-series
+cross-commit correspondence store (the P73 pattern), the
+spans-still-bracket-their-entities verification, promotion vs
+stale-exclusion, and the last-wins view over append-only history.
+"""
+
+from __future__ import annotations
+
+from capybase.series_lineage import (
+    EntityRegion,
+    SeriesLineage,
+    SeriesLineageStore,
+    latest_lineages,
+    verify_lineage,
+    verify_series_lineage,
+)
+
+ORIG_TEXTS = {
+    "net.py": ("import core\n"
+               "\n"
+               "def send(x):\n"
+               "    return x\n"),
+}
+CUR_TEXTS = {
+    "net.py": ("import core\n"
+               "\n"
+               "def send_v2(x, opts):\n"
+               "    return x\n"),
+}
+
+
+def _entry(series_id="stack-1", last_verified_tree="tree0",
+           original=None, current=None, evidence=("mapper matched "
+                                                  "the postimage",)):
+    return SeriesLineage(
+        series_id=series_id,
+        original=original or EntityRegion(
+            "send", "net.py", (3, 4)),
+        current=current or EntityRegion(
+            "send_v2", "net.py", (3, 4)),
+        evidence=evidence, last_verified_tree=last_verified_tree)
+
+
+def test_round_trip_and_the_tolerance_bar(tmp_path):
+    store = SeriesLineageStore(tmp_path / "stack-1" / "lineage.jsonl")
+    e = _entry()
+    store.append(e)
+    store.append(e)          # the append-only history may repeat
+    # a corrupt line and a junk record skip, never fail
+    p = tmp_path / "stack-1" / "lineage.jsonl"
+    p.write_text(p.read_text() + "{not json\n"
+                 '{"series_id": "x"}\n'
+                 + ' {"series_id": "", "original": {"entity": "a",'
+                   ' "path": "a.py", "span": [1, 1]}, "current":'
+                   ' {"entity": "a", "path": "a.py", "span":'
+                   ' [1, 1]}}\n', encoding="utf-8")
+    loaded = store.load()
+    assert len(loaded) == 2
+    r = loaded[0]
+    assert r.series_id == "stack-1"
+    assert r.original == EntityRegion("send", "net.py", (3, 4))
+    assert r.current.entity == "send_v2"
+    assert r.last_verified_tree == "tree0"
+    assert r.evidence == e.evidence
+
+
+def test_span_shape_tolerance():
+    # malformed spans and missing paths are junk, not lineage
+    bad = {"series_id": "s",
+           "original": {"entity": "a", "path": "a.py",
+                        "span": [2, 1]},     # end < start
+           "current": {"entity": "a", "path": "a.py",
+                       "span": [1, 1]}}
+    assert SeriesLineage.from_dict(bad) is None
+    bad2 = {"series_id": "s",
+            "original": {"entity": "a", "span": [1, 1]},  # no path
+            "current": {"entity": "a", "path": "a.py",
+                        "span": [1, 1]}}
+    assert SeriesLineage.from_dict(bad2) is None
+
+
+def test_verify_clean_on_a_true_correspondence():
+    assert verify_lineage(_entry(), original_texts=ORIG_TEXTS,
+                          current_texts=CUR_TEXTS) == []
+
+
+def test_verify_catches_the_drift_classes():
+    # (a) the entity moved: the current span now brackets a
+    # different function
+    moved = _entry(current=EntityRegion("send_v2", "net.py", (1, 1)))
+    reasons = verify_lineage(moved, original_texts=ORIG_TEXTS,
+                             current_texts=CUR_TEXTS)
+    assert any("no longer brackets" in r and "current" in r
+               for r in reasons)
+    # (b) the file shrank under the span
+    shrunk = _entry(original=EntityRegion("send", "net.py", (3, 99)))
+    reasons = verify_lineage(shrunk, original_texts=ORIG_TEXTS,
+                             current_texts=CUR_TEXTS)
+    assert any("no longer fits" in r for r in reasons)
+    # (c) the path is gone from the texts entirely
+    gone = _entry(current=EntityRegion("send_v2", "gone.py", (1, 1)))
+    reasons = verify_lineage(gone, original_texts=ORIG_TEXTS,
+                             current_texts=CUR_TEXTS)
+    assert any("absent from the current texts" in r
+               for r in reasons)
+
+
+def test_verify_word_boundary_bracketing():
+    # the current span brackets 'sender_note' — NOT a 'send'
+    # bracket (S29-273): a substring matcher would pass it
+    texts = {"net.py": "def sender_note(x):\n    return x\n"}
+    e = _entry(original=EntityRegion("send", "net.py", (1, 2)),
+               current=EntityRegion("send", "net.py", (1, 2)))
+    reasons = verify_lineage(e, original_texts=texts,
+                             current_texts=texts)
+    assert any("no longer brackets" in r for r in reasons)
+
+
+def test_region_only_entry_checks_fit_alone():
+    # entity "" anchors span correspondence with no entity claim
+    e = _entry(original=EntityRegion("", "net.py", (1, 2)),
+               current=EntityRegion("", "net.py", (1, 2)))
+    assert verify_lineage(e, original_texts=ORIG_TEXTS,
+                          current_texts=CUR_TEXTS) == []
+    # but the fit check still applies
+    e_bad = _entry(original=EntityRegion("", "net.py", (1, 99)),
+                   current=EntityRegion("", "net.py", (1, 2)))
+    assert any("no longer fits" in r
+               for r in verify_lineage(
+                   e_bad, original_texts=ORIG_TEXTS,
+                   current_texts=CUR_TEXTS))
+
+
+def test_promotion_against_a_new_tree():
+    # written at replay time against tree0; the next commit in the
+    # series produces tree1 — the spans still match tree1's texts,
+    # so the entry is VERIFIED and PROMOTED (a fresh copy; the
+    # input untouched)
+    e = _entry(last_verified_tree="tree0")
+    verified, stale = verify_series_lineage(
+        [e], tree="tree1", original_texts=ORIG_TEXTS,
+        current_texts=CUR_TEXTS)
+    assert not stale
+    assert len(verified) == 1
+    assert verified[0].last_verified_tree == "tree1"
+    assert e.last_verified_tree == "tree0"     # never mutated
+
+
+def test_stale_is_excluded_never_trusted():
+    drifted = _entry(current=EntityRegion("send_v2", "net.py",
+                                          (1, 1)))
+    verified, stale = verify_series_lineage(
+        [drifted], tree="tree1", original_texts=ORIG_TEXTS,
+        current_texts=CUR_TEXTS)
+    assert not verified
+    assert len(stale) == 1
+    entry, reason = stale[0]
+    assert entry is drifted
+    assert "no longer brackets" in reason
+
+
+def test_belt_rechecks_even_a_claiming_entry():
+    # the entry CLAIMS last_verified_tree=tree1 but the spans do
+    # not bracket anything — a corrupted or forged record is stale
+    # regardless of its claim
+    forged = _entry(last_verified_tree="tree1",
+                    current=EntityRegion("send_v2", "net.py",
+                                         (1, 1)))
+    verified, stale = verify_series_lineage(
+        [forged], tree="tree1", original_texts=ORIG_TEXTS,
+        current_texts=CUR_TEXTS)
+    assert not verified
+    assert len(stale) == 1
+
+
+def test_latest_lineages_last_wins_per_original_key():
+    first = _entry(current=EntityRegion("send_v2", "net.py",
+                                        (3, 4)))
+    second = _entry(current=EntityRegion("send_v3", "net.py",
+                                         (3, 4)),
+                    last_verified_tree="tree2")
+    other = _entry(original=EntityRegion("recv", "net.py", (9, 9)),
+                   current=EntityRegion("recv2", "net.py", (9, 9)))
+    view = latest_lineages([first, second, other])
+    # one entry per original-side key; the NEWEST current region
+    # supersedes
+    assert len(view) == 2
+    by_entity = {e.original.entity: e for e in view}
+    assert by_entity["send"].current.entity == "send_v3"
+    assert by_entity["send"].last_verified_tree == "tree2"
+    assert by_entity["recv"].current.entity == "recv2"
+
+
+def test_end_to_end_series(tmp_path):
+    # the registered story: replay-time write -> next commit's tree
+    # -> promotion -> drift -> stale -> recompute (the caller's)
+    store = SeriesLineageStore(
+        tmp_path / "stack-1" / "lineage.jsonl")
+    store.append(_entry(last_verified_tree="tree0"))
+    # commit 2 lands: same correspondence holds in its tree
+    verified, stale = verify_series_lineage(
+        store.load(), tree="tree1", original_texts=ORIG_TEXTS,
+        current_texts=CUR_TEXTS)
+    assert len(verified) == 1 and not stale
+    store.append(verified[0])      # persist the promotion
+    # commit 3 refactors the file: the entity is gone — stale,
+    # excluded, and the latest view still exposes the record for
+    # the recompute's diffing
+    drifted_texts = {"net.py": "import core\n"}
+    verified2, stale2 = verify_series_lineage(
+        latest_lineages(store.load()), tree="tree2",
+        original_texts=ORIG_TEXTS, current_texts=drifted_texts)
+    assert not verified2
+    assert len(stale2) == 1
