@@ -1,0 +1,184 @@
+"""M7 / EF-H (S29-255): the acceptance adapter — the oracle envelope
+as fabric records, the per-unit ACCEPTABLE claims (unknown-is-not-
+pass VISIBLE), the tier re-derivation parity gate over all three
+tiers, and the Decision trace.
+"""
+
+from __future__ import annotations
+
+from capybase.acceptance import (
+    AUTO_APPLY,
+    PROPOSE_FOR_REVIEW,
+    STOP,
+    PolicyDecision,
+    decide,
+)
+from capybase.acceptance_fabric_adapter import (
+    adapt_acceptance,
+    fabric_tier,
+    shadow_parity,
+    unit_claim_key,
+)
+from capybase.evidence_fabric import (
+    ClaimState,
+    EntityRef,
+    Fabric,
+)
+
+CAND = EntityRef("candidate", "sess-2:step1")
+
+
+class _Unit:
+    def __init__(self, unit_id):
+        self.unit_id = unit_id
+
+
+class _Cand:
+    def __init__(self, provenance, suspect=False):
+        self.provenance = provenance
+        self.suspected_validator_error = suspect
+
+
+class _Val:
+    def __init__(self, features, warnings=()):
+        self.features = features
+        self.warnings = list(warnings)
+
+
+class _Outcome:
+    def __init__(self, unit_id, provenance, features,
+                 suspect=False, warnings=()):
+        self.unit = _Unit(unit_id)
+        self.accepted = _Cand(provenance, suspect)
+        self.validation = _Val(features, warnings)
+        self.superseded = False
+
+
+def _tier_a_outcomes():
+    return [_Outcome("u1", "deterministic_exact_reuse",
+                     {"syntax_passed": True,
+                      "syntax_checked": True,
+                      "syntax_tool": "py 3.11",
+                      "syntax_scope": "unit"})]
+
+
+def _adapt(outcomes, tests_passed=None, recorder=None):
+    fab, ev = adapt_acceptance(
+        outcomes, step=1, candidate_ref=CAND, recorder=recorder)
+    policy = decide(outcomes, tests_passed)
+    return fab, ev, policy
+
+
+def test_tier_a_all_established_and_parity():
+    events: list[tuple[str, dict]] = []
+    fab, ev, policy = _adapt(
+        _tier_a_outcomes(), recorder=lambda et, p: events.append(
+            (et, p)))
+    assert (policy.tier, policy.decision) == ("A", AUTO_APPLY)
+    key = unit_claim_key("u1", CAND)
+    assert fab.claim_state(key) == ClaimState.ESTABLISHED
+    assert fab.witnesses(key) == ("oracle:1:u1:syntax",
+                                  "unit-class:1:u1")
+    agrees, disc = shadow_parity(policy, fab, ["u1"], CAND)
+    assert agrees and disc == []
+    rebuilt = Fabric.from_events(events)   # the journal replay
+    assert rebuilt.claim_state(key) == ClaimState.ESTABLISHED
+    assert fabric_tier(rebuilt, ["u1"], CAND) == ("A", AUTO_APPLY)
+
+
+def test_unknown_oracle_is_not_pass_visible():
+    """The unit whose oracle could not run records NOTHING for the
+    oracle — the claim reads UNKNOWN and the step degrades to B:
+    the s27 law rendered in the fabric."""
+    outcomes = [_Outcome("u1", "model_synthesis",
+                         {"syntax_outcome": "unknown"})]
+    fab, ev, policy = _adapt(outcomes)
+    assert (policy.tier, policy.decision) == ("B", PROPOSE_FOR_REVIEW)
+    key = unit_claim_key("u1", CAND)
+    assert fab.claim_state(key) == ClaimState.UNKNOWN
+    # the class record exists but never establishes
+    assert [r.id for r in fab.evidence_for(key)] == \
+        ["unit-class:1:u1"]
+    agrees, disc = shadow_parity(policy, fab, ["u1"], CAND)
+    assert agrees and disc == []
+
+
+def test_tier_c_both_faces():
+    """The STOP tier's two faces: FAILING evidence refutes (the
+    syntax oracle's proof-class contradiction, and the marker check
+    — which the envelope does NOT carry, the adapter's parity-
+    critical catch), and verifier disagreement contests (proof
+    passed against the verifier's self-doubt: CONTESTED is exactly
+    what stop-and-review means)."""
+    broken = [_Outcome("u1", "deterministic_exact_reuse",
+                       {"syntax_passed": False,
+                        "syntax_checked": True})]
+    fab, _ev, policy = _adapt(broken)
+    assert (policy.tier, policy.decision) == ("C", STOP)
+    key = unit_claim_key("u1", CAND)
+    assert fab.claim_state(key) == ClaimState.REFUTED
+    assert shadow_parity(policy, fab, ["u1"], CAND) == (True, [])
+
+    markers = [_Outcome("u2", "deterministic_exact_reuse",
+                        {"syntax_passed": True,
+                         "syntax_checked": True,
+                         "markers_remaining": True})]
+    fab2, _ev2, policy2 = _adapt(markers)
+    assert (policy2.tier, policy2.decision) == ("C", STOP)
+    key2 = unit_claim_key("u2", CAND)
+    # the passing syntax oracle beside the failing marker check:
+    # proof against proof -> CONTESTED (the floor's
+    # never-silently-pick), which still derives tier C
+    assert fab2.claim_state(key2) == ClaimState.CONTESTED
+    assert shadow_parity(policy2, fab2, ["u2"], CAND) == (True, [])
+
+    suspect = [_Outcome("u3", "deterministic_exact_reuse",
+                        {"syntax_passed": True,
+                         "syntax_checked": True}, suspect=True)]
+    fab3, _ev3, policy3 = _adapt(suspect)
+    assert (policy3.tier, policy3.decision) == ("C", STOP)
+    key3 = unit_claim_key("u3", CAND)
+    # the floor lets the proof stand over the observation-level
+    # contradiction (ESTABLISHED, contradiction attached and
+    # countable) — and the DOMAIN tightens: any attached
+    # contradiction stops (the EF6 seam, live)
+    assert fab3.claim_state(key3) == ClaimState.ESTABLISHED
+    contra = fab3.witnesses(key3, polarity="CONTRADICT")
+    assert contra == ("disagreement:1:u3",)
+    assert fabric_tier(fab3, ["u3"], CAND) == ("C", STOP)
+    assert shadow_parity(policy3, fab3, ["u3"], CAND) == (True, [])
+
+
+def test_mixed_step_degrades_to_the_worst_unit_b():
+    """One clean deterministic unit + one unknown-oracle unit: the
+    step is B (the unknown unit's claim is UNKNOWN), and the parity
+    holds — the fabric re-derives the same degradation."""
+    outcomes = _tier_a_outcomes() + [
+        _Outcome("u2", "model_synthesis",
+                 {"syntax_outcome": "unknown"})]
+    fab, ev, policy = _adapt(outcomes)
+    assert (policy.tier, policy.decision) == ("B", PROPOSE_FOR_REVIEW)
+    ids = [e.unit_id for e in ev]
+    assert fabric_tier(fab, ids, CAND) == ("B", PROPOSE_FOR_REVIEW)
+    assert shadow_parity(policy, fab, ids, CAND) == (True, [])
+    assert fab.claim_state(unit_claim_key("u1", CAND)) == \
+        ClaimState.ESTABLISHED
+
+
+def test_parity_catches_a_fabric_that_lost_its_proofs():
+    """The tamper: an empty fabric (or one with only class records)
+    re-derives B where the legacy said A — named, never hidden."""
+    policy = PolicyDecision("A", AUTO_APPLY, ["clean"])
+    agrees, disc = shadow_parity(policy, Fabric(), ["u1"], CAND)
+    assert not agrees
+    assert disc == ["fabric ('B', 'PROPOSE_FOR_REVIEW') != "
+                    "legacy ('A', 'AUTO_APPLY')"]
+
+
+def test_the_unit_kind_is_registered_deliberately():
+    """EF1's doctrine: the FIRST kind registration since EF-A — the
+    accepted unit is acceptance's subject."""
+    from capybase.evidence_fabric import ENTITY_KINDS
+    assert "unit" in ENTITY_KINDS
+    assert EntityRef.parse("unit:cfg.py:10-20").text == \
+        "unit:cfg.py:10-20"

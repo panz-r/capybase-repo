@@ -86,12 +86,14 @@ FABRIC_EVENT_TYPES = frozenset({EVENT_CLAIM_CREATED,
 
 #: The kind vocabulary (the registry). A kind outside this set is a
 #: typo, not a new concept — adding one is a deliberate registration
-#: (an EF round), never a string accident.
+#: (an EF round), never a string accident. "unit" was the FIRST such
+#: registration (EF-H, the acceptance adapter: the accepted unit is
+#: acceptance's subject).
 ENTITY_KINDS = frozenset({
     "commit", "tree", "file", "region", "boundary", "symbol",
     "change", "patch_obligation", "candidate", "diagnostic",
     "diagnostic_family", "repair_cluster", "repair_plan",
-    "transformation", "validation_run", "model_invocation",
+    "transformation", "validation_run", "model_invocation", "unit",
 })
 
 _KEY_SPLIT_NOTE = (

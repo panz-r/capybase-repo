@@ -26242,6 +26242,61 @@ class Orchestrator:
                         },
                         step_index=result.step_index,
                     )
+            # EF-H (the fabric's acceptance adapter — the
+            # registration's convergence): the oracle envelope as
+            # fabric records, the per-unit ACCEPTABLE claims (an
+            # oracle that could not run records NOTHING — unknown is
+            # not pass, visible), the step policy as EF8's Decision
+            # trace (emit_decision's first production use), and the
+            # TIER RE-DERIVATION parity gate. Fail-open, never a
+            # gate.
+            try:
+                from capybase.acceptance_fabric_adapter import (
+                    adapt_acceptance,
+                    shadow_parity as _accept_shadow_parity,
+                )
+                from capybase.evidence_fabric import (
+                    Decision,
+                    EntityRef,
+                    emit_decision,
+                )
+                _cand_ref = EntityRef(
+                    "candidate",
+                    f"{self.session_id}:step{result.step_index}")
+                _fab, _unit_ev = adapt_acceptance(
+                    result.outcomes, step=result.step_index,
+                    candidate_ref=_cand_ref,
+                    recorder=lambda et, payload: self.journal.emit(
+                        et, payload, step_index=self.step))
+                _unit_ids = [e.unit_id for e in _unit_ev]
+                emit_decision(
+                    lambda et, payload: self.journal.emit(
+                        et, payload, step_index=self.step),
+                    Decision(
+                        result=_policy.decision,
+                        policy_name="acceptance.py",
+                        policy_version="s27",
+                        input_claims=tuple(
+                            ("ACCEPTABLE", f"unit:{u}", _cand_ref.text)
+                            for u in _unit_ids),
+                        evidence_ids=tuple(
+                            sorted(r.id for r in _fab.records)),
+                        rule_path=f"acceptance/tier-{_policy.tier}"))
+                _agrees, _disc = _accept_shadow_parity(
+                    _policy, _fab, _unit_ids, _cand_ref)
+                self.journal.emit(
+                    "acceptance_fabric_shadow",
+                    {"step_index": result.step_index,
+                     "tier": _policy.tier,
+                     "decision": _policy.decision,
+                     "agrees": _agrees,
+                     "discrepancies": _disc[:4]},
+                    step_index=self.step)
+            except Exception as exc:  # noqa: BLE001 — fail-open, but
+                self.journal.emit(    # OBSERVABLE
+                    "acceptance_fabric_error",
+                    {"stage": "fabric_adapter",
+                     "error": str(exc)[:200]}, step_index=self.step)
             report = self.paths.final / "accept-report.md"
             header = f"## step {result.step_index}\n\n"
             # Append (one section per step); create on first write.

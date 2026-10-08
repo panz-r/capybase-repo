@@ -1,0 +1,216 @@
+"""M7 / EF-H (S29-255): the ACCEPTANCE ADAPTER — the registration's
+convergence point: acceptance.py (the acceptance domain's policy,
+already the sole decider) JOINS the fabric rather than being
+rewritten. Its per-unit oracle evidence becomes fabric records; the
+per-unit ACCEPTABLE claims make the tier table's laws VISIBLE (an
+oracle that could not run records NOTHING — "unknown is not pass"
+reads as UNKNOWN in the fabric); and the step-level policy rides as
+EF8's Decision trace — emit_decision's first production use.
+
+THE TIER RE-DERIVATION (the parity gate): from the fabric's per-
+unit claim states alone, the same tier the policy computed must
+follow — all ESTABLISHED -> A/AUTO_APPLY; any REFUTED or CONTESTED
+-> C/STOP; else (an UNKNOWN among established others) ->
+B/PROPOSE_FOR_REVIEW. Same evidence, different representation,
+one answer — or a named discrepancy, journaled, never a gate.
+
+EVIDENCE CLASSES: a PASSING deterministic oracle (the syntax check)
+is PROOF — it establishes the unit's ACCEPTABLE claim; a FAILING
+one is PROOF CONTRADICT (refutes); an UNKNOWN oracle records
+NOTHING (absence never becomes evidence, the house law since s27);
+the suspected-validator-error disagreement is a CONTRADICT
+DIRECT_OBSERVATION — under the FLOOR the claim may still read
+ESTABLISHED (an observation does not contest a proof, the class
+hierarchy), and the ACCEPTANCE DOMAIN tightens beyond the floor:
+its tier derivation stops on ANY attached contradiction (the EF6
+seam, live — the domain's own authority threshold). The unit's
+mechanism class
+(D0..D3) rides as a DIRECT_OBSERVATION record — the tier-A
+requirement's input, context not proof.
+
+THE PASS-IDENTITY LAW (the written rule): the oracle record id is
+(unit, step, oracle, TOOL FINGERPRINT) — the same oracle re-run
+under a different tool version is a new pass.
+"""
+
+from __future__ import annotations
+
+from capybase.acceptance import (
+    AUTO_APPLY,
+    PROPOSE_FOR_REVIEW,
+    STOP,
+    UnitEvidence,
+    _unit_evidence,
+    evidence_envelope,
+)
+from capybase.evidence_fabric import (
+    CLASS_DIRECT_OBSERVATION,
+    CLASS_PROOF,
+    POLARITY_CONTRADICT,
+    POLARITY_SUPPORT,
+    EntityRef,
+    EvidenceRecord,
+    Fabric,
+)
+
+TIER_A = "A"
+TIER_B = "B"
+TIER_C = "C"
+
+
+def unit_claim_key(unit_id: str, candidate_ref) \
+        -> tuple[str, str, str]:
+    return ("ACCEPTABLE", f"unit:{unit_id}",
+            EntityRef.coerce(candidate_ref).text)
+
+
+def _relevant_outcomes(outcomes):
+    """The policy's own filter: accepted, not superseded."""
+    return [o for o in outcomes
+            if getattr(o, "accepted", None) is not None
+            and not getattr(o, "superseded", False)]
+
+
+def _unit_id(outcome) -> str:
+    return str(getattr(outcome, "unit", None)
+               and outcome.unit.unit_id
+               or getattr(outcome, "unit_id", "") or "?")
+
+
+def adapt_acceptance(outcomes, *, step: int, candidate_ref,
+                     recorder=None) -> tuple:
+    """One step's acceptance evidence as fabric acts.
+    Returns (fabric, per_unit_evidence) — the UnitEvidence list so
+    the parity gate can name units, not just counts."""
+    cand = EntityRef.coerce(candidate_ref)
+    if cand is None:
+        raise ValueError("candidate_ref must be a parseable ref")
+    fab = Fabric(recorder=recorder)
+    relevant = _relevant_outcomes(outcomes)
+    unit_ev: list[UnitEvidence] = []
+    for o in relevant:
+        unit_ev.append(_unit_evidence(o))
+    for ev in unit_ev:
+        fab.declare("ACCEPTABLE", EntityRef("unit", ev.unit_id),
+                    cand)
+    for o, ev in zip(relevant, unit_ev):
+        key = unit_claim_key(ev.unit_id, cand)
+        uref = EntityRef("unit", ev.unit_id)
+        # the unit's mechanism class: context, never proof
+        fab.observe(EvidenceRecord(
+            id=f"unit-class:{step}:{ev.unit_id}",
+            producer="acceptance/_unit_evidence",
+            producer_version="s27",
+            subjects=(uref,),
+            assertion=(f"the unit resolved by a "
+                       f"{ev.safety or 'non-deterministic'} "
+                       f"mechanism"),
+            polarity=POLARITY_SUPPORT,
+            evidence_class=CLASS_DIRECT_OBSERVATION,
+            independence_group=f"unit-class:{step}:{ev.unit_id}",
+            raw_details={"deterministic": ev.deterministic,
+                         "safety": ev.safety}), claims=[key])
+        # the oracle envelope: pass -> PROOF, fail -> PROOF
+        # CONTRADICT, unknown -> NOTHING (absence never records)
+        for oe in evidence_envelope(o):
+            if oe.outcome not in ("pass", "fail"):
+                continue
+            fab.observe(EvidenceRecord(
+                id=(f"oracle:{step}:{ev.unit_id}:{oe.oracle}:"
+                    f"{(oe.tool or 'unversioned')[:24]}"),
+                producer=f"validator/{oe.oracle}",
+                producer_version="s27",
+                subjects=(uref,),
+                assertion=(f"the {oe.oracle} oracle "
+                           f"({oe.scope}-scope) "
+                           f"{'passed' if oe.outcome == 'pass'
+                             else 'FAILED'} the unit"),
+                polarity=(POLARITY_SUPPORT
+                          if oe.outcome == "pass"
+                          else POLARITY_CONTRADICT),
+                evidence_class=CLASS_PROOF,
+                independence_group=(f"oracle:{step}:{ev.unit_id}:"
+                                    f"{oe.oracle}"),
+                raw_details={"scope": oe.scope, "tool": oe.tool,
+                             "duration_ms": oe.duration_ms}),
+                claims=[key])
+        # the marker check's failure — the envelope carries only the
+        # SYNTAX oracle (its docstring over-promises), but the
+        # marker oracle's verdict rides the features
+        # _unit_evidence already read: a deterministic check that
+        # FAILED is a proof-class contradiction (parity-critical —
+        # tier C's other `broken` face)
+        if ev.markers_remaining:
+            fab.observe(EvidenceRecord(
+                id=f"markers:{step}:{ev.unit_id}",
+                producer="validator/markers",
+                producer_version="s27",
+                subjects=(uref,),
+                assertion=("conflict markers remain in the "
+                           "accepted unit"),
+                polarity=POLARITY_CONTRADICT,
+                evidence_class=CLASS_PROOF,
+                independence_group=(f"oracle:{step}:{ev.unit_id}:"
+                                    f"markers")), claims=[key])
+        # the verifier's self-doubt on an accepted unit: tier C's
+        # other face — CONTESTED, exactly what stop-and-review means
+        if ev.verifier_disagreement:
+            fab.observe(EvidenceRecord(
+                id=f"disagreement:{step}:{ev.unit_id}",
+                producer="acceptance/verifier_disagreement",
+                producer_version="s27",
+                subjects=(uref,),
+                assertion=("the validator suspects its own verdict "
+                           "on this accepted unit "
+                           "(suspected_validator_error)"),
+                polarity=POLARITY_CONTRADICT,
+                evidence_class=CLASS_DIRECT_OBSERVATION,
+                independence_group=(f"disagreement:{step}:"
+                                    f"{ev.unit_id}")),
+                claims=[key])
+    return fab, unit_ev
+
+
+def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
+        -> tuple[str, str]:
+    """Re-derive the policy's tier from the fabric's claim states
+    (the parity gate's fabric side).
+
+    THE DOMAIN TIGHTENS BEYOND THE FLOOR (the EF6 seam, live): the
+    floor lets a proof stand over an observation-level contradiction
+    (only same-tier conflicts contest) — but acceptance's tier C is
+    STOP-AND-REVIEW: ANY attached contradiction stops, whatever its
+    class (the verifier-disagreement record is an observation — the
+    claim may read ESTABLISHED with the contradiction attached and
+    countable, and the domain still stops). Same evidence, the
+    domain's own authority threshold."""
+    from capybase.evidence_fabric import POLARITY_CONTRADICT
+    for u in unit_ids:
+        key = unit_claim_key(u, candidate_ref)
+        state = fabric.claim_state(key)
+        if state in ("REFUTED", "CONTESTED"):
+            return TIER_C, STOP
+        if any(r.polarity == POLARITY_CONTRADICT
+               for r in fabric.evidence_for(key)):
+            return TIER_C, STOP
+    if unit_ids and all(
+            fabric.claim_state(
+                unit_claim_key(u, candidate_ref)) == "ESTABLISHED"
+            for u in unit_ids):
+        return TIER_A, AUTO_APPLY
+    return TIER_B, PROPOSE_FOR_REVIEW
+
+
+def shadow_parity(policy, fabric: Fabric, unit_ids,
+                  candidate_ref) -> tuple[bool, list]:
+    """The migration gate: the fabric re-derives the policy's own
+    (tier, decision) from its claim states; a difference is a named
+    discrepancy."""
+    try:
+        derived = fabric_tier(fabric, unit_ids, candidate_ref)
+    except Exception as exc:  # noqa: BLE001 — the gate never throws
+        return False, [f"fabric tier derivation failed: {exc}"]
+    legacy = (policy.tier, policy.decision)
+    if derived != legacy:
+        return False, [f"fabric {derived} != legacy {legacy}"]
+    return True, []
