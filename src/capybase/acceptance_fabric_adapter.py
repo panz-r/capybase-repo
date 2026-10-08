@@ -40,8 +40,8 @@ from capybase.acceptance import (
     PROPOSE_FOR_REVIEW,
     STOP,
     UnitEvidence,
-    _unit_evidence,
     evidence_envelope,
+    unit_evidence,
 )
 from capybase.evidence_fabric import (
     CLASS_DIRECT_OBSERVATION,
@@ -89,7 +89,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
     relevant = _relevant_outcomes(outcomes)
     unit_ev: list[UnitEvidence] = []
     for o in relevant:
-        unit_ev.append(_unit_evidence(o))
+        unit_ev.append(unit_evidence(o))
     for ev in unit_ev:
         fab.declare("ACCEPTABLE", EntityRef("unit", ev.unit_id),
                     cand)

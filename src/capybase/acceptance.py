@@ -111,6 +111,12 @@ def _unit_evidence(outcome) -> UnitEvidence:
     )
 
 
+#: The public name for the per-unit evidence read (EF-H's adapter
+#: imports it; the underscore form stays for acceptance-internal
+#: call sites — one formula, two spellings, no copy).
+unit_evidence = _unit_evidence
+
+
 def decide(
     outcomes, tests_passed: bool | None,
     class_prior: dict | None = None,

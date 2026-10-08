@@ -26267,11 +26267,11 @@ class Orchestrator:
                     result.outcomes, step=result.step_index,
                     candidate_ref=_cand_ref,
                     recorder=lambda et, payload: self.journal.emit(
-                        et, payload, step_index=self.step))
+                        et, payload, step_index=result.step_index))
                 _unit_ids = [e.unit_id for e in _unit_ev]
                 emit_decision(
                     lambda et, payload: self.journal.emit(
-                        et, payload, step_index=self.step),
+                        et, payload, step_index=result.step_index),
                     Decision(
                         result=_policy.decision,
                         policy_name="acceptance.py",
@@ -26291,12 +26291,13 @@ class Orchestrator:
                      "decision": _policy.decision,
                      "agrees": _agrees,
                      "discrepancies": _disc[:4]},
-                    step_index=self.step)
+                    step_index=result.step_index)
             except Exception as exc:  # noqa: BLE001 — fail-open, but
                 self.journal.emit(    # OBSERVABLE
                     "acceptance_fabric_error",
                     {"stage": "fabric_adapter",
-                     "error": str(exc)[:200]}, step_index=self.step)
+                     "error": str(exc)[:200]},
+                    step_index=result.step_index)
             report = self.paths.final / "accept-report.md"
             header = f"## step {result.step_index}\n\n"
             # Append (one section per step); create on first write.
