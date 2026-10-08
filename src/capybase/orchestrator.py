@@ -10658,6 +10658,42 @@ class Orchestrator:
                 {"commit": stopped, **acc.as_dict(),
                  "paths": sorted(results),
                  "obligations": [_ob_row(o) for o in ledger]}, self.step)
+            # EF-D (the M7 fabric's first domain adapter): the
+            # accepted ledger as fabric ACTS (claims + the writer's
+            # observations + the independent verifier's proof —
+            # events ride this session's journal through the
+            # recorder) and the SHADOW PARITY verdict —
+            # legacy-agrees-with-fabric, the migration gate. A
+            # disagreement is OBSERVED, never a gate; the adapter is
+            # inside the outer fail-open (patch_map_error, never a
+            # gate).
+            try:
+                from capybase.evidence_fabric import EntityRef
+                from capybase.patch_map.fabric_adapter import (
+                    adapt_partial_ledger,
+                    shadow_parity,
+                )
+                cand_ref = EntityRef(
+                    "candidate",
+                    f"{self.session_id}:step{self.step}")
+                fab = adapt_partial_ledger(
+                    ledger, stopped_oid=stopped,
+                    candidate_ref=cand_ref, verify_ok=True,
+                    recorder=lambda et, payload: self.journal.emit(
+                        et, payload, step_index=self.step))
+                agrees, discrepancies = shadow_parity(
+                    ledger, fab, candidate_ref=cand_ref,
+                    verify_ok=True)
+                self._shadow_emit(
+                    "patch_map_fabric_shadow",
+                    {"commit": stopped, "agrees": agrees,
+                     "claims": len(ledger),
+                     "discrepancies": discrepancies[:4]}, self.step)
+            except Exception as exc:  # noqa: BLE001 — the shadow is
+                self._shadow_emit(    # best-effort, but OBSERVABLE
+                    "patch_map_error",
+                    {"stage": "fabric_adapter",
+                     "error": str(exc)[:200]}, self.step)
         except Exception as exc:  # noqa: BLE001 — fail-open, always
             self._shadow_emit("patch_map_error",
                               {"stage": "partial",
