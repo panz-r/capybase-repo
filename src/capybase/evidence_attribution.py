@@ -1,0 +1,190 @@
+"""M7 / EF-L (S29-255): evaluation ATTRIBUTION — the counterfactual
+replay: remove one mechanism's evidence, re-derive the decisions,
+read what changed. PM4-16's provider-marginal-contribution
+generalized to EVERY evidence producer — computed over the recorded
+journal WITHOUT rerunning the corpus (the EF-I foundation; the
+counterfactual fabric is the event stream minus one producer's
+records, so no mechanism ever runs again).
+
+THE DISTINCTIONS THE REPORT DRAWS (the registration's vocabulary):
+- OBSERVED: the producer's records in the journal (counted).
+- DECISION-CHANGED-BY (the marginal contribution): decisions whose
+  re-derivation WITHOUT the producer differs from the recorded
+  result — the flip list carries from/to verbatim; which flips are
+  harmful vs helpful is the reader's call (the report never guesses
+  a value ordering across policies).
+- UNIQUE: decisions this producer alone changes — removing any
+  OTHER single producer leaves them standing.
+- REDUNDANT SUPPORT: records present, no decision changes without
+  them (EF7's law made measurable: a model proposal NEVER flips a
+  decision it cannot establish — the cleanest redundant-support
+  reading in the system).
+
+THE HONESTY GUARD: attribution is only meaningful over a journal
+whose full-fabric replay AGREES with its recorded decisions — a
+diverging baseline is reported (``baseline_agreed``) and the report
+flags itself unusable rather than attributing over drift.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from capybase.evidence_fabric import (
+    Decision,
+    Fabric,
+    EVENT_EVIDENCE_OBSERVED,
+)
+
+
+def _load(path):
+    """(fabric_events, decisions) from one journal — the tolerant
+    reader (EF-M consolidates the iterators)."""
+    import json
+
+    p = Path(path)
+    events: list[tuple[str, object]] = []
+    decisions: list[Decision] = []
+    if not p.is_file():
+        return events, decisions
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return events, decisions
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except Exception:  # noqa: BLE001 — wrong json skips
+            continue
+        if not isinstance(d, dict) or not d.get("event_type"):
+            continue
+        et = str(d["event_type"])
+        if et == "decision_made":
+            dec = Decision.from_dict(d.get("payload") or {})
+            if dec is not None:
+                decisions.append(dec)
+        else:
+            events.append((et, d.get("payload")))
+    return events, decisions
+
+
+def _producers_of(events) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for et, payload in events:
+        if et != EVENT_EVIDENCE_OBSERVED or not isinstance(
+                payload, dict):
+            continue
+        rec = payload.get("record") or {}
+        producer = str(rec.get("producer") or "")
+        if producer:
+            out[producer] = out.get(producer, 0) + 1
+    return out
+
+
+def _derive(fab, decisions, registry):
+    """Re-derive every decision over the fabric; returns
+    [{recorded, replayed}] with None where the policy is
+    unknown."""
+    out = []
+    for dec in decisions:
+        cls = registry.get(dec.policy_name)
+        if cls is None:
+            out.append({"decision": dec, "result": None})
+            continue
+        replayed = cls().decide_keys(
+            fab, [tuple(k) for k in dec.input_claims])
+        out.append({"decision": dec,
+                    "result": (replayed.result,
+                               replayed.rule_path)})
+    return out
+
+
+def attribute(path, *, producers: list | None = None) -> dict:
+    """The counterfactual attribution report over one session
+    journal (see the module docstring). ``producers`` optionally
+    restricts the counterfactuals to a named subset."""
+    from capybase.evidence_replay import policy_registry
+
+    events, decisions = _load(path)
+    registry = policy_registry()
+    base_fab = Fabric.from_events(events)
+    base = _derive(base_fab, decisions, registry)
+    baseline_agreed = all(
+        b["result"] == (b["decision"].result, b["decision"].rule_path)
+        for b in base if b["result"] is not None)
+    observed = _producers_of(events)
+    names = sorted(observed) if producers is None else \
+        sorted(p for p in producers if p in observed)
+
+    report = {
+        "baseline_agreed": baseline_agreed,
+        "decisions": len(decisions),
+        "producers": [],
+    }
+    flips_by_producer: dict[str, set[int]] = {}
+    for producer in names:
+        filtered = [
+            (et, p) for et, p in events
+            if not (et == EVENT_EVIDENCE_OBSERVED
+                    and isinstance(p, dict)
+                    and str((p.get("record") or {})
+                            .get("producer") or "")
+                    == producer)]
+        fab = Fabric.from_events(filtered)
+        derived = _derive(fab, decisions, registry)
+        flips = []
+        for i, (b, d) in enumerate(zip(base, derived)):
+            if b["result"] is None or d["result"] is None:
+                continue
+            recorded = (b["decision"].result,
+                        b["decision"].rule_path)
+            if b["result"] == recorded and d["result"] != recorded:
+                flips.append({
+                    "policy": b["decision"].policy_name,
+                    "from": b["result"][0],
+                    "to": d["result"][0],
+                    "rule": d["result"][1]})
+                flips_by_producer.setdefault(
+                    producer, set()).add(i)
+        report["producers"].append({
+            "producer": producer,
+            "records": observed[producer],
+            "decisions_changed": len(flips),
+            "flips": flips[:20],
+            "redundant_support": not flips,
+        })
+    # uniqueness: a decision is this producer's UNIQUE contribution
+    # when no other single producer's removal changes it
+    for entry in report["producers"]:
+        mine = flips_by_producer.get(entry["producer"], set())
+        others = set().union(*[
+            s for p, s in flips_by_producer.items()
+            if p != entry["producer"]]) if flips_by_producer else set()
+        entry["unique_wins"] = len(mine - others)
+    return report
+
+
+def render_attribution(report: dict) -> str:
+    lines = ["evidence attribution"]
+    lines.append(f"  decisions: {report['decisions']}   "
+                 f"baseline agreed: "
+                 f"{'yes' if report['baseline_agreed'] else 'NO'}")
+    if not report["baseline_agreed"]:
+        lines.append("  ! the full-fabric replay diverges from the "
+                     "recorded decisions —")
+        lines.append("    attribution over drift is not meaningful; "
+                     "fix the divergence first")
+    for e in report["producers"]:
+        lines.append(f"  {e['producer']}: {e['records']} record(s)")
+        lines.append(f"    decisions changed: "
+                     f"{e['decisions_changed']}"
+                     f"   unique: {e['unique_wins']}"
+                     f"   redundant support: "
+                     f"{'yes' if e['redundant_support'] else 'no'}")
+        for f in e["flips"][:8]:
+            lines.append(f"      ~ {f['policy']}: {f['from']} -> "
+                         f"{f['to']} ({f['rule']})")
+    return "\n".join(lines)

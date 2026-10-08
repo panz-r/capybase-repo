@@ -428,6 +428,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="a session journal.jsonl",
     )
 
+    ev_attr = ev_sub.add_parser(
+        "attribute",
+        help="the counterfactual attribution — remove one "
+             "mechanism's evidence, replay the decisions, read the "
+             "marginal/unique/redundant contributions (no reruns)",
+    )
+    ev_attr.add_argument(
+        "journal",
+        help="a session journal.jsonl",
+    )
+    ev_attr.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="emit the raw attribution report as JSON",
+    )
+
     prov_p = sub.add_parser(
         "provider",
         help="inspect provider configs (endpoint host+model + required "
@@ -1496,6 +1513,20 @@ def main(argv: list[str] | None = None) -> int:
         # Offline journal render — same doctrine.
         from capybase.evidence_explain import explain_session
         print(explain_session(args.journal))
+        return 0
+    if args.command == "evidence" and             args.evidence_cmd == "attribute":
+        # Offline counterfactual — same doctrine.
+        import json as _json
+
+        from capybase.evidence_attribution import (
+            attribute,
+            render_attribution,
+        )
+        report = attribute(args.journal)
+        if args.json_output:
+            print(_json.dumps(report, indent=2, sort_keys=True))
+        else:
+            print(render_attribution(report))
         return 0
     if args.command == "promote":
         from capybase.candidate_ref import promote_candidate
