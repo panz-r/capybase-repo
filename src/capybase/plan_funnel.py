@@ -66,6 +66,7 @@ class PlanFunnelStats:
     model_planned: int = 0        # the rung jobs' wiring (RP8->RP16)
     resolver: int = 0             # commits that fell through
     # the events
+    shadow_passes: int = 0
     rescues: int = 0
     skips: int = 0
     declines: dict[str, int] = field(default_factory=dict)
@@ -83,6 +84,9 @@ class PlanFunnelStats:
     # evidence crossing the bar)
     seen_commits: set = field(default_factory=set)
     seen_declines: set = field(default_factory=set)
+    seen_rescues: set = field(default_factory=set)
+    seen_skips: set = field(default_factory=set)
+    seen_shadows: set = field(default_factory=set)
     seen_cases: set = field(default_factory=set)
 
     # -- the headline metrics ------------------------------------------
@@ -232,32 +236,26 @@ def aggregate_session(session_dir: Path,
                     max(0.0, ts - step_started_ts))
             step_started_ts = None
         elif et == "replay_plan_shadow":
-            # the RP16 shadow pass: examined + its states (the
-            # same dedup — the shadow, the rescue, or the decline
-            # may all describe one commit; one funnel row)
-            commit = str(payload.get("commit") or "")
-            if commit and commit in stats.seen_commits:
-                continue
-            if commit:
-                stats.seen_commits.add(commit)
-            if payload.get("states"):
-                _fold_states_no_commit(payload, stats)
+            # the RP16 shadow pass: one tally per COMMIT (the
+            # journal-copies class) plus the commit's one funnel
+            # row (whichever event describes the commit first
+            # counts it)
+            if _first_tally(stats.seen_shadows, payload):
+                stats.shadow_passes += 1
+            _count_commit_once(payload, stats)
         elif et == "replay_plan_rescued":
-            commit = str(payload.get("commit") or "")
-            if commit in stats.seen_commits:
-                continue
-            stats.seen_commits.add(commit)
-            stats.rescues += 1
-            stats.commits_examined += 1
-            _fold_states_no_commit(payload, stats)
+            # the review's catch: the shadow populates
+            # seen_commits FIRST, and the old `continue` silently
+            # zeroed rescues/skips (and with them
+            # model_calls_avoided) on every shadowed commit —
+            # event families dedup by their OWN commit keys now
+            if _first_tally(stats.seen_rescues, payload):
+                stats.rescues += 1
+            _count_commit_once(payload, stats)
         elif et == "replay_plan_skip":
-            commit = str(payload.get("commit") or "")
-            if commit in stats.seen_commits:
-                continue
-            stats.seen_commits.add(commit)
-            stats.skips += 1
-            stats.commits_examined += 1
-            _fold_states_no_commit(payload, stats)
+            if _first_tally(stats.seen_skips, payload):
+                stats.skips += 1
+            _count_commit_once(payload, stats)
         elif et == "replay_plan_rescue_declined":
             commit = str(payload.get("commit") or "")
             reason = str(payload.get("reason") or "unknown")[:48]
@@ -273,16 +271,10 @@ def aggregate_session(session_dir: Path,
             stats.declines[reason] = stats.declines.get(reason, 0) + 1
             if commit:
                 stats.resolver += 1     # the decline => the resolver
-            if payload.get("states"):
-                stats.commits_examined += 1
-                _fold_states_no_commit(payload, stats)
-            elif payload.get("obligations"):
-                # the construction-level decline (no plan, no
-                # states): examined + extracted, every obligation
-                # unclassified => the resolver's
-                stats.commits_examined += 1
-                stats.obligations_extracted += int(
-                    payload["obligations"] or 0)
+            _count_commit_once(payload, stats)
+            if (not payload.get("states")
+                    and payload.get("obligations")):
+                pass    # _count_commit_once handled it above
         elif et == "plan_correctness":
             case = str(payload.get("case") or "")
             if case:
@@ -300,6 +292,39 @@ def aggregate_session(session_dir: Path,
             stats.validation_runs += 1
         elif et == "replay_plan_error":
             stats.errors += 1
+
+
+def _first_tally(seen: set, payload: dict) -> bool:
+    """True when THIS payload is the first tally for its commit
+    (the journal-copies class) — one event tally per commit,
+    independent of the commit-row dedup."""
+    commit = str(payload.get("commit") or "")
+    key = commit or f"?seq:{id(payload) & 0xffff}"
+    if key in seen:
+        return False
+    seen.add(key)
+    return True
+
+
+def _count_commit_once(payload: dict,
+                       stats: PlanFunnelStats) -> None:
+    """The commit's ONE funnel row — whichever event describes it
+    first (the shadow, the rescue, the skip, or the decline)
+    counts it; later events for the same commit only carry their
+    own tallies. An empty commit id counts nothing (honest)."""
+    commit = str(payload.get("commit") or "")
+    if not commit or commit in stats.seen_commits:
+        return
+    stats.seen_commits.add(commit)
+    if payload.get("states"):
+        stats.commits_examined += 1
+        _fold_states_no_commit(payload, stats)
+    elif payload.get("obligations"):
+        # the construction-level decline: examined + extracted,
+        # every obligation unclassified => the resolver's
+        stats.commits_examined += 1
+        stats.obligations_extracted += int(payload["obligations"]
+                                           or 0)
 
 
 def _fold_states_no_commit(payload: dict,

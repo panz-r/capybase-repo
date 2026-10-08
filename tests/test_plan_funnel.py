@@ -101,6 +101,45 @@ def test_the_funnel_projection(tmp_path):
     assert "not_fully_verified=1" in text
 
 
+def test_shadow_then_rescued_counts_everything(tmp_path):
+    # the RP16 review's probe, pinned: the REAL live journal shape
+    # is shadow FIRST then the outcome events — the shadow's
+    # seen-commit registration used to `continue` the rescue/skip
+    # branches away, zeroing rescues, skips, and
+    # model_calls_avoided; event families now dedup by their OWN
+    # commit keys and the commit row counts exactly once
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("replay_plan_shadow", {
+            "commit": "c1", "plan_id": "replay-a",
+            "states": {"direct_transport": 1},
+            "fully_verified": True}),
+        ("replay_plan_rescued", {
+            "commit": "c1", "plan_id": "replay-a",
+            "states": {"direct_transport": 1},
+            "paths": ["f.py"]}),
+        ("replay_plan_rescued", {         # the journal-copies dup
+            "commit": "c1", "plan_id": "replay-a",
+            "states": {"direct_transport": 1},
+            "paths": ["f.py"]}),
+        ("replay_plan_shadow", {
+            "commit": "c2",
+            "states": {"already_satisfied": 4},
+            "fully_verified": True}),
+        ("replay_plan_skip", {
+            "commit": "c2", "states": {"already_satisfied": 4},
+            "summary": "4/4 ALREADY_SATISFIED -> EMPTY "
+                       "COMMIT/SKIP"}),
+    ])
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    assert stats.shadow_passes == 2
+    assert stats.rescues == 1 and stats.skips == 1
+    assert stats.model_calls_avoided == 2
+    assert stats.commits_examined == 2     # one row per commit
+    assert stats.obligations_extracted == 5
+
+
 def test_correctness_tallies_dedup_by_case(tmp_path):
     # the RP15 review's probe, pinned: the same 30 oracle cases in
     # TWO journal copies counted 60 judged — crossing the Tier-A
