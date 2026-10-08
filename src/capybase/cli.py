@@ -395,6 +395,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="emit the raw census report as JSON",
     )
 
+    ta_p = sub.add_parser(
+        "tier-a",
+        help="the GATED Tier-A consideration (RP15): decide "
+             "'planner bypasses Git entirely' ONLY at "
+             "essentially-perfect plan correctness over the "
+             "clean-Git oracle corpus — the decision is recorded, "
+             "not presumed",
+    )
+    ta_p.add_argument(
+        "paths",
+        nargs="+",
+        help="journal.jsonl files or directories to search "
+             "recursively (the plan_correctness events)",
+    )
+    ta_p.add_argument(
+        "--record",
+        help="write the decision record to this path (the "
+             "explicit act — without it the decision is only "
+             "printed)",
+    )
+    ta_p.add_argument(
+        "--min-judged",
+        type=int,
+        default=None,
+        help="the corpus bar (default 30; a real harvest raises "
+             "it, a smoke corpus lowers it — the record carries "
+             "the bar used)",
+    )
+    ta_p.add_argument(
+        "--rate-bar",
+        type=float,
+        default=None,
+        help="the essentially-perfect bar (default 1.0)",
+    )
+
     ev_p = sub.add_parser(
         "evidence",
         help="the evidence fabric's offline surfaces (journal replay)",
@@ -1477,6 +1512,34 @@ def main(argv: list[str] | None = None) -> int:
             print(_json.dumps(report, indent=2, sort_keys=True))
         else:
             print(render(report))
+        return 0
+    if args.command == "tier-a":
+        # Offline journal mining — same doctrine (no repo, no LLM).
+        import json as _json
+        from pathlib import Path as _Path
+
+        from capybase.tier_a import (
+            MIN_JUDGED,
+            RATE_BAR,
+            consider_from_roots,
+            record_tier_a,
+        )
+        kwargs = {}
+        if args.min_judged is not None:
+            kwargs["min_judged"] = args.min_judged
+        if args.rate_bar is not None:
+            kwargs["rate_bar"] = args.rate_bar
+        decision = consider_from_roots(args.paths, **kwargs)
+        if args.record:
+            record_tier_a(decision, _Path(args.record))
+            print(f"recorded: {_Path(args.record)}")
+        print(_json.dumps(decision.to_dict(), indent=2))
+        mark = "TIER-A: READY" if decision.decision == "ready" \
+            else "TIER-A: NOT NOW"
+        rate = (None if decision.correctness_rate is None
+                else round(decision.correctness_rate, 4))
+        print(f"{mark} (rate {rate}, {decision.judged} judged, "
+              f"bars {decision.rate_bar}/{decision.min_judged})")
         return 0
     if args.command == "evidence" and args.evidence_cmd == "replay":
         # Offline journal replay — same doctrine (no repo, no LLM).
