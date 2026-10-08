@@ -10536,7 +10536,17 @@ class Orchestrator:
             counts: dict[str, int] = {}
             for s in states:
                 counts[s.value] = counts.get(s.value, 0) + 1
+            # RP12: the records ride the DECLINE too — the policy
+            # must read DEFERRED over the same evidence offline
+            self._emit_plan_fabric(plan, report, stopped,
+                                   legacy_rescued=False)
             return _decline("not_fully_verified", states=counts)
+
+        # RP12: the records ride the RESCUE decision (the
+        # fully-verified bar passed — offline replay re-derives it
+        # from the evidence alone)
+        self._emit_plan_fabric(plan, report, stopped,
+                               legacy_rescued=True)
 
         # construct: the pristine target + the plan's operations
         # (RP9's applier — the original-coordinates structural
@@ -10597,6 +10607,58 @@ class Orchestrator:
             return _decline("continue_failed")
         self._shadow_emit(event, payload, self.step)
         return "landed"
+
+    def _emit_plan_fabric(self, plan, report, stopped: str,
+                          legacy_rescued: bool) -> None:
+        """RP12 (M8-K): the Claim+Evidence+Policy+Decision records
+        ride the planner's decision (the M7 EF shape) — one claim
+        per obligation state, the writer's account + the whole-plan
+        verifier's proof + RP6's upstream proofs as evidence (two
+        independence groups by construction), PlannerPolicy's typed
+        decision, and the shadow-parity verdict. The PROVIDER axis
+        rides every record (the offline question's dimension).
+        Best-effort: a fabric failure is journaled, never a gate on
+        the rescue itself."""
+        try:
+            from capybase.evidence_fabric import (
+                EntityRef,
+                emit_decision,
+            )
+            from capybase.plan_fabric_adapter import (
+                adapt_replay_plan,
+                plan_claim_keys,
+                plan_shadow_parity,
+            )
+            from capybase.policies import PlannerPolicy
+            cand_ref = EntityRef(
+                "candidate", f"{self.session_id}:step{self.step}")
+            provider = getattr(
+                getattr(self.config, "model", None),
+                "model", "") or ""
+            fab = adapt_replay_plan(
+                plan, stopped_oid=stopped, candidate_ref=cand_ref,
+                upstream_verdicts=report.verdicts,
+                verify_reasons=(), provider=provider,
+                recorder=lambda et, payload: self.journal.emit(
+                    et, payload, step_index=self.step))
+            decision = PlannerPolicy().decide_keys(
+                fab, plan_claim_keys(plan, cand_ref))
+            emit_decision(
+                lambda et, payload: self.journal.emit(
+                    et, payload, step_index=self.step), decision)
+            agrees, discrepancies = plan_shadow_parity(
+                plan, fab, candidate_ref=cand_ref,
+                legacy_rescued=legacy_rescued)
+            self._shadow_emit(
+                "replay_plan_fabric_shadow",
+                {"commit": stopped, "agrees": agrees,
+                 "decision": decision.result,
+                 "discrepancies": discrepancies[:4]}, self.step)
+        except Exception as exc:  # noqa: BLE001 — the records are a
+            self._shadow_emit(   # shadow, never a gate
+                "replay_plan_error",
+                {"stage": "fabric_adapter",
+                 "error": str(exc)[:200]}, self.step)
 
     def _patch_map_rescue(self) -> bool:
         """P10: attempt the strict whole-commit transport for the

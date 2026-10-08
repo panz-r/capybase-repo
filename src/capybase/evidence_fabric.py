@@ -101,9 +101,10 @@ FABRIC_EVENT_TYPES = frozenset({EVENT_CLAIM_CREATED,
 #: acceptance's subject).
 ENTITY_KINDS = frozenset({
     "commit", "tree", "file", "region", "boundary", "symbol",
-    "change", "patch_obligation", "candidate", "diagnostic",
-    "diagnostic_family", "repair_cluster", "repair_plan",
-    "transformation", "validation_run", "model_invocation", "unit",
+    "change", "patch_obligation", "plan_obligation", "candidate",
+    "diagnostic", "diagnostic_family", "repair_cluster",
+    "repair_plan", "transformation", "validation_run",
+    "model_invocation", "unit",
 })
 
 _KEY_SPLIT_NOTE = (

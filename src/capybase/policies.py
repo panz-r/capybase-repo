@@ -34,6 +34,7 @@ from capybase.evidence_fabric import (
     Decision,
     EntityRef,
 )
+from capybase.replay_plan import ReplayObligationState
 
 
 class DomainPolicy:
@@ -242,6 +243,95 @@ class ReviewContextPolicy(DomainPolicy):
         return self._decision("NO_CONTEXT", keys,
                               _records(fabric, keys),
                               "v1:no-witness")
+
+
+class PlannerPolicy(DomainPolicy):
+    """RP12 (M8-K): the planner's rescue bar as a typed policy —
+    the RP11 hook's fully-verified decision, replayable offline
+    ("would planner vN have transported O17" with no model call
+    and no recompile). Every obligation's claim ESTABLISHED and
+    every state in the RESCUE FAMILY => RESCUE_ALLOWED; any
+    residual/unsupported claim (even honestly ESTABLISHED — the
+    plan accounted it, the resolver must handle it) =>
+    DEFERRED_TO_RESOLVER; any REFUTED => RESCUE_DECLINED; unknown
+    => DEFERRED (unknown never authorizes)."""
+
+    name = "PlannerPolicy"
+
+    def decide(self, fabric, plan, candidate_ref) -> Decision:
+        from capybase.plan_fabric_adapter import plan_claim_keys
+        return self.decide_keys(
+            fabric, plan_claim_keys(plan, candidate_ref))
+
+    def decide_keys(self, fabric, keys, *,
+                    current: dict | None = None) -> Decision:
+        from capybase.plan_fabric_adapter import (
+            PREDICATE_FOR_PLAN_STATE,
+        )
+        rescue_predicates = {
+            PREDICATE_FOR_PLAN_STATE[s]
+            for s in (
+                ReplayObligationState.DIRECT_TRANSPORT,
+                ReplayObligationState.ALREADY_SATISFIED,
+                ReplayObligationState.TRANSFORMED,
+                ReplayObligationState.RESOLVED,
+                ReplayObligationState.OBSOLETE_WITH_PROOF,
+            )}
+        defer_predicates = {
+            PREDICATE_FOR_PLAN_STATE[ReplayObligationState.RESIDUAL],
+            PREDICATE_FOR_PLAN_STATE[
+                ReplayObligationState.UNSUPPORTED],
+        }
+        states = [(k, fabric.claim_state(k, current=current))
+                  for k in keys]
+        if any(s == "REFUTED" for _k, s in states):
+            return self._decision("RESCUE_DECLINED", keys,
+                                  _records(fabric, keys),
+                                  "v1:any-refuted")
+        if any(k[0] in defer_predicates for k, _s in states):
+            return self._decision("DEFERRED_TO_RESOLVER", keys,
+                                  _records(fabric, keys),
+                                  "v1:has-residual-or-unsupported")
+        if (states and all(s == "ESTABLISHED" for _k, s in states)
+                and all(k[0] in rescue_predicates
+                        for k, _s in states)):
+            return self._decision("RESCUE_ALLOWED", keys,
+                                  _records(fabric, keys),
+                                  "v1:fully-verified")
+        return self._decision("DEFERRED_TO_RESOLVER", keys,
+                              _records(fabric, keys),
+                              "v1:unknown-or-mixed")
+
+
+class PlannerStrictPolicy(PlannerPolicy):
+    """The SHADOW candidate (register_shadow; never active until
+    adopted): same bar, PLUS every SATISFIED_UPSTREAM claim must
+    carry an UPSTREAM PROOF record — the writer's classification
+    alone no longer upgrades an obligation to satisfied. The
+    counterfactual the offline replay answers: 'would the STRICTER
+    planner have rescued?'"""
+
+    name = "PlannerStrictPolicy"
+
+    def decide_keys(self, fabric, keys, *,
+                    current: dict | None = None) -> Decision:
+        from capybase.plan_fabric_adapter import (
+            PREDICATE_FOR_PLAN_STATE,
+        )
+        satisfied_keys = [
+            k for k in keys
+            if k[0] == PREDICATE_FOR_PLAN_STATE[
+                ReplayObligationState.ALREADY_SATISFIED]]
+        for k in satisfied_keys:
+            has_proof = any(
+                r.producer.startswith("upstream-check/")
+                for r in fabric.evidence_for(k))
+            if not has_proof:
+                return self._decision(
+                    "DEFERRED_TO_RESOLVER", keys,
+                    _records(fabric, keys),
+                    "v2:upstream-proof-required")
+        return super().decide_keys(fabric, keys, current=current)
 
 
 # ---------------------------------------------------------------------------

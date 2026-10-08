@@ -43,6 +43,7 @@ def policy_registry() -> dict:
         AcceptancePolicy,
         CausalPolicy,
         ObligationPolicy,
+        PlannerPolicy,
         RepairPolicy,
         ReviewContextPolicy,
     )
@@ -52,6 +53,7 @@ def policy_registry() -> dict:
         "CausalPolicy": CausalPolicy,
         "AcceptancePolicy": AcceptancePolicy,
         "ReviewContextPolicy": ReviewContextPolicy,
+        "PlannerPolicy": PlannerPolicy,
     }
 
 
