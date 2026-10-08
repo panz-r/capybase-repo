@@ -1466,6 +1466,14 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"capybase: no journal.jsonl under "
                       f"{journal}", file=sys.stderr)
                 return 2
+            if len(found) > 1:
+                # a session is ONE journal — silently replaying the
+                # first of many would read as the whole tree's
+                # verdict, which it is not
+                print(f"capybase: {len(found)} journals under "
+                      f"{journal} — replay ONE session, e.g. "
+                      f"{found[0]}", file=sys.stderr)
+                return 2
             journal = found[0]
         report = replay_decisions(journal)
         if args.json_output:

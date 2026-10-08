@@ -146,3 +146,22 @@ def test_tolerance_unknown_policy_and_shapes(tmp_path):
     reasons = {u["reason"] for u in report["unresolved"]}
     assert any("no such policy" in r for r in reasons)
     assert any("wrong-shaped" in r for r in reasons)
+
+
+def test_the_cli_rejects_an_ambiguous_directory(tmp_path, capsys):
+    """A session is ONE journal — a directory holding many must not
+    silently replay the first (it would read as the tree's verdict,
+    which it is not)."""
+    from capybase.cli import main
+
+    for sid in ("s1", "s2"):
+        d = tmp_path / sid
+        d.mkdir()
+        (d / "journal.jsonl").write_text("", encoding="utf-8")
+    rc = main(["evidence", "replay", str(tmp_path)])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "2 journals" in err
+    # one journal under a tree: fine
+    (tmp_path / "s2" / "journal.jsonl").unlink()
+    assert main(["evidence", "replay", str(tmp_path)]) == 0

@@ -198,6 +198,11 @@ class AcceptancePolicy(DomainPolicy):
     def decide_keys(self, fabric, keys, *,
                     current: dict | None = None) -> Decision:
         from capybase.acceptance_fabric_adapter import fabric_tier
+        # ``current`` is inapplicable today BY CONSTRUCTION: the
+        # acceptance records carry no scope (nothing to stale). If
+        # the acceptance adapter ever gains scoped records, this
+        # policy must thread the world through fabric_tier.
+        del current
         unit_ids = [k[1].split(":", 1)[1] for k in keys]
         candidate = keys[0][2] if keys else ""
         tier, decision = fabric_tier(fabric, unit_ids, candidate)
@@ -224,6 +229,10 @@ class ReviewContextPolicy(DomainPolicy):
 
     def decide_keys(self, fabric, keys, *,
                     current: dict | None = None) -> Decision:
+        # ``current`` is deliberately NOT applied: witnesses keep
+        # stale evidence visible (context, not authority — the
+        # freshness law's other half, pinned at the substrate)
+        del current
         with_witness = [k for k in keys if fabric.witnesses(
             k, polarity=POLARITY_SUPPORT)]
         if with_witness:
