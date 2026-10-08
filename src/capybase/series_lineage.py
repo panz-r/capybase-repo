@@ -12,12 +12,12 @@ rebased entity/region, evidence, last_verified_tree.
 
 VERIFICATION BEFORE AUTHORITATIVE USE — the mapped spans must still
 bracket their entities in BOTH trees (the original texts anchor the
-entity; the current texts anchor its rebased site). A lineage that
-fails, or was last verified against a different tree, is STALE:
-recomputed by the caller, never trusted. Re-verification against
-the current tree's texts PROMOTES the entry (a fresh copy carrying
-the new last_verified_tree — the store is append-only; persisting
-the promotion is the caller's append).
+entity; the current texts anchor its rebased site). An entry last
+verified against a DIFFERENT tree is RE-VERIFIED against the
+current tree's texts: matching spans PROMOTE it (a fresh copy
+carrying the new last_verified_tree — the store is append-only;
+persisting the promotion is the caller's append); failing spans
+leave it STALE — recomputed by the caller, never trusted.
 
 THE STORE (the P73 pattern): append-only JSONL, schema-versioned,
 tolerant readers — a corrupt line skips, never fails (lineage must
@@ -231,6 +231,13 @@ def verify_series_lineage(entries, *, tree: str, original_texts,
     """Verification before authoritative use, over a series'
     entries: (verified, stale).
 
+    The input is DEDUPED BY KEY FIRST (last occurrence wins) — the
+    documented flow persists promotions by appending, so the raw
+    store's history carries superseded states of one entity; those
+    are not verified, not reported stale, simply superseded (pass
+    ``latest_lineages(store.load())`` or the raw list — both are
+    safe).
+
     verified — fresh copies carrying ``last_verified_tree=tree``
     (promotion; the inputs are never mutated — the store is
     append-only and persisting the promotion is the caller's
@@ -240,10 +247,16 @@ def verify_series_lineage(entries, *, tree: str, original_texts,
 
     stale — (entry, reason) pairs, EXCLUDED from authoritative use:
     the caller recomputes the correspondence, never trusts the
-    record."""
+    record. An EMPTY ``tree`` stalenesses every entry: promotion to
+    a meaningless identity is worse than no verification."""
     verified: list[SeriesLineage] = []
     stale: list[tuple[SeriesLineage, str]] = []
-    for e in entries:
+    current = latest_lineages(entries)
+    if not tree:
+        return [], [(e, "empty tree identity — verification "
+                        "requires the tree being verified against")
+                    for e in current]
+    for e in current:
         reasons = verify_lineage(e, original_texts=original_texts,
                                  current_texts=current_texts)
         if reasons:

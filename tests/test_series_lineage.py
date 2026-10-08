@@ -191,6 +191,36 @@ def test_latest_lineages_last_wins_per_original_key():
     assert by_entity["recv"].current.entity == "recv2"
 
 
+def test_raw_history_is_deduped_before_verification():
+    # the review's probe, pinned: the documented flow persists
+    # promotions by appending, so the raw history carries the
+    # superseded pre-promotion state of the same entity —
+    # verification dedupes by key FIRST (last occurrence wins):
+    # one verified entry, no duplicate correspondences, and the
+    # superseded state is neither verified nor reported stale
+    pre = _entry(last_verified_tree="tree0")
+    promoted = _entry(last_verified_tree="tree1")
+    verified, stale = verify_series_lineage(
+        [pre, promoted], tree="tree2", original_texts=ORIG_TEXTS,
+        current_texts=CUR_TEXTS)
+    assert len(verified) == 1
+    assert verified[0].last_verified_tree == "tree2"
+    assert not stale
+
+
+def test_empty_tree_identity_stalenesses_everything():
+    # promotion to a meaningless identity is worse than no
+    # verification — an empty tree excludes every entry with the
+    # honest reason
+    e = _entry(last_verified_tree="tree1")
+    verified, stale = verify_series_lineage(
+        [e], tree="", original_texts=ORIG_TEXTS,
+        current_texts=CUR_TEXTS)
+    assert not verified
+    assert len(stale) == 1
+    assert "empty tree identity" in stale[0][1]
+
+
 def test_end_to_end_series(tmp_path):
     # the registered story: replay-time write -> next commit's tree
     # -> promotion -> drift -> stale -> recompute (the caller's)
