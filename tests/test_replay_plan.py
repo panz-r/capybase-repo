@@ -179,3 +179,35 @@ def test_identity_fields_required():
                           .ReplayResidual("O1", "why"))
     assert any("identity fields missing" in r
                for r in verify_replay_plan(hand, [_ob("O1")]))
+
+
+def test_residual_without_reason_is_caught():
+    """The review's catch — the invariant's OTHER half: a RESIDUAL
+    state with no reason entry is a dropped obligation in disguise,
+    and the verifier catches it (as it catches a residual entry
+    claiming a state that does not defer)."""
+    hand = ReplayPlan(
+        source_commit="c", target_tree="t",
+        obligation_states={"O1": ReplayObligationState.RESIDUAL})
+    reasons = verify_replay_plan(hand, [_ob("O1")])
+    assert any("without a reason" in r for r in reasons)
+    # a residual entry for a non-deferring state
+    from capybase.replay_plan import ReplayResidual
+    hand2 = ReplayPlan(
+        source_commit="c", target_tree="t",
+        obligation_states={
+            "O1": ReplayObligationState.DIRECT_TRANSPORT},
+        operations=[])
+    hand2.residuals.append(ReplayResidual("O1", "leftover"))
+    reasons2 = verify_replay_plan(hand2, [_ob("O1")])
+    assert any("residual entry for a" in r for r in reasons2)
+
+
+def test_the_plan_evidence_is_populated():
+    """The registered evidence[] body rides the built plan: the
+    operations' attestations plus the obsolete proofs."""
+    plan, _obligations = _mixed_build()
+    assert any("attributed edit renames" in e
+               for e in plan.evidence)
+    assert any("O5 obsolete:" in e and "subsumes" in e
+               for e in plan.evidence)

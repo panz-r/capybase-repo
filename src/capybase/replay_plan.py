@@ -131,12 +131,14 @@ def build_replay_plan(obligations, *, source_commit: str,
     violations — an obligation that cannot even be accounted is a
     caller bug, not a plan; the honest-unknown path is RESIDUAL.
 
-    Precedence (deterministic, documented): RESOLVED (the resolver
-    stood) > ALREADY_SATISFIED (no edit needed) > DIRECT_TRANSPORT
-    > TRANSFORMED (a portfolio candidate adapts the transport) >
-    OBSOLETE_WITH_PROOF (the strong bar) > RESIDUAL. UNSUPPORTED is
-    decided FIRST by operation kind — a kind with no mechanism
-    never transports or transforms.
+    Classification (deterministic, documented): UNSUPPORTED is
+    decided FIRST by operation kind (a kind with no mechanism
+    never transports or transforms); then RESOLVED (the resolver
+    stood) > ALREADY_SATISFIED (no edit needed); a transport WITH
+    a portfolio candidate becomes TRANSFORMED (the candidate
+    UPGRADES the transport — adapting the stale form is M8's
+    point), without one it stays DIRECT_TRANSPORT; then
+    OBSOLETE_WITH_PROOF (the strong bar) > RESIDUAL.
     """
     transport_ops = dict(transport_ops or {})
     transformations = dict(transformations or {})
@@ -202,6 +204,11 @@ def build_replay_plan(obligations, *, source_commit: str,
     reasons = verify_replay_plan(plan, obligations)
     if reasons:
         return None          # construction validates (P55's pattern)
+    ev = {e for op in plan.operations for e in op.evidence}
+    ev.update(f"{oid} obsolete: {line}"
+              for oid, proof in plan.obsolete_proofs.items()
+              for line in proof)
+    plan.evidence = tuple(sorted(ev))
     return plan
 
 
@@ -223,6 +230,30 @@ def verify_replay_plan(plan: ReplayPlan, obligations) -> list[str]:
     for oid in accounted:
         if oid not in set(oids):
             reasons.append(f"{oid}: state for an unknown obligation")
+    # the other half of the no-silent-satisfaction invariant: every
+    # RESIDUAL/UNSUPPORTED state carries its REASON (a silent
+    # residual is a dropped one), and every residual entry maps
+    # back to a state that honestly defers
+    residual_entries = {r.obligation_id: r
+                        for r in plan.residuals}
+    for oid, state in accounted.items():
+        if state in (ReplayObligationState.RESIDUAL,
+                     ReplayObligationState.UNSUPPORTED):
+            r = residual_entries.get(oid)
+            if r is None:
+                reasons.append(
+                    f"{oid}: {state.value} without a reason — the "
+                    f"invariant's other half")
+            elif not r.reason.strip():
+                reasons.append(f"{oid}: empty residual reason")
+    for rid in residual_entries:
+        if accounted.get(rid) not in (
+                ReplayObligationState.RESIDUAL,
+                ReplayObligationState.UNSUPPORTED):
+            reasons.append(
+                f"{rid}: residual entry for a "
+                f"{accounted.get(rid).value if rid in accounted
+                  else 'missing'} state")
     for oid, state in accounted.items():
         if state is ReplayObligationState.OBSOLETE_WITH_PROOF:
             if not meets_obsolete_bar(
