@@ -104,6 +104,14 @@ def adapt_delta_report(delta_report, *, validator: str, command: str,
     cmd_fp = command_fp or command_fingerprint(validator, command)
     base_ref = EntityRef("tree", baseline_tree_oid) \
         if baseline_tree_oid else None
+    # the pass identity is (command, CANDIDATE): a re-run against
+    # the SAME candidate is the same pass (idempotent first-wins),
+    # but the NEXT step's gate — a different candidate tree, even
+    # with the same command and the same surviving diagnostic — is
+    # a NEW comparison and must never collapse onto the earlier
+    # record (the review's multi-step catch: step 2's claim was
+    # silently supported by step 1's counts)
+    pass_id = f"{cmd_fp}:{cand.stable_id}"
     fab = Fabric(recorder=recorder)
     for d in asserted_deltas(delta_report):
         fab.declare(PREDICATE_FOR_RELATION[d.relation],
@@ -130,7 +138,7 @@ def adapt_delta_report(delta_report, *, validator: str, command: str,
                            {base_ref.text: baseline_tree_oid}}
             scope = (base_ref,)
         fab.observe(EvidenceRecord(
-            id=f"delta:{cmd_fp}:{dref.stable_id}",
+            id=f"delta:{pass_id}:{dref.stable_id}",
             producer="causal-validation/classify_delta",
             producer_version="p25",
             subjects=(dref,),
@@ -140,7 +148,7 @@ def adapt_delta_report(delta_report, *, validator: str, command: str,
                        f"{d.baseline_count}x)"),
             polarity=POLARITY_SUPPORT,
             evidence_class=CLASS_PROOF,
-            independence_group=f"delta:{cmd_fp}",
+            independence_group=f"delta:{pass_id}",
             scope=scope,
             raw_details=details), claims=[key])
     return fab

@@ -115,10 +115,10 @@ def test_asserted_relations_become_established_claims():
     rec = rebuilt.evidence_for(new_key)[0]
     assert rec.raw_details["candidate_count"] == 2
     assert rec.raw_details["baseline_count"] == 0
-    # ONE witness: the delta pass — never the comparison counted
-    # beside its inputs
+    # ONE witness: the delta pass (command + CANDIDATE scoped) —
+    # never the comparison counted beside its inputs
     assert rebuilt.witnesses(new_key) == \
-        ("delta:" + _cmd_fp(),)
+        ("delta:" + _cmd_fp() + ":" + CAND.stable_id,)
 
 
 def _cmd_fp():
@@ -160,3 +160,45 @@ def test_freshness_over_the_baseline_tree():
         candidate_ref=CAND, baseline_tree_oid="")
     assert all(freshness(r, same) == "UNVERIFIED"
                for r in fab2.records)
+
+
+def test_the_next_steps_gate_is_a_new_pass():
+    """The review's catch, pinned: a regression SURVIVING a repair
+    round is re-asserted at the next step's gate against a DIFFERENT
+    candidate tree — a new comparison, never collapsed onto the
+    earlier record (step 2's claim must carry step 2's counts); a
+    re-run against the SAME candidate is idempotent (one pass)."""
+    from capybase.causal_validation import DeltaReport
+    events: list[tuple[str, dict]] = []
+    for step, n in ((1, 1), (2, 3)):
+        report = DeltaReport(conclusion=None, deltas=[
+            DiagnosticDelta(Relation.NEW,
+                            _fp("foo", "undeclared 'x'"), n, 0)])
+        adapt_delta_report(
+            report, validator="cargo", command="cargo check",
+            candidate_ref=EntityRef("candidate", f"s:step{step}"),
+            baseline_tree_oid=BASE_OID,
+            recorder=lambda et, p: events.append((et, p)))
+    fab = Fabric.from_events(events)
+    assert len(fab.records) == 2    # two comparisons, two records
+    by_count = {r.raw_details["candidate_count"] for r in fab.records}
+    assert by_count == {1, 3}       # each claim carries ITS counts
+    for step in (1, 2):
+        key = delta_claim_key(
+            Relation.NEW, _fp("foo", "undeclared 'x'"),
+            EntityRef("candidate", f"s:step{step}"))
+        assert fab.claim_state(key) == ClaimState.ESTABLISHED
+        assert fab.witnesses(key) == (
+            f"delta:{_cmd_fp()}:s:step{step}",)
+    # the same candidate re-run: the SAME pass, idempotent
+    more: list[tuple[str, dict]] = []
+    report = DeltaReport(conclusion=None, deltas=[
+        DiagnosticDelta(Relation.NEW, _fp("foo", "undeclared 'x'"),
+                        1, 0)])
+    adapt_delta_report(
+        report, validator="cargo", command="cargo check",
+        candidate_ref=EntityRef("candidate", "s:step1"),
+        baseline_tree_oid=BASE_OID,
+        recorder=lambda et, p: more.append((et, p)))
+    fab2 = Fabric.from_events(events + more)
+    assert len(fab2.records) == 2    # first-wins, correctly
