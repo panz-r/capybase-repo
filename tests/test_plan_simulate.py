@@ -188,6 +188,36 @@ def test_cheap_validators_stage(sim_repo):
     assert any("validator raised" in r for r in report3.reasons)
 
 
+def test_review_gate_skipped_and_construction_recorded_on_failure(
+        sim_repo):
+    # the review's probes, pinned: (1) a structurally-failing
+    # simulation still records CONSTRUCTION pass (the scratch
+    # materialized fine — the plan's spans were the problem; the
+    # record used to be missing entirely), and (2) the gate is
+    # SKIPPED with no simulated tree to gate (a gate over the
+    # empty oid was noise — the failure already recorded itself)
+    plan, _ = _plan(sim_repo, span=(99, 100))
+    report = simulate_plan(plan, sim_repo["git"],
+                           gate=lambda oid, texts: ["never runs"])
+    assert report.stage("construction").outcome == "pass"
+    assert report.stage("structural").outcome == "fail"
+    assert report.stage("gate").outcome == "skipped"
+    assert "no simulated tree to gate" == \
+        report.stage("gate").detail
+    assert not any("never runs" in r for r in report.reasons)
+
+
+def test_the_empty_plan_simulates_to_the_target(sim_repo):
+    # no operations at all: the construction is the target tree
+    # itself — honestly ok, nothing to construct
+    empty = build_replay_plan([], source_commit=sim_repo["head"],
+                              target_tree=sim_repo["tree"])
+    assert empty is not None
+    report = simulate_plan(empty, sim_repo["git"])
+    assert report.ok
+    assert report.tree_oid == sim_repo["tree"]
+
+
 def test_the_optional_gate(sim_repo):
     plan, obligations = _plan(sim_repo)
     # no gate => skipped, never a failure

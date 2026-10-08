@@ -146,8 +146,14 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
         -> SimulationReport:
     """Simulate the plan transactionally. The teardown ALWAYS
     runs — an ok simulation and a failed one leave the same
-    byte-identical main repo behind."""
-    stages: list[SimulationStage] = []
+    byte-identical main repo behind.
+
+    Touched files are TEXT by construction (a binary change is an
+    UNSUPPORTED operation kind and never carries a plan operation);
+    the line-based application assumes as much. A plan with no
+    operations simulates to the target tree itself — honestly ok,
+    nothing to construct."""
+    stages: dict[str, SimulationStage] = {}
     reasons: list[str] = []
     tree_oid = ""
     session = new_session_id()
@@ -157,7 +163,7 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
     touched = sorted({op.file for op in plan.operations})
 
     def _stage(name: str, outcome: str, detail: str = "") -> None:
-        stages.append(SimulationStage(name, outcome, detail))
+        stages[name] = SimulationStage(name, outcome, detail)
 
     try:
         if not plan.target_tree:
@@ -166,7 +172,7 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
             reasons.append("cannot simulate a plan without its "
                            "target tree identity")
             return SimulationReport(
-                False, "", _ordered(stages), tuple(reasons),
+                False, "", _ordered(stages.values()), tuple(reasons),
                 tuple(touched), git.head_oid())
 
         # -- construction: the scratch materializes the target --
@@ -178,7 +184,7 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
             _stage("construction", "fail", r.stderr.strip()[:200])
             reasons.append("the target tree did not materialize")
             return SimulationReport(
-                False, "", _ordered(stages), tuple(reasons),
+                False, "", _ordered(stages.values()), tuple(reasons),
                 tuple(touched), git.head_oid())
         r = scratch_git._run(["checkout-index", "-a", "-f"],
                              what="simulate: checkout the target")
@@ -186,8 +192,14 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
             _stage("construction", "fail", r.stderr.strip()[:200])
             reasons.append("the target files did not materialize")
             return SimulationReport(
-                False, "", _ordered(stages), tuple(reasons),
+                False, "", _ordered(stages.values()), tuple(reasons),
                 tuple(touched), git.head_oid())
+        # the scratch materialized — construction has PASSED its
+        # materialization half (a later write failure overwrites
+        # this record; a structural failure does not: the scratch
+        # did materialize, the plan's spans were the problem)
+        _stage("construction", "pass",
+               "the scratch materialized the target tree")
 
         # -- structural: apply + re-check (never trust the plan) --
         texts = {}
@@ -220,7 +232,8 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
             if add.ok and wt.ok:
                 tree_oid = wt.stdout.strip()
                 _stage("construction", "pass",
-                       f"scratch tree {tree_oid[:12]}")
+                       f"materialized; scratch tree "
+                       f"{tree_oid[:12]}")
             else:
                 _stage("construction", "fail",
                        (add.stderr or wt.stderr).strip()[:200])
@@ -267,6 +280,12 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
         # -- the optional gate --
         if gate is None:
             _stage("gate", "skipped", "no gate provided")
+        elif not tree_oid:
+            # nothing was constructed to gate — the failure is
+            # already recorded where it happened; a gate over the
+            # empty oid would be noise
+            _stage("gate", "skipped",
+                   "no simulated tree to gate")
         else:
             try:
                 gate_reasons = list(gate(tree_oid, joined))
@@ -282,9 +301,9 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
         # ok = the tree wrote AND no stage failed (a skipped gate
         # or skipped accounting never fails a simulation)
         ok = bool(tree_oid) and not any(s.outcome == "fail"
-                                        for s in stages)
+                                        for s in stages.values())
         return SimulationReport(
-            bool(ok), tree_oid, _ordered(stages), tuple(reasons),
+            bool(ok), tree_oid, _ordered(stages.values()), tuple(reasons),
             tuple(touched), git.head_oid())
     finally:
         # ALWAYS DISCARD — the dryrun teardown pattern, worktree-
