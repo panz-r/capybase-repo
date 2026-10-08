@@ -65,8 +65,13 @@ def iter_events(paths: Iterable[Path | str]):
             et = d.get("event_type")
             if not et:
                 continue
+            p = d.get("payload")
+            if not isinstance(p, dict):
+                continue    # a JSON-valid line with a wrong-shaped
+                # payload skips — the tolerance doctrine covers
+                # structure, not just syntax
             yield (str(d.get("session_id") or ""),
-                   str(et), d.get("payload") or {})
+                   str(et), p)
 
 
 def _bucket(reason: str) -> str:
@@ -108,12 +113,14 @@ def census(paths: Iterable[Path | str]) -> dict:
         "registry": {"loads": 0, "entries_last": 0, "load_errors": 0,
                      "stages": 0, "hypotheses": 0, "applied": 0,
                      "applied_by_mechanism": {}, "sites": 0,
+                     "authoritative_applications": 0,
                      "promotions": 0, "records_mined": 0,
                      "candidates": 0, "promoted": 0,
                      "promotions_declined": 0,
                      "promotion_errors": 0},
-        "model": {"rungs": {}, "fillins": 0, "errors": 0,
-                  "declines": 0, "prompt_chars_max": 0},
+        "model": {"rungs": {}, "freeform_rungs": 0, "fillins": 0,
+                  "errors": 0, "declines": 0,
+                  "prompt_chars_max": 0},
     }
     rounds_sessions: set[str] = set()
     succeeded_sessions: set[str] = set()
@@ -149,6 +156,14 @@ def census(paths: Iterable[Path | str]) -> dict:
             for op in p.get("operations") or []:
                 _inc(funnel["authority_mechanisms"],
                      op.get("mechanism") or "?")
+                # the registry repair rides the RULE's mechanism (the
+                # loop reinforces), so the registry provenance is the
+                # evidence marker — this is the AUTHORITY-level count
+                # (registry_rule_applied is the proposal-level one)
+                if any(str(e).startswith("promoted registry rule")
+                       for e in (op.get("evidence") or [])):
+                    funnel["registry"]["authoritative_applications"] \
+                        += 1
         elif et == "causal_repair_obligation_guard":
             funnel["declines"]["obligation_guard"] += 1
         elif et == "causal_repair_deferred":
@@ -225,6 +240,8 @@ def census(paths: Iterable[Path | str]) -> dict:
         elif et == "causal_repair_model_rung":
             _inc(funnel["model"]["rungs"],
                  f"{p.get('rung')}:{p.get('name') or '?'}")
+            if p.get("name") == "freeform":
+                funnel["model"]["freeform_rungs"] += 1
         elif et == "causal_repair_fillin":
             funnel["model"]["fillins"] += 1
         elif et == "causal_repair_model_error":
@@ -248,10 +265,11 @@ def census(paths: Iterable[Path | str]) -> dict:
         "model_rounds": funnel["rounds"]["by_origin"].get("model", 0),
         "registry_hit_rate": (round(reg["applied"] / reg["stages"], 4)
                               if reg["stages"] else None),
+        "registry_authoritative_repairs":
+            reg["authoritative_applications"],
         "obligation_regressions": funnel["obligations"]["regressed"],
         "whole_file_fallbacks":
-            funnel["model"]["rungs"].get("4:freeform", 0)
-            + funnel["model"]["rungs"].get("5:freeform", 0),
+            funnel["model"]["freeform_rungs"],
     }
     return {"headline": headline, "funnel": funnel}
 
@@ -278,6 +296,8 @@ def render(report: dict) -> str:
     hit = h["registry_hit_rate"]
     out.append(_row("registry hit rate",
                     f"{hit:.1%}" if hit is not None else "—"))
+    out.append(_row("registry authoritative repairs",
+                    h["registry_authoritative_repairs"]))
     out.append(_row("obligation regressions",
                     h["obligation_regressions"]))
     out.append(_row("whole-file fallbacks",
@@ -348,6 +368,8 @@ def render(report: dict) -> str:
              f"{reg['stages']} ({reg['hypotheses']})"),
         _row("registry applications (sites)",
              f"{reg['applied']} ({reg['sites']})"),
+        _row("registry AUTHORITATIVE repairs",
+             reg["authoritative_applications"]),
         _row("promotions (records -> candidates -> "
              f"promoted/declined)",
              f"{reg['promotions']}: {reg['records_mined']} -> "

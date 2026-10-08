@@ -34,7 +34,10 @@ S1 = [
                              "applications": [{"file": "a.py"}]}),
     ("repair_authority", {"operations": [
         {"mechanism": "edit_rename_propagation"},
-        {"mechanism": "model_operations"}]}),
+        {"mechanism": "model_operations", "evidence": [
+            "promoted registry rule (support 3, consistency 1.00, "
+            "mechanism model_operations): 'compute($v2, $v4)' -> "
+            "'compute($v2)'"]}]}),
     ("root_lineage", {"eliminated": 2, "unmasked": 0,
                       "persistent": 1, "unrelated_introduced": 0}),
     ("obligations_accounting", {"preserved": 5, "regressed": 0}),
@@ -60,7 +63,9 @@ S2 = [
     ("causal_repair_stalled", {"verdict": "no_progress"}),
     ("causal_repair_model_rung", {"rung": 2, "name": "template_fill",
                                   "accepted": True}),
-    ("causal_repair_model_rung", {"rung": 4, "name": "freeform",
+    ("causal_repair_model_rung", {"rung": 4, "name": "replace_region",
+                                  "accepted": True}),
+    ("causal_repair_model_rung", {"rung": 5, "name": "freeform",
                                   "accepted": True}),
     ("causal_repair_model_error", {"prompt_chars": 23800}),
     ("causal_repair_model_declined", {"reason": "no plan"}),
@@ -97,8 +102,12 @@ def test_the_funnel_over_two_sessions(tmp_path):
     assert h["deterministic_rounds"] == 1
     assert h["model_rounds"] == 1
     assert h["registry_hit_rate"] == 1.0
+    # the registry repair rides the RULE's mechanism in the authority
+    # record — the evidence marker is the authority-level count
+    assert h["registry_authoritative_repairs"] == 1
+    assert f["registry"]["authoritative_applications"] == 1
     assert h["obligation_regressions"] == 1
-    assert h["whole_file_fallbacks"] == 1      # the rung-4 freeform
+    assert h["whole_file_fallbacks"] == 1      # the rung-5 freeform
     # the funnel's stages
     assert f["regressions_detected"]["roots"] == 3
     assert f["diagnostic_families"]["families"] == 2
@@ -125,7 +134,9 @@ def test_the_funnel_over_two_sessions(tmp_path):
     assert reg["records_mined"] == 3 and reg["candidates"] == 1
     m = f["model"]
     assert m["rungs"]["2:template_fill"] == 1
-    assert m["rungs"]["4:freeform"] == 1
+    assert m["rungs"]["4:replace_region"] == 1
+    assert m["rungs"]["5:freeform"] == 1
+    assert m["freeform_rungs"] == 1
     assert m["errors"] == 1 and m["prompt_chars_max"] == 23800
     # the render carries the headline
     text = render(report)
@@ -168,3 +179,25 @@ def test_the_cli_surface(tmp_path, capsys):
     assert rc == 0
     assert payload["headline"]["sessions_with_repairs"] == 1
     assert payload["funnel"]["registry"]["applied"] == 1
+
+
+def test_a_wrong_shaped_payload_skips_never_crashes(tmp_path):
+    """A JSON-VALID line with a non-dict payload is a malformed event
+    — the tolerance doctrine covers structure, not just syntax (the
+    census must never crash over a journal it is asked to count)."""
+    j = tmp_path / "journal.jsonl"
+    j.parent.mkdir(parents=True, exist_ok=True)
+    j.write_text(
+        json.dumps({"seq": 1, "timestamp": "2026-10-07T00:00:00",
+                    "session_id": "s", "event_type": "repair_clusters",
+                    "payload": [1, 2]})
+        + "\n"
+        + json.dumps({"seq": 2, "timestamp": "2026-10-07T00:00:01",
+                      "session_id": "s", "event_type":
+                      "repair_clusters",
+                      "payload": {"roots": 1, "files": 1, "edits": 0,
+                                  "symbols": 1, "coalesced": False}})
+        + "\n", encoding="utf-8")
+    report = census(j)
+    assert report["funnel"]["repair_clusters"]["events"] == 1
+    assert report["funnel"]["repair_clusters"]["roots"] == 1

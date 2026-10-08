@@ -446,3 +446,50 @@ def test_the_shared_registry_override(tmp_path, monkeypatch):
     assert len(loaded) == 2    # the shared rule + the newly promoted
     assert {e.pattern_old for e in loaded} == {
         "legacy_fetch($v2)", "compute($v2, $v4)"}
+
+
+def test_the_verifier_still_judges_a_registry_application(tmp_path):
+    """CX1's contract, second half, PINNED: the M5 stage only PROPOSES
+    — the obligation guard and verify_plan judge the application
+    exactly as for M1-M4. The flywheel's application survives both;
+    a laundering variant (erasing the attributed edit) is declined."""
+    from capybase.cluster_repair import (
+        build_repair_plan,
+        repair_erases_edits,
+        verify_plan,
+    )
+
+    registry, _report = _promoted(tmp_path)
+    entries = registry.load()
+    cluster, g, texts, targets, diag = _fresh_case()
+    apps = attempt_cluster_repairs(
+        cluster, graph=g, candidate_texts=texts, target_texts=targets,
+        diagnostics=[diag], chooser=None, registry=entries)
+    assert len(apps) == 1
+    a = apps[0]
+    edits = [CandidateEdit(
+        id="calc.py:1-1", file="calc.py", span=(1, 1),
+        before="def compute(a, b):", after="def compute(a):",
+        provenance="resolver", obligation_ids=("PC-1",))]
+    # the obligation guard: the registry rewrite of caller.py does not
+    # erase what the attributed edit introduced in calc.py
+    assert repair_erases_edits(a, edits) == []
+    # the plan verifier accepts the construction (scope, preimage,
+    # budgets, paths — the ONE enforcement point)
+    plan = build_repair_plan(
+        [a], origin="deterministic", scope=tuple(texts),
+        expected_effect="eliminate D0:caller.py:compute")
+    assert plan is not None
+    assert verify_plan(plan, texts, edits) == []
+    # and the erasing variant — the free-form revert that restores the
+    # TARGET-side text (dropping the edit's introduced line, with no
+    # rewrite accounting for it) — is caught by the same guard
+    from capybase.cluster_repair import RepairApplication
+    bad = RepairApplication(
+        file="calc.py", new_text=T_CALC,
+        mechanism=a.mechanism, evidence=a.evidence,
+        changed_lines=(1,),
+        rewrites=(("compute(cfg, 11)", "compute(cfg)"),))
+    reverted = repair_erases_edits(bad, edits)
+    assert reverted == ["calc.py:1-1"], \
+        "the erasing variant must be declined"
