@@ -179,6 +179,7 @@ class PlanFunnelStats:
              f"avoided, {self.validation_runs} validation runs, "
              f"{tpc}/commit, lineage avoidance {lar}"),
             (f"events: {self.rescues} rescues, {self.skips} skips, "
+             f"{self.shadow_passes} shadow passes, "
              f"{self.errors} errors"
              + (f", declines "
                 + ", ".join(f"{k}={v}" for k, v in

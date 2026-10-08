@@ -163,6 +163,49 @@ def test_the_test_gate_binds_a_rescued_step(tmp_path):
     assert "tests_started" in types and "tests_finished" in types
 
 
+def test_the_skipped_step_folds_with_its_paths(tmp_path,
+                                               monkeypatch):
+    # the follow-up review's catch, pinned: the skip payload
+    # carried no paths, so a SKIPPED step folded accepted but with
+    # files=[] — the S29-203 symptom one layer down (the fold
+    # attributed nothing); the skip payload now carries the
+    # conflicted paths and the fold reads them
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = tmp_path / "skipfold"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nb\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: c -> C2")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: b deleted, c already C2")
+    git(repo, "checkout", "-q", "feat")
+    client = Client()
+    report = _drive(repo, _config(repo), client)
+    assert report.would_succeed
+    assert client.calls == 0
+    from capybase.dryrun import (
+        RehearsalReport,
+        _summarize_journal,
+    )
+    journal = (Path(report.state_path).parent / "session"
+               / "journal.jsonl")
+    folded = RehearsalReport(target="main")
+    _summarize_journal(journal, folded)
+    assert folded.steps
+    step = folded.steps[-1]
+    assert step.accepted
+    assert step.files == ["f.py"]      # the skip's paths, folded
+    assert folded.mechanism_counts.get("replay_planner") == 1
+
+
 def test_the_rescued_step_journals_the_acceptance_conventions(
         tmp_path):
     # the same conventions a manual repair's acceptance carries —

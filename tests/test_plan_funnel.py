@@ -99,6 +99,7 @@ def test_the_funnel_projection(tmp_path):
     assert "residual reduction 80.0%" in text
     assert "2 model calls avoided" in text
     assert "not_fully_verified=1" in text
+    assert "shadow passes" in text
 
 
 def test_shadow_then_rescued_counts_everything(tmp_path):

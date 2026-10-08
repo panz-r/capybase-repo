@@ -10700,6 +10700,8 @@ class Orchestrator:
             n = len(plan.obligation_states)
             payload = {"commit": stopped, "plan_id": plan.plan_id,
                        "states": state_counts,
+                       "paths": sorted({o.path
+                                        for o in obligations}),
                        "summary": f"{n}/{n} ALREADY_SATISFIED "
                                   f"-> EMPTY COMMIT/SKIP"}
         else:
