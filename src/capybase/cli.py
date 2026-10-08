@@ -395,6 +395,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="emit the raw census report as JSON",
     )
 
+    ev_p = sub.add_parser(
+        "evidence",
+        help="the evidence fabric's offline surfaces (journal replay)",
+    )
+    ev_sub = ev_p.add_subparsers(dest="evidence_cmd", metavar="CMD")
+    ev_replay = ev_sub.add_parser(
+        "replay",
+        help="recompute a session journal's decisions WITHOUT "
+             "rerunning git/compilers/tests/models (the evidence "
+             "was recorded)",
+    )
+    ev_replay.add_argument(
+        "journal",
+        help="a session journal.jsonl (or a directory holding one)",
+    )
+    ev_replay.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="emit the raw replay report as JSON",
+    )
+
     prov_p = sub.add_parser(
         "provider",
         help="inspect provider configs (endpoint host+model + required "
@@ -1427,6 +1449,29 @@ def main(argv: list[str] | None = None) -> int:
             print(_json.dumps(report, indent=2, sort_keys=True))
         else:
             print(render(report))
+        return 0
+    if args.command == "evidence":
+        # Offline journal replay — same doctrine (no repo, no LLM).
+        import json as _json
+        from pathlib import Path as _Path
+
+        from capybase.evidence_replay import (
+            replay_decisions,
+            render_replay,
+        )
+        journal = _Path(args.journal)
+        if journal.is_dir():
+            found = sorted(journal.rglob("journal.jsonl"))
+            if not found:
+                print(f"capybase: no journal.jsonl under "
+                      f"{journal}", file=sys.stderr)
+                return 2
+            journal = found[0]
+        report = replay_decisions(journal)
+        if args.json_output:
+            print(_json.dumps(report, indent=2, sort_keys=True))
+        else:
+            print(render_replay(report))
         return 0
     if args.command == "promote":
         from capybase.candidate_ref import promote_candidate

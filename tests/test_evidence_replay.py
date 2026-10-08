@@ -1,0 +1,148 @@
+"""M7 / EF-I (S29-255): offline decision replay — the round trip
+(re-derivation agrees with the recorded decisions), the headline
+counterfactual (a policy override reads the deltas), the freshness
+replay (a changed world flips decisions), and the tolerance rails.
+"""
+
+from __future__ import annotations
+
+import json
+
+from capybase.cluster_repair import (
+    RepairApplication,
+    build_repair_plan,
+)
+from capybase.evidence_fabric import EntityRef, emit_decision
+from capybase.evidence_replay import (
+    policy_registry,
+    replay_decisions,
+    render_replay,
+)
+from capybase.policies import RepairPolicy, ReviewContextPolicy
+from capybase.repair_fabric_adapter import adapt_repair_plan
+
+CAND = EntityRef("candidate", "s:step1")
+TEXTS = {"caller.py": "def f():\n    return compute(cfg)\n"}
+
+
+def _plan():
+    app = RepairApplication(
+        file="caller.py",
+        new_text=TEXTS["caller.py"].replace("compute(cfg)",
+                                            "compute_fast(cfg)"),
+        mechanism="model_operations", evidence=("e",),
+        changed_lines=(2,),
+        rewrites=(("compute(cfg)", "compute_fast(cfg)"),))
+    return build_repair_plan([app], origin="model",
+                             scope=("caller.py",),
+                             expected_effect="eliminate D0:x")
+
+
+def _journal(tmp_path, *, reasons=()):
+    """A session journal: the repair adapter's acts + the Repair and
+    Review-context decisions, as the hooks would have written
+    them."""
+    events: list[tuple[str, dict]] = []
+    fab = adapt_repair_plan(
+        _plan(), candidate_texts=TEXTS, candidate_ref=CAND,
+        plan_reasons=list(reasons),
+        recorder=lambda et, p: events.append((et, p)))
+    emit_decision(lambda et, p: events.append((et, p)),
+                  RepairPolicy().decide(fab, _plan(), CAND))
+    emit_decision(lambda et, p: events.append((et, p)),
+                  ReviewContextPolicy().decide(fab, _plan(), CAND))
+    path = tmp_path / "journal.jsonl"
+    lines = []
+    for i, (et, payload) in enumerate(events):
+        lines.append(json.dumps({
+            "seq": i + 1, "timestamp": "2026-10-07T00:00:00",
+            "session_id": "s", "event_type": et, "payload": payload}))
+    # a non-fabric event and a corrupt line ride along
+    lines.insert(1, json.dumps({
+        "seq": 99, "timestamp": "2026-10-07T00:00:00",
+        "session_id": "s", "event_type": "step_started",
+        "payload": {}}))
+    lines.append("corrupt")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path, fab
+
+
+def test_the_round_trip_rederives_identically(tmp_path):
+    path, _fab = _journal(tmp_path)
+    report = replay_decisions(path)
+    assert report["decisions"] == 2
+    assert report["agreed"] == 2
+    assert report["diverged"] == []
+    assert report["unresolved"] == []
+    assert report["fabric"]["claims"] == 3
+    assert report["fabric"]["records"] == 2
+    assert "evidence replay" in render_replay(report)
+
+
+def test_the_counterfactual_policy_override_reads_deltas(tmp_path):
+    """THE registration's headline: replay under a DIFFERENT policy
+    and read the deltas — a stricter RepairPolicy (refused whenever
+    anything is not established) flips the verified decision."""
+    path, _fab = _journal(tmp_path)
+
+    class StrictRepair(RepairPolicy):
+        name = "RepairPolicy"   # the override REPLACES by name
+        version = "2"
+
+        def decide_keys(self, fabric, keys, *, current=None):
+            d = super().decide_keys(fabric, keys, current=current)
+            if d.result == "VERIFIED_APPLY":
+                return self._decision("DECLINED", keys, (),
+                                      "v2:strict-refused")
+            return d
+
+    report = replay_decisions(
+        path, policies={**policy_registry(),
+                        "RepairPolicy": StrictRepair})
+    assert report["decisions"] == 2
+    assert report["agreed"] == 1   # the review-context decision
+    assert len(report["diverged"]) == 1
+    d = report["diverged"][0]
+    assert d["policy"] == "RepairPolicy"
+    assert d["recorded"]["result"] == "VERIFIED_APPLY"
+    assert d["replayed"]["result"] == "DECLINED"
+    assert d["replayed"]["rule_path"] == "v2:strict-refused"
+
+
+def test_the_freshness_replay_flips_decisions(tmp_path):
+    """EF12's payoff at the replay: supply the CHANGED world (the
+    candidate content moved) and the verification goes stale — the
+    repair decision flips VERIFIED_APPLY -> UNVERIFIED without a
+    single rerun."""
+    from capybase.fingerprints import candidate_fingerprint
+    path, fab = _journal(tmp_path)
+    moved = {CAND.text: candidate_fingerprint(
+        {"caller.py": "def f():\n    return 0\n"})}
+    report = replay_decisions(path, current=moved)
+    flips = {d["policy"]: d for d in report["diverged"]}
+    assert "RepairPolicy" in flips
+    assert flips["RepairPolicy"]["replayed"]["result"] == "UNVERIFIED"
+    # the review-context policy counts witnesses (unfiltered by
+    # freshness — context keeps stale evidence visible) and agrees
+    assert report["agreed"] >= 1
+
+
+def test_tolerance_unknown_policy_and_shapes(tmp_path):
+    path, _fab = _journal(tmp_path)
+    raw = path.read_text(encoding="utf-8")
+    path.write_text(raw + json.dumps({
+        "seq": 500, "timestamp": "2026-10-07T00:00:00",
+        "session_id": "s", "event_type": "decision_made",
+        "payload": {"result": "x", "policy_name": "GhostPolicy",
+                    "policy_version": "9", "input_claims": [],
+                    "evidence_ids": [], "rule_path": "r"}}) + "\n"
+        + json.dumps({
+            "seq": 501, "timestamp": "2026-10-07T00:00:00",
+            "session_id": "s", "event_type": "decision_made",
+            "payload": {"result": 42}}) + "\n", encoding="utf-8")
+    report = replay_decisions(path)
+    assert report["decisions"] == 3   # the ghost parses as a decision
+    assert report["agreed"] == 2
+    reasons = {u["reason"] for u in report["unresolved"]}
+    assert any("no such policy" in r for r in reasons)
+    assert any("wrong-shaped" in r for r in reasons)

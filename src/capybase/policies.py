@@ -39,12 +39,23 @@ from capybase.evidence_fabric import (
 class DomainPolicy:
     """The typed substrate: a named, versioned authority policy.
     ``decide`` returns an EF8 Decision — versioned, replayable,
-    shadow-comparable; ``rule_path`` names the branch that fired."""
+    shadow-comparable; ``rule_path`` names the branch that fired.
+
+    THE REPLAY SHAPE (EF-I): ``decide_keys`` is the core — the
+    decision over CLAIM KEYS (what the journal carries), optionally
+    under a supplied world (EF12's freshness arbitrating before the
+    policy sees a state). The domain-object ``decide`` wrappers
+    compute the keys and delegate; replay never needs the domain
+    objects, only the journal."""
 
     name: str = "?"
     version: str = "1"
 
     def decide(self, fabric, **inputs) -> Decision:
+        raise NotImplementedError
+
+    def decide_keys(self, fabric, keys, *,
+                    current: dict | None = None) -> Decision:
         raise NotImplementedError
 
     def _decision(self, result, keys, evidence_ids, rule) -> Decision:
@@ -78,8 +89,13 @@ class RepairPolicy(DomainPolicy):
 
     def decide(self, fabric, plan, candidate_ref) -> Decision:
         from capybase.repair_fabric_adapter import plan_claim_keys
-        keys = plan_claim_keys(plan, candidate_ref)
-        states = _states(fabric, keys)
+        return self.decide_keys(
+            fabric, plan_claim_keys(plan, candidate_ref))
+
+    def decide_keys(self, fabric, keys, *,
+                    current: dict | None = None) -> Decision:
+        states = [(k, fabric.claim_state(k, current=current))
+                  for k in keys]
         if any(s == "REFUTED" for _k, s in states):
             return self._decision("DECLINED", keys,
                                   _records(fabric, keys),
@@ -105,9 +121,14 @@ class ObligationPolicy(DomainPolicy):
         from capybase.patch_map.fabric_adapter import (
             obligation_claim_key,
         )
-        keys = [obligation_claim_key(o, candidate_ref)
-                for o in ledger]
-        states = _states(fabric, keys)
+        return self.decide_keys(
+            fabric, [obligation_claim_key(o, candidate_ref)
+                     for o in ledger])
+
+    def decide_keys(self, fabric, keys, *,
+                    current: dict | None = None) -> Decision:
+        states = [(k, fabric.claim_state(k, current=current))
+                  for k in keys]
         if states and all(s == "ESTABLISHED" for _k, s in states):
             return self._decision("PARTIAL_TRANSPORT_ALLOWED", keys,
                                   _records(fabric, keys),
@@ -134,9 +155,13 @@ class CausalPolicy(DomainPolicy):
             asserted_deltas,
             delta_claim_key,
         )
-        deltas = asserted_deltas(delta_report)
-        keys = [delta_claim_key(d.relation, d.fingerprint,
-                                candidate_ref) for d in deltas]
+        return self.decide_keys(
+            fabric,
+            [delta_claim_key(d.relation, d.fingerprint, candidate_ref)
+             for d in asserted_deltas(delta_report)])
+
+    def decide_keys(self, fabric, keys, *,
+                    current: dict | None = None) -> Decision:
         if not keys:
             # the classifier asserted NOTHING (the all-UNKNOWN
             # report): nothing stands and nothing mismatches — a
@@ -145,7 +170,8 @@ class CausalPolicy(DomainPolicy):
             # policy must not contradict it in the same journal)
             return self._decision("NO_ASSERTIONS", keys, (),
                                   "v1:no-assertions")
-        states = _states(fabric, keys)
+        states = [(k, fabric.claim_state(k, current=current))
+                  for k in keys]
         if all(s == "ESTABLISHED" for _k, s in states):
             result = "ASSERTIONS_STAND"
             rule = "v1:all-established"
@@ -164,12 +190,17 @@ class AcceptancePolicy(DomainPolicy):
     name = "AcceptancePolicy"
 
     def decide(self, fabric, unit_ids, candidate_ref) -> Decision:
+        return self.decide_keys(
+            fabric, [("ACCEPTABLE", f"unit:{u}",
+                      EntityRef.coerce(candidate_ref).text)
+                     for u in unit_ids])
+
+    def decide_keys(self, fabric, keys, *,
+                    current: dict | None = None) -> Decision:
         from capybase.acceptance_fabric_adapter import fabric_tier
-        tier, decision = fabric_tier(fabric, unit_ids,
-                                     candidate_ref)
-        keys = [("ACCEPTABLE", f"unit:{u}",
-                 EntityRef.coerce(candidate_ref).text)
-                for u in unit_ids]
+        unit_ids = [k[1].split(":", 1)[1] for k in keys]
+        candidate = keys[0][2] if keys else ""
+        tier, decision = fabric_tier(fabric, unit_ids, candidate)
         return self._decision(decision, keys,
                               _records(fabric, keys),
                               f"tier-{tier}")
@@ -188,7 +219,11 @@ class ReviewContextPolicy(DomainPolicy):
 
     def decide(self, fabric, plan, candidate_ref) -> Decision:
         from capybase.repair_fabric_adapter import plan_claim_keys
-        keys = plan_claim_keys(plan, candidate_ref)
+        return self.decide_keys(
+            fabric, plan_claim_keys(plan, candidate_ref))
+
+    def decide_keys(self, fabric, keys, *,
+                    current: dict | None = None) -> Decision:
         with_witness = [k for k in keys if fabric.witnesses(
             k, polarity=POLARITY_SUPPORT)]
         if with_witness:
