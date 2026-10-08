@@ -278,6 +278,23 @@ def _summarize_journal(journal_path: Path, report: RehearsalReport) -> None:
             report.mechanism_counts["patch_map_transport"] = (
                 report.mechanism_counts.get("patch_map_transport", 0) + 1
             )
+        elif et in ("replay_plan_rescued", "replay_plan_skip") \
+                and report.steps:
+            # RP19 (the review's catch): the PLANNER's rescue/skip
+            # folds the same way — the step's mechanism WAS the
+            # planner (zero model calls); without this the step
+            # folded mechanism-less with accepted=False (the
+            # S29-203 class: the funnel/report undercounting the
+            # rescued). The paths attribute from the payload.
+            paths = payload.get("paths") or []
+            report.steps[-1].files.extend(
+                pth for pth in paths
+                if pth not in report.steps[-1].files)
+            report.steps[-1].accepted = True
+            report.steps[-1].mechanisms.append("replay_planner")
+            report.mechanism_counts["replay_planner"] = (
+                report.mechanism_counts.get("replay_planner", 0) + 1
+            )
         elif et == "escalated":
             # Attribute to the current step if any, else record globally.
             reason = payload.get("reason", "")

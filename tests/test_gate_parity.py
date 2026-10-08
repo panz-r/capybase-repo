@@ -127,13 +127,9 @@ def test_gate_parity_on_the_decline_flow(tmp_path):
     # subsystem's verdicts ride unchanged (the freeze: consumed,
     # never modified)
     manual = _drive(_value_conflict_repo(tmp_path, "manual"),
-                    _config(_value_conflict_repo(
-                        tmp_path, "m2")),
-                    Client())
+                    _config(tmp_path), Client())
     planned = _drive(_value_conflict_repo(tmp_path, "planned"),
-                     _config(_value_conflict_repo(
-                         tmp_path, "p2")),
-                     Client())
+                     _config(tmp_path), Client())
     manual_types = {e["event_type"] for e in _events(manual)}
     planned_types = {e["event_type"] for e in _events(planned)}
     for gate in GATE_EVENTS:
@@ -170,10 +166,12 @@ def test_the_test_gate_binds_a_rescued_step(tmp_path):
 def test_the_rescued_step_journals_the_acceptance_conventions(
         tmp_path):
     # the same conventions a manual repair's acceptance carries —
-    # the test gate ran, the drift observation ran, the step's
-    # summary folded the rescued step (the replay_plan_rescued
-    # convention, patch_map_partial's planned successor) — the
-    # planner's result rides the SAME step machinery
+    # the test gate ran, the step machinery ran, and the REPORT
+    # FOLD reads the rescued step as the conflict it resolved with
+    # the planner as the mechanism (the review's catch: the fold
+    # knew patch_map_rescued but not the planner's events — the
+    # S29-203 class again)
+    from capybase.dryrun import RehearsalReport, _summarize_journal
     repo = _adjacent_repo(tmp_path, "conventions")
     client = Client()
     report = _drive(repo, _config(repo), client)
@@ -182,11 +180,22 @@ def test_the_rescued_step_journals_the_acceptance_conventions(
     types = [e["event_type"] for e in _events(report)]
     for gate in ("tests_started", "tests_finished"):
         assert gate in types
-    # the drift observation + the accept report's machinery ran on
-    # the rescued step (the step-level conventions)
-    step_events = [e for e in _events(report)
-                   if e.get("event_type") in
-                   ("step_started", "step_continued")]
-    assert step_events
     assert any(e["event_type"] == "replay_plan_rescued"
                for e in _events(report))
+    # THE FOLD: the rescued step reads as accepted, mechanism
+    # replay_planner, with the conflict's paths attributed
+    events = _events(report)
+    journal = (Path(report.state_path).parent / "session"
+               / "journal.jsonl")
+    folded = RehearsalReport(target="main")
+    _summarize_journal(journal, folded)
+    assert folded.steps, "the rescued step vanished from the fold"
+    step = folded.steps[-1]
+    assert step.accepted
+    assert step.files == ["f.py"]
+    assert folded.mechanism_counts.get("replay_planner") == 1
+    # the honest by-design absences (documented, not overclaimed):
+    # the drift detector is silent for DETERMINISTIC resolutions,
+    # and the accept report no-ops without units — the rescue's
+    # acceptance record IS replay_plan_rescued (states + paths)
+    assert not [e for e in events if "drift" in e["event_type"]]
