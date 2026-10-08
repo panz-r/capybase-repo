@@ -1,0 +1,343 @@
+"""M7 / EF-A (S29-255): the evidence & decision fabric's core types —
+the property suite's type-level subset, pinned: order independence,
+duplicate resistance, correlation resistance, model safety,
+contradiction explicitness, UNKNOWN monotonicity, replay
+determinism, and the serialization round trip.
+"""
+
+from __future__ import annotations
+
+import random
+
+from capybase.evidence_fabric import (
+    CLASS_ADVISORY,
+    CLASS_DIRECT_OBSERVATION,
+    CLASS_HEURISTIC,
+    CLASS_MODEL_PROPOSAL,
+    CLASS_PROOF,
+    POLARITY_CONTRADICT,
+    POLARITY_SUPPORT,
+    ClaimState,
+    Decision,
+    EntityRef,
+    EvidenceRecord,
+    Fabric,
+)
+
+
+def _ref(kind, sid):
+    return EntityRef(kind=kind, stable_id=sid)
+
+
+def _rec(rid, *, polarity=POLARITY_SUPPORT, cls=CLASS_PROOF,
+         group="", producer="test", assertion="observed"):
+    return EvidenceRecord(
+        id=rid, producer=producer, assertion=assertion,
+        polarity=polarity, evidence_class=cls,
+        independence_group=group,
+        subjects=(_ref("symbol", "foo"),))
+
+
+def _evolution_fabric():
+    """The registration's duckdb example: EVOLVED_TO(foo, bar) with
+    five support observations (two of them from ONE compiler run —
+    the suggestion and the old-declaration-gone are the same
+    witness) and one contradiction (legitimate old-API uses
+    remain)."""
+    fab = Fabric()
+    claim = fab.declare("EVOLVED_TO", _ref("symbol", "foo"),
+                        _ref("symbol", "bar"))
+    fab.observe(_rec("e1", cls=CLASS_DIRECT_OBSERVATION,
+                     group="compiler-run:abc",
+                     assertion="compiler suggested 'bar' for 'foo'"),
+                claims=[claim])
+    fab.observe(_rec("e2", cls=CLASS_DIRECT_OBSERVATION,
+                     group="compiler-run:abc",
+                     assertion="old declaration of foo is gone"),
+                claims=[claim])
+    fab.observe(_rec("e3", cls=CLASS_DIRECT_OBSERVATION,
+                     group="git-rename:789",
+                     assertion="new declaration of bar appeared"),
+                claims=[claim])
+    fab.observe(_rec("e4", cls=CLASS_HEURISTIC,
+                     group="git-rename:789",
+                     assertion="7 call sites migrated foo -> bar"),
+                claims=[claim])
+    fab.observe(_rec("e5", cls=CLASS_ADVISORY, producer="model",
+                     group="model-invocation:xyz",
+                     assertion="the model reads the migration"),
+                claims=[claim])
+    fab.observe(_rec("e6", polarity=POLARITY_CONTRADICT,
+                     cls=CLASS_DIRECT_OBSERVATION,
+                     group="git-analysis:42",
+                     assertion="2 legitimate old-API uses remain"),
+                claims=[claim])
+    return fab, claim
+
+
+# --- EF1: the key format + the registry --------------------------------
+
+def test_entity_ref_round_trip_and_registry():
+    for text in ("change:C17", "candidate:tree:abc",
+                 "symbol:DatabaseManager::GetDefaultDatabase",
+                 "diagnostic:D22"):
+        assert EntityRef.parse(text).text == text
+    assert EntityRef.parse("not-a-key") is None
+    assert EntityRef.parse("alien:x") is None      # not registered
+    assert EntityRef.parse("change:") is None
+    try:
+        EntityRef(kind="alien", stable_id="x")
+        raise AssertionError("unknown kind must raise")
+    except ValueError:
+        pass
+    # order + hashing: refs sort and dedupe as keys
+    refs = {_ref("change", "C2"), _ref("change", "C1"),
+            _ref("change", "C1")}
+    assert sorted(r.text for r in refs) == \
+        ["change:C1", "change:C2"]
+
+
+# --- EF3/EF11: the state table -----------------------------------------
+
+def test_the_duckdb_example_reads_contested():
+    """Five support observations (one model advisory among them) and
+    one deterministic contradiction: CONTESTED — not silencing the
+    contradiction into a confidence number, and not enough for
+    deterministic action; excellent model context (the registration
+    verbatim)."""
+    fab, claim = _evolution_fabric()
+    assert fab.claim_state(claim) == ClaimState.CONTESTED
+    # correlation resistance: e1+e2 are ONE compiler-run witness, so
+    # the support counts THREE witnesses (compiler run, git-rename
+    # analysis, model invocation), never five records
+    assert fab.witnesses(claim) == ("compiler-run:abc",
+                                    "git-rename:789",
+                                    "model-invocation:xyz")
+    assert fab.witnesses(
+        claim, polarity=POLARITY_CONTRADICT) == ("git-analysis:42",)
+
+
+def test_proof_establishes_and_proof_contradiction_refutes():
+    fab, claim = _evolution_fabric()
+    fab.observe(_rec("e7", cls=CLASS_PROOF,
+                     group="solver:1",
+                     assertion="transport solver proved the mapping"),
+                claims=[claim])
+    # PROOF support vs an OBSERVATION-level contradiction: the floor
+    # is a class hierarchy — only same-tier conflicts contest, so the
+    # claim ESTABLISHES with the contradiction attached and countable
+    # (visible, never silent; a domain policy may tighten — EF6's
+    # TransportPolicy demands NO contradictory content evidence of
+    # any class, which is the domain layer's call, not the floor's)
+    assert fab.claim_state(claim) == ClaimState.ESTABLISHED
+    assert fab.witnesses(
+        claim, polarity=POLARITY_CONTRADICT) == ("git-analysis:42",)
+    other = Fabric()
+    c2 = other.declare("MAPS_TO", _ref("region", "R17"),
+                       _ref("region", "R82"))
+    other.observe(_rec("p1", cls=CLASS_PROOF, group="solver:1"),
+                  claims=[c2])
+    assert other.claim_state(c2) == ClaimState.ESTABLISHED
+    other.observe(_rec("p2", polarity=POLARITY_CONTRADICT,
+                       cls=CLASS_PROOF, group="solver:2"),
+                  claims=[c2])
+    # proof against proof: CONTESTED, never a silent side-pick
+    assert other.claim_state(c2) == ClaimState.CONTESTED
+    # proof against proof is CONTESTED; drop the support and the
+    # lone proof contradiction REFUTES
+    other3 = Fabric()
+    c3 = other3.declare("MAPS_TO", _ref("region", "R17"),
+                        _ref("region", "R82"))
+    other3.observe(_rec("p3", polarity=POLARITY_CONTRADICT,
+                        cls=CLASS_PROOF, group="solver:2"),
+                   claims=[c3])
+    assert other3.claim_state(c3) == ClaimState.REFUTED
+
+
+def test_the_establishing_seam_is_the_ef6_policy_hook():
+    """The floor defaults to PROOF; a domain policy may widen the
+    establishing classes (DIRECT_OBSERVATION establishing under an
+    explicit policy) — the seam EF6 owns, exercised here so the
+    substrate does not hard-code one domain's threshold."""
+    fab, claim = _evolution_fabric()
+    fab2 = Fabric()
+    c = fab2.declare("EVOLVED_TO", _ref("symbol", "foo"),
+                     _ref("symbol", "bar"))
+    fab2.observe(_rec("e1", cls=CLASS_DIRECT_OBSERVATION,
+                      group="compiler-run:abc"), claims=[c])
+    fab2.observe(_rec("e2", cls=CLASS_DIRECT_OBSERVATION,
+                      group="compiler-run:abc"), claims=[c])
+    assert fab2.claim_state(c) == ClaimState.UNKNOWN
+    assert fab2.claim_state(
+        c, establishing=frozenset({CLASS_PROOF,
+                                   CLASS_DIRECT_OBSERVATION})) \
+        == ClaimState.ESTABLISHED
+    assert fab.claim_state(claim) == ClaimState.CONTESTED
+
+
+# --- the substrate laws -------------------------------------------------
+
+def test_duplicate_evidence_never_strengthens():
+    fab = Fabric()
+    c = fab.declare("SATISFIED_BY", _ref("patch_obligation", "O14"),
+                    _ref("candidate", "tree:abc"))
+    fab.observe(_rec("e1", cls=CLASS_PROOF, group="g1"), claims=[c])
+    assert fab.claim_state(c) == ClaimState.ESTABLISHED
+    # the SAME id re-observed — even with opposite content — is a
+    # no-op: the first observation stands (replay is not evidence)
+    fab.observe(_rec("e1", polarity=POLARITY_CONTRADICT,
+                     cls=CLASS_PROOF, group="g2"), claims=[c])
+    assert fab.claim_state(c) == ClaimState.ESTABLISHED
+    assert len(fab.records) == 1
+
+
+def test_model_proposals_never_establish_or_refute():
+    """EF7's law, structural: a hundred model proposals in a hundred
+    distinct groups leave the claim UNKNOWN; a model contradiction
+    never refutes a proof-established claim."""
+    fab = Fabric()
+    c = fab.declare("APPLICABLE", _ref("repair_plan", "P9"),
+                    _ref("candidate", "tree:abc"))
+    for i in range(100):
+        fab.observe(_rec(f"m{i}", cls=CLASS_MODEL_PROPOSAL,
+                         group=f"model-invocation:{i}",
+                         producer="model"), claims=[c])
+    assert fab.claim_state(c) == ClaimState.UNKNOWN
+    assert len(fab.witnesses(c)) == 100    # context, honestly counted
+    fab.observe(_rec("p1", cls=CLASS_PROOF, group="verify:1"),
+                claims=[c])
+    assert fab.claim_state(c) == ClaimState.ESTABLISHED
+    fab.observe(_rec("m- contra", polarity=POLARITY_CONTRADICT,
+                     cls=CLASS_MODEL_PROPOSAL, group="model:x",
+                     producer="model"), claims=[c])
+    assert fab.claim_state(c) == ClaimState.ESTABLISHED
+    # ...and a model contradiction with NO deterministic support is
+    # UNKNOWN, not REFUTED (absence never flips polarity)
+    fab2 = Fabric()
+    c2 = fab2.declare("APPLICABLE", _ref("repair_plan", "P9"),
+                      _ref("candidate", "tree:def"))
+    fab2.observe(_rec("m2", polarity=POLARITY_CONTRADICT,
+                      cls=CLASS_MODEL_PROPOSAL, group="model:y",
+                      producer="model"), claims=[c2])
+    assert fab2.claim_state(c2) == ClaimState.UNKNOWN
+
+
+def test_order_independence_and_replay_determinism():
+    records = [
+        _rec("a", cls=CLASS_PROOF, group="g1"),
+        _rec("b", cls=CLASS_MODEL_PROPOSAL, group="g2",
+             producer="model"),
+        _rec("c", polarity=POLARITY_CONTRADICT,
+             cls=CLASS_PROOF, group="g3"),
+        _rec("d", cls=CLASS_DIRECT_OBSERVATION, group="g3"),
+    ]
+    states = set()
+    serials = set()
+    for seed in range(20):
+        shuffled = list(records)
+        random.Random(seed).shuffle(shuffled)
+        fab = Fabric()
+        c = fab.declare("MAPS_TO", _ref("region", "R1"),
+                        _ref("region", "R2"))
+        for r in shuffled:
+            fab.observe(r, claims=[c])
+        states.add(fab.claim_state(c))
+        serials.add(str(fab.to_dict()))
+    # proof vs proof: CONTESTED in every order — producer order
+    # never decides
+    assert states == {ClaimState.CONTESTED}
+    assert len(serials) == 1     # byte-identical fabric, any order
+
+
+def test_irrelevant_evidence_never_changes_a_decision():
+    fab = Fabric()
+    c1 = fab.declare("MAPS_TO", _ref("region", "R1"),
+                     _ref("region", "R2"))
+    c2 = fab.declare("MAPS_TO", _ref("region", "R3"),
+                     _ref("region", "R4"))
+    fab.observe(_rec("x1", polarity=POLARITY_CONTRADICT,
+                     cls=CLASS_PROOF, group="g9"), claims=[c2])
+    assert fab.claim_state(c1) == ClaimState.UNKNOWN
+    assert fab.evidence_for(c1) == ()
+    assert fab.claim_state(c2) == ClaimState.REFUTED
+
+
+def test_unknown_monotone_under_non_establishing_support():
+    fab = Fabric()
+    c = fab.declare("INTRODUCED_REGRESSION",
+                    _ref("candidate", "tree:abc"),
+                    _ref("diagnostic_family", "F2"))
+    fab.observe(_rec("h1", cls=CLASS_HEURISTIC, group="g1"),
+                claims=[c])
+    assert fab.claim_state(c) == ClaimState.UNKNOWN
+    fab.observe(_rec("a1", cls=CLASS_ADVISORY, group="g2"),
+                claims=[c])
+    assert fab.claim_state(c) == ClaimState.UNKNOWN
+    # only establishing evidence upgrades — and one is enough
+    fab.observe(_rec("p1", cls=CLASS_PROOF, group="g3"), claims=[c])
+    assert fab.claim_state(c) == ClaimState.ESTABLISHED
+
+
+# --- EF8: the decision trace -------------------------------------------
+
+def test_decision_trace_round_trip():
+    d = Decision(
+        result="PATCH_MAP_TRANSPORT_ALLOWED",
+        policy_name="TransportPolicy", policy_version="4",
+        input_claims=(("MAPS_TO", "region:R17", "region:R82"),),
+        evidence_ids=("e17", "e22", "e31"),
+        rule_path="transport/v4:proof+preimage")
+    d2 = Decision.from_dict(d.to_dict())
+    assert d2 == d
+    assert Decision.from_dict({"result": "x"}) is None
+
+
+# --- persistence --------------------------------------------------------
+
+def test_save_load_round_trip_and_tolerance(tmp_path):
+    fab, claim = _evolution_fabric()
+    path = tmp_path / "fab" / "evidence.json"
+    fab.save(path)
+    loaded = Fabric.load(path)
+    assert loaded.claim_state(claim) == ClaimState.CONTESTED
+    assert loaded.witnesses(claim) == fab.witnesses(claim)
+    assert str(loaded.to_dict()) == str(fab.to_dict())
+    # tolerance: corrupt json, wrong-shaped records, and unknown
+    # attachments all skip — an audit must never crash over the
+    # corpus it reads
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    assert Fabric.load(bad).records == ()
+    d = fab.to_dict()
+    d["records"].append({"id": 42, "producer": None})
+    d["attachments"]["alien|x|y"] = ["nope", "e1"]
+    fab2 = Fabric.from_dict(d)
+    assert len(fab2.records) == 6
+    assert fab2.claim_state(claim) == ClaimState.CONTESTED
+
+
+def test_observe_requires_a_declared_claim():
+    fab = Fabric()
+    try:
+        fab.observe(_rec("e1"), claims=[("NOPE", "change:C1",
+                                         "change:C2")])
+        raise AssertionError("undeclared claim must raise")
+    except KeyError:
+        pass
+
+
+def test_unattributed_records_are_one_witness():
+    """The conservative floor: records without an independence group
+    share ONE witness bucket — under-counting can only fail to
+    establish, never inflate; and naming groups is the producer's
+    way to claim true independence."""
+    fab = Fabric()
+    c = fab.declare("EVOLVED_TO", _ref("symbol", "foo"),
+                    _ref("symbol", "bar"))
+    for i in range(5):
+        fab.observe(_rec(f"u{i}", cls=CLASS_HEURISTIC),
+                    claims=[c])
+    assert fab.witnesses(c) == ("(unattributed)",)
+    fab.observe(_rec("g1", cls=CLASS_HEURISTIC, group="git:1"),
+                claims=[c])
+    assert fab.witnesses(c) == ("(unattributed)", "git:1")
