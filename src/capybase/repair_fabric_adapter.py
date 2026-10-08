@@ -1,0 +1,137 @@
+"""M7 / EF-F (S29-255): the OBLIGATIONS+REPAIR ADAPTER — EF7's
+invariant made real: "a proposed RepairPlan is established
+applicable / obligation-preserving / in-scope by deterministic
+guards." The model PROPOSES the plan (a MODEL_PROPOSAL record —
+context, never authority, per the law the substrate already holds
+structurally); the plan verifier (P57's one pre-apply enforcement
+point) ESTABLISHES the three claims with one PROOF record, or
+REFUTES them with its rejection reasons.
+
+THE FRESHNESS INSTANCE EF-D'S REVIEW NAMED: the records scope to
+the CANDIDATE CONTENT — the fingerprints service's
+candidate_fingerprint over the texts the plan was verified against.
+The next repair round MUTATES the candidate; a replay supplying the
+new fingerprint STALES the verification and the claims lose
+authority — exactly the candidate-side freshness that was trivial
+over an immutable commit.
+
+THE MIGRATION GATE: shadow_parity — the legacy verdict (plan
+applied vs plan_rejected) must read ESTABLISHED vs REFUTED on the
+fabric; anything else is a named discrepancy, journaled, never a
+gate.
+
+SCOPE HONESTY: this adapts the PLAN + VERIFICATION (EF7's
+sentence). The obligation guard's per-application erasure checks
+(P39(b)) already ride verify_plan's obligation component; the
+successful-repair EXPERIENCE records (P73) and the M5 registry's
+applications are later instants at this seam.
+"""
+
+from __future__ import annotations
+
+from capybase.evidence_fabric import (
+    CLASS_MODEL_PROPOSAL,
+    CLASS_PROOF,
+    POLARITY_CONTRADICT,
+    POLARITY_SUPPORT,
+    EntityRef,
+    EvidenceRecord,
+    Fabric,
+)
+from capybase.fingerprints import candidate_fingerprint
+
+#: EF7's sentence as predicates — the three properties the
+#: deterministic guards establish.
+PLAN_PREDICATES = ("APPLICABLE", "OBLIGATION_PRESERVING", "IN_SCOPE")
+
+
+def plan_claim_keys(plan, candidate_ref) \
+        -> list[tuple[str, str, str]]:
+    ref = EntityRef("repair_plan", plan.plan_id)
+    return [(p, ref.text, EntityRef.coerce(candidate_ref).text)
+            for p in PLAN_PREDICATES]
+
+
+def adapt_repair_plan(plan, *, candidate_texts: dict,
+                      candidate_ref, plan_reasons,
+                      recorder=None) -> Fabric:
+    """One built plan + its verify verdict as fabric acts.
+
+    Claims: the three EF7 properties of repair_plan:<plan_id> under
+    the candidate. Evidence, per the law:
+    - origin == "model": ONE MODEL_PROPOSAL record (the plan's
+      proposal — attached to every claim as context; it establishes
+      NOTHING, whatever its number).
+    - plan_reasons empty: ONE PROOF record (the verifier's pass)
+      establishing all three claims; group = the verify pass.
+    - plan_reasons non-empty: ONE PROOF CONTRADICT record (the
+      verifier's rejection, first reasons carried) refuting the
+      claims — a rejected plan is not merely unestablished, the
+      guards SPOKE.
+    Freshness: scope = the candidate ref with
+    candidate_fingerprint(candidate_texts) — the content the
+    verification actually saw.
+    """
+    cand = EntityRef.coerce(candidate_ref)
+    if cand is None:
+        raise ValueError("candidate_ref must be a parseable ref")
+    fp = candidate_fingerprint(candidate_texts)
+    plan_ref = EntityRef("repair_plan", plan.plan_id)
+    keys = plan_claim_keys(plan, cand)
+    fab = Fabric(recorder=recorder)
+    for key in keys:
+        fab.declare(*key)
+    if (getattr(plan, "origin", "") or "") == "model":
+        fab.observe(EvidenceRecord(
+            id=f"model-plan:{plan.plan_id}",
+            producer="repair/model_ladder",
+            producer_version="p68",
+            subjects=(plan_ref,),
+            assertion="the model proposed this repair plan",
+            polarity=POLARITY_SUPPORT,
+            evidence_class=CLASS_MODEL_PROPOSAL,
+            independence_group=f"model:{plan.plan_id}",
+            scope=(cand,),
+            raw_details={"scope_fingerprints": {cand.text: fp},
+                         "origin": plan.origin}), claims=keys)
+    verdict = "established" if not plan_reasons else "rejected"
+    fab.observe(EvidenceRecord(
+        id=f"verify-plan:{plan.plan_id}",
+        producer="cluster_repair/verify_plan",
+        producer_version="p57",
+        subjects=(plan_ref,),
+        assertion=(
+            "the plan verifier passed: scope, preimage, spans, "
+            "obligations, budgets, paths — one enforcement point"
+            if not plan_reasons else
+            "the plan verifier rejected the plan: "
+            + "; ".join(str(r) for r in list(plan_reasons)[:3])),
+        polarity=POLARITY_SUPPORT if not plan_reasons
+        else POLARITY_CONTRADICT,
+        evidence_class=CLASS_PROOF,
+        independence_group=f"verify-plan:{plan.plan_id}",
+        scope=(cand,),
+        raw_details={"scope_fingerprints": {cand.text: fp},
+                     "verdict": verdict,
+                     "reasons": [str(r)[:120]
+                                 for r in list(plan_reasons)[:5]]}),
+        claims=keys)
+    return fab
+
+
+def shadow_parity(plan, fabric: Fabric, *,
+                  candidate_ref, plan_reasons) -> tuple[bool, list]:
+    """The migration gate: the legacy verdict must read on the
+    fabric — plan applied (no reasons) == every claim ESTABLISHED;
+    plan_rejected == every claim REFUTED."""
+    cand = EntityRef.coerce(candidate_ref)
+    if cand is None:
+        return False, ["candidate_ref unparseable"]
+    expected = "ESTABLISHED" if not plan_reasons else "REFUTED"
+    discrepancies: list[str] = []
+    for key in plan_claim_keys(plan, cand):
+        state = fabric.claim_state(key)
+        if state != expected:
+            discrepancies.append(
+                f"{key[0]}: fabric {state} != legacy {expected}")
+    return (not discrepancies), discrepancies

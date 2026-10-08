@@ -24848,6 +24848,47 @@ class Orchestrator:
                 # ENTIRE plan; nothing has been written yet.
                 plan_reasons = verify_plan(plan, cand_texts, edits,
                                            repo=self.git.repo)
+                # EF-F (the fabric's repair adapter): the plan's
+                # three EF7 claims (applicable / obligation-
+                # preserving / in-scope) + the verify verdict as
+                # PROOF, the model's proposal as MODEL_PROPOSAL
+                # context (never authority). Runs for ACCEPTED and
+                # REJECTED plans alike — the rejected plan's
+                # refutation is evidence too. Shadow parity,
+                # journaled; fail-open, never a gate.
+                try:
+                    from capybase.evidence_fabric import EntityRef
+                    from capybase.repair_fabric_adapter import (
+                        adapt_repair_plan,
+                        shadow_parity as _plan_shadow_parity,
+                    )
+                    _cand_ref = EntityRef(
+                        "candidate",
+                        f"{self.session_id}:step{self.step}")
+                    _fab = adapt_repair_plan(
+                        plan, candidate_texts=cand_texts,
+                        candidate_ref=_cand_ref,
+                        plan_reasons=plan_reasons,
+                        recorder=lambda et, payload: self.journal.emit(
+                            et, payload, step_index=self.step))
+                    _agrees, _disc = _plan_shadow_parity(
+                        plan, _fab, candidate_ref=_cand_ref,
+                        plan_reasons=plan_reasons)
+                    self.journal.emit(
+                        "repair_fabric_shadow",
+                        {"plan_id": plan.plan_id,
+                         "origin": plan.origin,
+                         "verdict": "rejected" if plan_reasons
+                                    else "accepted",
+                         "agrees": _agrees,
+                         "discrepancies": _disc[:4]},
+                        step_index=self.step)
+                except Exception as exc:  # noqa: BLE001 — fail-open,
+                    self.journal.emit(    # but OBSERVABLE
+                        "causal_repair_error",
+                        {"stage": "fabric_adapter",
+                         "error": str(exc)[:200]},
+                        step_index=self.step)
                 if plan_reasons:
                     self.journal.emit(
                         "causal_repair_plan_rejected",
