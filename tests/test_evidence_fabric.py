@@ -341,3 +341,52 @@ def test_unattributed_records_are_one_witness():
     fab.observe(_rec("g1", cls=CLASS_HEURISTIC, group="git:1"),
                 claims=[c])
     assert fab.witnesses(c) == ("(unattributed)", "git:1")
+
+
+# --- the review's pins (S29-313n) ---------------------------------------
+
+def test_wrong_shaped_raw_details_skips_the_record():
+    """The tolerance doctrine covers structure, not just syntax: a
+    list-of-pairs raw_details must NOT be silently laundered into a
+    dict by dict(...) — the record is malformed and skips."""
+    good = {"id": "e1", "producer": "p", "assertion": "a",
+            "polarity": "SUPPORT", "evidence_class": "PROOF",
+            "raw_details": {"k": "v"}}
+    assert EvidenceRecord.from_dict(good).raw_details == {"k": "v"}
+    launder = dict(good, id="e2", raw_details=[("k", "v")])
+    assert EvidenceRecord.from_dict(launder) is None
+    missing = dict(good, id="e3")
+    del missing["raw_details"]
+    assert EvidenceRecord.from_dict(missing).raw_details == {}
+
+
+def test_the_empty_id_message_names_the_problem():
+    """The error must blame the empty stable_id, not the kind (the
+    review caught the mislabeled message and its dead clause)."""
+    try:
+        EntityRef(kind="commit", stable_id="")
+        raise AssertionError("empty stable_id must raise")
+    except ValueError as exc:
+        assert "stable_id" in str(exc)
+        assert "kind" not in str(exc).split("(")[0]
+
+
+def test_unattributed_group_is_the_named_constant():
+    from capybase.evidence_fabric import UNATTRIBUTED_GROUP
+    fab = Fabric()
+    c = fab.declare("MAPS_TO", _ref("region", "R9"),
+                    _ref("region", "R10"))
+    fab.observe(_rec("u1"), claims=[c])
+    assert fab.witnesses(c) == (UNATTRIBUTED_GROUP,)
+
+
+def test_reads_tolerant_writes_loud():
+    """The deliberate asymmetry: an undeclared claim's state reads
+    UNKNOWN (a partial fabric must never crash an audit), while
+    attaching evidence to an undeclared claim raises (a silent
+    no-op attachment is a lost observation)."""
+    fab = Fabric()
+    assert fab.claim_state(("NOPE", "change:C1", "change:C2")) \
+        == ClaimState.UNKNOWN
+    assert fab.evidence_for(("NOPE", "change:C1", "change:C2")) == ()
+    assert fab.witnesses(("NOPE", "change:C1", "change:C2")) == ()

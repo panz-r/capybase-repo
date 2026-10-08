@@ -97,9 +97,10 @@ class EntityRef:
 
     def __post_init__(self):
         _check_kind(self.kind)
-        if not self.stable_id or ":" in self.kind:
+        if not self.stable_id:
             raise ValueError(
-                f"malformed EntityRef kind {self.kind!r}")
+                f"EntityRef needs a non-empty stable_id "
+                f"(kind {self.kind!r})")
 
     @property
     def text(self) -> str:
@@ -149,6 +150,11 @@ EVIDENCE_CLASSES = frozenset({
 POLARITY_SUPPORT = "SUPPORT"
 POLARITY_CONTRADICT = "CONTRADICT"
 POLARITIES = frozenset({POLARITY_SUPPORT, POLARITY_CONTRADICT})
+
+#: The witness bucket for records that name no independence group
+#: (EF-B's instances will make this rare): one shared bucket, so
+#: unattributed records are ONE witness — the conservative floor.
+UNATTRIBUTED_GROUP = "(unattributed)"
 
 
 @dataclass(frozen=True)
@@ -214,8 +220,15 @@ class EvidenceRecord:
     @classmethod
     def from_dict(cls, d: dict) -> "EvidenceRecord | None":
         """Tolerant read: a structurally wrong record is None, never
-        a crash (the journal and the stores share this doctrine)."""
+        a crash and never a silently-mangled reload (the journal and
+        the stores share this doctrine; wrong-SHAPE raw_details skips
+        the record — dict(list-of-pairs) laundering included)."""
         try:
+            rd = d.get("raw_details")
+            if rd is None:
+                rd = {}
+            if not isinstance(rd, dict):
+                return None
             subjects = tuple(filter(None, (
                 EntityRef.coerce(s) for s in d.get("subjects") or ())))
             scope = tuple(filter(None, (
@@ -233,7 +246,7 @@ class EvidenceRecord:
                 source_fingerprint=str(
                     d.get("source_fingerprint") or ""),
                 scope=scope,
-                raw_details=dict(d.get("raw_details") or {}))
+                raw_details=rd)
         except (KeyError, TypeError, ValueError):
             return None
 
@@ -415,7 +428,7 @@ class Fabric:
         """The DISTINCT independence groups observing with this
         polarity — the correlation-resistant count (records sharing
         a group are observations of ONE underlying event). A record
-        WITHOUT a group lands in the ONE shared "(unattributed)"
+        WITHOUT a group lands in the ONE shared UNATTRIBUTED_GROUP
         bucket: unattributed records are ONE witness, never N — the
         conservative direction (under-counting can only fail to
         establish, never inflate), and the discipline that pushes
@@ -425,7 +438,8 @@ class Fabric:
         for rec in self.evidence_for(k):
             if rec.polarity != polarity:
                 continue
-            groups.add(rec.independence_group or "(unattributed)")
+            groups.add(rec.independence_group
+                       or UNATTRIBUTED_GROUP)
         return tuple(sorted(groups))
 
     def claim_state(self, key, *,
@@ -433,7 +447,13 @@ class Fabric:
                     ESTABLISHING_CLASSES) -> str:
         """EF11's table over the attached evidence (see ClaimState).
         ``establishing`` is the floor's parameterization — the seam
-        EF6's typed policies will own; the default stays PROOF."""
+        EF6's typed policies will own; the default stays PROOF.
+
+        READS ARE TOLERANT, WRITES ARE LOUD (the deliberate
+        asymmetry): an undeclared claim's state is UNKNOWN — an
+        audit over a partial fabric must never crash — while
+        observe() REFUSES to attach to an undeclared claim, because
+        a silent no-op attachment is a lost observation."""
         recs = self.evidence_for(key)
         est = frozenset(establishing)
         proof_up = any(r.polarity == POLARITY_SUPPORT
