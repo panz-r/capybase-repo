@@ -158,11 +158,17 @@ def derive_candidate_transforms(intent_edges, obligations=()) \
     for e in intent_edges:
         if e.kind == EDGE_MODIFIED_BY:
             change_symbols.setdefault(e.src, []).append(e.dst)
-    evolved: dict[str, tuple[str, tuple[str, ...]]] = {}
+    # a LIST per old symbol: two proven relations from one old
+    # form (foo->bar and foo->baz) are BOTH candidates — the
+    # ambiguity belongs to the solver (RP4's candidate lists, the
+    # P63 portfolio doctrine), never silently collapsed to
+    # last-wins (the review's catch)
+    evolved: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
     for e in intent_edges:
         if e.kind == EDGE_EVOLVED_TO and e.tier >= 1:
-            evolved[e.src.split(":", 1)[1]] = (
-                e.dst.split(":", 1)[1], e.evidence)
+            evolved.setdefault(
+                e.src.split(":", 1)[1],
+                []).append((e.dst.split(":", 1)[1], e.evidence))
     out: list[CandidateTransformation] = []
     import re as _re
 
@@ -179,8 +185,7 @@ def derive_candidate_transforms(intent_edges, obligations=()) \
         for change in by_obligation.get(o.obligation_id, ()):
             for sym_ref in change_symbols.get(change, ()):
                 sym = sym_ref.split(":", 1)[1]
-                if sym in evolved:
-                    new_sym, evidence = evolved[sym]
+                for new_sym, evidence in evolved.get(sym, ()):
                     out.append(CandidateTransformation(
                         obligation_id=o.obligation_id,
                         old_symbol=sym, new_symbol=new_sym,

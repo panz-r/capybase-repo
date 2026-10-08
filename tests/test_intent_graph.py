@@ -170,3 +170,58 @@ def test_the_vocabulary_is_registered():
               rg.EDGE_OCCURS_IN, rg.EDGE_MAPPED_FROM,
               rg.EDGE_OBLIGATION_AFFECTS]
     assert not set(new) & set(legacy)
+
+
+def test_ambiguity_is_a_list_never_a_collapse():
+    """The review's catch: two PROVEN relations from one old form
+    (foo->bar and foo->baz) both derive candidates — the ambiguity
+    belongs to RP4's solver (the candidate-list doctrine), never
+    silently collapsed to last-wins."""
+    from capybase.causal_validation import Diagnostic
+    from capybase.repair_graph import build_repair_graph, CandidateEdit
+
+    ev = ("'compute' is absent from the candidate",
+          "'bar' is defined in the candidate",
+          "attributed edit renames 'compute' -> 'bar'",
+          "migrated call site x.py:7 uses 'bar'")
+    edit = CandidateEdit(
+        id="E9", file="calc.py", span=(1, 1),
+        before="def compute(a):", after="def bar(a):",
+        provenance="resolver", obligation_ids=("O99",))
+    obligation = PatchObligation(
+        obligation_id="O99", path="caller.py", operation="MODIFY",
+        source_span=(3, 3), target_span=(3, 3),
+        preimage=("    return compute(cfg)",),
+        postimage=("    return compute(cfg)",),
+        state=ObligationState.RESOLVED_RESIDUAL,
+        replacement=("    return compute(cfg)",))
+    diag = Diagnostic(tool="pyright", message="m",
+                      symbol="compute", path="caller.py", line=3)
+    g = build_repair_graph(
+        candidate_texts={"calc.py": "def bar(a):\n    pass\n",
+                         "caller.py": "    return compute(cfg)\n"},
+        target_texts={"calc.py": "def compute(a):\n    pass\n",
+                      "caller.py": "    return compute(cfg)\n"},
+        edits=[edit], new_diagnostics=[diag])
+    rels = [
+        EvolutionRelation(
+            old="compute", new="bar", kind="rename", owner="calc.py",
+            evidence=ev, applicability=(("caller.py", 3),)),
+        EvolutionRelation(
+            old="compute", new="baz", kind="rename", owner="o.py",
+            evidence=tuple(x.replace("bar", "baz") for x in ev),
+            applicability=()),
+    ]
+    intent = build_intent_graph(g, obligations=[obligation],
+                                relations=rels)
+    cands = derive_candidate_transforms(intent,
+                                        obligations=[obligation])
+    assert sorted((c.old_symbol, c.new_symbol)
+                  for c in cands) == [("compute", "bar"),
+                                      ("compute", "baz")]
+    assert all(c.authoritative is False for c in cands)
+    # each attested by ITS relation's evidence
+    by_new = {c.new_symbol: c.evidence for c in cands}
+    assert "migrated call site x.py:7 uses 'baz'" \
+        in by_new["baz"]
+    assert "migrated call site x.py:7 uses 'bar'" in by_new["bar"]
