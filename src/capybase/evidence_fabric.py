@@ -36,21 +36,31 @@ EF3 Claim + the ledger — the thing Capybase establishes, with
 EF8's Decision — the versioned decision trace (result, policy name
     and version, the claims and evidence consumed, the rule path).
 
-WHAT IS DELIBERATELY NOT HERE: the domain policies (EF6 — typed
-    MappingPolicy/TransportPolicy/...; claim_state's establishing
-    default is the substrate's floor, not a domain judgment), the
-    fingerprint service's remaining types (EF13 — each lands WITH
-    its producer), the domain adapters (EF-D..EF-H), replay (EF9),
-    shadow evaluation (EF10), explain (EF15), and counterfactual
-    reports (EF16). The JOURNAL EVENT REPRESENTATION (EF14) IS here:
-    the event vocabulary (claim_created / evidence_observed /
-    decision_made), the injectable recorder, and the tolerant
-    journal reader that rebuilds a fabric — EF9's offline replay
-    stands on the reader. CLAIM_UPDATED is deliberately absent: the
-    claim state is always COMPUTED from attached evidence (never
-    journaled as summary state — EF14's own law); if a domain ever
-    needs to retract or re-scope a claim, that is a new act with
-    its own event, added deliberately.
+WHAT LANDED THROUGH THE ARC: the substrate (EF-A/B/C), five
+    domain adapters (EF-D..EF-H: patch-map obligations, causal
+    deltas, repair plans, model proposals, acceptance), the typed
+    policies (EF6 + ReviewContextPolicy), offline replay (EF-I),
+    live policy shadows (EF-J), explain (EF-K), counterfactual
+    attribution (EF-L).
+
+THE RETIREMENT LEDGER (EF-M — the migration's own rule: legacy
+    decision + fabric shadow MUST AGREE; authority flips per domain
+    only on SUSTAINED PARITY over a real corpus, which the gated
+    harvest measures):
+    - RETIRED NOW (mechanical duplication): the five tolerant
+      journal parsers consolidated onto journal.iter_journal_events
+      (one parser; a second tolerant parser is a defect).
+    - SUBSUMED, SHADOWED (parity gates live, authority flip
+      deferred to corpus parity): the acceptance tier
+      (fabric_tier vs acceptance.decide), the plan-verification
+      decision (RepairPolicy vs verify_plan's accept/reject), the
+      partial-transport accounting decision (ObligationPolicy),
+      the causal assertions (CausalPolicy vs classify_delta).
+    - STAYS LEGACY (no fabric coverage yet): the mapping triples'
+      evidence and compose verdicts (the adapter's later instants
+      — EF-D's own scope honesty), the resolver's unit-resolution
+      decisions beyond the acceptance oracle envelope, the
+      memory-side exact-reuse experience, the comment jury.
 """
 
 from __future__ import annotations

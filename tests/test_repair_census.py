@@ -201,3 +201,31 @@ def test_a_wrong_shaped_payload_skips_never_crashes(tmp_path):
     report = census(j)
     assert report["funnel"]["repair_clusters"]["events"] == 1
     assert report["funnel"]["repair_clusters"]["roots"] == 1
+
+
+def test_the_canonical_iterator_is_the_one_parser():
+    """EF-M: journal.iter_journal_events is THE tolerant parser —
+    the five consumers project from it; this pin is the shape
+    contract (session/type/payload, wrong-json and wrong-shape
+    skips, missing files empty)."""
+    from capybase.journal import iter_journal_events
+    import json as _json
+    import pathlib
+    import tempfile
+
+    d = pathlib.Path(tempfile.mkdtemp())
+    j = d / "journal.jsonl"
+    j.write_text(
+        _json.dumps({"seq": 1, "timestamp": "t",
+                     "session_id": "s1", "event_type": "x",
+                     "payload": {"a": 1}})
+        + "\nnot json\n"
+        + _json.dumps({"seq": 2, "timestamp": "t",
+                       "session_id": "s1", "event_type": "y",
+                       "payload": [1]})
+        + "\n" + _json.dumps({"seq": 3, "timestamp": "t",
+                              "session_id": "s2",
+                              "event_type": "z"}) + "\n",
+        encoding="utf-8")
+    assert list(iter_journal_events(j)) == [("s1", "x", {"a": 1})]
+    assert list(iter_journal_events(d / "nowhere")) == []

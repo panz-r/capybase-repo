@@ -45,33 +45,13 @@ def _journal_files(paths: Iterable[Path | str]) -> list[Path]:
 
 def iter_events(paths: Iterable[Path | str]):
     """Every journal event as (session_id, event_type, payload) —
-    corrupt lines skip, missing files skip."""
+    the CANONICAL tolerant reader's projection (EF-M: one parser,
+    journal.iter_journal_events; a second tolerant parser is a
+    defect)."""
+    from capybase.journal import iter_journal_events
+
     for journal in _journal_files(paths):
-        try:
-            text = journal.read_text(encoding="utf-8",
-                                     errors="replace")
-        except OSError:
-            continue
-        for line in text.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                d = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(d, dict):
-                continue
-            et = d.get("event_type")
-            if not et:
-                continue
-            p = d.get("payload")
-            if not isinstance(p, dict):
-                continue    # a JSON-valid line with a wrong-shaped
-                # payload skips — the tolerance doctrine covers
-                # structure, not just syntax
-            yield (str(d.get("session_id") or ""),
-                   str(et), p)
+        yield from iter_journal_events(journal)
 
 
 def _bucket(reason: str) -> str:

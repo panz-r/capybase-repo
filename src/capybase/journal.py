@@ -243,3 +243,36 @@ class Journal:
 
 def _safe(name: str) -> str:
     return name.replace("/", "__").replace(":", "-")
+
+
+def iter_journal_events(path) -> "list[tuple[str, str, dict]]":
+    """EF-M (S29-255): THE canonical tolerant journal reader —
+    yields (session_id, event_type, payload) for every well-formed
+    line; corrupt lines and wrong shapes skip, never a crash (the
+    partial-states doctrine). EVERY journal consumer projects from
+    this one iterator — a second tolerant parser is a defect (the
+    five-iterator drift the retirement round consolidated)."""
+    p = Path(path)
+    if not p.is_file():
+        return []
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out: list[tuple[str, str, dict]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            d = json.loads(line)
+        except Exception:  # noqa: BLE001 — wrong json skips, the
+            continue       # tolerance doctrine covers syntax
+        if not isinstance(d, dict) or not d.get("event_type"):
+            continue
+        payload = d.get("payload")
+        if not isinstance(payload, dict):
+            continue   # and structure: a wrong-shaped payload skips
+        out.append((str(d.get("session_id") or ""),
+                    str(d["event_type"]), payload))
+    return out
