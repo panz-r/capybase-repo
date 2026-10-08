@@ -148,10 +148,16 @@ def test_coarse_switch_disables_the_rescue(tmp_path, monkeypatch):
 def test_fine_switch_disables_only_the_rescue(tmp_path, monkeypatch):
     """P21's layering: CAPYBASE_PATCH_MAP_TRANSPORT=0 with the coarse
     switch unset kills the rescue ALONE (the FINE diagnostic) — the
-    resolver takes the conflict and the shadow passes stay on."""
+    resolver takes the conflict and the shadow passes stay on.
+    RP16 note: the replay planner now defaults ON and would rescue
+    this fully-verified stop itself, so this test pins the PATCH-MAP
+    layering in isolation — the planner's own switch is armed OFF
+    here (the planner's rescue of this exact shape is pinned in
+    test_plan_rescue.py)."""
     import os
 
     monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "0")
     repo, _head = _adjacent_conflict_repo(tmp_path, "fine-off")
     client = CountingClient()
     report = run_candidate_rebase(

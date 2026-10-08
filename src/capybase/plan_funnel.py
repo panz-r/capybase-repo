@@ -231,20 +231,33 @@ def aggregate_session(session_dir: Path,
                 stats.step_seconds.append(
                     max(0.0, ts - step_started_ts))
             step_started_ts = None
+        elif et == "replay_plan_shadow":
+            # the RP16 shadow pass: examined + its states (the
+            # same dedup — the shadow, the rescue, or the decline
+            # may all describe one commit; one funnel row)
+            commit = str(payload.get("commit") or "")
+            if commit and commit in stats.seen_commits:
+                continue
+            if commit:
+                stats.seen_commits.add(commit)
+            if payload.get("states"):
+                _fold_states_no_commit(payload, stats)
         elif et == "replay_plan_rescued":
             commit = str(payload.get("commit") or "")
             if commit in stats.seen_commits:
                 continue
             stats.seen_commits.add(commit)
             stats.rescues += 1
-            _fold_states(payload, stats)
+            stats.commits_examined += 1
+            _fold_states_no_commit(payload, stats)
         elif et == "replay_plan_skip":
             commit = str(payload.get("commit") or "")
             if commit in stats.seen_commits:
                 continue
             stats.seen_commits.add(commit)
             stats.skips += 1
-            _fold_states(payload, stats)
+            stats.commits_examined += 1
+            _fold_states_no_commit(payload, stats)
         elif et == "replay_plan_rescue_declined":
             commit = str(payload.get("commit") or "")
             reason = str(payload.get("reason") or "unknown")[:48]
@@ -261,7 +274,8 @@ def aggregate_session(session_dir: Path,
             if commit:
                 stats.resolver += 1     # the decline => the resolver
             if payload.get("states"):
-                _fold_states(payload, stats)
+                stats.commits_examined += 1
+                _fold_states_no_commit(payload, stats)
             elif payload.get("obligations"):
                 # the construction-level decline (no plan, no
                 # states): examined + extracted, every obligation
@@ -288,13 +302,13 @@ def aggregate_session(session_dir: Path,
             stats.errors += 1
 
 
-def _fold_states(payload: dict, stats: PlanFunnelStats) -> None:
-    """Fold a replay_plan_* payload's states dict into the funnel
-    (one commit's obligations, one row)."""
+def _fold_states_no_commit(payload: dict,
+                           stats: PlanFunnelStats) -> None:
+    """Fold a states dict WITHOUT counting the commit (the caller
+    owns the commit dedup/count)."""
     states = payload.get("states") or {}
     if not states:
         return
-    stats.commits_examined += 1
     total = sum(int(v or 0) for v in states.values())
     stats.obligations_extracted += total
     stats.satisfied += int(states.get("already_satisfied") or 0)
@@ -303,9 +317,9 @@ def _fold_states(payload: dict, stats: PlanFunnelStats) -> None:
     stats.residual += int(states.get("residual") or 0)
     stats._resolved += int(states.get("resolved") or 0)
     stats._obsolete += int(states.get("obsolete_with_proof") or 0)
-    # model_planned stays 0 here by design: MODEL_PROPOSAL is a
-    # plan ORIGIN, not an obligation state — the rung wiring's
-    # event (replay_plan_model_job) will feed the stage
+    # (model_planned stays 0 by design: MODEL_PROPOSAL is a plan
+    # ORIGIN, not an obligation state — the rung wiring's event
+    # (replay_plan_model_job) will feed the stage)
 
 
 def aggregate_roots(roots: list) -> PlanFunnelStats:

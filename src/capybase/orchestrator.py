@@ -10389,16 +10389,25 @@ class Orchestrator:
                                "error": str(exc)[:200]}, self.step)
 
     def _replay_planner_enabled(self) -> bool:
-        """RP11/RP16 (the M8 arc): the planner's kill switch —
-        CAPYBASE_REPLAY_PLANNER, DEFAULT OFF until the integration
-        arc's acceptance flips it (RP16 owns the default; the house
-        pattern — every subsystem gets one). Subordinate to the
-        patch-map coarse switch: the planner consumes the bundle."""
+        """RP11/RP16 (the M8 arc): the planner's switch — DEFAULT
+        ON since RP16 (the S29-313d audit's flip: RP12 landed, and
+        the shadow pass never acts; the rescue acts only on the
+        fully-verified bar). CAPYBASE_REPLAY_PLANNER=0/1 stays the
+        one-switch A/B (the byte-identical off-ramp); without it
+        the config flag decides (features.replay_planner, default
+        True). Subordinate to the patch-map coarse switch: the
+        planner consumes the bundle."""
         import os
 
         if not self._patch_map_enabled():
             return False
-        return os.environ.get("CAPYBASE_REPLAY_PLANNER", "0") == "1"
+        env = os.environ.get("CAPYBASE_REPLAY_PLANNER", "")
+        if env == "0":
+            return False
+        if env == "1":
+            return True
+        return bool(getattr(getattr(self.config, "features", None),
+                            "replay_planner", True))
 
     def _plan_rescue(self) -> bool:
         """RP11 (M8, S29-313b/c's corrected order): the
@@ -10415,43 +10424,40 @@ class Orchestrator:
             if outcome != "advanced":
                 return outcome == "landed"
 
-    def _plan_rescue_attempt(self) -> str:
-        """One plan-rescue attempt for the current stop:
-        "landed"/"advanced" (the S29-204 multi-conflict convention —
-        the continue may stop at the NEXT conflict, which is the
-        loop's business, not a failure) or "fall_through" (the
-        resolver takes the stop, exactly as before)."""
-        from capybase.patch_map.mapper import rescue_bundle
-        from capybase.patch_map.transport import plan_transport
-
-        stopped = self.git.rebase_stopped_sha()
-        if not stopped:
-            return "fall_through"
-        head = self.git.head_oid()
-        if not head:
-            return "fall_through"
-        bundle = rescue_bundle(self.git, stopped, head)
-        if bundle is None:
-            return "fall_through"
-        groups, mapped_by_path, target_texts, _tb = bundle
-        plan_t = plan_transport(groups, mapped_by_path, target_texts,
-                                commit=stopped, target=head)
-
-        def _decline(reason: str, **extra) -> str:
-            self._shadow_emit("replay_plan_rescue_declined",
-                              {"commit": stopped, "reason": reason,
-                               **extra}, self.step)
-            return "fall_through"
-
-        # obligations: every planned change, translated into the
-        # planner's operation vocabulary (delete->DELETE,
-        # insert->INSERT, replace->MODIFY; anything else stays
-        # itself and reads UNSUPPORTED — honest)
+    def _build_plan_view(self):
+        """RP16: the shared planner view for one stopped commit —
+        (stopped, head, bundle-context, obligations, upstream
+        report, the built+verified ReplayPlan) or None when the
+        stop/bundle/ledger cannot support a plan (the honest
+        not-a-plan shapes). The SHADOW pass and the ACTING rescue
+        construct the SAME view: what differs is what they do with
+        it (journal vs judge-and-land)."""
         from capybase.patch_map.eligibility import EligibilityKind
+        from capybase.patch_map.mapper import rescue_bundle
         from capybase.patch_map.partial import (
             ObligationState,
             PatchObligation,
         )
+        from capybase.patch_map.transport import plan_transport
+        from capybase.replay_plan import build_replay_plan
+        from capybase.upstream_check import (
+            UpstreamReport,
+            check_commit_upstream,
+            verify_upstream_report,
+        )
+
+        stopped = self.git.rebase_stopped_sha()
+        if not stopped:
+            return None
+        head = self.git.head_oid()
+        if not head:
+            return None
+        bundle = rescue_bundle(self.git, stopped, head)
+        if bundle is None:
+            return None
+        groups, mapped_by_path, target_texts, _tb = bundle
+        plan_t = plan_transport(groups, mapped_by_path, target_texts,
+                                commit=stopped, target=head)
         _op = {"delete": "DELETE", "insert": "INSERT",
                "replace": "MODIFY"}
         mapped_by_id = {mc.change_id: mc
@@ -10480,48 +10486,99 @@ class Orchestrator:
                         "file": fp.path, "span": tgt,
                         "content": ch.postimage}
         if not obligations:
-            return _decline("empty_ledger")
-
+            return None
         # RP6: the EVIDENCE-BACKED satisfied set — L2 (the exact
-        # postimage verbatim anywhere in the pristine target) over
-        # the bundle's texts; the patch-id level needs the upstream
-        # commit set, which the live flow does not carry (the
-        # growth seam). A verify failure degrades to NO upgrades —
-        # the transports stand, the satisfied claims do not.
-        from capybase.upstream_check import (
-            UpstreamReport,
-            check_commit_upstream,
-            verify_upstream_report,
-        )
+        # postimage verbatim anywhere in the pristine target); the
+        # patch-id level needs the upstream commit set the live
+        # flow does not carry (the growth seam). A verify failure
+        # (NON-EMPTY reasons) degrades to NO upgrades — the
+        # transports stand, the satisfied claims do not (the RP11
+        # review's inverted-condition lesson lives here)
         report = check_commit_upstream(
             obligations, target_texts=target_texts)
-        # a verify failure (NON-EMPTY reasons) degrades to NO
-        # upgrades — the transports stand, the satisfied claims do
-        # not. The review's own catch: the first draft inverted
-        # this test and emptied the report on SUCCESS, silently
-        # degrading every provable obligation to residual
         if verify_upstream_report(report, obligations,
                                   target_texts=target_texts):
             report = UpstreamReport(verdicts=())
-        satisfied = set(report.satisfied_oids)
-
-        # RP2: the whole-commit plan + its whole-plan judge
-        from capybase.replay_plan import (
-            ReplayObligationState,
-            build_replay_plan,
-            verify_replay_plan,
-        )
         target_tree = self.git._run_ok(
             ["rev-parse", f"{head}^{{tree}}"],
-            what="plan rescue: target tree").strip()
+            what="planner: target tree").strip()
         plan = build_replay_plan(
             obligations, source_commit=stopped,
             target_tree=target_tree,
-            satisfied_oids=sorted(satisfied),
+            satisfied_oids=sorted(report.satisfied_oids),
             transport_ops=transport_ops)
         if plan is None:
-            return _decline("plan_construction_declined",
-                            obligations=len(obligations))
+            return None
+        return {"stopped": stopped, "head": head,
+                "target_texts": target_texts,
+                "obligations": obligations, "report": report,
+                "plan": plan}
+
+    def _shadow_plan_pass(self) -> None:
+        """RP16 (the S29-313d integration arc): the SHADOW pass —
+        the per-commit loop's planner invocation in shadow mode by
+        default: CONSTRUCT, JOURNAL, DO NOT ACT. Every conflict
+        stop gets its plan journaled (replay_plan_shadow) whether
+        the transport, the rescue, or the resolver ends up handling
+        it — the funnel's commits-examined denominator and the
+        evaluation's coverage measurement. Fail-open, never a
+        gate."""
+        try:
+            from capybase.replay_plan import (
+                ReplayObligationState,
+                verify_replay_plan,
+            )
+            view = self._build_plan_view()
+            if view is None:
+                return
+            plan = view["plan"]
+            reasons = verify_replay_plan(plan, view["obligations"])
+            states = list(plan.obligation_states.values())
+            fully_verified = (
+                not reasons
+                and not any(s in (ReplayObligationState.RESIDUAL,
+                                  ReplayObligationState.UNSUPPORTED)
+                            for s in states))
+            counts: dict[str, int] = {}
+            for s in states:
+                counts[s.value] = counts.get(s.value, 0) + 1
+            self._shadow_emit(
+                "replay_plan_shadow",
+                {"commit": view["stopped"], "plan_id": plan.plan_id,
+                 "states": counts,
+                 "fully_verified": fully_verified,
+                 "verified": not reasons}, self.step)
+        except Exception as exc:  # noqa: BLE001 — the shadow never
+            self._shadow_emit(   # gates anything, including itself
+                "replay_plan_error",
+                {"stage": "shadow", "error": str(exc)[:200]},
+                self.step)
+
+    def _plan_rescue_attempt(self) -> str:
+        """One plan-rescue attempt for the current stop:
+        "landed"/"advanced" (the S29-204 multi-conflict convention —
+        the continue may stop at the NEXT conflict, which is the
+        loop's business, not a failure) or "fall_through" (the
+        resolver takes the stop, exactly as before)."""
+        from capybase.replay_plan import ReplayObligationState, \
+            verify_replay_plan
+
+        view = self._build_plan_view()
+        if view is None:
+            return "fall_through"
+        stopped = view["stopped"]
+        plan = view["plan"]
+        obligations = view["obligations"]
+        report = view["report"]
+        target_texts = view["target_texts"]
+
+        def _decline(reason: str, **extra) -> str:
+            self._shadow_emit("replay_plan_rescue_declined",
+                              {"commit": stopped, "reason": reason,
+                               **extra}, self.step)
+            return "fall_through"
+        # the view already BUILT and would have declined a None
+        # plan; the rescue judges the built plan from here
         reasons = verify_replay_plan(plan, obligations)
         if reasons:
             # RP12: the records ride the REJECTED plan too — no
@@ -12631,6 +12688,12 @@ class Orchestrator:
     # ------------------------------------------------------------------ step core
 
     def _resolve_step(self) -> StepResult:
+        # RP16: the SHADOW pass first — every conflict stop's plan
+        # journaled (construct, DO NOT act) whether the transport,
+        # the rescue, or the resolver ends up handling it; the
+        # funnel's commits-examined denominator
+        if self._replay_planner_enabled():
+            self._shadow_plan_pass()
         if self._patch_map_transport_enabled():
             # P10: the conflict RESCUE — git-first; on a conflict stop,
             # attempt the strict whole-commit transport against the

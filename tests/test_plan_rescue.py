@@ -218,12 +218,13 @@ def test_not_fully_verified_declines_to_the_resolver(tmp_path,
     assert client.calls > 0
 
 
-def test_the_switch_defaults_off(tmp_path, monkeypatch):
-    # no env setup: CAPYBASE_REPLAY_PLANNER defaults OFF — the
-    # planner hook never fires, behavior identical to pre-RP11
-    monkeypatch.delenv("CAPYBASE_REPLAY_PLANNER", raising=False)
+def test_the_switch_off_is_byte_identical(tmp_path, monkeypatch):
+    # RP16's acceptance, pinned: CAPYBASE_REPLAY_PLANNER=0 kills
+    # the WHOLE planner layer — the shadow pass included — and the
+    # resolver takes the stop exactly as pre-M8 (the one-switch A/B)
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "0")
     monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
-    repo = _adjacent_conflict_repo(tmp_path, "default-off")
+    repo = _adjacent_conflict_repo(tmp_path, "switch-off")
     client = CountingClient()
     report = run_candidate_rebase(
         _config(repo), repo, "main",
@@ -233,7 +234,50 @@ def test_the_switch_defaults_off(tmp_path, monkeypatch):
     assert not [e for e in events
                 if e.get("event_type", "").startswith(
                     "replay_plan_")]
-    # the resolver took the stop
+    assert client.calls > 0
+
+
+def test_the_shadow_pass_journals_never_acts(tmp_path):
+    # RP16: DEFAULTS (the planner ON since the flip, the transport
+    # at its default ON) — the transport rescues the stop AND the
+    # shadow pass journaled its plan for the same commit: the
+    # planner EXAMINED what the transport took, and did NOT act
+    # (no replay_plan_rescued for it)
+    repo = _adjacent_conflict_repo(tmp_path, "shadow")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report.would_succeed, report.summary()
+    events = _journal_events(report)
+    shadow = [e for e in events
+              if e.get("event_type") == "replay_plan_shadow"]
+    assert shadow
+    assert shadow[0]["payload"]["states"] == {"direct_transport": 1}
+    assert shadow[0]["payload"]["fully_verified"] is True
+    assert [e for e in events
+            if e.get("event_type") == "patch_map_rescued"]
+    assert not [e for e in events
+                if e.get("event_type") == "replay_plan_rescued"]
+
+
+def test_on_with_no_verified_plan_is_byte_identical(tmp_path):
+    # RP16's acceptance, pinned: the DEFAULTS (planner ON) over a
+    # stop the planner cannot fully verify — the decline journals,
+    # the resolver takes the stop, the model answers: identical to
+    # pre-M8 behavior for this shape
+    repo = _value_conflict_repo(tmp_path, "default-on")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    events = _journal_events(report)
+    declined = [e for e in events
+                if e.get("event_type")
+                == "replay_plan_rescue_declined"]
+    assert declined
     assert client.calls > 0
 
 

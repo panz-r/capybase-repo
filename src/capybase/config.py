@@ -1555,6 +1555,12 @@ class FeaturesConfig(BaseModel):
     # Verifier-model critic: the LLM judge for silently-dropped intent.
     # Default ON (opt-out) — the only check for that failure mode.
     llm_critic: bool = True
+    # The M8 replay planner (RP16): SHADOW planning at every
+    # conflict stop (construct, journal, never act) plus the
+    # fully-verified rescue short-circuit. Default ON (the S29-313d
+    # audit's flip, RP12 landed); CAPYBASE_REPLAY_PLANNER=0 stays
+    # the one-switch A/B (the byte-identical off-ramp).
+    replay_planner: bool = True
 
 
 class Config(BaseModel):
