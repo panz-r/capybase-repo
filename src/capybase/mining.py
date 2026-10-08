@@ -251,9 +251,17 @@ class RuleRegistry:
                      + "\n")
 
     def load(self) -> list[RegistryEntry]:
+        """Tolerant read (a corrupt line skips, never fails), DEDUPED
+        by best: the registry is append-only and CX2's driver re-runs
+        the pipeline over a GROWN corpus, re-promoting refreshed
+        shapes — the load keeps ONE entry per (mechanism, pattern_old,
+        pattern_new), the highest support (then the latest
+        promoted_at), so a consumer consults the rule's CURRENT truth,
+        never a duplicate. Strongest rules come first (the consult
+        cap sees them)."""
         if not self.path.exists():
             return []
-        out: list[RegistryEntry] = []
+        parsed: list[RegistryEntry] = []
         for line in self.path.read_text(
                 encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
@@ -265,8 +273,17 @@ class RuleRegistry:
                 continue
             entry = RegistryEntry.from_dict(d)
             if entry is not None:
-                out.append(entry)
-        return out
+                parsed.append(entry)
+        best: dict[tuple[str, str, str], RegistryEntry] = {}
+        for e in parsed:
+            key = (e.mechanism, e.pattern_old, e.pattern_new)
+            cur = best.get(key)
+            if cur is None or (e.support, e.promoted_at) > \
+                    (cur.support, cur.promoted_at):
+                best[key] = e
+        return sorted(best.values(),
+                      key=lambda e: (-e.support, e.mechanism,
+                                     e.pattern_old))
 
 
 _REGISTRY_VAR_RE = re.compile(r"\$v\d+")

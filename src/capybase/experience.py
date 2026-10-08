@@ -144,3 +144,30 @@ class ExperienceStore:
             if exp is not None:
                 out.append(exp)
         return out
+
+    @staticmethod
+    def load_aggregate(sessions_root: Path | str) \
+            -> list[RepairExperience]:
+        """CX2: the CROSS-SESSION corpus — every sibling session's
+        store under the sessions root, loaded in deterministic order
+        and DEDUPED by (plan_id, rewrites): a session re-run or
+        replayed records the same repair again, and support is
+        EVIDENCE, not line count. This is the corpus P74's miner
+        consumes (one session's file is an anecdote; the aggregate is
+        the corpus)."""
+        root = Path(sessions_root)
+        if not root.is_dir():
+            return []
+        seen: set = set()
+        out: list[RepairExperience] = []
+        for session_dir in sorted(root.iterdir()):
+            if not session_dir.is_dir():
+                continue
+            for rec in ExperienceStore(
+                    session_dir / "experience.jsonl").load():
+                key = (rec.plan_id, rec.rewrites)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(rec)
+        return out

@@ -21,6 +21,7 @@ from capybase.experience import ExperienceStore, RepairExperience
 from capybase.mining import (
     RuleRegistry,
     entry_pattern,
+    mine_patterns,
     run_pipeline,
 )
 from capybase.repair_graph import (
@@ -273,3 +274,175 @@ def test_the_loader_is_fail_open_and_observable(tmp_path):
     stub2 = _Stub(tmp_path / "sessions2" / "s1")
     assert Orchestrator._repair_registry(stub2) == []
     assert stub2.events[0][1] == {"entries": 0, "error": ""}
+
+
+# --- CX2: the flywheel's production side ------------------------------
+
+def _record(i, pair, plan_id=None):
+    return RepairExperience(
+        provenance="MODEL_PLAN_CAUSALLY_VERIFIED",
+        problem_keys=(f"S{i}:caller.py:compute",),
+        problem_evidence=(),
+        plan_id=plan_id or f"plan-{i}", plan_origin="model",
+        mechanisms=("model_operations",),
+        files=(f"caller{i}.py",),
+        rewrites=(pair,), rounds=1)
+
+
+def test_two_sessions_mine_as_one_corpus(tmp_path):
+    """CX2's acceptance: two sessions' stores mine as ONE corpus —
+    support counted ACROSS sessions (either store alone is an anecdote
+    below the threshold; together they clear it)."""
+    sessions = tmp_path / "sessions"
+    s1 = ExperienceStore(sessions / "s1" / "experience.jsonl")
+    s1.append(_record(0, _PAIRS[0]))
+    s1.append(_record(1, _PAIRS[1]))
+    s2 = ExperienceStore(sessions / "s2" / "experience.jsonl")
+    s2.append(_record(2, _PAIRS[2]))
+    # either store alone: below min_support=3
+    assert mine_patterns(s1.load(), min_support=3) == []
+    assert mine_patterns(s2.load(), min_support=3) == []
+    corpus = ExperienceStore.load_aggregate(sessions)
+    assert len(corpus) == 3
+    rules = mine_patterns(corpus, min_support=3)
+    assert len(rules) == 1
+    assert rules[0].support == 3
+
+
+def test_the_aggregate_dedupes_replayed_repairs(tmp_path):
+    """A session re-run records the same repair again — the corpus
+    counts it ONCE (support is evidence, not line count)."""
+    sessions = tmp_path / "sessions"
+    s1 = ExperienceStore(sessions / "s1" / "experience.jsonl")
+    s1.append(_record(0, _PAIRS[0]))
+    # the REPLAY: the same plan_id + the same rewrites, re-recorded
+    # under another session dir
+    rerun = ExperienceStore(
+        sessions / "s1-rerun" / "experience.jsonl")
+    rerun.append(_record(0, _PAIRS[0]))
+    s2 = ExperienceStore(sessions / "s2" / "experience.jsonl")
+    s2.append(_record(1, _PAIRS[1]))
+    corpus = ExperienceStore.load_aggregate(sessions)
+    assert len(corpus) == 2    # the duplicate counted once
+
+
+def test_repromotion_is_idempotent_for_consumers(tmp_path):
+    """The registry is append-only and the driver re-runs over a grown
+    corpus — load() keeps ONE entry per shape, the highest support: a
+    consumer never consults a stale or duplicated rule."""
+    from capybase.mining import RegistryEntry
+    reg = RuleRegistry(tmp_path / "registry.jsonl")
+    reg.append(RegistryEntry(pattern_old="compute($v2, $v4)",
+                             pattern_new="compute($v2)",
+                             mechanism="model_operations",
+                             support=3, consistency=1.0))
+    # the corpus GREW: the refreshed entry re-promotes with support 7
+    reg.append(RegistryEntry(pattern_old="compute($v2, $v4)",
+                             pattern_new="compute($v2)",
+                             mechanism="model_operations",
+                             support=7, consistency=1.0))
+    # a same-support re-append does not duplicate either
+    reg.append(RegistryEntry(pattern_old="compute($v2, $v4)",
+                             pattern_new="compute($v2)",
+                             mechanism="model_operations",
+                             support=7, consistency=1.0))
+    loaded = reg.load()
+    assert len(loaded) == 1
+    assert loaded[0].support == 7
+
+
+def test_the_promotion_hook(tmp_path):
+    """The orchestrator's session-end driver: the aggregate over the
+    sessions root mines and promotes into the durable registry, the
+    census sees it, the double-run guard holds, and an empty corpus
+    emits nothing."""
+    from capybase.orchestrator import Orchestrator
+
+    sessions = tmp_path / "sessions"
+    (sessions / "s1").mkdir(parents=True)
+    (sessions / "s2").mkdir(parents=True)
+    s1 = ExperienceStore(sessions / "s1" / "experience.jsonl")
+    s1.append(_record(0, _PAIRS[0]))
+    s1.append(_record(1, _PAIRS[1]))
+    s2 = ExperienceStore(sessions / "s2" / "experience.jsonl")
+    s2.append(_record(2, _PAIRS[2]))
+
+    class _Stub:
+        def __init__(self, root):
+            self.events = []
+            self.journal = SimpleNamespace(
+                paths=SimpleNamespace(root=root),
+                emit=lambda event, payload, step_index=None:
+                    self.events.append((event, payload)))
+            self.step = 0
+
+    stub = _Stub(sessions / "s3")
+    Orchestrator._promote_repair_rules(stub)
+    entries = RuleRegistry(
+        sessions / "repair_rules.jsonl").load()
+    assert len(entries) == 1
+    assert entries[0].support == 3
+    assert entries[0].pattern_old == "compute($v2, $v4)"
+    promoted = [p for e, p in stub.events
+                if e == "repair_rules_promoted"]
+    assert len(promoted) == 1
+    assert promoted[0] == {"records": 3, "candidates": 1,
+                           "promoted": 1, "declined": 0}
+    # the double-run guard: the second call emits nothing
+    Orchestrator._promote_repair_rules(stub)
+    assert len([1 for e, _ in stub.events
+                if e == "repair_rules_promoted"]) == 1
+    # a sibling session ending later RE-promotes the (unchanged) shape
+    # and the consumer still sees ONE rule
+    stub2 = _Stub(sessions / "s4")
+    Orchestrator._promote_repair_rules(stub2)
+    assert len(RuleRegistry(
+        sessions / "repair_rules.jsonl").load()) == 1
+    # an EMPTY corpus emits nothing (no store anywhere)
+    stub3 = _Stub(tmp_path / "sessions-empty" / "s1")
+    Orchestrator._promote_repair_rules(stub3)
+    assert stub3.events == []
+
+
+def test_the_shared_registry_override(tmp_path, monkeypatch):
+    """CX2's harvest-driver mechanism: CAPYBASE_REPAIR_REGISTRY
+    redirects BOTH the consumer's load and the promotion driver's
+    write to one shared registry — each repo's pipeline still promotes
+    from its OWN evidence (only the PROMOTED rules are shared, never
+    the raw experience)."""
+    from capybase.mining import RegistryEntry
+    from capybase.orchestrator import Orchestrator
+
+    class _Stub:
+        def __init__(self, root):
+            self.events = []
+            self.journal = SimpleNamespace(
+                paths=SimpleNamespace(root=root),
+                emit=lambda event, payload, step_index=None:
+                    self.events.append((event, payload)))
+            self.step = 0
+
+    shared = tmp_path / "shared" / "repair_rules.jsonl"
+    RuleRegistry(shared).append(RegistryEntry(
+        pattern_old="legacy_fetch($v2)",
+        pattern_new="modern_fetch($v2)",
+        mechanism="model_operations", support=5, consistency=1.0))
+    monkeypatch.setenv("CAPYBASE_REPAIR_REGISTRY", str(shared))
+
+    # the consumer loads from the OVERRIDE, not the sessions root
+    stub = _Stub(tmp_path / "sessions" / "s1")
+    assert len(Orchestrator._repair_registry(stub)) == 1
+    assert stub.events[0][1]["entries"] == 1
+
+    # the promotion driver writes into the OVERRIDE too — this repo's
+    # corpus promotes its own shape beside the shared one
+    sessions = tmp_path / "sessions"
+    (sessions / "s1").mkdir(parents=True)
+    store = ExperienceStore(sessions / "s1" / "experience.jsonl")
+    for i, pair in enumerate(_PAIRS):
+        store.append(_record(i, pair))
+    Orchestrator._promote_repair_rules(stub)
+    loaded = RuleRegistry(shared).load()
+    assert len(loaded) == 2    # the shared rule + the newly promoted
+    assert {e.pattern_old for e in loaded} == {
+        "legacy_fetch($v2)", "compute($v2, $v4)"}

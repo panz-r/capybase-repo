@@ -5735,6 +5735,23 @@ def _has_undeclared_side_local_identifier(
     return None
 
 
+def _repair_registry_path_for(session_root) -> Path:
+    """CX2: the promoted-rule registry's durable location — the
+    SESSIONS ROOT by default (the parent of every session dir of the
+    repo: per-repo, because the same codebase's recurring migrations
+    are the coherent learning unit), or an explicit
+    CAPYBASE_REPAIR_REGISTRY path for a SHARED corpus (the harvest
+    driver's mechanism for one registry across cases; a shared rule
+    still fires only where the relevance gate matches and verify_plan
+    judges — sharing PROMOTED rules, never raw experience)."""
+    import os
+
+    override = os.environ.get("CAPYBASE_REPAIR_REGISTRY", "")
+    if override:
+        return Path(override)
+    return Path(session_root).parent / "repair_rules.jsonl"
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -12160,6 +12177,12 @@ class Orchestrator:
                 step_index=self.step,
                 git_head_after=head_after,
             )
+        # CX2: the flywheel turns — the aggregate corpus (this
+        # session's accepted repairs + every sibling's) mines and
+        # promotes into the durable registry. Fail-open and guarded
+        # against double-run; nothing here can affect the completed
+        # rebase's verdict.
+        self._promote_repair_rules()
         self._summarize(last)
         if last and last.escalated:
             # Enrich the summary bundle from the step's outcomes so the human
@@ -25032,9 +25055,9 @@ class Orchestrator:
         error = ""
         try:
             from capybase.mining import RuleRegistry
-            path = (self.journal.paths.root.parent /
-                    "repair_rules.jsonl")
-            entries = RuleRegistry(path).load()
+            entries = RuleRegistry(
+                _repair_registry_path_for(
+                    self.journal.paths.root)).load()
         except Exception as exc:  # noqa: BLE001 — the registry is
             error = str(exc)[:160]    # best-effort, never a gate
         self._repair_registry_cache = entries
@@ -25043,6 +25066,42 @@ class Orchestrator:
             {"entries": len(entries), "error": error},
             step_index=self.step)
         return entries
+
+    def _promote_repair_rules(self):
+        """CX2: the flywheel's PRODUCTION side — turn accumulated
+        repair experience into promoted registry rules. run_pipeline
+        over the AGGREGATE (this session's store + every sibling
+        session's under the sessions root), appending into the durable
+        repair_rules.jsonl beside them; the deduped load makes the
+        re-run idempotent for consumers. THE LAW unchanged: an LLM may
+        PROPOSE rules, only the deterministic pipeline PROMOTES.
+        Fail-open: a promotion failure must never mar a completed
+        session — but it is OBSERVABLE (S29-297)."""
+        if getattr(self, "_repair_rules_promotion_done", False):
+            return
+        self._repair_rules_promotion_done = True
+        try:
+            from capybase.experience import ExperienceStore
+            from capybase.mining import RuleRegistry, run_pipeline
+            sessions_root = self.journal.paths.root.parent
+            records = ExperienceStore.load_aggregate(sessions_root)
+            if not records:
+                return    # nothing learned yet — the registry load's
+                # own telemetry covers the absence
+            report = run_pipeline(records, RuleRegistry(
+                _repair_registry_path_for(self.journal.paths.root)))
+            self.journal.emit(
+                "repair_rules_promoted",
+                {"records": len(records),
+                 "candidates": report["candidates"],
+                 "promoted": len(report["promoted"]),
+                 "declined": len(report["declined"])},
+                step_index=self.step)
+        except Exception as exc:  # noqa: BLE001 — fail-open, but
+            self.journal.emit(    # OBSERVABLE
+                "repair_rules_promoted",
+                {"error": str(exc)[:160]},
+                step_index=self.step)
 
     def _portfolio_chooser(self):
         """P63: the portfolio's tie-breaker — the model CHOOSES among
