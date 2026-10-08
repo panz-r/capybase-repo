@@ -227,8 +227,16 @@ class EvidenceRecord:
     shares (a compiler run, a mapping pass, one model invocation) —
     EF4's correlation identity; witnesses are counted per GROUP,
     never per record.
-    source_fingerprint/scope: WHAT it was computed against (EF-B's
-    freshness law consumes these; here they ride).
+    source_fingerprint/scope: WHAT it was computed against. THE
+    CONTRACT (EF-B's freshness law): with EXACTLY ONE scope entry,
+    source_fingerprint IS that entry's observed fingerprint (the
+    composite baseline-style producers); anything finer-grained
+    uses the raw_details scope_fingerprints map. The inference errs
+    conservative — a mismatched or unknown current value can only
+    STALE or UNVERIFIED a record, never grant freshness it did not
+    earn (a wrongly-FRESH record would require the CALLER to feed
+    the same wrong value into current, which is the caller's error
+    to make visibly).
     raw_details: producer-specific context, JSON-safe.
 
     NOTE: not hashable (raw_details may carry dicts) — identity is

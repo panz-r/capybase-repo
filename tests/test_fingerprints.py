@@ -254,3 +254,72 @@ def test_model_proposals_stay_context_under_the_law():
     fab.observe(model, claims=[c])
     assert fab.claim_state(
         c, current={"tree:abc": "fp1"}) == ClaimState.UNKNOWN
+
+
+def test_toolchain_join_matches_the_seed_method(monkeypatch):
+    """The REAL cross-implementation pin for seed 5 (the review
+    promoted the hand-written expectation): drive the orchestrator's
+    actual _toolchain_fingerprint with faked probes — including a
+    whitespace-padded stdout, so the strip semantics are exercised —
+    and require byte-equality with the canonical join."""
+    import subprocess
+    from types import SimpleNamespace
+
+    from capybase.orchestrator import Orchestrator
+
+    fake = {
+        ("cargo", "rustc", "--version"):
+            "cargo 1.74.0 (asd 1234)\nrelease 1.74",
+        ("gcc", "-dumpfullversion"): "  12.3.0  \n",
+        ("python3", "--version"): "Python 3.11.2\n",
+    }
+    real_run = subprocess.run
+
+    def _fake_run(cmd, **_kw):
+        out = fake.get(tuple(cmd))
+        if out is None:
+            return SimpleNamespace(returncode=1, stdout="", stderr="")
+        return SimpleNamespace(returncode=0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    seed_fp = Orchestrator._toolchain_fingerprint(SimpleNamespace())
+    first_lines = [fake[tuple(p)].strip().splitlines()[0]
+                   for p in (("cargo", "rustc", "--version"),
+                             ("gcc", "-dumpfullversion"),
+                             ("python3", "--version"))]
+    assert seed_fp == toolchain_join(first_lines)
+    assert seed_fp == ("cargo 1.74.0 (asd 1234) | 12.3.0 "
+                       "| Python 3.11.2")
+    # a failed probe contributes NOTHING (the seed skips, the
+    # canonical drops blanks — equivalence preserved)
+    monkeypatch.setattr(subprocess, "run",
+                        lambda cmd, **_kw: SimpleNamespace(
+                            returncode=1, stdout="", stderr=""))
+    stub = SimpleNamespace()
+    assert Orchestrator._toolchain_fingerprint(stub) == ""
+    assert toolchain_join([]) == ""
+
+
+def test_the_composite_form_errs_conservative():
+    """A single-scope record whose source_fingerprint was set by an
+    uninformed producer habit: the inferred check can only STALE or
+    UNVERIFY (authority withheld — the safe direction); it can never
+    grant FRESHNESS the record did not declare, because FRESH
+    requires the current value to EQUAL the declared one."""
+    ref = EntityRef.parse("tree:abc")
+    sloppy = EvidenceRecord(
+        id="e1", producer="p", assertion="a",
+        polarity=POLARITY_SUPPORT, evidence_class=CLASS_PROOF,
+        subjects=(ref,), scope=(ref,),
+        source_fingerprint="a-toolchain-fp-not-a-tree-fp")
+    # the honest current tree fingerprint differs -> STALE (authority
+    # withheld, visibly)
+    assert freshness(sloppy, {"tree:abc": "real-tree-fp"}) == STALE
+    # the current state does not know the entry -> UNVERIFIED
+    assert freshness(sloppy, {}) == UNVERIFIED
+    fab = Fabric()
+    c = fab.declare("MAPS_TO", EntityRef.parse("region:R1"),
+                    EntityRef.parse("region:R2"))
+    fab.observe(sloppy, claims=[c])
+    assert fab.claim_state(c, current={"tree:abc": "real-tree-fp"}) \
+        == ClaimState.UNKNOWN
