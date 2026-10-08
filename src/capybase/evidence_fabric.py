@@ -39,12 +39,18 @@ EF8's Decision — the versioned decision trace (result, policy name
 WHAT IS DELIBERATELY NOT HERE: the domain policies (EF6 — typed
     MappingPolicy/TransportPolicy/...; claim_state's establishing
     default is the substrate's floor, not a domain judgment), the
-    fingerprint service (EF13), freshness/staleness (EF12 — the
-    scope/source_fingerprint fields exist, the invalidation law is
-    EF-B's), the journal event vocabulary (EF14), and every adapter
-    (EF-D..EF-H). Nothing in production consumes the fabric yet —
-    by the migration plan, adapters land per domain with
-    legacy-agrees-with-fabric as the gate.
+    fingerprint service's remaining types (EF13 — each lands WITH
+    its producer), the domain adapters (EF-D..EF-H), replay (EF9),
+    shadow evaluation (EF10), explain (EF15), and counterfactual
+    reports (EF16). The JOURNAL EVENT REPRESENTATION (EF14) IS here:
+    the event vocabulary (claim_created / evidence_observed /
+    decision_made), the injectable recorder, and the tolerant
+    journal reader that rebuilds a fabric — EF9's offline replay
+    stands on the reader. CLAIM_UPDATED is deliberately absent: the
+    claim state is always COMPUTED from attached evidence (never
+    journaled as summary state — EF14's own law); if a domain ever
+    needs to retract or re-scope a claim, that is a new act with
+    its own event, added deliberately.
 """
 
 from __future__ import annotations
@@ -52,6 +58,27 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# EF-C (EF14's representation): the journal event vocabulary
+# ---------------------------------------------------------------------------
+
+#: The fabric's acts as journal events — the adapter wires its
+#: session journal's emit as the Fabric's recorder and every act is
+#: durable; EF9's offline replay rebuilds from these lines WITHOUT
+#: rerunning git/compilers/tests/models. The payload shapes ARE the
+#: contract (pinned by the round trip): claim_created carries the
+#: [predicate, subject, object] triple; evidence_observed carries
+#: the full EvidenceRecord dict plus the claim keys it attached to
+#: (all-or-nothing per event); decision_made carries Decision's
+#: dict. CLAIM state is NEVER journaled — it is computed (EF14's
+#: "no summary state" law, held by omission).
+EVENT_CLAIM_CREATED = "claim_created"
+EVENT_EVIDENCE_OBSERVED = "evidence_observed"
+EVENT_DECISION_MADE = "decision_made"
+FABRIC_EVENT_TYPES = frozenset({EVENT_CLAIM_CREATED,
+                                EVENT_EVIDENCE_OBSERVED,
+                                EVENT_DECISION_MADE})
 
 # ---------------------------------------------------------------------------
 # EF1: EntityRef — the common key format + the kind registry
@@ -421,7 +448,13 @@ class Fabric:
       never establish or refute under the default table (EF7)
     """
 
-    def __init__(self):
+    def __init__(self, recorder=None):
+        """``recorder`` (EF-C): an optional callable
+        ``(event_type, payload)`` invoked on every act — the adapter
+        wires its session journal's emit (adding step_index in the
+        closure) and the fabric's acts become durable events with
+        zero fabric-side journal knowledge."""
+        self._recorder = recorder
         self._records: dict[str, EvidenceRecord] = {}
         self._claims: dict[tuple[str, str, str], Claim] = {}
         self._attachments: dict[tuple[str, str, str],
@@ -431,13 +464,18 @@ class Fabric:
 
     def declare(self, predicate: str, subject, obj) -> Claim:
         """Create (or return) the claim. Idempotent — declaring an
-        existing claim attaches nothing and resets nothing."""
+        existing claim attaches nothing and resets nothing. Under a
+        recorder, only the FIRST declaration journals claim_created
+        (a re-declaration is a no-op, not an event)."""
         s = EntityRef.coerce(subject)
         o = EntityRef.coerce(obj)
         if s is None or o is None or not predicate:
             raise ValueError(
                 "a claim needs a predicate and two parseable refs")
         claim = Claim(predicate=predicate, subject=s, obj=o)
+        if claim.key not in self._claims and self._recorder:
+            self._recorder(EVENT_CLAIM_CREATED,
+                           {"claim": [predicate, s.text, o.text]})
         self._claims.setdefault(claim.key, claim)
         self._attachments.setdefault(claim.key, set())
         return self._claims[claim.key]
@@ -445,6 +483,15 @@ class Fabric:
     def claim(self, key) -> Claim | None:
         k = _claim_key(key)
         return self._claims.get(k)
+
+    def declared(self, key) -> bool:
+        """Whether the claim exists in this fabric — the reader's
+        pre-check (an evidence event for an undeclared claim skips
+        WHOLE: the record must not land contextless)."""
+        try:
+            return _claim_key(key) in self._claims
+        except ValueError:
+            return False
 
     @property
     def claims(self) -> tuple[Claim, ...]:
@@ -458,7 +505,9 @@ class Fabric:
         """Append one observation and attach it to claims. The
         duplicate law: an id already observed is a NO-OP (the first
         observation stands; re-observing is replay, not new
-        evidence)."""
+        evidence) — though its ATTACHMENTS still apply (attaching an
+        existing record to new claims is linkage replay, legitimate
+        and journaled)."""
         self._records.setdefault(record.id, record)
         for c in claims:
             k = _claim_key(c)
@@ -467,6 +516,11 @@ class Fabric:
                     f"claim {k} not declared — declare before "
                     f"attaching evidence")
             self._attachments[k].add(record.id)
+        if self._recorder:
+            self._recorder(EVENT_EVIDENCE_OBSERVED, {
+                "record": record.to_dict(),
+                "claims": [list(_claim_key(c))
+                           for c in claims]})
 
     def record(self, record_id: str) -> EvidenceRecord | None:
         return self._records.get(record_id)
@@ -615,6 +669,105 @@ class Fabric:
         except (OSError, json.JSONDecodeError):
             return cls()
         return cls.from_dict(d) if isinstance(d, dict) else cls()
+
+    # -- the journal reader (EF14's representation, EF9's substrate) ---
+
+    @classmethod
+    def from_events(cls, events) -> "Fabric":
+        """Rebuild a fabric from (event_type, payload) pairs — the
+        journal replay. TOLERANT, ALL-OR-NOTHING PER EVENT: a
+        wrong-shaped payload skips the event; an evidence_observed
+        whose claims were never declared (a lost claim_created line)
+        skips WHOLE (a contextless record is not evidence); unknown
+        event types pass through ignored (the journal carries many
+        kinds — the fabric reads only its own). Replaying a stream
+        TWICE is the duplicate law — the same fabric, by
+        construction."""
+        fab = cls()
+        for et, payload in events:
+            if not isinstance(payload, dict):
+                continue
+            if et == EVENT_CLAIM_CREATED:
+                triple = payload.get("claim")
+                if not isinstance(triple, list) or len(triple) != 3:
+                    continue
+                try:
+                    fab.declare(str(triple[0]), str(triple[1]),
+                                str(triple[2]))
+                except ValueError:
+                    continue
+            elif et == EVENT_EVIDENCE_OBSERVED:
+                rd = payload.get("record")
+                rec = EvidenceRecord.from_dict(rd) \
+                    if isinstance(rd, dict) else None
+                if rec is None:
+                    continue
+                # an ABSENT/empty claims list is legitimate (context
+                # rides unattached); a MALFORMED one is corrupt and
+                # skips whole — the two must not conflate
+                raw_claims = payload.get("claims")
+                if raw_claims is None:
+                    raw_claims = []
+                claims: list[tuple[str, str, str]] = []
+                if not isinstance(raw_claims, list):
+                    continue
+                malformed = False
+                for k in raw_claims:
+                    if not isinstance(k, list) or len(k) != 3:
+                        malformed = True
+                        break
+                    claims.append((str(k[0]), str(k[1]), str(k[2])))
+                if malformed:
+                    continue
+                # skip WHOLE on undeclared claims — the record must
+                # not land contextless (observe registers before it
+                # raises, so the check comes first)
+                if claims and not all(fab.declared(k)
+                                      for k in claims):
+                    continue
+                try:
+                    fab.observe(rec, claims=claims)
+                except KeyError:
+                    continue
+            # decision_made and every non-fabric event: audit trail,
+            # not fabric state
+        return fab
+
+    @classmethod
+    def from_journal(cls, path) -> "Fabric":
+        """Read a session journal (JSONL, one JournalEvent per line)
+        and rebuild the fabric its fabric-events describe. Tolerant:
+        corrupt lines and non-fabric events skip — an audit must
+        never crash over the journal it reads."""
+        p = Path(path)
+        if not p.exists():
+            return cls()
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return cls()
+        events: list[tuple[str, object]] = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(d, dict) or "event_type" not in d:
+                continue
+            events.append((str(d["event_type"]), d.get("payload")))
+        return cls.from_events(events)
+
+
+def emit_decision(recorder, decision: Decision) -> None:
+    """EF-C: journal a DECISION — the adapter's one-liner. The
+    decision is not fabric state (nothing derives from it inside the
+    fabric); it is the audit trail EF9 replays offline and EF10
+    shadow-compares, so it rides the same recorder the acts use."""
+    if recorder:
+        recorder(EVENT_DECISION_MADE, decision.to_dict())
 
 
 def _claim_key(value) -> tuple[str, str, str]:

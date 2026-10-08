@@ -390,3 +390,122 @@ def test_reads_tolerant_writes_loud():
         == ClaimState.UNKNOWN
     assert fab.evidence_for(("NOPE", "change:C1", "change:C2")) == ()
     assert fab.witnesses(("NOPE", "change:C1", "change:C2")) == ()
+
+
+# --- EF-C (S29-255): the journal event representation ------------------
+
+def _journaled_evolution():
+    """The duckdb fixture with a recorder capturing every act — the
+    adapter's wiring (journal.emit in a closure)."""
+    events: list[tuple[str, dict]] = []
+    fab = Fabric(recorder=lambda et, p: events.append((et, p)))
+    claim = fab.declare("EVOLVED_TO", _ref("symbol", "foo"),
+                        _ref("symbol", "bar"))
+    fab.observe(_rec("e1", cls=CLASS_DIRECT_OBSERVATION,
+                     group="compiler-run:abc"), claims=[claim])
+    fab.observe(_rec("e6", polarity=POLARITY_CONTRADICT,
+                     cls=CLASS_DIRECT_OBSERVATION,
+                     group="git-analysis:42"), claims=[claim])
+    fab.observe(_rec("e5", cls=CLASS_ADVISORY, producer="model",
+                     group="model-invocation:xyz"), claims=[])
+    return fab, claim, events
+
+
+def test_the_round_trip_events_to_fabric():
+    fab, claim, events = _journaled_evolution()
+    kinds = [e for e, _p in events]
+    assert kinds == ["claim_created", "evidence_observed",
+                     "evidence_observed", "evidence_observed"]
+    rebuilt = Fabric.from_events(events)
+    assert rebuilt.claim_state(claim) == fab.claim_state(claim)
+    assert rebuilt.witnesses(claim) == fab.witnesses(claim)
+    assert str(rebuilt.to_dict()) == str(fab.to_dict())
+    # the attachment payloads carry claim KEYS, all-or-nothing
+    assert events[1][1]["claims"] == [["EVOLVED_TO",
+                                       "symbol:foo", "symbol:bar"]]
+    assert events[3][1]["claims"] == []    # unattached context rides
+
+
+def test_the_journal_file_round_trip(tmp_path):
+    """Real journal LINES (the JournalEvent wrapper shape: seq,
+    timestamp, session_id, event_type, payload) rebuild the fabric —
+    EF9's substrate: replay from the journal alone."""
+    import json as _json
+
+    _fab, claim, events = _journaled_evolution()
+    journal = tmp_path / "journal.jsonl"
+    lines = []
+    for i, (et, payload) in enumerate(events):
+        lines.append(_json.dumps({
+            "seq": i + 1, "timestamp": "2026-10-07T00:00:00",
+            "session_id": "s1", "event_type": et,
+            "payload": payload}))
+    # non-fabric events interleave — the fabric reads only its own
+    lines.insert(1, _json.dumps({
+        "seq": 99, "timestamp": "2026-10-07T00:00:00",
+        "session_id": "s1", "event_type": "step_started",
+        "payload": {"step": 0}}))
+    lines.append("corrupt line, skipped")
+    journal.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    rebuilt = Fabric.from_journal(journal)
+    assert rebuilt.claim_state(claim) == ClaimState.CONTESTED
+    assert rebuilt.witnesses(claim) == ("compiler-run:abc",)
+    assert rebuilt.witnesses(
+        claim, polarity=POLARITY_CONTRADICT) == ("git-analysis:42",)
+    assert len(rebuilt.records) == 3    # e5 rides unattached
+
+
+def test_replaying_the_stream_twice_is_the_duplicate_law():
+    _fab, _claim, events = _journaled_evolution()
+    once = Fabric.from_events(events)
+    twice = Fabric.from_events(events + events)
+    assert str(once.to_dict()) == str(twice.to_dict())
+
+
+def test_redeclaration_journals_nothing():
+    events: list[tuple[str, dict]] = []
+    fab = Fabric(recorder=lambda et, p: events.append((et, p)))
+    c = fab.declare("MAPS_TO", _ref("region", "R1"),
+                    _ref("region", "R2"))
+    fab.declare("MAPS_TO", _ref("region", "R1"), _ref("region", "R2"))
+    assert len(events) == 1    # only the FIRST declaration journals
+    assert c.key in [tuple(events[0][1]["claim"])]
+
+
+def test_the_lost_claim_created_line_skips_whole():
+    """Tolerance at the reader: an evidence_observed whose claim was
+    never declared (the claim_created line lost) skips WHOLE — a
+    contextless record is not evidence; the unattached ones still
+    ride."""
+    _fab, _claim, events = _journaled_evolution()
+    orphan = ("evidence_observed", {
+        "record": _rec("e9", cls=CLASS_PROOF, group="g").to_dict(),
+        "claims": [["EVOLVED_TO", "symbol:nope", "symbol:nada"]]})
+    rebuilt = Fabric.from_events(events + [orphan])
+    assert len(rebuilt.records) == 3    # e9 skipped whole
+    assert rebuilt.claim(("EVOLVED_TO", "symbol:nope",
+                          "symbol:nada")) is None
+    # and a wrong-shaped claim list also skips whole
+    bad = ("evidence_observed", {
+        "record": _rec("e10", cls=CLASS_PROOF).to_dict(),
+        "claims": [["ONLY_TWO"]]})
+    rebuilt2 = Fabric.from_events(events + [bad])
+    assert len(rebuilt2.records) == 3
+
+
+def test_emit_decision_rides_the_recorder():
+    from capybase.evidence_fabric import emit_decision
+    events: list[tuple[str, dict]] = []
+    emit_decision(lambda et, p: events.append((et, p)), Decision(
+        result="TRANSPORT_ALLOWED", policy_name="TransportPolicy",
+        policy_version="4",
+        input_claims=(("MAPS_TO", "region:R17", "region:R82"),),
+        evidence_ids=("e17",), rule_path="transport/v4:proof"))
+    assert len(events) == 1
+    et, payload = events[0]
+    assert et == "decision_made"
+    assert Decision.from_dict(payload).result == "TRANSPORT_ALLOWED"
+    # a None recorder is a no-op (the adapter may be absent)
+    emit_decision(None, Decision(
+        result="x", policy_name="p", policy_version="1",
+        input_claims=(), evidence_ids=(), rule_path="r"))
