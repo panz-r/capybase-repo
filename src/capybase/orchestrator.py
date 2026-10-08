@@ -10614,6 +10614,43 @@ class Orchestrator:
             # must read DEFERRED over the same evidence offline
             self._emit_plan_fabric(plan, report, stopped,
                                    legacy_rescued=False)
+            # RP18: the residual handoff — the declined plan's
+            # residual clusters become the EXISTING resolver's
+            # input: computed here (no relations mined pre-resolver
+            # — the clusters coalesce on shared proven symbols
+            # when the causal loop's relations ride along, a later
+            # seam), journaled per cluster, and stashed for the
+            # unit-flow attachment
+            try:
+                from capybase.residual_cluster import (
+                    build_residual_clusters,
+                )
+                clusters = build_residual_clusters(
+                    plan, obligations)
+                self._step_residual_clusters = {
+                    "stopped": stopped, "clusters": clusters}
+                for c in clusters:
+                    self._shadow_emit(
+                        "residual_cluster",
+                        {"commit": stopped, "key": c.key,
+                         "obligations": c.obligation_ids,
+                         "files": c.files,
+                         "sections": {
+                             "declarations": len(c.declarations),
+                             "definitions": len(c.definitions),
+                             "callers": len(c.callers),
+                             "imports": len(c.imports),
+                             "mapped_regions":
+                                 len(c.mapped_regions),
+                             "evolution": len(c.evolution),
+                             "related": len(c.related_obligations),
+                         },
+                         "reasons": c.reasons}, self.step)
+            except Exception as exc:  # noqa: BLE001 — the handoff
+                self._shadow_emit(   # is evidence, never a gate
+                    "replay_plan_error",
+                    {"stage": "residual_handoff",
+                     "error": str(exc)[:200]}, self.step)
             return _decline("not_fully_verified", states=counts)
 
         # RP12: the records ride the RESCUE decision (the
@@ -11256,6 +11293,60 @@ class Orchestrator:
             self._shadow_emit("patch_map_error",
                               {"stage": "partial",
                                "error": str(exc)[:200]}, self.step)
+
+    def _attach_residual_clusters(self, units) -> None:
+        """RP18 (the integration arc): attach the declined plan's
+        residual-cluster evidence to the resolver's units — the
+        cluster's seven sections + the per-obligation reasons under
+        structural_metadata["residual_cluster"], ADDITIVE (an
+        existing entry is never overwritten; the P16 bridge's
+        discipline). The stash belongs to THIS stop (a stale stash
+        attaches nothing). Fail-open: the evidence is a bonus."""
+        stash = getattr(self, "_step_residual_clusters", None)
+        if not stash:
+            return
+        try:
+            stopped = self.git.rebase_stopped_sha()
+            if not stopped or stash.get("stopped") != stopped:
+                return
+            by_path: dict[str, list] = {}
+            for c in stash["clusters"]:
+                payload = {
+                    "key": c.key,
+                    "obligations": list(c.obligation_ids),
+                    "files": list(c.files),
+                    "declarations": [list(x) for x in c.declarations],
+                    "definitions": [list(x) for x in c.definitions],
+                    "callers": [[p, list(s)] for p, s in c.callers],
+                    "imports": [list(x) for x in c.imports],
+                    "mapped_regions": [[p, list(a), list(b)]
+                                       for p, a, b
+                                       in c.mapped_regions],
+                    "evolution": [[o, n, list(e)]
+                                  for o, n, e in c.evolution],
+                    "related": list(c.related_obligations),
+                    "reasons": dict(c.reasons),
+                }
+                for path in c.files:
+                    by_path.setdefault(path, []).append(payload)
+            n = 0
+            for u in units:
+                for payload in by_path.get(u.path, ()):
+                    md = getattr(u, "structural_metadata", None)
+                    if md is None:
+                        continue
+                    md.setdefault("residual_cluster",
+                                  []).append(payload)
+                    n += 1
+            if n:
+                self._shadow_emit(
+                    "residual_cluster_attached",
+                    {"commit": stopped, "units": n}, self.step)
+        except Exception as exc:  # noqa: BLE001 — fail-open
+            self._shadow_emit(
+                "replay_plan_error",
+                {"stage": "residual_attach",
+                 "error": str(exc)[:200]}, self.step)
 
     def _attach_patch_map_evidence(self, units) -> None:
         """P16 (the M3 arc): the bridge — attach the mapped (P, T, R)
@@ -12516,6 +12607,7 @@ class Orchestrator:
         while True:
             self.step += 1
             self._step_plan_rescues = []
+            self._step_residual_clusters = None
             head_before = self.git.head_oid()
             self.journal.emit(
                 "step_started",
@@ -22488,6 +22580,12 @@ class Orchestrator:
             # could not express. Never replaces the git view; absent
             # when the layer is kill-switched.
             self._attach_patch_map_evidence(units)
+            # RP18: the residual handoff — the planner's residual
+            # cluster evidence rides the units of its paths as
+            # ADDITIVE structured input (P70's hypotheses at
+            # cluster scale: the seven sections + the reasons);
+            # absent when the planner declined nothing
+            self._attach_residual_clusters(units)
             for u in units:
                 self.journal.emit(
                     "conflict_unit_extracted",
