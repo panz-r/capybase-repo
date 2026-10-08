@@ -160,3 +160,27 @@ def test_the_records_scope_to_the_stop_ef12():
         assert fab.claim_state(key, current=other) == \
             ClaimState.UNKNOWN
     assert all(freshness(r, other) == "STALE" for r in fab.records)
+
+
+# --- the EF-D review's pin (S29-313t) -----------------------------------
+
+def test_the_fabric_acts_are_absent_under_the_kill_switch():
+    """The M3 doctrine, extended to the fabric: _try_partial_transport
+    early-returns before ANY work when the transport is disabled —
+    no fabric events, no parity event, nothing. The hook inherits
+    the guard by construction (it sits after the early return);
+    pinned so a future reordering cannot quietly emit fabric acts
+    for a disabled subsystem."""
+    from types import SimpleNamespace
+
+    from capybase.orchestrator import Orchestrator
+
+    events: list[tuple[str, dict]] = []
+    stub = SimpleNamespace(
+        _patch_map_transport_enabled=lambda: False,
+        journal=SimpleNamespace(
+            emit=lambda et, p, step_index=None:
+                events.append((et, p))),
+        step=1)
+    Orchestrator._try_partial_transport(stub, None)
+    assert events == []
