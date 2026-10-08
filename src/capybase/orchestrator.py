@@ -24664,7 +24664,8 @@ class Orchestrator:
                         diagnostics=problem.diagnostics,
                         chooser=self._portfolio_chooser(),
                         emit=lambda et, payload: self.journal.emit(
-                            et, payload, step_index=self.step))
+                            et, payload, step_index=self.step),
+                        registry=self._repair_registry())
                     origin = "deterministic"
                     if not apps:
                         apps = self._causal_model_repair(
@@ -25014,6 +25015,34 @@ class Orchestrator:
                 {"profile": profile.as_dict(), "routing": routing},
                 step_index=self.step)
         return profile, routing
+
+    def _repair_registry(self):
+        """CX1: the promoted-rule registry — the flywheel's durable
+        side. One JSONL under the sessions root (the parent of every
+        session dir of this repo — the corpus location CX2's aggregate
+        driver formalizes), so TODAY's session's promoted rules are
+        visible to TOMORROW's fresh cases. Fail-open: a missing or
+        corrupt registry repairs nothing (the tolerant reader skips
+        bad lines by design), and the load is OBSERVABLE — the S29-297
+        lesson, a fail-open must never be silent. Cached per run."""
+        cached = getattr(self, "_repair_registry_cache", None)
+        if cached is not None:
+            return cached
+        entries: list = []
+        error = ""
+        try:
+            from capybase.mining import RuleRegistry
+            path = (self.journal.paths.root.parent /
+                    "repair_rules.jsonl")
+            entries = RuleRegistry(path).load()
+        except Exception as exc:  # noqa: BLE001 — the registry is
+            error = str(exc)[:160]    # best-effort, never a gate
+        self._repair_registry_cache = entries
+        self.journal.emit(
+            "repair_registry_load",
+            {"entries": len(entries), "error": error},
+            step_index=self.step)
+        return entries
 
     def _portfolio_chooser(self):
         """P63: the portfolio's tie-breaker — the model CHOOSES among

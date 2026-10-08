@@ -269,6 +269,50 @@ class RuleRegistry:
         return out
 
 
+_REGISTRY_VAR_RE = re.compile(r"\$v\d+")
+_ANY_VAR_RE = re.compile(r"\$([A-Za-z_]\w*)")
+
+
+def entry_pattern(entry):
+    """CX1: the registry entry as an EXECUTABLE P62 pattern — the
+    consumer-side adapter (families.apply_pattern executes the result;
+    the mining grammar's $vN variables are exactly the pattern layer's
+    capture names). (pattern | None, reason).
+
+    Rails: the entry's variables stay inside the $vN grammar (the
+    pattern layer's $recv/$aN semantics belong to families, not to
+    mined rules); every new-side variable needs an old-side capture
+    source (a WRAPPER-shaped rule would invent content the evidence
+    does not determine); each side keeps a literal anchor
+    (normalize_group guarantees it for pipeline-promoted entries — a
+    hand-added registry line gets the same check, never trust)."""
+    from capybase.families import TransformationPattern
+    po, pn = entry.pattern_old, entry.pattern_new
+    for side in (po, pn):
+        bad = sorted(n for n in _ANY_VAR_RE.findall(side)
+                     if not re.fullmatch(r"v\d+", n))
+        if bad:
+            return None, (f"variable ${bad[0]} outside the mining "
+                          "$vN grammar")
+        if not any(part for part in _REGISTRY_VAR_RE.split(side)):
+            return None, "no literal anchor on one side"
+    olds = set(_REGISTRY_VAR_RE.findall(po))
+    news = set(_REGISTRY_VAR_RE.findall(pn))
+    if news - olds:
+        v = sorted(news - olds)[0]
+        return None, (f"${v} appears only on the new side — the rule "
+                      "would invent content the evidence does not "
+                      "determine")
+    return TransformationPattern(
+        kind="REGISTRY", old=po, new=pn, symbol="",
+        variables=tuple(sorted(v[1:] for v in olds)),
+        source=(f"promoted registry rule {po!r} -> {pn!r} "
+                f"(mechanism {entry.mechanism}, support "
+                f"{entry.support}, consistency "
+                f"{entry.consistency:.2f})"),
+        family_old=po, family_new=pn), ""
+
+
 def run_pipeline(records, registry: RuleRegistry, *,
                  min_support: int = DEFAULT_MIN_SUPPORT,
                  min_consistency: float = DEFAULT_MIN_CONSISTENCY) \

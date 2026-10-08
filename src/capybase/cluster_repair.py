@@ -16,6 +16,13 @@ M2 edit-derived rename propagation — the top attributed edit IS a
 M3 declaration injection (the micro-CEGIS C1 doctrine, cluster-scoped):
    an undeclared identifier whose injectable declaration exists in the
    cluster's target-side or sibling texts gets the declaration inserted.
+M4 evidence-gated transformation families (P61/P62) — the candidate's
+   OWN attributed edits demonstrate the transformation the stale site
+   needs; proven families (or their generalized patterns) apply.
+M5 the promoted registry (CX1) — rules the mining pipeline promoted
+   from accumulated repair experience apply through the same pattern
+   layer; the flywheel's consumer side (the obligation guard and the
+   plan verifier still judge).
 
 Every application is typed (file, new_text, mechanism, evidence,
 changed sites), conservative (whole-word, unambiguous, cluster files
@@ -33,6 +40,11 @@ from capybase.repair_graph import RepairCluster, language_for
 MECH_SUBSTITUTION = "diagnostic_suggested_substitution"
 MECH_RENAME = "edit_rename_propagation"
 MECH_INJECTION = "declaration_injection"
+
+#: CX1: the registry stage consults at most this many promoted entries
+#: per cluster (a pathological registry must not become a scan cost —
+#: entries load in file order, the cap is deterministic).
+REGISTRY_MAX_ENTRIES = 64
 
 #: gcc/clang ("did you mean 'X';?") and python's runtime form
 #: ("Did you mean: 'X'?") — capital, colon, optional spacing.
@@ -277,12 +289,15 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                             candidate_texts: dict[str, str],
                             target_texts: dict[str, str],
                             diagnostics: list, chooser=None,
-                            emit=None) -> list[RepairApplication]:
+                            emit=None, registry=None) \
+        -> list[RepairApplication]:
     """The deterministic first shot over the cluster. Returns zero or
     more applications; an empty list is an honest decline (the model
     task is P36's, only when determinism cannot). ``chooser`` is the
     P63 tie-breaker (the model choosing among grounded options) and
-    ``emit`` the journal callback for the portfolio's resolutions."""
+    ``emit`` the journal callback for the portfolio's resolutions.
+    ``registry`` is CX1's promoted-rule list (the flywheel's consumer
+    side — None keeps the stage absent, the pre-CX1 behavior)."""
     apps: list[RepairApplication] = []
     diag = next((d for i, d in enumerate(diagnostics)
                  if f"D{i}:{d.path or '?'}:{(d.symbol or '')[:40]}"
@@ -467,6 +482,83 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                         changed_lines=changed, rewrites=pairs)],
                     shape=(fam.old, fam.new)))
         apps = resolve_portfolio(hyps, chooser=chooser, emit=emit)
+
+    # --- M5 (CX1): the PROMOTED registry — the flywheel's consumer ----
+    # today's model repair IS tomorrow's deterministic mechanism: rules
+    # the mining pipeline promoted are PROVEN transformations (mined
+    # from accepted repairs, replayed, deterministically promoted), and
+    # they apply at the cluster's diagnostic sites through P62's
+    # pattern layer. This stage only PROPOSES — the obligation guard
+    # and verify_plan still judge downstream, exactly as for M1-M4.
+    if not apps and registry:
+        from capybase.families import apply_pattern
+        from capybase.mining import entry_pattern
+        diag_paths = {d.path for d in diagnostics if d.path}
+        root_syms = [d.symbol for d in diagnostics if d.symbol]
+        messages = " ".join(d.message or "" for d in diagnostics)
+        hyps: list[RepairHypothesis] = []
+        fired_meta: dict[int, dict] = {}
+        consulted = 0
+        for entry in list(registry)[:REGISTRY_MAX_ENTRIES]:
+            consulted += 1
+            pat, _why = entry_pattern(entry)
+            if pat is None:
+                continue    # a hand-added line outside the rails — the
+                # tolerant reader's honest skip
+            # relevance: at least one literal word of the rule's old
+            # side must appear in a root symbol or a diagnostic message
+            # (the M4 doctrine — the shape families repair the problem
+            # the diagnostics NAME, never a bystander rewrite)
+            words = {w for part in re.split(r"\$v\d+",
+                                            entry.pattern_old)
+                     for w in re.findall(r"\w+", part)}
+            related = any(re.search(rf"\b{re.escape(w)}\b", s)
+                          for w in words for s in root_syms) or \
+                any(re.search(rf"\b{re.escape(w)}\b", messages)
+                    for w in words)
+            if not related:
+                continue
+            for cf in cluster.files:
+                if cf.path not in diag_paths:
+                    continue
+                text = candidate_texts.get(cf.path) or ""
+                new_text, changed, pairs, _why2 = \
+                    apply_pattern(text, pat)
+                if new_text is None:
+                    continue
+                # the registry entry IS the evidence — its provenance
+                # (support, consistency, mechanism) is what makes this
+                # application grounded rather than guessed
+                evidence = (
+                    f"promoted registry rule (support {entry.support}, "
+                    f"consistency {entry.consistency:.2f}, mechanism "
+                    f"{entry.mechanism}): {entry.pattern_old!r} -> "
+                    f"{entry.pattern_new!r}",)
+                app = RepairApplication(
+                    file=cf.path, new_text=new_text,
+                    mechanism=entry.mechanism, evidence=evidence,
+                    changed_lines=changed, rewrites=pairs)
+                fired_meta[id(app)] = {
+                    "file": cf.path, "mechanism": entry.mechanism,
+                    "pattern_old": entry.pattern_old,
+                    "pattern_new": entry.pattern_new,
+                    "support": entry.support,
+                    "consistency": entry.consistency,
+                    "sites": len(pairs)}
+                hyps.append(RepairHypothesis(
+                    mechanism=entry.mechanism, kind="REGISTRY",
+                    rank_key=(1, entry.support, len(evidence)),
+                    evidence=evidence, applications=[app],
+                    shape=(entry.pattern_old, entry.pattern_new)))
+        if emit:
+            emit("registry_rule_stage",
+                 {"entries": consulted, "hypotheses": len(hyps)})
+        apps = resolve_portfolio(hyps, chooser=chooser, emit=emit)
+        if emit:
+            for a in apps:
+                meta = fired_meta.get(id(a))
+                if meta:
+                    emit("registry_rule_applied", meta)
     return apps
 
 def repair_erases_edits(application, edits) -> list[str]:
