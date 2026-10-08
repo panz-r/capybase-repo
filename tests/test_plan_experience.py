@@ -1,0 +1,205 @@
+"""RP14 (M8-L): the flywheel feed — accepted planner replays append
+to the P73 store with ReplayPlanner provenance; P74's miner
+consumes unchanged (the aggregate loader's bar admits the shape).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.candidate_ref import run_candidate_rebase
+from capybase.config import Config
+from capybase.experience import (
+    PROVENANCE_DETERMINISTIC_PROVEN,
+    ExperienceStore,
+    RepairExperience,
+)
+from capybase.patch_map.partial import (
+    ObligationState,
+    PatchObligation,
+)
+from capybase.replay_plan import build_replay_plan
+from capybase.resolution_engine import ResolutionEngine
+
+from tests.conftest import git
+
+
+def _ob(oid, post=("    return 10",), span=(2, 2), path="f.py"):
+    return PatchObligation(
+        obligation_id=oid, path=path, operation="MODIFY",
+        source_span=span, target_span=span,
+        preimage=("    return 1",), postimage=tuple(post),
+        state=ObligationState.RESOLVED_RESIDUAL,
+        replacement=tuple(post))
+
+
+def test_from_replay_plan_shapes_the_example():
+    obligations = [_ob("O1"), _ob("O2", post=("C2",))]
+    plan = build_replay_plan(
+        obligations, source_commit="cafe", target_tree="tree1",
+        satisfied_oids=["O2"],
+        transport_ops={"O1": {"file": "f.py", "span": (2, 2),
+                              "content": ("    return 10",)}})
+    assert plan is not None
+    record = RepairExperience.from_replay_plan(
+        plan, stopped_oid="c0", provider="provider-alpha")
+    assert record.provenance == PROVENANCE_DETERMINISTIC_PROVEN
+    assert record.plan_origin == "replay-planner"
+    assert record.plan_id == plan.plan_id
+    assert record.problem_keys == ("O1", "O2")
+    assert record.obligations == ("O1", "O2")
+    assert record.mechanisms == ("direct",)
+    assert record.files == ("f.py",)
+    assert record.rewrites == ()      # a transport: honestly empty
+    assert record.rounds == 0         # discharged pre-resolver
+    assert record.candidate_fingerprint == "c0"
+    assert record.problem_evidence[0] == "provider: provider-alpha"
+    # the round trip through the store (P74's consumption bar)
+    d = record.to_dict()
+    back = RepairExperience.from_dict(d)
+    assert back is not None and back.plan_id == record.plan_id
+    assert back.provenance == PROVENANCE_DETERMINISTIC_PROVEN
+
+
+def test_transformed_pairs_ride_as_rewrites():
+    from capybase.intent_graph import CandidateTransformation
+    obligations = [_ob("O1", post=("    return bar(1)",))]
+    plan = build_replay_plan(
+        obligations, source_commit="cafe", target_tree="tree1",
+        transformations={
+            "O1": CandidateTransformation(
+                obligation_id="O1", old_symbol="foo",
+                new_symbol="bar", evidence=("renamed 'foo'",))},
+        transport_ops={
+            "O1": {"file": "f.py", "span": (2, 2),
+                   "content": ("    return bar(1)",)}})
+    assert plan is not None
+    record = RepairExperience.from_replay_plan(plan,
+                                               stopped_oid="c0")
+    assert record.rewrites == (("foo", "bar"),)
+    assert "transform:foo->bar" in record.mechanisms[0] \
+        or record.mechanisms[0].startswith("transform")
+
+
+class CountingClient:
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, messages, *, model, temperature, max_tokens,
+                 json_mode):
+        self.calls += 1
+        return LLMResponse(text=json.dumps(
+            {"resolved_text": "the model was called",
+             "explanation": "x", "self_reported_confidence": 0.8}))
+
+
+def _config(repo: Path) -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    return cfg
+
+
+def _adjacent_conflict_repo(tmp_path: Path, name: str) -> Path:
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nb\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: c -> C2")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: delete b")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _journal_events(report) -> list[dict]:
+    journal = Path(report.state_path).parent / "session" / "journal.jsonl"
+    return [json.loads(line) for line in
+            journal.read_text().splitlines()]
+
+
+def test_the_accepted_rescue_feeds_the_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = _adjacent_conflict_repo(tmp_path, "flywheel")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report.would_succeed, report.summary()
+    assert client.calls == 0
+    # the session's experience store holds the ACCEPTED example
+    session = Path(report.state_path).parent / "session"
+    records = ExperienceStore(session / "experience.jsonl").load()
+    assert len(records) == 1
+    r = records[0]
+    assert r.provenance == PROVENANCE_DETERMINISTIC_PROVEN
+    assert r.plan_origin == "replay-planner"
+    assert r.plan_id.startswith("replay-")
+    assert r.files == ("f.py",)
+    assert r.obligations
+    # the journal shows the append
+    assert any(e.get("event_type") == "replay_plan_experience"
+               for e in _journal_events(report))
+
+
+def test_the_decline_feeds_nothing(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = tmp_path / "declined"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("header\nt = 10\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("header\nt = 20\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("header\nt = 30\nfooter\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main")
+    git(repo, "checkout", "-q", "feat")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    session = Path(report.state_path).parent / "session"
+    assert ExperienceStore(session / "experience.jsonl").load() == []
+
+
+def test_the_aggregate_loads_planner_examples(tmp_path):
+    # P74's consumption path UNCHANGED: load_aggregate over a
+    # sessions root folds the planner example beside repair ones
+    # and dedupes by (plan_id, rewrites)
+    session = tmp_path / "s1"
+    session.mkdir(parents=True)
+    obligations = [_ob("O1")]
+    plan = build_replay_plan(
+        obligations, source_commit="cafe", target_tree="tree1",
+        transport_ops={"O1": {"file": "f.py", "span": (2, 2),
+                              "content": ("x",)}})
+    store = ExperienceStore(session / "experience.jsonl")
+    store.append(RepairExperience.from_replay_plan(
+        plan, stopped_oid="c0"))
+    store.append(RepairExperience.from_replay_plan(
+        plan, stopped_oid="c0"))     # a session re-run: same key
+    agg = ExperienceStore.load_aggregate(tmp_path)
+    assert len(agg) == 1
+    assert agg[0].plan_origin == "replay-planner"

@@ -97,6 +97,45 @@ class RepairExperience:
         }
 
     @classmethod
+    def from_replay_plan(cls, plan, *, stopped_oid: str = "",
+                         provider: str = "") -> "RepairExperience":
+        """RP14 (M8-L): the planner's ACCEPTED replay as a
+        structured example — the deterministic side of the
+        provenance ladder (no model participated in the rescue);
+        the plan_id is the ReplayPlan's own; the rewrites carry the
+        TRANSFORMED pairs (P74's miner input — empty for pure
+        transports, honestly); the obligations ride for the
+        flywheel's later mining; and the provider axis names the
+        run's profile. P74's miner consumes the store UNCHANGED
+        (from_dict's acceptance bar admits the shape)."""
+        import re as _re
+
+        pairs: list[tuple[str, str]] = []
+        for op in plan.operations:
+            m = _re.match(r"^(?:transform|registry):(.+?)->(.+)$",
+                          op.via)
+            if m:
+                pairs.append((m.group(1), m.group(2)))
+        reasons = {r.obligation_id: r.reason
+                   for r in plan.residuals}
+        evidence = [f"provider: {provider}"] if provider else []
+        evidence.extend(f"{oid}: {reason}"
+                        for oid, reason in sorted(reasons.items()))
+        return cls(
+            provenance=PROVENANCE_DETERMINISTIC_PROVEN,
+            problem_keys=tuple(sorted(plan.obligation_states)),
+            problem_evidence=tuple(evidence[:8]),
+            plan_id=plan.plan_id,
+            plan_origin="replay-planner",
+            mechanisms=tuple(op.via for op in plan.operations),
+            files=tuple(sorted({op.file for op
+                                in plan.operations})),
+            rewrites=tuple(pairs),
+            rounds=0,          # discharged pre-resolver — no rounds
+            candidate_fingerprint=stopped_oid,
+            obligations=tuple(sorted(plan.obligation_states)))
+
+    @classmethod
     def from_dict(cls, d: dict) -> "RepairExperience | None":
         try:
             problem = d.get("problem") or {}

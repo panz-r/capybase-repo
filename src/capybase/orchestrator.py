@@ -10602,6 +10602,13 @@ class Orchestrator:
                        "states": state_counts,
                        "paths": sorted(new_texts)}
         event = "replay_plan_skip" if skip else "replay_plan_rescued"
+        # RP14: the landed/skipped plan rides as PENDING — the
+        # example is appended only at the step's ACCEPTANCE (the
+        # pre-continue gates passing), never at the landing itself
+        pending = getattr(self, "_step_plan_rescues", None)
+        if pending is None:
+            pending = self._step_plan_rescues = []
+        pending.append((plan, stopped))
         if not cont.ok:
             # the S29-204 convention: a non-zero continue that
             # stopped at a DIFFERENT commit means the plan LANDED
@@ -10610,6 +10617,7 @@ class Orchestrator:
                     and nxt and nxt != stopped):
                 self._shadow_emit(event, payload, self.step)
                 return "advanced"
+            pending.pop()     # the continue failed: not accepted
             return _decline("continue_failed")
         self._shadow_emit(event, payload, self.step)
         return "landed"
@@ -10667,6 +10675,39 @@ class Orchestrator:
                 "replay_plan_error",
                 {"stage": "fabric_adapter",
                  "error": str(exc)[:200]}, self.step)
+
+    def _append_replay_experience(self) -> None:
+        """RP14 (M8-L): the ACCEPTED replays feed the P73/P74
+        flywheel — every planner-rescued or -skipped commit of this
+        step becomes a structured example with ReplayPlanner
+        provenance; P74's miner consumes the store unchanged.
+        Fail-open, observable (the acceptance itself stands)."""
+        plans = getattr(self, "_step_plan_rescues", None) or []
+        try:
+            from capybase.experience import (
+                ExperienceStore,
+                RepairExperience,
+            )
+            provider = getattr(
+                getattr(self.config, "model", None),
+                "model", "") or ""
+            store = ExperienceStore(
+                self.journal.paths.root / "experience.jsonl")
+            for plan, stopped in plans:
+                record = RepairExperience.from_replay_plan(
+                    plan, stopped_oid=stopped, provider=provider)
+                store.append(record)
+                self._shadow_emit(
+                    "replay_plan_experience",
+                    {"commit": stopped,
+                     "plan_id": record.plan_id,
+                     "provenance": record.provenance,
+                     "rewrites": [list(p) for p in
+                                  record.rewrites]}, self.step)
+        except Exception as exc:  # noqa: BLE001 — fail-open, but
+            self._shadow_emit(   # OBSERVABLE (the census sees it)
+                "replay_plan_experience_failed",
+                {"error": str(exc)[:160]}, self.step)
 
     def _patch_map_rescue(self) -> bool:
         """P10: attempt the strict whole-commit transport for the
@@ -12258,6 +12299,7 @@ class Orchestrator:
         _prev_pos: "tuple[int, int] | None" = None
         while True:
             self.step += 1
+            self._step_plan_rescues = []
             head_before = self.git.head_oid()
             self.journal.emit(
                 "step_started",
@@ -12284,6 +12326,12 @@ class Orchestrator:
             self._try_partial_transport(result)
             # Tests gate continue.
             test_ok = self._run_tests("pre_continue", result)
+            # RP14: the ACCEPTED replays feed the flywheel — only
+            # after the gates pass (a failed gate escalates below
+            # and the pending examples die with the step)
+            if test_ok:
+                self._append_replay_experience()
+                self._step_plan_rescues = []
             if not test_ok and (
                     self.config.tests.required
                     or getattr(self, "_last_tests_compiler_indictment",
