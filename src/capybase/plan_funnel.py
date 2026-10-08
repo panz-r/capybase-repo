@@ -1,0 +1,306 @@
+"""M8 / RP13 (S29-313b/c, M8's evaluation task): the PLANNER
+FUNNEL — the telemetry as COMPUTED JOURNAL PROJECTIONS (Gate B's
+pattern, the patch-map stats aggregator mirrored): the nine-stage
+funnel, the THREE HEADLINE METRICS, and the FOUR SECONDARY.
+
+THE NINE-STAGE FUNNEL (the draft's, verbatim): commits examined ->
+obligations extracted -> satisfied -> transported -> transformed ->
+jointly planned -> residual -> model-planned -> resolver. The
+projection reads what the wiring EMITS — a stage whose events do
+not exist yet (jointly planned: the RP4 solver's wiring;
+model-planned: the rung jobs') reads 0 HONESTLY, never a guess.
+
+THE HEADLINE METRICS:
+- PRE-CONFLICT DISCHARGE RATE — the fraction of extracted
+  obligations the planner discharged WITHOUT the resolver
+  (satisfied + transported + transformed + resolved + obsolete),
+  the pre-conflict promise's number.
+- RESIDUAL REDUCTION — 1 - residual/obligations, how much the
+  planning shrank the hard problem (the resolver's burden).
+- PLAN CORRECTNESS — the clean-Git oracle's rate (RP10's
+  plan_correctness payloads; NOT_CLEAN never judged — the oracle's
+  own law).
+
+THE FOUR SECONDARY: model calls avoided (every planner-rescued or
+-skipped commit is a model-free resolution), validation cost (the
+gate runs the journal records), time per commit (the step_started
+deltas), and how often series lineage avoids fresh mapping (the
+lineage events; 0 until RP17's driver wires them — honest).
+
+DEDUP (the P19 lesson): a session's journal can appear in TWO
+copies and a stop can emit twice — commits dedup by the stopped
+oid.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+#: the funnel's stage order (rendering; the counts live separately)
+FUNNEL_STAGES = (
+    "commits_examined", "obligations_extracted", "satisfied",
+    "transported", "transformed", "jointly_planned", "residual",
+    "model_planned", "resolver",
+)
+
+#: the states that discharge an obligation WITHOUT the resolver
+_DISCHARGE_STATES = frozenset({
+    "already_satisfied", "direct_transport", "transformed",
+    "resolved", "obsolete_with_proof",
+})
+
+
+@dataclass
+class PlanFunnelStats:
+    sessions_scanned: int = 0
+    # the nine stages
+    commits_examined: int = 0
+    obligations_extracted: int = 0
+    satisfied: int = 0
+    transported: int = 0
+    transformed: int = 0
+    jointly_planned: int = 0      # the solver's wiring (RP4->RP16)
+    residual: int = 0
+    model_planned: int = 0        # the rung jobs' wiring (RP8->RP16)
+    resolver: int = 0             # commits that fell through
+    # the events
+    rescues: int = 0
+    skips: int = 0
+    declines: dict[str, int] = field(default_factory=dict)
+    errors: int = 0
+    # the correctness oracle's tallies (RP10 payloads)
+    correctness: dict[str, int] = field(default_factory=dict)
+    # the secondary inputs
+    model_calls: int = 0
+    validation_runs: int = 0
+    lineage_avoidances: int = 0
+    step_seconds: list = field(default_factory=list)
+    # dedup: one commit, one funnel row (the journal-copies lesson)
+    seen_commits: set = field(default_factory=set)
+    seen_conflicts: set = field(default_factory=set)
+
+    # -- the headline metrics ------------------------------------------
+
+    @property
+    def discharge_rate(self) -> "float | None":
+        """Pre-conflict discharge: obligations the planner carried
+        without the resolver / extracted. None when nothing was
+        extracted (no vacuous 0.0)."""
+        if not self.obligations_extracted:
+            return None
+        discharged = (self.satisfied + self.transported
+                      + self.transformed + self._resolved
+                      + self._obsolete)
+        return discharged / self.obligations_extracted
+
+    @property
+    def residual_reduction(self) -> "float | None":
+        """1 - residual/obligations: how much the planning shrank
+        the hard problem. None when nothing was extracted."""
+        if not self.obligations_extracted:
+            return None
+        return 1.0 - self.residual / self.obligations_extracted
+
+    @property
+    def correctness_rate(self) -> "float | None":
+        """The clean-Git oracle's rate; NOT_CLEAN never judged (the
+        oracle's own law). None when nothing was judged."""
+        correct = self.correctness.get("correct", 0)
+        mismatch = self.correctness.get("mismatch", 0)
+        judged = correct + mismatch
+        if not judged:
+            return None
+        return correct / judged
+
+    # -- the secondary metrics -----------------------------------------
+
+    @property
+    def model_calls_avoided(self) -> int:
+        """Every planner-rescued or -skipped commit resolved with
+        ZERO model calls — each is a call the resolver would have
+        made."""
+        return self.rescues + self.skips
+
+    @property
+    def mean_time_per_commit(self) -> "float | None":
+        if not self.step_seconds:
+            return None
+        return sum(self.step_seconds) / len(self.step_seconds)
+
+    @property
+    def lineage_avoidance_rate(self) -> "float | None":
+        """How often series lineage avoided fresh mapping; 0.0 (not
+        None) when commits ran with the lineage driver absent — the
+        honest zero, distinguishable from 'not measured'."""
+        if not self.commits_examined:
+            return None
+        return self.lineage_avoidances / self.commits_examined
+
+    # internal state tallies for the discharge numerator
+    _resolved: int = 0
+    _obsolete: int = 0
+
+    def summary(self) -> str:
+        rate = "n/a" if self.discharge_rate is None else \
+            f"{self.discharge_rate:.1%}"
+        red = "n/a" if self.residual_reduction is None else \
+            f"{self.residual_reduction:.1%}"
+        cor = "n/a" if self.correctness_rate is None else \
+            f"{self.correctness_rate:.1%}"
+        tpc = "n/a" if self.mean_time_per_commit is None else \
+            f"{self.mean_time_per_commit:.1f}s"
+        lar = "n/a" if self.lineage_avoidance_rate is None else \
+            f"{self.lineage_avoidance_rate:.1%}"
+        lines = [
+            f"sessions: {self.sessions_scanned}",
+            ("funnel: "
+             f"{self.commits_examined} commits examined -> "
+             f"{self.obligations_extracted} obligations -> "
+             f"{self.satisfied} satisfied / {self.transported} "
+             f"transported / {self.transformed} transformed / "
+             f"{self.jointly_planned} jointly planned / "
+             f"{self.residual} residual -> "
+             f"{self.model_planned} model-planned / "
+             f"{self.resolver} resolver"),
+            (f"headline: discharge {rate}, residual reduction "
+             f"{red}, plan correctness {cor}"),
+            (f"secondary: {self.model_calls_avoided} model calls "
+             f"avoided, {self.validation_runs} validation runs, "
+             f"{tpc}/commit, lineage avoidance {lar}"),
+            (f"events: {self.rescues} rescues, {self.skips} skips, "
+             f"{self.errors} errors"
+             + (f", declines "
+                + ", ".join(f"{k}={v}" for k, v in
+                            sorted(self.declines.items()))
+                if self.declines else "")),
+        ]
+        return "\n".join(lines)
+
+
+def _parse_ts(value) -> "float | None":
+    """The journal's ISO-8601 timestamps (a corrupt value is None,
+    never a crash)."""
+    if not value:
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(str(value).replace(
+            "Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _add(target: dict, counts: dict) -> None:
+    for k, v in counts.items():
+        target[str(k)] = target.get(str(k), 0) + int(v or 0)
+
+
+def aggregate_session(session_dir: Path,
+                      stats: PlanFunnelStats) -> None:
+    """Fold one session dir's journal (tolerant: a corrupt line is
+    an error count, never a crash)."""
+    journal = session_dir / "journal.jsonl"
+    if not journal.is_file():
+        return
+    stats.sessions_scanned += 1
+    step_started_ts: "float | None" = None
+    for line in journal.read_text(encoding="utf-8",
+                                  errors="replace").splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            stats.errors += 1
+            continue
+        et = ev.get("event_type", "")
+        payload = ev.get("payload") or {}
+        ts = _parse_ts(ev.get("timestamp"))
+        if et == "step_started":
+            # the step's opening bracket — time per commit reads
+            # the NEXT step_started (or the end) minus this one
+            if step_started_ts is not None and ts is not None:
+                stats.step_seconds.append(
+                    max(0.0, ts - step_started_ts))
+            step_started_ts = ts
+        elif et == "replay_plan_rescued":
+            commit = str(payload.get("commit") or "")
+            if commit in stats.seen_commits:
+                continue
+            stats.seen_commits.add(commit)
+            stats.rescues += 1
+            _fold_states(payload, stats)
+        elif et == "replay_plan_skip":
+            commit = str(payload.get("commit") or "")
+            if commit in stats.seen_commits:
+                continue
+            stats.seen_commits.add(commit)
+            stats.skips += 1
+            _fold_states(payload, stats)
+        elif et == "replay_plan_rescue_declined":
+            commit = str(payload.get("commit") or "")
+            reason = str(payload.get("reason") or "unknown")[:48]
+            stats.declines[reason] = stats.declines.get(reason, 0) + 1
+            if commit and commit not in stats.seen_commits:
+                stats.seen_commits.add(commit)
+                stats.resolver += 1     # the decline => the resolver
+            if payload.get("states"):
+                _fold_states(payload, stats)
+            elif payload.get("obligations"):
+                # the construction-level decline (no plan, no
+                # states): examined + extracted, every obligation
+                # unclassified => the resolver's
+                stats.commits_examined += 1
+                stats.obligations_extracted += int(
+                    payload["obligations"] or 0)
+        elif et == "plan_correctness":
+            v = str(payload.get("verdict") or "?")
+            stats.correctness[v] = stats.correctness.get(v, 0) + 1
+        elif et == "series_lineage_used":
+            stats.lineage_avoidances += 1
+        elif et == "candidate_generated":
+            stats.model_calls += 1
+        elif et in ("tests_started", "validation_started"):
+            stats.validation_runs += 1
+        elif et == "replay_plan_error":
+            stats.errors += 1
+
+
+def _fold_states(payload: dict, stats: PlanFunnelStats) -> None:
+    """Fold a replay_plan_* payload's states dict into the funnel
+    (one commit's obligations, one row)."""
+    states = payload.get("states") or {}
+    if not states:
+        return
+    stats.commits_examined += 1
+    total = sum(int(v or 0) for v in states.values())
+    stats.obligations_extracted += total
+    stats.satisfied += int(states.get("already_satisfied") or 0)
+    stats.transported += int(states.get("direct_transport") or 0)
+    stats.transformed += int(states.get("transformed") or 0)
+    stats.residual += int(states.get("residual") or 0)
+    stats._resolved += int(states.get("resolved") or 0)
+    stats._obsolete += int(states.get("obsolete_with_proof") or 0)
+    stats.model_planned += int(states.get("model_proposal") or 0)
+
+
+def aggregate_roots(roots: list) -> PlanFunnelStats:
+    """Scan roots for retained session journals and fold them all
+    (the patch-map aggregator's shape)."""
+    stats = PlanFunnelStats()
+    seen: set = set()
+    for root in roots:
+        root = Path(root)
+        if (root / "journal.jsonl").is_file():
+            candidates = [root]
+        else:
+            candidates = sorted(root.glob("**/journal.jsonl"),
+                                key=lambda p: p.stat().st_mtime,
+                                reverse=True)
+        for j in candidates:
+            session_dir = j.parent
+            if session_dir in seen:
+                continue
+            seen.add(session_dir)
+            aggregate_session(session_dir, stats)
+    return stats

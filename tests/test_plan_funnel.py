@@ -1,0 +1,187 @@
+"""RP13 (the M8 arc's evaluation task): the planner funnel — the
+nine-stage funnel, the three headline metrics, and the four
+secondary, as computed journal projections (Gate B's pattern).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from capybase.plan_funnel import (
+    FUNNEL_STAGES,
+    PlanFunnelStats,
+    aggregate_roots,
+    aggregate_session,
+)
+
+
+def _write_journal(path: Path, events: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    base = "2026-10-08T20:00:00+00:00"
+    for i, (et, payload) in enumerate(events):
+        lines.append(json.dumps({
+            "seq": i + 1,
+            "timestamp": f"2026-10-08T20:0{i}:00+00:00"
+            if i < 10 else base,
+            "session_id": "s1", "event_type": et,
+            "payload": payload}))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_the_funnel_projection(tmp_path):
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("step_started", {"step": 1}),
+        ("replay_plan_rescued", {
+            "commit": "c1", "plan_id": "replay-a",
+            "states": {"direct_transport": 2,
+                       "already_satisfied": 1},
+            "paths": ["f.py"]}),
+        ("replay_plan_rescued", {          # the journal-copies dup
+            "commit": "c1", "plan_id": "replay-a",
+            "states": {"direct_transport": 2,
+                       "already_satisfied": 1},
+            "paths": ["f.py"]}),
+        ("step_started", {"step": 2}),
+        ("replay_plan_rescue_declined", {
+            "commit": "c2", "reason": "not_fully_verified",
+            "states": {"residual": 2, "direct_transport": 1}}),
+        ("replay_plan_skip", {
+            "commit": "c3", "plan_id": "replay-b",
+            "states": {"already_satisfied": 4},
+            "summary": "4/4 ALREADY_SATISFIED -> EMPTY "
+                       "COMMIT/SKIP"}),
+        ("candidate_generated", {"unit": "u1"}),
+        ("candidate_generated", {"unit": "u2"}),
+        ("tests_started", {"label": "pre_continue"}),
+        ("replay_plan_error", {"stage": "rescue"}),
+    ])
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    # THE NINE-STAGE FUNNEL: 3 commits examined (c1 rescued, c2
+    # declined, c3 skipped — c1's duplicate folded once); 10
+    # obligations extracted; 5 satisfied+transported discharged on
+    # the rescued/skipped commits, 1 transported + 2 residual on
+    # the declined one; the resolver took 1 commit (the decline)
+    assert stats.commits_examined == 3
+    assert stats.obligations_extracted == 10
+    assert stats.satisfied == 5
+    assert stats.transported == 3
+    assert stats.residual == 2
+    assert stats.resolver == 1
+    assert stats.rescues == 1 and stats.skips == 1
+    assert stats.declines == {"not_fully_verified": 1}
+    assert stats.errors == 1
+    # the secondary: 2 model calls recorded (the resolver's c2),
+    # 2 avoided (the rescue + the skip), 1 validation run
+    assert stats.model_calls == 2
+    assert stats.model_calls_avoided == 2
+    assert stats.validation_runs == 1
+    # time per commit: two step brackets -> one delta (20:00 ->
+    # 20:03 across the intervening events = 180s)
+    assert stats.step_seconds == [180.0]
+    assert stats.mean_time_per_commit == 180.0
+    # the headline: discharged = 5 satisfied + 3 transported = 8/10
+    assert abs(stats.discharge_rate - 0.8) < 1e-9
+    assert abs(stats.residual_reduction - 0.8) < 1e-9
+    # jointly-planned and model-planned read 0 honestly (their
+    # wirings do not exist yet)
+    assert stats.jointly_planned == 0 and stats.model_planned == 0
+    # the summary renders every stage and metric
+    text = stats.summary()
+    assert "3 commits examined" in text
+    assert "10 obligations" in text
+    assert "discharge 80.0%" in text
+    assert "residual reduction 80.0%" in text
+    assert "2 model calls avoided" in text
+    assert "not_fully_verified=1" in text
+
+
+def test_the_construction_decline_counts_examined(tmp_path):
+    # the construction-level decline carries obligations=N (no
+    # states): examined + extracted, unclassified => the resolver
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("replay_plan_rescue_declined", {
+            "commit": "c4",
+            "reason": "plan_construction_declined",
+            "obligations": 3})])
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    assert stats.commits_examined == 1
+    assert stats.obligations_extracted == 3
+    assert stats.resolver == 1
+    assert stats.satisfied == 0 and stats.transported == 0
+
+
+def test_the_correctness_projection(tmp_path):
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("plan_correctness", {"verdict": "correct"}),
+        ("plan_correctness", {"verdict": "correct"}),
+        ("plan_correctness", {"verdict": "mismatch"}),
+        # NOT_CLEAN never judged — the oracle's own law
+        ("plan_correctness", {"verdict": "not_clean"}),
+    ])
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    assert stats.correctness == {"correct": 2, "mismatch": 1,
+                                 "not_clean": 1}
+    assert abs(stats.correctness_rate - 2 / 3) < 1e-9
+
+
+def test_empty_corpus_reads_are_honest(tmp_path):
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [("step_started", {})])
+    stats = aggregate_roots([tmp_path])
+    assert stats.sessions_scanned == 1
+    assert stats.discharge_rate is None       # never a vacuous 0.0
+    assert stats.residual_reduction is None
+    assert stats.correctness_rate is None
+    assert stats.mean_time_per_commit is None
+    # the lineage driver is absent: the honest 0.0 RATE (commits
+    # ran, none used lineage) — distinguishable from None (no
+    # commits at all)
+    assert stats.commits_examined == 0
+    assert stats.lineage_avoidance_rate is None
+    stats.commits_examined = 2
+    assert stats.lineage_avoidance_rate == 0.0
+
+
+def test_aggregate_roots_dedups_session_copies(tmp_path):
+    # the same session dir reachable through two roots folds once
+    d = tmp_path / "a" / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("replay_plan_rescued", {
+            "commit": "c1",
+            "states": {"direct_transport": 1}})])
+    stats = aggregate_roots([tmp_path / "a", tmp_path / "a"])
+    assert stats.rescues == 1
+    assert stats.obligations_extracted == 1
+
+
+def test_corrupt_lines_are_errors_never_crashes(tmp_path):
+    d = tmp_path / "session"
+    d.mkdir(parents=True)
+    (d / "journal.jsonl").write_text(
+        "{not json\n"
+        + json.dumps({"event_type": "replay_plan_rescued",
+                      "payload": {"commit": "c9",
+                                  "states": {"transformed": 1}},
+                      "timestamp": "2026-10-08T20:00:00+00:00",
+                      "session_id": "s"})
+        + "\n", encoding="utf-8")
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    assert stats.errors == 1
+    assert stats.transformed == 1
+    assert stats.discharge_rate == 1.0
+
+
+def test_the_stage_order_is_the_drafts_nine():
+    assert FUNNEL_STAGES == (
+        "commits_examined", "obligations_extracted", "satisfied",
+        "transported", "transformed", "jointly_planned",
+        "residual", "model_planned", "resolver")
