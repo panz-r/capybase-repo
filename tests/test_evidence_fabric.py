@@ -509,3 +509,50 @@ def test_emit_decision_rides_the_recorder():
     emit_decision(None, Decision(
         result="x", policy_name="p", policy_version="1",
         input_claims=(), evidence_ids=(), rule_path="r"))
+
+
+# --- the EF-C review's pins (S29-313r) ----------------------------------
+
+def test_the_vocabulary_is_exactly_three():
+    """FABRIC_EVENT_TYPES is the named registry — pinned so adding
+    an event type stays a deliberate registration (the ENTITY_KINDS
+    doctrine), and so the census/other journal consumers can filter
+    on it."""
+    from capybase.evidence_fabric import FABRIC_EVENT_TYPES
+    assert FABRIC_EVENT_TYPES == frozenset({
+        "claim_created", "evidence_observed", "decision_made"})
+
+
+def test_an_unparseable_claim_created_skips():
+    """The tolerance family's missing member: a triple whose refs do
+    not parse (a corrupt but well-shaped line) skips — no crash, no
+    phantom claim."""
+    _fab, claim, events = _journaled_evolution()
+    broken = ("claim_created",
+              {"claim": ["MAPS_TO", "not-a-ref", "region:R2"]})
+    rebuilt = Fabric.from_events(events + [broken])
+    assert rebuilt.claim(("MAPS_TO", "not-a-ref",
+                          "region:R2")) is None
+    assert rebuilt.claim_state(claim) == ClaimState.CONTESTED
+
+
+def test_decisions_are_audit_trail_not_fabric_state():
+    """decision_made events ride the journal but from_events IGNORES
+    them — the decision derives from the evidence, and rehydrating
+    it would be summary state (EF14's law). The pin guards the
+    boundary so a future change cannot quietly 'help'."""
+    from capybase.evidence_fabric import emit_decision
+    _fab, claim, events = _journaled_evolution()
+    decision_events: list[tuple[str, dict]] = []
+    emit_decision(lambda et, p: decision_events.append((et, p)),
+                  Decision(result="CONTEXT_ONLY",
+                           policy_name="EvolutionPolicy",
+                           policy_version="1",
+                           input_claims=(("EVOLVED_TO",
+                                          "symbol:foo",
+                                          "symbol:bar"),),
+                           evidence_ids=("e1",), rule_path="evo/v1"))
+    without = Fabric.from_events(events)
+    with_ = Fabric.from_events(events + decision_events)
+    assert str(without.to_dict()) == str(with_.to_dict())
+    assert with_.claim_state(claim) == ClaimState.CONTESTED
