@@ -10684,6 +10684,13 @@ class Orchestrator:
                 agrees, discrepancies = shadow_parity(
                     ledger, fab, candidate_ref=cand_ref,
                     verify_ok=True)
+                from capybase.evidence_fabric import emit_decision
+                from capybase.policies import ObligationPolicy
+                emit_decision(
+                    lambda et, payload: self.journal.emit(
+                        et, payload, step_index=self.step),
+                    ObligationPolicy().decide(
+                        fab, ledger, cand_ref))
                 self._shadow_emit(
                     "patch_map_fabric_shadow",
                     {"commit": stopped, "agrees": agrees,
@@ -24544,6 +24551,12 @@ class Orchestrator:
                         et, payload, step_index=self.step))
                 agrees, discrepancies = shadow_parity(
                     delta, fab, candidate_ref=cand_ref)
+                from capybase.evidence_fabric import emit_decision
+                from capybase.policies import CausalPolicy
+                emit_decision(
+                    lambda et, payload: self.journal.emit(
+                        et, payload, step_index=self.step),
+                    CausalPolicy().decide(fab, delta, cand_ref))
                 self.journal.emit(
                     "causal_fabric_shadow",
                     {"label": label, "agrees": agrees,
@@ -24874,6 +24887,15 @@ class Orchestrator:
                     _agrees, _disc = _plan_shadow_parity(
                         plan, _fab, candidate_ref=_cand_ref,
                         plan_reasons=plan_reasons)
+                    from capybase.evidence_fabric import (
+                        emit_decision as _emit_decision,
+                    )
+                    from capybase.policies import RepairPolicy
+                    _emit_decision(
+                        lambda et, payload: self.journal.emit(
+                            et, payload, step_index=self.step),
+                        RepairPolicy().decide(
+                            _fab, plan, _cand_ref))
                     self.journal.emit(
                         "repair_fabric_shadow",
                         {"plan_id": plan.plan_id,
@@ -26256,10 +26278,10 @@ class Orchestrator:
                     shadow_parity as _accept_shadow_parity,
                 )
                 from capybase.evidence_fabric import (
-                    Decision,
                     EntityRef,
                     emit_decision,
                 )
+                from capybase.policies import AcceptancePolicy
                 _cand_ref = EntityRef(
                     "candidate",
                     f"{self.session_id}:step{result.step_index}")
@@ -26272,16 +26294,8 @@ class Orchestrator:
                 emit_decision(
                     lambda et, payload: self.journal.emit(
                         et, payload, step_index=result.step_index),
-                    Decision(
-                        result=_policy.decision,
-                        policy_name="acceptance.py",
-                        policy_version="s27",
-                        input_claims=tuple(
-                            ("ACCEPTABLE", f"unit:{u}", _cand_ref.text)
-                            for u in _unit_ids),
-                        evidence_ids=tuple(
-                            sorted(r.id for r in _fab.records)),
-                        rule_path=f"acceptance/tier-{_policy.tier}"))
+                    AcceptancePolicy().decide(
+                        _fab, _unit_ids, _cand_ref))
                 _agrees, _disc = _accept_shadow_parity(
                     _policy, _fab, _unit_ids, _cand_ref)
                 self.journal.emit(

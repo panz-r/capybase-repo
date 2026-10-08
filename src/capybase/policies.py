@@ -1,0 +1,192 @@
+"""M7 / EF6 (S29-255): the typed domain policies — centralized
+AUTHORITY POLICY per domain, NOT one giant rule engine. Each policy
+is a small, VERSIONED, named class over the fabric's claims that
+returns an EF8 Decision (replayable offline, shadow-comparable);
+each DELEGATES to the derivation its adapter already proved (one
+formula per question, wherever it lives).
+
+THE REGISTRATION'S CORE DEMONSTRATION — same evidence, different
+authority threshold — is realized here on the LIVE repair seam:
+RepairPolicy demands the plan's three EF7 claims ALL ESTABLISHED
+(proof-class verification — action authority), while
+ReviewContextPolicy over the SAME claims and the SAME evidence
+answers a different question (is there anything worth showing a
+human/model as context?) and accepts weaker classes. TransportPolicy
+vs ResidualLocalizationPolicy vs ModelContextPolicy (the
+registration's triad, over mapping evidence) is the same shape and
+lands when the mapping-triples adapter does — the seam is proven.
+
+THE LAWS THE LAYER INHERITS STRUCTURALLY: UNKNOWN never authorizes
+(no policy may treat an unestablished claim as passing — the floor
+plus every policy's explicit UNVERIFIED result); model proposals
+never establish (the floor); freshness arbitrates (policies may
+pass ``current``; stale evidence loses authority before the policy
+ever sees a state).
+
+Deliberately NOT here: a rule engine, an inference language, a
+policy DSL — four small classes, each answering one domain question.
+"""
+
+from __future__ import annotations
+
+from capybase.evidence_fabric import (
+    POLARITY_SUPPORT,
+    Decision,
+    EntityRef,
+)
+
+
+class DomainPolicy:
+    """The typed substrate: a named, versioned authority policy.
+    ``decide`` returns an EF8 Decision — versioned, replayable,
+    shadow-comparable; ``rule_path`` names the branch that fired."""
+
+    name: str = "?"
+    version: str = "1"
+
+    def decide(self, fabric, **inputs) -> Decision:
+        raise NotImplementedError
+
+    def _decision(self, result, keys, evidence_ids, rule) -> Decision:
+        return Decision(
+            result=result, policy_name=self.name,
+            policy_version=self.version,
+            input_claims=tuple(keys),
+            evidence_ids=tuple(sorted(evidence_ids)),
+            rule_path=rule)
+
+
+def _states(fabric, keys):
+    return [(k, fabric.claim_state(k)) for k in keys]
+
+
+def _records(fabric, keys):
+    ids: set[str] = set()
+    for k in keys:
+        ids.update(r.id for r in fabric.evidence_for(k))
+    return ids
+
+
+class RepairPolicy(DomainPolicy):
+    """The plan's three EF7 claims under the ACTION threshold: ALL
+    ESTABLISHED -> VERIFIED_APPLY; any REFUTED -> DECLINED; anything
+    else (unknown or contested) -> UNVERIFIED — unknown never
+    authorizes, and never silently blocks either (the difference is
+    the rule_path)."""
+
+    name = "RepairPolicy"
+
+    def decide(self, fabric, plan, candidate_ref) -> Decision:
+        from capybase.repair_fabric_adapter import plan_claim_keys
+        keys = plan_claim_keys(plan, candidate_ref)
+        states = _states(fabric, keys)
+        if any(s == "REFUTED" for _k, s in states):
+            return self._decision("DECLINED", keys,
+                                  _records(fabric, keys),
+                                  "v1:any-refuted")
+        if states and all(s == "ESTABLISHED" for _k, s in states):
+            return self._decision("VERIFIED_APPLY", keys,
+                                  _records(fabric, keys),
+                                  "v1:all-established")
+        return self._decision("UNVERIFIED", keys,
+                              _records(fabric, keys),
+                              "v1:unknown-or-contested")
+
+
+class ObligationPolicy(DomainPolicy):
+    """The partial-transport ledger's claims: every obligation's
+    terminal-state claim ESTABLISHED (the accounting verifier's
+    proof) -> PARTIAL_TRANSPORT_ALLOWED; else the decline/unverified
+    split — the whole-commit boundary is all-or-nothing by design."""
+
+    name = "ObligationPolicy"
+
+    def decide(self, fabric, ledger, candidate_ref) -> Decision:
+        from capybase.patch_map.fabric_adapter import (
+            obligation_claim_key,
+        )
+        keys = [obligation_claim_key(o, candidate_ref)
+                for o in ledger]
+        states = _states(fabric, keys)
+        if states and all(s == "ESTABLISHED" for _k, s in states):
+            return self._decision("PARTIAL_TRANSPORT_ALLOWED", keys,
+                                  _records(fabric, keys),
+                                  "v1:all-accounted")
+        if any(s == "REFUTED" for _k, s in states):
+            return self._decision("DECLINED", keys,
+                                  _records(fabric, keys),
+                                  "v1:any-refuted")
+        return self._decision("UNVERIFIED", keys,
+                              _records(fabric, keys),
+                              "v1:unknown")
+
+
+class CausalPolicy(DomainPolicy):
+    """The delta classifier's asserted relations: every asserted
+    claim ESTABLISHED -> the classifier's own conclusion stands as
+    the decision; otherwise the fabric failed to reproduce it
+    (REGISTRATION_MISMATCH — the parity signal, never a gate)."""
+
+    name = "CausalPolicy"
+
+    def decide(self, fabric, delta_report, candidate_ref) -> Decision:
+        from capybase.causal_fabric_adapter import (
+            asserted_deltas,
+            delta_claim_key,
+        )
+        deltas = asserted_deltas(delta_report)
+        keys = [delta_claim_key(d.relation, d.fingerprint,
+                                candidate_ref) for d in deltas]
+        states = _states(fabric, keys)
+        if states and all(s == "ESTABLISHED" for _k, s in states):
+            result = "ASSERTIONS_STAND"
+            rule = "v1:all-established"
+        else:
+            result = "ASSERTIONS_MISMATCH"
+            rule = "v1:not-all-established"
+        return self._decision(result, keys, _records(fabric, keys),
+                              rule)
+
+
+class AcceptancePolicy(DomainPolicy):
+    """The acceptance tier over the per-unit ACCEPTABLE claims —
+    DELEGATES to fabric_tier (the derivation EF-H proved; the
+    domain tightening beyond the floor lives there)."""
+
+    name = "AcceptancePolicy"
+
+    def decide(self, fabric, unit_ids, candidate_ref) -> Decision:
+        from capybase.acceptance_fabric_adapter import fabric_tier
+        tier, decision = fabric_tier(fabric, unit_ids,
+                                     candidate_ref)
+        keys = [("ACCEPTABLE", f"unit:{u}",
+                 EntityRef.coerce(candidate_ref).text)
+                for u in unit_ids]
+        return self._decision(decision, keys,
+                              _records(fabric, keys),
+                              f"tier-{tier}")
+
+
+class ReviewContextPolicy(DomainPolicy):
+    """THE REGISTRATION'S DEMONSTRATION, on the live repair seam:
+    over the SAME plan claims and the SAME evidence as
+    RepairPolicy, the CONTEXT question — is there anything worth
+    showing a human or a model — accepts ANY support witness
+    (weaker classes included; model proposals count, clearly
+    labeled). Action authority is NOT granted here, ever: the
+    result feeds review surfaces, not the apply path."""
+
+    name = "ReviewContextPolicy"
+
+    def decide(self, fabric, plan, candidate_ref) -> Decision:
+        from capybase.repair_fabric_adapter import plan_claim_keys
+        keys = plan_claim_keys(plan, candidate_ref)
+        with_witness = [k for k in keys if fabric.witnesses(
+            k, polarity=POLARITY_SUPPORT)]
+        if with_witness:
+            return self._decision("REVIEW_CONTEXT_AVAILABLE", keys,
+                                  _records(fabric, keys),
+                                  "v1:any-support-witness")
+        return self._decision("NO_CONTEXT", keys,
+                              _records(fabric, keys),
+                              "v1:no-witness")
