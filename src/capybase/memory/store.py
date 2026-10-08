@@ -10,6 +10,19 @@ HistoricalExample triple (base/current/replayed/resolved).
 Accepted resolutions become positive examples (few-shot demonstrations +
 LoRA training data). Rejected/escalated ones become negative labels for
 calibration. The store is append-only JSONL, keyed by (path, session).
+
+THE NAME COLLISION, DOCUMENTED (S29-313e's CX3): there are exactly TWO
+ExperienceStore classes, and the division is by SIDE — this one is the
+RESOLUTION-side memory (whole labeled merge outcomes: RAG prompts,
+calibration labels, risk features; the exact-reuse/risk era). The other,
+``capybase.experience.ExperienceStore``, is the REPAIR-side flywheel
+(P73: one record per causally-verified repair, mined by P74 into promoted
+transformation rules). Different records, different consumers, different
+provenance laws — the shared name is historical; both docstrings carry
+this paragraph so the import site always disambiguates. The rename
+decision (S29-313k): KEEP both — the collision has not bitten in review
+or use (imports are module-qualified at every site); revisit only if a
+call site ever needs BOTH in one scope.
 """
 
 from __future__ import annotations

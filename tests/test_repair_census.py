@@ -1,0 +1,170 @@
+"""CX4 (S29-313e): the durable repair census — the Gate B/C analyses
+as a command. The funnel over synthetic journals (every counted event
+exercised), the tolerance rails, the directory expansion, and the CLI
+surface.
+"""
+
+from __future__ import annotations
+
+import json
+
+from capybase.repair_census import census, iter_events, render
+
+
+def _write_journal(path, session_id, events):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for i, (et, payload) in enumerate(events):
+        lines.append(json.dumps({
+            "seq": i + 1,
+            "timestamp": "2026-10-07T00:00:00",
+            "session_id": session_id,
+            "event_type": et,
+            "payload": payload,
+        }))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+S1 = [
+    ("regressions_detected", {"roots": 3, "keys": []}),
+    ("diagnostic_families", {"count": 2, "sizes": [2, 1]}),
+    ("repair_clusters", {"roots": 2, "files": 3, "edits": 4,
+                         "symbols": 2, "coalesced": True}),
+    ("causal_repair_round", {"round": 1, "origin": "deterministic",
+                             "applications": [{"file": "a.py"}]}),
+    ("repair_authority", {"operations": [
+        {"mechanism": "edit_rename_propagation"},
+        {"mechanism": "model_operations"}]}),
+    ("root_lineage", {"eliminated": 2, "unmasked": 0,
+                      "persistent": 1, "unrelated_introduced": 0}),
+    ("obligations_accounting", {"preserved": 5, "regressed": 0}),
+    ("causal_repair_succeeded", {"rounds": 1}),
+    ("causal_repair_experience", {"provenance":
+                                  "DETERMINISTIC_PROVEN"}),
+    ("repair_registry_load", {"entries": 1, "error": ""}),
+    ("registry_rule_stage", {"entries": 1, "hypotheses": 1}),
+    ("registry_rule_applied", {"file": "caller.py",
+                               "mechanism": "model_operations",
+                               "support": 3, "sites": 1}),
+    ("repair_rules_promoted", {"records": 3, "candidates": 1,
+                               "promoted": 1, "declined": 0}),
+]
+
+S2 = [
+    ("causal_repair_round", {"round": 1, "origin": "model",
+                             "applications": [{"file": "b.py"},
+                                              {"file": "c.py"}]}),
+    ("causal_repair_declined", {"reason": "no repair application "
+                                          "(obligation guard)"}),
+    ("causal_repair_plan_rejected", {"reasons": ["scope"]}),
+    ("causal_repair_stalled", {"verdict": "no_progress"}),
+    ("causal_repair_model_rung", {"rung": 2, "name": "template_fill",
+                                  "accepted": True}),
+    ("causal_repair_model_rung", {"rung": 4, "name": "freeform",
+                                  "accepted": True}),
+    ("causal_repair_model_error", {"prompt_chars": 23800}),
+    ("causal_repair_model_declined", {"reason": "no plan"}),
+    ("repair_rung_error", {"rung": 3}),
+    ("causal_repair_rolled_back", {"round": 2}),
+    ("causal_repair_obligation_guard", {"file": "b.py"}),
+    ("causal_repair_deferred", {"file": "c.py"}),
+    ("root_lineage", {"eliminated": 0, "unmasked": 1,
+                      "persistent": 2, "unrelated_introduced": 1}),
+    ("obligations_accounting", {"preserved": 2, "regressed": 1}),
+]
+
+
+def _corrupt(path):
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("this line is corrupt, the census skips it\n")
+
+
+def test_the_funnel_over_two_sessions(tmp_path):
+    sessions = tmp_path / "flights"
+    _write_journal(sessions / "case-a" / "s1" / "journal.jsonl",
+                   "s1", S1)
+    _write_journal(sessions / "case-b" / "s2" / "journal.jsonl",
+                   "s2", S2)
+    _corrupt(sessions / "case-b" / "s2" / "journal.jsonl")
+
+    report = census(sessions)
+    h = report["headline"]
+    f = report["funnel"]
+    assert h["journals"] == 2
+    assert h["sessions"] == 2
+    assert h["sessions_with_repairs"] == 2
+    assert h["repair_success_rate"] == 0.5     # s1 only
+    assert h["deterministic_rounds"] == 1
+    assert h["model_rounds"] == 1
+    assert h["registry_hit_rate"] == 1.0
+    assert h["obligation_regressions"] == 1
+    assert h["whole_file_fallbacks"] == 1      # the rung-4 freeform
+    # the funnel's stages
+    assert f["regressions_detected"]["roots"] == 3
+    assert f["diagnostic_families"]["families"] == 2
+    assert f["repair_clusters"]["coalesced"] == 1
+    assert f["repair_clusters"]["files"] == 3
+    assert f["rounds"]["applications"] == 3
+    assert f["authority_mechanisms"] == {
+        "edit_rename_propagation": 1, "model_operations": 1}
+    d = f["declines"]
+    assert d["obligation_guard"] == 1 and d["deferred"] == 1
+    assert d["declined"] == 1 and d["plan_rejected"] == 1
+    assert d["stalled"] == 1 and d["model_declined"] == 1
+    assert d["rung_error"] == 1 and d["rolled_back"] == 1
+    assert d["by_reason"]["no repair application"] == 1
+    assert f["outcomes"]["rounds_histogram"] == {"1": 1}
+    assert f["lineage"]["persistent"] == 3
+    assert f["obligations"] == {"preserved": 7, "regressed": 1}
+    assert f["experience"]["recorded"] == 1
+    reg = f["registry"]
+    assert reg["entries_last"] == 1
+    assert reg["stages"] == 1 and reg["applied"] == 1
+    assert reg["applied_by_mechanism"] == {"model_operations": 1}
+    assert reg["promotions"] == 1 and reg["promoted"] == 1
+    assert reg["records_mined"] == 3 and reg["candidates"] == 1
+    m = f["model"]
+    assert m["rungs"]["2:template_fill"] == 1
+    assert m["rungs"]["4:freeform"] == 1
+    assert m["errors"] == 1 and m["prompt_chars_max"] == 23800
+    # the render carries the headline
+    text = render(report)
+    assert "repair census" in text
+    assert "registry hit rate" in text
+    assert "100.0%" in text
+    assert "the flywheel" in text
+
+
+def test_missing_paths_are_the_empty_census(tmp_path):
+    """Partial states are first-class: a missing path never raises."""
+    report = census([tmp_path / "nowhere"])
+    assert report["headline"]["journals"] == 0
+    assert report["headline"]["sessions_with_repairs"] == 0
+    assert report["headline"]["repair_success_rate"] is None
+    assert "repair census" in render(report)
+
+
+def test_directory_expansion_and_dedupe(tmp_path):
+    _write_journal(tmp_path / "a" / "journal.jsonl", "s1",
+                   [("causal_repair_succeeded", {"rounds": 2})])
+    # the same file passed twice (a dir AND the file) counts once
+    report = census([tmp_path / "a", tmp_path / "a" / "journal.jsonl"])
+    assert report["headline"]["journals"] == 1
+    assert report["funnel"]["outcomes"]["rounds_histogram"] == {"2": 1}
+    assert list(iter_events([tmp_path / "a"]))[0][0] == "s1"
+
+
+def test_the_cli_surface(tmp_path, capsys):
+    from capybase.cli import main
+
+    _write_journal(tmp_path / "s1" / "journal.jsonl", "s1", S1)
+    rc = main(["repair-census", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "repair census" in out
+    assert "flywheel" in out
+    rc = main(["repair-census", str(tmp_path), "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert payload["headline"]["sessions_with_repairs"] == 1
+    assert payload["funnel"]["registry"]["applied"] == 1

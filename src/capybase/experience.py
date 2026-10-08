@@ -14,7 +14,21 @@ first two; the upgrade path belongs to the harvest/CI flow.
 
 THE STORE IS JSONL, APPEND-ONLY, SCHEMA-VERSIONED: one record per
 successful repair, tolerant readers (a corrupt line skips, never
-fails — experience must never be worth breaking a run over)."""
+fails — experience must never be worth breaking a run over).
+
+THE NAME COLLISION, DOCUMENTED (S29-313e's CX3): there are exactly TWO
+ExperienceStore classes, and the division is by SIDE — this one is the
+REPAIR-side flywheel (causally-verified repairs mined into promoted
+transformation rules; CX2's load_aggregate is its corpus reader). The
+other, ``capybase.memory.store.ExperienceStore``, is the RESOLUTION-
+side memory (whole labeled merge outcomes for RAG prompts,
+calibration labels, and risk features). Different records, different
+consumers, different provenance laws — the shared name is historical;
+both docstrings carry this paragraph so the import site always
+disambiguates. The rename decision (S29-313k): KEEP both — the
+collision has not bitten in review or use (imports are
+module-qualified at every site); revisit only if a call site ever
+needs BOTH in one scope."""
 
 from __future__ import annotations
 

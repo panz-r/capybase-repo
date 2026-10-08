@@ -378,6 +378,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="show per-mechanism quality metrics from the experience store",
     )
 
+    cen_p = sub.add_parser(
+        "repair-census",
+        help="count the causal-repair funnel + headline metrics from "
+             "session journals (the Gate B/C analyses, durable)",
+    )
+    cen_p.add_argument(
+        "paths",
+        nargs="+",
+        help="journal.jsonl files or directories to search recursively",
+    )
+    cen_p.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="emit the raw census report as JSON",
+    )
+
     prov_p = sub.add_parser(
         "provider",
         help="inspect provider configs (endpoint host+model + required "
@@ -1399,6 +1416,18 @@ def main(argv: list[str] | None = None) -> int:
     # promote/publish: pure git operations over retained candidate state —
     # no resolution, no LLM, so the calibration gate does not apply (they
     # run offline; the policy consent lives in the state file + --approve).
+    if args.command == "repair-census":
+        # Offline journal mining — no repo, no resolution, no LLM (the
+        # calibration gate does not apply, the promote/publish doctrine).
+        import json as _json
+
+        from capybase.repair_census import census, render
+        report = census(args.paths)
+        if args.json_output:
+            print(_json.dumps(report, indent=2, sort_keys=True))
+        else:
+            print(render(report))
+        return 0
     if args.command == "promote":
         from capybase.candidate_ref import promote_candidate
         result = promote_candidate(
