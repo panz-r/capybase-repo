@@ -417,6 +417,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="emit the raw replay report as JSON",
     )
 
+    ev_explain = ev_sub.add_parser(
+        "explain",
+        help="render the session's evidence explanation — every "
+             "claim with its witnesses, contradictions, model "
+             "involvement, and the decision traces",
+    )
+    ev_explain.add_argument(
+        "journal",
+        help="a session journal.jsonl",
+    )
+
     prov_p = sub.add_parser(
         "provider",
         help="inspect provider configs (endpoint host+model + required "
@@ -1450,7 +1461,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(render(report))
         return 0
-    if args.command == "evidence":
+    if args.command == "evidence" and args.evidence_cmd == "replay":
         # Offline journal replay — same doctrine (no repo, no LLM).
         import json as _json
         from pathlib import Path as _Path
@@ -1480,6 +1491,11 @@ def main(argv: list[str] | None = None) -> int:
             print(_json.dumps(report, indent=2, sort_keys=True))
         else:
             print(render_replay(report))
+        return 0
+    if args.command == "evidence" and args.evidence_cmd == "explain":
+        # Offline journal render — same doctrine.
+        from capybase.evidence_explain import explain_session
+        print(explain_session(args.journal))
         return 0
     if args.command == "promote":
         from capybase.candidate_ref import promote_candidate
