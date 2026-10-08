@@ -93,3 +93,58 @@ def test_freshness_scopes_to_the_candidate():
     moved = {k: "different" for k in same}
     assert freshness(rec, same) == "FRESH"
     assert freshness(rec, moved) == "STALE"
+
+
+def test_the_hook_fires_end_to_end(tmp_path):
+    """The review's verification: the glue inside attempt() actually
+    FIRES — a rung-3 acceptance through a REAL orchestrator journals
+    the fabric acts (the claim + the MODEL_PROPOSAL record with the
+    calibration context), and no fabric_adapter error rides."""
+    import json as _json
+
+    from capybase.causal_validation import Diagnostic
+    from capybase.orchestrator import Orchestrator
+    from tests.test_model_ladder import (
+        _RecordingClient, _config, _shape,
+    )
+
+    g, cluster, diags, texts, targets = _shape()
+    client = _RecordingClient([_json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "connect('h')",
+        "new_text": "connect('h', 8080)",
+        "rationale": "the new port"})])
+    repo = tmp_path / "repo"
+    repo.mkdir(exist_ok=True)
+    from tests.conftest import git
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "seed.txt").write_text("seed\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "seed")
+    orch = Orchestrator(_config(repo), repo=str(repo),
+                        resolution_engine=None)
+    orch.resolution_engine = type("E", (), {"client": client})()
+    apps = orch._causal_model_repair(cluster, g, diags, texts,
+                                     targets)
+    assert apps, "the rung must accept for the hook to fire"
+    journal = orch.journal.paths.journal.read_text(
+        encoding="utf-8")
+    kinds = [_json.loads(line)["event_type"]
+             for line in journal.splitlines() if line.strip()]
+    assert "claim_created" in kinds
+    assert "evidence_observed" in kinds
+    assert "causal_repair_model_rung" in kinds
+    errors = [_json.loads(line)["payload"] for line in
+              journal.splitlines() if line.strip() and
+              _json.loads(line)["event_type"] ==
+              "causal_repair_model_error"]
+    assert not [e for e in errors
+                if e.get("stage") == "fabric_adapter"]
+    # the record carries the calibration home + the task family
+    obs = [_json.loads(line)["payload"] for line in
+           journal.splitlines() if line.strip() and
+           _json.loads(line)["event_type"] == "evidence_observed"]
+    rd = obs[0]["record"]["raw_details"]
+    assert rd["task_family"] == "repair_rung_3_typed_plan"
+    assert rd["operations"] == 1
+    assert rd["prompt_chars"] > 0
