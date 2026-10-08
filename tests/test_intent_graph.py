@@ -1,0 +1,172 @@
+"""M8 / RP1 (S29-313b, M8-A): the replay intent graph — the view
+over obligations + evolution relations, the extended vocabulary,
+and the O17/foo->bar candidate-transformation walk (attested, never
+authoritative; unproven relations derive nothing).
+"""
+
+from __future__ import annotations
+
+from capybase.evolution import EvolutionRelation
+from capybase.intent_graph import (
+    CandidateTransformation,
+    build_intent_graph,
+    derive_candidate_transforms,
+)
+from capybase.patch_map.partial import (
+    ObligationState,
+    PatchObligation,
+)
+from capybase.repair_graph import (
+    EDGE_CONFLICTS_WITH,
+    EDGE_DEPENDS_ON,
+    EDGE_EVOLVED_TO,
+    EDGE_IMPLEMENTS,
+    EDGE_MAPS_TO,
+    EDGE_SATISFIES,
+    EDGE_MODIFIED_BY,
+    EDGE_OBLIGATION_AFFECTS,
+    CandidateEdit,
+    build_repair_graph,
+)
+
+# P60's is_proven matches the miner's own signal vocabulary — the
+# core (absent-from-candidate + defined-in-candidate) plus a
+# corroborator (compiler suggested / renamed / migrated call site)
+PROVEN_EVIDENCE = (
+    "'compute' is absent from the candidate",
+    "'compute_fast' is defined in the candidate",
+    "attributed edit renames 'compute' -> 'compute_fast'",
+    "migrated call site calc.py:7 uses 'compute_fast'")
+
+
+def _proven_relation(old="compute", new="compute_fast"):
+    return EvolutionRelation(
+        old=old, new=new, kind="rename", owner="calc.py",
+        evidence=PROVEN_EVIDENCE,
+        applicability=(("caller.py", 3),))
+
+
+def _unproven_relation(old="fetch", new="fetch2"):
+    return EvolutionRelation(
+        old=old, new=new, kind="rename", owner="x.py",
+        evidence=("compiler suggested 'fetch2' for 'fetch'",),
+        applicability=())
+
+
+def _fixture():
+    """The O17/compute->compute_fast shape: an edit renames the
+    definition; the obligation replays a caller still using the
+    old name; the relation is proven."""
+    edit = CandidateEdit(
+        id="E1", file="calc.py", span=(1, 1),
+        before="def compute(a, b):", after="def compute_fast(a):",
+        provenance="resolver", obligation_ids=("O17",))
+    obligation = PatchObligation(
+        obligation_id="O17", path="caller.py", operation="MODIFY",
+        source_span=(3, 3), target_span=(3, 3),
+        preimage=("    return compute(cfg, 11)",),
+        postimage=("    return compute(cfg, 11)",),
+        state=ObligationState.RESOLVED_RESIDUAL,
+        replacement=("    return compute(cfg)",))
+    return edit, obligation
+
+
+def _graph(edit):
+    from capybase.causal_validation import Diagnostic
+    diag = Diagnostic(tool="pyright", message="compute() takes 1 "
+                      "positional argument", symbol="compute",
+                      path="caller.py", line=3)
+    g = build_repair_graph(
+        candidate_texts={"calc.py": "def compute_fast(a):\n"
+                                     "    return a\n",
+                         "caller.py": "    return compute(cfg, 11)\n"},
+        target_texts={"calc.py": "def compute(a, b):\n"
+                                  "    return a + b\n",
+                      "caller.py": "    return compute(cfg, 11)\n"},
+        edits=[edit], new_diagnostics=[diag])
+    return g   # the obligation->edit edge rides the edit's own
+    # obligation_ids (the graph's convention)
+
+
+def test_the_o17_walk_derives_the_candidate():
+    edit, obligation = _fixture()
+    g = _graph(edit)
+    intent = build_intent_graph(
+        g, obligations=[obligation],
+        relations=[_proven_relation()])
+    candidates = derive_candidate_transforms(
+        intent, obligations=[obligation])
+    assert len(candidates) == 1
+    c = candidates[0]
+    assert c.obligation_id == "O17"
+    assert c.old_symbol == "compute"
+    assert c.new_symbol == "compute_fast"
+    # attested by the RELATION'S OWN evidence ledger, in full
+    assert c.evidence == PROVEN_EVIDENCE
+    # NEVER authoritative — the law, structural
+    assert c.authoritative is False
+    assert CandidateTransformation.authoritative.fget(c) is False
+    # the view carries the walk's edges with the P65 convention
+    kinds = [e.kind for e in intent]
+    assert EDGE_OBLIGATION_AFFECTS in kinds
+    assert EDGE_MODIFIED_BY in kinds
+    assert EDGE_EVOLVED_TO in kinds
+    evolved = next(e for e in intent if e.kind == EDGE_EVOLVED_TO)
+    assert evolved.src == "symbol:compute"
+    assert evolved.dst == "symbol:compute_fast"
+    assert evolved.tier == 1
+
+
+def test_the_unproven_relation_derives_nothing():
+    """P60's independent-evidence law at the walk: an unproven
+    EVOLVED_TO edge rides the view (tier 0, honest evidence) but
+    derives NO candidate."""
+    edit, obligation = _fixture()
+    g = _graph(edit)
+    rel = _unproven_relation()
+    intent = build_intent_graph(g, obligations=[obligation],
+                                relations=[rel])
+    evolved = next(e for e in intent if e.kind == EDGE_EVOLVED_TO)
+    assert evolved.tier == 0
+    assert derive_candidate_transforms(
+        intent, obligations=[obligation]) == []
+
+
+def test_no_old_form_no_candidate():
+    """The obligation whose replayed content already uses the NEW
+    form: nothing to adapt — the walk stays quiet."""
+    edit, obligation = _fixture()
+    obligation = PatchObligation(
+        obligation_id="O18", path="caller.py", operation="MODIFY",
+        source_span=(4, 4), target_span=(4, 4),
+        preimage=("    return compute_fast(cfg)",),
+        postimage=("    return compute_fast(cfg)",),
+        state=ObligationState.RESOLVED_RESIDUAL,
+        replacement=("    return compute_fast(cfg)",))
+    edit = CandidateEdit(
+        id="E2", file="calc.py", span=(1, 1),
+        before="def compute(a, b):", after="def compute_fast(a):",
+        provenance="resolver", obligation_ids=("O18",))
+    g = _graph(edit)
+    intent = build_intent_graph(
+        g, obligations=[obligation],
+        relations=[_proven_relation()])
+    assert derive_candidate_transforms(
+        intent, obligations=[obligation]) == []
+
+
+def test_the_vocabulary_is_registered():
+    """The six new kinds, distinct and present (the intent layer's
+    vocabulary is a deliberate registration, the ENTITY_KINDS
+    doctrine)."""
+    from capybase import repair_graph as rg
+    new = [EDGE_IMPLEMENTS, EDGE_DEPENDS_ON, EDGE_MAPS_TO,
+           EDGE_EVOLVED_TO, EDGE_CONFLICTS_WITH, EDGE_SATISFIES]
+    assert len(set(new)) == 6
+    for k in new:
+        assert getattr(rg, f"EDGE_{k.upper()}") == k
+    legacy = [rg.EDGE_MODIFIED_BY, rg.EDGE_DEFINES,
+              rg.EDGE_REFERENCES, rg.EDGE_INCLUDES,
+              rg.EDGE_OCCURS_IN, rg.EDGE_MAPPED_FROM,
+              rg.EDGE_OBLIGATION_AFFECTS]
+    assert not set(new) & set(legacy)

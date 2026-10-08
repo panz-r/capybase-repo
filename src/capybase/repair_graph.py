@@ -51,6 +51,16 @@ EDGE_DIAGNOSTIC_MENTIONS = "diagnostic_mentions"   # diagnostic -> symbol
 EDGE_OCCURS_IN = "occurs_in"              # diagnostic -> file
 EDGE_MAPPED_FROM = "mapped_from"          # residual -> file
 EDGE_OBLIGATION_AFFECTS = "obligation_affects"     # obligation -> edit
+# M8-A (RP1, S29-313b): the intent-graph vocabulary — the six new
+# kinds the replay planner reasons over. Every intent edge carries
+# (kind, provenance, tier) per the P65 convention plus the evidence
+# tuple that attests it (the EF-fabric record shapes ride at RP11).
+EDGE_IMPLEMENTS = "implements"            # symbol -> interface
+EDGE_DEPENDS_ON = "depends_on"            # symbol/file -> symbol
+EDGE_MAPS_TO = "maps_to"                  # source region -> target
+EDGE_EVOLVED_TO = "evolved_to"            # old symbol -> new symbol
+EDGE_CONFLICTS_WITH = "conflicts_with"    # obligation <-> obligation
+EDGE_SATISFIES = "satisfies"              # obligation -> target effect
 
 
 @dataclass(frozen=True)
