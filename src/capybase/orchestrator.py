@@ -10489,14 +10489,20 @@ class Orchestrator:
         # growth seam). A verify failure degrades to NO upgrades —
         # the transports stand, the satisfied claims do not.
         from capybase.upstream_check import (
+            UpstreamReport,
             check_commit_upstream,
             verify_upstream_report,
         )
         report = check_commit_upstream(
             obligations, target_texts=target_texts)
-        if not verify_upstream_report(report, obligations,
-                                      target_texts=target_texts):
-            report = type(report)(())
+        # a verify failure (NON-EMPTY reasons) degrades to NO
+        # upgrades — the transports stand, the satisfied claims do
+        # not. The review's own catch: the first draft inverted
+        # this test and emptied the report on SUCCESS, silently
+        # degrading every provable obligation to residual
+        if verify_upstream_report(report, obligations,
+                                  target_texts=target_texts):
+            report = UpstreamReport(verdicts=())
         satisfied = set(report.satisfied_oids)
 
         # RP2: the whole-commit plan + its whole-plan judge
@@ -10534,7 +10540,12 @@ class Orchestrator:
 
         # construct: the pristine target + the plan's operations
         # (RP9's applier — the original-coordinates structural
-        # checks are the construction's own gates)
+        # checks are the construction's own gates). The EMPTY
+        # construction — every obligation proven ALREADY_SATISFIED,
+        # nothing to write — is the draft's whole-commit SKIP: the
+        # restored-to-T pick is empty and continue drops it
+        # (probe-verified), journaled with the draft's phrase so
+        # the funnel reads the skip, never a silent empty rescue
         from capybase.plan_simulate import _apply_operations
         touched = sorted({op.file for op in plan.operations})
         texts = {f: (target_texts.get(f) or "").split("\n")
@@ -10544,6 +10555,7 @@ class Orchestrator:
         if structural:
             return _decline("construction_violation",
                             detail=structural[0][:160])
+        skip = not plan.operations
 
         # install in one shot (the transport landing pattern):
         # restore-first clears the conflicted/staged state to
@@ -10563,20 +10575,27 @@ class Orchestrator:
         state_counts: dict[str, int] = {}
         for s in plan.obligation_states.values():
             state_counts[s.value] = state_counts.get(s.value, 0) + 1
-        payload = {"commit": stopped, "plan_id": plan.plan_id,
-                   "states": state_counts,
-                   "paths": sorted(new_texts)}
+        if skip:
+            n = len(plan.obligation_states)
+            payload = {"commit": stopped, "plan_id": plan.plan_id,
+                       "states": state_counts,
+                       "summary": f"{n}/{n} ALREADY_SATISFIED "
+                                  f"-> EMPTY COMMIT/SKIP"}
+        else:
+            payload = {"commit": stopped, "plan_id": plan.plan_id,
+                       "states": state_counts,
+                       "paths": sorted(new_texts)}
+        event = "replay_plan_skip" if skip else "replay_plan_rescued"
         if not cont.ok:
             # the S29-204 convention: a non-zero continue that
             # stopped at a DIFFERENT commit means the plan LANDED
             nxt = self.git.rebase_stopped_sha()
             if (self.git.operation_in_progress() == "rebase"
                     and nxt and nxt != stopped):
-                self._shadow_emit("replay_plan_rescued", payload,
-                                  self.step)
+                self._shadow_emit(event, payload, self.step)
                 return "advanced"
             return _decline("continue_failed")
-        self._shadow_emit("replay_plan_rescued", payload, self.step)
+        self._shadow_emit(event, payload, self.step)
         return "landed"
 
     def _patch_map_rescue(self) -> bool:

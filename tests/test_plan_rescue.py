@@ -148,6 +148,53 @@ def test_the_strict_transport_keeps_precedence(tmp_path,
                 if e.get("event_type") == "replay_plan_rescued"]
 
 
+def test_the_all_satisfied_whole_commit_skip(tmp_path, monkeypatch):
+    # the review's probe, pinned: feat's c->C2 while main ALREADY
+    # carries C2 (plus the b-deletion that forces the conflict) —
+    # every obligation proven ALREADY_SATISFIED, the construction
+    # is EMPTY, and the restored-to-T pick is dropped by continue:
+    # the draft's whole-commit SKIP, journaled with its exact
+    # phrase — never a silent empty rescue, and no model call
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "1")
+    repo = tmp_path / "skip"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nb\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: c -> C2")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nC2\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: b deleted, c already C2")
+    git(repo, "checkout", "-q", "feat")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report.would_succeed, report.summary()
+    assert client.calls == 0
+    events = _journal_events(report)
+    skips = [e for e in events
+             if e.get("event_type") == "replay_plan_skip"]
+    assert skips
+    payload = skips[0]["payload"]
+    assert payload["summary"] == ("1/1 ALREADY_SATISFIED -> "
+                                  "EMPTY COMMIT/SKIP")
+    assert payload["states"].get("already_satisfied") == 1
+    # the empty pick is dropped: the promoted feat carries main's
+    # content (the effect was already there)
+    result = promote_candidate(repo, approve=True)
+    assert result.promoted, result.summary()
+    text = git(repo, "show", "feat:f.py").stdout
+    assert "C2" in text and "b\n" not in text
+
+
 def test_not_fully_verified_declines_to_the_resolver(tmp_path,
                                                      monkeypatch):
     # the value conflict: one BLOCKED change, no transport, nothing
