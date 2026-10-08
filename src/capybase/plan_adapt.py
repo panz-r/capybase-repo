@@ -1,0 +1,124 @@
+"""M8 / RP3 (S29-313b, M8-C): TARGET-EVOLUTION ADAPTATION — for
+every DIRECT_TRANSPORT candidate operation, consult the
+transformation portfolio BEFORE the stale call exists: transport =
+original effect + target evolution transform = adapted effect.
+
+THE CANDIDATE SOURCES (both, gathered for the solver — RP4 decides,
+never this module):
+1. The INTENT WALK's candidates (RP1's derive_candidate_transforms
+   — the proven-relation attestations).
+2. THE PROMOTED REGISTRY (P74's rules via mining.entry_pattern +
+   families.apply_pattern) — the flywheel's SECOND proactive
+   consumer: today's model-repaired regression shape becomes
+   tomorrow's planned adaptation before the conflict exists.
+
+NEVER AUTO-AUTHORITATIVE (the law both upstream layers set): every
+adaptation is a CANDIDATE ReplayOperation with its full attestation
+(the relation's evidence ledger, or the registry entry's
+support/consistency provenance); RP4's solver + the verifier judge.
+
+THE RELOCATION CROSSWALK (the S29-313c correction, verbatim): file/
+directory relocation adapts via the MAPPER + series lineage (RP7),
+not here — the families are code-shape transformations; the
+location correspondence is the correspondence layer's job.
+
+The code-shape application is the WORD-BOUNDARY whole-symbol
+rewrite (the M1/M2 doctrine, the S29-273 lesson): 'compute' inside
+'compute_fast' is never a use of the old form.
+"""
+
+from __future__ import annotations
+
+import re
+
+from capybase.replay_plan import ReplayOperation
+
+
+def _rewrite_symbol(text: str, old: str, new: str) -> tuple[str, int]:
+    """The whole-word rewrite with the count (never a substring)."""
+    pattern = re.compile(rf"\b{re.escape(old)}\b")
+    return pattern.subn(new, text)
+
+
+def adapt_operation(operation: ReplayOperation,
+                    candidates) -> list[ReplayOperation]:
+    """Apply every CANDIDATE transformation to the transport
+    content — one ADAPTED operation per candidate (the ambiguity is
+    the solver's list, the RP1-review doctrine), each attested by
+    its own evidence plus the rewrite count. Candidates whose old
+    form does not appear (word-boundary) adapt nothing and yield
+    nothing — honest silence, never a no-op op."""
+    out: list[ReplayOperation] = []
+    content = "\n".join(operation.content)
+    for cand in candidates or ():
+        adapted, count = _rewrite_symbol(
+            content, cand.old_symbol, cand.new_symbol)
+        if count == 0:
+            continue
+        out.append(ReplayOperation(
+            obligation_id=operation.obligation_id,
+            file=operation.file,
+            span=operation.span,
+            content=tuple(adapted.split("\n")),
+            via=f"transform:{cand.old_symbol}->{cand.new_symbol}",
+            evidence=tuple(cand.evidence) + (
+                f"{count} site(s) rewritten "
+                f"{cand.old_symbol} -> {cand.new_symbol} in the "
+                f"transported content",)))
+    return out
+
+
+def consult_registry(operation: ReplayOperation,
+                     registry_entries) -> list[ReplayOperation]:
+    """The promoted-registry source: every entry whose pattern
+    matches the transport content adapts it (via the pattern layer,
+    all-or-nothing per entry — one invalid site declines the whole
+    application), attested by the registry entry's provenance. The
+    match IS the relevance (at plan time there are no diagnostics
+    to gate on — the pattern speaking is the signal)."""
+    from capybase.families import apply_pattern
+    from capybase.mining import entry_pattern
+
+    content = "\n".join(operation.content)
+    out: list[ReplayOperation] = []
+    for entry in registry_entries or ():
+        pat, _why = entry_pattern(entry)
+        if pat is None:
+            continue    # the entry is outside the rails — the
+            # tolerant skip, same as the repair ladder's M5
+        new_text, _changed, _pairs, _r = apply_pattern(content, pat)
+        if new_text is None:
+            continue
+        out.append(ReplayOperation(
+            obligation_id=operation.obligation_id,
+            file=operation.file,
+            span=operation.span,
+            content=tuple(new_text.split("\n")),
+            via=f"registry:{entry.pattern_old}->{entry.pattern_new}",
+            evidence=(
+                f"promoted registry rule (support {entry.support}, "
+                f"consistency {entry.consistency:.2f}, mechanism "
+                f"{entry.mechanism}): {entry.pattern_old!r} -> "
+                f"{entry.pattern_new!r}",
+                f"{len(_pairs)} site(s) adapted in the transported "
+                f"content",)))
+    return out
+
+
+def gather_adaptations(operation: ReplayOperation,
+                       walk_candidates=(),
+                       registry_entries=()) -> list[ReplayOperation]:
+    """Both candidate sources, deduplicated by (via, content) —
+    the solver's input list (RP4). Ordering deterministic: the
+    walk's candidates first (relation attestation), then the
+    registry's (mined attestation)."""
+    seen: set[tuple[str, tuple[str, ...]]] = set()
+    out: list[ReplayOperation] = []
+    for op in list(adapt_operation(operation, walk_candidates)) + \
+            list(consult_registry(operation, registry_entries)):
+        key = (op.via, op.content)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(op)
+    return out

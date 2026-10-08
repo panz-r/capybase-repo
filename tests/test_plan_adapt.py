@@ -1,0 +1,125 @@
+"""M8 / RP3 (S29-313b, M8-C): target-evolution adaptation — the
+candidate application (word-boundary, all-or-nothing per
+candidate), the promoted-registry source (the flywheel's proactive
+consumer), and the gathering for the solver.
+"""
+
+from __future__ import annotations
+
+from capybase.intent_graph import CandidateTransformation
+from capybase.mining import RegistryEntry
+from capybase.plan_adapt import (
+    adapt_operation,
+    consult_registry,
+    gather_adaptations,
+)
+from capybase.replay_plan import ReplayOperation
+
+OP = ReplayOperation(
+    obligation_id="O17", file="caller.py", span=(3, 3),
+    content=("    total = compute(cfg, 11)",
+             "    other = compute(ctx, 3)"),
+    via="direct")
+
+EV = ("'compute' is absent from the candidate",
+      "'compute_fast' is defined in the candidate",
+      "attributed edit renames 'compute' -> 'compute_fast'",
+      "migrated call site calc.py:7 uses 'compute_fast'")
+
+
+def _cand(old="compute", new="compute_fast", evidence=EV):
+    return CandidateTransformation(
+        obligation_id="O17", old_symbol=old, new_symbol=new,
+        evidence=evidence)
+
+
+def test_the_adaptation_rewrites_whole_words_with_attestation():
+    adapted = adapt_operation(OP, [_cand()])
+    assert len(adapted) == 1
+    a = adapted[0]
+    assert a.via == "transform:compute->compute_fast"
+    assert a.content == ("    total = compute_fast(cfg, 11)",
+                         "    other = compute_fast(ctx, 3)")
+    # the candidate's FULL evidence ledger rides, plus the count
+    assert a.evidence[:4] == EV
+    assert "2 site(s) rewritten compute -> compute_fast" \
+        in a.evidence[4]
+    # never auto-authoritative: it is a candidate operation the
+    # solver receives — the via names the mechanism, the evidence
+    # names the attestation
+
+
+def test_no_old_form_no_adaptation_and_the_boundary_doctrine():
+    """The candidate whose old form is absent (word-boundary)
+    adapts NOTHING — honest silence; and 'compute' inside
+    'compute_fast' is not a use of the old form (S29-273)."""
+    new_form = ReplayOperation(
+        obligation_id="O18", file="caller.py", span=(3, 3),
+        content=("    total = compute_fast(cfg)",),
+        via="direct")
+    assert adapt_operation(new_form, [_cand()]) == []
+    # the boundary: a mixed content — one old use, one new-form
+    # occurrence — rewrites ONLY the old use
+    mixed = ReplayOperation(
+        obligation_id="O19", file="caller.py", span=(3, 3),
+        content=("    a = compute(cfg)",
+                 "    b = compute_fast(ctx)"),
+        via="direct")
+    adapted = adapt_operation(mixed, [_cand()])
+    assert adapted[0].content == ("    a = compute_fast(cfg)",
+                                  "    b = compute_fast(ctx)")
+    assert "1 site(s) rewritten" in adapted[0].evidence[4]
+
+
+def test_the_ambiguity_flows_through_as_a_list():
+    """Two candidates (the RP1-review ambiguity shape) adapt to TWO
+    candidate operations — the solver's list, never collapsed."""
+    adapted = adapt_operation(
+        OP, [_cand(new="compute_fast"),
+             _cand(new="compute_v2",
+                   evidence=tuple(x.replace("compute_fast", "compute_v2")
+                                  for x in EV))])
+    assert [a.via for a in adapted] == [
+        "transform:compute->compute_fast",
+        "transform:compute->compute_v2"]
+    assert adapted[0].content != adapted[1].content
+
+
+def test_the_registry_source_the_flywheel_proactive():
+    """A promoted rule matching the transport content adapts it —
+    today's model-repaired shape becomes tomorrow's PLANNED
+    adaptation, before the conflict exists."""
+    entry = RegistryEntry(
+        pattern_old="compute($v2, $v4)", pattern_new="compute($v2)",
+        mechanism="model_operations", support=5, consistency=1.0)
+    adapted = consult_registry(OP, [entry])
+    assert len(adapted) == 1
+    a = adapted[0]
+    assert a.via == "registry:compute($v2, $v4)->compute($v2)"
+    assert a.content == ("    total = compute(cfg)",
+                         "    other = compute(ctx)")
+    assert "promoted registry rule (support 5" in a.evidence[0]
+    assert "2 site(s) adapted" in a.evidence[1]
+    # a non-matching entry is honest silence
+    other = RegistryEntry(
+        pattern_old="unrelated($v2)", pattern_new="other($v2)",
+        mechanism="m", support=3, consistency=1.0)
+    assert consult_registry(OP, [other]) == []
+
+
+def test_gather_deduplicates_and_orders():
+    """Both sources gathered, deterministic order (the relation-
+    attested walk candidates first, then the registry's), deduped
+    by (via, content)."""
+    entry = RegistryEntry(
+        pattern_old="compute($v2, $v4)", pattern_new="compute($v2)",
+        mechanism="model_operations", support=5, consistency=1.0)
+    gathered = gather_adaptations(
+        OP, walk_candidates=[_cand()], registry_entries=[entry])
+    assert [g.via for g in gathered] == [
+        "transform:compute->compute_fast",
+        "registry:compute($v2, $v4)->compute($v2)"]
+    # the same registry entry twice dedupes
+    gathered2 = gather_adaptations(
+        OP, walk_candidates=[], registry_entries=[entry, entry])
+    assert len(gathered2) == 1
