@@ -14,7 +14,6 @@ census (never an error — the census runs over PARTIAL states too).
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Iterable
 
