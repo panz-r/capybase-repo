@@ -79,7 +79,7 @@ class PlanFunnelStats:
     step_seconds: list = field(default_factory=list)
     # dedup: one commit, one funnel row (the journal-copies lesson)
     seen_commits: set = field(default_factory=set)
-    seen_conflicts: set = field(default_factory=set)
+    seen_declines: set = field(default_factory=set)
 
     # -- the headline metrics ------------------------------------------
 
@@ -217,12 +217,16 @@ def aggregate_session(session_dir: Path,
         payload = ev.get("payload") or {}
         ts = _parse_ts(ev.get("timestamp"))
         if et == "step_started":
-            # the step's opening bracket — time per commit reads
-            # the NEXT step_started (or the end) minus this one
-            if step_started_ts is not None and ts is not None:
+            step_started_ts = ts
+        elif et in ("step_continued", "session_completed",
+                    "escalated") and step_started_ts is not None:
+            # the step's CLOSING bracket — reading only the NEXT
+            # step_started (the first draft) silently dropped the
+            # run's LAST commit duration
+            if ts is not None:
                 stats.step_seconds.append(
                     max(0.0, ts - step_started_ts))
-            step_started_ts = ts
+            step_started_ts = None
         elif et == "replay_plan_rescued":
             commit = str(payload.get("commit") or "")
             if commit in stats.seen_commits:
@@ -240,9 +244,17 @@ def aggregate_session(session_dir: Path,
         elif et == "replay_plan_rescue_declined":
             commit = str(payload.get("commit") or "")
             reason = str(payload.get("reason") or "unknown")[:48]
+            # the WHOLE fold dedups by commit — the review's catch:
+            # only the resolver count was guarded, so a duplicated
+            # decline (the journal-copies class) double-counted
+            # obligations, residuals, and the histogram, poisoning
+            # both headline metrics' denominators
+            key = commit or f"?decline:{reason}"
+            if key in stats.seen_declines:
+                continue
+            stats.seen_declines.add(key)
             stats.declines[reason] = stats.declines.get(reason, 0) + 1
-            if commit and commit not in stats.seen_commits:
-                stats.seen_commits.add(commit)
+            if commit:
                 stats.resolver += 1     # the decline => the resolver
             if payload.get("states"):
                 _fold_states(payload, stats)
@@ -281,7 +293,9 @@ def _fold_states(payload: dict, stats: PlanFunnelStats) -> None:
     stats.residual += int(states.get("residual") or 0)
     stats._resolved += int(states.get("resolved") or 0)
     stats._obsolete += int(states.get("obsolete_with_proof") or 0)
-    stats.model_planned += int(states.get("model_proposal") or 0)
+    # model_planned stays 0 here by design: MODEL_PROPOSAL is a
+    # plan ORIGIN, not an obligation state — the rung wiring's
+    # event (replay_plan_model_job) will feed the stage
 
 
 def aggregate_roots(roots: list) -> PlanFunnelStats:

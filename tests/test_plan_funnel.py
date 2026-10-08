@@ -44,6 +44,7 @@ def test_the_funnel_projection(tmp_path):
             "states": {"direct_transport": 2,
                        "already_satisfied": 1},
             "paths": ["f.py"]}),
+        ("step_continued", {}),
         ("step_started", {"step": 2}),
         ("replay_plan_rescue_declined", {
             "commit": "c2", "reason": "not_fully_verified",
@@ -79,8 +80,9 @@ def test_the_funnel_projection(tmp_path):
     assert stats.model_calls == 2
     assert stats.model_calls_avoided == 2
     assert stats.validation_runs == 1
-    # time per commit: two step brackets -> one delta (20:00 ->
-    # 20:03 across the intervening events = 180s)
+    # time per commit: step 1 opens at 20:00 and closes
+    # (step_continued) at 20:03 -> 180s; the second step never
+    # closes in this fixture -> ONE measured duration
     assert stats.step_seconds == [180.0]
     assert stats.mean_time_per_commit == 180.0
     # the headline: discharged = 5 satisfied + 3 transported = 8/10
@@ -114,6 +116,52 @@ def test_the_construction_decline_counts_examined(tmp_path):
     assert stats.obligations_extracted == 3
     assert stats.resolver == 1
     assert stats.satisfied == 0 and stats.transported == 0
+
+
+def test_the_duplicated_decline_folds_once(tmp_path):
+    # the review's probe, pinned: a duplicated decline (the
+    # journal-copies class) used to double-count obligations,
+    # residual, and the histogram — poisoning the headline
+    # metrics' denominators; only the resolver count was guarded
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("replay_plan_rescue_declined", {
+            "commit": "c2", "reason": "not_fully_verified",
+            "states": {"residual": 2,
+                       "direct_transport": 1}}),
+        ("replay_plan_rescue_declined", {
+            "commit": "c2", "reason": "not_fully_verified",
+            "states": {"residual": 2,
+                       "direct_transport": 1}})])
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    assert stats.obligations_extracted == 3
+    assert stats.residual == 2
+    assert stats.declines == {"not_fully_verified": 1}
+    assert stats.resolver == 1
+
+
+def test_the_last_steps_duration_is_not_lost(tmp_path):
+    # the review's second catch: reading only the NEXT step_started
+    # dropped the run's FINAL commit duration — the brackets close
+    # on step_continued/session_completed/escalated
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("step_started", {}),
+        ("replay_plan_rescued", {
+            "commit": "c1", "states": {"direct_transport": 1}}),
+        ("step_continued", {}),
+        ("step_started", {}),
+        ("replay_plan_skip", {
+            "commit": "c2", "states": {"already_satisfied": 1}}),
+        ("session_completed", {}),
+    ])
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    assert len(stats.step_seconds) == 2      # BOTH steps measured
+    assert stats.step_seconds == [120.0, 120.0]   # 20:00->20:02,
+    # 20:03->20:05
+    assert stats.mean_time_per_commit == 120.0
 
 
 def test_the_correctness_projection(tmp_path):
