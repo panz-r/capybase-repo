@@ -1,0 +1,195 @@
+"""RP17 (the integration arc): the series-lineage driver — the
+rebase loop IS a series driver. ACCEPTANCE (the 15-scenario
+battery's shapes, wired to the LIVE loop): a 3-commit stacked
+series where C2/C3's PLANNING consumes C1's lineage (the
+C2-edits-C1's-code scenario) and a stale-lineage rejection (the
+C1-mapping-stale scenario) — one fixture yields both.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.candidate_ref import run_candidate_rebase
+from capybase.config import Config
+from capybase.resolution_engine import ResolutionEngine
+from capybase.series_lineage import (
+    SeriesLineageStore,
+    latest_lineages,
+)
+
+from tests.conftest import git
+
+
+class Client:
+    """Answers a plausible splice for the value conflicts."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, messages, *, model, temperature, max_tokens,
+                 json_mode):
+        self.calls += 1
+        # pull the resolved_text out of the prompt's conflict block
+        text = "\n".join(str(m.get("content", "")) for m in messages)
+        ours = theirs = ""
+        lines = text.splitlines()
+        for i, ln in enumerate(lines):
+            if "<<<<<<<" in ln:
+                ours = lines[i + 1] if i + 1 < len(lines) else ""
+            elif "=======" in ln and ours:
+                theirs = lines[i + 1] if i + 1 < len(lines) else ""
+                break
+        resolved = theirs or ours or "x = 99"
+        return LLMResponse(text=json.dumps(
+            {"resolved_text": resolved, "explanation": "splice",
+             "self_reported_confidence": 0.8}))
+
+
+def _config(repo: Path) -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    return cfg
+
+
+def _stacked_repo(tmp_path: Path, name: str) -> Path:
+    """base [a,b,c,d,e]; main DELETES b (the adjacent conflict);
+    the stacked series edits c — C1: c->C1c (planner-rescuable),
+    C2: C1c->C2c, C3: C2c->C3c (each carries b in its context, so
+    each stop conflicts; C2/C3 are the resolver's — their SHADOW
+    planning is the lineage consumer)."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nb\nC1c\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "C1: c -> C1c")
+    (repo / "f.py").write_text("a\nb\nC2c\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "C2: C1c -> C2c")
+    (repo / "f.py").write_text("a\nb\nC3c\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "C3: C2c -> C3c")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: delete b")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _events(report) -> list[dict]:
+    journal = Path(report.state_path).parent / "session" / "journal.jsonl"
+    return [json.loads(line) for line in
+            journal.read_text().splitlines()]
+
+
+def test_the_stacked_series_consumes_c1_lineage(tmp_path,
+                                                monkeypatch):
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    repo = _stacked_repo(tmp_path, "stacked")
+    client = Client()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    events = _events(report)
+    # C1 was PLANNER-RESCUED (the adjacent shape, zero model calls
+    # for it) and the lineage store was written
+    assert [e for e in events
+            if e.get("event_type") == "replay_plan_rescued"]
+    updated = [e for e in events
+               if e.get("event_type") == "series_lineage_updated"]
+    assert updated and updated[0]["payload"]["entries"] >= 1
+    entries = SeriesLineageStore(
+        repo / ".rebase-agent" / "series_lineage.jsonl").load()
+    assert entries
+    latest = latest_lineages(entries)
+    assert any(e.current.path == "f.py" for e in latest)
+    assert all("region sha256:" in "\n".join(e.evidence)
+               for e in latest)
+    # the discovered reality (BETTER than the fixture's first
+    # draft assumed): every stacked stop is the same adjacent
+    # shape, so ALL THREE are planner-rescued — the resolver never
+    # runs, and C2/C3's PLANNING (the rescue's own views) consumes
+    # C1's lineage exactly as the acceptance wants
+    assert client.calls == 0
+    used = [e for e in events
+            if e.get("event_type") == "series_lineage_used"]
+    assert used
+    # C2's (and C3's) consult HIT C1's entry (the stacked source
+    # span equals C1's original span — C2-edits-C1's-code)
+    assert any(e["payload"]["hits"] >= 1 for e in used), \
+        [(e["payload"]) for e in used]
+
+
+def test_the_stale_lineage_is_rejected_never_trusted(tmp_path,
+                                                     monkeypatch):
+    # the series spans SESSIONS (a retry is the same series): run 1
+    # rescues C1 and writes the entry; the target's region then
+    # DRIFTS (main amended); run 2 — a fresh session, the SAME
+    # repo-level store — consults at its stop and REJECTS the
+    # entry (the content hash no longer matches): stale, never
+    # trusted, journaled
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    repo = tmp_path / "stale"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat1")
+    (repo / "f.py").write_text("a\nb\nC1c\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "C1: c -> C1c")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: delete b")
+    git(repo, "checkout", "-q", "feat1")
+    client = Client()
+    report1 = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    assert report1.would_succeed, report1.summary()
+    store = repo / ".rebase-agent" / "series_lineage.jsonl"
+    assert SeriesLineageStore(store).load(), "run 1 wrote lineage"
+    # the DRIFT: main's region 2 is rewritten under the entry
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nMAINC\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: drift region 2")
+    # run 2: a fresh feat commit onto the drifted main — a NEW
+    # session consulting the SAME store. The edit is a->AA: its
+    # context carries b (deleted in main), so the stop CONFLICTS —
+    # while the DRIFTED line (the entry's region) is untouched by
+    # feat2, so the consult sees the hash mismatch, not a merge
+    base = git(repo, "rev-list", "--max-parents=0", "main") \
+        .stdout.strip()
+    git(repo, "checkout", "-q", "-b", "feat2", base)
+    (repo / "f.py").write_text("AA\nb\nc\nd\ne\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat2: a -> AA")
+    report2 = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=Client()))
+    used = [e for e in _events(report2)
+            if e.get("event_type") == "series_lineage_used"]
+    assert used, "run 2 consulted the store"
+    # C1's entry: current (2,2) now holds MAINC — the hash check
+    # rejects it (stale), never a phantom hit
+    assert any(e["payload"]["stale"] >= 1 for e in used), \
+        [(e["payload"]) for e in used]

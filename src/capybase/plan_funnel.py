@@ -88,6 +88,7 @@ class PlanFunnelStats:
     seen_skips: set = field(default_factory=set)
     seen_shadows: set = field(default_factory=set)
     seen_cases: set = field(default_factory=set)
+    seen_lineage: set = field(default_factory=set)
 
     # -- the headline metrics ------------------------------------------
 
@@ -285,7 +286,15 @@ def aggregate_session(session_dir: Path,
             v = str(payload.get("verdict") or "?")
             stats.correctness[v] = stats.correctness.get(v, 0) + 1
         elif et == "series_lineage_used":
-            stats.lineage_avoidances += 1
+            # RP17: the consult journals per VIEW (the shadow and
+            # the acting rescue both consult); the METRIC counts
+            # COMMITS whose planning consumed lineage — dedup by
+            # the commit the payload names
+            commit = str(payload.get("commit") or "")
+            key = commit or f"?lin:{len(stats.seen_lineage)}"
+            if key not in stats.seen_lineage:
+                stats.seen_lineage.add(key)
+                stats.lineage_avoidances += 1
         elif et == "candidate_generated":
             stats.model_calls += 1
         elif et in ("tests_started", "validation_started"):

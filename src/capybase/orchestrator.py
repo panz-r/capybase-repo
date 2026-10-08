@@ -10509,10 +10509,21 @@ class Orchestrator:
             transport_ops=transport_ops)
         if plan is None:
             return None
-        return {"stopped": stopped, "head": head,
+        view = {"stopped": stopped, "head": head,
                 "target_texts": target_texts,
                 "obligations": obligations, "report": report,
                 "plan": plan}
+        # RP17: the consult rides EVERY view — the shadow's
+        # planning consumes the lineage exactly as the acting
+        # rescue's does (fail-open inside)
+        try:
+            self._consult_series_lineage(view)
+        except Exception as exc:  # noqa: BLE001 — the consult is
+            self._shadow_emit(   # evidence, never a gate
+                "replay_plan_error",
+                {"stage": "lineage_consult",
+                 "error": str(exc)[:200]}, self.step)
+        return view
 
     def _shadow_plan_pass(self) -> None:
         """RP16 (the S29-313d integration arc): the SHADOW pass —
@@ -10665,7 +10676,15 @@ class Orchestrator:
         pending = getattr(self, "_step_plan_rescues", None)
         if pending is None:
             pending = self._step_plan_rescues = []
-        pending.append((plan, stopped))
+        # RP17: the source spans ride the pending entry — the
+        # lineage's ORIGINAL side
+        src_spans = {o.obligation_id: o.source_span
+                     for o in obligations}
+        pending.append((plan, stopped, src_spans))
+        # RP17: the lineage writes at the LANDING — the same
+        # step's next stop consults it (the multi-landing flow)
+        if not skip:
+            self._write_landing_lineage(plan, stopped, src_spans)
         if not cont.ok:
             # the S29-204 convention: a non-zero continue that
             # stopped at a DIFFERENT commit means the plan LANDED
@@ -10750,7 +10769,7 @@ class Orchestrator:
                 "model", "") or ""
             store = ExperienceStore(
                 self.journal.paths.root / "experience.jsonl")
-            for plan, stopped in plans:
+            for plan, stopped, _spans in plans:
                 record = RepairExperience.from_replay_plan(
                     plan, stopped_oid=stopped, provider=provider)
                 store.append(record)
@@ -10765,6 +10784,141 @@ class Orchestrator:
             self._shadow_emit(   # OBSERVABLE (the census sees it)
                 "replay_plan_experience_failed",
                 {"error": str(exc)[:160]}, self.step)
+
+    def _series_store_path(self) -> Path:
+        """RP17: the series store at the REPO-LEVEL state root —
+        derived by walking up from the (possibly worktree) repo to
+        the MAIN repo (.git a directory, not a worktree pointer),
+        so the store survives candidate-mode worktrees AND spans
+        the series' sessions (a retry is the same series; a
+        session-rooted store would never see it)."""
+        p = Path(self.git.repo).resolve()
+        git_file = p / ".git"
+        if git_file.is_file():
+            # a linked worktree: the pointer names its repo's
+            # gitdir (<repo>/.git/worktrees/<name>)
+            import re as _re
+            m = _re.search(r"gitdir:\s*(.+)",
+                           git_file.read_text(
+                               encoding="utf-8",
+                               errors="replace"))
+            if m:
+                gd = Path(m.group(1).strip())
+                p = gd.parent.parent.parent
+        # candidate mode lands the orchestrator in a SESSION
+        # SCRATCH repo (<main>/.rebase-agent/sessions/<sid>/repo)
+        # or its worktree — the series store belongs to the USER's
+        # repo: climb out of the state tree to the first path
+        # above .rebase-agent
+        parts = p.parts
+        if ".rebase-agent" in parts:
+            p = Path(*parts[:parts.index(".rebase-agent")])
+        return p / ".rebase-agent" / "series_lineage.jsonl"
+
+    def _write_landing_lineage(self, plan, stopped: str,
+                               src_spans: dict) -> None:
+        """RP17 (the integration arc): the series driver's UPDATE
+        half — at each LANDED commit (the continue succeeded; the
+        commit is in the rebased history), the mapped
+        original->relocated correspondences are written to the
+        per-series store (the session IS the series; the store
+        lives beside the journal like the experience store).
+        Writing at the LANDING — not the step's acceptance — is
+        what makes the SAME step's next stop consult-able (the
+        multi-landing flow plans C2/C3 before any step-end write
+        could exist); a step whose gate later escalates aborts the
+        landed commits, and the orphans self-heal — the consult's
+        verification-before-use (fit + content hash) rejects them.
+        Region-only entries whose evidence carries the written
+        region's content hash. Fail-open, observable."""
+        try:
+            import hashlib as _hl
+            from capybase.series_lineage import (
+                EntityRegion,
+                SeriesLineage,
+                SeriesLineageStore,
+            )
+            store = SeriesLineageStore(
+                self._series_store_path())
+            written = 0
+            if True:
+                for op in plan.operations:
+                    src = src_spans.get(op.obligation_id,
+                                        (0, 0))
+                    state = plan.obligation_states.get(
+                        op.obligation_id)
+                    digest = _hl.sha256(
+                        "\n".join(op.content)
+                        .encode("utf-8")).hexdigest()
+                    store.append(SeriesLineage(
+                        series_id=self.session_id,
+                        original=EntityRegion("", op.file, src),
+                        current=EntityRegion("", op.file,
+                                             op.span),
+                        evidence=(
+                            "planner "
+                            + (state.value
+                               if state is not None else "?"),
+                            f"region sha256:{digest}",
+                            f"source commit {stopped}")))
+                    written += 1
+            if written:
+                self._shadow_emit(
+                    "series_lineage_updated",
+                    {"commit": stopped, "entries": written},
+                    self.step)
+        except Exception as exc:  # noqa: BLE001 — fail-open, but
+            self._shadow_emit(   # OBSERVABLE
+                "replay_plan_error",
+                {"stage": "lineage_update",
+                 "error": str(exc)[:200]}, self.step)
+
+    def _consult_series_lineage(self, view: dict) -> None:
+        """RP17: the CONSULT half — later commits' planning reads
+        the series' accumulated correspondence, VERIFIED before
+        any use (RP7's discipline): the current region must still
+        FIT and hold the content it was written with (the evidence
+        hash); a drifted region is STALE — excluded and counted,
+        never trusted. A HIT is a verified entry whose ORIGINAL
+        span equals an obligation's SOURCE span (the stacked-edit
+        shape: C2 edits C1's code). Journals series_lineage_used
+        per consult (the funnel dedups by commit)."""
+        import hashlib as _hl
+        import re as _re
+        from capybase.series_lineage import (
+            SeriesLineageStore,
+            latest_lineages,
+        )
+        path = (self._series_store_path())
+        if not path.is_file():
+            return
+        entries = SeriesLineageStore(path).load()
+        if not entries:
+            return
+        texts = view["target_texts"]
+        src_spans = {o.source_span for o in view["obligations"]}
+        hits = stale = 0
+        for e in latest_lineages(entries):
+            lines = (texts.get(e.current.path) or "").split("\n")
+            cur = e.current.span
+            if not (1 <= cur[0] <= cur[1] <= len(lines)):
+                stale += 1          # the region drifted away
+                continue
+            m = _re.search(r"region sha256:([0-9a-f]+)",
+                           "\n".join(e.evidence))
+            if m:
+                current_digest = _hl.sha256(
+                    "\n".join(lines[cur[0] - 1:cur[1]])
+                    .encode("utf-8")).hexdigest()
+                if current_digest != m.group(1):
+                    stale += 1      # the content moved on
+                    continue
+            if e.original.span in src_spans:
+                hits += 1
+        self._shadow_emit(
+            "series_lineage_used",
+            {"commit": view["stopped"], "hits": hits,
+             "stale": stale}, self.step)
 
     def _patch_map_rescue(self) -> bool:
         """P10: attempt the strict whole-commit transport for the
