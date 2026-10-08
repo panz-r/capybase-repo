@@ -190,6 +190,28 @@ def test_the_event_payload_carries_the_metric_fields(clean_repo):
     assert payload["mismatch"] == []
 
 
+def test_bogus_inputs_raise_never_fabricate_a_verdict(clean_repo):
+    # the review's probes, pinned: (1) a BOGUS source oid used to
+    # come back NOT_CLEAN — an infra error silently vanishing out
+    # of the metric's denominator; now it RAISES (a cherry-pick
+    # failure without CHERRY_PICK_HEAD is an input/object error)
+    # with the teardown still complete; (2) empty inputs raise
+    # ValueError — an oracle result claims a replay ran, and none
+    # did
+    plan = _plan(clean_repo)
+    with pytest.raises(RuntimeError, match="without a conflict"):
+        run_differential_oracle(
+            plan, clean_repo["git"],
+            source_oid="0" * 40,
+            target_oid=clean_repo["target_commit"], case="bogus")
+    assert _teardown_complete(clean_repo)
+    with pytest.raises(ValueError, match="oracle inputs"):
+        run_differential_oracle(
+            plan, clean_repo["git"],
+            source_oid=clean_repo["source"], target_oid="",
+            case="empty")
+
+
 def test_the_summary_excludes_not_clean_from_the_denominator():
     from capybase.plan_oracle import OracleResult
 

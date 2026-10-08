@@ -126,9 +126,12 @@ def summarize_oracle(results) -> OracleSummary:
 def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
                             source_oid: str, target_oid: str,
                             case: str = "") -> OracleResult:
-    """Measure one case. The teardown ALWAYS runs — every outcome
-    leaves the user's repo byte-identical (the objects die with
-    the scratch; a discard is a plain rm)."""
+    """Measure one case. The teardown ALWAYS runs — every outcome,
+    raised exceptions included, leaves the user's repo
+    byte-identical (the objects die with the scratch; a discard is
+    a plain rm). Caller bugs (empty inputs) raise ValueError and
+    an input/object error during the replay raises RuntimeError —
+    never a fabricated verdict about a replay that did not run."""
     session = new_session_id()
     scratch_git: GitBackend | None = None
     scratch_repo: Path | None = None
@@ -141,9 +144,11 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
 
     try:
         if not plan.target_tree or not source_oid or not target_oid:
-            return _done(OracleVerdict.MISMATCH,
-                         mismatch=("oracle inputs missing "
-                                   "(source/target/target_tree)"))
+            # a caller bug, never a verdict — an oracle result
+            # claims a replay ran, and none did
+            raise ValueError(
+                "oracle inputs missing (source_oid, target_oid, "
+                "plan.target_tree)")
         scratch_git, scratch_repo = _create_session_odb(
             git, session, source_oid, target_oid)
 
@@ -178,14 +183,32 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
         # -- git's side: NORMAL cherry-pick, the ground truth --
         pick = _run("cherry-pick", source_oid)
         if not pick.ok:
-            # best-effort abort so the scratch state is tidy; the
-            # outcome is already decided
-            _run("cherry-pick", "--abort")
-            return _done(OracleVerdict.NOT_CLEAN)
+            # DISAMBIGUATE the failure: a CONFLICT in progress
+            # (CHERRY_PICK_HEAD exists) is the honest NOT_CLEAN —
+            # anything else (a bad oid, a missing object) is an
+            # infra error that must NOT silently vanish into the
+            # not_clean bucket and out of the metric's denominator
+            in_progress = _run("rev-parse", "-q", "--verify",
+                               "CHERRY_PICK_HEAD")
+            if in_progress.ok:
+                _run("cherry-pick", "--abort")
+                return _done(OracleVerdict.NOT_CLEAN)
+            raise RuntimeError(
+                "cherry-pick failed without a conflict (input or "
+                "object error): "
+                + (pick.stderr or pick.stdout).strip()[:200])
         git_tree = _run("rev-parse", "HEAD^{tree}").stdout.strip()
 
         # -- the plan's side: reset to the target, apply, write --
-        _run("reset", "--hard", base.stdout.strip())
+        r2 = _run("reset", "--hard", base.stdout.strip())
+        if not r2.ok:
+            # the plan side cannot build on the right base — an
+            # honest mismatch with the reason (git's side DID
+            # succeed and is recorded)
+            return _done(OracleVerdict.MISMATCH, git_tree=git_tree,
+                         mismatch=["the scratch did not reset onto "
+                                   "the target: "
+                                   + r2.stderr.strip()[:120]])
         touched = sorted({op.file for op in plan.operations})
         texts = {}
         for f in touched:
