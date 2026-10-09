@@ -222,17 +222,19 @@ def shadow_verdict(*, subject: str, normal_accepted: bool,
         stop_reason=stop_reason)
 
 
-def shadow_summary(verdicts) -> dict:
-    """Fold shadow rows into the rate the policy exists to
-    learn — DEDUPED by the row's signature ((ids, normal
-    decision), the journal-copies lesson): a replayed journal
-    must not double-count a shadow the funnel already saw."""
+def dedup_verdicts(verdicts) -> list:
+    """The journal-copies fold (the P19 lesson): one row per
+    (subject, witness set, normal decision) — a replayed journal
+    must not double-count a shadow the funnel already saw. THE
+    SHARED FOLD: shadow_summary's rate and SA22's enforcement-
+    level evidence both consume this, so they can never disagree
+    about what a corpus row IS."""
     seen: set = set()
     rows: list = []
     for verdict in verdicts:
         if not isinstance(verdict, ShadowVerdict):
             raise ValueError(
-                "shadow_summary folds ShadowVerdicts, got "
+                "shadow rows fold ShadowVerdicts, got "
                 f"{type(verdict).__name__}")
         key = (verdict.subject,
                verdict.counterexample_ids,
@@ -241,6 +243,14 @@ def shadow_summary(verdicts) -> dict:
             continue
         seen.add(key)
         rows.append(verdict)
+    return rows
+
+
+def shadow_summary(verdicts) -> dict:
+    """Fold shadow rows into the rate the policy exists to
+    learn — DEDUPED by dedup_verdicts (the journal-copies
+    lesson)."""
+    rows = dedup_verdicts(verdicts)
     silent = sum(1 for v in rows if v.silent_wrong_merge)
     return {
         "rows": len(rows),

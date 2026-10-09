@@ -1,0 +1,257 @@
+"""M9 / SA22 (S29-313h's registration — the RP15 pattern applied
+to the semantic gate): THE ENFORCEMENT-FLIP CONSIDERATION. Should
+the semantic gate ENFORCE — reject a candidate carrying a
+counterexample — instead of staying shadow, and at which ladder
+levels would the enforcement bind? The answer is a RECORDED
+DECISION, never a presumption: the consideration is GATED on
+SA17's shadow evidence — the silent-wrong-merge rate must be KNOWN
+over a real corpus before the question even has an answer, and
+nothing here enables anything (the enforcement code does not
+exist and is not built in this module; a later flip consumes the
+record, never the presumption).
+
+THE TWO BARS:
+- THE CORPUS BAR (default 30 shadowed flows): the rate must be
+  known over a corpus, not an anecdote (the Tier-A doctrine —
+  the bar is parameterizable and the bar USED rides the record,
+  so a later reader re-derives the decision).
+- THE RATE BAR (default strictly above 0.0): enforcement BLOCKS
+  merges, so it must be EARNING its blockage. A gate that never
+  disagreed with the pipeline over a real corpus has demonstrated
+  no benefit — the honest decision there is SHADOW-ONLY (keep
+  measuring), because zero demonstrated catch does not pay for
+  the false-block risk enforcement adds. A gate that DID catch
+  silent wrong merges at a measured rate above the bar has earned
+  the flip's consideration.
+
+THREE OUTCOMES, THREE MEANINGS (not "two outcomes + a default"):
+- NOT NOW — the evidence is not there (nothing shadowed / not a
+  corpus). A deferral, not a policy: the question cannot be
+  answered yet.
+- SHADOW-ONLY — the evidence IS there and says don't enforce.
+- ENFORCE — the evidence IS there and says the flip may bind, ON
+  THE RUNGS THE CATCHING EVIDENCE EXERCISED: the union of the
+  silent-wrong-merge walks' levels_run. A rung with zero measured
+  catches has earned no enforcement; binding it would be
+  presumption the shadow never measured.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from capybase.semantic_shadow import ShadowVerdict, dedup_verdicts
+
+#: a corpus, not an anecdote (the Tier-A doctrine; a real harvest
+#: raises it, a smoke corpus lowers it — the record carries the
+#: bar used)
+MIN_SHADOWED = 30
+#: enforcement must be earning its blockage — the gate must have
+#: caught silent wrong merges at a rate STRICTLY above the bar
+RATE_BAR = 0.0
+
+ENFORCE = "enforce"
+SHADOW_ONLY = "shadow_only"
+NOT_NOW = "not_now"
+
+
+@dataclass(frozen=True)
+class EnforcementDecision:
+    """One recorded consideration. The inputs ride verbatim — a
+    later reader re-derives the verdict from the record alone."""
+
+    decision: str                  # enforce | shadow_only | not_now
+    shadowed: int                  # the deduped corpus size
+    silent_wrong_merge: int        # the catches (the flip's case)
+    would_reject: int              # everything the gate would block
+    swm_rate: "float | None"       # None only when nothing shadowed
+    unreadable: int                # garbled shadow rows — named,
+                                   # never silently dropped, never
+                                   # counted toward the corpus
+    min_shadowed: int
+    rate_bar: float
+    enforcement_levels: tuple[int, ...]  # the rungs the catching
+                                         # evidence exercised
+    rationale: tuple[str, ...] = ()
+    decided_at: str = ""
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["rationale"] = list(self.rationale)
+        d["enforcement_levels"] = list(self.enforcement_levels)
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "EnforcementDecision | None":
+        if not isinstance(d, dict) or d.get("decision") not in (
+                ENFORCE, SHADOW_ONLY, NOT_NOW):
+            return None
+        try:
+            levels = tuple(int(x) for x in
+                           (d.get("enforcement_levels") or ()))
+            shadowed = int(d.get("shadowed") or 0)
+            # the record's load-bearing consistency: an ENFORCE
+            # names the rungs it earned, and ONLY an enforce does
+            if d["decision"] == ENFORCE and not levels:
+                return None
+            if d["decision"] != ENFORCE and levels:
+                return None
+            if list(levels) != sorted(levels):
+                return None
+            rate = d.get("swm_rate")
+            return cls(
+                decision=str(d["decision"]),
+                shadowed=shadowed,
+                silent_wrong_merge=int(
+                    d.get("silent_wrong_merge") or 0),
+                would_reject=int(d.get("would_reject") or 0),
+                swm_rate=(None if rate is None else float(rate)),
+                unreadable=int(d.get("unreadable") or 0),
+                min_shadowed=int(
+                    d.get("min_shadowed") or MIN_SHADOWED),
+                rate_bar=float(d.get("rate_bar") if
+                               d.get("rate_bar") is not None
+                               else RATE_BAR),
+                enforcement_levels=levels,
+                rationale=tuple(str(x) for x in
+                                (d.get("rationale") or ())),
+                decided_at=str(d.get("decided_at") or ""))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
+def consider_enforcement(rows, *, min_shadowed: int = MIN_SHADOWED,
+                         rate_bar: float = RATE_BAR,
+                         unreadable: int = 0) -> EnforcementDecision:
+    """The gated consideration over SA17's shadow rows. Every
+    branch names itself — NOT NOW is the honest default, and the
+    corpus is deduped by the SAME fold the summary uses (the
+    journal-copies lesson: one row per (subject, witness set,
+    normal decision))."""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    deduped = dedup_verdicts(rows)
+    n = len(deduped)
+    if n == 0:
+        return EnforcementDecision(
+            NOT_NOW, 0, 0, 0, None, unreadable, min_shadowed,
+            rate_bar, (),
+            ("nothing has been shadowed — the semantic stage has "
+             "not measured any flow, so the silent-wrong-merge "
+             "rate is unknown and the gate's own answer is "
+             "not now",), now)
+    swm = [v for v in deduped if v.silent_wrong_merge]
+    rate = len(swm) / n
+    levels = tuple(sorted(
+        {lv for v in swm for lv in v.levels_run}))
+    rejects = sum(1 for v in deduped if v.would_reject)
+    if n < min_shadowed:
+        return EnforcementDecision(
+            NOT_NOW, n, len(swm), rejects, rate, unreadable,
+            min_shadowed, rate_bar, levels,
+            (f"the corpus is not a corpus yet: {n} shadowed "
+             f"flows < the bar {min_shadowed} — a rate over an "
+             f"anecdote is not evidence",), now)
+    if rate <= rate_bar:
+        return EnforcementDecision(
+            SHADOW_ONLY, n, len(swm), rejects, rate, unreadable,
+            min_shadowed, rate_bar, levels,
+            (f"over {n} shadowed flows the gate disagreed with "
+             f"the pipeline {len(swm)} times (rate "
+             f"{rate:.1%} <= the bar {rate_bar:.1%}) — "
+             f"enforcement would add blockage risk with no "
+             f"demonstrated catch; stay shadow and keep "
+             f"measuring",), now)
+    rungs = ", ".join(str(lv) for lv in levels)
+    return EnforcementDecision(
+        ENFORCE, n, len(swm), rejects, rate, unreadable,
+        min_shadowed, rate_bar, levels,
+        (f"over {n} shadowed flows the gate caught {len(swm)} "
+         f"silent wrong merges (rate {rate:.1%} > the bar "
+         f"{rate_bar:.1%}) — the flip may bind on "
+         f"counterexamples discovered at the exercised rungs "
+         f"({rungs}); deeper rungs stay shadow until they earn "
+         f"evidence; the decision enables nothing by itself",),
+        now)
+
+
+def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
+    """Scan roots for retained session journals and read the
+    semantic_assurance_shadow events (the SA21 wiring's payload,
+    validated by SA17's strict from_dict). A garbled row — a
+    corrupt line, or a shadow payload failing validation — is
+    counted in the returned unreadable tally (named in the
+    decision record, never silently dropped, never counted
+    toward the corpus)."""
+    unreadable = 0
+    rows: list = []
+    seen: set = set()
+    for root in roots:
+        root = Path(root)
+        if (root / "journal.jsonl").is_file():
+            candidates = [root / "journal.jsonl"]
+        else:
+            candidates = sorted(root.glob("**/journal.jsonl"),
+                                key=lambda p: p.stat().st_mtime,
+                                reverse=True)
+        for journal in candidates:
+            session_dir = journal.parent
+            if session_dir in seen:
+                continue
+            seen.add(session_dir)
+            for line in journal.read_text(
+                    encoding="utf-8",
+                    errors="replace").splitlines():
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    unreadable += 1
+                    continue
+                if ev.get("event_type") != \
+                        "semantic_assurance_shadow":
+                    continue
+                try:
+                    rows.append(ShadowVerdict.from_dict(
+                        ev.get("payload") or {}))
+                except ValueError:
+                    unreadable += 1
+    return rows, unreadable
+
+
+def consider_from_roots(roots, *,
+                        min_shadowed: int = MIN_SHADOWED,
+                        rate_bar: float = RATE_BAR) \
+        -> EnforcementDecision:
+    """The consideration over measured journals: the
+    semantic_assurance_shadow events the SA21 hook emits beside
+    the normal decision."""
+    rows, unreadable = shadow_rows_from_roots(roots)
+    return consider_enforcement(rows, min_shadowed=min_shadowed,
+                                rate_bar=rate_bar,
+                                unreadable=unreadable)
+
+
+def record_enforcement_decision(decision: EnforcementDecision,
+                                path) -> None:
+    """Write the decision record (the explicit act — recorded,
+    not presumed; the caller chooses the location)."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(decision.to_dict(), indent=2) + "\n",
+                 encoding="utf-8")
+
+
+def load_enforcement_decision(path) \
+        -> "EnforcementDecision | None":
+    """Tolerant read: a missing or malformed record is None (an
+    unrecorded decision), never a crash."""
+    p = Path(path)
+    if not p.is_file():
+        return None
+    try:
+        return EnforcementDecision.from_dict(json.loads(
+            p.read_text(encoding="utf-8", errors="replace")))
+    except json.JSONDecodeError:
+        return None
