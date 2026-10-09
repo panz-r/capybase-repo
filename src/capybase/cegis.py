@@ -1,5 +1,8 @@
-"""M9 / SA11 (S29-313f, M9-J): THE CEGIS ORDER — the exact
-counterexample RERUNS FIRST, broader validation only after.
+"""M9 / SA11 (S29-313f, M9-J) + SA12 (M9-K): THE CEGIS ORDER and
+the COUNTEREXAMPLESET — the exact counterexample RERUNS FIRST,
+broader validation only after; every subsequent candidate passes
+ALL previously discovered witnesses, and the reintroduction is
+immediately rejected.
 
 THE DOCTRINE (the registration's, verbatim in spirit): when a
 repaired candidate C2 arrives, the witness that drove the
@@ -200,3 +203,145 @@ def cegis_gate(git, witnesses, *, versions: dict,
         if not check.passed:
             return False, tuple(checks)
     return True, tuple(checks)
+
+
+# ---------------------------------------------------------------------------
+# M9 / SA12 (S29-313f, M9-K): THE COUNTEREXAMPLESET — the repair
+# loop's retained witnesses. Every subsequent candidate passes ALL
+# previously discovered witnesses; a full pass is REMEMBERED, and
+# the candidate that breaks a remembered witness again is a
+# REINTRODUCTION — immediately rejected, by name. C0 fails x1,
+# C1 fixes x1 but fails x2, C2 reintroduces x1 => rejected.
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SetVerdict:
+    """One candidate's judgment against the set: the gate's
+    short-circuited checks, and the failing witness classified —
+    a REINTRODUCTION (a witness some earlier candidate had
+    passed, broken again — the regression the set exists to
+    catch) or merely UNFIXED (never yet passed by anyone)."""
+
+    candidate: str
+    passed_all: bool
+    checks: tuple = ()               # WitnessCheck, gate order
+    reintroduced: tuple = ()         # witness ids, reintroduced
+    unfixed: tuple = ()              # witness ids, never passed
+
+    def to_dict(self) -> dict:
+        return {
+            "candidate": self.candidate,
+            "passed_all": self.passed_all,
+            "checks": [c.to_dict() for c in self.checks],
+            "reintroduced": list(self.reintroduced),
+            "unfixed": list(self.unfixed),
+        }
+
+
+class CounterexampleSet:
+    """The retained witnesses, in discovery order. ``add`` is
+    idempotent (the content-derived counterexample_id makes
+    rediscovery a no-op — the P73 duplicate law; first wins, and
+    the caller minimizes BEFORE adding since the id does not
+    cover minimal_input). ``validate`` reruns every witness
+    through SA11's short-circuiting gate; a FULL pass is
+    remembered per witness (the next candidate that breaks a
+    remembered witness is a reintroduction). The set only
+    grows within a repair loop's lifetime."""
+
+    def __init__(self):
+        self._witnesses: dict = {}       # id -> Counterexample
+        self._last_passed_by: dict = {}  # id -> candidate label
+
+    def add(self, cx) -> bool:
+        """Retain a witness. Returns True when NEW; a duplicate
+        id is a no-op returning False (rediscovery, not an
+        error)."""
+        if not isinstance(cx, Counterexample):
+            raise ValueError(
+                "the set retains Counterexamples, got "
+                f"{type(cx).__name__}")
+        if cx.counterexample_id in self._witnesses:
+            return False
+        self._witnesses[cx.counterexample_id] = cx
+        return True
+
+    def ids(self) -> tuple:
+        return tuple(self._witnesses)
+
+    def __len__(self) -> int:
+        return len(self._witnesses)
+
+    def witness_order(self) -> tuple:
+        """The witnesses in discovery order — the gate's order."""
+        return tuple(self._witnesses.values())
+
+    def validate(self, git, *, versions: dict,
+                 candidate: str, candidate_oid: str,
+                 timeout: float = 60.0) -> SetVerdict:
+        """Every witness against one candidate: SA11's gate over
+        the discovery order, short-circuiting on the first
+        failure. A full pass is REMEMBERED (the label rides);
+        the verdict classifies the failing witness as a
+        reintroduction (a remembered pass, broken again) or
+        merely unfixed."""
+        if not isinstance(candidate, str) or not candidate:
+            raise ValueError(
+                "validate requires a non-empty candidate label")
+        passed_all, checks = cegis_gate(
+            git, self.witness_order(), versions=versions,
+            candidate_oid=candidate_oid, timeout=timeout)
+        reintroduced: tuple = ()
+        unfixed: tuple = ()
+        if not passed_all:
+            failed = checks[-1].witness_id
+            if failed in self._last_passed_by:
+                reintroduced = (failed,)
+            else:
+                unfixed = (failed,)
+        else:
+            for witness_id in self._witnesses:
+                self._last_passed_by[witness_id] = candidate
+        return SetVerdict(candidate=candidate,
+                          passed_all=passed_all,
+                          checks=checks,
+                          reintroduced=reintroduced,
+                          unfixed=unfixed)
+
+    def to_dict(self) -> dict:
+        return {
+            "witnesses": [cx.to_dict()
+                          for cx in
+                          self._witnesses.values()],
+            "last_passed_by": dict(self._last_passed_by),
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "CounterexampleSet":
+        if not isinstance(d, dict):
+            raise ValueError(
+                f"counterexample set must be a dict, got "
+                f"{type(d).__name__}")
+        witnesses_raw = d.get("witnesses", [])
+        passes_raw = d.get("last_passed_by", {})
+        if not isinstance(witnesses_raw, list) \
+                or not isinstance(passes_raw, dict):
+            raise ValueError(
+                "counterexample set witnesses must be a list "
+                "and last_passed_by a dict")
+        out = cls()
+        for entry in witnesses_raw:
+            out.add(Counterexample.from_dict(entry))
+        for witness_id, label in passes_raw.items():
+            if not isinstance(witness_id, str) \
+                    or not isinstance(label, str):
+                raise ValueError(
+                    "last_passed_by entries must be string -> "
+                    "string")
+            if witness_id not in out._witnesses:
+                raise ValueError(
+                    f"last_passed_by names unknown witness "
+                    f"{witness_id!r} — a pass for a witness the "
+                    f"set does not retain is garbled")
+            out._last_passed_by[witness_id] = label
+        return out

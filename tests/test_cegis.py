@@ -224,6 +224,119 @@ def test_gates_and_store(o17_repo):
              "classification": "mostly_replay"})
 
 
+def test_the_set_is_proper_cegis(o17_repo):
+    """The registration's story, live: C0 fails x1 (discovery
+    retains it); C1 fixes x1 (the full pass is REMEMBERED); C2
+    reintroduces x1 => immediately rejected, BY NAME. The add
+    is idempotent (rediscovery is a no-op — the content-derived
+    id), and the remembered pass survives the store roundtrip."""
+    from capybase.cegis import CounterexampleSet
+    cx = _witness(o17_repo)
+    s = CounterexampleSet()
+    assert s.add(cx) is True
+    assert s.add(cx) is False          # rediscovery: no-op
+    assert len(s) == 1 and s.ids() == \
+        (cx.counterexample_id,)
+
+    v0 = s.validate(o17_repo["git"],
+                    versions=o17_repo["versions"],
+                    candidate="C0",
+                    candidate_oid=o17_repo["fumble"])
+    assert v0.passed_all is False
+    assert v0.unfixed == (cx.counterexample_id,)
+    assert v0.reintroduced == ()       # never passed: not a
+    #                             reintroduction, merely unfixed
+
+    v1 = s.validate(o17_repo["git"],
+                    versions=o17_repo["versions"],
+                    candidate="C1",
+                    candidate_oid=o17_repo["fix"])
+    assert v1.passed_all is True
+
+    v2 = s.validate(o17_repo["git"],
+                    versions=o17_repo["versions"],
+                    candidate="C2",
+                    candidate_oid=o17_repo["fumble"])
+    assert v2.passed_all is False
+    assert v2.reintroduced == (cx.counterexample_id,)
+    assert v2.unfixed == ()
+
+    # the store roundtrip keeps the witness AND the remembered
+    # pass — the reintroduction class survives it
+    rt = CounterexampleSet.from_dict(json.loads(json.dumps(
+        s.to_dict())))
+    v2r = rt.validate(o17_repo["git"],
+                      versions=o17_repo["versions"],
+                      candidate="C2",
+                      candidate_oid=o17_repo["fumble"])
+    assert v2r.reintroduced == v2.reintroduced
+
+    # an empty set validates trivially: all ZERO witnesses pass
+    empty = CounterexampleSet.from_dict({})
+    ve = empty.validate(o17_repo["git"],
+                        versions=o17_repo["versions"],
+                        candidate="X",
+                        candidate_oid=o17_repo["fumble"])
+    assert ve.passed_all is True and ve.checks == ()
+
+
+def test_the_set_short_circuits_and_remembers(o17_repo):
+    """Two witnesses: the first failure stops the gate (the
+    second never runs — the check count proves it), and a full
+    pass remembers BOTH witnesses for the reintroduction
+    naming."""
+    from capybase.cegis import CounterexampleSet
+    cx = _witness(o17_repo)
+    second = dataclasses.replace(cx,
+                                 counterexample_id="cx-next")
+    s = CounterexampleSet()
+    s.add(cx)
+    s.add(second)
+    assert s.ids() == (cx.counterexample_id, "cx-next")
+
+    failed = s.validate(o17_repo["git"],
+                        versions=o17_repo["versions"],
+                        candidate="bad",
+                        candidate_oid=o17_repo["fumble"])
+    assert failed.passed_all is False
+    assert len(failed.checks) == 1     # the second never ran
+    assert failed.unfixed == (cx.counterexample_id,)
+
+    passed = s.validate(o17_repo["git"],
+                        versions=o17_repo["versions"],
+                        candidate="good",
+                        candidate_oid=o17_repo["fix"])
+    assert passed.passed_all is True and len(passed.checks) == 2
+
+    reintroduced = s.validate(
+        o17_repo["git"], versions=o17_repo["versions"],
+        candidate="regressed",
+        candidate_oid=o17_repo["fumble"])
+    assert reintroduced.reintroduced == (cx.counterexample_id,)
+
+    # garbled store entries: a pass for an unknown witness, a
+    # non-string label, a non-CX witness entry
+    d = s.to_dict()
+    d["last_passed_by"]["cx-nonexistent"] = "C9"
+    with pytest.raises(ValueError, match="unknown witness"):
+        CounterexampleSet.from_dict(d)
+    d = s.to_dict()
+    d["last_passed_by"][cx.counterexample_id] = 7
+    with pytest.raises(ValueError, match="string -> string"):
+        CounterexampleSet.from_dict(d)
+    d = s.to_dict()
+    d["witnesses"] = [{"probe_id": "not a counterexample"}]
+    with pytest.raises(ValueError):
+        CounterexampleSet.from_dict(d)
+
+    with pytest.raises(ValueError, match="Counterexamples"):
+        CounterexampleSet().add(object())
+    with pytest.raises(ValueError, match="candidate label"):
+        s.validate(o17_repo["git"],
+                   versions=o17_repo["versions"],
+                   candidate="", candidate_oid=o17_repo["fix"])
+
+
 def test_the_reproducer_is_the_run(o17_repo):
     """The review's headline find: rerun_witness anchors the
     reproducer to the witness's PROBE IDENTITY (the input
