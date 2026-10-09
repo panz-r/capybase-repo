@@ -421,6 +421,96 @@ def test_the_set_short_circuits_and_remembers(o17_repo):
                    candidate="", candidate_oid=o17_repo["fix"])
 
 
+def test_remembering_under_advancing_anchors():
+    """The review's audit, pinned: a live rebase's TARGET
+    advances between validations, and the remembering must be
+    sound under both shapes. (1) The relation HOLDING under an
+    advanced target (alt branched from main: f untouched) is a
+    real pass — remembered. (2) A TRUE flip (all three of
+    S/R/T differ -> interaction) is not a pass: it neither
+    erases prior passes nor credits the unstable runner's
+    label. The class-flip guard is the gate; the state only
+    ever grows by consistent-class passes."""
+    from capybase.cegis import CounterexampleSet
+    repo = Path(subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True,
+        check=True).stdout.strip())
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text("def f():\n    return 1\n")
+    (repo / "probe.py").write_text("import m\nprint(m.f())\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    s_tree = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "m.py").write_text("def f():\n    return 2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    r_tree = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "g.py").write_text("G = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    t_tree = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "alt", "main")
+    (repo / "g2.py").write_text("GG = 2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T-advanced (f untouched)")
+    alt_tree = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "drift", "main")
+    (repo / "m.py").write_text("def f():\n    return 9\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T-drifted (f=9)")
+    drift_tree = _oid(repo, "rev-parse", "HEAD")
+    g = GitBackend(repo)
+    spec = ProbeSpec(probe_id="pr-f",
+                     command=(sys.executable, "probe.py"),
+                     cwd_rel="", focus="f", input_value=None,
+                     input_class="none",
+                     origin_kind="type_constraint",
+                     provenance="", region="", detail="")
+    v_orig = {BehaviorVersion.SOURCE: s_tree,
+              BehaviorVersion.REPLAY: r_tree,
+              BehaviorVersion.TARGET: t_tree}
+    (x1,) = differential_run(
+        g, [spec],
+        versions={**v_orig,
+                  BehaviorVersion.CANDIDATE: t_tree}) \
+        .candidates
+    s = CounterexampleSet()
+    s.add(x1)
+    s.validate(g, versions=v_orig, candidate="good",
+               candidate_oid=r_tree)
+    assert s.to_dict()["last_passed_by"] == \
+        {x1.counterexample_id: "good"}
+
+    # (1) the advanced target, relation holding: a real pass —
+    # the label updates (the same witness, the newer anchors)
+    v_alt = {BehaviorVersion.SOURCE: alt_tree,
+             BehaviorVersion.REPLAY: r_tree,
+             BehaviorVersion.TARGET: alt_tree}
+    held = s.validate(g, versions=v_alt, candidate="newer",
+                      candidate_oid=r_tree)
+    assert held.passed_all is True
+    assert held.checks[0].classification == "replay_only"
+    assert s.to_dict()["last_passed_by"] == \
+        {x1.counterexample_id: "newer"}
+
+    # (2) the drifted target (all three differ -> interaction):
+    # not a pass — good's remembered label SURVIVES and the
+    # unstable runner is not credited
+    v_drift = {BehaviorVersion.SOURCE: s_tree,
+               BehaviorVersion.REPLAY: r_tree,
+               BehaviorVersion.TARGET: drift_tree}
+    flipped = s.validate(g, versions=v_drift,
+                         candidate="drift-runner",
+                         candidate_oid=r_tree)
+    assert flipped.passed_all is False
+    assert flipped.checks[0].classification == "interaction"
+    assert flipped.checks[0].passed is False
+    assert s.to_dict()["last_passed_by"] == \
+        {x1.counterexample_id: "newer"}
+
+
 def test_the_reproducer_is_the_run(o17_repo):
     """The review's headline find: rerun_witness anchors the
     reproducer to the witness's PROBE IDENTITY (the input
