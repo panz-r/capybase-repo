@@ -1,0 +1,267 @@
+"""M9 / SA6 (S29-313f, M9-I): the Counterexample IR — the
+universal artifact; the authority discipline (no violated
+expectation, no counterexample); the store roundtrip; the
+to-Diagnostic adapter riding the causal machinery unchanged.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import capybase.semantic_assurance as sa
+from capybase.causal_validation import ROLE_ROOT, Diagnostic, build_families
+from capybase.counterexample import (
+    Counterexample,
+    counterexample_from,
+    counterexample_id_for,
+    probe_ref_from,
+)
+from capybase.semantic_assurance import (
+    BehaviorClass,
+    BehaviorObservation,
+    BehaviorVector,
+    BehaviorVersion,
+    ResultKind,
+    behavioral_obligation_from,
+    classify_behavior,
+)
+
+CMD = ["python", "-c", "from lib import parse; print(parse(''))"]
+
+
+def _obs(version, normalized, *, probe_id="p-o17", in_f=None,
+         env_f="envf123", kind=ResultKind.OUTPUT):
+    return BehaviorObservation(
+        probe_id=probe_id, version=version,
+        input_fingerprint=in_f if in_f is not None
+        else sa._input_fingerprint(CMD, ""),
+        result_kind=kind, normalized_observation=normalized,
+        raw_observation=BehaviorVector(exit_code=0, stdout=normalized),
+        environment_fingerprint=env_f)
+
+
+def _srtc():
+    """The O17 shape: S/T raise ValueError, the replay changed it
+    to None, the candidate FAILED to preserve the replay's
+    behavior (it still raises)."""
+    s = _obs(BehaviorVersion.SOURCE, "ValueError")
+    r = _obs(BehaviorVersion.REPLAY, "None")
+    t = _obs(BehaviorVersion.TARGET, "ValueError")
+    c = _obs(BehaviorVersion.CANDIDATE, "ValueError")
+    probe = probe_ref_from(CMD, (s, r, t, c))
+    cls = classify_behavior(s, r, t, c)
+    obl = behavioral_obligation_from(cls,
+                                     source_obligations=("po-42",))
+    return probe, cls, obl
+
+
+def test_canonical_o17_end_to_end():
+    """The registration's own story as one artifact: the four
+    behaviors, the violated obligations (the SA3 id first, the
+    structural ids it extends after), the involved entities, the
+    class, the relation, the reproducer, and the authority-naming
+    evidence line — never a numeric confidence."""
+    probe, cls, obl = _srtc()
+    cx = counterexample_from(cls, obl, probe=probe,
+                             involved_entities=("parse",))
+    assert cx.classification is BehaviorClass.REPLAY_ONLY
+    assert cx.expected_relation == "candidate == replay"
+    assert cx.violated_obligations == ("bo-p-o17", "po-42")
+    assert cx.involved_entities == ("parse",)
+    assert cx.source_behavior.normalized == "ValueError"
+    assert cx.replay_behavior.normalized == "None"
+    assert cx.target_behavior.normalized == "ValueError"
+    assert cx.candidate_behavior.normalized == "ValueError"
+    assert cx.candidate_behavior.result_kind == "output"
+    # the pre-SA7 reproducer IS the probe's own command
+    assert cx.minimal_input == {"command": list(CMD), "cwd_rel": ""}
+    assert any("authority=direct_behavioral_witness" in e
+               and "probe=p-o17" in e
+               and "input_fingerprint=" in e
+               for e in cx.evidence)
+    # the id is content-derived: deterministic and
+    # divergence-sensitive
+    again = counterexample_from(cls, obl, probe=probe,
+                                involved_entities=("parse",))
+    assert again.counterexample_id == cx.counterexample_id
+    other = _obs(BehaviorVersion.CANDIDATE, "a third behavior")
+    cls2 = classify_behavior(_obs(BehaviorVersion.SOURCE, "ValueError"),
+                             _obs(BehaviorVersion.REPLAY, "None"),
+                             _obs(BehaviorVersion.TARGET, "ValueError"),
+                             other)
+    cx2 = counterexample_from(cls2, behavioral_obligation_from(cls2),
+                              probe=probe)
+    assert cx2.counterexample_id != cx.counterexample_id
+    # an explicit minimal_input overrides (SA7's seam)
+    cx3 = counterexample_from(cls, obl, probe=probe,
+                              minimal_input={"argv": ["--timeout", "0"]})
+    assert cx3.minimal_input == {"argv": ["--timeout", "0"]}
+
+
+def test_authority_discipline():
+    """No violated expectation, no counterexample — the same gate
+    SA3 enforces: satisfied, UNKNOWN, and the interaction class
+    all yield None (the interaction's witness is a semantic
+    residual for the resolver, not a repair driver)."""
+    probe, cls, obl = _srtc()
+    s = _obs(BehaviorVersion.SOURCE, "ValueError")
+    r = _obs(BehaviorVersion.REPLAY, "None")
+    t = _obs(BehaviorVersion.TARGET, "ValueError")
+
+    # satisfied: the candidate preserved the replay's behavior
+    ok = classify_behavior(s, r, t, _obs(BehaviorVersion.CANDIDATE,
+                                         "None"))
+    assert ok.candidate_preserved is True
+    assert behavioral_obligation_from(ok) is None
+    assert counterexample_from(ok, None, probe=probe) is None
+
+    # UNKNOWN poisons: no observation, no authority
+    def unk(version):
+        return BehaviorObservation(
+            probe_id="p-o17", version=version,
+            input_fingerprint=sa._input_fingerprint(CMD, ""),
+            result_kind=ResultKind.UNKNOWN,
+            normalized_observation="unknown",
+            raw_observation=BehaviorVector(exit_code=-2),
+            environment_fingerprint="envf123")
+    unknown = classify_behavior(*(unk(v) for v in BehaviorVersion))
+    assert unknown.classification is BehaviorClass.UNKNOWN
+    assert counterexample_from(
+        unknown, behavioral_obligation_from(unknown),
+        probe=probe) is None
+
+    # interaction: all three differ — witness only, nothing owed
+    inter = classify_behavior(
+        _obs(BehaviorVersion.SOURCE, "a"),
+        _obs(BehaviorVersion.REPLAY, "b"),
+        _obs(BehaviorVersion.TARGET, "c"),
+        _obs(BehaviorVersion.CANDIDATE, "x"))
+    assert inter.classification is BehaviorClass.INTERACTION
+    assert inter.semantic_residual is True
+    assert counterexample_from(
+        inter, behavioral_obligation_from(inter), probe=probe) is None
+
+
+def test_pair_laundering_raises():
+    """A classification/obligation pair that does not belong to
+    the SAME violation is a laundering attempt: probe/class
+    mismatch raises, and so does the subtler witness mismatch —
+    two classifications of different candidate observations can
+    share probe_id and class (the live probe's find)."""
+    probe, cls1, obl1 = _srtc()
+    s = _obs(BehaviorVersion.SOURCE, "ValueError")
+    r = _obs(BehaviorVersion.REPLAY, "None")
+    t = _obs(BehaviorVersion.TARGET, "ValueError")
+
+    other_probe = classify_behavior(
+        *[_obs(v, "z", probe_id="p-other")
+          for v in BehaviorVersion])
+    with pytest.raises(ValueError, match="do not belong"):
+        counterexample_from(other_probe, obl1, probe=probe)
+
+    cls2 = classify_behavior(s, r, t,
+                             _obs(BehaviorVersion.CANDIDATE,
+                                  "a third behavior"))
+    obl2 = behavioral_obligation_from(cls2)
+    with pytest.raises(ValueError, match="do not match"):
+        counterexample_from(cls1, obl2, probe=probe)
+
+    # the correct pair still builds
+    cx = counterexample_from(cls1, obl1, probe=probe)
+    assert cx.classification is BehaviorClass.REPLAY_ONLY
+
+
+def test_store_roundtrip_strict():
+    """The P73 store pattern with the SA5 lesson applied: JSON
+    roundtrip exact, and a garbled entry REJECTED with its type
+    named — no silent coercion anywhere."""
+    probe, cls, obl = _srtc()
+    cx = counterexample_from(cls, obl, probe=probe,
+                             involved_entities=("parse",))
+    rt = Counterexample.from_dict(json.loads(json.dumps(cx.to_dict())))
+    assert rt == cx
+
+    base = cx.to_dict()
+    base["minimal_input"] = ["not", "a", "dict"]
+    with pytest.raises(ValueError, match="minimal_input"):
+        Counterexample.from_dict(base)
+
+    base = cx.to_dict()
+    base["classification"] = "mostly_fine"
+    with pytest.raises(ValueError, match="not a BehaviorClass"):
+        Counterexample.from_dict(base)
+
+    base = cx.to_dict()
+    base["evidence"] = ["ok", 0.91]
+    with pytest.raises(ValueError, match="must be a string"):
+        Counterexample.from_dict(base)
+
+    base = cx.to_dict()
+    base["probe"] = {"probe_id": "p", "command": ["python", 7]}
+    with pytest.raises(ValueError, match="command"):
+        Counterexample.from_dict(base)
+
+
+def test_diagnostic_adapter_rides_the_machinery():
+    """to_diagnostic projects the counterexample onto the causal
+    IR so attribution -> family -> cluster consumes it UNCHANGED:
+    one root family per counterexample, honest tool name, the
+    class riding in failure_class, and ordinary co-grouping with
+    compiler diagnostics (two roots, two families)."""
+    probe, cls, obl = _srtc()
+    cx = counterexample_from(cls, obl, probe=probe,
+                             involved_entities=("parse",))
+    diag = cx.to_diagnostic()
+    assert diag.tool == "semantic-probe"
+    assert diag.role == ROLE_ROOT
+    assert diag.severity == "error"
+    assert diag.failure_class == "behavior_divergence:replay_only"
+    assert diag.symbol == "parse"
+    assert "candidate == replay" in diag.message
+    assert "parse" in diag.message
+
+    fams = build_families([diag])
+    assert len(fams) == 1 and fams[0].root is diag
+    assert "semantic-probe" in fams[0].family_id
+
+    rustc = Diagnostic(tool="rustc", message="E0432 unresolved import",
+                       code="E0432", symbol="oldapi",
+                       failure_class="missing_symbol", role=ROLE_ROOT)
+    fams = build_families([rustc, diag])
+    assert len(fams) == 2
+    assert {f.root.tool for f in fams} == {"rustc", "semantic-probe"}
+
+    # no entities named: the symbol falls back to the probe id
+    cx2 = counterexample_from(cls, obl, probe=probe)
+    assert cx2.to_diagnostic().symbol == "p-o17"
+
+
+def test_probe_ref_validation():
+    """The reproducer must BE the run: identity disagreement and
+    a command that does not hash to the observations' input
+    fingerprint both raise (the CEGIS re-run would otherwise
+    silently test something else)."""
+    probe, cls, obl = _srtc()
+    assert probe.probe_id == "p-o17"
+    assert probe.command == tuple(CMD)
+
+    mixed = [_obs(BehaviorVersion.SOURCE, "a"),
+             _obs(BehaviorVersion.REPLAY, "b", probe_id="p-other")]
+    with pytest.raises(ValueError, match="ONE probe run"):
+        probe_ref_from(CMD, mixed)
+
+    with pytest.raises(ValueError, match="reproducer"):
+        probe_ref_from(["python", "-c", "something_else"],
+                       [_obs(v, "x") for v in BehaviorVersion])
+
+    # the explicit probe_id override only NAMES it; the
+    # fingerprints still come from the observations
+    named = probe_ref_from(CMD, [_obs(v, "x") for v in BehaviorVersion],
+                           probe_id="p-named")
+    assert named.probe_id == "p-named"
+    assert named.input_fingerprint == sa._input_fingerprint(CMD, "")
+    assert counterexample_id_for(named, BehaviorClass.REPLAY_ONLY,
+                                 "None", "ValueError",
+                                 ("bo-x",)).startswith("cx-")
