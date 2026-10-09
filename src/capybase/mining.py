@@ -99,6 +99,12 @@ class CandidateRule:
     example_keys: tuple[str, ...] = field(default_factory=tuple)
     created_at: str = field(default_factory=lambda: datetime.now(
         timezone.utc).isoformat(timespec="seconds"))
+    #: M9-Z (SA20): the applicability guard — counterexample-
+    #: derived refinements that CONSTRAIN where the rule may be
+    #: trusted (each entry a GuardRefinement dict; the guard
+    #: only ever GROWS — the flywheel strengthens, never
+    #: weakens). Empty for rules no witness has constrained.
+    guard: tuple = field(default_factory=tuple)
 
     @staticmethod
     def _side_regex(pattern_text: str):
@@ -189,6 +195,10 @@ class RegistryEntry:
     promoted_at: str = field(default_factory=lambda: datetime.now(
         timezone.utc).isoformat(timespec="seconds"))
     promoted_by: str = "deterministic-pipeline"
+    #: M9-Z (SA20): the counterexample-derived guard rides the
+    #: promotion (a legacy entry without it is an empty guard —
+    #: backward compatible)
+    guard: tuple = field(default_factory=tuple)
 
     def to_dict(self) -> dict:
         return {"pattern_old": self.pattern_old,
@@ -197,11 +207,17 @@ class RegistryEntry:
                 "support": self.support,
                 "consistency": self.consistency,
                 "promoted_at": self.promoted_at,
-                "promoted_by": self.promoted_by}
+                "promoted_by": self.promoted_by,
+                "guard": [dict(g) for g in self.guard]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "RegistryEntry | None":
         try:
+            guard_raw = d.get("guard", [])
+            if not isinstance(guard_raw, list):
+                return None
+            guard = tuple(dict(g) for g in guard_raw
+                          if isinstance(g, dict))
             return cls(
                 pattern_old=str(d["pattern_old"]),
                 pattern_new=str(d["pattern_new"]),
@@ -210,7 +226,8 @@ class RegistryEntry:
                 consistency=float(d["consistency"]),
                 promoted_at=str(d.get("promoted_at") or ""),
                 promoted_by=str(d.get("promoted_by")
-                                or "deterministic-pipeline"))
+                                or "deterministic-pipeline"),
+                guard=guard)
         except (KeyError, TypeError, ValueError):
             return None
 
@@ -235,7 +252,8 @@ def promote(rule: CandidateRule, *,
         pattern_new=rule.pattern_new,
         mechanism=rule.mechanism,
         support=rule.support,
-        consistency=rule.consistency), ""
+        consistency=rule.consistency,
+        guard=tuple(rule.guard)), ""
 
 
 class RuleRegistry:
