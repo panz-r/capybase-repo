@@ -1,0 +1,209 @@
+"""M9 / SA15 (S29-313f, M9-R): the determinism profile —
+unstable probes run multiple times before any semantic
+authority; v1: unstable -> UNKNOWN (the flaky gate feeding
+SA2's poison rule).
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from corpus._gitshim import git
+from capybase.determinism import (
+    DeterminismProfile,
+    ProfiledObservation,
+    classify_determinism,
+    profile_probe,
+)
+from capybase.git_backend import GitBackend
+from capybase.semantic_assurance import (
+    BehaviorObservation,
+    BehaviorVector,
+    BehaviorVersion,
+    ResultKind,
+    classify_behavior,
+)
+
+
+def _obs(normalized, *, kind="output", raw_extra=""):
+    k = ResultKind[kind.upper()]
+    return BehaviorObservation(
+        probe_id="p", version=BehaviorVersion.SOURCE,
+        input_fingerprint="i", result_kind=k,
+        normalized_observation=normalized,
+        raw_observation=BehaviorVector(
+            0 if kind == "output" else -2, "out", raw_extra),
+        environment_fingerprint="e")
+
+
+def test_classifier_table():
+    """The pure four-profile table: identical raws ->
+    DETERMINISTIC; raws differing OUTSIDE the stable digest
+    (serialized results, state deltas) with normalized agreeing
+    -> NORMALIZABLE; normalized differing -> VARIABLE; any
+    UNKNOWN -> UNUSABLE."""
+    assert classify_determinism(
+        [_obs("A"), _obs("A"), _obs("A")]) \
+        is DeterminismProfile.DETERMINISTIC
+    assert classify_determinism(
+        [_obs("A", raw_extra="r1"), _obs("A", raw_extra="r2")])\
+        is DeterminismProfile.NORMALIZABLE
+    assert classify_determinism([_obs("A"), _obs("B")]) \
+        is DeterminismProfile.VARIABLE
+    assert classify_determinism(
+        [_obs("A"), _obs("?", kind="unknown")]) \
+        is DeterminismProfile.UNUSABLE
+    with pytest.raises(ValueError, match="at least one"):
+        classify_determinism([])
+
+
+def _oid(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo,
+                          capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+@pytest.fixture
+def profile_repo():
+    """S: f=1 (+ stable and flaky probe scripts). R: f=2. T: g
+    added. The flaky script prints fresh randomness each run —
+    VARIABLE under repetition; the stable script is a
+    constant."""
+    repo = Path(subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True,
+        check=True).stdout.strip())
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text("def f():\n    return 1\n")
+    (repo / "stable.py").write_text("import m\nprint(m.f())\n")
+    (repo / "flaky.py").write_text(
+        "import os\nprint(os.urandom(8))\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    s = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "m.py").write_text("def f():\n    return 2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    r = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "g.py").write_text("G = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    t = _oid(repo, "rev-parse", "HEAD")
+    return {"repo": repo, "git": GitBackend(repo),
+            "versions": {BehaviorVersion.SOURCE: s,
+                         BehaviorVersion.REPLAY: r,
+                         BehaviorVersion.TARGET: t}}
+
+
+def test_end_to_end_profiles(profile_repo):
+    """The three live shapes: a constant probe is DETERMINISTIC
+    with its observation standing; a randomness probe is
+    VARIABLE with the UNKNOWN replacement (normalized
+    'unstable-probe::variable' — never authority); a
+    non-spawning command is UNUSABLE. One repeat verifies
+    nothing — rejected at the door."""
+    pr = profile_repo
+    stable = profile_probe(
+        pr["git"], probe_id="p-stable",
+        command=[sys.executable, "stable.py"],
+        versions=pr["versions"], repeats=3)
+    for version, po in stable.items():
+        assert po.profile is DeterminismProfile.DETERMINISTIC
+        assert po.distinct_normalized == 1
+        assert po.observation.result_kind is ResultKind.OUTPUT
+
+    flaky = profile_probe(
+        pr["git"], probe_id="p-flaky",
+        command=[sys.executable, "flaky.py"],
+        versions=pr["versions"], repeats=3)
+    for version, po in flaky.items():
+        assert po.profile is DeterminismProfile.VARIABLE
+        assert po.distinct_normalized == 3
+        assert po.observation.result_kind is ResultKind.UNKNOWN
+        assert po.observation.normalized_observation == \
+            "unstable-probe::variable"
+
+    bogus = profile_probe(
+        pr["git"], probe_id="p-bogus",
+        command=["definitely-not-a-binary", "--x"],
+        versions=pr["versions"], repeats=2)
+    for version, po in bogus.items():
+        assert po.profile is DeterminismProfile.UNUSABLE
+        assert po.observation.result_kind is ResultKind.UNKNOWN
+
+    for bad in (1, 0, True, "3"):
+        with pytest.raises(ValueError,
+                           match=">= 2"):
+            profile_probe(pr["git"], probe_id="x",
+                          command=["a"],
+                          versions=pr["versions"],
+                          repeats=bad)
+
+
+def test_the_flaky_gate_feeds_sa2(profile_repo):
+    """The composition, honestly: ONE probe profiled across all
+    four versions (mixing probes trips SA2's identity check —
+    the guard, working). All-unstable -> the classification is
+    UNKNOWN (the poison rule refuses authority); the stable
+    probe across the four -> the real replay_only violation
+    found ON PROFILED OBSERVATIONS."""
+    pr = profile_repo
+    four = {**pr["versions"],
+            BehaviorVersion.CANDIDATE:
+                pr["versions"][BehaviorVersion.SOURCE]}
+
+    flaky = profile_probe(
+        pr["git"], probe_id="p-flaky",
+        command=[sys.executable, "flaky.py"],
+        versions=four, repeats=3)
+    poisoned = classify_behavior(
+        *[flaky[v].observation for v in BehaviorVersion])
+    assert poisoned.classification.value == "unknown"
+
+    stable = profile_probe(
+        pr["git"], probe_id="p-stable",
+        command=[sys.executable, "stable.py"],
+        versions=four, repeats=3)
+    real = classify_behavior(
+        *[stable[v].observation for v in BehaviorVersion])
+    assert real.classification.value == "replay_only"
+    assert real.candidate_preserved is False
+
+
+def test_store_roundtrip(profile_repo):
+    """The P73 roundtrip, strict: the profile is a real
+    DeterminismProfile, repeats and distinct_normalized are
+    integers (bools rejected — the recurring lesson), the
+    observation is SA1's dict form."""
+    pr = profile_repo
+    stable = profile_probe(
+        pr["git"], probe_id="p-stable",
+        command=[sys.executable, "stable.py"],
+        versions=pr["versions"], repeats=2)
+    po = stable[BehaviorVersion.SOURCE]
+    rt = ProfiledObservation.from_dict(
+        json.loads(json.dumps(po.to_dict())))
+    assert rt.profile is po.profile
+    assert rt.repeats == po.repeats
+    assert rt.distinct_normalized == po.distinct_normalized
+    assert rt.observation.normalized_observation == \
+        po.observation.normalized_observation
+
+    d = po.to_dict()
+    d["profile"] = "mostly_stable"
+    with pytest.raises(ValueError, match="DeterminismProfile"):
+        ProfiledObservation.from_dict(d)
+    d = po.to_dict()
+    d["repeats"] = True
+    with pytest.raises(ValueError, match="integer"):
+        ProfiledObservation.from_dict(d)
+    d = po.to_dict()
+    d["observation"] = "not a dict"
+    with pytest.raises(ValueError, match="observation dict"):
+        ProfiledObservation.from_dict(d)
