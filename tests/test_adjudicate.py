@@ -1,0 +1,216 @@
+"""M9 / SA10 (S29-313f, M9-L): candidate portfolio adjudication
+— behavioral probes decide deterministically when candidates
+tie structurally (B preserves both wins); a deterministic
+winner needs no model call.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from corpus._gitshim import git
+from capybase.adjudicate import (
+    Adjudication,
+    AdjudicationReport,
+    CandidateVerdicts,
+    adjudicate,
+    decide,
+)
+from capybase.differ import LossShape
+from capybase.git_backend import GitBackend
+from capybase.semantic_assurance import BehaviorVersion
+from capybase.semantic_probes import ProbeSpec
+
+P = LossShape.PRESERVED
+RL = LossShape.REPLAY_BEHAVIOR_LOST
+AL = LossShape.AGREED_BEHAVIOR_LOST
+NR = LossShape.NOT_RELATABLE
+
+
+def test_decision_table():
+    """The pure decision: the three-part key (total losses,
+    agreed losses, not-relatable) with a UNIQUE minimum winning
+    and everything else tying — order-independent, explainable,
+    and honest about a winner that still carries losses."""
+    # the registration's literal case: B preserves both wins
+    report = decide([CandidateVerdicts("A", (RL, P)),
+                     CandidateVerdicts("B", (P, P)),
+                     CandidateVerdicts("C", (P, AL))])
+    assert report.decision is Adjudication.WINNER
+    assert report.winner == "B"
+
+    # an AGREED loss is the worst single loss at equal totals
+    assert decide([CandidateVerdicts("A", (RL,)),
+                   CandidateVerdicts("C", (AL,))]).winner == "A"
+
+    # proven-clean beats unknown-clean (a flaky profile may be
+    # hiding its losses behind UNKNOWN probes)
+    assert decide([CandidateVerdicts("flaky", (NR, NR, P)),
+                   CandidateVerdicts("proven", (P, P, P))]) \
+        .winner == "proven"
+
+    # a true tie is the model chooser's case, named as such
+    tie = decide([CandidateVerdicts("A", (P,)),
+                  CandidateVerdicts("B", (P,))])
+    assert tie.decision is Adjudication.TIE
+    assert tie.winner == ""
+    assert "no candidate is distinguished" in tie.reason
+
+    # best of the field still carrying losses — named, blessed
+    # never
+    least_bad = decide([CandidateVerdicts("A", (RL, RL)),
+                        CandidateVerdicts("B", (RL,))])
+    assert least_bad.winner == "B"
+    assert "still carrying" in least_bad.reason
+
+    # order independence, reason included
+    a = decide([CandidateVerdicts("A", (RL,)),
+                CandidateVerdicts("B", (P,))])
+    b = decide([CandidateVerdicts("B", (P,)),
+                CandidateVerdicts("A", (RL,))])
+    assert a.winner == b.winner == "B"
+    assert a.reason == b.reason
+
+    with pytest.raises(ValueError, match="empty portfolio"):
+        decide([])
+
+
+def _oid(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo,
+                          capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+@pytest.fixture
+def portfolio_repo():
+    """S: f=1, h=0. R (the replay): f=2, h=5. T (the target):
+    f=1, h=5. The portfolio: A is the fumble (its tree IS the
+    target's — keeps f=1, loses the replay; the auto-rebase
+    failure mode is literally 'look like main'); B preserves
+    both (its tree IS the replay's, the trivially-correct merge
+    here); C keeps f=2 but breaks the agreed h. The recurring
+    fixture lesson applied: a candidate identical to an anchor
+    uses the anchor's oid — there is nothing to commit on a
+    fumbled branch."""
+    repo = Path(subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True,
+        check=True).stdout.strip())
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text(
+        "def f():\n    return 1\n\ndef h():\n    return 0\n")
+    (repo / "pf.py").write_text("import m\nprint(m.f())\n")
+    (repo / "ph.py").write_text("import m\nprint(m.h())\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    s = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "m.py").write_text(
+        "def f():\n    return 2\n\ndef h():\n    return 5\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    r = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "m.py").write_text(
+        "def f():\n    return 1\n\ndef h():\n    return 5\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    t = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "candC", "main")
+    (repo / "m.py").write_text(
+        "def f():\n    return 2\n\ndef h():\n    return 0\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "C: breaks the agreed h")
+    c = _oid(repo, "rev-parse", "HEAD")
+    return {"repo": repo, "git": GitBackend(repo),
+            "versions": {BehaviorVersion.SOURCE: s,
+                         BehaviorVersion.REPLAY: r,
+                         BehaviorVersion.TARGET: t},
+            "candidates": {"A": t, "B": r, "C": c}}
+
+
+def _spec(probe_id, script, focus):
+    return ProbeSpec(probe_id=probe_id,
+                     command=(sys.executable, script),
+                     cwd_rel="", focus=focus, input_value=None,
+                     input_class="none",
+                     origin_kind="type_constraint", provenance="",
+                     region="", detail="")
+
+
+def test_b_preserves_both_wins(portfolio_repo):
+    """The registration's story end to end on a real repo: the
+    probe stream (f and h) against S/R/T plus each candidate
+    through SA9's driver; B wins with zero losses; A's
+    counterexample names the lost replay, C's the broken
+    agreement — the losers' evidence is the winner's audit."""
+    report = adjudicate(
+        portfolio_repo["git"],
+        [_spec("pr-f", "pf.py", "f"),
+         _spec("pr-h", "ph.py", "h")],
+        versions=portfolio_repo["versions"],
+        candidates=portfolio_repo["candidates"])
+    assert report.decision is Adjudication.WINNER
+    assert report.winner == "B"
+    profiles = {c.candidate: c for c in report.candidates}
+    assert profiles["A"].shapes == (RL, P)
+    assert profiles["B"].shapes == (P, P)
+    assert profiles["C"].shapes == (P, AL)
+    assert profiles["A"].losses_by_shape() == \
+        {"replay_behavior_lost": 1}
+    (cx_f, cx_h) = report.counterexamples
+    assert cx_f.involved_entities == ("f",)
+    assert cx_f.classification.value == "replay_only"
+    assert cx_h.involved_entities == ("h",)
+    assert cx_h.classification.value == "both_agree"
+    # the store roundtrip, candidates and counterexamples whole
+    rt = AdjudicationReport.from_dict(
+        json.loads(json.dumps(report.to_dict())))
+    assert rt.decision == report.decision
+    assert rt.winner == report.winner
+    assert rt.candidates == report.candidates
+    assert rt.counterexamples == report.counterexamples
+
+
+def test_tie_and_gates(portfolio_repo):
+    """Two identical clean candidates tie (the model chooser's
+    case); the producer gates raise; a missing S/R/T anchor
+    surfaces SA9's anchor check."""
+    pr = portfolio_repo
+    probes = [_spec("pr-f", "pf.py", "f")]
+    report = adjudicate(pr["git"], probes,
+                        versions=pr["versions"],
+                        candidates={"B1": pr["candidates"]["B"],
+                                    "B2": pr["candidates"]["B"]})
+    assert report.decision is Adjudication.TIE
+    assert report.winner == ""
+
+    with pytest.raises(ValueError, match="empty portfolio"):
+        adjudicate(pr["git"], probes, versions=pr["versions"],
+                   candidates={})
+    with pytest.raises(ValueError, match="supplies the "
+                                         "candidate side"):
+        adjudicate(
+            pr["git"], probes,
+            versions={**pr["versions"],
+                      BehaviorVersion.CANDIDATE:
+                          pr["candidates"]["A"]},
+            candidates={"A": pr["candidates"]["A"]})
+    stripped = {k: v for k, v in pr["versions"].items()
+                if k is not BehaviorVersion.REPLAY}
+    with pytest.raises(ValueError, match="four version anchors"):
+        adjudicate(pr["git"], probes, versions=stripped,
+                   candidates={"A": pr["candidates"]["A"]})
+
+    # the closed vocabularies reject garbled entries
+    with pytest.raises(ValueError, match="LossShape"):
+        CandidateVerdicts.from_dict(
+            {"candidate": "x", "shapes": ["mostly_lost"]})
+    with pytest.raises(ValueError, match="string 'candidate'"):
+        CandidateVerdicts.from_dict({"shapes": []})
+    with pytest.raises(ValueError, match="'decision'"):
+        AdjudicationReport.from_dict({"reason": "no decision"})
