@@ -181,6 +181,55 @@ def test_the_timeout_kinds_honestly(four_versions):
     assert o.result_kind is ResultKind.TIMEOUT
 
 
+def test_the_classification_sentinels_hold_under_partial_output():
+    # the review's catch, pinned: a timeout WITH partial output is
+    # still a timeout — the old empty-streams requirement let
+    # partial stdout escape to EXIT_STATUS; and the infra
+    # sentinel (-2: the command never ran) is UNKNOWN, never a
+    # behavior kind
+    assert _classify(BehaviorVector(exit_code=-1,
+                                    stdout="partial")) is \
+        ResultKind.TIMEOUT
+    assert _classify(BehaviorVector(exit_code=-2,
+                                    stderr="[Errno 2] No such "
+                                           "file")) is \
+        ResultKind.UNKNOWN
+
+
+def test_the_removed_file_does_not_linger(four_versions):
+    # the review's live catch, pinned: checkout-index WRITES but
+    # never DELETES — a file present in S and absent from R
+    # lingered in R's workdir and the probe imported it
+    # (cross-version contamination, the pycache hazard's
+    # sibling); the executor cleans the residue between versions
+    sim = four_versions
+    repo = sim["repo"]
+    (repo / "leftover.py").write_text("X = 'lingered'\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S gains leftover")
+    s = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "nore", "main")
+    import os
+    os.remove(repo / "leftover.py")
+    (repo / "probe.py").write_text("print('A')\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R removes leftover")
+    r = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    obs = run_behavior_probe(
+        sim["git"], probe_id="linger",
+        command=[sys.executable, "-c",
+                 "import leftover; print(leftover.X)"],
+        versions={BehaviorVersion.SOURCE: s,
+                  BehaviorVersion.REPLAY: r,
+                  BehaviorVersion.TARGET:
+                  sim[BehaviorVersion.TARGET]})
+    o = obs[BehaviorVersion.REPLAY]
+    # R's tree has no leftover.py: the probe must NOT import it
+    assert o.result_kind is ResultKind.EXCEPTION
+    assert o.raw_observation.exception_class == "ModuleNotFoundError"
+
+
 def test_a_missing_version_is_an_honest_unknown(four_versions):
     sim = four_versions
     obs = run_behavior_probe(

@@ -106,15 +106,21 @@ _EXCEPTION_RE = re.compile(
 
 
 def _classify(vector: BehaviorVector) -> ResultKind:
-    """The v1 classification: deterministic, surface-driven. An
-    exit!=0 with a parsed traceback class => EXCEPTION; exit!=0
-    => EXIT_STATUS; timeout sentinel (None exit) => TIMEOUT; rc=0
-    with stdout => OUTPUT; nothing captured => UNKNOWN. VALUE and
-    STATE_DELTA are later layers' kinds (SA8's value probes, the
-    state-delta hook) — the executor never guesses them."""
-    if vector.exit_code == -1 and vector.stdout == "" \
-            and vector.stderr == "":
+    """The v1 classification: deterministic, surface-driven. The
+    sentinels FIRST (a timeout WITH partial output is still a
+    timeout — the review's catch: the empty-streams requirement
+    let partial output escape to EXIT_STATUS/EXCEPTION); the
+    infra sentinel (-2: the command never ran) => UNKNOWN — no
+    behavioral observation happened, and an infra error is not a
+    behavior. rc!=0 with a parsed traceback class => EXCEPTION;
+    rc!=0 => EXIT_STATUS; rc=0 with stdout => OUTPUT; nothing
+    captured => UNKNOWN. VALUE and STATE_DELTA are later layers'
+    kinds (SA8's value probes, the state-delta hook) — the
+    executor never guesses them."""
+    if vector.exit_code == -1:
         return ResultKind.TIMEOUT
+    if vector.exit_code == -2:
+        return ResultKind.UNKNOWN
     if vector.exit_code != 0:
         if _EXCEPTION_RE.search(vector.stderr):
             return ResultKind.EXCEPTION
@@ -233,6 +239,14 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
                           what="behavior probe: read the version")
     ci = scratch_git._run(["checkout-index", "-a", "-f"],
                           what="behavior probe: materialize")
+    # the review's catch (found live): checkout-index WRITES but
+    # never DELETES — a file present in an earlier version and
+    # absent from this one LINGERS in the workdir, and the probe
+    # imports it (cross-version contamination, the pycache
+    # hazard's sibling). Clean the untracked/ignored residue
+    # before the probe sees the version
+    cl = scratch_git._run(["clean", "-fdxq"],
+                          what="behavior probe: clean the residue")
     if not rt.ok or not ci.ok:
         return BehaviorObservation(
             probe_id, version, in_f, ResultKind.UNKNOWN,
@@ -240,6 +254,9 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
             BehaviorVector(exit_code=-2,
                            stderr=(rt.stderr or ci.stderr)[:400]),
             env_f)
+    _ = cl      # the clean's failure is non-fatal (nothing to
+    # clean on a fresh tree is normal; the materialized files
+    # govern)
     workdir = Path(scratch_repo) / cwd_rel \
         if cwd_rel else Path(scratch_repo)
     env = dict(os.environ)
