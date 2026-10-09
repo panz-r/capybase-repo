@@ -1,0 +1,204 @@
+"""M9 / SA19 (S29-313f, M9-X): HISTORICAL-RESOLUTION
+COMPARISON — C != historical H is not automatically wrong:
+run the probes against BOTH (C may preserve both sides while
+H loses behavior). The evaluator becomes historical similarity
++ build/test + obligation preservation + semantic witnesses —
+NOT one golden-file metric.
+
+THE POINT: a historical resolution (the repo's own previous
+answer to a similar conflict) is EVIDENCE, never the verdict.
+Golden-file comparison — "the candidate differs from the
+historical answer, therefore wrong" — fails exactly when this
+system is most valuable: the history lost behavior (a
+hand-merged drop), and the candidate preserved it. The
+comparison runs the SAME probe stream against the same S/R/T
+anchors with C on one run and H on the other, and judges the
+PAIR:
+
+  C_PRESERVES_H_LOSES   the candidate kept behaviors the
+                        history dropped — the golden file
+                        would have called this WRONG; the
+                        behavioral evidence says the CANDIDATE
+                        is better (the registration's headline)
+  H_PRESERVES_C_LOSES   the mirror — the history kept what
+                        the candidate lost; a real finding
+                        against C
+  EQUIVALENT            same losses, same keeps — the
+                        historical similarity metric is sound
+                        here
+  BOTH_CLEAN            neither lost anything
+  BOTH_LOSE             both dropped the same behaviors —
+                        equally wrong, honestly named
+
+Per-probe rows keep the FINDING granular (which behavior,
+which shape), and the report carries the evaluator's four rows
+verbatim — historical similarity, build/test, obligation
+preservation, semantic witnesses — with the semantic row fed
+by the probe pairs (the other three ride as caller-supplied
+summaries; this module does not pretend to run builds).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+from capybase.counterexample import Counterexample
+from capybase.differ import (
+    LossShape,
+    _LOSS_SHAPES,
+    differential_run,
+)
+from capybase.semantic_assurance import BehaviorVersion
+
+
+class Finding(Enum):
+    """The per-probe comparison of C's verdict against H's."""
+
+    C_PRESERVES_H_LOSES = "c_preserves_h_loses"
+    H_PRESERVES_C_LOSES = "h_preserves_c_loses"
+    EQUIVALENT = "equivalent"       # same loss shape on both
+    BOTH_CLEAN = "both_clean"
+    BOTH_LOSE = "both_lose"         # differing loss shapes
+
+
+@dataclass(frozen=True)
+class ProbePair:
+    """One probe's verdicts on both sides."""
+
+    probe_id: str
+    c_shape: LossShape
+    h_shape: LossShape
+
+    @property
+    def finding(self) -> Finding:
+        c_loss = self.c_shape in _LOSS_SHAPES
+        h_loss = self.h_shape in _LOSS_SHAPES
+        if not c_loss and not h_loss:
+            return Finding.BOTH_CLEAN
+        # the names say who PRESERVED and who LOST: C kept the
+        # behavior (no C loss) while H dropped it (an H loss)
+        # is C_PRESERVES_H_LOSES — the branch the live probe
+        # caught inverted
+        if h_loss and not c_loss:
+            return Finding.C_PRESERVES_H_LOSES
+        if c_loss and not h_loss:
+            return Finding.H_PRESERVES_C_LOSES
+        if self.c_shape is self.h_shape:
+            return Finding.EQUIVALENT
+        return Finding.BOTH_LOSE
+
+
+@dataclass(frozen=True)
+class ComparisonReport:
+    """The pair comparison, granular to the probe, with the
+    evaluator's four rows — the registration's point: the
+    evaluator is FOUR kinds of evidence, not one golden-file
+    metric. The semantic row is computed here; similarity,
+    build/test, and obligation preservation ride as the
+    caller's summaries."""
+
+    probe_pairs: tuple              # ProbePair, stream order
+    counterexamples_c: tuple = ()   # the candidate's losses
+    counterexamples_h: tuple = ()   # the history's losses
+    similarity: str = ""            # the caller's metric note
+    build_test: str = ""            # the caller's gate note
+    obligations: str = ""           # the caller's note
+
+    @property
+    def findings(self) -> dict:
+        out: dict = {}
+        for pair in self.probe_pairs:
+            key = pair.finding.value
+            out[key] = out.get(key, 0) + 1
+        return out
+
+    @property
+    def golden_file_disagrees(self) -> bool:
+        """True when the golden-file metric would flag this
+        candidate (C differs from H) but the behavioral
+        evidence favors C — the registration's headline
+        shape, nameable per report."""
+        return any(pair.finding is
+                   Finding.C_PRESERVES_H_LOSES
+                   for pair in self.probe_pairs)
+
+    def to_dict(self) -> dict:
+        return {
+            "probes": [
+                {"probe_id": p.probe_id,
+                 "c": p.c_shape.value,
+                 "h": p.h_shape.value,
+                 "finding": p.finding.value}
+                for p in self.probe_pairs],
+            "counterexamples_c": [c.to_dict()
+                                  for c in
+                                  self.counterexamples_c],
+            "counterexamples_h": [c.to_dict()
+                                  for c in
+                                  self.counterexamples_h],
+            "evaluator": {
+                "historical_similarity": self.similarity,
+                "build_test": self.build_test,
+                "obligation_preservation": self.obligations,
+                "semantic_witnesses": self.findings,
+            },
+        }
+
+
+def _one_run(git, probes, versions, candidate_oid,
+             top_k, timeout):
+    from capybase.semantic_assurance import \
+        BehaviorVersion as BV
+    run_versions = dict(versions)
+    run_versions[BV.CANDIDATE] = candidate_oid
+    return differential_run(git, probes,
+                            versions=run_versions,
+                            top_k=top_k, timeout=timeout)
+
+
+def compare_with_history(git, probes, *, versions: dict,
+                         candidate_oid: str,
+                         historical_oid: str,
+                         top_k: int = 8,
+                         timeout: float = 60.0,
+                         similarity: str = "",
+                         build_test: str = "",
+                         obligations: str = "") \
+        -> ComparisonReport:
+    """Run the SAME probe stream twice against the same S/R/T
+    anchors — once with the candidate as C, once with the
+    historical resolution as C — and judge the pair per probe.
+    Raises on missing anchors and on a candidate/historical
+    collision (comparing a tree to itself teaches nothing)."""
+    for anchor in (BehaviorVersion.SOURCE,
+                   BehaviorVersion.REPLAY,
+                   BehaviorVersion.TARGET):
+        if anchor not in versions:
+            raise ValueError(
+                f"the comparison needs the {anchor.value} "
+                f"anchor")
+    if candidate_oid == historical_oid:
+        raise ValueError(
+            "the candidate and the historical resolution are "
+            "the same tree — a comparison against itself "
+            "teaches nothing")
+    c_run = _one_run(git, probes, versions, candidate_oid,
+                     top_k, timeout)
+    h_run = _one_run(git, probes, versions, historical_oid,
+                     top_k, timeout)
+    h_by_probe = {record.probe_id: record
+                  for record in h_run.records}
+    pairs = []
+    for record in c_run.records:
+        h_record = h_by_probe[record.probe_id]
+        pairs.append(ProbePair(
+            probe_id=record.probe_id,
+            c_shape=LossShape(record.shape),
+            h_shape=LossShape(h_record.shape)))
+    return ComparisonReport(
+        probe_pairs=tuple(pairs),
+        counterexamples_c=tuple(c_run.candidates),
+        counterexamples_h=tuple(h_run.candidates),
+        similarity=similarity, build_test=build_test,
+        obligations=obligations)

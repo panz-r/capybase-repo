@@ -1,0 +1,169 @@
+"""M9 / SA19 (S29-313f, M9-X): historical-resolution
+comparison — C != the historical H is not automatically wrong;
+run the probes against BOTH; the evaluator is four kinds of
+evidence, not one golden-file metric.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from corpus._gitshim import git
+from capybase.differ import LossShape
+from capybase.git_backend import GitBackend
+from capybase.historical import (
+    Finding,
+    ProbePair,
+    compare_with_history,
+)
+from capybase.semantic_assurance import BehaviorVersion
+from capybase.semantic_probes import ProbeSpec
+
+P = LossShape.PRESERVED
+RL = LossShape.REPLAY_BEHAVIOR_LOST
+AL = LossShape.AGREED_BEHAVIOR_LOST
+NR = LossShape.NOT_RELATABLE
+
+
+def test_the_finding_table():
+    """The names say who PRESERVED and who LOST — the build's
+    live probe caught the two branches inverted and this table
+    pins every shape, including the not-relatable boundary (no
+    authority is not a loss)."""
+    cases = [
+        (P, RL, Finding.C_PRESERVES_H_LOSES),   # the headline
+        (RL, P, Finding.H_PRESERVES_C_LOSES),
+        (RL, RL, Finding.EQUIVALENT),
+        (AL, AL, Finding.EQUIVALENT),
+        (P, P, Finding.BOTH_CLEAN),
+        (RL, AL, Finding.BOTH_LOSE),
+        (AL, RL, Finding.BOTH_LOSE),
+        # the not-relatable boundary: no authority is not a
+        # loss, so a one-sided loss still names its side
+        (NR, P, Finding.BOTH_CLEAN),
+        (P, NR, Finding.BOTH_CLEAN),
+        (NR, RL, Finding.C_PRESERVES_H_LOSES),
+        (RL, NR, Finding.H_PRESERVES_C_LOSES),
+        (NR, NR, Finding.BOTH_CLEAN),
+    ]
+    for c, h, want in cases:
+        assert ProbePair("p", c, h).finding is want, \
+            (c.value, h.value)
+
+
+def _oid(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo,
+                          capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+@pytest.fixture
+def history_repo():
+    """S: f=1. R: f=2 (the replay-only contribution). T: g
+    added. The historical H is a HAND-merge that dropped the
+    replay's behavior (= T's tree); the candidate C kept it
+    (= R's tree) — the registration's headline: the golden
+    file flags C, the behavioral evidence favors C."""
+    repo = Path(subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True,
+        check=True).stdout.strip())
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text("def f():\n    return 1\n")
+    (repo / "probe.py").write_text("import m\nprint(m.f())\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "m.py").write_text("def f():\n    return 2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    git(repo, "checkout", "-q", "main")
+    (repo / "g.py").write_text("G = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    return {"repo": repo, "git": GitBackend(repo),
+            "versions": {
+                BehaviorVersion.SOURCE: _oid(
+                    repo, "rev-parse", "main~1"),
+                BehaviorVersion.REPLAY: _oid(
+                    repo, "rev-parse", "feat"),
+                BehaviorVersion.TARGET: _oid(
+                    repo, "rev-parse", "main")},
+            "historical": _oid(repo, "rev-parse", "main"),
+            "candidate": _oid(repo, "rev-parse", "feat")}
+
+
+def _probe():
+    return ProbeSpec(probe_id="pr-f",
+                     command=(sys.executable, "probe.py"),
+                     cwd_rel="", focus="f", input_value=None,
+                     input_class="none",
+                     origin_kind="type_constraint",
+                     provenance="", region="", detail="")
+
+
+def test_the_golden_file_disagrees(history_repo):
+    """The registration's headline, live: the candidate kept
+    the behavior the historical hand-merge dropped — the
+    golden-file metric flags C, the behavioral evidence favors
+    C — and the evaluator carries FOUR rows, the semantic one
+    computed from the probe pairs."""
+    pr = history_repo
+    report = compare_with_history(
+        pr["git"], [_probe()], versions=pr["versions"],
+        candidate_oid=pr["candidate"],
+        historical_oid=pr["historical"],
+        similarity="0.62 (below the historical answer)",
+        build_test="both compile",
+        obligations="both satisfy the structural set")
+    assert [(p.c_shape, p.h_shape)
+            for p in report.probe_pairs] == [(P, RL)]
+    assert report.findings == {"c_preserves_h_loses": 1}
+    assert report.golden_file_disagrees is True
+    assert len(report.counterexamples_h) == 1   # H's loss
+    assert report.counterexamples_c == ()       # C kept it
+    evaluator = report.to_dict()["evaluator"]
+    assert set(evaluator) == {"historical_similarity",
+                              "build_test",
+                              "obligation_preservation",
+                              "semantic_witnesses"}
+    assert evaluator["semantic_witnesses"] == \
+        {"c_preserves_h_loses": 1}
+    # the strict roundtrip: the pairs and both CX sets whole
+    d = report.to_dict()
+    assert d["probes"][0]["finding"] == \
+        "c_preserves_h_loses"
+    assert json.dumps(d)     # serializable whole
+
+
+def test_the_mirror_and_the_collision(history_repo):
+    """The mirror (H kept, C lost — a real finding against C),
+    and the same-tree collision (a comparison against itself
+    teaches nothing)."""
+    pr = history_repo
+
+    mirror = compare_with_history(
+        pr["git"], [_probe()], versions=pr["versions"],
+        candidate_oid=pr["historical"],
+        historical_oid=pr["candidate"])
+    assert mirror.findings == {"h_preserves_c_loses": 1}
+    assert mirror.golden_file_disagrees is False
+    assert len(mirror.counterexamples_c) == 1
+
+    with pytest.raises(ValueError, match="same tree"):
+        compare_with_history(
+            pr["git"], [_probe()], versions=pr["versions"],
+            candidate_oid=pr["candidate"],
+            historical_oid=pr["candidate"])
+
+    stripped = {k: v for k, v in pr["versions"].items()
+                if k is not BehaviorVersion.TARGET}
+    with pytest.raises(ValueError, match="anchor"):
+        compare_with_history(
+            pr["git"], [_probe()], versions=stripped,
+            candidate_oid=pr["candidate"],
+            historical_oid=pr["historical"])
