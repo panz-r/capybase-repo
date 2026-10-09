@@ -39,6 +39,7 @@ THREE OUTCOMES, THREE MEANINGS (not "two outcomes + a default"):
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -184,7 +185,22 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
     corrupt line, or a shadow payload failing validation — is
     counted in the returned unreadable tally (named in the
     decision record, never silently dropped, never counted
-    toward the corpus)."""
+    toward the corpus).
+
+    THE SESSION SCOPE (the S29-315x lesson at the corpus layer,
+    probed live on the first review): SA21's subject is
+    step-{N} — unique WITHIN a journal, colliding ACROSS them,
+    and witness ids are content-derived and collide across
+    cases — so two different cases sharing a step index and a
+    witness shape folded to one corpus row: both sides halved
+    together, the rate hid it, and the corpus bar crossed on
+    half the evidence. The row's subject is therefore namespaced
+    by the event's session_id (the journal's content-stamped
+    identity, already in every line): journal COPIES carry the
+    same session_id and still fold (the journal-copies lesson
+    preserved); different cases carry different session_ids and
+    cannot fold. A line without a session_id namespaces under ""
+    (tolerant — the row keeps its own subject)."""
     unreadable = 0
     rows: list = []
     seen: set = set()
@@ -197,6 +213,11 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
                                 key=lambda p: p.stat().st_mtime,
                                 reverse=True)
         for journal in candidates:
+            if not journal.is_file():
+                # a directory (or vanished file) named
+                # journal.jsonl is not a journal — the funnel's
+                # own guard, mirrored
+                continue
             session_dir = journal.parent
             if session_dir in seen:
                 continue
@@ -213,10 +234,20 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
                         "semantic_assurance_shadow":
                     continue
                 try:
-                    rows.append(ShadowVerdict.from_dict(
-                        ev.get("payload") or {}))
+                    row = ShadowVerdict.from_dict(
+                        ev.get("payload") or {})
                 except ValueError:
                     unreadable += 1
+                    continue
+                session = ev.get("session_id")
+                if isinstance(session, str) and session:
+                    # replace(), not a field-by-field rebuild —
+                    # a field SA17 gains later must ride, never
+                    # be silently dropped here
+                    row = replace(row,
+                                  subject=f"{session}/"
+                                          f"{row.subject}")
+                rows.append(row)
     return rows, unreadable
 
 

@@ -195,6 +195,82 @@ def test_from_roots_over_shadow_journals(tmp_path):
     assert d3.swm_rate is None
 
 
+def test_the_session_scope_law(tmp_path):
+    """THE S29-315x LESSON AT THE CORPUS LAYER (probed live on
+    the first review): SA21's subject (step-{N}) is unique only
+    WITHIN a journal, and witness ids are content-derived — two
+    DIFFERENT cases sharing a step index and a witness shape
+    used to fold to one corpus row, both sides halving together
+    (the rate hid it; the corpus bar crossed on half the
+    evidence). The reader namespaces rows by the event's
+    session_id: different cases cannot fold, journal copies
+    still do."""
+    from capybase.semantic_enforcement import (
+        shadow_rows_from_roots)
+
+    def line(session, subject, swm, levels=(2,)):
+        return json.dumps({
+            "seq": 1, "session_id": session,
+            "timestamp": "2026-10-09T12:00:00+00:00",
+            "event_type": "semantic_assurance_shadow",
+            "payload": _payload(subject, swm=swm,
+                                levels=levels)})
+
+    def write_lines(path, lines):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + "\n",
+                        encoding="utf-8")
+
+    # two DIFFERENT cases, the SAME step subjects, the SAME
+    # content-derived witness ids: 80 real shadow flows
+    for session in ("case-alpha", "case-beta"):
+        rows = [line(session, f"step-{i}", swm=(i == 3))
+                for i in range(40)]
+        write_lines(tmp_path / session / "journal.jsonl", rows)
+    d = consider_from_roots([tmp_path])
+    assert d.shadowed == 80          # NOT 40 — no cross-case fold
+    assert d.silent_wrong_merge == 2  # both catches survive
+    assert d.decision == ENFORCE
+    # journal COPIES still fold: the same session_id in both
+    copies = tmp_path / "copies"
+    rows = [line("one-case", f"step-{i}", swm=(i == 3))
+            for i in range(40)]
+    write_lines(copies / "a" / "journal.jsonl", rows)
+    write_lines(copies / "b" / "journal.jsonl", rows)
+    d2 = consider_from_roots([copies])
+    assert d2.shadowed == 40         # the copy is one corpus
+    assert d2.silent_wrong_merge == 1
+    # the reader exposes the namespaced subjects
+    got, _ = shadow_rows_from_roots([tmp_path])
+    assert any(v.subject.startswith("case-alpha/step-")
+               for v in got)
+    # a line without a session_id keeps its own subject
+    (tmp_path / "bare").mkdir()
+    (tmp_path / "bare" / "journal.jsonl").write_text(
+        json.dumps({"event_type": "semantic_assurance_shadow",
+                    "payload": _payload("step-9", swm=False)})
+        + "\n", encoding="utf-8")
+    bare, _ = shadow_rows_from_roots([tmp_path / "bare"])
+    assert bare[0].subject == "step-9"
+
+
+def test_a_directory_named_journal_is_not_a_journal(tmp_path):
+    """The root seam got this guard in S29-339; the glob seam
+    had the same hole (probed live on the first review: a
+    directory named journal.jsonl anywhere in the tree crashed
+    the reader with IsADirectoryError). The funnel's own guard,
+    mirrored: a non-file journal is not a journal."""
+    rows = [_payload(f"a{i}", swm=False) for i in range(4)]
+    _write_shadow_journal(tmp_path / "s1" / "journal.jsonl",
+                          rows)
+    (tmp_path / "s1" / "weird").mkdir()
+    (tmp_path / "s1" / "weird" / "journal.jsonl").mkdir()
+    d = consider_from_roots([tmp_path], min_shadowed=4)
+    assert d.shadowed == 4           # the real journal only
+    assert d.unreadable == 0
+    assert d.decision == SHADOW_ONLY
+
+
 def test_the_cli_dispatch(tmp_path, capsys):
     from capybase.cli import main
 
