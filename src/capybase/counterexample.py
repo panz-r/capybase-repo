@@ -326,6 +326,56 @@ class Counterexample:
             role=ROLE_ROOT,
         )
 
+    def diagnostic_key(self, index: int) -> str:
+        """The cluster/graph diagnostic key for this
+        counterexample's projection, in attempt_cluster_repairs'
+        stable convention (D{index}:{path or '?'}:{symbol[:40]}).
+        ``index`` is the position the caller places the
+        counterexample's Diagnostic at in the merged diagnostics
+        list — the counterexample is the source of truth, the
+        key is what the existing machinery matches on."""
+        if isinstance(index, bool) or not isinstance(index, int) \
+                or index < 0:
+            raise ValueError(
+                f"the diagnostic index must be a non-negative "
+                f"integer, got {index!r}")
+        diag = self.to_diagnostic()
+        return (f"D{index}:{diag.path or '?'}:"
+                f"{(diag.symbol or '')[:40]}")
+
+    def to_cluster(self, *, index: int, files: tuple = (),
+                   edits: tuple = (), obligations=None,
+                   residuals: tuple = (), context_chars: int = 0,
+                   capped: bool = False):
+        """SA11's cluster construction: the counterexample plus
+        the changed function's material (the caller's files —
+        the ReplayPlan operation's file, the correspondence's
+        sites, the evolution's migrated call sites — each with
+        its WHY and snippet) become the RepairCluster the
+        P32-P40 machinery consumes through
+        attempt_cluster_repairs, exactly as a compiler
+        diagnostic's cluster does. ``edits`` are the
+        likely-causing CandidateEdits (the attribution's);
+        ``obligations`` default to the counterexample's own
+        violated set (they ride); ``residuals`` the semantic
+        residuals beside them."""
+        from capybase.repair_graph import ClusterFile, \
+            RepairCluster
+        cluster_files = tuple(
+            f if isinstance(f, ClusterFile) else ClusterFile(*f)
+            for f in files)
+        return RepairCluster(
+            diagnostic=self.diagnostic_key(index),
+            symbols=tuple(self.involved_entities),
+            edits=tuple(edits),
+            obligations=(tuple(self.violated_obligations)
+                         if obligations is None
+                         else tuple(obligations)),
+            residuals=tuple(residuals),
+            files=cluster_files,
+            context_chars=context_chars,
+            capped=capped)
+
 
 def counterexample_id_for(probe: ProbeRef, classification:
                           BehaviorClass, expected: str,

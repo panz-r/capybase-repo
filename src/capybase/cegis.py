@@ -1,0 +1,182 @@
+"""M9 / SA11 (S29-313f, M9-J): THE CEGIS ORDER — the exact
+counterexample RERUNS FIRST, broader validation only after.
+
+THE DOCTRINE (the registration's, verbatim in spirit): when a
+repaired candidate C2 arrives, the witness that drove the
+repair reruns BEFORE anything broader — the compiler gate, the
+test suite, the structural verifiers. A candidate that fails
+its own witness is rejected in one probe run, not after a full
+validation pass; a candidate that passes it moves on to SA12's
+CounterexampleSet (every candidate passes ALL previously
+discovered witnesses) and the broader gates. C0 fails x1, C1
+fixes x1 but fails x2, C2 reintroduces x1 => immediately
+rejected.
+
+WHAT 'FIXED' MEANS (honest and narrow): the fresh four-version
+run of the witness's reproducer (the counterexample's
+minimal_input command — SA7 may have shrunk it; the shrink
+invariant guarantees it reproduces the same violation)
+classifies, and C2 PRESERVES the derived expectation. S/R/T are
+the same anchors, so the class cannot legitimately change — a
+class flip means the rerun is unstable (a flaky probe or
+changed anchors), and an unstable rerun is NOT a fix: passed is
+False with the flip named. UNKNOWN flips likewise — no
+authority, no claim.
+
+THE GATE: cegis_gate reruns the witnesses IN THE ORDER GIVEN
+(the exact counterexample first — the caller's order is the
+registration's order) and SHORT-CIRCUITS on the first failure:
+every witness after a failing one is not run, because the
+candidate is already rejected. Duplicate witness ids in the
+gate are a producer bug and raise (one id, one witness — the
+same lesson SA9's stream and SA10's portfolio taught).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from capybase.counterexample import Counterexample
+from capybase.semantic_assurance import (
+    BehaviorClass,
+    BehaviorVersion,
+    classify_behavior,
+    run_behavior_probe,
+)
+
+
+@dataclass(frozen=True)
+class WitnessCheck:
+    """One exact witness rerun against one candidate: the
+    counterexample id, whether the candidate now PRESERVES the
+    expectation the witness pinned, the fresh classification,
+    and the note when it does not."""
+
+    witness_id: str
+    passed: bool
+    classification: str          # the fresh BehaviorClass value
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "witness_id": self.witness_id,
+            "passed": self.passed,
+            "classification": self.classification,
+            "note": self.note,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "WitnessCheck":
+        if not isinstance(d, dict):
+            raise ValueError(
+                f"witness check must be a dict, got "
+                f"{type(d).__name__}")
+        for field in ("witness_id", "classification", "note"):
+            if not isinstance(d.get(field, ""), str):
+                raise ValueError(
+                    f"witness check {field} must be a string, "
+                    f"got {type(d.get(field)).__name__}")
+        if not isinstance(d.get("passed"), bool):
+            raise ValueError(
+                "witness check passed must be a bool, got "
+                f"{type(d.get('passed')).__name__}")
+        try:
+            BehaviorClass(d["classification"])
+        except (KeyError, ValueError):
+            raise ValueError(
+                f"witness check classification "
+                f"{d.get('classification')!r} is not a "
+                f"BehaviorClass value")
+        return cls(witness_id=d["witness_id"],
+                   passed=d["passed"],
+                   classification=d["classification"],
+                   note=d.get("note", ""))
+
+
+def rerun_witness(git, cx: Counterexample, *, versions: dict,
+                  candidate_oid: str,
+                  timeout: float = 60.0) -> WitnessCheck:
+    """Rerun ONE exact witness against ONE candidate: the
+    counterexample's reproducer (minimal_input's command) runs
+    against the S/R/T anchors plus the candidate as C, and the
+    candidate passes when the fresh classification derives the
+    same expectation AND the candidate now preserves it. A class
+    flip (S/R/T are the same anchors — it cannot legitimately
+    change) or an UNKNOWN rerun is NOT a fix."""
+    command = cx.minimal_input.get("command") \
+        if isinstance(cx.minimal_input, dict) else None
+    if not isinstance(command, (list, tuple)) or not command:
+        raise ValueError(
+            f"the witness {cx.counterexample_id} carries no "
+            f"runnable reproducer (minimal_input.command) — a "
+            f"witness whose reproducer is unknown is a story, "
+            f"not a check")
+    cwd_rel = cx.minimal_input.get("cwd_rel", "")
+    if not isinstance(cwd_rel, str):
+        cwd_rel = ""
+    for anchor in (BehaviorVersion.SOURCE, BehaviorVersion.REPLAY,
+                   BehaviorVersion.TARGET):
+        if anchor not in versions:
+            raise ValueError(
+                f"a witness rerun needs the {anchor.value} "
+                f"anchor")
+    run_versions = dict(versions)
+    run_versions[BehaviorVersion.CANDIDATE] = candidate_oid
+    observations = run_behavior_probe(
+        git, probe_id=f"{cx.probe.probe_id}#cegis",
+        command=list(command), versions=run_versions,
+        timeout=timeout, cwd_rel=cwd_rel)
+    fresh = classify_behavior(
+        observations[BehaviorVersion.SOURCE],
+        observations[BehaviorVersion.REPLAY],
+        observations[BehaviorVersion.TARGET],
+        observations[BehaviorVersion.CANDIDATE])
+    if fresh.classification is not cx.classification:
+        return WitnessCheck(
+            witness_id=cx.counterexample_id, passed=False,
+            classification=fresh.classification.value,
+            note=(f"the class flipped from "
+                  f"{cx.classification.value} to "
+                  f"{fresh.classification.value} — S/R/T are "
+                  f"the same anchors, so the rerun is unstable "
+                  f"(a flaky probe); an unstable rerun is not "
+                  f"a fix"))
+    passed = fresh.candidate_preserved is True
+    return WitnessCheck(
+        witness_id=cx.counterexample_id, passed=passed,
+        classification=fresh.classification.value,
+        note="" if passed else
+        "the candidate still violates the expectation this "
+        "witness pinned")
+
+
+def cegis_gate(git, witnesses, *, versions: dict,
+               candidate_oid: str,
+               timeout: float = 60.0):
+    """The CEGIS order pinned: the exact witnesses rerun FIRST,
+    in the order given, and the FIRST failure stops the gate —
+    every witness after a failing one is not run, because the
+    candidate is already rejected and broader validation is
+    unreached. Returns ``(passed_all, checks)``; the caller
+    proceeds to the broader gates only on a full pass."""
+    witnesses = list(witnesses)
+    seen: set = set()
+    for cx in witnesses:
+        if not isinstance(cx, Counterexample):
+            raise ValueError(
+                "cegis_gate witnesses must be Counterexamples, "
+                f"got {type(cx).__name__}")
+        if cx.counterexample_id in seen:
+            raise ValueError(
+                f"duplicate witness id {cx.counterexample_id!r} "
+                f"— one id, one witness")
+        seen.add(cx.counterexample_id)
+    checks: list = []
+    for cx in witnesses:
+        check = rerun_witness(git, cx, versions=versions,
+                              candidate_oid=candidate_oid,
+                              timeout=timeout)
+        checks.append(check)
+        if not check.passed:
+            return False, tuple(checks)
+    return True, tuple(checks)

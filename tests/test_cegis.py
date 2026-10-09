@@ -1,0 +1,220 @@
+"""M9 / SA11 (S29-313f, M9-J): repair-loop integration — the
+counterexample's cluster construction (attempt_cluster_
+repairs' own key convention) and the CEGIS order: the exact
+witness reruns FIRST, broader validation only after.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from corpus._gitshim import git
+from capybase.cegis import (
+    WitnessCheck,
+    cegis_gate,
+    rerun_witness,
+)
+from capybase.counterexample import Counterexample
+from capybase.differ import differential_run
+from capybase.git_backend import GitBackend
+from capybase.repair_graph import ClusterFile
+from capybase.semantic_assurance import BehaviorVersion
+from capybase.semantic_probes import ProbeSpec
+
+
+def _oid(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo,
+                          capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+@pytest.fixture
+def o17_repo():
+    """S: f=1. R: f=2 (the replay-only contribution). T: f=1, g
+    added. The fumble is T's tree (loses the replay); the fix is
+    R's tree (the trivially-correct merge — the recurring
+    fixture lesson: no branch to commit, use the anchor's oid)."""
+    repo = Path(subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True,
+        check=True).stdout.strip())
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text("def f():\n    return 1\n")
+    (repo / "probe.py").write_text("import m\nprint(m.f())\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    s = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "m.py").write_text("def f():\n    return 2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    r = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "g.py").write_text("G = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    t = _oid(repo, "rev-parse", "HEAD")
+    return {"repo": repo, "git": GitBackend(repo),
+            "versions": {BehaviorVersion.SOURCE: s,
+                         BehaviorVersion.REPLAY: r,
+                         BehaviorVersion.TARGET: t},
+            "fumble": t, "fix": r}
+
+
+def _probe():
+    return ProbeSpec(probe_id="pr-f",
+                     command=(sys.executable, "probe.py"),
+                     cwd_rel="", focus="f", input_value=None,
+                     input_class="none",
+                     origin_kind="type_constraint", provenance="",
+                     region="", detail="")
+
+
+def _witness(o17_repo):
+    """Discover the O17 witness on the fumbled candidate."""
+    report = differential_run(
+        o17_repo["git"], [_probe()],
+        versions={**o17_repo["versions"],
+                  BehaviorVersion.CANDIDATE: o17_repo["fumble"]})
+    (cx,) = report.candidates
+    return cx
+
+
+def test_to_cluster(o17_repo):
+    """The cluster construction rides the P32-P40 machinery's
+    own key convention (D{index}:{path or '?'}:{symbol[:40]} —
+    matched against the same expression attempt_cluster_
+    repairs uses), with the entities as symbols, the violated
+    obligations riding by default, and plain triples becoming
+    ClusterFiles."""
+    cx = _witness(o17_repo)
+    cluster = cx.to_cluster(
+        index=3,
+        files=(("m.py", ("the changed function's file",),
+                "def f(): ..."),))
+    diag = cx.to_diagnostic()
+    expected = f"D3:{diag.path or '?'}:{(diag.symbol or '')[:40]}"
+    assert cluster.diagnostic == expected == "D3:?:f"
+    # the machinery's own matcher finds it in the diagnostics
+    diags = [diag]
+    matched = next(
+        (d for i, d in enumerate(diags)
+         if f"D{i}:{d.path or '?'}:{(d.symbol or '')[:40]}"
+         == cluster.diagnostic.replace("D3:", "D0:")), None)
+    assert matched is diag
+    assert cluster.symbols == ("f",)
+    assert cluster.obligations == cx.violated_obligations
+    assert isinstance(cluster.files[0], ClusterFile)
+    assert cluster.files[0].path == "m.py"
+    assert cluster.files[0].why == ("the changed function's file",)
+    # the overrides and the residuals ride
+    cluster2 = cx.to_cluster(
+        index=0, files=(ClusterFile("x.py", ("w",), "s"),),
+        obligations=("custom-1",), residuals=("res-a",),
+        context_chars=42, capped=True)
+    assert cluster2.obligations == ("custom-1",)
+    assert cluster2.residuals == ("res-a",)
+    assert (cluster2.context_chars, cluster2.capped) == (42, True)
+    # the index typing: bool is an int subclass (the recurring
+    # lesson) and negatives are not positions
+    for bad in (True, -1, "3", 3.0):
+        with pytest.raises(ValueError,
+                           match="non-negative integer"):
+            cx.diagnostic_key(bad)
+
+
+def test_the_cegis_story(o17_repo):
+    """The registration's order, live: the witness discovered on
+    the fumble reruns against the fix (passes — the expectation
+    is preserved) and against the fumble (fails — the candidate
+    still violates what the witness pinned)."""
+    cx = _witness(o17_repo)
+    fixed = rerun_witness(o17_repo["git"], cx,
+                          versions=o17_repo["versions"],
+                          candidate_oid=o17_repo["fix"])
+    assert fixed.passed is True
+    assert fixed.classification == "replay_only"
+    assert fixed.note == ""
+    fumbled = rerun_witness(o17_repo["git"], cx,
+                            versions=o17_repo["versions"],
+                            candidate_oid=o17_repo["fumble"])
+    assert fumbled.passed is False
+    assert "still violates" in fumbled.note
+
+    passed_all, checks = cegis_gate(
+        o17_repo["git"], [cx], versions=o17_repo["versions"],
+        candidate_oid=o17_repo["fix"])
+    assert passed_all and len(checks) == 1
+
+
+def test_the_gate_short_circuits(o17_repo):
+    """The CEGIS order: the FIRST failing witness stops the
+    gate — the witnesses after it never run (proven by the
+    check count: the second witness would have produced a check
+    had it run)."""
+    cx = _witness(o17_repo)
+    # a second, distinct witness with a reproducer that would
+    # RUN (and produce a check) if reached
+    second = dataclasses.replace(cx, counterexample_id="cx-next")
+    passed_all, checks = cegis_gate(
+        o17_repo["git"], [cx, second],
+        versions=o17_repo["versions"],
+        candidate_oid=o17_repo["fumble"])
+    assert passed_all is False
+    assert len(checks) == 1        # the second never ran
+    assert checks[0].witness_id == cx.counterexample_id
+
+    # and both pass on the fix — two checks, in order
+    passed_all, checks = cegis_gate(
+        o17_repo["git"], [cx, second],
+        versions=o17_repo["versions"],
+        candidate_oid=o17_repo["fix"])
+    assert passed_all and len(checks) == 2
+    assert [c.witness_id for c in checks] == [
+        cx.counterexample_id, "cx-next"]
+
+
+def test_gates_and_store(o17_repo):
+    """A witness without a runnable reproducer is a story, not a
+    check; duplicate ids raise (one id, one witness); missing
+    anchors raise; the check roundtrips with closed
+    vocabularies."""
+    cx = _witness(o17_repo)
+    story = dataclasses.replace(cx, minimal_input={"note": "no "
+                                                      "command"})
+    with pytest.raises(ValueError, match="reproducer"):
+        rerun_witness(o17_repo["git"], story,
+                      versions=o17_repo["versions"],
+                      candidate_oid=o17_repo["fix"])
+    with pytest.raises(ValueError, match="duplicate witness"):
+        cegis_gate(o17_repo["git"], [cx, cx],
+                   versions=o17_repo["versions"],
+                   candidate_oid=o17_repo["fix"])
+    stripped = {k: v for k, v in o17_repo["versions"].items()
+                if k is not BehaviorVersion.REPLAY}
+    with pytest.raises(ValueError, match="anchor"):
+        rerun_witness(o17_repo["git"], cx, versions=stripped,
+                      candidate_oid=o17_repo["fix"])
+    with pytest.raises(ValueError, match="Counterexample"):
+        cegis_gate(o17_repo["git"], [object()],
+                   versions=o17_repo["versions"],
+                   candidate_oid=o17_repo["fix"])
+
+    check = WitnessCheck(witness_id="cx-1", passed=True,
+                         classification="replay_only")
+    rt = WitnessCheck.from_dict(json.loads(json.dumps(
+        check.to_dict())))
+    assert rt == check
+    with pytest.raises(ValueError, match="passed must be a"):
+        WitnessCheck.from_dict({"witness_id": "x", "passed": 1,
+                                "classification":
+                                    "replay_only"})
+    with pytest.raises(ValueError, match="BehaviorClass"):
+        WitnessCheck.from_dict(
+            {"witness_id": "x", "passed": True,
+             "classification": "mostly_replay"})
