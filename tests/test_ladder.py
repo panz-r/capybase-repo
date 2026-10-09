@@ -62,6 +62,11 @@ def test_the_depth_table():
     assert "multi_file_repair" in lad.level_for(
         [RF.WEAK_MAPPING, RF.MULTI_FILE_REPAIR], 64) \
         .depth_reason
+    # duplicate factors print once in the reason (the audit
+    # reads these)
+    assert lad.level_for(
+        [RF.STRONG_PROOF, RF.STRONG_PROOF], 64).depth_reason \
+        == "lightening: strong_proof"
 
     # never a skipped level, never symbolic/bounded
     for risks in ([], [RF.EXACT_TRANSPORT], [RF.WEAK_MAPPING],
@@ -144,6 +149,12 @@ def test_store_roundtrip():
     d = plan.to_dict()
     d["capped_by_budget"] = "yes"
     with pytest.raises(ValueError, match="bool"):
+        LadderPlan.from_dict(d)
+    # a plan reports what it incurs: a forged total_cost is
+    # rejected against the sum of its costs
+    d = plan.to_dict()
+    d["total_cost"] = 999
+    with pytest.raises(ValueError, match="sum of its costs"):
         LadderPlan.from_dict(d)
     d = plan.to_dict()
     d["levels"] = [True, 1, 2, 3]

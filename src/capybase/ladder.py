@@ -173,6 +173,11 @@ class LadderPlan:
                     or not isinstance(d.get(field), int):
                 raise ValueError(
                     f"ladder plan {field} must be an integer")
+        if d["total_cost"] != sum(costs):
+            raise ValueError(
+                f"ladder plan total_cost {d['total_cost']} does "
+                f"not equal the sum of its costs {sum(costs)} — "
+                f"a plan reports what it incurs")
         if not isinstance(d.get("capped_by_budget", False), bool):
             raise ValueError(
                 "ladder plan capped_by_budget must be a bool")
@@ -218,12 +223,12 @@ class SemanticLadder:
             depth = max(_FACTOR_DEPTH[f] for f in deepening)
             depth_reason = (
                 f"deepening: max of "
-                f"{', '.join(sorted(f.value for f in deepening))}")
+                f"{', '.join(sorted({f.value for f in deepening}))}")
         elif lightening:
             depth = 1
             depth_reason = (
                 f"lightening: "
-                f"{', '.join(sorted(f.value for f in lightening))}")
+                f"{', '.join(sorted({f.value for f in lightening}))}")
         else:
             depth = 2
             depth_reason = "neutral: cheap probes"
