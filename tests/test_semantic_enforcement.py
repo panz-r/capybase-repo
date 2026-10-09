@@ -271,6 +271,64 @@ def test_a_directory_named_journal_is_not_a_journal(tmp_path):
     assert d.decision == SHADOW_ONLY
 
 
+def test_a_line_that_parses_but_is_not_an_event_is_named(tmp_path):
+    """THE SECOND REVIEW'S FIND (probed live): a JSON line that
+    PARSES but is not an event object — an array, a scalar —
+    crashed the reader with AttributeError, breaking the
+    module's own contract (a garbled row is counted and named,
+    never a crash). The funnel shares the looser shape; this
+    reader's contract is the strict one."""
+    from capybase.semantic_enforcement import (
+        shadow_rows_from_roots)
+
+    good = json.dumps({
+        "event_type": "semantic_assurance_shadow",
+        "payload": _payload("step-1", swm=False)})
+    lines = ["[1, 2, 3]",        # an array
+             '"just a string"',  # a scalar
+             good]
+    _write_shadow_journal(tmp_path / "j" / "journal.jsonl",
+                          [], extra_lines=lines)
+    rows, unreadable = shadow_rows_from_roots([tmp_path])
+    assert len(rows) == 1 and unreadable == 2
+    # a numeric session_id namespaces nothing (tolerant): the
+    # row keeps its own subject
+    numeric = json.dumps({
+        "event_type": "semantic_assurance_shadow",
+        "session_id": 123,
+        "payload": _payload("step-2", swm=False)})
+    _write_shadow_journal(tmp_path / "n" / "journal.jsonl",
+                          [], extra_lines=[numeric])
+    rows2, unreadable2 = shadow_rows_from_roots(
+        [tmp_path / "n"])
+    assert len(rows2) == 1 and unreadable2 == 0
+    assert rows2[0].subject == "step-2"
+
+
+def test_the_session_scope_folds_symlinked_dirs(tmp_path):
+    """Probed live on the second review: the same journal
+    reachable through two paths (a symlinked session dir) —
+    the reader's lexical seen-set would count it twice, and
+    the session-id fold collapses it back to one row (the
+    namespacing cured a latent double-count the funnel still
+    carries)."""
+    import os
+
+    from capybase.semantic_enforcement import (
+        shadow_rows_from_roots)
+
+    real = tmp_path / "real"
+    good = json.dumps({
+        "event_type": "semantic_assurance_shadow",
+        "session_id": "s1",
+        "payload": _payload("step-1", swm=False)})
+    _write_shadow_journal(real / "journal.jsonl", [],
+                          extra_lines=[good])
+    os.symlink(real, tmp_path / "link")
+    rows, unreadable = shadow_rows_from_roots([tmp_path])
+    assert len(rows) == 1 and unreadable == 0
+
+
 def test_the_cli_dispatch(tmp_path, capsys):
     from capybase.cli import main
 

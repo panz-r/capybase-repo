@@ -230,6 +230,14 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
                 except json.JSONDecodeError:
                     unreadable += 1
                     continue
+                if not isinstance(ev, dict):
+                    # a line that parses but is not an event
+                    # object (an array, a scalar) is garbled
+                    # evidence — counted, never a crash (the
+                    # contract the docstring names; the funnel's
+                    # read is looser here and would crash)
+                    unreadable += 1
+                    continue
                 if ev.get("event_type") != \
                         "semantic_assurance_shadow":
                     continue
