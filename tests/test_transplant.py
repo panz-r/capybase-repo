@@ -1,0 +1,376 @@
+"""M9 / SA5 (S29-313f, M9-E): branch-test transplantation — the
+per-line plan with assertion lines as protected obligations; the
+P72 polarity inverted (destination must be a test path; within the
+file, infrastructure editable, assertions immutable).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from capybase.transplant import (
+    ProtectedRegion,
+    TestTransplantPlan,
+    TransplantEdit,
+    protected_regions,
+    render_transplant,
+    verify_transplant,
+)
+
+SOURCE = '''import json
+
+from oldapi import parse
+
+
+def test_parse_basic():
+    payload = load("case.json")
+    result = parse(payload)
+    assert result == 10
+    assert isinstance(result, int)
+'''
+
+MULTI = '''def test_parse_long():
+    assert parse_long(
+        "input.txt",
+    ) == {
+        "mode": "strict",
+    }
+'''
+
+RUST = '''#[test]
+fn parses_basic() {
+    let result = parse(payload);
+    assert_eq!(result, 10);
+    debug_assert!(result > 5);
+}
+'''
+
+CXX = '''#include <gtest/gtest.h>
+
+TEST(ParseTest, Basic) {
+    auto result = parse(payload);
+    EXPECT_EQ(result, 10);
+    ASSERT_TRUE(result > 0);
+}
+'''
+
+
+def _plan(dest, src, edits, **kw):
+    return TestTransplantPlan(destination=dest, source_path=src,
+                              edits=tuple(edits), **kw)
+
+
+def test_canonical_infrastructure_carry():
+    """The registration's own example: foo(x) -> foo(x,
+    default_options) in setup is adaptation — the assertions ride
+    VERBATIM."""
+    plan = _plan("tests/test_parse_basic.py",
+                 "tests/test_parse_basic.py", [
+        TransplantEdit(line=3, new_text="from newapi import parse",
+                       reason="the renamed API"),
+        TransplantEdit(line=7, new_text='    payload = load("case.json", strict=False)'),
+        TransplantEdit(line=8, new_text="    result = parse(payload, default_options=True)",
+                       reason="the target signature"),
+    ], origin="replay_changed")
+    assert verify_transplant(plan, SOURCE) == []
+    out = render_transplant(plan, SOURCE)
+    # the line-identity contract: replacement-only, same count
+    assert out.count("\n") == SOURCE.count("\n")
+    assert "from newapi import parse" in out
+    assert "parse(payload, default_options=True)" in out
+    # the immutable obligations, byte for byte
+    assert "    assert result == 10\n" in out
+    assert "    assert isinstance(result, int)\n" in out
+
+
+def test_assertion_change_declines():
+    """The other half of the registration's example: assert result
+    == 10 -> 11 is the behavior the test exists to pin, laundered.
+    The decline names the protected span and quotes the line."""
+    plan = _plan("tests/test_parse_basic.py",
+                 "tests/test_parse_basic.py", [
+        TransplantEdit(line=9, new_text="    assert result == 11"),
+    ])
+    reasons = verify_transplant(plan, SOURCE)
+    assert len(reasons) == 1
+    assert "protected assertion region" in reasons[0]
+    assert "assert result == 10" in reasons[0]
+    # a declined plan never renders
+    with pytest.raises(ValueError, match="declines"):
+        render_transplant(plan, SOURCE)
+
+
+def test_continuation_lines_decline():
+    """A multi-line assertion is ONE logical line — editing its
+    continuation (the input literal, the expected dict) is editing
+    the assertion."""
+    regions = protected_regions(MULTI, language="python")
+    assert [(r.start, r.end) for r in regions] == [(2, 6)]
+    plan = _plan("tests/test_parse_long.py",
+                 "tests/test_parse_long.py", [
+        TransplantEdit(line=3, new_text='        "other.txt",'),
+    ])
+    reasons = verify_transplant(plan, MULTI)
+    assert len(reasons) == 1
+    assert "protected assertion region (lines 2-6)" in reasons[0]
+
+
+def test_string_state_not_fooled():
+    """The scanner's string state, both directions: an ``assert``
+    TEXT inside a docstring is not a live assertion (editable
+    infrastructure), and a triple-quoted ARGUMENT opened on an
+    assert line protects through the string."""
+    doctext = '''def helper():
+    """Setup notes.
+
+    The old behavior: assert result == 9 (documented, not live).
+    """
+    return {"k": 1}
+'''
+    assert protected_regions(doctext, language="python") == []
+    plan = _plan("tests/test_helper.py", "tests/test_helper.py", [
+        TransplantEdit(line=4,
+                       new_text="    The old behavior is documented elsewhere."),
+    ])
+    assert verify_transplant(plan, doctext) == []
+
+    assert_doc = '''def test_docs():
+    assert parse("""input
+more
+""") == 42
+'''
+    regions = protected_regions(assert_doc, language="python")
+    assert [(r.start, r.end) for r in regions] == [(2, 4)]
+    plan = _plan("tests/test_docs.py", "tests/test_docs.py", [
+        TransplantEdit(line=3, new_text="changed"),
+    ])
+    assert any("protected assertion region" in r
+               for r in verify_transplant(plan, assert_doc))
+
+
+def test_polarity_inversion():
+    """P72 class 5 inverted at the path level: repairs may never
+    touch test files, transplants may ONLY touch test files — and
+    the forbidden/generated guard still applies."""
+    plan = _plan("src/lib.py", "tests/test_parse_basic.py", [
+        TransplantEdit(line=3, new_text="from newapi import parse"),
+    ])
+    reasons = verify_transplant(plan, SOURCE)
+    assert any("not a test path" in r and "polarity" in r
+               for r in reasons)
+
+    plan = _plan("build/test_parse_basic.py",
+                 "tests/test_parse_basic.py", [
+        TransplantEdit(line=3, new_text="from newapi import parse"),
+    ])
+    assert any("forbidden/generated" in r
+               for r in verify_transplant(plan, SOURCE))
+
+
+def test_introduction_declines():
+    """The allowlist is INFRASTRUCTURE: an editable line may not
+    BECOME an assertion — inline smuggles included (the statement
+    splitter sees through ';' and ':')."""
+    for smuggle in ("    assert x == 5",
+                    "    x = 1; assert x == 1",
+                    "    if cfg: assert y == 2",
+                    "    with pytest.raises(ValueError):",
+                    "    @pytest.mark.parametrize(\"x\", [1])"):
+        plan = _plan("tests/test_parse_basic.py",
+                     "tests/test_parse_basic.py", [
+            TransplantEdit(line=7, new_text=smuggle),
+        ])
+        assert any("introduces assertion syntax" in r
+                   for r in verify_transplant(plan, SOURCE)), smuggle
+    # benign adaptation of the same line stays fine
+    plan = _plan("tests/test_parse_basic.py",
+                 "tests/test_parse_basic.py", [
+        TransplantEdit(line=7, new_text="    payload = load(payload, 2)"),
+    ])
+    assert verify_transplant(plan, SOURCE) == []
+
+
+def test_suppression_introduction_declines():
+    """A suppression the plan INTRODUCES declines — a vacuously
+    passing transplant is diagnostic manipulation exactly when a
+    vacuously passing repair is (P72's tokens, plus the
+    transplant-shaped ones)."""
+    cases = [
+        ("tests/test_parse_basic.py", 1, "import json  # noqa", "noqa"),
+        ("tests/test_parse_basic.py", 7, '    pytest.skip("flaky")',
+         "pytest.skip"),
+        ("tests/test_parse.rs", 1, "#[ignore]",
+         "#[ignore]"),
+    ]
+    for dest, line, new_text, tok in cases:
+        src = RUST if dest.endswith(".rs") else SOURCE
+        plan = _plan(dest, dest, [TransplantEdit(line=line,
+                                                 new_text=new_text)])
+        assert any(f"adds suppression" in r and tok in r
+                   for r in verify_transplant(plan, src)), (dest, tok)
+
+
+def test_early_exit_introduction_declines():
+    """An INTRODUCED silent exit makes every assertion downstream
+    pass vacuously; a return the source already had is the
+    branch's own shape, not the adapter's."""
+    early = '''def maybe_skip():
+    if not SUPPORTED:
+        return None
+    return 1
+
+
+def test_thing():
+    result = compute(2)
+    assert result == 4
+'''
+    for new_text in ("    return", "    raise SystemExit(1)",
+                     "    exit(1)"):
+        plan = _plan("tests/test_early.py", "tests/test_early.py", [
+            TransplantEdit(line=8, new_text=new_text),
+        ])
+        assert any("early exit" in r
+                   for r in verify_transplant(plan, early)), new_text
+    # editing a line the source already returns through: no reason
+    plan = _plan("tests/test_early.py", "tests/test_early.py", [
+        TransplantEdit(line=4, new_text="    return 2"),
+    ])
+    assert verify_transplant(plan, early) == []
+
+
+def test_scanner_merge_holes_closed():
+    """The three live-caught merge holes: a blank line, a full-line
+    comment (even one with an unbalanced bracket), and a multi-line
+    block comment must NOT swallow the assertion that follows into
+    a non-assert logical line."""
+    blank = "TEST(A, B) {\n\n    EXPECT_EQ(x, 1);\n}\n"
+    assert [(r.start, r.end)
+            for r in protected_regions(blank, language="c")] == [(3, 3)]
+    comment = "// see foo(bar\nEXPECT_EQ(x, 1);\n"
+    assert [(r.start, r.end)
+            for r in protected_regions(comment, language="c")] == [(2, 2)]
+    blockc = "/* header comment\n   spans lines */\nEXPECT_EQ(x, 1);\n"
+    assert [(r.start, r.end)
+            for r in protected_regions(blockc, language="c")] == [(3, 3)]
+    # the braced-body finding: a whole rust/c function is NOT one
+    # logical line — each assertion stands on its own
+    assert [(r.start, r.end)
+            for r in protected_regions(RUST, language="rust")] \
+        == [(4, 4), (5, 5)]
+    assert [(r.start, r.end)
+            for r in protected_regions(CXX, language="c")] == [(5, 5), (6, 6)]
+    # the python comment shapes: a full-line comment (even with a
+    # trailing backslash) ends its span, and a backslash inside a
+    # trailing comment is inert — the assertion after each is its
+    # own protected region either way
+    for before in ("# note with a backslash \\\n",
+                   "x = 1  # comment with backslash \\\n"):
+        text = before + "assert x == 1\n"
+        assert [(r.start, r.end)
+                for r in protected_regions(text, language="python")] \
+            == [(2, 2)], before
+    # and the v1 boundary, pinned honestly: a match-arm assert
+    # (mid-line after '=>') is NOT line-start shaped — unprotected
+    match = "match x {\n    1 => assert_eq!(a, 1),\n    _ => assert!(b),\n}\n"
+    assert protected_regions(match, language="rust") == []
+
+
+def test_rust_and_c_decls():
+    """The language table end to end: editing a protected rust
+    macro or gtest macro declines; editing the infrastructure
+    around it (the fn name, the TEST registration) does not."""
+    plan = _plan("tests/parse_basic.rs", "tests/parse_basic.rs", [
+        TransplantEdit(line=4, new_text="    assert_eq!(result, 11);"),
+    ])
+    reasons = verify_transplant(plan, RUST)
+    assert any("protected assertion region" in r
+               and "assert_eq!(result, 10);" in r for r in reasons)
+
+    plan = _plan("tests/parse_basic.rs", "tests/parse_basic.rs", [
+        TransplantEdit(line=2, new_text="fn parses_basic_new() {"),
+    ])
+    assert verify_transplant(plan, RUST) == []
+
+    plan = _plan("tests/parse_test.cpp", "tests/parse_test.cpp", [
+        TransplantEdit(line=5, new_text="    EXPECT_EQ(result, 11);"),
+    ])
+    assert any("protected assertion region" in r
+               for r in verify_transplant(plan, CXX))
+
+    plan = _plan("tests/parse_test.cpp", "tests/parse_test.cpp", [
+        TransplantEdit(line=3, new_text="TEST(ParseTestV2, Basic) {"),
+    ])
+    assert verify_transplant(plan, CXX) == []
+
+
+def test_structural_set():
+    """The structural declines, each naming its edit: out of
+    range, duplicate line, no-op, CRLF source, a lone surrogate
+    (JSON can carry it; the write cannot), an unsupported suffix
+    (fail-closed — unparsable means unprotectable), and a
+    cross-language destination."""
+    p = _plan("tests/t.py", "tests/t.py", [
+        TransplantEdit(line=99, new_text="x = 1"),
+    ])
+    assert any("out of range" in r for r in verify_transplant(p, SOURCE))
+
+    p = _plan("tests/t.py", "tests/t.py", [
+        TransplantEdit(line=2, new_text="import a\nimport b"),
+    ])
+    assert any("ONE line" in r for r in verify_transplant(p, SOURCE))
+
+    p = _plan("tests/t.py", "tests/t.py", [
+        TransplantEdit(line=3, new_text="from newapi import parse"),
+        TransplantEdit(line=3, new_text="from other import parse"),
+    ])
+    assert any("duplicate" in r for r in verify_transplant(p, SOURCE))
+
+    p = _plan("tests/t.py", "tests/t.py", [
+        TransplantEdit(line=3, new_text="from oldapi import parse"),
+    ])
+    assert any("no-op" in r for r in verify_transplant(p, SOURCE))
+
+    assert any("CR" in r for r in verify_transplant(
+        _plan("tests/t.py", "tests/t.py", []),
+        SOURCE.replace("\n", "\r\n")))
+
+    p = _plan("tests/t.py", "tests/t.py", [
+        TransplantEdit(line=1, new_text="x = '\ud800'"),
+    ])
+    assert any("UTF-8" in r for r in verify_transplant(p, SOURCE))
+
+    p = _plan("docs/notes.txt", "docs/notes.txt", [])
+    assert verify_transplant(p, "notes\n") == [
+        "source docs/notes.txt: unsupported suffix for transplantation "
+        "(v1: .py / .rs / .c-family — a language the guard cannot "
+        "parse is a language it cannot protect)"]
+
+    p = _plan("tests/t.rs", "tests/t.py", [])
+    assert any("cross-language" in r
+               for r in verify_transplant(p, SOURCE))
+
+
+def test_unsupported_language_fails_closed():
+    """protected_regions itself raises on an unsupported language —
+    a silent [] would silently unprotect everything."""
+    with pytest.raises(ValueError, match="unsupported language"):
+        protected_regions("assert x\n", language="go")
+
+
+def test_plan_roundtrip():
+    """The plan is DATA (the P73 store pattern): to_dict/from_dict
+    carry every field; rendering is deterministic."""
+    plan = _plan("tests/test_parse_basic.py",
+                 "tests/test_parse_basic.py", [
+        TransplantEdit(line=3, new_text="from newapi import parse",
+                       reason="the renamed API"),
+    ], origin="replay_changed", note="the O17 shape")
+    d = plan.to_dict()
+    assert TestTransplantPlan.from_dict(d) == plan
+    out1 = render_transplant(plan, SOURCE)
+    assert render_transplant(plan, SOURCE) == out1
+    # a pure move (zero edits) is a legal plan: carry verbatim
+    move = _plan("tests/moved/test_parse_basic.py",
+                 "tests/test_parse_basic.py", [])
+    assert verify_transplant(move, SOURCE) == []
+    assert render_transplant(move, SOURCE) == SOURCE
