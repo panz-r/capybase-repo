@@ -10620,7 +10620,7 @@ class Orchestrator:
                 command=(_sys.executable, probe_file),
                 cwd_rel="", focus=probe_file,
                 input_value=None, input_class="file_import",
-                origin_kind="existing_test_literal",
+                origin_kind="live_surface",
                 provenance="", region="", detail="")
             versions = {
                 BehaviorVersion.SOURCE: s_tree.stdout.strip(),

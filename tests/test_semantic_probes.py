@@ -12,6 +12,7 @@ import pytest
 
 from capybase.semantic_probes import (
     FACTOR_WEIGHTS,
+    KIND_LIVE_SURFACE,
     ChangedSurface,
     GeneratedInput,
     ParameterSpec,
@@ -46,6 +47,16 @@ SURFACE = ChangedSurface(
     changed_regions=("empty-input branch", "error path"),
     covered_classes=("test_literal",),
 )
+
+
+def test_the_live_surface_kind():
+    """M9/SA21's origin kind: the step's own conflicted file run
+    as an import-time probe — honestly named, and NOT
+    predicted-to-differ on its origin alone (the M9-T ladder's
+    discipline: the origin is provenance, not prediction)."""
+    from capybase.semantic_probes import _PREDICTED_TO_DIFFER
+    assert KIND_LIVE_SURFACE == "live_surface"
+    assert KIND_LIVE_SURFACE not in _PREDICTED_TO_DIFFER
 
 
 def test_canonical_generation():

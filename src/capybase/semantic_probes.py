@@ -73,6 +73,10 @@ KIND_TYPE_CONSTRAINT = "type_constraint"
 #: and once executed the witness is DIRECT behavioral evidence
 #: regardless of who proposed the input).
 KIND_MODEL_PROPOSED = "model_proposed"
+#: M9/SA21: the step's own conflicted file, run as an
+#: import-time probe (the file executing IS the behavior being
+#: compared). NOT predicted-to-differ on its origin alone.
+KIND_LIVE_SURFACE = "live_surface"
 
 #: the generator kinds whose inputs are predicted to differ
 #: (the ranking's fifth factor): boundaries are where behavior
