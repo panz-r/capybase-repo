@@ -203,3 +203,56 @@ def test_gates(discovered, tmp_path):
     meta_path.write_text(json.dumps(meta))
     with pytest.raises(ValueError):
         store.load_case("ok-id")
+
+    # a MOVED case directory mislabels itself — refused
+    import shutil
+    shutil.move(str(tmp_path / "corpus" / "ok-id"),
+                str(tmp_path / "corpus" / "moved-case"))
+    with pytest.raises(ValueError, match="mislabels"):
+        store.load_case("moved-case")
+
+
+def test_materialize_refuses_victim_dirs(discovered,
+                                          tmp_path):
+    """The review's destructive find: materialize_case CLEARS
+    its target before each commit — a non-empty directory is
+    refused (user data survives); a fresh path still
+    materializes and the replay redisCOVERS the witness."""
+    d = discovered
+    store = SemanticCorpus(tmp_path / "corpus")
+    store.add_case(case_id="o17-replay-lost-001",
+                   counterexample=d["cx"], **d["trees"])
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "precious.txt").write_text("user data")
+    with pytest.raises(ValueError, match="non-empty"):
+        store.materialize_case("o17-replay-lost-001", victim)
+    assert (victim / "precious.txt").read_text() \
+        == "user data"
+
+    oids = store.materialize_case(
+        "o17-replay-lost-001", tmp_path / "replay")
+    report = differential_run(
+        GitBackend(tmp_path / "replay"), [d["spec"]],
+        versions={BehaviorVersion.SOURCE: oids["s"],
+                  BehaviorVersion.REPLAY: oids["r"],
+                  BehaviorVersion.TARGET: oids["t"],
+                  BehaviorVersion.CANDIDATE: oids["bad_c"]})
+    (rediscovered,) = report.candidates
+    assert rediscovered.counterexample_id \
+        == d["cx"].counterexample_id
+
+
+def test_snapshot_refuses_binary(discovered, tmp_path):
+    """The corpus stores TEXT trees: a binary blob would be
+    silently mangled by the text read (10 bytes -> 9 chars,
+    the review's probe) and the fixture would not round-trip
+    the behavior it claims to preserve — refused, the blob
+    named."""
+    repo = discovered["repo"]
+    (repo / "blob.bin").write_bytes(b"\x00\x01\x02binary")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "binary added")
+    binary_oid = _oid(repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="binary"):
+        snapshot_tree(discovered["git"], binary_oid)

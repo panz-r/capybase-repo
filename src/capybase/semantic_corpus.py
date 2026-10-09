@@ -101,7 +101,23 @@ def snapshot_tree(git, oid: str) -> dict:
         if not show.ok:
             raise ValueError(
                 f"the blob {oid[:12]}:{path} did not read")
-        tree[path] = show.stdout
+        text = show.stdout
+        # the corpus stores TEXT trees: a binary blob would be
+        # silently mangled by the text read (the review's probe:
+        # 10 bytes came back as 9 chars) and the fixture would
+        # not round-trip the behavior it claims to preserve
+        if "\x00" in text:
+            raise ValueError(
+                f"the blob {oid[:12]}:{path} is binary — the "
+                f"corpus stores text trees; a binary fixture "
+                f"cannot replay byte-for-byte")
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(
+                f"the blob {oid[:12]}:{path} did not decode as "
+                f"text — the corpus stores text trees")
+        tree[path] = text
     return tree
 
 
@@ -231,6 +247,16 @@ class SemanticCorpus:
                 f"the corpus has no case {case_id!r}")
         meta = json.loads(
             (directory / "meta.json").read_text())
+        # the meta's identity must agree with its directory —
+        # a moved case (or a tampered meta) would silently
+        # mislabel the fixture (the review's probe: directory
+        # 'renamed-case' loaded as case_id 'c1')
+        if meta.get("case_id") != _safe_case_id(case_id):
+            raise ValueError(
+                f"the fixture at {case_id!r} carries meta "
+                f"case_id {meta.get('case_id')!r} — a moved or "
+                f"tampered case mislabels itself and is "
+                f"refused")
         counterexample = meta.get("counterexample")
         if not isinstance(counterexample, dict):
             raise ValueError(
@@ -256,6 +282,18 @@ class SemanticCorpus:
         plus the resolution's tree — the replay's inputs."""
         fixture = self.load_case(case_id)
         repo = Path(repo_path)
+        # a materialize CLEARS the target before each commit —
+        # refusing a non-empty directory is the only honest
+        # contract (the review's probe: user data was deleted
+        # without a word)
+        if repo.exists():
+            strays = [p for p in repo.iterdir()
+                      if p.name != ".git"]
+            if strays:
+                raise ValueError(
+                    f"materialize_case refuses the non-empty "
+                    f"directory {repo} — the rebuild clears it; "
+                    f"point the replay at a fresh path")
         repo.mkdir(parents=True, exist_ok=True)
 
         def run(*args):
