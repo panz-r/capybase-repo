@@ -58,6 +58,7 @@ class ShadowVerdict:
     semantic gate WOULD have done, and the disagreement that
     matters. Never a decision — a measurement."""
 
+    subject: str                  # the shadowed case/step's identity
     normal_accepted: bool
     would_accept: bool
     would_reject: bool
@@ -68,6 +69,7 @@ class ShadowVerdict:
 
     def to_dict(self) -> dict:
         return {
+            "subject": self.subject,
             "normal_accepted": self.normal_accepted,
             "would_accept": self.would_accept,
             "would_reject": self.would_reject,
@@ -107,10 +109,21 @@ class ShadowVerdict:
                 raise ValueError(
                     "shadow verdict levels must be integers, "
                     f"got {type(item).__name__}")
+        subject = d.get("subject", "")
+        if not isinstance(subject, str) or not subject:
+            raise ValueError(
+                "a shadow verdict names its SUBJECT (the "
+                "shadowed case/step's identity) — two cases "
+                "with the same witness shape are two rows, not "
+                "one")
         stop = d.get("stop_reason", "")
         if not isinstance(stop, str):
             raise ValueError(
                 "shadow verdict stop_reason must be a string")
+        if stop and stop not in _STOP_REASONS:
+            raise ValueError(
+                f"shadow verdict stop_reason {stop!r} is "
+                f"outside SA16's vocabulary")
         # the consistency the fields must hold among
         # themselves: the counterfactual is one decision, and
         # the disagreement flag is its product
@@ -124,7 +137,12 @@ class ShadowVerdict:
             raise ValueError(
                 "shadow verdict silent_wrong_merge must equal "
                 "normal_accepted AND would_reject")
+        if list(levels_raw) != sorted(levels_raw):
+            raise ValueError(
+                "shadow verdict levels must be ascending — the "
+                "ladder walks in order")
         return cls(
+            subject=subject,
             normal_accepted=d["normal_accepted"],
             would_accept=d["would_accept"],
             would_reject=d["would_reject"],
@@ -144,7 +162,7 @@ class ShadowVerdict:
     __test__ = False
 
 
-def shadow_verdict(*, normal_accepted: bool,
+def shadow_verdict(*, subject: str, normal_accepted: bool,
                    counterexamples, levels_run,
                    stop_reason: str) -> ShadowVerdict:
     """The policy: any counterexample -> the semantic gate
@@ -154,6 +172,12 @@ def shadow_verdict(*, normal_accepted: bool,
     and silent_wrong_merge names the disagreement — the rate
     over many rows is what decides whether enforcement may
     ever turn on."""
+    if not isinstance(subject, str) or not subject:
+        raise ValueError(
+            "a shadow verdict names its SUBJECT — the shadowed "
+            "case/step's identity (the dedup key needs it: "
+            "witness ids are content-derived and collide across "
+            "cases)")
     if not isinstance(normal_accepted, bool):
         raise ValueError(
             "normal_accepted must be a bool, got "
@@ -186,6 +210,7 @@ def shadow_verdict(*, normal_accepted: bool,
     would_reject = bool(witnesses)
     would_accept = not would_reject
     return ShadowVerdict(
+        subject=subject,
         normal_accepted=normal_accepted,
         would_accept=would_accept,
         would_reject=would_reject,
@@ -209,7 +234,8 @@ def shadow_summary(verdicts) -> dict:
             raise ValueError(
                 "shadow_summary folds ShadowVerdicts, got "
                 f"{type(verdict).__name__}")
-        key = (verdict.counterexample_ids,
+        key = (verdict.subject,
+               verdict.counterexample_ids,
                verdict.normal_accepted)
         if key in seen:
             continue

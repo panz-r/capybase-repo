@@ -85,6 +85,7 @@ def test_the_verdict_table(o17):
     is not silent."""
     (cx,) = o17["witnesses"]
     silent = shadow_verdict(
+        subject="case-1:step-1",
         normal_accepted=True, counterexamples=[cx],
         levels_run=(0, 1, 2),
         stop_reason="counterexample_found")
@@ -94,12 +95,14 @@ def test_the_verdict_table(o17):
     assert silent.counterexample_ids == (cx.counterexample_id,)
 
     caught = shadow_verdict(
+        subject="case-1:step-1",
         normal_accepted=False, counterexamples=[cx],
         levels_run=(0, 1, 2),
         stop_reason="counterexample_found")
     assert caught.silent_wrong_merge is False
 
     clean = shadow_verdict(
+        subject="case-1:step-1",
         normal_accepted=True, counterexamples=o17["clean"],
         levels_run=(0, 1, 2), stop_reason="all_levels_ran")
     assert clean.would_accept is True
@@ -108,28 +111,29 @@ def test_the_verdict_table(o17):
     # the event payload: the registration's fields verbatim,
     # plus the context that makes them readable
     event = silent.event()
-    assert set(event) == {"normal_accepted", "would_accept",
+    assert set(event) == {"subject", "normal_accepted",
+                          "would_accept",
                           "would_reject", "silent_wrong_merge",
                           "counterexample_ids", "levels_run",
                           "stop_reason"}
 
     # the gates
     with pytest.raises(ValueError, match="Counterexamples"):
-        shadow_verdict(normal_accepted=True,
+        shadow_verdict(subject="case-1:step-1", normal_accepted=True,
                        counterexamples=[object()],
                        levels_run=(0,), stop_reason="all_levels_ran")
     with pytest.raises(ValueError, match="bool"):
-        shadow_verdict(normal_accepted="yes",
+        shadow_verdict(subject="case-1:step-1", normal_accepted="yes",
                        counterexamples=[], levels_run=(0,),
                        stop_reason="all_levels_ran")
     with pytest.raises(ValueError, match="zero levels"):
-        shadow_verdict(normal_accepted=True, counterexamples=[],
+        shadow_verdict(subject="case-1:step-1", normal_accepted=True, counterexamples=[],
                        levels_run=(), stop_reason="all_levels_ran")
     with pytest.raises(ValueError, match="ascending"):
-        shadow_verdict(normal_accepted=True, counterexamples=[],
+        shadow_verdict(subject="case-1:step-1", normal_accepted=True, counterexamples=[],
                        levels_run=(2, 0), stop_reason="all_levels_ran")
     with pytest.raises(ValueError, match="vocabulary"):
-        shadow_verdict(normal_accepted=True, counterexamples=[],
+        shadow_verdict(subject="case-1:step-1", normal_accepted=True, counterexamples=[],
                        levels_run=(0,), stop_reason="got_tired")
 
 
@@ -140,14 +144,17 @@ def test_the_summary(o17):
     exists to learn."""
     (cx,) = o17["witnesses"]
     silent = shadow_verdict(
+        subject="case-1:step-1",
         normal_accepted=True, counterexamples=[cx],
         levels_run=(0, 1, 2),
         stop_reason="counterexample_found")
     caught = shadow_verdict(
+        subject="case-1:step-1",
         normal_accepted=False, counterexamples=[cx],
         levels_run=(0, 1, 2),
         stop_reason="counterexample_found")
     clean = shadow_verdict(
+        subject="case-1:step-1",
         normal_accepted=True, counterexamples=o17["clean"],
         levels_run=(0, 1, 2), stop_reason="all_levels_ran")
     summary = shadow_summary([silent, silent, caught, clean])
@@ -155,11 +162,27 @@ def test_the_summary(o17):
                        "would_reject": 2,
                        "silent_wrong_merge": 1,
                        "silent_wrong_merge_rate": 1 / 3}
+    # the review's find: witness ids are CONTENT-DERIVED and
+    # collide across cases — two cases with the same witness
+    # shape are two rows (the rate must not undercount), while
+    # the same case's replayed copy still collapses
+    other_case = shadow_verdict(
+        subject="case-2:step-1", normal_accepted=True,
+        counterexamples=[cx], levels_run=(0, 1),
+        stop_reason="counterexample_found")
+    summary2 = shadow_summary([silent, other_case, silent])
+    assert summary2["rows"] == 2
+    assert summary2["silent_wrong_merge"] == 2
     assert shadow_summary([]) == {
         "rows": 0, "would_accept": 0, "would_reject": 0,
         "silent_wrong_merge": 0, "silent_wrong_merge_rate": 0.0}
     with pytest.raises(ValueError, match="ShadowVerdicts"):
         shadow_summary([object()])
+    with pytest.raises(ValueError, match="SUBJECT"):
+        shadow_verdict(subject="", normal_accepted=True,
+                       counterexamples=[],
+                       levels_run=(0,),
+                       stop_reason="all_levels_ran")
 
 
 def test_store_roundtrip(o17):
@@ -168,6 +191,7 @@ def test_store_roundtrip(o17):
     one decision, and the disagreement flag is its product."""
     (cx,) = o17["witnesses"]
     verdict = shadow_verdict(
+        subject="case-1:step-1",
         normal_accepted=True, counterexamples=[cx],
         levels_run=(0, 1, 2),
         stop_reason="counterexample_found")
@@ -190,4 +214,17 @@ def test_store_roundtrip(o17):
     d = verdict.to_dict()
     d["levels_run"] = [True]
     with pytest.raises(ValueError, match="integers"):
+        ShadowVerdict.from_dict(d)
+    # the store path validates what the constructor validates
+    d = verdict.to_dict()
+    d["stop_reason"] = "gave_up"
+    with pytest.raises(ValueError, match="vocabulary"):
+        ShadowVerdict.from_dict(d)
+    d = verdict.to_dict()
+    d["levels_run"] = [2, 0]
+    with pytest.raises(ValueError, match="ascending"):
+        ShadowVerdict.from_dict(d)
+    d = verdict.to_dict()
+    del d["subject"]
+    with pytest.raises(ValueError, match="SUBJECT"):
         ShadowVerdict.from_dict(d)
