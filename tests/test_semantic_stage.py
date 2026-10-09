@@ -228,7 +228,12 @@ def test_the_r_uncapture_decline_names_the_git_error(
     r_skips = [s for s in skips
                if "R uncaptured" in s.get("reason", "")]
     assert r_skips, "the decline must be observable"
-    assert r_skips[-1].get("detail"), r_skips[-1]
+    # the GIT STDERR, not the "write-tree failed" fallback —
+    # a fallback riding here would mean the stash silently
+    # failed and the row is undiagnosable again
+    detail = r_skips[-1].get("detail", "")
+    assert detail and detail != "write-tree failed"
+    assert "nonexistent" in detail
     # no capture -> no shadow; the step continued regardless
     assert "semantic_assurance_shadow" not in types
     assert "semantic_assurance_error" not in types
