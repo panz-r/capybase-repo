@@ -60,6 +60,18 @@ def test_classifier_table():
         is DeterminismProfile.UNUSABLE
     with pytest.raises(ValueError, match="at least one"):
         classify_determinism([])
+    # the identity doctrine, mirrored: a mix of two probes'
+    # observations (or two versions', or two fingerprints')
+    # would profile garbage as confidence — rejected
+    other_probe = _obs("A")
+    object.__setattr__(other_probe, "probe_id", "OTHER")
+    with pytest.raises(ValueError, match="ONE probe"):
+        classify_determinism([_obs("A"), other_probe])
+    other_version = _obs("A")
+    object.__setattr__(other_version, "version",
+                       BehaviorVersion.TARGET)
+    with pytest.raises(ValueError, match="ONE probe"):
+        classify_determinism([_obs("A"), other_version])
 
 
 def _oid(repo, *args):
@@ -206,4 +218,10 @@ def test_store_roundtrip(profile_repo):
     d = po.to_dict()
     d["observation"] = "not a dict"
     with pytest.raises(ValueError, match="observation dict"):
+        ProfiledObservation.from_dict(d)
+    # a PRESENT-but-truncated observation dict must not
+    # silently fabricate a full UNKNOWN candidate observation
+    d = po.to_dict()
+    d["observation"] = {"probe_id": "p"}
+    with pytest.raises(ValueError, match="missing 'version'"):
         ProfiledObservation.from_dict(d)

@@ -65,12 +65,23 @@ def classify_determinism(observations: list) \
     observations: any UNKNOWN -> UNUSABLE; all normalized
     equal (raws identical -> DETERMINISTIC, raws differing in
     the non-digest fields -> NORMALIZABLE); normalized
-    differing -> VARIABLE."""
+    differing -> VARIABLE. The observations must belong to ONE
+    probe's ONE version — a mix would profile garbage as
+    confidence (SA2's identity doctrine, mirrored)."""
     observations = list(observations)
     if not observations:
         raise ValueError(
             "a determinism profile needs at least one "
             "observation")
+    identities = {(o.probe_id, o.version, o.input_fingerprint,
+                   o.environment_fingerprint)
+                  for o in observations}
+    if len(identities) != 1:
+        raise ValueError(
+            "classify_determinism requires the repeats of ONE "
+            "probe's ONE version (probe_id, version, and the "
+            f"fingerprints must all agree); got "
+            f"{len(identities)} distinct identities")
     if any(o.result_kind is ResultKind.UNKNOWN
            for o in observations):
         return DeterminismProfile.UNUSABLE
@@ -135,6 +146,19 @@ class ProfiledObservation:
             raise ValueError(
                 "profiled observation requires an observation "
                 "dict (SA1's to_dict form)")
+        # the observation's identity set is REQUIRED — a
+        # truncated dict must not silently fabricate a full
+        # UNKNOWN candidate observation (the standing
+        # garbled-not-defaulted lesson)
+        for required in ("probe_id", "version", "result_kind",
+                         "normalized_observation",
+                         "input_fingerprint",
+                         "environment_fingerprint"):
+            if required not in observation:
+                raise ValueError(
+                    f"profiled observation's observation dict "
+                    f"is missing {required!r} — a truncated "
+                    f"entry is garbled, not defaulted")
         vector = BehaviorVector(
             exit_code=observation.get("raw", {}).get(
                 "exit_code", 0),
@@ -205,6 +229,11 @@ def profile_probe(git, *, probe_id: str, command: list,
         raise ValueError(
             f"repeats must be an integer >= 2 (one run "
             f"verifies nothing), got {repeats!r}")
+    for version in versions:
+        if not isinstance(version, BehaviorVersion):
+            raise ValueError(
+                "versions must be keyed by BehaviorVersion, got "
+                f"{type(version).__name__}")
     passes: list = []
     for index in range(repeats):
         observations = run_behavior_probe(
@@ -214,10 +243,6 @@ def profile_probe(git, *, probe_id: str, command: list,
         passes.append(observations)
     out: dict = {}
     for version in versions:
-        if not isinstance(version, BehaviorVersion):
-            raise ValueError(
-                "versions must be keyed by BehaviorVersion, got "
-                f"{type(version).__name__}")
         runs = [p[version] for p in passes]
         profile = classify_determinism(runs)
         distinct = len({r.normalized_observation for r in runs})
