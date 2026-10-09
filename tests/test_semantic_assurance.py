@@ -181,6 +181,38 @@ def test_the_timeout_kinds_honestly(four_versions):
     assert o.result_kind is ResultKind.TIMEOUT
 
 
+def test_a_stdin_reading_probe_hits_a_uniform_eof(four_versions):
+    """THE S29-347b REVIEW FIND: a probe that reads stdin
+    (input() in a test file — L0's direct execution makes the
+    seam reachable) must hit an immediate, UNIFORM EOFError
+    (stdin=DEVNULL), never inherit the parent's terminal and
+    block until the timeout."""
+    import time
+
+    sim = four_versions
+    (sim["repo"] / "ask.py").write_text("input()\n")
+    git(sim["repo"], "add", "-A")
+    git(sim["repo"], "commit", "-qm", "stdin-reading probe")
+    asker = _oid(sim["repo"], "rev-parse", "HEAD")
+    started = time.monotonic()
+    obs = run_behavior_probe(
+        sim["git"], probe_id="ask",
+        command=[sys.executable, "ask.py"],
+        versions={BehaviorVersion.SOURCE: asker,
+                  BehaviorVersion.TARGET:
+                  sim[BehaviorVersion.TARGET]},
+        timeout=30.0)
+    o = obs[BehaviorVersion.SOURCE]
+    # immediate (no hang until the timeout) and uniform (the
+    # same EOFError everywhere — a deterministic observation,
+    # never a terminal-blocking inherited stdin)
+    assert time.monotonic() - started < 10.0
+    assert o.result_kind is ResultKind.EXCEPTION
+    assert o.raw_observation.exit_code != 0
+    assert "EOF" in o.raw_observation.stderr \
+        or "input" in o.raw_observation.stderr
+
+
 def test_the_classification_sentinels_hold_under_partial_output():
     # the review's catch, pinned: a timeout WITH partial output is
     # still a timeout — the old empty-streams requirement let

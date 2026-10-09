@@ -324,8 +324,14 @@ def test_l0_catches_a_repair_split_the_import_probe_cannot_see(
         "import m\nassert m.t == 20\nprint('ok')\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "R")
-    git(repo, "checkout", "-q", "-b", "cand" )
-    git(repo, "reset", "-q", "--hard", "main")
+    # T its OWN tree (an unrelated evolution): S and T then
+    # agree by OBSERVATION (both lack the test), not by oid —
+    # the s==t the table reads is behavioral, not identity
+    git(repo, "checkout", "-q", "-b", "tgt", "main")
+    (repo / "g.py").write_text("G = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T: evolved elsewhere")
+    git(repo, "checkout", "-q", "-b", "cand", "main")
     (repo / "m.py").write_text("t = 30\n")
     (repo / "test_r.py").write_text(
         "import m\nassert m.t == 20\nprint('ok')\n")
@@ -342,9 +348,10 @@ def test_l0_catches_a_repair_split_the_import_probe_cannot_see(
     versions = {
         BehaviorVersion.SOURCE: oid("main^{tree}"),
         BehaviorVersion.REPLAY: oid("feat^{tree}"),
-        BehaviorVersion.TARGET: oid("main^{tree}"),
+        BehaviorVersion.TARGET: oid("tgt^{tree}"),
         BehaviorVersion.CANDIDATE: oid("cand^{tree}"),
     }
+    assert len({v for v in versions.values()}) == 4
     # the hook's exact probe shapes: the import probe on the
     # module, the L0 direct-execution probe on the test
     specs = [
