@@ -1,0 +1,231 @@
+"""M9 / SA4 (S29-313f, M9-D): RELEVANT EXISTING-TEST DISCOVERY —
+which tests exist in S, R, and T, classified by branch
+provenance, so the semantic ladder runs tests SELECTIVELY.
+
+THE DOCTRINE (the registration's, verbatim in spirit): discover
+from S/R/T — never from the candidate's test tree alone. One
+branch deleting the other's capturing test is exactly why the
+current candidate's test tree alone lies: a test absent from C
+may be the most important test there is (the replayed commit's
+own capturing test, deleted by the target — running the
+candidate's tree would never find it; SA5's transplantation
+exists for exactly that shape).
+
+THE PROVENANCE CLASSES (per test path, from the three trees'
+blob hashes — the blob oid IS the content hash):
+  REPLAY_ADDED    — in R, not in S (the most direct replay-intent
+                    evidence)
+  TARGET_ADDED    — in T, not in S (what the evolved branch
+                    expects)
+  BOTH_ADDED      — in R and T, not in S (agreeing = strongest
+                    evidence; diverged = a semantic interaction in
+                    the test tree itself)
+  REPLAY_DELETED  — in S and T, gone from R
+  TARGET_DELETED  — in S and R, gone from T
+  BOTH_DELETED    — in S only (both branches dropped it)
+  REPLAY_CHANGED  — in S and R with different content, T == S
+  TARGET_CHANGED  — in S and T with different content, R == S
+  TEST_INTERACTION— all three differ (or both changed it
+                    differently) — record, never guess
+  SHARED          — identical content in every version that has
+                    it (the regression net, not the interesting
+                    set)
+
+THE SELECTION: anything not SHARED is the interesting set —
+the tests whose existence or content a branch changed. The
+candidate's presence (when given) rides as REPORTING (a
+deleted-away-from-C test is the transplantation signal), never
+as a discovery source.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass, field
+from enum import Enum
+from pathlib import PurePosixPath
+
+from capybase.git_backend import GitBackend
+
+
+class TestProvenance(Enum):
+    """The provenance classes (the registration's emphasis,
+    enumerated)."""
+
+    REPLAY_ADDED = "replay_added"
+    TARGET_ADDED = "target_added"
+    BOTH_ADDED_AGREE = "both_added_agree"
+    BOTH_ADDED_DIVERGED = "both_added_diverged"
+    REPLAY_DELETED = "replay_deleted"
+    TARGET_DELETED = "target_deleted"
+    BOTH_DELETED = "both_deleted"
+    REPLAY_CHANGED = "replay_changed"
+    TARGET_CHANGED = "target_changed"
+    TEST_INTERACTION = "test_interaction"
+    SHARED = "shared"
+
+
+#: v1's test-file patterns (python; the languages the corpus
+#: exercises most). A path matches when its name starts with
+#: test_ , ends with _test.py, or lives under a tests/ directory.
+def _is_test_path(path: str) -> bool:
+    name = PurePosixPath(path).name
+    if name.startswith("test_") or name.endswith("_test.py"):
+        return True
+    return "tests/" in path or path.startswith("tests/")
+
+
+def _ls_tree_blobs(git: GitBackend, oid: str) -> dict[str, str]:
+    """path -> blob sha for one version (a commit or tree oid)."""
+    res = git._run(["ls-tree", "-r", oid],
+                   what="test discovery: ls-tree")
+    if not res.ok:
+        raise ValueError(f"the version {oid[:12]} did not "
+                         f"read: {res.stderr.strip()[:200]}")
+    out: dict[str, str] = {}
+    for line in res.stdout.splitlines():
+        meta, _, path = line.partition("\t")
+        parts = meta.split()
+        if len(parts) >= 3 and parts[1] == "blob":
+            out[path] = parts[2]
+    return out
+
+
+@dataclass(frozen=True)
+class TestEntry:
+    """One test path's presence across the versions (the blob sha
+    where present, None where absent) + its provenance."""
+
+    path: str
+    source_sha: "str | None"
+    replay_sha: "str | None"
+    target_sha: "str | None"
+    provenance: TestProvenance
+
+
+@dataclass
+class TestInventory:
+    """The discovery result. ``entries`` is keyed by path,
+    deterministic order; ``candidate_presence`` is REPORTING only
+    (a path absent from C that the interesting set contains is
+    the transplantation signal)."""
+
+    entries: dict = field(default_factory=dict)
+    candidate_presence: dict = field(default_factory=dict)
+
+    def classification(self, path: str) -> TestProvenance:
+        return self.entries[path].provenance
+
+    def select(self) -> list[str]:
+        """The interesting set: every test whose existence or
+        content a branch changed. The SHARED regression net is
+        deliberately excluded (selective, not whole-tree)."""
+        return sorted(p for p, e in self.entries.items()
+                      if e.provenance is not TestProvenance.SHARED)
+
+    #: the deliberately-deleted classes: the branch's own intent
+    #: says the test STAYS gone — absence is information, never a
+    #: transplant candidate
+    _DELIBERATE_DELETIONS = frozenset({
+        TestProvenance.REPLAY_DELETED,
+        TestProvenance.TARGET_DELETED,
+        TestProvenance.BOTH_DELETED,
+    })
+
+    def transplant_signals(self) -> list[str]:
+        """Interesting tests ABSENT from the candidate WITHOUT a
+        deliberate deletion — the tests SA5's transplantation
+        must adapt before they can run (a target-added test the
+        replayed branch never saw, a changed test whose new
+        version C lacks). A test a branch DELETED stays deleted:
+        the absence is that branch's intent, information but
+        never a transplant candidate."""
+        return sorted(
+            p for p in self.select()
+            if not self.candidate_presence.get(p)
+            and self.entries[p].provenance
+            not in self._DELIBERATE_DELETIONS)
+
+    def to_dict(self) -> dict:
+        return {
+            "entries": [
+                {"path": e.path,
+                 "source_sha": e.source_sha,
+                 "replay_sha": e.replay_sha,
+                 "target_sha": e.target_sha,
+                 "provenance": e.provenance.value}
+                for e in (self.entries[p] for p in
+                          sorted(self.entries))],
+            "candidate_presence": dict(self.candidate_presence),
+        }
+
+
+def _classify(s: "str | None", r: "str | None",
+              t: "str | None") -> TestProvenance:
+    """The provenance from the three trees' blob hashes."""
+    if s is None:
+        if r is not None and t is None:
+            return TestProvenance.REPLAY_ADDED
+        if r is None and t is not None:
+            return TestProvenance.TARGET_ADDED
+        if r is not None and t is not None:
+            return (TestProvenance.BOTH_ADDED_AGREE if r == t
+                    else TestProvenance.BOTH_ADDED_DIVERGED)
+        return TestProvenance.SHARED      # unreachable via callers
+    # s is present. AN EXISTENCE CHANGE IS NEVER SHARED (the
+    # fixture's catch, and the doctrine's core): a test a branch
+    # DELETED is that branch's provenance regardless of the other
+    # side's content — the deletion is the information (the
+    # capturing-test shape: the surviving side's copy is exactly
+    # what the candidate's tree alone would show, and it lies)
+    if r is None and t is None:
+        return TestProvenance.BOTH_DELETED
+    if r is None:
+        return TestProvenance.REPLAY_DELETED
+    if t is None:
+        return TestProvenance.TARGET_DELETED
+    # all three present
+    if s == r == t:
+        return TestProvenance.SHARED
+    if r == s:
+        return (TestProvenance.SHARED if t == s
+                else TestProvenance.TARGET_CHANGED)
+    if t == s:
+        return TestProvenance.REPLAY_CHANGED
+    return TestProvenance.TEST_INTERACTION
+
+
+def discover_tests(git: GitBackend, *, source_oid: str,
+                   replay_oid: str, target_oid: str,
+                   candidate_oid: str = "") -> TestInventory:
+    """Discover the test files across S/R/T (the ONLY discovery
+    sources — the candidate's tree alone lies) and classify each
+    by provenance. ``candidate_oid`` (optional) contributes
+    PRESENCE REPORTING only. Raises on an unreadable S/R/T (a
+    missing anchor is a caller bug); a bogus candidate oid simply
+    reports empty presence."""
+    s_blobs = _ls_tree_blobs(git, source_oid)
+    r_blobs = _ls_tree_blobs(git, replay_oid)
+    t_blobs = _ls_tree_blobs(git, target_oid)
+    c_blobs: dict[str, str] = {}
+    if candidate_oid:
+        res = git._run(["ls-tree", "-r", candidate_oid],
+                       what="test discovery: candidate ls-tree")
+        if res.ok:
+            for line in res.stdout.splitlines():
+                meta, _, path = line.partition("\t")
+                parts = meta.split()
+                if len(parts) >= 3 and parts[1] == "blob":
+                    c_blobs[path] = parts[2]
+    paths = {p for p in
+             (set(s_blobs) | set(r_blobs) | set(t_blobs))
+             if _is_test_path(p)}
+    inventory = TestInventory()
+    for p in sorted(paths):
+        s, r, t = s_blobs.get(p), r_blobs.get(p), t_blobs.get(p)
+        inventory.entries[p] = TestEntry(
+            path=p, source_sha=s, replay_sha=r, target_sha=t,
+            provenance=_classify(s, r, t))
+    inventory.candidate_presence = {
+        p: (p in c_blobs) for p in inventory.entries}
+    return inventory

@@ -1,0 +1,191 @@
+"""M9 / SA4 (S29-313f, M9-D): relevant existing-test discovery —
+tests from S/R/T classified by branch provenance; the selection;
+the candidate-presence reporting; the doctrine that the
+candidate's test tree alone lies.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from corpus._gitshim import git
+from capybase.git_backend import GitBackend
+from capybase.test_discovery import (
+    TestProvenance,
+    discover_tests,
+)
+
+
+def _oid(repo, ref):
+    return subprocess.run(["git", "rev-parse", ref], cwd=repo,
+                          capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+@pytest.fixture
+def repo():
+    r = Path = None
+    from pathlib import Path as _P
+    r = _P(subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True,
+        check=True).stdout.strip())
+    git(r, "init", "-q", "-b", "main")
+    # S: the shared net + two capturing tests (one R will delete,
+    # one T will delete)
+    (r / "tests").mkdir()
+    (r / "tests" / "test_shared.py").write_text("def t(): pass\n")
+    (r / "tests" / "test_r_captures.py").write_text(
+        "def t(): assert x == 2\n")
+    (r / "tests" / "test_t_captures.py").write_text(
+        "def t(): assert y == 3\n")
+    (r / "tests" / "test_common.py").write_text(
+        "def t(): pass\n")
+    (r / "plain_helper.py").write_text("x = 1\n")
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "S")
+    s = _oid(r, "HEAD")
+    # R: adds its own test, DELETES t's capturing test, changes
+    # test_common
+    git(r, "checkout", "-q", "-b", "feat")
+    (r / "tests" / "test_replay_new.py").write_text(
+        "def t(): assert x == 2\n")
+    (r / "tests" / "test_t_captures.py").unlink()
+    (r / "tests" / "test_common.py").write_text(
+        "def t(): assert x == 9\n")
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "R")
+    replay = _oid(r, "HEAD")
+    # T: adds its own test, DELETES r's capturing test
+    git(r, "checkout", "-q", "main")
+    (r / "tests" / "test_target_new.py").write_text(
+        "def t(): assert y == 3\n")
+    (r / "tests" / "test_r_captures.py").unlink()
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "T")
+    target = _oid(r, "HEAD")
+    return {"repo": r, "git": GitBackend(r), "source": s,
+            "replay": replay, "target": target}
+
+
+def test_the_provenance_table_over_a_real_repo(repo):
+    inv = discover_tests(repo["git"],
+                         source_oid=repo["source"],
+                         replay_oid=repo["replay"],
+                         target_oid=repo["target"])
+    cls = {p: inv.classification(p) for p in inv.entries}
+    # the replayed commit's OWN test — the most direct intent
+    assert cls["tests/test_replay_new.py"] is \
+        TestProvenance.REPLAY_ADDED
+    # the target's post-fork test — what the evolved branch expects
+    assert cls["tests/test_target_new.py"] is \
+        TestProvenance.TARGET_ADDED
+    # the deleted capturing tests — the doctrine's core shape
+    assert cls["tests/test_t_captures.py"] is \
+        TestProvenance.REPLAY_DELETED
+    assert cls["tests/test_r_captures.py"] is \
+        TestProvenance.TARGET_DELETED
+    # a content change on one branch
+    assert cls["tests/test_common.py"] is \
+        TestProvenance.REPLAY_CHANGED
+    # the untouched net
+    assert cls["tests/test_shared.py"] is TestProvenance.SHARED
+    # non-test files never enter the inventory
+    assert "plain_helper.py" not in inv.entries
+
+
+def test_the_selection_excludes_the_shared_net(repo):
+    inv = discover_tests(repo["git"],
+                         source_oid=repo["source"],
+                         replay_oid=repo["replay"],
+                         target_oid=repo["target"])
+    sel = inv.select()
+    assert "tests/test_shared.py" not in sel
+    assert set(sel) == {
+        "tests/test_replay_new.py", "tests/test_target_new.py",
+        "tests/test_t_captures.py", "tests/test_r_captures.py",
+        "tests/test_common.py"}
+
+
+def test_the_candidate_tree_alone_lies(repo):
+    # the merged candidate keeps R's deletions: discovering from C
+    # alone would never see T's deleted capturing test — the
+    # inventory reads S/R/T and REPORTS C's presence
+    r = repo["repo"]
+    git(r, "checkout", "-q", "-b", "cand", "feat")
+    cand = _oid(r, "HEAD")
+    inv = discover_tests(repo["git"],
+                         source_oid=repo["source"],
+                         replay_oid=repo["replay"],
+                         target_oid=repo["target"],
+                         candidate_oid=cand)
+    signals = inv.transplant_signals()
+    # T's capturing test is interesting AND absent from C — the
+    # transplantation signal (SA5's shape)
+    assert "tests/test_target_new.py" in signals
+    assert "tests/test_t_captures.py" not in signals  # R deleted
+    # ...it was deleted by R, so C lacks it too — but it IS in the
+    # interesting set (the deletion is the information)
+    assert "tests/test_t_captures.py" in inv.select()
+    assert inv.candidate_presence["tests/test_t_captures.py"] is \
+        False
+
+
+def test_both_added_and_the_interaction_classes():
+    # a same-content add from both branches; a diverged add; and
+    # an all-three-differ interaction — constructed via direct
+    # classification (the table's edge shapes)
+    from capybase.test_discovery import _classify
+    assert _classify(None, "h1", None) is \
+        TestProvenance.REPLAY_ADDED
+    assert _classify(None, None, "h1") is \
+        TestProvenance.TARGET_ADDED
+    assert _classify(None, "h1", "h1") is \
+        TestProvenance.BOTH_ADDED_AGREE
+    assert _classify(None, "h1", "h2") is \
+        TestProvenance.BOTH_ADDED_DIVERGED
+    assert _classify("h1", None, None) is \
+        TestProvenance.BOTH_DELETED
+    assert _classify("h1", "h2", "h3") is \
+        TestProvenance.TEST_INTERACTION
+
+
+def test_a_bogus_candidate_oid_reports_empty_presence(repo):
+    inv = discover_tests(repo["git"],
+                         source_oid=repo["source"],
+                         replay_oid=repo["replay"],
+                         target_oid=repo["target"],
+                         candidate_oid="0" * 40)
+    assert inv.entries                      # S/R/T still discovered
+    assert not any(inv.candidate_presence.values())
+
+
+def test_an_unreadable_version_raises():
+    from capybase.git_backend import GitBackend
+    import tempfile
+    from pathlib import Path as _P
+    r = _P(tempfile.mkdtemp())
+    git(r, "init", "-q", "-b", "main")
+    (r / "tests").mkdir()
+    (r / "tests" / "test_a.py").write_text("x\n")
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "s")
+    with pytest.raises(ValueError, match="did not read"):
+        discover_tests(GitBackend(r), source_oid="0" * 40,
+                       replay_oid=_oid(r, "HEAD"),
+                       target_oid=_oid(r, "HEAD"))
+
+
+def test_the_to_dict_round_trip_shape(repo):
+    inv = discover_tests(repo["git"],
+                         source_oid=repo["source"],
+                         replay_oid=repo["replay"],
+                         target_oid=repo["target"])
+    d = inv.to_dict()
+    assert [e["path"] for e in d["entries"]] == sorted(
+        inv.entries)
+    entry = next(e for e in d["entries"]
+                 if e["path"] == "tests/test_replay_new.py")
+    assert entry["provenance"] == "replay_added"
+    assert entry["source_sha"] is None
