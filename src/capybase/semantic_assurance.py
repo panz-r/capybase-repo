@@ -247,16 +247,17 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
     # before the probe sees the version
     cl = scratch_git._run(["clean", "-fdxq"],
                           what="behavior probe: clean the residue")
-    if not rt.ok or not ci.ok:
+    if not rt.ok or not ci.ok or not cl.ok:
+        # the clean's success is LOAD-BEARING (a failed clean may
+        # leave a previous version's residue in the workdir — the
+        # contamination the clean exists to prevent), so a failed
+        # clean is the materialization-failure treatment: an
+        # honest UNKNOWN, never a probe over a foreign tree
+        why = (rt.stderr or ci.stderr or cl.stderr or b"")[:400]
         return BehaviorObservation(
             probe_id, version, in_f, ResultKind.UNKNOWN,
-            "version did not materialize",
-            BehaviorVector(exit_code=-2,
-                           stderr=(rt.stderr or ci.stderr)[:400]),
-            env_f)
-    _ = cl      # the clean's failure is non-fatal (nothing to
-    # clean on a fresh tree is normal; the materialized files
-    # govern)
+            "version did not materialize cleanly",
+            BehaviorVector(exit_code=-2, stderr=why), env_f)
     workdir = Path(scratch_repo) / cwd_rel \
         if cwd_rel else Path(scratch_repo)
     env = dict(os.environ)
