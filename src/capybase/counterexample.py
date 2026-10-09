@@ -155,6 +155,13 @@ def probe_ref_from(command, observations, *,
             f"environment_fingerprint must all agree); got "
             f"{len(ids)} distinct identities")
     obs_probe_id, in_f, env_f = ids.pop()
+    if probe_id and probe_id != obs_probe_id:
+        # the observations ARE the run — an override that renames
+        # it launders the artifact's provenance (the probe id
+        # rides the CX id and the diagnostic's message)
+        raise ValueError(
+            f"probe_id override {probe_id!r} disagrees with the "
+            f"observations' probe_id {obs_probe_id!r}")
     if _input_fingerprint(list(command), cwd_rel) != in_f:
         raise ValueError(
             "the command does not match the observations' input "
@@ -253,6 +260,22 @@ class Counterexample:
             raise ValueError(
                 f"counterexample classification {raw_cls!r} is not "
                 f"a BehaviorClass value")
+        # the store must not resurrect what the factory refuses to
+        # build: UNKNOWN has no authority and INTERACTION is a
+        # semantic residual — neither is ever a counterexample
+        if classification in (BehaviorClass.UNKNOWN,
+                              BehaviorClass.INTERACTION):
+            raise ValueError(
+                f"a counterexample cannot carry classification "
+                f"{classification.value!r} — no violated, derivable "
+                f"expectation exists for it")
+        violated = _require_str_tuple(
+            d.get("violated_obligations", []), "violated_obligations")
+        if not violated:
+            raise ValueError(
+                "a counterexample with zero violated obligations "
+                "contradicts the authority discipline — the factory "
+                "only builds on a violated expectation")
         return cls(
             counterexample_id=_require_str(
                 d.get("counterexample_id", ""), "counterexample_id"),
@@ -266,9 +289,7 @@ class Counterexample:
                 d.get("target_behavior", {})),
             candidate_behavior=BehaviorSnapshot.from_dict(
                 d.get("candidate_behavior", {})),
-            violated_obligations=_require_str_tuple(
-                d.get("violated_obligations", []),
-                "violated_obligations"),
+            violated_obligations=violated,
             involved_entities=_require_str_tuple(
                 d.get("involved_entities", []), "involved_entities"),
             classification=classification,
@@ -375,12 +396,25 @@ def counterexample_from(classification: BehaviorClassification,
             result_kind=str(kinds.get(key, "")),
             normalized=str(norms.get(key, "")))
 
-    violated = (obligation.obligation_id,
-                *obligation.source_obligations)
+    violated = _require_str_tuple(
+        (obligation.obligation_id,
+         *(_require_str_tuple(obligation.source_obligations,
+                             "source_obligations"))),
+        "violated obligations")
+    # no silent coercion of the producer's inputs (the review's
+    # probe: a bare string iterates per character — involved_
+    # entities="parse" built ('p','a','r','s','e'))
+    entities = _require_str_tuple(involved_entities,
+                                  "involved_entities")
+    evidence_items = _require_str_tuple(evidence, "evidence")
     if minimal_input is None:
         # the pre-SA7 reproducer IS the probe's own command
         minimal_input = {"command": list(probe.command),
                          "cwd_rel": probe.cwd_rel}
+    elif not isinstance(minimal_input, dict):
+        raise ValueError(
+            "minimal_input must be a dict (the structured input "
+            f"SA7 shrinks), got {type(minimal_input).__name__}")
     default_evidence = (
         f"authority={_DIRECT_BEHAVIORAL_WITNESS} "
         f"class={classification.classification.value} "
@@ -402,8 +436,8 @@ def counterexample_from(classification: BehaviorClassification,
         target_behavior=snap("target"),
         candidate_behavior=snap("candidate"),
         violated_obligations=violated,
-        involved_entities=tuple(involved_entities),
+        involved_entities=entities,
         classification=classification.classification,
         expected_relation=obligation.expected_relation,
-        evidence=tuple(evidence) + default_evidence,
+        evidence=evidence_items + default_evidence,
     )

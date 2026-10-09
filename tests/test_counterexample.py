@@ -204,6 +204,42 @@ def test_store_roundtrip_strict():
         Counterexample.from_dict(base)
 
 
+def test_no_silent_coercion():
+    """The review's finds, pinned: a bare string never iterates
+    per character into entities/evidence, minimal_input never
+    coerces a pair list, the probe-id override never renames the
+    run, and the STORE never resurrects what the factory refuses
+    to build (UNKNOWN has no authority, INTERACTION is a
+    residual, and zero violated obligations contradicts the
+    authority discipline)."""
+    probe, cls, obl = _srtc()
+    for kw in ({"involved_entities": "parse"},
+               {"evidence": "one line"},
+               {"minimal_input": [("a", 1)]}):
+        with pytest.raises(ValueError):
+            counterexample_from(cls, obl, probe=probe, **kw)
+
+    with pytest.raises(ValueError, match="disagrees"):
+        probe_ref_from(CMD, [_obs(v, "x") for v in BehaviorVersion],
+                       probe_id="p-someone-else")
+    # an override that AGREES with the observations is a no-op
+    assert probe_ref_from(
+        CMD, [_obs(v, "x") for v in BehaviorVersion],
+        probe_id="p-o17").probe_id == "p-o17"
+
+    for bad_cls in ("unknown", "interaction"):
+        d = {"counterexample_id": "cx-f", "probe": {"probe_id": "p"},
+             "classification": bad_cls}
+        with pytest.raises(ValueError,
+                           match="cannot carry classification"):
+            Counterexample.from_dict(d)
+
+    d = {"counterexample_id": "cx-f", "probe": {"probe_id": "p"},
+         "classification": "replay_only", "violated_obligations": []}
+    with pytest.raises(ValueError, match="zero violated obligations"):
+        Counterexample.from_dict(d)
+
+
 def test_diagnostic_adapter_rides_the_machinery():
     """to_diagnostic projects the counterexample onto the causal
     IR so attribution -> family -> cluster consumes it UNCHANGED:
@@ -256,11 +292,10 @@ def test_probe_ref_validation():
         probe_ref_from(["python", "-c", "something_else"],
                        [_obs(v, "x") for v in BehaviorVersion])
 
-    # the explicit probe_id override only NAMES it; the
-    # fingerprints still come from the observations
-    named = probe_ref_from(CMD, [_obs(v, "x") for v in BehaviorVersion],
-                           probe_id="p-named")
-    assert named.probe_id == "p-named"
+    # the probe id comes FROM the observations (the run is the
+    # authority on its own name); the fingerprints too
+    named = probe_ref_from(CMD, [_obs(v, "x") for v in BehaviorVersion])
+    assert named.probe_id == "p-o17"
     assert named.input_fingerprint == sa._input_fingerprint(CMD, "")
     assert counterexample_id_for(named, BehaviorClass.REPLAY_ONLY,
                                  "None", "ValueError",
