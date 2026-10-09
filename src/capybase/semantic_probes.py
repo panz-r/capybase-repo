@@ -78,6 +78,13 @@ KIND_MODEL_PROPOSED = "model_proposed"
 #: compared). NOT predicted-to-differ on its origin alone.
 KIND_LIVE_SURFACE = "live_surface"
 
+#: M9/L0 (S29-347): a probe whose input is an EXISTING TEST
+#: discovered by SA4 over the step's own four trees — the test
+#: FILE run as the probe (its body EXECUTES, not just imports).
+#: NOT predicted-to-differ on its origin alone (the S29-338c
+#: law: the origin is provenance, not prediction)
+KIND_DISCOVERED_TEST = "discovered_existing_test"
+
 #: the generator kinds whose inputs are predicted to differ
 #: (the ranking's fifth factor): boundaries are where behavior
 #: changes bite, type constraints are where adapters guess, and

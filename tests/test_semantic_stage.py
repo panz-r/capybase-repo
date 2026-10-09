@@ -199,6 +199,182 @@ def test_the_switch_matrix(tmp_path):
     assert "semantic_assurance_capture" in types
 
 
+def test_l0_runs_the_step_tests_beside_the_import_probe(tmp_path):
+    """S29-347 — L0 WIRED (the S29-346b answer): SA4's selected
+    existing tests EXECUTE beside the import probe (a test
+    file's BODY runs only when the test RUNS), the selection
+    and the levels ride the events, and the command is
+    DETERMINISTIC by construction — direct execution, because
+    the debug loop probed pytest's summary carrying wall-time
+    text ("1 passed in 0.01s") into the observation digest and
+    MANUFACTURING SPURIOUS witnesses (the SA15 law: unstable
+    probes never authorize). This fixture's splice breaks the
+    branch's own test — and R (the pre-repair resolution
+    stamp) ABSORBS the splice, C==R preserves it: the honest
+    verdict is NO witness, deterministically (under the pytest
+    command this same fixture fired flaky witnesses)."""
+    repo = tmp_path / "l0"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text("t = 10\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "m.py").write_text("t = 20\n")
+    (repo / "test_r.py").write_text(
+        "import m\nassert m.t == 20\nprint('ok')\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R: the branch moved t + its test")
+    git(repo, "checkout", "-q", "main")
+    # T diverges ON THE SAME LINE (the proven fixture's trick:
+    # a three-way value conflict the planner cannot transport
+    # exactly — the resolver must take the step)
+    (repo / "m.py").write_text("t = 30\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    git(repo, "checkout", "-q", "feat")
+
+    from capybase.adapters.llm_openai import LLMResponse
+
+    class _BadSplice:
+        def complete(self, messages, *, model, temperature,
+                     max_tokens, json_mode):
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "t = 99",
+                 "explanation": "splice",
+                 "self_reported_confidence": 0.8}))
+
+    saved = {k: os.environ.get(k) for k in
+             ("CAPYBASE_REPLAY_PLANNER",
+              "CAPYBASE_PATCH_MAP_TRANSPORT",
+              "CAPYBASE_SEMANTIC_ASSURANCE")}
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
+    try:
+        report = run_candidate_rebase(
+            _config(tmp_path), repo, "main",
+            resolution_engine=ResolutionEngine(
+                _config(tmp_path).model,
+                client=_BadSplice()))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    # NEVER enforced: the flow completes whatever the shadow saw
+    assert report.escalated is False
+
+    events = _events(report)
+    captures = [e["payload"] for e in events
+                if e["event_type"] == "semantic_assurance_capture"]
+    shadows = [e["payload"] for e in events
+               if e["event_type"] == "semantic_assurance_shadow"]
+    assert captures and shadows
+    capture = captures[-1]
+    # the import probe is the conflicted module; L0 selected
+    # the step's own branch-added test (SA4's interesting set,
+    # present in C)
+    assert capture["probe_file"] == "m.py"
+    assert capture["tests"] == ["test_r.py"]
+    shadow = shadows[-1]
+    assert shadow["levels_run"] == [0, 2]
+    # the honest verdict: R absorbed the splice, C==R preserves
+    # it — NO witness, and deterministically so
+    assert shadow["would_reject"] is False
+    assert shadow["counterexample_ids"] == []
+    assert shadow["stop_reason"] == "sufficiently_evidenced"
+    # the BLINDNESS is visible in the shapes: the import probe
+    # captured no surface (rc-0, silent -> UNKNOWN -> honestly
+    # not_relatable); the L0 record RAN the test (its shape is
+    # classified — the test's pass at R and C observed)
+    shapes = shadow["shapes"]
+    assert "sa-step-1" in shapes and "sa-step-1-l0-0" in shapes
+    assert shapes["sa-step-1"] == "not_relatable"
+    assert shapes["sa-step-1-l0-0"] == "preserved"
+
+
+def test_l0_catches_a_repair_split_the_import_probe_cannot_see(
+        tmp_path):
+    """S29-347 — the CATCH, at the component seam (the four
+    versions are DATA — hand-built trees, no mocks of the code
+    under test): when C genuinely diverges from R — the
+    repair-split shape the corpus observed live (sk-learn-0037,
+    S29-344b) — the L0 probe SEES the test-body change
+    (replay_behavior_lost) while the import probe stays blind
+    (not_relatable). The exact probe shape the hook builds
+    (direct execution, the discovered-test origin)."""
+    import sys as _sys
+    import subprocess
+
+    from capybase.differ import differential_run
+    from capybase.git_backend import GitBackend
+    from capybase.semantic_probes import (
+        KIND_DISCOVERED_TEST, ProbeSpec)
+
+    repo = tmp_path / "cmp"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text("t = 10\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "m.py").write_text("t = 20\n")
+    (repo / "test_r.py").write_text(
+        "import m\nassert m.t == 20\nprint('ok')\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    git(repo, "checkout", "-q", "-b", "cand" )
+    git(repo, "reset", "-q", "--hard", "main")
+    (repo / "m.py").write_text("t = 30\n")
+    (repo / "test_r.py").write_text(
+        "import m\nassert m.t == 20\nprint('ok')\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "C: the repair broke the branch test")
+
+    def oid(ref):
+        return subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", ref],
+            capture_output=True, text=True,
+            check=True).stdout.strip()
+
+    from capybase.semantic_assurance import BehaviorVersion
+    versions = {
+        BehaviorVersion.SOURCE: oid("main^{tree}"),
+        BehaviorVersion.REPLAY: oid("feat^{tree}"),
+        BehaviorVersion.TARGET: oid("main^{tree}"),
+        BehaviorVersion.CANDIDATE: oid("cand^{tree}"),
+    }
+    # the hook's exact probe shapes: the import probe on the
+    # module, the L0 direct-execution probe on the test
+    specs = [
+        ProbeSpec(probe_id="sa-step-1",
+                  command=(_sys.executable, "m.py"),
+                  cwd_rel="", focus="m.py", input_value=None,
+                  input_class="file_import",
+                  origin_kind="live_surface",
+                  provenance="", region="", detail=""),
+        ProbeSpec(probe_id="sa-step-1-l0-0",
+                  command=(_sys.executable, "test_r.py"),
+                  cwd_rel="", focus="test_r.py", input_value=None,
+                  input_class="none",
+                  origin_kind=KIND_DISCOVERED_TEST,
+                  provenance="replay_added",
+                  region="", detail=""),
+    ]
+    report = differential_run(GitBackend(repo), specs,
+                              versions=versions, top_k=2)
+    by_id = {r.probe_id: r for r in report.records}
+    # the import probe is BLIND: m.py is silent at import
+    assert by_id["sa-step-1"].shape == "not_relatable"
+    # the L0 probe SEES the loss: the branch's test passed on R
+    # and fails on C — replay_behavior_lost, a candidate
+    assert by_id["sa-step-1-l0-0"].shape == \
+        "replay_behavior_lost"
+    assert by_id["sa-step-1-l0-0"].candidate_id
+    assert report.candidates
+
+
 def test_the_r_uncapture_decline_names_the_git_error(
         tmp_path, monkeypatch):
     """THE CORPUS LEG'S FIND (S29-342): the R-uncapture decline

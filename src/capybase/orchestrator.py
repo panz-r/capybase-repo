@@ -10581,9 +10581,13 @@ class Orchestrator:
         stopped pick's original parent, T the current HEAD tree
         (the evolved base the pick integrates with), R the
         captured staged-post-resolution tree, C the staged
-        candidate NOW (post-repair). The probe is v1's honest
-        minimum: the step's first conflicted python file run
-        as a script (import-time behavior IS behavior). Every
+        candidate NOW (post-repair). v1's probes: the step's
+        first conflicted python file run as a script (import-
+        time behavior IS behavior; L2) PLUS L0 — SA4's
+        discovered existing tests for the step (S29-346b: the
+        corpus's one imperfect resolution diverged in a TEST
+        FILE'S BODY, import-invisible by construction; test-
+        body divergence manifests only when tests RUN). Every
         failure fail-opens (semantic_assurance_error, never a
         gate); absent under the kill switch."""
         import shutil
@@ -10622,10 +10626,12 @@ class Orchestrator:
                 return
             probe_file = py_files[0]
             from capybase.differ import differential_run
-            from capybase.semantic_probes import ProbeSpec
+            from capybase.semantic_probes import (
+                KIND_DISCOVERED_TEST, ProbeSpec)
             from capybase.semantic_assurance import \
                 BehaviorVersion
             from capybase.semantic_shadow import shadow_verdict
+            from capybase.test_discovery import discover_tests
 
             spec = ProbeSpec(
                 probe_id=f"sa-step-{self.step}",
@@ -10640,21 +10646,66 @@ class Orchestrator:
                 BehaviorVersion.TARGET: t_tree.stdout.strip(),
                 BehaviorVersion.CANDIDATE: c_tree,
             }
+            # M9/SA16's L0 (the S29-346b answer): the ladder's
+            # own law says L0 ALWAYS runs, yet v1 wired level 2
+            # only — and the corpus's one imperfect resolution
+            # (a NEAR_MATCH) diverged in a TEST FILE'S BODY,
+            # import-invisible by construction. SA4's select()
+            # over the step's own four trees is the step-scoped
+            # interesting set (a test whose existence or content
+            # a branch changed); only tests PRESENT in C run —
+            # an absent test is SA5's transplantation territory,
+            # a later level; v1 caps the run at two (budget).
+            inventory = discover_tests(
+                scratch_git,
+                source_oid=versions[BehaviorVersion.SOURCE],
+                replay_oid=versions[BehaviorVersion.REPLAY],
+                target_oid=versions[BehaviorVersion.TARGET],
+                candidate_oid=c_tree)
+            l0_paths = [p for p in inventory.select()
+                        if inventory.candidate_presence.get(p)][:2]
+            l0_specs = [
+                ProbeSpec(
+                    probe_id=f"sa-step-{self.step}-l0-{i}",
+                    # DIRECT EXECUTION, not pytest: the run's
+                    # outputs must be byte-stable or the
+                    # observation digest manufactures spurious
+                    # witnesses (probed live in the pin's debug
+                    # loop: pytest's summary carries wall-time
+                    # text — "1 passed in 0.01s" — so R and C
+                    # digests can differ on timing alone; the
+                    # SA15 law: unstable probes never authorize).
+                    # A test file run as a script EXECUTES its
+                    # body — module-level asserts and main-guard
+                    # tests both fire; every traceback path is
+                    # the SAME scratch worktree for all four
+                    # versions, so the bytes are stable.
+                    command=(_sys.executable, p),
+                    cwd_rel="", focus=p, input_value=None,
+                    input_class="none",
+                    origin_kind=KIND_DISCOVERED_TEST,
+                    provenance=inventory.entries[p]
+                    .provenance.value,
+                    region="", detail="")
+                for i, p in enumerate(l0_paths)]
             self.journal.emit(
                 "semantic_assurance_capture",
                 {"step": self.step,
                  "probe_file": probe_file,
+                 "tests": l0_paths,
                  "versions": {v.value: oid for v, oid
                               in versions.items()}},
                 step_index=self.step)
+            specs = [spec] + l0_specs
             report = differential_run(
-                scratch_git, [spec], versions=versions, top_k=1)
+                scratch_git, specs, versions=versions,
+                top_k=len(specs))
             witnesses = list(report.candidates)
             verdict = shadow_verdict(
                 subject=f"step-{self.step}",
                 normal_accepted=True,
                 counterexamples=witnesses,
-                levels_run=(2,),
+                levels_run=(0, 2) if l0_specs else (2,),
                 stop_reason="counterexample_found" if witnesses
                 else "sufficiently_evidenced")
             self.journal.emit(
