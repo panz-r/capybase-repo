@@ -17,6 +17,7 @@ from corpus._gitshim import git
 from capybase.differ import LossShape
 from capybase.git_backend import GitBackend
 from capybase.historical import (
+    ComparisonReport,
     Finding,
     ProbePair,
     compare_with_history,
@@ -138,6 +139,27 @@ def test_the_golden_file_disagrees(history_repo):
     assert d["probes"][0]["finding"] == \
         "c_preserves_h_loses"
     assert json.dumps(d)     # serializable whole
+    rt = ComparisonReport.from_dict(
+        json.loads(json.dumps(d)))
+    assert rt == report
+    assert rt.golden_file_disagrees is True
+
+    # a TAMPERED stored finding (the shapes say preserved-vs-
+    # lost, the row claims both_clean) is rejected, not carried
+    d["probes"][0]["finding"] = "both_clean"
+    with pytest.raises(ValueError, match="does not agree"):
+        ComparisonReport.from_dict(d)
+    d = report.to_dict()
+    del d["probes"][0]["h"]
+    with pytest.raises(ValueError, match="required field"):
+        ComparisonReport.from_dict(d)
+    d = report.to_dict()
+    d["evaluator"]["build_test"] = 7
+    with pytest.raises(ValueError, match="must be a string"):
+        ComparisonReport.from_dict(d)
+    with pytest.raises(ValueError, match="LossShape"):
+        ProbePair.from_dict({"probe_id": "p", "c": "preserved",
+                             "h": "mostly_fine"})
 
 
 def test_the_mirror_and_the_collision(history_repo):

@@ -70,6 +70,37 @@ class ProbePair:
     c_shape: LossShape
     h_shape: LossShape
 
+    def to_dict(self) -> dict:
+        return {"probe_id": self.probe_id,
+                "c": self.c_shape.value,
+                "h": self.h_shape.value}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ProbePair":
+        if not isinstance(d, dict):
+            raise ValueError(
+                f"probe pair must be a dict, got "
+                f"{type(d).__name__}")
+        for required in ("probe_id", "c", "h"):
+            if required not in d:
+                raise ValueError(
+                    f"probe pair is missing the required field "
+                    f"{required!r} — a truncated entry is "
+                    f"garbled, not defaulted")
+        if not isinstance(d["probe_id"], str):
+            raise ValueError("probe pair probe_id must be a "
+                             "string")
+        shapes = []
+        for field in ("c", "h"):
+            try:
+                shapes.append(LossShape(d[field]))
+            except ValueError:
+                raise ValueError(
+                    f"probe pair {field} {d[field]!r} is not a "
+                    f"LossShape value")
+        return cls(probe_id=d["probe_id"], c_shape=shapes[0],
+                   h_shape=shapes[1])
+
     @property
     def finding(self) -> Finding:
         c_loss = self.c_shape in _LOSS_SHAPES
@@ -144,6 +175,68 @@ class ComparisonReport:
                 "semantic_witnesses": self.findings,
             },
         }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ComparisonReport":
+        if not isinstance(d, dict):
+            raise ValueError(
+                f"comparison report must be a dict, got "
+                f"{type(d).__name__}")
+        probes_raw = d.get("probes")
+        if not isinstance(probes_raw, list):
+            raise ValueError(
+                "comparison report probes must be a list")
+        pairs = []
+        for entry in probes_raw:
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    f"comparison probe entry must be a dict, "
+                    f"got {type(entry).__name__}")
+            pair = ProbePair.from_dict(entry)
+            # the stored finding must AGREE with the pair — a
+            # tampered finding is rejected, not carried
+            if entry.get("finding") != pair.finding.value:
+                raise ValueError(
+                    f"probe pair {pair.probe_id}'s stored "
+                    f"finding {entry.get('finding')!r} does "
+                    f"not agree with its shapes "
+                    f"({pair.finding.value}) — a garbled or "
+                    f"tampered row")
+            pairs.append(pair)
+        cx_c_raw = d.get("counterexamples_c", [])
+        cx_h_raw = d.get("counterexamples_h", [])
+        if not isinstance(cx_c_raw, list) \
+                or not isinstance(cx_h_raw, list):
+            raise ValueError(
+                "comparison report counterexamples must be "
+                "lists")
+        evaluator = d.get("evaluator", {})
+        if not isinstance(evaluator, dict):
+            raise ValueError(
+                "comparison report evaluator must be a dict")
+        notes = {}
+        for field, key in (("similarity",
+                            "historical_similarity"),
+                           ("build_test", "build_test"),
+                           ("obligations",
+                            "obligation_preservation")):
+            value = evaluator.get(key, "")
+            if not isinstance(value, str):
+                raise ValueError(
+                    f"comparison report evaluator.{key} must "
+                    f"be a string")
+            notes[field] = value
+        return cls(
+            probe_pairs=tuple(pairs),
+            counterexamples_c=tuple(
+                Counterexample.from_dict(x)
+                for x in cx_c_raw),
+            counterexamples_h=tuple(
+                Counterexample.from_dict(x)
+                for x in cx_h_raw),
+            similarity=notes["similarity"],
+            build_test=notes["build_test"],
+            obligations=notes["obligations"])
 
 
 def _one_run(git, probes, versions, candidate_oid,
