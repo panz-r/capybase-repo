@@ -292,6 +292,20 @@ def test_l0_runs_the_step_tests_beside_the_import_probe(tmp_path):
     assert "sa-step-1" in shapes and "sa-step-1-l0-0" in shapes
     assert shapes["sa-step-1"] == "not_relatable"
     assert shapes["sa-step-1-l0-0"] == "preserved"
+    # S29-350: the per-probe result kinds RIDE (the journal is
+    # the only survivor of the observation detail — the objects
+    # live in the discarded scratch): the import probe's kinds
+    # are all UNKNOWN (m.py is silent at import — the S29-346b
+    # blindness visible in the KINDS now, not just the shape);
+    # the L0 kinds are REAL observations
+    kinds = shadow["kinds"]
+    assert set(kinds["sa-step-1"].values()) == {"unknown"}
+    assert set(kinds["sa-step-1-l0-0"].values()) <= {
+        "output", "exception", "exit_status", "timeout"}
+    assert set(kinds["sa-step-1-l0-0"]) == {
+        "source", "replay", "target", "candidate"}
+    # the component-level catch pin rides kinds too
+
 
 
 def test_l0_catches_a_repair_split_the_import_probe_cannot_see(
@@ -380,6 +394,25 @@ def test_l0_catches_a_repair_split_the_import_probe_cannot_see(
         "replay_behavior_lost"
     assert by_id["sa-step-1-l0-0"].candidate_id
     assert report.candidates
+    # S29-350: the KINDS ride the records (the journaled
+    # observation detail): S/T hit the missing-file error, R
+    # produced output ('ok'), C raised the AssertionError —
+    # the loss's anatomy survives in the record
+    kinds = by_id["sa-step-1-l0-0"].kinds
+    assert kinds == {"source": "exit_status",
+                     "replay": "output",
+                     "target": "exit_status",
+                     "candidate": "exception"}
+    # the record's dict round-trip carries them (a pre-S29-350
+    # record loads with empty kinds, never garbled)
+    from capybase.differ import DifferentialRecord
+    back = DifferentialRecord.from_dict(
+        by_id["sa-step-1-l0-0"].to_dict())
+    assert back.kinds == kinds
+    legacy = DifferentialRecord.from_dict(
+        {"probe_id": "p", "shape": "preserved",
+         "classification": "no_behavior"})
+    assert legacy.kinds == {}
 
 
 def test_the_r_uncapture_decline_names_the_git_error(

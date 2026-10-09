@@ -10712,7 +10712,14 @@ class Orchestrator:
                 "semantic_assurance_shadow",
                 {**verdict.event(),
                  "shapes": {r.probe_id: r.shape
-                            for r in report.records}},
+                            for r in report.records},
+                 # S29-350: the per-probe SA1 result kinds —
+                 # the four-version objects live in the
+                 # discarded scratch, so the journal is the
+                 # ONLY survivor of the observation detail
+                 # (the S29-349b rationale, made mechanical)
+                 "kinds": {r.probe_id: r.kinds
+                           for r in report.records}},
                 step_index=self.step)
         except Exception as exc:  # noqa: BLE001 — never a gate
             self.journal.emit(

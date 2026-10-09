@@ -39,7 +39,7 @@ information-gain ordering decides what the budget buys).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from capybase.counterexample import (
@@ -122,6 +122,13 @@ class DifferentialRecord:
     shape: str                     # LossShape value
     classification: str            # BehaviorClass value
     candidate_id: str = ""
+    #: per-version SA1 result kinds ({"source": "output", ...})
+    #: — THE JOURNALED OBSERVATION DETAIL (S29-350): the four-
+    #: version objects live in the discarded scratch ODB, so
+    #: the record (and the journal it rides) is the ONLY
+    #: survivor; kinds distinguish "the test RAN" from "the
+    #: test errored uniformly" where the shape alone cannot
+    kinds: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -129,6 +136,7 @@ class DifferentialRecord:
             "shape": self.shape,
             "classification": self.classification,
             "candidate_id": self.candidate_id,
+            "kinds": dict(self.kinds),
         }
 
     @classmethod
@@ -167,9 +175,26 @@ class DifferentialRecord:
                 f"differential record classification "
                 f"{d['classification']!r} is not a "
                 f"BehaviorClass value")
+        # the kinds ride TOLERANTLY (a pre-S29-350 record has
+        # none — an empty dict, never garbled): the values must
+        # be strings when present
+        kinds_raw = d.get("kinds") or {}
+        if not isinstance(kinds_raw, dict):
+            raise ValueError(
+                f"differential record kinds must be a dict, "
+                f"got {type(kinds_raw).__name__}")
+        kinds = {}
+        for version, kind in kinds_raw.items():
+            if not isinstance(kind, str):
+                raise ValueError(
+                    f"differential record kinds[{version!r}] "
+                    f"must be a string, got "
+                    f"{type(kind).__name__}")
+            kinds[str(version)] = kind
         return cls(probe_id=d["probe_id"], shape=d["shape"],
                    classification=d["classification"],
-                   candidate_id=d.get("candidate_id", ""))
+                   candidate_id=d.get("candidate_id", ""),
+                   kinds=kinds)
 
 
 @dataclass(frozen=True)
@@ -282,6 +307,8 @@ def differential_run(git, probes, *, versions: dict,
             shape=verdict.shape.value,
             classification=verdict.classification
             .classification.value,
-            candidate_id=candidate_id))
+            candidate_id=candidate_id,
+            kinds=dict(verdict.classification
+                       .witness["result_kinds"])))
     return DifferentialReport(records=tuple(records),
                               candidates=tuple(candidates))
