@@ -1562,6 +1562,14 @@ class FeaturesConfig(BaseModel):
     # the one-switch A/B (the byte-identical off-ramp).
     replay_planner: bool = True
 
+    # M9/SA21: the semantic-assurance SHADOW pass — runs the
+    # four-version probe beside the flow AFTER the gates pass,
+    # journals, NEVER enforces (the enforcement flip is SA22's
+    # gated decision). Default ON like RP16's shadow (a pass
+    # that cannot act is safe to observe); the env
+    # CAPYBASE_SEMANTIC_ASSURANCE=0/1 is the one-switch A/B.
+    semantic_assurance: bool = True
+
 
 class Config(BaseModel):
     features: FeaturesConfig = Field(default_factory=FeaturesConfig)

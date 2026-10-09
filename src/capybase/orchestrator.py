@@ -10409,6 +10409,258 @@ class Orchestrator:
         return bool(getattr(getattr(self.config, "features", None),
                             "replay_planner", True))
 
+    def _semantic_assurance_enabled(self) -> bool:
+        """M9/SA21: the semantic shadow pass's switch — DEFAULT
+        ON (a pass that cannot act is safe to observe; the
+        enforcement flip is SA22's gated decision, never
+        presumed). CAPYBASE_SEMANTIC_ASSURANCE=0/1 is the
+        one-switch A/B; without it the config flag decides
+        (features.semantic_assurance, default True)."""
+        import os
+
+        env = os.environ.get("CAPYBASE_SEMANTIC_ASSURANCE", "")
+        if env == "0":
+            return False
+        if env == "1":
+            return True
+        return bool(getattr(getattr(self.config, "features", None),
+                            "semantic_assurance", True))
+
+    def _semantic_git_dirs(self):
+        """The orchestrator runs inside a session WORKTREE —
+        .git is a gitdir FILE, not a directory. Resolve the
+        real paths: --git-common-dir gives the object store's
+        home (the main repo's .git), --git-dir the worktree's
+        own index directory. Returns (objects_dir, index_path)
+        or (None, None)."""
+        common = self.git._run(
+            ["rev-parse", "--git-common-dir"],
+            what="semantic capture: common dir")
+        gitdir = self.git._run(
+            ["rev-parse", "--git-dir"],
+            what="semantic capture: git dir")
+        if not common.ok or not gitdir.ok:
+            return None, None
+        common_dir = Path(self.git.repo) / common.stdout.strip()
+        git_dir = Path(self.git.repo) / gitdir.stdout.strip()
+        if not common_dir.is_absolute():
+            common_dir = (Path(self.git.repo) / common.stdout
+                          .strip()).resolve()
+        if not git_dir.is_absolute():
+            git_dir = (Path(self.git.repo) / gitdir.stdout
+                       .strip()).resolve()
+        objects = common_dir / "objects"
+        index = git_dir / "index"
+        if not objects.is_dir() or not index.exists():
+            return None, None
+        return objects, index
+
+    def _semantic_scratch(self):
+        """The four-version capture's discardable ODB: an empty
+        repo borrowing the main ODB via alternates. Trees
+        stamped here (write-tree against the WORKTREE index via
+        GIT_INDEX_FILE) reference blobs that live in the main
+        ODB while the tree objects themselves land HERE — the
+        capture adds ZERO objects to the user's ODB (the
+        S29-200 discard-is-the-teardown doctrine, held at the
+        capture's own door). Returns (GitBackend, path) or
+        (None, None)."""
+        import shutil
+        import subprocess
+        import tempfile
+
+        from capybase.git_backend import GitBackend
+
+        objects, _index = self._semantic_git_dirs()
+        if objects is None:
+            return None, None
+        base = None
+        try:
+            base = tempfile.mkdtemp(
+                prefix="sa-capture-", dir=str(self.git.repo))
+            scratch = Path(base) / "odb"
+            scratch.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", str(scratch)],
+                           capture_output=True, timeout=30)
+            info_dir = scratch / ".git" / "objects" / "info"
+            info_dir.mkdir(parents=True, exist_ok=True)
+            (info_dir / "alternates").write_text(
+                str(objects) + "\n")
+            return GitBackend(scratch), scratch
+        except Exception as exc:  # noqa: BLE001 — best-effort
+            if base:
+                shutil.rmtree(base, ignore_errors=True)
+            self._semantic_scratch_error = str(exc)[:200]
+            return None, None
+
+    def _semantic_staged_tree(self, scratch_git) -> "str | None":
+        """Stamp the WORKTREE INDEX's current staged state as a
+        tree in the scratch's ODB (GIT_INDEX_FILE over the
+        worktree's index; the tree lands in the scratch, zero
+        main growth). The R capture (post-resolution,
+        pre-repair) and the C capture (gate-pass) both use
+        this at their own seams."""
+        _objects, index = self._semantic_git_dirs()
+        if index is None:
+            return None
+        import os
+        import subprocess
+
+        env = dict(os.environ)
+        env["GIT_INDEX_FILE"] = str(index)
+        proc = subprocess.run(
+            ["git", "-C", str(scratch_git.repo), "write-tree"],
+            capture_output=True, text=True, timeout=30, env=env)
+        if proc.returncode != 0:
+            return None
+        return proc.stdout.strip() or None
+
+    def _semantic_capture_r(self, result) -> None:
+        """THE R CAPTURE POINT (the audit's subtle part): R —
+        the original replayed result — exists only TRANSIENTLY
+        as the staged post-resolution state BEFORE the repair
+        machinery mutates it. This runs at exactly that seam
+        (after _resolve_step, before the partial transport and
+        every repair) and stamps the staged tree in the
+        discardable scratch; the shadow pass consumes it at
+        gate-pass. Fail-open always (a missing R degrades the
+        shadow pass, never the flow)."""
+        self._semantic_r_tree = None
+        self._semantic_scratch_git = None
+        if not self._semantic_assurance_enabled():
+            return
+        scratch_git, scratch_path = self._semantic_scratch()
+        if scratch_git is None:
+            # fail-open MUST be observable (the house law): a
+            # declined capture rides the journal, not silence
+            self.journal.emit(
+                "semantic_assurance_skipped",
+                {"step": self.step,
+                 "reason": "the capture scratch could not be "
+                           "created",
+                 "detail": getattr(self, "_semantic_scratch_error",
+                                   "") or "gitdirs unresolvable"},
+                step_index=self.step)
+            return
+        try:
+            tree = self._semantic_staged_tree(scratch_git)
+            if tree:
+                self._semantic_r_tree = tree
+                self._semantic_scratch_git = scratch_git
+                return
+        except Exception:  # noqa: BLE001 — capture is best-effort
+            pass
+        import shutil
+
+        shutil.rmtree(scratch_path.parent, ignore_errors=True)
+        self.journal.emit(
+            "semantic_assurance_skipped",
+            {"step": self.step,
+             "reason": "the staged post-resolution tree could "
+                       "not be stamped (R uncaptured)"},
+            step_index=self.step)
+
+    def _semantic_shadow_pass(self, result) -> None:
+        """M9/SA21: the semantic-stage hook — AFTER the existing
+        gates pass and BEFORE the continue commits the step,
+        run the four-version probe in SHADOW posture (SA17):
+        construct the observations, journal, DO NOT ENFORCE.
+        The four versions at their correct seams — S the
+        stopped pick's original parent, T the current HEAD tree
+        (the evolved base the pick integrates with), R the
+        captured staged-post-resolution tree, C the staged
+        candidate NOW (post-repair). The probe is v1's honest
+        minimum: the step's first conflicted python file run
+        as a script (import-time behavior IS behavior). Every
+        failure fail-opens (semantic_assurance_error, never a
+        gate); absent under the kill switch."""
+        import shutil
+        import sys as _sys
+
+        scratch_git = getattr(self, "_semantic_scratch_git", None)
+        r_tree = getattr(self, "_semantic_r_tree", None)
+        self._semantic_r_tree = None
+        self._semantic_scratch_git = None
+        if scratch_git is None or r_tree is None:
+            return
+        try:
+            c_tree = self._semantic_staged_tree(scratch_git)
+            stopped = self.git.rebase_stopped_sha()
+            if not c_tree or not stopped:
+                return
+            s_tree = self.git._run(
+                ["rev-parse", "--verify",
+                 f"{stopped}^^{{tree}}"],
+                what="semantic shadow: S tree (the pick's "
+                     "ORIGINAL PARENT's tree)")
+            t_tree = self.git._run(
+                ["rev-parse", "--verify", "HEAD^{tree}"],
+                what="semantic shadow: T tree")
+            if not s_tree.ok or not t_tree.ok:
+                return
+            py_files = sorted(
+                p for p in getattr(result, "units_by_path", {})
+                if p.endswith(".py"))
+            if not py_files:
+                self.journal.emit(
+                    "semantic_assurance_skipped",
+                    {"step": self.step,
+                     "reason": "no python surface in the step"},
+                    step_index=self.step)
+                return
+            probe_file = py_files[0]
+            from capybase.differ import differential_run
+            from capybase.semantic_probes import ProbeSpec
+            from capybase.semantic_assurance import \
+                BehaviorVersion
+            from capybase.semantic_shadow import shadow_verdict
+
+            spec = ProbeSpec(
+                probe_id=f"sa-step-{self.step}",
+                command=(_sys.executable, probe_file),
+                cwd_rel="", focus=probe_file,
+                input_value=None, input_class="file_import",
+                origin_kind="existing_test_literal",
+                provenance="", region="", detail="")
+            versions = {
+                BehaviorVersion.SOURCE: s_tree.stdout.strip(),
+                BehaviorVersion.REPLAY: r_tree,
+                BehaviorVersion.TARGET: t_tree.stdout.strip(),
+                BehaviorVersion.CANDIDATE: c_tree,
+            }
+            self.journal.emit(
+                "semantic_assurance_capture",
+                {"step": self.step,
+                 "probe_file": probe_file,
+                 "versions": {v.value: oid for v, oid
+                              in versions.items()}},
+                step_index=self.step)
+            report = differential_run(
+                scratch_git, [spec], versions=versions, top_k=1)
+            witnesses = list(report.candidates)
+            verdict = shadow_verdict(
+                subject=f"step-{self.step}",
+                normal_accepted=True,
+                counterexamples=witnesses,
+                levels_run=(2,),
+                stop_reason="counterexample_found" if witnesses
+                else "sufficiently_evidenced")
+            self.journal.emit(
+                "semantic_assurance_shadow",
+                {**verdict.event(),
+                 "shapes": {r.probe_id: r.shape
+                            for r in report.records}},
+                step_index=self.step)
+        except Exception as exc:  # noqa: BLE001 — never a gate
+            self.journal.emit(
+                "semantic_assurance_error",
+                {"step": self.step,
+                 "error": str(exc)[:200]},
+                step_index=self.step)
+        finally:
+            shutil.rmtree(scratch_git.repo.parent,
+                          ignore_errors=True)
+
     def _plan_rescue(self) -> bool:
         """RP11 (M8, S29-313b/c's corrected order): the
         CONFLICT-RESCUE hook — a FULLY VERIFIED ReplayPlan
@@ -12620,6 +12872,12 @@ class Orchestrator:
             result = self._resolve_step()
             result.step_index = self.step
             last = result
+            # M9/SA21: THE R CAPTURE POINT — R (the original
+            # replayed result) exists only transiently as the
+            # staged post-resolution state; stamp it BEFORE the
+            # partial transport and every repair mutates it
+            # (fail-open; absent under the kill switch)
+            self._semantic_capture_r(result)
             # Reset the per-step drift-regression stash before the test gate
             # populates it (it's read by _observe_drift after the gate).
             self._last_continuity_regressions = []
@@ -12703,6 +12961,11 @@ class Orchestrator:
             # break the next source commit touching the same region? Advisory
             # (journals the result); in unattended mode, a failed probe escalates.
             self._run_future_apply_probe(result)
+            # M9/SA21: the semantic shadow pass — AFTER the gates
+            # pass, BEFORE the continue commits the step: the
+            # four-version probe in shadow posture (journal,
+            # never enforce; fail-open; absent under the switch)
+            self._semantic_shadow_pass(result)
             if result.escalated:
                 break  # the probe escalated (unattended mode) — stop before continue
             # Continue rebase. First: git requires a clean worktree beyond
