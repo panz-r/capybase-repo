@@ -305,6 +305,17 @@ def test_corrupt_lines_are_errors_never_crashes(tmp_path):
         # mirrored here): counted in the same tally, no crash
         + "[1, 2, 3]\n"
         + '"just a string"\n'
+        # the SECOND review's find: a well-formed event with a
+        # TRUTHY non-dict payload — the event-level guard stops
+        # one level short; the payload guard catches these
+        + json.dumps({"event_type": "replay_plan_rescued",
+                      "payload": "a string payload",
+                      "timestamp": "2026-10-09T12:00:00+00:00",
+                      "session_id": "s"}) + "\n"
+        + json.dumps({"event_type": "step_started",
+                      "payload": ["a", "list"],
+                      "timestamp": "2026-10-09T12:00:01+00:00",
+                      "session_id": "s"}) + "\n"
         + json.dumps({"event_type": "replay_plan_rescued",
                       "payload": {"commit": "c9",
                                   "states": {"transformed": 1}},
@@ -313,7 +324,7 @@ def test_corrupt_lines_are_errors_never_crashes(tmp_path):
         + "\n", encoding="utf-8")
     stats = PlanFunnelStats()
     aggregate_session(d, stats)
-    assert stats.errors == 3
+    assert stats.errors == 5
     assert stats.transformed == 1
     assert stats.discharge_rate == 1.0
 

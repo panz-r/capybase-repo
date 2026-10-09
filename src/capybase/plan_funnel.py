@@ -233,6 +233,15 @@ def aggregate_session(session_dir: Path,
             continue
         et = ev.get("event_type", "")
         payload = ev.get("payload") or {}
+        if not isinstance(payload, dict):
+            # a TRUTHY non-dict payload (a string, a list) is
+            # wrong-shaped evidence — the same errors tally,
+            # never a crash at the downstream .get calls (this
+            # review's probe: the S29-341 event-level guard
+            # stopped one level short; the canonical reader
+            # skips these, the funnel counts them)
+            stats.errors += 1
+            continue
         ts = _parse_ts(ev.get("timestamp"))
         if et == "step_started":
             step_started_ts = ts
