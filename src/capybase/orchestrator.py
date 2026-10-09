@@ -10512,8 +10512,18 @@ class Orchestrator:
             ["git", "-C", str(scratch_git.repo), "write-tree"],
             capture_output=True, text=True, timeout=30, env=env)
         if proc.returncode != 0:
+            # the stderr rides (the _semantic_scratch_error
+            # precedent): a decline that cannot say WHY is a
+            # corpus row that cannot be diagnosed
+            self._semantic_stagetree_error = \
+                proc.stderr.strip()[:200]
             return None
-        return proc.stdout.strip() or None
+        if not proc.stdout.strip():
+            self._semantic_stagetree_error = \
+                "write-tree returned no tree"
+            return None
+        self._semantic_stagetree_error = ""
+        return proc.stdout.strip()
 
     def _semantic_capture_r(self, result) -> None:
         """THE R CAPTURE POINT (the audit's subtle part): R —
@@ -10548,8 +10558,8 @@ class Orchestrator:
                 self._semantic_r_tree = tree
                 self._semantic_scratch_git = scratch_git
                 return
-        except Exception:  # noqa: BLE001 — capture is best-effort
-            pass
+        except Exception as exc:  # noqa: BLE001 — capture is best-effort
+            self._semantic_stagetree_error = str(exc)[:200]
         import shutil
 
         shutil.rmtree(scratch_path.parent, ignore_errors=True)
@@ -10557,7 +10567,9 @@ class Orchestrator:
             "semantic_assurance_skipped",
             {"step": self.step,
              "reason": "the staged post-resolution tree could "
-                       "not be stamped (R uncaptured)"},
+                       "not be stamped (R uncaptured)",
+             "detail": getattr(self, "_semantic_stagetree_error",
+                               "") or "write-tree failed"},
             step_index=self.step)
 
     def _semantic_shadow_pass(self, result) -> None:

@@ -197,3 +197,38 @@ def test_the_switch_matrix(tmp_path):
     report = _drive(repo, cfg, kill="1")
     types = [e["event_type"] for e in _events(report)]
     assert "semantic_assurance_capture" in types
+
+
+def test_the_r_uncapture_decline_names_the_git_error(
+        tmp_path, monkeypatch):
+    """THE CORPUS LEG'S FIND (S29-342): the R-uncapture decline
+    named the stage but not the git error — flask-history-0006's
+    corpus row could not say WHY the stamp failed. The
+    write-tree stderr rides the skip payload now (the
+    _semantic_scratch_error precedent). The failure here is
+    REAL: the index path points nowhere, so git write-tree
+    fails on its own; only the gitdirs feed is bent."""
+    repo = _repo(tmp_path, "r-uncaptured")
+    from capybase.orchestrator import Orchestrator
+
+    orig = Orchestrator._semantic_git_dirs
+
+    def broken_dirs(self):
+        objects, _index = orig(self)
+        return objects, Path("/nonexistent/index")
+
+    monkeypatch.setattr(Orchestrator, "_semantic_git_dirs",
+                        broken_dirs)
+    report = _drive(repo, _config(tmp_path))
+    assert report.escalated is False  # fail-open, never a gate
+    events = _events(report)
+    types = [e["event_type"] for e in events]
+    skips = [e["payload"] for e in events
+             if e["event_type"] == "semantic_assurance_skipped"]
+    r_skips = [s for s in skips
+               if "R uncaptured" in s.get("reason", "")]
+    assert r_skips, "the decline must be observable"
+    assert r_skips[-1].get("detail"), r_skips[-1]
+    # no capture -> no shadow; the step continued regardless
+    assert "semantic_assurance_shadow" not in types
+    assert "semantic_assurance_error" not in types
