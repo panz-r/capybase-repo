@@ -1,0 +1,257 @@
+"""M9 / SA8 (S29-313f, M9-F + M9-Q): cheap generated probes +
+the information-gain ranking — the eight generators around the
+declared changed surface, the five named deterministic factors,
+probes as DATA; never whole-project random testing.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from capybase.semantic_probes import (
+    FACTOR_WEIGHTS,
+    ChangedSurface,
+    GeneratedInput,
+    ParameterSpec,
+    ProbeSpec,
+    ProbeTemplate,
+    generate_inputs,
+    generate_probes,
+    rank_probes,
+)
+
+TEMPLATE = ProbeTemplate(
+    ("python", "-c", "from lib import {entity}; "
+                     "print({entity}({input}))"))
+
+SURFACE = ChangedSurface(
+    entity="parse",
+    primary_type="str",
+    parameters=(ParameterSpec("payload", "str", ("doc.xml",)),),
+    enum_members=("Strict", "Lenient"),
+    constants=("v2", 42),
+    test_literals=(GeneratedInput(
+        "", "test_literal", "existing_test_literal",
+        region="empty-input branch",
+        detail="from test_parse_basic"),),
+    branch_cases=(GeneratedInput(
+        "edge.json", "branch_case", "branch_added_case",
+        provenance="replay", region="empty-input branch",
+        detail="R's new case"),),
+    historical_inputs=(GeneratedInput(
+        "case.bin", "historical", "historical_failure_input",
+        provenance="target", detail="the 0119 witness"),),
+    changed_regions=("empty-input branch", "error path"),
+    covered_classes=("test_literal",),
+)
+
+
+def test_canonical_generation():
+    """The eight generators in canonical order, the template
+    substituted (entity + the JSON form of the value — the same
+    value space SA6/SA7 live in), ids content-derived, and the
+    dedup collapsing duplicates to the FIRST origin (the
+    canonical fixture's own boundary:empty_string folds into
+    the ''-test-literal)."""
+    probes = generate_probes(SURFACE, TEMPLATE)
+    classes = [p.input_class for p in probes]
+    assert classes[:7] == [
+        "test_literal",          # the existing test's ''
+        "branch_case",           # R's own case
+        "param:str",             # the parameter's example
+        "enum_member", "enum_member",
+        "constant", "constant",
+    ]
+    assert "boundary:empty_string" not in classes   # deduped
+    assert "boundary:minimal_string" in classes
+    assert classes[-4:] == ["historical", "none",
+                            "type_constraint",
+                            "type_constraint"]
+    # the substitution
+    first = probes[0]
+    assert first.command == (
+        "python", "-c",
+        'from lib import parse; print(parse(""))')
+    assert first.probe_id.startswith("pr-")
+    assert first.focus == "parse"
+    # determinism, ids included
+    assert generate_probes(SURFACE, TEMPLATE) == probes
+    # every command unique (the dedup invariant)
+    cmds = [p.command for p in probes]
+    assert len(cmds) == len(set(cmds))
+    # the int constant substitutes unquoted, None as null
+    assert any("parse(42)" in p.command[-1] for p in probes)
+    assert any("parse(null)" in p.command[-1] for p in probes)
+
+
+def test_dedup_keeps_first_origin():
+    """The same value from two generators is ONE probe, carrying
+    the FIRST generator's origin — duplicates are overlapping
+    surface material, not an error."""
+    surface = ChangedSurface(
+        entity="parse", constants=("dup",),
+        test_literals=(GeneratedInput(
+            "dup", "test_literal", "existing_test_literal"),))
+    probes = generate_probes(surface, TEMPLATE)
+    dup = [p for p in probes if p.input_value == "dup"]
+    assert len(dup) == 1
+    assert dup[0].origin_kind == "existing_test_literal"
+
+
+def test_ranking_factor_table():
+    """Each factor fires exactly when it should: touches (the
+    focus matches the surface's entity), provenance (the input
+    came from a branch), region (a changed region), new class
+    (not covered by the existing tests), predicted-to-differ
+    (the boundary/type/historical kinds)."""
+    probes = generate_probes(SURFACE, TEMPLATE)
+    # key by probe_id — NEVER by id(): two generate_probes calls
+    # produce distinct objects whose ids the first call's
+    # garbage-collected temporaries may have reused (the trap
+    # this battery itself fell into on its first run)
+    ranked = {p.probe_id: r
+              for p, r in rank_probes(probes, SURFACE)}
+    by_class = {p.input_class: (p, ranked[p.probe_id])
+                for p in probes}
+
+    branch, r = by_class["branch_case"]
+    assert r.factors == (
+        "touches_changed_entity", "branch_provenance",
+        "differing_control_flow_region", "new_input_class")
+    assert r.score == sum(FACTOR_WEIGHTS[f]
+                          for f in r.factors) == 30
+
+    hist, r = by_class["historical"]
+    assert "predicted_to_differ" in r.factors
+    assert r.score == 27
+
+    # the covered class does NOT count as new
+    lit, r = by_class["test_literal"]
+    assert "new_input_class" not in r.factors
+    assert "differing_control_flow_region" in r.factors
+    assert r.score == 20
+
+    # boundaries: new + predicted, but no region knowledge
+    b, r = by_class["boundary:minimal_string"]
+    assert r.factors == ("touches_changed_entity",
+                         "new_input_class",
+                         "predicted_to_differ")
+
+    # a probe for ANOTHER entity touches nothing here
+    foreign = ProbeSpec(
+        probe_id="pr-x", command=("python", "-c", "other"),
+        cwd_rel="", focus="serialize", input_value=None,
+        input_class="none", origin_kind="type_constraint",
+        provenance="", region="", detail="")
+    _, r = rank_probes([foreign], SURFACE)[0]
+    assert r.factors == ("new_input_class", "predicted_to_differ")
+
+    # a region NOT in changed_regions does not fire
+    stranger = GeneratedInput("z", "stranger", "parameter",
+                              region="unchanged region")
+    surface2 = ChangedSurface(
+        entity="e", changed_regions=("a",),
+        covered_classes=tuple())
+    (p2, r2), = rank_probes(
+        [_build(stranger, surface2)], surface2)
+    assert "differing_control_flow_region" not in r2.factors
+
+
+def _build(item, surface):
+    from capybase.semantic_probes import _build_spec
+    return _build_spec(surface, TEMPLATE, item)
+
+
+def test_ordering_stability():
+    """Score descending; ties keep generation order — a pure
+    ordering, byte-for-byte reproducible."""
+    probes = generate_probes(SURFACE, TEMPLATE)
+    ranked = rank_probes(probes, SURFACE)
+    scores = [r.score for _, r in ranked]
+    assert scores == sorted(scores, reverse=True)
+    # the 19-score group (the ladder boundaries, the null input,
+    # and the type confusions — all new-class and
+    # predicted-to-differ) keeps generation order
+    bounds = [p.input_class for p, r in ranked
+              if r.score == 19]
+    assert bounds == ["boundary:minimal_string",
+                      "boundary:unicode_string",
+                      "boundary:long_string", "none",
+                      "type_constraint", "type_constraint"]
+    assert rank_probes(probes, SURFACE) == ranked
+
+
+def test_boundary_ladders():
+    """The per-kind ladders; an unknown primary_type yields no
+    boundary probes (recorded, not guessed)."""
+    surface = ChangedSurface(entity="parse", primary_type="int")
+    classes = [i.input_class for i in generate_inputs(surface)]
+    assert "boundary:zero" in classes
+    assert "boundary:int32_max" in classes
+    assert "boundary:empty_string" not in classes
+
+    surface_f = ChangedSurface(entity="parse", primary_type="float")
+    assert "boundary:huge_float" in [
+        i.input_class for i in generate_inputs(surface_f)]
+
+    unknown = ChangedSurface(entity="parse", primary_type="bytes")
+    classes_u = [i.input_class
+                 for i in generate_inputs(unknown)]
+    assert not any(c.startswith("boundary:")
+                   for c in classes_u)
+    assert classes_u == ["none"]    # the universal null input
+
+    # the type constraints follow the primary type
+    surface_l = ChangedSurface(entity="parse", primary_type="list")
+    details = [i.detail for i in generate_inputs(surface_l)
+               if i.origin_kind == "type_constraint"]
+    assert any("dict for a list" in d or "{}" in d
+               for d in details)
+
+
+def test_provenance_gate():
+    """A branch case without provenance is a mislabeled surface
+    — the gate before use, loud."""
+    with pytest.raises(ValueError, match="provenance"):
+        generate_probes(ChangedSurface(
+            entity="parse",
+            branch_cases=(GeneratedInput(
+                "x", "branch_case", "branch_added_case"),)),
+            TEMPLATE)
+
+
+def test_strict_store():
+    """The P73 pattern with the standing lesson: JSON roundtrip
+    exact for every IR piece, and garbled entries rejected with
+    the type named — no silent coercion."""
+    probes = generate_probes(SURFACE, TEMPLATE)
+    for p in probes:
+        rt = ProbeSpec.from_dict(
+            json.loads(json.dumps(p.to_dict())))
+        assert rt == p
+    rt_surface = ChangedSurface.from_dict(
+        json.loads(json.dumps(SURFACE.to_dict())))
+    assert rt_surface == SURFACE
+
+    d = probes[0].to_dict()
+    d["command"] = ["python", 7]
+    with pytest.raises(ValueError, match="command"):
+        ProbeSpec.from_dict(d)
+
+    d = probes[0].to_dict()
+    d["input_value"] = {("a",): 1}      # a tuple key is not JSON
+    with pytest.raises(ValueError, match="JSON value"):
+        ProbeSpec.from_dict(d)
+
+    with pytest.raises(ValueError, match="GeneratedInput"):
+        ChangedSurface(entity="parse",
+                       test_literals=( GeneratedInput(
+                           "x", "c", "k"), "not-an-input"))
+    with pytest.raises(ValueError, match="ParameterSpec"):
+        ChangedSurface(entity="parse",
+                       parameters=(("payload", "str"),))
+    with pytest.raises(ValueError, match="string"):
+        ChangedSurface(entity="parse",
+                       enum_members=("Strict", 7))
