@@ -359,6 +359,50 @@ def test_the_candidate_violation_marks_a_semantic_witness():
     assert d["semantic_residual"] is True
 
 
+def test_mixed_probe_observations_are_rejected():
+    # the review's probe, pinned: observations from TWO different
+    # probe runs classified as one clean verdict under one probe's
+    # name — a laundering seam; the identity (probe_id +
+    # input_fingerprint + environment_fingerprint) must agree
+    import pytest as _pytest
+    S, R, T, C = (BehaviorVersion.SOURCE,
+                  BehaviorVersion.REPLAY,
+                  BehaviorVersion.TARGET,
+                  BehaviorVersion.CANDIDATE)
+    with _pytest.raises(ValueError, match="ONE probe run"):
+        classify_behavior(
+            _obs(S, "out:aaa"), _obs(R, "out:bbb"),
+            BehaviorObservation(
+                probe_id="other", version=T,
+                input_fingerprint="other-in",
+                result_kind=ResultKind.OUTPUT,
+                normalized_observation="out:aaa",
+                raw_observation=BehaviorVector(stdout="x"),
+                environment_fingerprint="e"),
+            _obs(C, "out:bbb"))
+    # the same identity across all four classifies fine
+    v = classify_behavior(
+        _obs(S, "out:aaa"), _obs(R, "out:bbb"),
+        _obs(T, "out:aaa"), _obs(C, "out:bbb"))
+    assert v.classification is BehaviorClass.REPLAY_ONLY
+
+
+def test_the_no_behavior_violation_is_its_own_regression():
+    # the NO_BEHAVIOR class's violation case: the candidate
+    # diverges from a behavior NO branch changed — its own
+    # regression class (the reason no_behavior is distinct from
+    # both-agree), and the witness rides
+    S, R, T, C = (BehaviorVersion.SOURCE,
+                  BehaviorVersion.REPLAY,
+                  BehaviorVersion.TARGET,
+                  BehaviorVersion.CANDIDATE)
+    v = classify_behavior(_obs(S, "out:aaa"), _obs(R, "out:aaa"),
+                          _obs(T, "out:aaa"), _obs(C, "out:zzz"))
+    assert v.classification is BehaviorClass.NO_BEHAVIOR
+    assert v.candidate_preserved is False
+    assert v.semantic_residual is True
+
+
 def test_unknown_inputs_poison_authority():
     S, R, T, C = (BehaviorVersion.SOURCE,
                   BehaviorVersion.REPLAY,

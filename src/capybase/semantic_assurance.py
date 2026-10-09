@@ -374,6 +374,21 @@ def classify_behavior(s_obs: BehaviorObservation,
     a SEMANTIC RESIDUAL marks it for the resolver/model."""
     by_version = {o.version: o for o in
                   (s_obs, r_obs, t_obs, c_obs)}
+    # the observations must belong to ONE probe run: a mixed-probe
+    # classification would launder garbage under one probe's name
+    # (the review's probe: two probes' halves classified as one
+    # clean verdict). The probe's identity is probe_id +
+    # input_fingerprint + environment_fingerprint — all four must
+    # agree
+    identities = {(o.probe_id, o.input_fingerprint,
+                   o.environment_fingerprint)
+                  for o in (s_obs, r_obs, t_obs, c_obs)}
+    if len(identities) != 1:
+        raise ValueError(
+            "classify_behavior requires four observations of ONE "
+            "probe run (probe_id, input_fingerprint, and "
+            "environment_fingerprint must all agree); got "
+            f"{len(identities)} distinct identities")
     witness = {v.value: by_version[v].normalized_observation
                for v in BehaviorVersion}
     witness_kinds = {v.value: by_version[v].result_kind.value
