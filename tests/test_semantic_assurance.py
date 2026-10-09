@@ -283,3 +283,139 @@ def test_the_teardown_leaves_zero_persistent_objects(four_versions):
     assert sim["git"].head_oid() == head
     assert anchors == ""
     assert not sessions.exists() or not any(sessions.iterdir())
+
+
+# ---------------------------------------------------------------------------
+# SA2 (M9-C): the classification table
+# ---------------------------------------------------------------------------
+
+from capybase.semantic_assurance import (  # noqa: E402
+    BehaviorClass,
+    classify_behavior,
+)
+
+P = "p1"
+
+
+def _obs(version, normalized, kind=ResultKind.OUTPUT):
+    return BehaviorObservation(
+        probe_id=P, version=version,
+        input_fingerprint="f", result_kind=kind,
+        normalized_observation=normalized,
+        raw_observation=BehaviorVector(stdout=normalized),
+        environment_fingerprint="e")
+
+
+def test_the_five_classes_and_the_automatic_expectations():
+    S, R, T, C = (BehaviorVersion.SOURCE,
+                  BehaviorVersion.REPLAY,
+                  BehaviorVersion.TARGET,
+                  BehaviorVersion.CANDIDATE)
+    # 1. replay-only: S!=R, S==T -> expect R
+    v = classify_behavior(_obs(S, "out:aaa"), _obs(R, "out:bbb"),
+                          _obs(T, "out:aaa"), _obs(C, "out:bbb"))
+    assert v.classification is BehaviorClass.REPLAY_ONLY
+    assert v.expected == "out:bbb"
+    assert v.candidate_preserved is True
+    # 2. target-only: S==R, S!=T -> expect T
+    v = classify_behavior(_obs(S, "out:aaa"), _obs(R, "out:aaa"),
+                          _obs(T, "out:ccc"), _obs(C, "out:ccc"))
+    assert v.classification is BehaviorClass.TARGET_ONLY
+    assert v.expected == "out:ccc"
+    assert v.candidate_preserved is True
+    # 3. both agree (strongest): S!=R, R==T
+    v = classify_behavior(_obs(S, "out:aaa"), _obs(R, "out:zzz"),
+                          _obs(T, "out:zzz"), _obs(C, "out:zzz"))
+    assert v.classification is BehaviorClass.BOTH_AGREE
+    assert v.expected == "out:zzz"
+    # 4. no behavior: S==R==T -> expect the same
+    v = classify_behavior(_obs(S, "out:aaa"), _obs(R, "out:aaa"),
+                          _obs(T, "out:aaa"), _obs(C, "out:aaa"))
+    assert v.classification is BehaviorClass.NO_BEHAVIOR
+    assert v.expected == "out:aaa"
+    # 5. interaction: S, R, T ALL differ -> witness, NOTHING inferred
+    v = classify_behavior(_obs(S, "out:aaa"), _obs(R, "out:bbb"),
+                          _obs(T, "out:ccc"), _obs(C, "out:qqq"))
+    assert v.classification is BehaviorClass.INTERACTION
+    assert v.expected == ""
+    assert v.candidate_preserved is None
+    assert v.semantic_residual is True
+    assert v.witness["normalized"]["replay"] == "out:bbb"
+
+
+def test_the_candidate_violation_marks_a_semantic_witness():
+    S, R, T, C = (BehaviorVersion.SOURCE,
+                  BehaviorVersion.REPLAY,
+                  BehaviorVersion.TARGET,
+                  BehaviorVersion.CANDIDATE)
+    v = classify_behavior(_obs(S, "out:1"), _obs(R, "out:2"),
+                          _obs(T, "out:1"), _obs(C, "out:1"))
+    assert v.classification is BehaviorClass.REPLAY_ONLY
+    assert v.candidate_preserved is False
+    assert v.semantic_residual is True     # the witness rides
+    assert "diverges" in v.note
+    d = v.to_dict()
+    assert d["candidate_preserved"] is False
+    assert d["semantic_residual"] is True
+
+
+def test_unknown_inputs_poison_authority():
+    S, R, T, C = (BehaviorVersion.SOURCE,
+                  BehaviorVersion.REPLAY,
+                  BehaviorVersion.TARGET,
+                  BehaviorVersion.CANDIDATE)
+    for poison in (S, R, T, C):
+        obs = {S: _obs(S, "out:a"), R: _obs(R, "out:b"),
+               T: _obs(T, "out:a"), C: _obs(C, "out:b")}
+        obs[poison] = _obs(poison, "unknown:...",
+                           kind=ResultKind.UNKNOWN)
+        v = classify_behavior(obs[S], obs[R], obs[T], obs[C])
+        assert v.classification is BehaviorClass.UNKNOWN
+        assert v.candidate_preserved is None
+        assert "poison" in v.note
+
+
+def test_the_table_over_the_real_executor(four_versions):
+    # the SA1 fixture's behavioral table end-to-end: S=1, R=2,
+    # T=1, C=2 => replay-only, preserved — and the BROKEN
+    # candidate (C kept T's 1) violates with the witness riding
+    sim = four_versions
+    repo = sim["repo"]
+    git(repo, "checkout", "-q", "-b", "good", "feat")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "checkout", "-q", "-b", "bad", "main")
+    (repo / "m.py").write_text("def f():\n    return 99\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "bad C (lost R's change)")
+    bad = _oid(repo, "rev-parse", "HEAD")
+    from capybase.semantic_assurance import (
+        run_behavior_probe as _run,
+    )
+    run = lambda oid_map: _run(
+        sim["git"], probe_id="table",
+        command=[sys.executable, "probe.py"],
+        versions=oid_map)
+    good_map = {BehaviorVersion.SOURCE:
+                sim[BehaviorVersion.SOURCE],
+                BehaviorVersion.REPLAY:
+                sim[BehaviorVersion.REPLAY],
+                BehaviorVersion.TARGET:
+                sim[BehaviorVersion.TARGET]}
+    good_c = git(repo, "rev-parse", "good").stdout.strip()
+    good_map[BehaviorVersion.CANDIDATE] = good_c
+    good = run(good_map)
+    v_good = classify_behavior(good[BehaviorVersion.SOURCE],
+                               good[BehaviorVersion.REPLAY],
+                               good[BehaviorVersion.TARGET],
+                               good[BehaviorVersion.CANDIDATE])
+    assert v_good.classification is BehaviorClass.REPLAY_ONLY
+    assert v_good.candidate_preserved is True
+    bad_map = dict(good_map)
+    bad_map[BehaviorVersion.CANDIDATE] = bad
+    bad = run(bad_map)
+    v_bad = classify_behavior(bad[BehaviorVersion.SOURCE],
+                              bad[BehaviorVersion.REPLAY],
+                              bad[BehaviorVersion.TARGET],
+                              bad[BehaviorVersion.CANDIDATE])
+    assert v_bad.candidate_preserved is False
+    assert v_bad.semantic_residual is True

@@ -303,3 +303,135 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
                   f"{vector.fingerprint()}")
     return BehaviorObservation(
         probe_id, version, in_f, kind, normalized, vector, env_f)
+
+
+# ---------------------------------------------------------------------------
+# M9 / SA2 (M9-C): the CLASSIFICATION TABLE — the semantic analogue
+# of the patch-map. The four observations' normalized behaviors
+# determine which branch introduced which observable behavior, and
+# classes 1-3 (plus no-behavior) derive the candidate's expectation
+# AUTOMATICALLY. The interaction class records the witness and
+# infers NOTHING. Any UNKNOWN input poisons authority (the flaky-
+# gate doctrine: unstable probes never authorize).
+# ---------------------------------------------------------------------------
+
+
+class BehaviorClass(Enum):
+    """The table's classes (the registration's, verbatim in
+    spirit): replay-only / target-only / both-agree /
+    behavioral-interaction / no-behavior / unknown."""
+
+    REPLAY_ONLY = "replay_only"      # S!=R, S==T -> expect R
+    TARGET_ONLY = "target_only"      # S==R, S!=T -> expect T
+    BOTH_AGREE = "both_agree"        # R==T -> expect that (strongest)
+    INTERACTION = "interaction"      # all differ -> witness only
+    NO_BEHAVIOR = "no_behavior"      # S==R==T -> expect the same
+    UNKNOWN = "unknown"              # an UNKNOWN input -> no authority
+
+
+@dataclass(frozen=True)
+class BehaviorClassification:
+    """One probe's place in the table. ``expected`` is the
+    normalized behavior the candidate should preserve (None when
+    the class derives none); ``candidate_preserved`` is the
+    comparison verdict (None when the class derives no
+    expectation or the inputs lack authority);
+    ``semantic_residual`` marks the interaction/unknown classes'
+    output — the witness goes to the resolver/model, nothing is
+    inferred."""
+
+    probe_id: str
+    classification: BehaviorClass
+    expected: str = ""
+    candidate_preserved: "bool | None" = None
+    semantic_residual: bool = False
+    witness: "dict | None" = None
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "probe_id": self.probe_id,
+            "classification": self.classification.value,
+            "expected": self.expected,
+            "candidate_preserved": self.candidate_preserved,
+            "semantic_residual": self.semantic_residual,
+            "witness": self.witness,
+            "note": self.note,
+        }
+
+
+def classify_behavior(s_obs: BehaviorObservation,
+                      r_obs: BehaviorObservation,
+                      t_obs: BehaviorObservation,
+                      c_obs: BehaviorObservation) \
+        -> BehaviorClassification:
+    """The table. Comparison basis: the NORMALIZED observation
+    (kind + the stable surface digest) — equal normalized strings
+    mean equal behavior. Determinism doctrine: any UNKNOWN input
+    poisons the classification (UNKNOWN, no expectation, no
+    verdict — never authority). The interaction class is the
+    honest no-guess: all three of S/R/T differ, the witness rides,
+    a SEMANTIC RESIDUAL marks it for the resolver/model."""
+    by_version = {o.version: o for o in
+                  (s_obs, r_obs, t_obs, c_obs)}
+    witness = {v.value: by_version[v].normalized_observation
+               for v in BehaviorVersion}
+    witness_kinds = {v.value: by_version[v].result_kind.value
+                     for v in BehaviorVersion}
+    witness_full = {
+        "normalized": witness,
+        "result_kinds": witness_kinds,
+        "observations": [o.to_dict() for o in
+                         (s_obs, r_obs, t_obs, c_obs)],
+    }
+
+    def norm(v: BehaviorVersion) -> str:
+        return by_version[v].normalized_observation
+
+    s, r, t = norm(BehaviorVersion.SOURCE), \
+        norm(BehaviorVersion.REPLAY), \
+        norm(BehaviorVersion.TARGET)
+    c = norm(BehaviorVersion.CANDIDATE)
+    unknowns = [o.version.value for o in
+                (s_obs, r_obs, t_obs, c_obs)
+                if o.result_kind is ResultKind.UNKNOWN]
+    if unknowns:
+        return BehaviorClassification(
+            probe_id=s_obs.probe_id, classification=BehaviorClass.
+            UNKNOWN,
+            witness=witness_full,
+            note=f"UNKNOWN inputs poison authority: {unknowns}")
+
+    if s != r and s == t:
+        cls, expected = BehaviorClass.REPLAY_ONLY, r
+    elif s == r and s != t:
+        cls, expected = BehaviorClass.TARGET_ONLY, t
+    elif r == t:
+        # both agree (strongest) — covers S==R==T too? No: S==R==T
+        # is the no-behavior case (nothing introduced), kept
+        # distinct so a candidate differing from an UNCHANGED
+        # behavior reads as its own regression class
+        cls = (BehaviorClass.BOTH_AGREE if s != r
+               else BehaviorClass.NO_BEHAVIOR)
+        expected = r
+    else:
+        # S!=R, S!=T, R!=T: the histories changed the same surface
+        # in different ways — BEHAVIORAL INTERACTION. Do not
+        # guess: the witness rides, a SEMANTIC RESIDUAL marks it
+        return BehaviorClassification(
+            probe_id=s_obs.probe_id,
+            classification=BehaviorClass.INTERACTION,
+            witness=witness_full, semantic_residual=True,
+            note="behavioral interaction — the histories changed "
+                 "the same surface differently; nothing inferred, "
+                 "the witness goes to the resolver/model")
+
+    preserved = (c == expected)
+    return BehaviorClassification(
+        probe_id=s_obs.probe_id, classification=cls,
+        expected=expected, candidate_preserved=preserved,
+        semantic_residual=not preserved,
+        witness=witness_full,
+        note="" if preserved else
+        "the candidate's behavior diverges from the derived "
+        "expectation — a semantic witness")
