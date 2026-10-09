@@ -66,6 +66,13 @@ KIND_CONSTANT = "constant"
 KIND_BOUNDARY = "boundary"
 KIND_HISTORICAL = "historical_failure_input"
 KIND_TYPE_CONSTRAINT = "type_constraint"
+#: M9-P: the model proposed the INPUT; the system executed and
+#: classified. NOT in _PREDICTED_TO_DIFFER — the model's guess
+#: is not a prediction of evidence (the M9-T ladder:
+#: MODEL_PROPOSED_PROBE is not authoritative until executed,
+#: and once executed the witness is DIRECT behavioral evidence
+#: regardless of who proposed the input).
+KIND_MODEL_PROPOSED = "model_proposed"
 
 #: the generator kinds whose inputs are predicted to differ
 #: (the ranking's fifth factor): boundaries are where behavior
