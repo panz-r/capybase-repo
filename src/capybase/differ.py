@@ -129,6 +129,13 @@ class DifferentialRecord:
     #: survivor; kinds distinguish "the test RAN" from "the
     #: test errored uniformly" where the shape alone cannot
     kinds: dict = field(default_factory=dict)
+    #: per-version exception CLASS names ("" when the
+    #: observation raised nothing) — S29-352, the kinds'
+    #: second half: an ImportError (the environment limit)
+    #: versus an AssertionError (real behavioral evidence) is
+    #: the distinction the corpus's zero-witness rate needs,
+    #: and it dies with the scratch unless journaled
+    exc: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -137,6 +144,7 @@ class DifferentialRecord:
             "classification": self.classification,
             "candidate_id": self.candidate_id,
             "kinds": dict(self.kinds),
+            "exc": dict(self.exc),
         }
 
     @classmethod
@@ -191,10 +199,26 @@ class DifferentialRecord:
                     f"must be a string, got "
                     f"{type(kind).__name__}")
             kinds[str(version)] = kind
+        # the exception classes ride TOLERANTLY beside the
+        # kinds (a pre-S29-352 record has none): string values
+        # or never garbled
+        exc_raw = d.get("exc") or {}
+        if not isinstance(exc_raw, dict):
+            raise ValueError(
+                f"differential record exc must be a dict, got "
+                f"{type(exc_raw).__name__}")
+        exc = {}
+        for version, cls_name in exc_raw.items():
+            if not isinstance(cls_name, str):
+                raise ValueError(
+                    f"differential record exc[{version!r}] must "
+                    f"be a string, got "
+                    f"{type(cls_name).__name__}")
+            exc[str(version)] = cls_name
         return cls(probe_id=d["probe_id"], shape=d["shape"],
                    classification=d["classification"],
                    candidate_id=d.get("candidate_id", ""),
-                   kinds=kinds)
+                   kinds=kinds, exc=exc)
 
 
 @dataclass(frozen=True)
@@ -309,6 +333,9 @@ def differential_run(git, probes, *, versions: dict,
             .classification.value,
             candidate_id=candidate_id,
             kinds=dict(verdict.classification
-                       .witness["result_kinds"])))
+                       .witness["result_kinds"]),
+            exc={v.value: (o.raw_observation.exception_class
+                           or "")
+                 for v, o in observations.items()}))
     return DifferentialReport(records=tuple(records),
                               candidates=tuple(candidates))

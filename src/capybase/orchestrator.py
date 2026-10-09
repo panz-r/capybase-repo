@@ -10719,7 +10719,14 @@ class Orchestrator:
                  # ONLY survivor of the observation detail
                  # (the S29-349b rationale, made mechanical)
                  "kinds": {r.probe_id: r.kinds
-                           for r in report.records}},
+                           for r in report.records},
+                 # S29-352, the kinds' second half: the
+                 # per-version exception CLASSES — ImportError
+                 # (the environment limit) vs AssertionError
+                 # (real behavioral evidence) is the
+                 # distinction the zero-witness rate needs
+                 "exceptions": {r.probe_id: r.exc
+                                for r in report.records}},
                 step_index=self.step)
         except Exception as exc:  # noqa: BLE001 — never a gate
             self.journal.emit(

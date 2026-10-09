@@ -304,6 +304,13 @@ def test_l0_runs_the_step_tests_beside_the_import_probe(tmp_path):
         "output", "exception", "exit_status", "timeout"}
     assert set(kinds["sa-step-1-l0-0"]) == {
         "source", "replay", "target", "candidate"}
+    # S29-352: the exception CLASSES ride beside the kinds —
+    # the silent import raised nothing (all empty); the
+    # splice-absorbed test's failure names its class
+    excs = shadow["exceptions"]
+    assert set(excs["sa-step-1"].values()) == {""}
+    assert excs["sa-step-1-l0-0"]["candidate"] == \
+        "AssertionError"
     # the component-level catch pin rides kinds too
 
 
@@ -403,16 +410,22 @@ def test_l0_catches_a_repair_split_the_import_probe_cannot_see(
                      "replay": "output",
                      "target": "exit_status",
                      "candidate": "exception"}
+    # S29-352: the exception classes ride too — the missing-
+    # file errors parse no class ("" — not an exception shape)
+    # and the candidate names its AssertionError
+    exc = by_id["sa-step-1-l0-0"].exc
+    assert exc == {"source": "", "replay": "",
+                   "target": "", "candidate": "AssertionError"}
     # the record's dict round-trip carries them (a pre-S29-350
     # record loads with empty kinds, never garbled)
     from capybase.differ import DifferentialRecord
     back = DifferentialRecord.from_dict(
         by_id["sa-step-1-l0-0"].to_dict())
-    assert back.kinds == kinds
+    assert back.kinds == kinds and back.exc == exc
     legacy = DifferentialRecord.from_dict(
         {"probe_id": "p", "shape": "preserved",
          "classification": "no_behavior"})
-    assert legacy.kinds == {}
+    assert legacy.kinds == {} and legacy.exc == {}
 
 
 def test_the_r_uncapture_decline_names_the_git_error(
