@@ -222,6 +222,55 @@ def test_provenance_gate():
             TEMPLATE)
 
 
+def test_construction_and_store_gates():
+    """The review's three doors: direct construction validates
+    what from_dict validates (a set input_value never reaches
+    the caller's json.dumps to explode there); a bad parameter
+    example is rejected naming ITS parameter; and a truncated
+    store dict is garbled, not defaulted — a missing
+    input_value must not silently fabricate the null input
+    under a borrowed class label."""
+    with pytest.raises(ValueError, match="JSON value"):
+        ProbeSpec(probe_id="pr-x",
+                  command=("python", "-c", "x"), cwd_rel="",
+                  focus="parse",
+                  input_value={"a": {1, 2}},
+                  input_class="constant",
+                  origin_kind="constant", provenance="",
+                  region="", detail="")
+    with pytest.raises(ValueError, match="'payload'"):
+        ParameterSpec("payload", "str", ({"bad": {1}},))
+
+    full = {"probe_id": "pr-x",
+            "command": ["python", "-c", "x"], "focus": "parse",
+            "input_value": 1, "input_class": "constant",
+            "origin_kind": "constant"}
+    for missing in ("probe_id", "command", "focus",
+                    "input_value", "input_class",
+                    "origin_kind"):
+        d = dict(full)
+        del d[missing]
+        with pytest.raises(ValueError,
+                           match="required field"):
+            ProbeSpec.from_dict(d)
+
+
+def test_substitution_is_injection_safe():
+    """A generated value containing the literal '{entity}' or
+    '{input}' text cannot double-substitute: the entity replace
+    runs BEFORE the value is inserted, and only the first
+    {input} slot is ever rewritten."""
+    template = ProbeTemplate(
+        ("python", "-c", "print('{input}') or f({input})"))
+    surface = ChangedSurface(entity="parse", test_literals=(
+        GeneratedInput("use {entity} here {input}",
+                       "test_literal",
+                       "existing_test_literal"),))
+    probe = generate_probes(surface, template)[0]
+    assert probe.command[-1] == \
+        'print(\'"use {entity} here {input}"\') or f({input})'
+
+
 def test_strict_store():
     """The P73 pattern with the standing lesson: JSON roundtrip
     exact for every IR piece, and garbled entries rejected with

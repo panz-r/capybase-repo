@@ -198,6 +198,14 @@ class ParameterSpec:
     def __post_init__(self) -> None:
         _require_str(self.name, "parameter name")
         _require_str(self.kind, "parameter kind")
+        for example in self.examples:
+            try:
+                json.dumps(example)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"probe parameter {self.name!r} example must "
+                    f"be a JSON value, got "
+                    f"{type(example).__name__}: {example!r}")
 
     def to_dict(self) -> dict:
         return {"name": self.name, "kind": self.kind,
@@ -330,6 +338,25 @@ class ProbeSpec:
     region: str
     detail: str
 
+    def __post_init__(self) -> None:
+        for what, value in (
+                ("probe_id", self.probe_id),
+                ("cwd_rel", self.cwd_rel),
+                ("focus", self.focus),
+                ("input_class", self.input_class),
+                ("origin_kind", self.origin_kind),
+                ("provenance", self.provenance),
+                ("region", self.region),
+                ("detail", self.detail)):
+            _require_str(value, what)
+        if not isinstance(self.command, (list, tuple)):
+            raise ValueError(
+                f"probe command must be a list of strings, got "
+                f"{type(self.command).__name__}")
+        for part in self.command:
+            _require_str(part, "command element")
+        _jsonable(self.input_value, "input_value")
+
     def to_dict(self) -> dict:
         return {
             "probe_id": self.probe_id,
@@ -350,18 +377,28 @@ class ProbeSpec:
             raise ValueError(
                 f"probe spec must be a dict, got "
                 f"{type(d).__name__}")
+        # the identity set is REQUIRED — a truncated store dict
+        # must not silently fabricate a null input under a
+        # borrowed class label (the SA6 lesson: the store is not
+        # a bypass around the artifact's own shape)
+        for required in ("probe_id", "command", "focus",
+                         "input_value", "input_class",
+                         "origin_kind"):
+            if required not in d:
+                raise ValueError(
+                    f"probe spec is missing the required field "
+                    f"{required!r} — a truncated entry is "
+                    f"garbled, not defaulted")
         return cls(
-            probe_id=_require_str(d.get("probe_id", ""),
-                                  "probe_id"),
-            command=_require_str_tuple(d.get("command", []),
-                                       "command"),
+            probe_id=_require_str(d["probe_id"], "probe_id"),
+            command=_require_str_tuple(d["command"], "command"),
             cwd_rel=_require_str(d.get("cwd_rel", ""), "cwd_rel"),
-            focus=_require_str(d.get("focus", ""), "focus"),
-            input_value=_jsonable(d.get("input_value", None),
+            focus=_require_str(d["focus"], "focus"),
+            input_value=_jsonable(d["input_value"],
                                   "input_value"),
-            input_class=_require_str(d.get("input_class", ""),
+            input_class=_require_str(d["input_class"],
                                      "input_class"),
-            origin_kind=_require_str(d.get("origin_kind", ""),
+            origin_kind=_require_str(d["origin_kind"],
                                      "origin_kind"),
             provenance=_require_str(d.get("provenance", ""),
                                     "provenance"),
