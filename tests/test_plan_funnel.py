@@ -300,6 +300,11 @@ def test_corrupt_lines_are_errors_never_crashes(tmp_path):
     d.mkdir(parents=True)
     (d / "journal.jsonl").write_text(
         "{not json\n"
+        # a line that PARSES but is not an event object — the
+        # S29-340b note (the semantic reader's contract, now
+        # mirrored here): counted in the same tally, no crash
+        + "[1, 2, 3]\n"
+        + '"just a string"\n'
         + json.dumps({"event_type": "replay_plan_rescued",
                       "payload": {"commit": "c9",
                                   "states": {"transformed": 1}},
@@ -308,7 +313,7 @@ def test_corrupt_lines_are_errors_never_crashes(tmp_path):
         + "\n", encoding="utf-8")
     stats = PlanFunnelStats()
     aggregate_session(d, stats)
-    assert stats.errors == 1
+    assert stats.errors == 3
     assert stats.transformed == 1
     assert stats.discharge_rate == 1.0
 

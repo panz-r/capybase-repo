@@ -223,6 +223,14 @@ def aggregate_session(session_dir: Path,
         except json.JSONDecodeError:
             stats.errors += 1
             continue
+        if not isinstance(ev, dict):
+            # a line that PARSES but is not an event object (an
+            # array, a scalar) is garbled evidence — counted in
+            # the same errors tally, never a crash (the
+            # S29-340b note, closed; evidence_replay's guard,
+            # mirrored)
+            stats.errors += 1
+            continue
         et = ev.get("event_type", "")
         payload = ev.get("payload") or {}
         ts = _parse_ts(ev.get("timestamp"))
