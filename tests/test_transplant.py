@@ -238,6 +238,66 @@ def test_thing():
     assert verify_transplant(plan, early) == []
 
 
+def test_guard_forms_protected():
+    """The review's headline find: ``with self.assertRaises(...)``—
+    the unittest exception-expectation guard — and ``self.fail(...)``
+    ARE assertions; a prefix-stripped statement is checked against
+    EVERY shape (not just pytest.raises), spacing-tolerant, and the
+    custom-helper lookalikes stay editable infrastructure."""
+    guards = '''class T(unittest.TestCase):
+    def test_no_path(self):
+        with self.assertRaises(ValueError):
+            parse("bad")
+        self.fail("should have raised")
+
+    def assertion_helper(self):
+        return 1
+
+    def failure_mode(self):
+        return 2
+'''
+    regions = protected_regions(guards, language="python")
+    assert [(r.start, r.end) for r in regions] == [(3, 3), (5, 5)]
+    # broadening the exception tuple is laundering the expectation
+    plan = _plan("tests/test_guards.py", "tests/test_guards.py", [
+        TransplantEdit(line=3,
+                       new_text="    with self.assertRaises((ValueError, TypeError)):"),
+    ])
+    assert any("protected assertion region" in r
+               for r in verify_transplant(plan, guards))
+    # the with-guard forms decline as INTRODUCTIONS too
+    body = "def t():\n    x = 1\n"
+    for new_text in ("    with self.assertRaises(ValueError):",
+                     "    pytest.fail('no path')",
+                     "    with  pytest.raises(ValueError):"):
+        plan = _plan("tests/test_i.py", "tests/test_i.py", [
+            TransplantEdit(line=2, new_text=new_text),
+        ])
+        assert any("introduces assertion syntax" in r
+                   for r in verify_transplant(plan, body)), new_text
+
+    # a full-line comment INSIDE brackets stays part of the
+    # assertion's span (the depth>0 complement of the anti-merge
+    # rule — splitting there would unprotect the continuation)
+    spans = '''assert parse(
+    # the input
+    "x",
+) == 1
+'''
+    assert [(r.start, r.end)
+            for r in protected_regions(spans, language="python")] == [(1, 4)]
+
+    # rust's #[should_panic] is the raises-guard analogue
+    rust = '#[test]\n#[should_panic = "empty"]\nfn t() {\n    parse("");\n}\n'
+    assert [(r.start, r.end)
+            for r in protected_regions(rust, language="rust")] == [(2, 2)]
+    plan = _plan("tests/t.rs", "tests/t.rs", [
+        TransplantEdit(line=2, new_text='#[should_panic = "other"]'),
+    ])
+    assert any("protected assertion region" in r
+               for r in verify_transplant(plan, rust))
+
+
 def test_scanner_merge_holes_closed():
     """The three live-caught merge holes: a blank line, a full-line
     comment (even one with an unbalanced bracket), and a multi-line
@@ -369,6 +429,13 @@ def test_plan_roundtrip():
     assert TestTransplantPlan.from_dict(d) == plan
     out1 = render_transplant(plan, SOURCE)
     assert render_transplant(plan, SOURCE) == out1
+    # a garbled store entry is REJECTED, not silently re-aimed
+    # (int() alone truncates 2.7 and coerces JSON true to line 1)
+    for bad in (2.7, True, "3", None):
+        d = {"destination": "tests/t.py", "source_path": "tests/t.py",
+             "edits": [{"line": bad, "new_text": "x = 1"}]}
+        with pytest.raises(ValueError, match="must be an integer"):
+            TestTransplantPlan.from_dict(d)
     # a pure move (zero edits) is a legal plan: carry verbatim
     move = _plan("tests/moved/test_parse_basic.py",
                  "tests/test_parse_basic.py", [])

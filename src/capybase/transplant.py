@@ -46,11 +46,14 @@ alone — the four-version probe (SA1) and the classification table
 (SA2) keep the authority with EXECUTED evidence, never with the
 adapter's diff.
 
-v1 LANGUAGES: python (assert / self.assert* / with pytest.raises /
+v1 LANGUAGES: python (assert / self.assert* / the explicit fail
+calls self.fail & pytest.fail / the with-guard forms — with
+pytest.raises, with self.assert*, spacing-tolerant — /
 @pytest.mark.parametrize), rust (assert! / assert_eq! / assert_ne!
-/ debug_assert*), c-family gtest (ASSERT_* / EXPECT_* /
-static_assert). Anything else declines unsupported — a language
-the guard cannot parse is a language it cannot protect.
+/ debug_assert* / #[should_panic]), c-family gtest (ASSERT_* /
+EXPECT_* / static_assert). Anything else declines unsupported —
+a language the guard cannot parse is a language it cannot
+protect.
 """
 
 from __future__ import annotations
@@ -96,30 +99,52 @@ def _word_start(stmt: str, prefix: str) -> bool:
     return not rest or rest[0] in " ;(\t"
 
 
+def _python_assert_shape(s: str) -> bool:
+    """The python assertion shapes for one (stripped) statement
+    start: bare assert, the unittest camelCase family, the explicit
+    fail calls (``self.fail`` IS an assertion mechanism — replacing
+    it with ``pass`` is the vacuous pass), and pytest.raises. The
+    receiver shapes require a following uppercase method letter or
+    the call paren, so ``self.assertion_helper`` and
+    ``self.failure_mode`` stay editable infrastructure."""
+    if _word_start(s, "assert"):
+        return True
+    for recv in ("self.assert", "cls.assert"):
+        if s.startswith(recv):
+            rest = s[len(recv):]
+            if rest and (rest[0].isupper() or rest[0] == "("):
+                return True
+    for fail in ("self.fail", "cls.fail", "pytest.fail"):
+        if _word_start(s, fail):
+            return True
+    return _word_start(s, "pytest.raises")
+
+
 def _is_assertion_statement(stripped: str, language: str) -> bool:
     """Is this (stripped) physical line the START of an assertion
     logical line? The shapes per language; conservative direction —
     over-protecting a line only declines an edit to it."""
     if language == "python":
-        if _word_start(stripped, "assert"):
+        if _python_assert_shape(stripped):
             return True
-        for recv in ("self.assert", "cls.assert"):
-            if stripped.startswith(recv):
-                rest = stripped[len(recv):]
-                if rest and (rest[0].isupper() or rest[0] == "("):
-                    return True
+        # the guard forms ride a with/async-with prefix — the
+        # stripped statement is checked against EVERY shape, not
+        # just one (the review's find: ``with self.assert...`` and
+        # a double-spaced ``with  pytest.raises`` both slipped)
         s = stripped
         stripped_any = True
         while stripped_any:
             stripped_any = False
             for pre in ("async with ", "async ", "with "):
                 if s.startswith(pre):
-                    s = s[len(pre):]
+                    s = s[len(pre):].lstrip()
                     stripped_any = True
-        if _word_start(s, "pytest.raises"):
+        if _python_assert_shape(s):
             return True
         return stripped.startswith("@pytest.mark.parametrize")
     if language == "rust":
+        if stripped.startswith("#[should_panic"):
+            return True
         return any(_word_start(stripped, mac) for mac in (
             "assert!", "assert_eq!", "assert_ne!", "debug_assert!"))
     if language == "c":
@@ -303,7 +328,16 @@ class TransplantEdit:
 
     @classmethod
     def from_dict(cls, d: dict) -> "TransplantEdit":
-        return cls(line=int(d["line"]), new_text=d["new_text"],
+        # strict line typing: int() alone would silently truncate a
+        # 2.7 to 2 and coerce JSON true to line 1 — a garbled store
+        # entry must be REJECTED, not silently re-aimed (bool is an
+        # int subclass; exclude it explicitly)
+        line = d["line"]
+        if isinstance(line, bool) or not isinstance(line, int):
+            raise ValueError(
+                f"transplant edit line must be an integer, got "
+                f"{type(line).__name__}: {line!r}")
+        return cls(line=line, new_text=d["new_text"],
                    reason=d.get("reason", ""))
 
 
