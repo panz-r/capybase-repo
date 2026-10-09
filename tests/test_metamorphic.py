@@ -111,6 +111,17 @@ def test_ir_and_store():
         MetamorphicRelation.from_dict(
             {"primary": ["a"], "followup": ["b"],
              "family": "sometimes"})
+    # a tautology masquerading as an obligation: a command
+    # compared to itself asserts nothing and can never fail
+    with pytest.raises(ValueError, match="asserts nothing"):
+        MetamorphicRelation(primary=["python", "p.py"],
+                            followup=["python", "p.py"])
+    # and the family is a RelationFamily on direct construction
+    # too — not a bare AttributeError from deep inside
+    with pytest.raises(ValueError, match="must be a "
+                                         "RelationFamily"):
+        MetamorphicRelation(primary=["a"], followup=["b"],
+                            family="equal")
 
 
 def _oid(repo, *args):

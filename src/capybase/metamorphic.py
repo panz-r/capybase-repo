@@ -124,6 +124,16 @@ class MetamorphicRelation:
             raise ValueError(
                 "a metamorphic relation requires both a primary "
                 "and a follow-up command")
+        if primary == followup:
+            raise ValueError(
+                "the primary and the follow-up are the same "
+                "command — a relation that compares a command "
+                "to itself asserts nothing and can never fail "
+                "(a tautology masquerading as an obligation)")
+        if not isinstance(self.family, RelationFamily):
+            raise ValueError(
+                f"metamorphic family must be a RelationFamily, "
+                f"got {type(self.family).__name__}")
         if self.source and self.source not in SOURCES:
             raise ValueError(
                 f"metamorphic source {self.source!r} is outside "
