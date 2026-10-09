@@ -72,14 +72,19 @@ def test_parse_proposals():
         {"value": None},
         {"value": True, "rationale": "bool"},
     ])
-    proposals = parse_proposals(resp, surface=SURFACE,
-                                max_proposals=4)
+    proposals, summary = parse_proposals(resp, surface=SURFACE,
+                                         max_proposals=4)
     assert [p.value for p in proposals] == ["", "a", 0, [1, 2]]
     assert {p.origin_kind for p in proposals} == \
         {KIND_MODEL_PROPOSED}
     assert {p.input_class for p in proposals} == \
         {"model_proposed"}
     assert proposals[0].detail == "the empty input"
+    # the cap is OBSERVABLE: 7 proposed, 4 accepted, 1
+    # duplicate dropped, 2 capped dropped
+    assert summary == {"proposed": 7, "accepted": 4,
+                       "duplicates_dropped": 1,
+                       "capped_dropped": 2}
 
     for bad, why in (
             ('{"value": 1}', "must be a JSON array"),
@@ -94,8 +99,18 @@ def test_parse_proposals():
         with pytest.raises(ValueError):
             parse_proposals(bad, surface=SURFACE)
     # a rationale is optional but must be a string when present
-    ok = parse_proposals('[{"value": 1}]', surface=SURFACE)
+    ok, ok_summary = parse_proposals('[{"value": 1}]',
+                                     surface=SURFACE)
     assert ok[0].detail == ""
+    assert ok_summary == {"proposed": 1, "accepted": 1,
+                          "duplicates_dropped": 0,
+                          "capped_dropped": 0}
+    # the review's size flood: a 1MB value is a malformed
+    # proposal in spirit — a probe input, not a payload
+    with pytest.raises(ValueError, match="absurdly large"):
+        parse_proposals(
+            json.dumps([{"value": "x" * 1_000_000}]),
+            surface=SURFACE)
 
 
 def test_proposals_to_probes_and_authority():
@@ -108,7 +123,7 @@ def test_proposals_to_probes_and_authority():
         {"value": "", "rationale": "the empty input"},
     ])
     probes = proposals_to_probes(
-        parse_proposals(resp, surface=SURFACE), SURFACE,
+        parse_proposals(resp, surface=SURFACE)[0], SURFACE,
         TEMPLATE)
     assert probes[0].command == (
         sys.executable, "-c", "import m; print(m.f(21))")
@@ -165,7 +180,7 @@ def test_end_to_end_model_proposed_witness():
         {"value": "", "rationale": "the empty input"},
     ])
     probes = proposals_to_probes(
-        parse_proposals(response, surface=surface), surface,
+        parse_proposals(response, surface=surface)[0], surface,
         TEMPLATE)
     report = differential_run(
         GitBackend(repo), probes,

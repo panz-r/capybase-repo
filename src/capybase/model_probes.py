@@ -26,10 +26,15 @@ oracle rule is stated IN the prompt (the model is told it
 proposes inputs only, never expected outputs); and the parser
 trusts NOTHING — a response that is not a strict JSON list of
 {"value": <json>, "rationale"?: <str>} entries is rejected
-WHOLE, with the offending entry named. The rationale is DATA
-for the audit, never verified text. Duplicates collapse by
-value (first wins); the count is capped (the model cannot
-flood the probe budget).
+WHOLE, with the offending entry named; a value whose
+serialized form exceeds the size bound is a malformed proposal
+in spirit (a probe input, not a payload). The rationale is
+DATA for the audit, never verified text. Duplicates collapse
+by value (first wins); the count is capped (the model cannot
+flood the probe budget), and the cap is OBSERVABLE — the parse
+returns (proposals, summary) with the proposed/accepted/
+dropped counts, because a truncation the audit cannot see is
+a policy acting in the dark.
 """
 
 from __future__ import annotations
@@ -91,15 +96,25 @@ def build_proposal_prompt(surface: ChangedSurface, *,
     ])
 
 
+#: a proposed value whose serialized form exceeds this is a
+#: malformed proposal in spirit — a probe INPUT, not a payload
+#: (the review's live find: a 1MB value sailed into the argv)
+_MAX_VALUE_CHARS = 4096
+
+
 def parse_proposals(text: str, *, surface: ChangedSurface,
-                    max_proposals: int = 8) -> list:
+                    max_proposals: int = 8):
     """Parse the model's response into GeneratedInputs. Strict:
     the whole response must be ONE JSON array; every entry an
-    object with a 'value' (any JSON value) and an optional
-    string 'rationale'; ANY malformed entry rejects the WHOLE
-    response (atomicity — a partially-trusted parse is a lie).
-    Duplicates collapse by value (first wins); the result is
-    capped at max_proposals in arrival order."""
+    object with a 'value' (any JSON value within the size
+    bound) and an optional string 'rationale'; ANY malformed
+    entry rejects the WHOLE response (atomicity — a
+    partially-trusted parse is a lie). Duplicates collapse by
+    value (first wins); the result is capped at max_proposals
+    in arrival order. Returns ``(proposals, summary)`` — the
+    summary makes the cap OBSERVABLE (proposed / accepted /
+    duplicates dropped / capped dropped): a truncation the
+    audit cannot see is a policy acting in the dark."""
     if not isinstance(text, str):
         raise ValueError(
             f"the model response must be text, got "
@@ -116,6 +131,8 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
             f"{type(parsed).__name__}")
     proposals: list = []
     seen_values: list = []
+    duplicates = 0
+    capped = 0
     for index, entry in enumerate(parsed):
         if not isinstance(entry, dict):
             raise ValueError(
@@ -127,11 +144,16 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
                 f"without an input is not a proposal")
         value = entry["value"]
         try:
-            json.dumps(value)
+            encoded = json.dumps(value)
         except (TypeError, ValueError):
             raise ValueError(
                 f"proposal {index}'s value is not a JSON "
                 f"value: {value!r}")
+        if len(encoded) > _MAX_VALUE_CHARS:
+            raise ValueError(
+                f"proposal {index}'s value is absurdly large "
+                f"({len(encoded)} chars) — a probe input, not "
+                f"a payload")
         rationale = entry.get("rationale", "")
         if not isinstance(rationale, str):
             raise ValueError(
@@ -145,6 +167,10 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
                     f"optional rationale, nothing else")
         key = json.dumps(value, sort_keys=True)
         if key in seen_values:
+            duplicates += 1
+            continue
+        if len(proposals) >= max_proposals:
+            capped += 1
             continue
         seen_values.append(key)
         proposals.append(GeneratedInput(
@@ -152,9 +178,11 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
             input_class="model_proposed",
             origin_kind=KIND_MODEL_PROPOSED,
             detail=rationale[:200]))
-        if len(proposals) >= max_proposals:
-            break
-    return proposals
+    summary = {"proposed": len(parsed),
+               "accepted": len(proposals),
+               "duplicates_dropped": duplicates,
+               "capped_dropped": capped}
+    return proposals, summary
 
 
 def proposals_to_probes(proposals, surface: ChangedSurface,
