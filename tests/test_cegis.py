@@ -126,6 +126,10 @@ def test_to_cluster(o17_repo):
         with pytest.raises(ValueError,
                            match="non-negative integer"):
             cx.diagnostic_key(bad)
+    # a garbled entry names ITSELF (not a bare ClusterFile
+    # TypeError from deep inside the conversion)
+    with pytest.raises(ValueError, match="triples"):
+        cx.to_cluster(index=0, files=(("m.py",),))
 
 
 def test_the_cegis_story(o17_repo):
@@ -218,3 +222,39 @@ def test_gates_and_store(o17_repo):
         WitnessCheck.from_dict(
             {"witness_id": "x", "passed": True,
              "classification": "mostly_replay"})
+
+
+def test_the_reproducer_is_the_run(o17_repo):
+    """The review's headline find: rerun_witness anchors the
+    reproducer to the witness's PROBE IDENTITY (the input
+    fingerprint SA6 validated) — a tampered or badly-shrunk
+    minimal_input would otherwise silently rerun a DIFFERENT
+    probe and judge the wrong witness (the class-flip guard
+    only caught that by accident). A non-string cwd_rel is
+    garbled, not silently re-aimed at the repo root; the honest
+    witness reruns both ways."""
+    cx = _witness(o17_repo)
+    tampered = dataclasses.replace(
+        cx, minimal_input={"command": [sys.executable,
+                                       "other-script"],
+                           "cwd_rel": ""})
+    with pytest.raises(ValueError, match="probe identity"):
+        rerun_witness(o17_repo["git"], tampered,
+                      versions=o17_repo["versions"],
+                      candidate_oid=o17_repo["fix"])
+    bad_cwd = dataclasses.replace(
+        cx, minimal_input={"command":
+                               list(cx.minimal_input["command"]),
+                           "cwd_rel": 7})
+    with pytest.raises(ValueError, match="cwd_rel"):
+        rerun_witness(o17_repo["git"], bad_cwd,
+                      versions=o17_repo["versions"],
+                      candidate_oid=o17_repo["fix"])
+    # the honest witness still reruns both directions
+    fixed = rerun_witness(o17_repo["git"], cx,
+                          versions=o17_repo["versions"],
+                          candidate_oid=o17_repo["fix"])
+    fumbled = rerun_witness(o17_repo["git"], cx,
+                            versions=o17_repo["versions"],
+                            candidate_oid=o17_repo["fumble"])
+    assert fixed.passed and not fumbled.passed

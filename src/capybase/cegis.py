@@ -37,6 +37,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from capybase.counterexample import Counterexample
+from capybase.semantic_assurance import _input_fingerprint
 from capybase.semantic_assurance import (
     BehaviorClass,
     BehaviorVersion,
@@ -113,7 +114,26 @@ def rerun_witness(git, cx: Counterexample, *, versions: dict,
             f"not a check")
     cwd_rel = cx.minimal_input.get("cwd_rel", "")
     if not isinstance(cwd_rel, str):
-        cwd_rel = ""
+        raise ValueError(
+            f"the witness {cx.counterexample_id} carries a "
+            f"non-string cwd_rel — a garbled reproducer is not "
+            f"silently re-aimed at the repo root")
+    # the reproducer must BE the run: hash it against the probe
+    # ref's input fingerprint (the identity SA6's probe_ref_from
+    # validated) — a tampered or badly-shrunk minimal_input would
+    # otherwise silently rerun a DIFFERENT probe and judge the
+    # wrong witness (the review's live find: the class-flip guard
+    # only catches this by accident, when the wrong probe happens
+    # to read differently on S/R/T)
+    if cx.probe.input_fingerprint and \
+            _input_fingerprint(list(command), cwd_rel) \
+            != cx.probe.input_fingerprint:
+        raise ValueError(
+            f"the witness {cx.counterexample_id}'s reproducer "
+            f"does not match its probe identity (input "
+            f"fingerprint mismatch) — the stored minimal_input "
+            f"was tampered with or badly shrunk; refusing to "
+            f"judge the wrong witness")
     for anchor in (BehaviorVersion.SOURCE, BehaviorVersion.REPLAY,
                    BehaviorVersion.TARGET):
         if anchor not in versions:

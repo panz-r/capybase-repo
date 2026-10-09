@@ -361,9 +361,18 @@ class Counterexample:
         residuals beside them."""
         from capybase.repair_graph import ClusterFile, \
             RepairCluster
-        cluster_files = tuple(
-            f if isinstance(f, ClusterFile) else ClusterFile(*f)
-            for f in files)
+        cluster_files = []
+        for f in files:
+            if isinstance(f, ClusterFile):
+                cluster_files.append(f)
+                continue
+            if not (isinstance(f, tuple) and len(f) == 3):
+                raise ValueError(
+                    "to_cluster files entries must be ClusterFile "
+                    f"or (path, why, snippet) triples, got "
+                    f"{type(f).__name__}: {f!r}")
+            cluster_files.append(ClusterFile(f[0], f[1], f[2]))
+        cluster_files = tuple(cluster_files)
         return RepairCluster(
             diagnostic=self.diagnostic_key(index),
             symbols=tuple(self.involved_entities),
