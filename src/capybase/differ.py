@@ -1,0 +1,262 @@
+"""M9 / SA9 (S29-313f, M9-G): DIFFERENTIAL/PROPERTY FUZZING —
+the same input stream against S/R/T/C with one objective: FIND
+RELATIONSHIP CHANGES. Focused, not coverage-driven — the stream
+is SA8's ranked probes, taken top-K; nothing is explored for
+coverage's own sake.
+
+THE RELATIONSHIP ORACLE — the three loss shapes (the
+registration's, verbatim), which are SA2's classification table
+read through the differ's vocabulary:
+  REPLAY_BEHAVIOR_LOST   S==T != R and C != R — the replayed
+                         branch's contribution vanished
+  TARGET_BEHAVIOR_LOST   S==R != T and C != T — the evolved
+                         target's contribution vanished
+  AGREED_BEHAVIOR_LOST   R==T and C differs — BOTH histories
+                         agree and the candidate broke it (the
+                         strongest regression)
+plus the fourth honest shape SA2 already owns:
+  UNCHANGED_BEHAVIOR_LOST  S==R==T and C differs — no branch
+                         introduced anything; the candidate
+                         changed an unchanged behavior on its
+                         own
+Preserved expectations answer PRESERVED; the interaction class
+and UNKNOWN answer NOT_RELATABLE (the witness rides SA2's
+semantic residual — the differ never guesses).
+
+ANY RELATIONSHIP CHANGE => A COUNTEREXAMPLE CANDIDATE: the
+driver builds the SA6 artifact for each loss (via SA3's
+obligation and the probe ref validated against the run), with
+minimal_input defaulting to the probe's own command — SA7's
+minimizer shrinks it from there, and SA11's loop reruns the
+exact witness first.
+
+THE STREAM DRIVER runs SA1's executor per probe — the same
+four versions for every input, session-ODB scratch, teardown
+always discarding. THE BUDGET: top_k probes, the ranked order
+the caller provides (SA8's rank_probes output — the
+information-gain ordering decides what the budget buys).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+from capybase.counterexample import (
+    Counterexample,
+    counterexample_from,
+    probe_ref_from,
+)
+from capybase.semantic_assurance import (
+    BehaviorClass,
+    BehaviorVersion,
+    behavioral_obligation_from,
+    classify_behavior,
+    run_behavior_probe,
+)
+
+
+class LossShape(Enum):
+    """The relationship-change vocabulary: the three loss shapes
+    the registration names, the fourth SA2 owns, and the two
+    non-verdicts (preserved / not relatable)."""
+
+    REPLAY_BEHAVIOR_LOST = "replay_behavior_lost"
+    TARGET_BEHAVIOR_LOST = "target_behavior_lost"
+    AGREED_BEHAVIOR_LOST = "agreed_behavior_lost"
+    UNCHANGED_BEHAVIOR_LOST = "unchanged_behavior_lost"
+    PRESERVED = "preserved"
+    NOT_RELATABLE = "not_relatable"
+
+
+#: the expectation classes that name a loss when violated
+_LOSS_FOR_CLASS = {
+    BehaviorClass.REPLAY_ONLY: LossShape.REPLAY_BEHAVIOR_LOST,
+    BehaviorClass.TARGET_ONLY: LossShape.TARGET_BEHAVIOR_LOST,
+    BehaviorClass.BOTH_AGREE: LossShape.AGREED_BEHAVIOR_LOST,
+    BehaviorClass.NO_BEHAVIOR: LossShape.UNCHANGED_BEHAVIOR_LOST,
+}
+
+#: the shapes that produce a counterexample candidate
+_LOSS_SHAPES = frozenset({
+    LossShape.REPLAY_BEHAVIOR_LOST,
+    LossShape.TARGET_BEHAVIOR_LOST,
+    LossShape.AGREED_BEHAVIOR_LOST,
+    LossShape.UNCHANGED_BEHAVIOR_LOST,
+})
+
+
+@dataclass(frozen=True)
+class DifferentialVerdict:
+    """One input's relationship verdict: the loss shape plus the
+    FULL SA2 classification (the witness rides in it — the
+    differ names, the table explains)."""
+
+    shape: LossShape
+    classification: BehaviorClassification
+
+
+def diff_observations(s_obs, r_obs, t_obs,
+                      c_obs) -> DifferentialVerdict:
+    """The oracle: classify (SA2's table — identity-validated,
+    UNKNOWN-poisoned, interaction-recorded) and name the loss
+    shape. A pure function of the four observations."""
+    cls = classify_behavior(s_obs, r_obs, t_obs, c_obs)
+    if cls.classification in (BehaviorClass.INTERACTION,
+                              BehaviorClass.UNKNOWN):
+        shape = LossShape.NOT_RELATABLE
+    elif cls.candidate_preserved is False:
+        shape = _LOSS_FOR_CLASS[cls.classification]
+    else:
+        # preserved, or no verdict derivable — nothing was lost
+        shape = LossShape.PRESERVED
+    return DifferentialVerdict(shape=shape, classification=cls)
+
+
+@dataclass(frozen=True)
+class DifferentialRecord:
+    """One probe's row in the report: the shape, the class, and
+    the candidate id when a loss fired (empty otherwise)."""
+
+    probe_id: str
+    shape: str                     # LossShape value
+    classification: str            # BehaviorClass value
+    candidate_id: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "probe_id": self.probe_id,
+            "shape": self.shape,
+            "classification": self.classification,
+            "candidate_id": self.candidate_id,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "DifferentialRecord":
+        if not isinstance(d, dict):
+            raise ValueError(
+                f"differential record must be a dict, got "
+                f"{type(d).__name__}")
+        for field in ("probe_id", "shape", "classification",
+                      "candidate_id"):
+            if not isinstance(d.get(field, ""), str):
+                raise ValueError(
+                    f"differential record {field} must be a "
+                    f"string, got "
+                    f"{type(d.get(field)).__name__}")
+        # the vocabulary is closed — a garbled shape/class is
+        # rejected, not carried
+        try:
+            LossShape(d["shape"])
+        except ValueError:
+            raise ValueError(
+                f"differential record shape {d['shape']!r} is "
+                f"not a LossShape value")
+        try:
+            BehaviorClass(d["classification"])
+        except (KeyError, ValueError):
+            raise ValueError(
+                f"differential record classification "
+                f"{d['classification']!r} is not a "
+                f"BehaviorClass value")
+        return cls(probe_id=d["probe_id"], shape=d["shape"],
+                   classification=d["classification"],
+                   candidate_id=d.get("candidate_id", ""))
+
+
+@dataclass(frozen=True)
+class DifferentialReport:
+    """The stream's outcome: one record per probe run, the
+    counterexample candidates the losses produced, and the
+    per-shape counts (derived — never stored beside the records
+    they summarize)."""
+
+    records: tuple = ()            # DifferentialRecord
+    candidates: tuple = ()         # Counterexample
+
+    @property
+    def counts(self) -> dict:
+        out: dict = {}
+        for record in self.records:
+            out[record.shape] = out.get(record.shape, 0) + 1
+        return out
+
+    def to_dict(self) -> dict:
+        return {
+            "records": [r.to_dict() for r in self.records],
+            "candidates": [c.to_dict() for c in self.candidates],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "DifferentialReport":
+        if not isinstance(d, dict):
+            raise ValueError(
+                f"differential report must be a dict, got "
+                f"{type(d).__name__}")
+        records_raw = d.get("records", [])
+        candidates_raw = d.get("candidates", [])
+        if not isinstance(records_raw, list) \
+                or not isinstance(candidates_raw, list):
+            raise ValueError(
+                "differential report records/candidates must be "
+                "lists")
+        return cls(
+            records=tuple(DifferentialRecord.from_dict(x)
+                          for x in records_raw),
+            candidates=tuple(Counterexample.from_dict(x)
+                             for x in candidates_raw))
+
+
+def differential_run(git, probes, *, versions: dict,
+                     top_k: int = 8,
+                     timeout: float = 60.0) -> DifferentialReport:
+    """Run the input stream against S/R/T/C and collect the
+    relationship changes: SA8's ranked probes in order, the
+    first ``top_k`` of them (focused, not coverage-driven — the
+    ranking decided what the budget buys), each through SA1's
+    executor (session-ODB scratch, teardown always discarding).
+    Every loss shape builds an SA6 counterexample candidate via
+    SA3's obligation and a probe ref validated against the run;
+    minimal_input defaults to the probe's own command (SA7
+    shrinks from there). Raises when the versions do not carry
+    all four anchors — a differential run without C is
+    meaningless, and one without S or T cannot even borrow the
+    ODB."""
+    for anchor in BehaviorVersion:
+        if anchor not in versions:
+            raise ValueError(
+                f"a differential run needs all four version "
+                f"anchors; missing {anchor.value}")
+    records: list = []
+    candidates: list = []
+    for spec in list(probes)[:max(0, top_k)]:
+        observations = run_behavior_probe(
+            git, probe_id=spec.probe_id,
+            command=list(spec.command), versions=versions,
+            timeout=timeout, cwd_rel=spec.cwd_rel)
+        s = observations[BehaviorVersion.SOURCE]
+        r = observations[BehaviorVersion.REPLAY]
+        t = observations[BehaviorVersion.TARGET]
+        c = observations[BehaviorVersion.CANDIDATE]
+        verdict = diff_observations(s, r, t, c)
+        candidate_id = ""
+        if verdict.shape in _LOSS_SHAPES:
+            obligation = behavioral_obligation_from(
+                verdict.classification)
+            probe = probe_ref_from(
+                list(spec.command), (s, r, t, c),
+                cwd_rel=spec.cwd_rel)
+            candidate = counterexample_from(
+                verdict.classification, obligation, probe=probe,
+                involved_entities=(spec.focus,))
+            if candidate is not None:
+                candidates.append(candidate)
+                candidate_id = candidate.counterexample_id
+        records.append(DifferentialRecord(
+            probe_id=spec.probe_id,
+            shape=verdict.shape.value,
+            classification=verdict.classification
+            .classification.value,
+            candidate_id=candidate_id))
+    return DifferentialReport(records=tuple(records),
+                              candidates=tuple(candidates))
