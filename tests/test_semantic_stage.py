@@ -177,3 +177,23 @@ def test_the_kill_switch(tmp_path):
     assert "semantic_assurance_shadow" not in types
     assert "semantic_assurance_error" not in types
     assert report.escalated is False
+
+
+def test_the_switch_matrix(tmp_path):
+    """The full matrix: the CONFIG flag alone disables the pass
+    (the env unset), and the ENV overrides a config-off — the
+    one-switch A/B wins at both ends (RP16's precedent)."""
+    repo = _repo(tmp_path, "cfg-off")
+    cfg = _config(tmp_path)
+    cfg.features.semantic_assurance = False
+    report = _drive(repo, cfg, kill=None)
+    types = [e["event_type"] for e in _events(report)]
+    assert "semantic_assurance_capture" not in types
+    assert report.escalated is False
+
+    repo = _repo(tmp_path, "env-overrides")
+    cfg = _config(tmp_path)
+    cfg.features.semantic_assurance = False
+    report = _drive(repo, cfg, kill="1")
+    types = [e["event_type"] for e in _events(report)]
+    assert "semantic_assurance_capture" in types
