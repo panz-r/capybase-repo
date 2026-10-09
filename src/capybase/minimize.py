@@ -39,15 +39,19 @@ BUDGET — predicate calls are capped (``max_calls``; the real
 oracle is expensive), exhaustion stops shrinking and returns
 the verified best-so-far, and the belt still runs (it may
 exceed the budget by exactly one call — the invariant outranks
-the budget); (5) answers are cached by candidate serialization
-(repeated candidates do not re-run the executor).
+    the budget); (5) answers are cached by candidate serialization
+    (repeated candidates do not re-run the executor — the cache's
+    equivalence class is the JSON-canonical form, so
+    JSON-indistinguishable candidates share an answer, which is
+    exactly right for the sanctioned oracle: the executor
+    JSON-serializes the input anyway).
 """
 
 from __future__ import annotations
 
 import copy
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from capybase.semantic_assurance import BehaviorClassification
 
@@ -241,6 +245,16 @@ def minimize_input(minimal_input: dict, predicate, *,
     result is belt-rechecked (a flaky oracle returns the
     ORIGINAL input, flagged — never a wrong witness); the
     budget stops shrinking but not the belt."""
+    if not isinstance(minimal_input, dict):
+        raise ValueError(
+            "minimal_input must be a dict (SA6's structured-input "
+            f"contract), got {type(minimal_input).__name__}")
+    if not all(isinstance(k, str) for k in minimal_input):
+        # a clear boundary here beats a deep '<' not supported
+        # TypeError from sorted() mid-shrink on mixed-type keys
+        raise ValueError(
+            "minimal_input keys must all be strings (the JSON "
+            "value space SA6's structured input lives in)")
     oracle = _Oracle(predicate, max_calls)
     original = copy.deepcopy(minimal_input)
     if not oracle.verify(original, force=True):
@@ -272,6 +286,31 @@ def minimize_input(minimal_input: dict, predicate, *,
         budget_exhausted=oracle.exhausted,
         baseline_reproduced=True,
         final_recheck_passed=True)
+
+
+def minimize_counterexample(cx, predicate, *, max_calls: int = 96):
+    """The registration's own consumer seam: a counterexample
+    shrinks BEFORE it reaches a model or the evidence store.
+    Returns ``(minimized_cx, MinimizationReport)`` — a NEW
+    Counterexample (frozen; dataclasses.replace) carrying the
+    minimized minimal_input, or the original when the oracle is
+    flaky or the baseline does not reproduce (the report names
+    it). The counterexample_id is UNCHANGED by design: the id
+    hashes the violation (probe + class + divergent pair +
+    obligations), not the reproducer — the re-minimized witness
+    is the SAME violation SA12's set must recognize, just
+    smaller."""
+    from capybase.counterexample import Counterexample
+    if not isinstance(cx, Counterexample):
+        raise ValueError(
+            "minimize_counterexample requires a Counterexample, "
+            f"got {type(cx).__name__}")
+    minimized, report = minimize_input(cx.minimal_input, predicate,
+                                        max_calls=max_calls)
+    if minimized is cx.minimal_input or minimized == \
+            cx.minimal_input:
+        return cx, report
+    return replace(cx, minimal_input=minimized), report
 
 
 def same_violation(baseline: BehaviorClassification):

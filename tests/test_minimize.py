@@ -8,8 +8,16 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+import capybase.semantic_assurance as sa
+from capybase.counterexample import (
+    counterexample_from,
+    probe_ref_from,
+)
 from capybase.minimize import (
     MinimizationReport,
+    minimize_counterexample,
     minimize_input,
     same_violation,
 )
@@ -71,6 +79,23 @@ def test_scalar_ladder():
     out3, _ = minimize_input({"flag": True, "keep": 1},
                              lambda v: v.get("keep") == 1)
     assert out3 == {"keep": 1}
+    # and a False stays a BOOL even when 0 would satisfy the
+    # predicate (False == 0 in python) — type preservation, not
+    # just value minimization
+    out4, _ = minimize_input({"flag": False},
+                             lambda v: v.get("flag") == 0)
+    assert out4 == {"flag": False}
+    assert isinstance(out4["flag"], bool)
+
+
+def test_entry_guards():
+    """A clear boundary at the door beats a deep '<' not
+    supported TypeError from sorted() mid-shrink: the structured
+    input is a dict with string keys (SA6's contract)."""
+    with pytest.raises(ValueError, match="must be a dict"):
+        minimize_input([1, 2], lambda v: True)
+    with pytest.raises(ValueError, match="strings"):
+        minimize_input({1: "a", "b": 2}, lambda v: True)
 
 
 def test_nested_recursion():
@@ -155,6 +180,69 @@ def test_budget():
     assert rep.predicate_calls == 3
     # whatever came back was verified or is the untouched input
     assert _wants_timeout(out) or out == INPUT
+
+
+def _o17_cx():
+    """The O17 counterexample with a noisy reproducer to shrink."""
+    from capybase.semantic_assurance import (
+        BehaviorObservation,
+        BehaviorVector,
+        BehaviorVersion,
+        ResultKind,
+        behavioral_obligation_from,
+        classify_behavior,
+    )
+    cmd = ["python", "-c", "x"]
+    in_f = sa._input_fingerprint(cmd, "")
+
+    def obs(version, normalized):
+        return BehaviorObservation(
+            probe_id="p-o17", version=version, input_fingerprint=in_f,
+            result_kind=ResultKind.OUTPUT,
+            normalized_observation=normalized,
+            raw_observation=BehaviorVector(exit_code=0,
+                                           stdout=normalized),
+            environment_fingerprint="envf123")
+
+    s = obs(BehaviorVersion.SOURCE, "ValueError")
+    r = obs(BehaviorVersion.REPLAY, "None")
+    t = obs(BehaviorVersion.TARGET, "ValueError")
+    c = obs(BehaviorVersion.CANDIDATE, "ValueError")
+    probe = probe_ref_from(cmd, (s, r, t, c))
+    cls = classify_behavior(s, r, t, c)
+    return counterexample_from(
+        cls, behavioral_obligation_from(cls), probe=probe,
+        minimal_input={"args": ["run", "--timeout", "30"],
+                       "env": {"A": "1"}})
+
+
+def test_minimize_counterexample():
+    """The registration's consumer seam: a counterexample
+    shrinks BEFORE it reaches a model or the evidence store. The
+    id is UNCHANGED (it hashes the violation, not the
+    reproducer — the re-minimized witness is the SAME violation
+    SA12's set must recognize); a flaky oracle returns the
+    original object; the original is never mutated."""
+    cx = _o17_cx()
+    cx2, rep = minimize_counterexample(
+        cx, lambda v: "--timeout" in v.get("args", []))
+    assert cx2.minimal_input == {"args": ["--timeout"]}
+    assert cx2.counterexample_id == cx.counterexample_id
+    assert cx2.violated_obligations == cx.violated_obligations
+    assert cx.minimal_input["env"] == {"A": "1"}   # untouched
+    assert rep.final_recheck_passed
+
+    calls = {"n": 0}
+
+    def flaky(v):
+        calls["n"] += 1
+        return calls["n"] <= 2
+
+    cx3, rep3 = minimize_counterexample(cx, flaky)
+    assert cx3 is cx and rep3.final_recheck_passed is False
+
+    with pytest.raises(ValueError, match="Counterexample"):
+        minimize_counterexample({"args": []}, lambda v: True)
 
 
 def test_report_roundtrip():
