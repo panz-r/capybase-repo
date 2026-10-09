@@ -450,3 +450,89 @@ def classify_behavior(s_obs: BehaviorObservation,
         note="" if preserved else
         "the candidate's behavior diverges from the derived "
         "expectation — a semantic witness")
+
+
+# ---------------------------------------------------------------------------
+# M9 / SA3 (M9-B): the BEHAVIORAL OBLIGATION — extends, never
+# replaces, the structural (P18) obligations. Created ONLY on
+# observable evidence: a classification whose class derives an
+# expectation AND whose candidate VIOLATED it. The violated
+# expectation IS the observable evidence (the registration's O17
+# shape: parse('') changed ValueError -> None because S!=R, S==T;
+# expected relation: candidate == replay). A satisfied expectation
+# needs no obligation (nothing to repair); UNKNOWN and the
+# interaction class create NOTHING (no authority / no inferable
+# relation — the witness is a residual, not an obligation).
+# ---------------------------------------------------------------------------
+
+#: the expected relation per class (the candidate's obligation,
+#: stated as a comparison against the version whose behavior is
+#: authoritative for this class)
+RELATION_FOR_CLASS = {
+    BehaviorClass.REPLAY_ONLY: "candidate == replay",
+    BehaviorClass.TARGET_ONLY: "candidate == target",
+    BehaviorClass.BOTH_AGREE: "candidate == the agreed behavior",
+    BehaviorClass.NO_BEHAVIOR: "candidate == the unchanged behavior",
+}
+
+
+@dataclass(frozen=True)
+class BehavioralObligation:
+    """One behavior the candidate must preserve, derived from
+    observable evidence. ``source_obligations`` carries the
+    structural (P18) obligation ids whose surface the probe
+    covers — this EXTENDS them (a second, behavioral account);
+    it never replaces their structural accounting."""
+
+    obligation_id: str
+    probe_id: str
+    expected_relation: str
+    classification: BehaviorClass
+    expected_behavior: str
+    candidate_behavior: str
+    source_obligations: tuple[str, ...] = ()
+    witness: "dict | None" = None
+
+    def to_dict(self) -> dict:
+        return {
+            "obligation_id": self.obligation_id,
+            "probe_id": self.probe_id,
+            "expected_relation": self.expected_relation,
+            "classification": self.classification.value,
+            "expected_behavior": self.expected_behavior,
+            "candidate_behavior": self.candidate_behavior,
+            "source_obligations": list(self.source_obligations),
+            "witness": self.witness,
+        }
+
+
+def behavioral_obligation_from(classification:
+                               BehaviorClassification,
+                               *,
+                               source_obligations=(),
+                               obligation_id: str = "") \
+        -> "BehavioralObligation | None":
+    """The factory: an obligation ONLY on observable evidence —
+    a class with a derived expectation whose candidate VIOLATED
+    it. Everything else returns None: satisfied expectations need
+    no obligation (nothing to repair), UNKNOWN has no authority,
+    and the interaction class has no inferable relation (its
+    witness is a semantic residual, not an obligation)."""
+    relation = RELATION_FOR_CLASS.get(classification.classification)
+    if relation is None:
+        return None       # interaction/unknown: no relation to owe
+    if classification.candidate_preserved is not False:
+        return None       # preserved (or no verdict): nothing to do
+    expected = classification.expected
+    candidate = (classification.witness or {}).get(
+        "normalized", {}).get("candidate", "")
+    return BehavioralObligation(
+        obligation_id=obligation_id
+        or f"bo-{classification.probe_id}",
+        probe_id=classification.probe_id,
+        expected_relation=relation,
+        classification=classification.classification,
+        expected_behavior=expected,
+        candidate_behavior=candidate,
+        source_obligations=tuple(source_obligations),
+        witness=classification.witness)

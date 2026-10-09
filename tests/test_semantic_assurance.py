@@ -463,3 +463,91 @@ def test_the_table_over_the_real_executor(four_versions):
                               bad[BehaviorVersion.CANDIDATE])
     assert v_bad.candidate_preserved is False
     assert v_bad.semantic_residual is True
+
+
+# ---------------------------------------------------------------------------
+# SA3 (M9-B): the behavioral obligation
+# ---------------------------------------------------------------------------
+
+from capybase.semantic_assurance import (  # noqa: E402
+    behavioral_obligation_from,
+)
+
+
+def _classified(s_n, r_n, t_n, c_n):
+    S, R, T, C = (BehaviorVersion.SOURCE,
+                  BehaviorVersion.REPLAY,
+                  BehaviorVersion.TARGET,
+                  BehaviorVersion.CANDIDATE)
+    return classify_behavior(_obs(S, s_n), _obs(R, r_n),
+                             _obs(T, t_n), _obs(C, c_n))
+
+
+def test_the_violated_replay_only_creates_the_o17_shape():
+    # the registration's example: parse('') changed ValueError ->
+    # None BECAUSE S!=R, S==T — expected relation: candidate ==
+    # replay; the structural obligations ride (extends, never
+    # replaces)
+    # C kept S/T's ValueError — R's change (the None return) was
+    # LOST: S!=R, S==T, C!=R
+    v = _classified("exc:ValueError:ff", "out:none:aa",
+                    "exc:ValueError:ff", "exc:ValueError:ff")
+    assert v.classification is BehaviorClass.REPLAY_ONLY
+    assert v.candidate_preserved is False
+    ob = behavioral_obligation_from(
+        v, source_obligations=("O17",), obligation_id="bo-1")
+    assert ob is not None
+    assert ob.obligation_id == "bo-1"
+    assert ob.probe_id == v.probe_id
+    assert ob.expected_relation == "candidate == replay"
+    assert ob.classification is BehaviorClass.REPLAY_ONLY
+    assert ob.expected_behavior == "out:none:aa"
+    # the candidate's ACTUAL behavior — the lost change's witness
+    assert ob.candidate_behavior == "exc:ValueError:ff"
+    assert ob.source_obligations == ("O17",)
+    assert ob.witness is not None
+    d = ob.to_dict()
+    assert d["expected_relation"] == "candidate == replay"
+    assert d["source_obligations"] == ["O17"]
+
+
+def test_the_relations_per_class():
+    v = _classified("out:a", "out:a", "out:b", "out:z")
+    assert v.classification is BehaviorClass.TARGET_ONLY
+    ob = behavioral_obligation_from(v)
+    assert ob.expected_relation == "candidate == target"
+    v2 = _classified("out:a", "out:b", "out:b", "out:z")
+    assert v2.classification is BehaviorClass.BOTH_AGREE
+    ob2 = behavioral_obligation_from(v2)
+    assert ob2.expected_relation == \
+        "candidate == the agreed behavior"
+    v3 = _classified("out:a", "out:a", "out:a", "out:z")
+    assert v3.classification is BehaviorClass.NO_BEHAVIOR
+    ob3 = behavioral_obligation_from(v3)
+    assert ob3.expected_relation == \
+        "candidate == the unchanged behavior"
+
+
+def test_nothing_creates_without_observable_evidence():
+    S, R, T, C = (BehaviorVersion.SOURCE,
+                  BehaviorVersion.REPLAY,
+                  BehaviorVersion.TARGET,
+                  BehaviorVersion.CANDIDATE)
+    # preserved: nothing to repair
+    v_ok = _classified("out:a", "out:b", "out:a", "out:b")
+    assert behavioral_obligation_from(v_ok) is None
+    # UNKNOWN: no authority
+    poisoned = classify_behavior(
+        _obs(S, "out:a"), _obs(R, "out:b"),
+        _obs(T, "out:a"),
+        _obs(C, "out:zz", kind=ResultKind.UNKNOWN))
+    assert behavioral_obligation_from(poisoned) is None
+    # interaction: no inferable relation — the witness is a
+    # residual, not an obligation
+    v_int = _classified("out:a", "out:b", "out:c", "out:q")
+    assert v_int.classification is BehaviorClass.INTERACTION
+    assert behavioral_obligation_from(v_int) is None
+    # the default id derives from the probe
+    ob = behavioral_obligation_from(
+        _classified("out:a", "out:b", "out:a", "out:z"))
+    assert ob.obligation_id == f"bo-{ob.probe_id}"
