@@ -281,16 +281,28 @@ class CounterexampleSet:
                  timeout: float = 60.0) -> SetVerdict:
         """Every witness against one candidate: SA11's gate over
         the discovery order, short-circuiting on the first
-        failure. A full pass is REMEMBERED (the label rides);
-        the verdict classifies the failing witness as a
-        reintroduction (a remembered pass, broken again) or
-        merely unfixed."""
+        failure. EVERY PASSED CHECK is remembered (the label
+        rides) — witness-level evidence survives a candidate's
+        overall failure, which is what makes the registration's
+        C1-fixes-x1-but-fails-x2 story reachable; the verdict
+        classifies the failing witness as a reintroduction (a
+        remembered pass, broken again) or merely unfixed."""
         if not isinstance(candidate, str) or not candidate:
             raise ValueError(
                 "validate requires a non-empty candidate label")
         passed_all, checks = cegis_gate(
             git, self.witness_order(), versions=versions,
             candidate_oid=candidate_oid, timeout=timeout)
+        # remember EVERY passed check — witness-level evidence is
+        # real regardless of the candidate's overall fate (the
+        # review's live find: C1 fixes x1 but fails x2 must still
+        # remember x1, or C2's reintroduction of x1 reads as
+        # merely unfixed and the registration's story is
+        # unreachable). A full pass's checks cover every witness,
+        # so the same loop handles that case.
+        for check in checks:
+            if check.passed:
+                self._last_passed_by[check.witness_id] = candidate
         reintroduced: tuple = ()
         unfixed: tuple = ()
         if not passed_all:
@@ -299,9 +311,6 @@ class CounterexampleSet:
                 reintroduced = (failed,)
             else:
                 unfixed = (failed,)
-        else:
-            for witness_id in self._witnesses:
-                self._last_passed_by[witness_id] = candidate
         return SetVerdict(candidate=candidate,
                           passed_all=passed_all,
                           checks=checks,

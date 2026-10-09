@@ -224,6 +224,90 @@ def test_gates_and_store(o17_repo):
              "classification": "mostly_replay"})
 
 
+def test_partial_passes_are_remembered():
+    """The review's headline find: witness-level passes survive
+    a candidate's OVERALL failure. The registration's story —
+    C1 fixes x1 but fails x2, C2 reintroduces x1 — is
+    unreachable if only full passes are remembered (C2's break
+    of x1 would read as merely unfixed). The half-fix candidate
+    (keeps the replay's f, breaks the agreed h) passes x1 and
+    fails x2; the next candidate breaking x1 is a REINTRODUCTION
+    by name."""
+    from capybase.cegis import CounterexampleSet
+    repo = Path(subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True,
+        check=True).stdout.strip())
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text(
+        "def f():\n    return 1\n\ndef h():\n    return 0\n")
+    (repo / "pf.py").write_text("import m\nprint(m.f())\n")
+    (repo / "ph.py").write_text("import m\nprint(m.h())\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    s_tree = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "m.py").write_text(
+        "def f():\n    return 2\n\ndef h():\n    return 5\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    r_tree = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "m.py").write_text(
+        "def f():\n    return 1\n\ndef h():\n    return 5\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    t_tree = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "halffix", "main")
+    (repo / "m.py").write_text(
+        "def f():\n    return 2\n\ndef h():\n    return 0\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "half-fix: f kept, h broken")
+    halffix = _oid(repo, "rev-parse", "HEAD")
+    g = GitBackend(repo)
+    versions = {BehaviorVersion.SOURCE: s_tree,
+                BehaviorVersion.REPLAY: r_tree,
+                BehaviorVersion.TARGET: t_tree}
+
+    def spec(pid, script, focus):
+        return ProbeSpec(probe_id=pid,
+                         command=(sys.executable, script),
+                         cwd_rel="", focus=focus,
+                         input_value=None, input_class="none",
+                         origin_kind="type_constraint",
+                         provenance="", region="", detail="")
+
+    # x1: the replay-only f, discovered on T's tree (f stays 1)
+    (x1,) = differential_run(
+        g, [spec("pr-f", "pf.py", "f")],
+        versions={**versions,
+                  BehaviorVersion.CANDIDATE: t_tree}) \
+        .candidates
+    # x2: the agreed h, discovered on S's tree (h=0, pre-fork)
+    (x2,) = differential_run(
+        g, [spec("pr-h", "ph.py", "h")],
+        versions={**versions,
+                  BehaviorVersion.CANDIDATE: s_tree}) \
+        .candidates
+
+    s = CounterexampleSet()
+    s.add(x1)
+    s.add(x2)
+
+    # C1, the half-fix: x1 PASSES (f=2 kept), x2 FAILS (h=0) —
+    # a partial pass inside a failed run
+    v_c1 = s.validate(g, versions=versions, candidate="C1",
+                      candidate_oid=halffix)
+    assert v_c1.passed_all is False
+    assert [c.passed for c in v_c1.checks] == [True, False]
+
+    # C2, S's tree: breaks x1 — passed by C1, so a
+    # REINTRODUCTION by name, not merely unfixed
+    v_c2 = s.validate(g, versions=versions, candidate="C2",
+                      candidate_oid=s_tree)
+    assert v_c2.reintroduced == (x1.counterexample_id,)
+    assert v_c2.unfixed == ()
+
+
 def test_the_set_is_proper_cegis(o17_repo):
     """The registration's story, live: C0 fails x1 (discovery
     retains it); C1 fixes x1 (the full pass is REMEMBERED); C2
