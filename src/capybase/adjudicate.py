@@ -162,12 +162,24 @@ class AdjudicationReport:
             raise ValueError(
                 "adjudication report candidates/counterexamples "
                 "must be lists")
+        reason = d.get("reason", "")
+        winner = d.get("winner", "")
+        for field, value in (("reason", reason),
+                             ("winner", winner)):
+            if not isinstance(value, str):
+                _reject(field)
+        # the decision/winner consistency: a WINNER always names
+        # its candidate, a TIE never does
+        if (decision is Adjudication.WINNER) != bool(winner):
+            raise ValueError(
+                "adjudication report is inconsistent: a winner "
+                f"decision must name the candidate and a tie "
+                f"must not (decision={decision.value}, "
+                f"winner={winner!r})")
         return cls(
             decision=decision,
-            reason=d.get("reason", "")
-            if isinstance(d.get("reason", ""), str)
-            else _reject("reason"),
-            winner=d.get("winner", ""),
+            reason=reason,
+            winner=winner,
             candidates=tuple(CandidateVerdicts.from_dict(x)
                              for x in candidates_raw),
             counterexamples=tuple(Counterexample.from_dict(x)
@@ -188,11 +200,17 @@ def decide(profiles) -> AdjudicationReport:
     """The pure decision over candidate profiles: order by the
     three-part key; a UNIQUE minimum wins, anything else ties.
     Deterministic and order-independent — the profiles' order
-    never matters, only their keys."""
+    never matters, only their keys. Duplicate labels are a
+    producer bug (one label, one profile) and raise."""
     profiles = list(profiles)
     if not profiles:
         raise ValueError(
             "an empty portfolio has nothing to adjudicate")
+    labels = [p.candidate for p in profiles]
+    if len(set(labels)) != len(labels):
+        raise ValueError(
+            f"duplicate candidate labels {sorted(set(labels))} "
+            f"— one label, one profile")
     ordered = sorted(profiles, key=_decision_key)
     best = ordered[0]
     key = _decision_key(best)
@@ -238,13 +256,20 @@ def adjudicate(git, probes, *, versions: dict,
         raise ValueError(
             "adjudication supplies the candidate side itself — "
             "pass only the S/R/T anchors")
+    # materialize the stream ONCE: probes may be a one-shot
+    # iterator (a generator of ranked probes), and a per-candidate
+    # consumption would give the first candidate the evidence and
+    # every later one an empty stream — a spurious tie that
+    # throws away a deterministic winner (the review's live find)
+    stream = list(probes)[:max(0, top_k)]
     profiles: list = []
     counterexamples: list = []
     for label in candidates:
         run_versions = dict(versions)
         run_versions[BehaviorVersion.CANDIDATE] = candidates[label]
-        run = differential_run(git, probes, versions=run_versions,
-                               top_k=top_k, timeout=timeout)
+        run = differential_run(git, stream, versions=run_versions,
+                               top_k=len(stream),
+                               timeout=timeout)
         shapes = tuple(LossShape(record.shape)
                        for record in run.records)
         counterexamples.extend(run.candidates)

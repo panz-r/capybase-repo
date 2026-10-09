@@ -78,6 +78,16 @@ def test_decision_table():
 
     with pytest.raises(ValueError, match="empty portfolio"):
         decide([])
+    # duplicate labels are a producer bug — one label, one
+    # profile (the tie path would otherwise answer "['A', 'A']")
+    with pytest.raises(ValueError, match="duplicate candidate"):
+        decide([CandidateVerdicts("A", (P,)),
+                CandidateVerdicts("A", (RL,))])
+    # a zero-evidence stream ties honestly: no probe, no
+    # authority, no winner
+    no_evidence = decide([CandidateVerdicts("A", ()),
+                          CandidateVerdicts("B", ())])
+    assert no_evidence.decision is Adjudication.TIE
 
 
 def _oid(repo, *args):
@@ -214,3 +224,39 @@ def test_tie_and_gates(portfolio_repo):
         CandidateVerdicts.from_dict({"shapes": []})
     with pytest.raises(ValueError, match="'decision'"):
         AdjudicationReport.from_dict({"reason": "no decision"})
+
+    # the review's store findings: reason/winner must be
+    # strings, and the decision/winner pair must be CONSISTENT
+    # (a winner names its candidate; a tie never does)
+    with pytest.raises(ValueError, match="reason must be"):
+        AdjudicationReport.from_dict(
+            {"decision": "winner", "reason": 7, "winner": "A"})
+    with pytest.raises(ValueError, match="inconsistent"):
+        AdjudicationReport.from_dict(
+            {"decision": "winner", "reason": "r", "winner": ""})
+    with pytest.raises(ValueError, match="inconsistent"):
+        AdjudicationReport.from_dict(
+            {"decision": "tie", "reason": "r", "winner": "A"})
+    ok = AdjudicationReport.from_dict(
+        {"decision": "winner", "reason": "r", "winner": "B"})
+    assert ok.winner == "B"
+
+
+def test_one_shot_iterator_stream(portfolio_repo):
+    """The review's headline find: a ONE-SHOT iterator (a
+    generator of ranked probes) consumed per candidate gave the
+    first candidate the evidence and every later one an EMPTY
+    stream — a spurious tie that threw away a deterministic
+    winner. The stream is materialized once; the generator
+    path crowns the preserving candidate."""
+    pr = portfolio_repo
+
+    def ranked():
+        yield _spec("pr-f", "pf.py", "f")
+
+    report = adjudicate(pr["git"], ranked(),
+                        versions=pr["versions"],
+                        candidates={"B": pr["candidates"]["B"],
+                                    "A": pr["candidates"]["A"]})
+    assert report.decision is Adjudication.WINNER
+    assert report.winner == "B"
