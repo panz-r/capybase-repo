@@ -1,0 +1,301 @@
+"""M9 / SA18 (S29-313f, M9-Y): THE SEMANTIC REGRESSION CORPUS
+— every discovered real semantic failure becomes a PERMANENT
+fixture (S, R, T, bad C, the minimal counterexample, the
+acceptable resolution): a growing benchmark of ACTUAL Capybase
+failure modes, replayable against every future version of the
+system.
+
+THE LAYOUT (the module note's): a root directory (the default
+is /var/tmp/capybase-semantic-corpus), one directory per case
+—
+
+    <root>/<case_id>/
+      meta.json          the case id, notes, the minimal
+                         counterexample (SA6's dict form)
+      s/  r/  t/         the three histories' trees
+      bad_c/             the candidate that fumbled
+      resolution/        the acceptable resolution's tree
+
+— plain files, no ODB dependency: the fixture outlives the
+repo it came from. meta.json is DETERMINISTIC (sorted keys, no
+timestamps): adding the same case twice writes byte-identical
+bytes, and the corpus replays against any future system.
+
+THE IDENTITY RULE: a case id IS its fixture — re-adding the
+same case with the same content is a no-op (idempotent;
+rediscovery is not a new failure), and re-adding with DIFFERENT
+content is REJECTED (silent overwrite would launder what a
+case means). Case ids and tree paths are traversal-safe (no
+absolute paths, no '..' — the P72 escape class, held at the
+store's own door).
+
+THE REPLAY SEAM: materialize_case rebuilds a real repository
+from a fixture (S committed, R on a branch, T on main, the bad
+candidate on its own branch) and returns the four oids — the
+consumer side of the benchmark: run the current system against
+every fixture and the counterexample must be rediscovered.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from capybase.counterexample import Counterexample
+
+#: the default corpus root (the module note's path)
+DEFAULT_CORPUS_ROOT = "/var/tmp/capybase-semantic-corpus"
+
+_CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _safe_case_id(case_id: str) -> str:
+    if not isinstance(case_id, str) \
+            or not _CASE_ID_RE.match(case_id) \
+            or ".." in case_id:
+        raise ValueError(
+            f"case id {case_id!r} is not store-safe (letters, "
+            f"digits, dot, dash, underscore; no traversal)")
+    return case_id
+
+
+def _safe_tree(tree: dict) -> dict:
+    """A tree is path -> text, RELATIVE and traversal-free —
+    the fixture writes inside its own directory only."""
+    if not isinstance(tree, dict) or not tree:
+        raise ValueError(
+            "a fixture tree is a non-empty {path: text} dict")
+    out = {}
+    for path, text in tree.items():
+        if not isinstance(path, str) or not path \
+                or path.startswith("/") or ".." in \
+                Path(path.replace("\\", "/")).parts:
+            raise ValueError(
+                f"tree path {path!r} is not relative-and-safe")
+        if not isinstance(text, str):
+            raise ValueError(
+                f"tree path {path!r} content must be text, got "
+                f"{type(text).__name__}")
+        out[path.replace("\\", "/")] = text
+    return out
+
+
+def snapshot_tree(git, oid: str) -> dict:
+    """Capture a live tree as {path: text} — the fixture's
+    durable form, straight from the ODB."""
+    res = git._run(["ls-tree", "-r", "--name-only", oid],
+                   what="corpus snapshot: ls-tree")
+    if not res.ok:
+        raise ValueError(
+            f"the tree {oid[:12]} did not read: "
+            f"{res.stderr.strip()[:200]}")
+    tree: dict = {}
+    for path in res.stdout.splitlines():
+        if not path:
+            continue
+        show = git._run(["show", f"{oid}:{path}"],
+                        what="corpus snapshot: cat-file")
+        if not show.ok:
+            raise ValueError(
+                f"the blob {oid[:12]}:{path} did not read")
+        tree[path] = show.stdout
+    return tree
+
+
+@dataclass(frozen=True)
+class CaseFixture:
+    """One stored case, loaded whole: the five trees and the
+    minimal counterexample."""
+
+    case_id: str
+    s_tree: dict
+    r_tree: dict
+    t_tree: dict
+    bad_c_tree: dict
+    resolution_tree: dict
+    counterexample: dict
+
+    def to_meta(self) -> dict:
+        return {
+            "case_id": self.case_id,
+            "counterexample": self.counterexample,
+            "layout": ["s", "r", "t", "bad_c", "resolution"],
+        }
+
+
+class SemanticCorpus:
+    """The permanent fixture store. Adding is idempotent on
+    identical content and refuses a conflicting overwrite;
+    loading returns the whole fixture; materializing rebuilds
+    a live repository for replay."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def _case_dir(self, case_id: str) -> Path:
+        return self.root / _safe_case_id(case_id)
+
+    def case_ids(self) -> list:
+        if not self.root.is_dir():
+            return []
+        return sorted(
+            p.name for p in self.root.iterdir()
+            if p.is_dir() and (p / "meta.json").is_file())
+
+    def __len__(self) -> int:
+        return len(self.case_ids())
+
+    def _write_tree(self, directory: Path, tree: dict) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        for path, text in sorted(tree.items()):
+            target = directory / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+
+    def _read_tree(self, directory: Path) -> dict:
+        tree = {}
+        if not directory.is_dir():
+            return tree
+        for path in sorted(
+                p.relative_to(directory).as_posix()
+                for p in directory.rglob("*") if p.is_file()):
+            tree[path] = (directory / path).read_text()
+        return tree
+
+    def add_case(self, *, case_id: str, s_tree: dict,
+                 r_tree: dict, t_tree: dict, bad_c_tree: dict,
+                 resolution_tree: dict,
+                 counterexample: Counterexample,
+                 notes: str = "") -> str:
+        """Store one failure permanently. Returns 'stored' or
+        'present' (the idempotent no-op); a conflicting
+        overwrite raises — a case id IS its fixture."""
+        trees = {
+            "s": _safe_tree(s_tree),
+            "r": _safe_tree(r_tree),
+            "t": _safe_tree(t_tree),
+            "bad_c": _safe_tree(bad_c_tree),
+            "resolution": _safe_tree(resolution_tree),
+        }
+        if not isinstance(counterexample, Counterexample):
+            raise ValueError(
+                "the corpus stores Counterexamples, got "
+                f"{type(counterexample).__name__}")
+        if not isinstance(notes, str):
+            raise ValueError("notes must be text")
+        directory = self._case_dir(case_id)
+        if (directory / "meta.json").is_file():
+            existing = self.load_case(case_id)
+            same = (existing.s_tree == trees["s"]
+                    and existing.r_tree == trees["r"]
+                    and existing.t_tree == trees["t"]
+                    and existing.bad_c_tree == trees["bad_c"]
+                    and existing.resolution_tree
+                    == trees["resolution"]
+                    and existing.counterexample
+                    == counterexample.to_dict())
+            if not same:
+                raise ValueError(
+                    f"case {case_id!r} already exists with "
+                    f"DIFFERENT content — a case id is its "
+                    f"fixture; choose a new id or inspect the "
+                    f"conflict")
+            return "present"
+        fixture = CaseFixture(
+            case_id=_safe_case_id(case_id),
+            counterexample=counterexample.to_dict(),
+            s_tree=trees["s"], r_tree=trees["r"],
+            t_tree=trees["t"], bad_c_tree=trees["bad_c"],
+            resolution_tree=trees["resolution"])
+        self._write_tree(directory / "s", trees["s"])
+        self._write_tree(directory / "r", trees["r"])
+        self._write_tree(directory / "t", trees["t"])
+        self._write_tree(directory / "bad_c", trees["bad_c"])
+        self._write_tree(directory / "resolution",
+                         trees["resolution"])
+        meta = fixture.to_meta()
+        if notes:
+            meta["notes"] = notes
+        (directory / "meta.json").write_text(
+            json.dumps(meta, sort_keys=True, indent=1))
+        return "stored"
+
+    def load_case(self, case_id: str) -> CaseFixture:
+        """Load one stored case whole."""
+        directory = self._case_dir(case_id)
+        if not (directory / "meta.json").is_file():
+            raise ValueError(
+                f"the corpus has no case {case_id!r}")
+        meta = json.loads(
+            (directory / "meta.json").read_text())
+        counterexample = meta.get("counterexample")
+        if not isinstance(counterexample, dict):
+            raise ValueError(
+                f"case {case_id!r}'s meta carries no "
+                f"counterexample — the fixture is garbled")
+        # the store is not a bypass around the artifact's own
+        # invariants: the counterexample revalidates on load
+        Counterexample.from_dict(counterexample)
+        return CaseFixture(
+            case_id=meta.get("case_id", case_id),
+            s_tree=self._read_tree(directory / "s"),
+            r_tree=self._read_tree(directory / "r"),
+            t_tree=self._read_tree(directory / "t"),
+            bad_c_tree=self._read_tree(directory / "bad_c"),
+            resolution_tree=self._read_tree(
+                directory / "resolution"),
+            counterexample=counterexample)
+
+    def materialize_case(self, case_id: str, repo_path) -> dict:
+        """Rebuild a live repository from the fixture: S
+        committed on main, R on a branch, T advancing main, the
+        bad candidate on its own branch. Returns the four oids
+        plus the resolution's tree — the replay's inputs."""
+        fixture = self.load_case(case_id)
+        repo = Path(repo_path)
+        repo.mkdir(parents=True, exist_ok=True)
+
+        def run(*args):
+            subprocess.run(["git", *args], cwd=repo,
+                           capture_output=True, check=True,
+                           text=True)
+
+        def commit_tree(tree: dict, message: str) -> str:
+            for path in list(repo.rglob("*")):
+                if ".git" not in path.parts and path.is_file():
+                    path.unlink()
+            for d in sorted(
+                    [p for p in repo.rglob("*")
+                     if ".git" not in p.parts and p.is_dir()],
+                    reverse=True):
+                d.rmdir()
+            for path, text in sorted(tree.items()):
+                target = repo / path
+                target.parent.mkdir(parents=True,
+                                    exist_ok=True)
+                target.write_text(text)
+            run("add", "-A")
+            run("commit", "-q", "--allow-empty", "-m", message)
+            return subprocess.run(
+                ["git", "rev-parse", "HEAD"], cwd=repo,
+                capture_output=True, text=True,
+                check=True).stdout.strip()
+
+        run("init", "-q", "-b", "main")
+        s = commit_tree(fixture.s_tree, "S (the fixture)")
+        run("checkout", "-q", "-b", "feat")
+        r = commit_tree(fixture.r_tree, "R")
+        run("checkout", "-q", "main")
+        t = commit_tree(fixture.t_tree, "T")
+        run("checkout", "-q", "-b", "candidate", "main")
+        bad_c = commit_tree(fixture.bad_c_tree,
+                            "C (the fumble)")
+        return {"s": s, "r": r, "t": t, "bad_c": bad_c,
+                "resolution_tree": dict(
+                    fixture.resolution_tree)}
+
+    #: the class is ABOUT corpora, not a pytest test
+    __test__ = False
