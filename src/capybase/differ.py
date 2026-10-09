@@ -137,6 +137,14 @@ class DifferentialRecord:
             raise ValueError(
                 f"differential record must be a dict, got "
                 f"{type(d).__name__}")
+        # required fields are PRESENCE-checked — a truncated row
+        # is garbled, not a KeyError waiting for the caller
+        for field in ("probe_id", "shape", "classification"):
+            if field not in d:
+                raise ValueError(
+                    f"differential record is missing the "
+                    f"required field {field!r} — a truncated "
+                    f"entry is garbled, not defaulted")
         for field in ("probe_id", "shape", "classification",
                       "candidate_id"):
             if not isinstance(d.get(field, ""), str):
@@ -227,9 +235,22 @@ def differential_run(git, probes, *, versions: dict,
             raise ValueError(
                 f"a differential run needs all four version "
                 f"anchors; missing {anchor.value}")
+    stream = list(probes)[:max(0, top_k)]
+    # one id, one probe run: a stream with duplicate probe ids
+    # would emit duplicate audit rows and duplicate artifacts
+    # under one name (the live probe's find: two candidates
+    # with the SAME counterexample id rode one report)
+    seen_ids: set = set()
+    for spec in stream:
+        if spec.probe_id in seen_ids:
+            raise ValueError(
+                f"duplicate probe id {spec.probe_id!r} in the "
+                f"stream — one id, one probe run; relabel the "
+                f"probes or dedup the stream")
+        seen_ids.add(spec.probe_id)
     records: list = []
     candidates: list = []
-    for spec in list(probes)[:max(0, top_k)]:
+    for spec in stream:
         observations = run_behavior_probe(
             git, probe_id=spec.probe_id,
             command=list(spec.command), versions=versions,
@@ -246,9 +267,13 @@ def differential_run(git, probes, *, versions: dict,
             probe = probe_ref_from(
                 list(spec.command), (s, r, t, c),
                 cwd_rel=spec.cwd_rel)
+            # an EMPTY focus names nothing — no entities, so the
+            # candidate's diagnostic falls back to the probe id
+            # instead of carrying a falsy '' symbol
+            entities = (spec.focus,) if spec.focus else ()
             candidate = counterexample_from(
                 verdict.classification, obligation, probe=probe,
-                involved_entities=(spec.focus,))
+                involved_entities=entities)
             if candidate is not None:
                 candidates.append(candidate)
                 candidate_id = candidate.counterexample_id

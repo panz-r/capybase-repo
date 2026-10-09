@@ -216,7 +216,9 @@ def test_top_k_and_anchors(o17_repo):
 def test_report_roundtrip_strict(o17_repo):
     """The report is DATA: the JSON roundtrip is exact, and the
     closed vocabularies reject garbled shapes/classes rather
-    than carrying them."""
+    than carrying them. A truncated row is GARBLED — the
+    review's find was a bare KeyError('shape') leaking to the
+    caller."""
     report = differential_run(
         o17_repo["git"], [_spec("pr-lost", "probe.py")],
         versions=o17_repo["versions"])
@@ -233,3 +235,28 @@ def test_report_roundtrip_strict(o17_repo):
          "classification": "sorta_replay"}
     with pytest.raises(ValueError, match="BehaviorClass"):
         DifferentialRecord.from_dict(d)
+    with pytest.raises(ValueError,
+                       match="required field 'shape'"):
+        DifferentialRecord.from_dict({"probe_id": "p"})
+
+
+def test_stream_gates(o17_repo):
+    """The review's two driver finds: a stream with DUPLICATE
+    probe ids would emit duplicate audit rows and two candidates
+    under ONE counterexample id — rejected, one id one run; and
+    an empty focus names NO entity, so the candidate's
+    diagnostic falls back to the probe id instead of carrying a
+    falsy '' symbol."""
+    probes = [_spec("pr-1", "probe.py"),
+              _spec("pr-1", "probe.py")]
+    with pytest.raises(ValueError, match="duplicate probe id"):
+        differential_run(o17_repo["git"], probes,
+                         versions=o17_repo["versions"])
+
+    report = differential_run(
+        o17_repo["git"], [_spec("pr-nofocus", "probe.py",
+                                focus="")],
+        versions=o17_repo["versions"])
+    (cx,) = report.candidates
+    assert cx.involved_entities == ()
+    assert cx.to_diagnostic().symbol == "pr-nofocus"
