@@ -299,16 +299,35 @@ def minimize_counterexample(cx, predicate, *, max_calls: int = 96):
     hashes the violation (probe + class + divergent pair +
     obligations), not the reproducer — the re-minimized witness
     is the SAME violation SA12's set must recognize, just
-    smaller."""
+    smaller.
+
+    THE REPRODUCER FLOOR (the M9-chain probe's find): the
+    shrink shrinks the NOISE around the reproducer, never the
+    reproducer itself — minimal_input's command/cwd_rel (the
+    reproducer SA11's gate requires) are held out of the
+    shrinkable space and merged into every candidate the
+    predicate sees, so even a sloppy always-true predicate
+    cannot eat the seam between SA6's default and SA11's
+    requirement."""
     from capybase.counterexample import Counterexample
     if not isinstance(cx, Counterexample):
         raise ValueError(
             "minimize_counterexample requires a Counterexample, "
             f"got {type(cx).__name__}")
-    minimized, report = minimize_input(cx.minimal_input, predicate,
-                                        max_calls=max_calls)
-    if minimized is cx.minimal_input or minimized == \
-            cx.minimal_input:
+    reproducer = {key: cx.minimal_input[key]
+                  for key in ("command", "cwd_rel")
+                  if key in cx.minimal_input}
+    noise = {key: value for key, value
+             in cx.minimal_input.items()
+             if key not in reproducer}
+
+    def with_reproducer(candidate: dict):
+        return predicate({**reproducer, **candidate})
+
+    minimized_noise, report = minimize_input(
+        noise, with_reproducer, max_calls=max_calls)
+    minimized = {**minimized_noise, **reproducer}
+    if minimized == cx.minimal_input:
         return cx, report
     return replace(cx, minimal_input=minimized), report
 

@@ -7,6 +7,7 @@ rules (bad baseline, flaky oracle, budget, the fresh belt).
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -212,7 +213,10 @@ def _o17_cx():
     cls = classify_behavior(s, r, t, c)
     return counterexample_from(
         cls, behavioral_obligation_from(cls), probe=probe,
-        minimal_input={"args": ["run", "--timeout", "30"],
+        minimal_input={"command": [sys.executable,
+                                   "probe.py"],
+                       "cwd_rel": "",
+                       "args": ["run", "--timeout", "30"],
                        "env": {"A": "1"}})
 
 
@@ -226,7 +230,10 @@ def test_minimize_counterexample():
     cx = _o17_cx()
     cx2, rep = minimize_counterexample(
         cx, lambda v: "--timeout" in v.get("args", []))
-    assert cx2.minimal_input == {"args": ["--timeout"]}
+    # the noise shrinks; the reproducer floor holds
+    assert cx2.minimal_input == {
+        "command": [sys.executable, "probe.py"],
+        "cwd_rel": "", "args": ["--timeout"]}
     assert cx2.counterexample_id == cx.counterexample_id
     assert cx2.violated_obligations == cx.violated_obligations
     assert cx.minimal_input["env"] == {"A": "1"}   # untouched
@@ -243,6 +250,30 @@ def test_minimize_counterexample():
 
     with pytest.raises(ValueError, match="Counterexample"):
         minimize_counterexample({"args": []}, lambda v: True)
+
+
+def test_the_reproducer_floor():
+    """The M9-chain probe's find: a contract-compliant-but-
+    sloppy predicate (always true) let the greedy key-drop eat
+    the REPRODUCER itself — minimal_input came back without
+    its command, and SA11's gate correctly refused the witness
+    as a story. The shrink now holds the reproducer (command/
+    cwd_rel) out of the shrinkable space and merges it into
+    every candidate the predicate sees: the noise shrinks, the
+    reproducer survives, the id is stable, and the CEGIS gate
+    accepts the minimized witness."""
+    from capybase.cegis import rerun_witness  # noqa: F401  (the gate imports clean)
+    cx = _o17_cx()
+    sloppy = minimize_counterexample(cx, lambda v: True)
+    cx2, rep = sloppy
+    assert cx2.minimal_input.get("command") == \
+        cx.minimal_input["command"]
+    assert cx2.minimal_input.get("cwd_rel") == \
+        cx.minimal_input["cwd_rel"]
+    # the noise around the reproducer is gone
+    assert set(cx2.minimal_input) == {"command", "cwd_rel"}
+    assert cx2.counterexample_id == cx.counterexample_id
+    assert rep.final_recheck_passed is True
 
 
 def test_report_roundtrip():
