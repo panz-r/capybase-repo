@@ -162,7 +162,14 @@ class TestInventory:
 
 def _classify(s: "str | None", r: "str | None",
               t: "str | None") -> TestProvenance:
-    """The provenance from the three trees' blob hashes."""
+    """The provenance from the three trees' blob hashes. TOTAL
+    over the 27 combinations and verified exhaustive (the
+    S29-321 review's probe): every reachable combination lands
+    in exactly one class. (None, None, None) — a path absent
+    from all three trees — is UNREACHABLE through discover_tests
+    (an inventoried path exists in at least one tree); the
+    function answers SHARED there only to stay total, and no
+    caller may rely on it."""
     if s is None:
         if r is not None and t is None:
             return TestProvenance.REPLAY_ADDED
