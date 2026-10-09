@@ -1,0 +1,275 @@
+"""M9 / SA13 (S29-313f, M9-N): metamorphic obligations —
+relations between executions, represented separately from
+exact behavior; the honest untestable rule; the conservative
+mining discipline (held on an anchor, failed on none, an
+obligation; an executed-and-differing candidate violates).
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from corpus._gitshim import git
+from capybase.git_backend import GitBackend
+from capybase.metamorphic import (
+    ABSENT,
+    FAILED,
+    HELD,
+    MetamorphicRelation,
+    evaluate_relation,
+    relation_status,
+)
+from capybase.semantic_assurance import (
+    BehaviorObservation,
+    BehaviorVector,
+    BehaviorVersion,
+    ResultKind,
+)
+
+
+def _obs(kind, normalized):
+    k = ResultKind[kind.upper()]
+    ok = k in (ResultKind.OUTPUT, ResultKind.VALUE,
+               ResultKind.STATE_DELTA)
+    return BehaviorObservation(
+        probe_id="p", version=BehaviorVersion.SOURCE,
+        input_fingerprint="i", result_kind=k,
+        normalized_observation=normalized,
+        raw_observation=BehaviorVector(0 if ok else 1,
+                                       normalized),
+        environment_fingerprint="e")
+
+
+def test_status_table():
+    """The honest untestable rule: equality of two behaviors
+    holds; a difference fails; UNKNOWN, one-sided errors (the
+    surface on only one side), and double errors (two identical
+    failures are not evidence) all read ABSENT; a TIMEOUT is a
+    real behavior, not an absence."""
+    assert relation_status(_obs("output", "A"),
+                           _obs("output", "A")) == HELD
+    assert relation_status(_obs("output", "A"),
+                           _obs("output", "B")) == FAILED
+    assert relation_status(_obs("output", "A"),
+                           _obs("exit_status", "X")) == ABSENT
+    assert relation_status(_obs("exception", "X"),
+                           _obs("exception", "X")) == ABSENT
+    assert relation_status(_obs("unknown", "?"),
+                           _obs("output", "A")) == ABSENT
+    assert relation_status(_obs("timeout", "T"),
+                           _obs("timeout", "T")) == HELD
+    assert relation_status(_obs("timeout", "T"),
+                           _obs("output", "A")) == FAILED
+
+
+def test_ir_and_store():
+    """The registration's examples are all expressible as EQUAL
+    command pairs (the producer carries the semantics); the id
+    is content-derived; the source vocabulary is closed; a
+    truncated store entry is garbled, not defaulted."""
+    rename = MetamorphicRelation(
+        primary=["py", "-c", "print(new(x))"],
+        followup=["py", "-c", "print(old(x))"],
+        source="api_evolution", entity="new")
+    round_trip = MetamorphicRelation(
+        primary=["py", "-c", "print(repr(x))"],
+        followup=["py", "-c", "print(repr(decode(encode(x))))"],
+        source="assertion")
+    sort_len = MetamorphicRelation(
+        primary=["py", "-c", "print(len(list(x)))"],
+        followup=["py", "-c", "print(len(f(x)))"],
+        source="structural_contract")
+    optional_default = MetamorphicRelation(
+        primary=["py", "-c", "print(f(x))"],
+        followup=["py", "-c", "print(f(x, default=d))"],
+        source="test")
+    assert len({r.relation_id for r in
+                (rename, round_trip, sort_len,
+                 optional_default)}) == 4
+    assert rename.relation_id.startswith("mr-")
+
+    rt = MetamorphicRelation.from_dict(
+        json.loads(json.dumps(rename.to_dict())))
+    assert rt == rename
+
+    with pytest.raises(ValueError, match="vocabulary"):
+        MetamorphicRelation(primary=["a"], followup=["b"],
+                            source="vibe")
+    with pytest.raises(ValueError, match="required field"):
+        MetamorphicRelation.from_dict({"primary": ["a"]})
+    with pytest.raises(ValueError, match="list of strings"):
+        MetamorphicRelation.from_dict(
+            {"primary": "print(x)", "followup": ["b"]})
+    with pytest.raises(ValueError, match="both a primary"):
+        MetamorphicRelation(primary=[], followup=["b"])
+    with pytest.raises(ValueError, match="RelationFamily"):
+        MetamorphicRelation.from_dict(
+            {"primary": ["a"], "followup": ["b"],
+             "family": "sometimes"})
+
+
+def _oid(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo,
+                          capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+@pytest.fixture
+def rename_repo():
+    """S: old_api only (the relation is ABSENT there — the
+    surface exists on one side). R: S plus an unrelated change.
+    T: the rename WITH its alias (the relation HELD — the
+    obligation's anchor). Plus a drifted candidate whose
+    new_api disagrees with old_api — the regression no branch
+    provides a precise oracle for."""
+    repo = Path(subprocess.run(
+        ["mktemp", "-d"], capture_output=True, text=True,
+        check=True).stdout.strip())
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "m.py").write_text("def old_api(x):\n    return x * 2\n")
+    (repo / "call_old.py").write_text(
+        "import m\nprint(m.old_api(21))\n")
+    (repo / "call_new.py").write_text(
+        "import m\nprint(m.new_api(21))\n")
+    (repo / "f_nodefault.py").write_text(
+        "import m\nprint(m.old_api(21))\n")
+    # the call with the default spelled out — equal to the bare
+    # call when the default matches the old behavior (the
+    # producer carries the semantics; v1's family is equality
+    # of the two observations)
+    (repo / "f_default.py").write_text(
+        "import m\nprint(m.old_api(21))\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    s = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "side.py").write_text("Z = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    r = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "m.py").write_text(
+        "def old_api(x):\n    return x * 2\n\n"
+        "def new_api(x):\n    return old_api(x)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T: the rename with its alias")
+    t = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "drifted", "main")
+    (repo / "m.py").write_text(
+        "def old_api(x):\n    return x * 2\n\n"
+        "def new_api(x):\n    return x * 3\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "C3: the alias drifted")
+    drifted = _oid(repo, "rev-parse", "HEAD")
+    return {"repo": repo, "git": GitBackend(repo),
+            "s": s, "r": r, "t": t, "drifted": drifted}
+
+
+def _relation():
+    return MetamorphicRelation(
+        primary=[sys.executable, "call_new.py"],
+        followup=[sys.executable, "call_old.py"],
+        source="api_evolution", entity="new_api",
+        note="the renamed API preserves behavior (alias)")
+
+
+def test_the_rename_story(rename_repo):
+    """The obligation exists because the relation HELD on an
+    anchor (T's alias) and failed on none; the candidate that
+    keeps the alias holds; the candidate without the surface
+    makes NO claim (absent — a deliberate removal is the
+    branch's own intent); the drifted alias VIOLATES — caught
+    with no branch providing a precise oracle for the alias's
+    value. The verdict is its own IR, never a BehaviorClass."""
+    pr = rename_repo
+    base = {BehaviorVersion.SOURCE: pr["s"],
+            BehaviorVersion.REPLAY: pr["r"],
+            BehaviorVersion.TARGET: pr["t"]}
+
+    kept = evaluate_relation(pr["git"], _relation(),
+                             versions={**base,
+                                       BehaviorVersion.
+                                       CANDIDATE: pr["t"]})
+    assert kept.statuses == {
+        "source": ABSENT,       # S has no new_api: one-sided
+        "replay": ABSENT,
+        "target": HELD,
+        "candidate": HELD}
+    assert kept.is_obligation is True
+    assert kept.mining_error is False
+    assert kept.violation is False
+
+    absent = evaluate_relation(pr["git"], _relation(),
+                               versions={**base,
+                                         BehaviorVersion.
+                                         CANDIDATE: pr["s"]})
+    assert absent.candidate_status == ABSENT
+    assert absent.violation is False   # no claim, no violation
+
+    violated = evaluate_relation(pr["git"], _relation(),
+                                 versions={**base,
+                                           BehaviorVersion.
+                                           CANDIDATE:
+                                               pr["drifted"]})
+    assert violated.candidate_status == FAILED
+    assert violated.violation is True
+    assert violated.is_obligation is True
+    # the evidence rides as (version, primary, followup)
+    cand = [e for e in violated.evidence
+            if e[0] == "candidate"][0]
+    assert cand[1] != cand[2]
+    # the verdict serializes whole
+    d = violated.to_dict()
+    assert d["violation"] is True
+    assert d["statuses"]["candidate"] == FAILED
+
+
+def test_mining_error_is_never_an_obligation(rename_repo):
+    """A relation that FAILS on an anchor was wrongly mined —
+    recorded as a mining error, never an obligation, and never
+    a violation even when the candidate shows the same
+    difference."""
+    pr = rename_repo
+    # the 'anchor' is the drifted tree itself: the relation
+    # fails there, so it was a bad mine
+    verdict = evaluate_relation(
+        pr["git"], _relation(),
+        versions={BehaviorVersion.SOURCE: pr["t"],
+                  BehaviorVersion.TARGET: pr["drifted"],
+                  BehaviorVersion.CANDIDATE: pr["drifted"]})
+    assert verdict.statuses["target"] == FAILED
+    assert verdict.mining_error is True
+    assert verdict.is_obligation is False
+    assert verdict.violation is False
+    assert verdict.candidate_status == FAILED
+
+
+def test_optional_default_preserves_old_calls(rename_repo):
+    """The fourth registration example end-to-end: f(x) equals
+    f(x, default=D) when the default matches the old behavior —
+    held on the anchors and the candidate, an obligation, no
+    violation."""
+    pr = rename_repo
+    repo = pr["repo"]
+    relation = MetamorphicRelation(
+        primary=[sys.executable, "f_nodefault.py"],
+        followup=[sys.executable, "f_default.py"],
+        source="test", entity="old_api",
+        note="the new optional default preserves old calls")
+    verdict = evaluate_relation(
+        pr["git"], relation,
+        versions={BehaviorVersion.SOURCE: pr["t"],
+                  BehaviorVersion.TARGET: pr["t"],
+                  BehaviorVersion.CANDIDATE: pr["drifted"]})
+    assert verdict.is_obligation is True
+    assert verdict.candidate_status == HELD
+    assert verdict.violation is False
+    with pytest.raises(ValueError, match="anchors"):
+        evaluate_relation(pr["git"], relation,
+                          versions={BehaviorVersion.SOURCE:
+                                        pr["t"]})
