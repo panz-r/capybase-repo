@@ -169,3 +169,62 @@ def probe_repair_profile(client, model, *, trials: int = 1) \
                 pass
         scores[name] = passed / max(1, trials)
     return RepairProfile(**scores)
+
+
+#: M10-15: the ladder's SYNTHESIS rungs in legacy order (the
+#: tie order). The chooser (rung 1) is NOT here — selection is
+#: DATAFLOW-first: it feeds the synthesis rungs their candidate
+#: and P71's routing gate still governs it. Freeform (rung 5)
+#: is NOT here — structurally LAST, the guaranteed fallback.
+SYNTHESIS_RUNGS = ("template_fill", "typed_plan",
+                   "replace_region")
+
+#: rung -> the calibrated subtask it depends on
+RUNG_SUBTASK = {"chooser": "candidate_selection",
+                "template_fill": "strict_json",
+                "typed_plan": "typed_plan",
+                "replace_region": "exact_span"}
+
+
+def order_rungs(profile: RepairProfile) -> "tuple[tuple, list]":
+    """M10-15: order the synthesis rungs by calibrated
+    reliability DESCENDING (strongest first); ties keep the
+    legacy ladder order (a stable sort — deterministic);
+    freeform stays last and the chooser stays first by
+    structure, not by score. Returns (ordered, ranking) — the
+    ranking rides the journal so the ordering is re-derivable.
+    ORDERING ONLY: every rung still runs its unchanged
+    guards, and a decline falls through exactly as before."""
+    subtask = {"template_fill": profile.strict_json,
+               "typed_plan": profile.typed_plan,
+               "replace_region": profile.exact_span}
+    ordered = sorted(SYNTHESIS_RUNGS,
+                     key=lambda r: -subtask[r])
+    ranking = [{"rung": r, "subtask": RUNG_SUBTASK[r],
+                "score": subtask[r]} for r in ordered]
+    return tuple(ordered), ranking
+
+
+def profile_from_json(text: str) -> "RepairProfile | None":
+    """M10-15's injection seam: a JSON dict carrying the five
+    subtask scores becomes a profile directly (the evaluation
+    posture — synthetic profiles without probe calls). None
+    on anything else (the caller journals the decline — a
+    silent fail-open is the law's violation)."""
+    try:
+        d = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    try:
+        return RepairProfile(
+            candidate_selection=float(
+                d["candidate_selection"]),
+            strict_json=float(d["strict_json"]),
+            typed_plan=float(d["typed_plan"]),
+            exact_span=float(d["exact_span"]),
+            multi_edit_atomic=float(
+                d["multi_edit_atomic"]))
+    except (KeyError, TypeError, ValueError):
+        return None

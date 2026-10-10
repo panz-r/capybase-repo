@@ -27023,8 +27023,33 @@ class Orchestrator:
         if cached is not None:
             return cached
         import os as _os
-        if _os.environ.get("CAPYBASE_REPAIR_CALIBRATION", "") != "1":
-            return None, None
+        _raw = _os.environ.get("CAPYBASE_REPAIR_CALIBRATION", "")
+        if _raw != "1":
+            if not _raw:
+                return None, None
+            # M10-15's injection seam: the env carrying a JSON
+            # profile (the evaluation posture — synthetic
+            # profiles, zero probe calls). Garbled -> the
+            # journaled decline (never a silent fail-open)
+            from capybase.repair_calibration import (
+                profile_from_json)
+            injected = profile_from_json(_raw)
+            if injected is None:
+                self._repair_calibration_cache = (None, None)
+                self.journal.emit(
+                    "causal_repair_calibration",
+                    {"source": "injected", "loaded": False,
+                     "error": "unparseable profile JSON"},
+                    step_index=self.step)
+                return None, None
+            routing = injected.routing()
+            self._repair_calibration_cache = (injected, routing)
+            self.journal.emit(
+                "causal_repair_calibration",
+                {"profile": injected.as_dict(),
+                 "routing": routing, "source": "injected"},
+                step_index=self.step)
+            return injected, routing
         client = getattr(getattr(self, "resolution_engine", None),
                          "client", None)
         profile = routing = None
@@ -27348,27 +27373,51 @@ class Orchestrator:
         # prerequisite subtask is unreliable is SKIPPED (the calls go
         # to the rungs the model can actually do); rung 5 is always
         # available. Un-calibrated (the default): every rung runs.
+        # M10-15: the profile also ORDERS the synthesis rungs —
+        # strongest first (ties keep this legacy order; freeform
+        # structurally last; the chooser dataflow-first). ORDERING
+        # ONLY: the rung numbers, guards, and fall-through are
+        # unchanged; calibration never touches acceptance authority.
         _profile, routing = self._repair_calibration()
         routing = routing or {}
-        # --- rung 2: fill a deterministic template's parameter ----------
-        if routing.get("template_fill", True):
-            filled = self._model_template_fill(cluster, graph, diag,
-                                               cand_texts, client)
-            if filled:
-                return filled
-        # --- rung 3: the bounded typed kinds (FREEFORM withheld) --------
+        if _profile is not None:
+            from capybase.repair_calibration import order_rungs
+            ordered, ranking = order_rungs(_profile)
+            try:
+                self.journal.emit(
+                    "model_task_order",
+                    {"ordered": list(ordered), "ranking": ranking,
+                     "source": "calibration"},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001 — journaling best-effort
+                pass
+        else:
+            ordered = ("template_fill", "typed_plan",
+                       "replace_region")
         typed_only = tuple(k for k in TYPED_KINDS if k != "FREEFORM")
-        if routing.get("typed_plan", True):
-            got = attempt(3, "typed_plan", typed_only,
-                          note=RUNG_NOTES["typed"])
-            if got:
-                return got
-        # --- rung 4: exact REPLACE_REGION operations ---------------------
-        if routing.get("replace_region", True):
-            got = attempt(4, "replace_region", ("REPLACE_REGION",),
-                          note=RUNG_NOTES["replace_region"])
-            if got:
-                return got
+        for _rung_name in ordered:
+            if _rung_name == "template_fill":
+                # --- rung 2: fill a template's parameter ---------------
+                if routing.get("template_fill", True):
+                    filled = self._model_template_fill(
+                        cluster, graph, diag, cand_texts, client)
+                    if filled:
+                        return filled
+            elif _rung_name == "typed_plan":
+                # --- rung 3: the bounded typed kinds -------------------
+                if routing.get("typed_plan", True):
+                    got = attempt(3, "typed_plan", typed_only,
+                                  note=RUNG_NOTES["typed"])
+                    if got:
+                        return got
+            elif _rung_name == "replace_region":
+                # --- rung 4: exact REPLACE_REGION operations -----------
+                if routing.get("replace_region", True):
+                    got = attempt(4, "replace_region",
+                                  ("REPLACE_REGION",),
+                                  note=RUNG_NOTES["replace_region"])
+                    if got:
+                        return got
         # --- rung 5: whole-file FREEFORM (the budgeted last resort,
         # no prerequisite — routing() always allows it) ------------------
         return attempt(5, "freeform", ("FREEFORM",),

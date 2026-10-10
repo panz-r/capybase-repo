@@ -215,3 +215,209 @@ def test_default_off_never_probes(tmp_path, monkeypatch):
     assert len(client.prompts) == 1    # the repair ask only
     profile, routing = orch._repair_calibration()
     assert profile is None and routing is None
+
+
+# ---------------- M10-15: task order by calibration ----------------
+
+def _profile_json(*, sel=0.9, strict=0.6, typed=0.7, span=0.9,
+                  multi=0.5):
+    return json.dumps({
+        "candidate_selection": sel, "strict_json": strict,
+        "typed_plan": typed, "exact_span": span,
+        "multi_edit_atomic": multi})
+
+
+_REPLACE_ANSWER = json.dumps({
+    "kind": "REPLACE_REGION", "file": "caller.py",
+    "old_text": "connect('h')", "new_text": "connect('h', 8080)",
+    "rationale": "the new port"})
+
+
+def _recording_orch(tmp_path, answers):
+    from tests.test_model_ladder import _RecordingClient, _orch
+    client = _RecordingClient(list(answers))
+    return _orch(tmp_path, client), client
+
+
+def _journal_recorder(orch):
+    events = []
+    orig = orch.journal.emit
+
+    def rec(et, payload, **kw):
+        events.append((et, payload))
+        return orig(et, payload, **kw)
+
+    orch.journal.emit = rec
+    return events
+
+
+def test_the_strongest_rung_asks_first(tmp_path, monkeypatch):
+    """M10-15's core witness: ALL rungs above the floor (no
+    gating — only the ORDER differs), span strongest -> the
+    REPLACE_REGION ask happens FIRST and wins: ONE repair ask
+    (the legacy order would burn one typed ask first), the
+    model_task_order event rides with its ranking, and ZERO
+    probe asks happen (the injected profile skips probing)."""
+    monkeypatch.setenv("CAPYBASE_REPAIR_CALIBRATION",
+                       _profile_json(strict=0.6, typed=0.7,
+                                     span=0.9))
+    from tests.test_model_ladder import _shape
+    g, cluster, diags, texts, targets = _shape()
+    orch, client = _recording_orch(tmp_path, [_REPLACE_ANSWER])
+    events = _journal_recorder(orch)
+    apps = orch._causal_model_repair(cluster, g, diags, texts,
+                                     targets)
+    assert len(apps) == 1
+    assert apps[0].mechanism == "typed_REPLACE_REGION"
+    asks = [p for p in client.prompts if "NOT a re-merge" in p]
+    assert len(asks) == 1                       # span ran FIRST
+    # the rung-4 ask's own note (REPLACE_REGION only, VERBATIM
+    # quoting) — NOT rung 3's ("FREEFORM is NOT available")
+    assert "VERBATIM" in asks[0]
+    assert "FREEFORM is NOT available" not in asks[0]
+    assert not any("Which fruit" in p or "Quote-and-replace" in p
+                   for p in client.prompts)     # no probes
+    order_events = [p for et, p in events
+                    if et == "model_task_order"]
+    assert order_events and order_events[0]["source"] == \
+        "calibration"
+    assert order_events[0]["ordered"] == [
+        "replace_region", "typed_plan", "template_fill"]
+    assert [r["score"] for r in
+            order_events[0]["ranking"]] == [0.9, 0.7, 0.6]
+
+
+def test_the_order_flips_with_the_profile(tmp_path, monkeypatch):
+    """Two synthetic profiles -> different orderings: typed
+    strongest -> the TYPED ask happens first (its UPDATE_CALL
+    vocabulary), declines the REPLACE answer, and the second
+    ask (the span rung) applies it — TWO asks, same result."""
+    monkeypatch.setenv("CAPYBASE_REPAIR_CALIBRATION",
+                       _profile_json(strict=0.6, typed=0.9,
+                                     span=0.7))
+    from tests.test_model_ladder import _shape
+    g, cluster, diags, texts, targets = _shape()
+    orch, client = _recording_orch(
+        tmp_path, [_REPLACE_ANSWER, _REPLACE_ANSWER])
+    events = _journal_recorder(orch)
+    apps = orch._causal_model_repair(cluster, g, diags, texts,
+                                     targets)
+    assert len(apps) == 1
+    assert apps[0].mechanism == "typed_REPLACE_REGION"
+    asks = [p for p in client.prompts if "NOT a re-merge" in p]
+    # REPLACE_REGION is IN the typed vocabulary, so the typed
+    # rung accepts it directly: ONE ask, and its note is
+    # rung 3's ("FREEFORM is NOT available") — the typed rung
+    # ran FIRST (under span-first it is rung 4's VERBATIM ask)
+    assert len(asks) == 1
+    assert "FREEFORM is NOT available" in asks[0]
+    order_events = [p for et, p in events
+                    if et == "model_task_order"]
+    assert order_events[0]["ordered"] == [
+        "typed_plan", "replace_region", "template_fill"]
+
+
+def test_a_constrained_decline_still_reaches_freeform(
+        tmp_path, monkeypatch):
+    """Every synthesis subtask below the floor (the routing
+    gates them all off) — the walk still reaches FREE SYNTHESIS
+    (structurally last, always allowed) with ONE ask, and the
+    ordering event still rides (the ordered list names rungs
+    the gates then skip)."""
+    monkeypatch.setenv("CAPYBASE_REPAIR_CALIBRATION",
+                       _profile_json(strict=0.2, typed=0.2,
+                                     span=0.2))
+    from tests.test_model_ladder import _shape
+    g, cluster, diags, texts, targets = _shape()
+    orch, client = _recording_orch(tmp_path, [json.dumps({
+        "kind": "FREEFORM", "file": "caller.py",
+        "code": "out = connect('h', 8080)\n",
+        "rationale": "x"})])
+    events = _journal_recorder(orch)
+    apps = orch._causal_model_repair(cluster, g, diags, texts,
+                                     targets)
+    assert len(apps) == 1
+    assert apps[0].mechanism == "typed_FREEFORM"
+    asks = [p for p in client.prompts if "NOT a re-merge" in p]
+    assert len(asks) == 1                        # freeform only
+    assert any(et == "model_task_order" for et, _ in events)
+
+
+def test_ordering_only_never_acceptance_authority(
+        tmp_path, monkeypatch):
+    """The SAME answer under BOTH orderings produces the
+    IDENTICAL application (same mechanism, same operations)
+    — calibration changed the ask order and nothing else:
+    the rung numbering, guards, and fall-through are
+    unchanged."""
+    from tests.test_model_ladder import _shape
+    results = []
+    for prof in (_profile_json(strict=0.6, typed=0.7, span=0.9),
+                 _profile_json(strict=0.6, typed=0.9, span=0.7)):
+        monkeypatch.setenv("CAPYBASE_REPAIR_CALIBRATION", prof)
+        g, cluster, diags, texts, targets = _shape()
+        orch, client = _recording_orch(
+            tmp_path, [_REPLACE_ANSWER, _REPLACE_ANSWER])
+        apps = orch._causal_model_repair(cluster, g, diags,
+                                         texts, targets)
+        results.append((apps[0].mechanism, apps[0].file,
+                        apps[0].new_text, apps[0].rewrites,
+                        apps[0].changed_lines))
+    assert results[0] == results[1]
+    # NOTE: under both orders the first-asked synthesis rung
+    # accepts the REPLACE answer, so the ASK COUNT is 1 in
+    # both — the differing rung is proven by each witness's
+    # note marker above; here the APPLICATION is the claim
+
+
+def test_the_module_ordering_rules(tmp_path):
+    """order_rungs: strongest first; TIES keep the legacy
+    ladder order (deterministic); freeform and the chooser
+    are NEVER in the ordering (freeform structurally last,
+    selection dataflow-first — the recorded interpretation)."""
+    from capybase.repair_calibration import (
+        RepairProfile, SYNTHESIS_RUNGS, order_rungs,
+        profile_from_json)
+    assert SYNTHESIS_RUNGS == ("template_fill", "typed_plan",
+                               "replace_region")
+    ties = RepairProfile(0.1, 0.5, 0.5, 0.9, 0.5)
+    ordered, ranking = order_rungs(ties)
+    assert ordered == ("replace_region", "template_fill",
+                       "typed_plan")   # the tie keeps legacy
+    assert [r["score"] for r in ranking] == [0.9, 0.5, 0.5]
+    assert "freeform" not in ordered and "chooser" not in ordered
+    # the two-profile flip, module level
+    a, _ = order_rungs(RepairProfile(0.1, 0.6, 0.7, 0.9, 0.5))
+    b, _ = order_rungs(RepairProfile(0.1, 0.6, 0.9, 0.7, 0.5))
+    assert a != b
+    # the injection seam: full shape loads, partial refuses
+    assert profile_from_json(_profile_json()) is not None
+    assert profile_from_json('{"typed_plan": 0.5}') is None
+
+
+def test_the_garbled_injection_declines_observably(
+        tmp_path, monkeypatch):
+    """A non-'1', non-JSON env value: the decline is JOURNALED
+    (never a silent fail-open) and the ladder runs the legacy
+    order (every rung ungated)."""
+    monkeypatch.setenv("CAPYBASE_REPAIR_CALIBRATION",
+                       "not-json-at-all")
+    from tests.test_model_ladder import _shape
+    g, cluster, diags, texts, targets = _shape()
+    orch, client = _recording_orch(tmp_path, [
+        _REPLACE_ANSWER, _REPLACE_ANSWER])
+    events = _journal_recorder(orch)
+    apps = orch._causal_model_repair(cluster, g, diags, texts,
+                                     targets)
+    assert len(apps) == 1
+    # legacy order: the typed rung asks first (REPLACE_REGION
+    # is in its vocabulary, so it accepts immediately)
+    asks = [p for p in client.prompts if "NOT a re-merge" in p]
+    assert len(asks) == 1
+    assert "FREEFORM is NOT available" in asks[0]
+    declines = [p for et, p in events
+                if et == "causal_repair_calibration"]
+    assert declines == [{"source": "injected", "loaded": False,
+                         "error": "unparseable profile JSON"}]
+    assert not any(et == "model_task_order"
+                   for et, _ in events)
