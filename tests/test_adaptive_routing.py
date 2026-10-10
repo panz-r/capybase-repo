@@ -821,29 +821,41 @@ def test_the_nan_snapshot_degrades_at_load(tmp_path):
     run."""
     import shutil
 
-    snap = {"mechanisms": {
-        "docs_union": {"n": 6, "solve_rate": float("nan"),
-                       "median_wall_ms": 10, "p90_wall_ms": 10},
-        "list_union": {"n": 6, "solve_rate": 0.25,
-                       "median_wall_ms": 10, "p90_wall_ms": 10},
-    }, "global": {"n": 12, "solve_rate": 0.5,
-                  "p90_wall_ms": 10}}
-    snap_path = tmp_path / "nan-snapshot.json"
-    snap_path.write_text(json.dumps(snap), encoding="utf-8")
-    repo = tmp_path / "nan"
-    shutil.copytree(_authors_repo(tmp_path, "seed"), repo)
+    # BOTH non-finite spellings (the S29-370b doctrine: probe
+    # every tamper class) — a NaN solve_rate and an inf p90
+    refusals = []
+    for label, mech_over in (
+            ("nan-rate", {"solve_rate": float("nan")}),
+            ("inf-p90", {"p90_wall_ms": float("inf")})):
+        snap = {"mechanisms": {
+            "docs_union": {"n": 6, "solve_rate": 0.75,
+                           "median_wall_ms": 10,
+                           "p90_wall_ms": 10, **mech_over},
+            "list_union": {"n": 6, "solve_rate": 0.25,
+                           "median_wall_ms": 10,
+                           "p90_wall_ms": 10},
+        }, "global": {"n": 12, "solve_rate": 0.5,
+                      "p90_wall_ms": 10}}
+        snap_path = tmp_path / f"{label}-snapshot.json"
+        snap_path.write_text(json.dumps(snap), encoding="utf-8")
+        repo = tmp_path / label
+        shutil.copytree(
+            _authors_repo(tmp_path, f"seed-{label}"), repo)
+        cfg = _config(tmp_path)
+        cfg.policy_v1_snapshot = str(snap_path)
+        r = _drive(repo, cfg, routing="1")
+        evs = _events(r)
+        loads = [e["payload"] for e in evs
+                 if e["event_type"] == "policy_v1_load"]
+        assert loads == [{"loaded": False,
+                          "path": str(snap_path),
+                          "reason": "not a snapshot shape"}], label
+        assert not any(e["event_type"] == "routing_v1_shadow"
+                       for e in evs), label
+        refusals.append(repo)
+    # v0 authoritative, tree identical to the no-snapshot run
     repo2 = tmp_path / "plain"
     shutil.copytree(_authors_repo(tmp_path, "seed2"), repo2)
-
-    cfg = _config(tmp_path)
-    cfg.policy_v1_snapshot = str(snap_path)
-    r = _drive(repo, cfg, routing="1")
-    evs = _events(r)
-    loads = [e["payload"] for e in evs
-             if e["event_type"] == "policy_v1_load"]
-    assert loads == [{"loaded": False, "path": str(snap_path),
-                      "reason": "not a snapshot shape"}]
-    assert not any(e["event_type"] == "routing_v1_shadow"
-                   for e in evs)
     r2 = _drive(repo2, _config(tmp_path), routing="1")
-    assert _tree(repo) == _tree(repo2)
+    for repo in refusals:
+        assert _tree(repo) == _tree(repo2)
