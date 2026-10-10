@@ -263,7 +263,11 @@ _A_ASSIGN_RE = re.compile(
     # target t (the type group backtracks to None), and `int t = 1`
     # vs `long t = 2` carry DIFFERENT signatures -> declined (a type
     # change is not a value resolution).
-    r"(?:[A-Za-z_][\w]*(?:\s+[A-Za-z_][\w]*)*\s+)?"
+    r"(?:[A-Za-z_][\w]*(?:\s+[A-Za-z_][\w]*)*(?:\s*[*&]+)*\s+)?"  # [*&]: ptr/ref declarators
+    # (int* p = / Foo& r = — the S29-377b review probed them
+    # live: every one declined, the same defect one shape
+    # over; K&R glued-to-target `char *s` still declines —
+    # handling it means touching the target group itself)
     r"(?P<target>[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)"  # name or obj.field
     r"\s*(?::\s*[^=]+)?="  # optional type annotation, then =
 )

@@ -298,6 +298,24 @@ def test_typed_declarations_classify_s29_377():
     # a TYPE change is not a value resolution
     assert c("int t = 10;", "long t = 30;", "int t = 20;",
              "c") is None
+    # S29-377b (the review's live probe: every POINTER/REFERENCE
+    # form declined — the same escalate-on-value-splice defect
+    # one declarator shape over). Ptr-ness is semantic: a mixed
+    # signature (int* vs int) declines.
+    assert c("int* p = a;", "int* p = c;", "int* p = r;",
+             "c").target == "p"
+    assert c("Foo& r = a;", "Foo& r = c;", "Foo& r = r;",
+             "cpp").target == "r"
+    assert c("unsigned char* buf = 0;", "unsigned char* buf = 2;",
+             "unsigned char* buf = 1;", "cpp").target == "buf"
+    assert c("int** pp = a;", "int** pp = c;", "int** pp = r;",
+             "c").target == "pp"
+    assert c("int* p = a;", "int p = c;", "int* p = r;",
+             "c") is None
+    # RECORDED RESIDUAL: the K&R glued-to-target form declines
+    # (handling it means touching the target group itself)
+    assert c("char *s = a;", "char *s = c;", "char *s = r;",
+             "c") is None
     # the pre-existing shapes unchanged
     assert c("t = 10", "t = 30", "t = 20", "rust").target == "t"
     assert c("let mut x = 1;", "let mut x = 3;",
