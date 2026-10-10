@@ -449,3 +449,20 @@ def test_the_live_model_budget_gate(tmp_path):
     # the validations dimension is consult-ready, its
     # optional-validation wiring lands with the mechanisms
     # that consume it
+
+
+def test_the_final_gate_reservation_executable(tmp_path):
+    """THE RESERVATION, EXECUTABLE: a flow with the validation
+    budget EXHAUSTED (validations=0) still completes and its
+    mandatory gates still run — the budget never blocks them
+    (only the model mechanism's own eligibility consults it
+    today)."""
+    repo = _authors_repo(tmp_path, "reserve")
+    cfg = _config(tmp_path)
+    cfg.budget.validations = 0
+    r = _drive(repo, cfg, routing="1")
+    assert r.escalated is False
+    events = _events(r)
+    assert any(e["event_type"] == "tests_started" for e in events)
+    assert any(e["event_type"] == "tests_finished"
+               for e in events)
