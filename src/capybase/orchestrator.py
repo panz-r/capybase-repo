@@ -20880,6 +20880,56 @@ class Orchestrator:
         except Exception:  # noqa: BLE001 — shadow, best-effort
             pass
 
+    def _counterfactual_enabled(self) -> bool:
+        """M10-13: evaluation mode — the one-switch A/B (the
+        RP16 pattern) over features.counterfactual_shadow
+        (default False — the registration's "evaluation
+        mode"; the eval harness enables it)."""
+        import os as _os
+        env = _os.environ.get("CAPYBASE_COUNTERFACTUAL_SHADOW")
+        if env in ("0", "1"):
+            return env == "1"
+        return bool(getattr(self.config.features,
+                            "counterfactual_shadow", False))
+
+    def _counterfactual_shadow(self, unit, via: str,
+                               accepted_text) -> None:
+        """M10-13: journal what the whitelisted CHEAP
+        DETERMINISTIC alternatives WOULD HAVE PROPOSED against
+        the just-accepted resolution — the PURE proposers
+        only (the _try_* wrappers are never called: they run
+        the validation gauntlet, and the expensive validators
+        must never shadow-run). Never affects the real
+        candidate: pure text computation, nothing to roll
+        back by construction — and the pins prove it.
+
+        NO ELIGIBILITY GUARD — deliberately: M10-12's
+        never-ineligible doctrine governs RUNTIME proposals
+        (never propose RUNNING a config-disabled mechanism);
+        this is EVALUATION DATA from pure text functions, and
+        its most actionable row is exactly "the config-off
+        deterministic would have covered this acceptance" —
+        the enable-it evidence. The whitelist is the safety
+        boundary (pure proposers only)."""
+        if not self._counterfactual_enabled():
+            return
+        from capybase.counterfactual import PROPOSERS, shadow_rows
+        alts = [name for name in PROPOSERS if name != via]
+        if not alts:
+            return
+        rows = shadow_rows(unit, via=via,
+                           accepted_text=accepted_text,
+                           alternatives=alts)
+        if not rows:
+            return
+        self.journal.emit(
+            "counterfactual_shadow",
+            {"via": via, "alternatives": rows,
+             "state_key": self._routing_state_key(unit)},
+            step_index=self.step,
+            path=getattr(unit, "path", None),
+            unit_id=getattr(unit, "unit_id", None))
+
     def _v0_cascade_fn(self, choice: str):
         """v0's choice -> its cascade mechanism fn, NONE for a
         choice that is not an invocable cascade mechanism AT
@@ -23897,6 +23947,17 @@ class Orchestrator:
                     step_index=self.step, path=outcome.unit.path,
                     unit_id=outcome.unit.unit_id)
             except Exception:  # noqa: BLE001 — journaling best-effort
+                pass
+        # M10-13: the counterfactual shadow — on every
+        # ACCEPTANCE, the whitelisted pure proposers' what-
+        # would-B-have-done labels (evaluation mode; pure
+        # computation, the real candidate untouchable)
+        if decision == "accept" and candidate is not None:
+            try:
+                self._counterfactual_shadow(
+                    outcome.unit, mechanism,
+                    candidate.resolved_text)
+            except Exception:  # noqa: BLE001 — shadow, best-effort
                 pass
         return attempt
 

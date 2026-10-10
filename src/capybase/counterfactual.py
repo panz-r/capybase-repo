@@ -1,0 +1,173 @@
+"""M10-13 (S29-355's registration): CHEAP COUNTERFACTUAL
+SHADOW EXECUTION (evaluation mode) — when a mechanism accepts
+a unit's resolution, run the eligible CHEAP DETERMINISTIC
+alternatives' PURE PROPOSERS against the same texts and
+journal what each WOULD HAVE PROPOSED. Never affects the real
+candidate: the proposers are pure text computations (no unit
+mutation, no repo writes, no validation), so the
+"transactional rollback" is by CONSTRUCTION — there is
+nothing to roll back, and the pins prove it both at the
+module level and end to end.
+
+THE WHITELIST (small, by design): only mechanisms whose
+proposal seam is a PURE function in its own module —
+docs_union and list_union. The orchestrator's _try_*
+wrappers are NOT called (they run the validation gauntlet —
+the expensive validators the registration forbids
+shadow-running). empty_side_fragment, combination_search and
+source_portfolio have no pure proposer seam yet; recorded,
+not silently omitted.
+
+THE CLASSIFICATION (proposal-level, honest about what a pure
+proposal can know):
+- would_have_solved: the proposal is BYTE-IDENTICAL to the
+  text the pipeline actually ACCEPTED (and that acceptance
+  passed the full gauntlet) — B would have produced the same
+  answer through the same validation;
+- differs: the proposal changes the text but is not the
+  accepted answer — whether it would PASS validation is
+  unknowable without running validators (the whitelist
+  forbids it), so it is never laundered into "solved";
+- no_change: the proposal is the base text (nothing new);
+- declined: the proposer declined, with its reason.
+
+THE "SOMETIMES" (v1): every acceptance while enabled — the
+whitelist bounds the work (two pure text calls). M10-14
+replaces always with uncertainty-driven selection.
+
+THE ELIGIBILITY DOCTRINE (deliberate): no config-eligibility
+guard on the shadowed alternatives. M10-12's
+never-ineligible law governs RUNTIME proposals (never
+propose RUNNING what is configured off); this is evaluation
+data from pure functions, and the actionable row is exactly
+"the config-off deterministic would have covered this
+acceptance" — the enable-it evidence. The whitelist is the
+safety boundary.
+
+COVERAGE (v1, recorded not silent): the shadow fires at the
+_record_resolution_attempt accept seam — the tier mechanisms
+(docs/list union, empty_side, generated_file_side,
+def_site_race, convergence) and the model family. The reuse
+tiers' and manual-mode acceptances emit candidate_accepted
+directly and are OUTSIDE v1's shadow.
+
+THE PATH-DISJOINTNESS FACT: docs_union and list_union gate
+on disjoint path classes, so B-is-the-other-union
+would_have_solved never fires on real paths; the live
+witness class is a MODEL acceptance exactly equal to a
+(config-off) proposer's output — the cost signal.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+WOULD_HAVE_SOLVED = "would_have_solved"
+DIFFERS = "differs"
+NO_CHANGE = "no_change"
+DECLINED = "declined"
+
+#: the small whitelist: mechanism name -> pure proposer.
+#: Every entry MUST be a pure function
+#: (path, base, current, replayed) -> result with .text/.reason.
+PROPOSERS = {}
+
+
+def _register():
+    from capybase.docs_union import propose_docs_union
+    from capybase.list_union import propose_list_union
+    PROPOSERS["docs_union"] = propose_docs_union
+    PROPOSERS["list_union"] = propose_list_union
+
+
+_register()
+
+
+def _strip_one_nl(t: "str | None") -> "str | None":
+    """Remove at most ONE trailing newline (the splice-
+    coordinate artifact: marker-block units carry side texts
+    without trailing newlines, so a proposer's rejoin lacks
+    the newline a whole-block answer carries — the debug
+    loop's one-character find). ONE, never all: a blank-line
+    difference stays a difference."""
+    if t is None:
+        return None
+    return t[:-1] if t.endswith("\n") else t
+
+
+def _eq(a: "str | None", b: "str | None") -> bool:
+    return a == b or _strip_one_nl(a) == _strip_one_nl(b)
+
+
+def classify_proposal(proposed: "str | None", *,
+                      accepted_text: "str | None",
+                      base_text: "str | None") -> str:
+    """The proposal-level outcome vocabulary."""
+    if proposed is None:
+        return DECLINED
+    if _eq(proposed, accepted_text):
+        return WOULD_HAVE_SOLVED
+    if _eq(proposed, base_text):
+        return NO_CHANGE
+    return DIFFERS
+
+
+def unit_texts(unit) -> "tuple[str, str, str]":
+    """The (base, current, replayed) texts, mirroring the
+    _try_* wrappers' own diff3_refined-aware extraction (the
+    hunk-level view when the pipeline refined it)."""
+    md = getattr(unit, "structural_metadata", None) or {}
+    region = md.get("diff3_refined")
+    base_text = (region or {}).get("base") \
+        if isinstance(region, dict) else None
+    if base_text is None:
+        base_text = getattr(unit.base, "text", None) or ""
+    return (base_text,
+            getattr(unit.current, "text", None) or "",
+            getattr(unit.replayed, "text", None) or "")
+
+
+def shadow_rows(unit, *, via: str, accepted_text: "str | None",
+                alternatives) -> list:
+    """One row per whitelisted alternative: what B WOULD HAVE
+    proposed against the same texts. PURE — reads the unit's
+    texts, calls the whitelisted proposers, classifies.
+    ``alternatives`` is the caller's eligible-and-not-via
+    whitelist subset (the orchestrator applies the
+    config-eligibility guard; this module stays pure)."""
+    rows = []
+    base, cur, rep = unit_texts(unit)
+    path = str(getattr(unit, "path", "") or "")
+    for name in alternatives:
+        proposer = PROPOSERS.get(name)
+        if proposer is None:
+            continue
+        try:
+            result = proposer(path, base, cur, rep)
+            proposed = getattr(result, "text", None)
+            reason = getattr(result, "reason", None)
+        except Exception as exc:  # noqa: BLE001 — one bad
+            # proposer must never break the flow; the row
+            # records the error honestly
+            proposed, reason = None, \
+                f"{type(exc).__name__}: {exc}"[:120]
+        outcome = classify_proposal(
+            proposed, accepted_text=accepted_text,
+            base_text=base)
+        row = {"mechanism": name,
+               "proposal_outcome": outcome}
+        if outcome in (WOULD_HAVE_SOLVED, NO_CHANGE) \
+                and proposed != (
+                        accepted_text if outcome ==
+                        WOULD_HAVE_SOLVED else base_text):
+            # equality held only across the one-newline
+            # normalization — named, never silent
+            row["normalized_newline"] = True
+        if reason is not None:
+            row["reason"] = str(reason)
+        if proposed is not None:
+            row["proposal_digest"] = hashlib.sha256(
+                proposed.encode("utf-8",
+                                errors="replace")).hexdigest()[:16]
+        rows.append(row)
+    return rows

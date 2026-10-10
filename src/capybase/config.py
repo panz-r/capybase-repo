@@ -1575,6 +1575,13 @@ class FeaturesConfig(BaseModel):
     #: duplicate). CAPYBASE_ADAPTIVE_ROUTING=0 is the true
     #: fixed-pipeline fallback.
     adaptive_routing: bool = True
+    #: M10-13: the CHEAP COUNTERFACTUAL SHADOW (evaluation
+    #: mode — the registration's own word): on every
+    #: acceptance, journal what the whitelisted pure
+    #: proposers WOULD HAVE PROPOSED. Default OFF in normal
+    #: flows; the eval harness enables it.
+    #: CAPYBASE_COUNTERFACTUAL_SHADOW=0/1 is the one-switch A/B.
+    counterfactual_shadow: bool = False
 
 
 class BudgetConfig(BaseModel):

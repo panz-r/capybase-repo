@@ -17,9 +17,16 @@ THE RULES (v1, all derivable today):
   superseded (the unit's final via differs);
 - unknown: every attempt in an ESCALATED session (the
   counterfactual is unknowable offline);
-- marginal_contribution / redundant: RESERVED — they need
-  would-have evidence (M10-13's counterfactual shadows);
-  asserting them from schedule alone would be the guess the
+- marginal_contribution / redundant: RESERVED as a pair
+  until M10-13's counterfactual shadows arrived — REDUNDANT
+  is now DERIVED (a solved-and-final attempt whose unit's
+  counterfactual_shadow shows a whitelisted alternative
+  WOULD_HAVE_SOLVED the same acceptance — equivalent-
+  sufficient, at least one of the pair is redundant);
+  MARGINAL stays reserved: whether a DIFFERING proposal
+  would have passed validation is unknowable without
+  shadow-running the validators, which the whitelist forbids.
+  Asserting either from schedule alone would be the guess the
   registration forbids.
 """
 
@@ -46,12 +53,28 @@ def _via_matches(via: str, mechanism: str) -> bool:
     return mechanism == "llm" and "llm" in via
 
 
+def _via_family_matches(a: str, b: str) -> bool:
+    """Two via labels name the same contributor — exact, or
+    both members of the LLM family (plain_llm /
+    history_augmented_llm / ...; the counterfactual event's
+    via records the task label verbatim)."""
+    if a == b:
+        return True
+    return "llm" in a and "llm" in b
+
+
 def label_attempts(attempts: list[dict], acceptances: list[dict],
-                   final_result: str) -> list[dict]:
+                   final_result: str,
+                   counterfactuals: "list[dict] | None" = None) \
+        -> list[dict]:
     """Label one session's attempt rows. ``acceptances`` are
     the session's candidate_accepted payloads (in order);
     the unit's FINAL contributor is its last acceptance's
-    ``via`` (a later acceptance supersedes earlier ones)."""
+    ``via`` (a later acceptance supersedes earlier ones).
+    ``counterfactuals`` are the session's counterfactual_shadow
+    payloads (M10-13) — a solved-and-final attempt whose unit
+    shows a whitelisted alternative WOULD_HAVE_SOLVED is
+    REDUNDANT (equivalent-sufficient), not unique."""
     if final_result == "escalated":
         # the no-guess law: the counterfactual is unknowable
         return [{**a, "contribution": UNKNOWN}
@@ -63,12 +86,31 @@ def label_attempts(attempts: list[dict], acceptances: list[dict],
         via = str(acc.get("via") or "")
         if key and via:
             final_via[key] = via
+    # per unit: did a whitelisted alternative provably cover
+    # an acceptance? Only events whose via names the unit's
+    # FINAL contributor count (a superseded acceptance's
+    # counterfactual describes a text a later mechanism
+    # replaced — honest data about that moment, not about
+    # the final answer)
+    covered: dict[str, bool] = {}
+    for cf in counterfactuals or []:
+        key = str(cf.get("unit_id") or cf.get("path") or "")
+        if not key or not _via_family_matches(
+                str(cf.get("via") or ""),
+                final_via.get(key, "")):
+            continue
+        for alt in cf.get("alternatives") or []:
+            if isinstance(alt, dict) and alt.get(
+                    "proposal_outcome") == "would_have_solved":
+                covered[key] = True
     labeled = []
     for a in attempts:
         unit_key = str(a.get("unit_id") or a.get("path") or "")
         if a.get("outcome") == "solved" and _via_matches(
                 final_via.get(unit_key, ""), a.get("mechanism")):
-            labeled.append({**a, "contribution": UNIQUE})
+            labeled.append({**a, "contribution": (
+                REDUNDANT if covered.get(unit_key)
+                else UNIQUE)})
         else:
             # a decline produced nothing used; a solve whose
             # unit's final acceptance names another mechanism
@@ -99,6 +141,7 @@ def fold_contributions(roots) -> dict:
                 continue
             seen_dirs.add(journal.parent)
             attempts, acceptances = [], []
+            counterfactuals = []
             kinds = set()
             for line in journal.read_text(
                     encoding="utf-8",
@@ -121,6 +164,11 @@ def fold_contributions(roots) -> dict:
                                          "session_id"),
                                      "unit_id": ev.get("unit_id"),
                                      "path": ev.get("path")})
+                elif et == "counterfactual_shadow":
+                    counterfactuals.append({
+                        **(ev.get("payload") or {}),
+                        "unit_id": ev.get("unit_id"),
+                        "path": ev.get("path")})
                 elif et == "candidate_accepted":
                     # THE REVIEW'S FIND: real acceptance payloads
                     # carry NO unit_id/path (they ride the event's
@@ -142,6 +190,7 @@ def fold_contributions(roots) -> dict:
                             for a in attempts)
             else:
                 rows.extend(label_attempts(
-                    attempts, acceptances, final))
+                    attempts, acceptances, final,
+                    counterfactuals=counterfactuals))
     return {"rows": rows, "unreadable": unreadable,
             "sessions": len(seen_dirs)}
