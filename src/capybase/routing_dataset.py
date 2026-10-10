@@ -96,8 +96,7 @@ def fold_routing_dataset(roots) -> dict:
                     "session_id": sid,
                     "seq": seq,
                     "step": ev.get("step_index"),
-                    "path": str(p.get("mechanism") and
-                                ev.get("path") or ""),
+                    "path": str(ev.get("path") or ""),
                     "mechanism": str(p.get("mechanism") or ""),
                     "fingerprint": str(p.get("fingerprint")
                                        or ""),

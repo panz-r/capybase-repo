@@ -79,6 +79,9 @@ def test_the_dataset_rows_and_counts(tmp_path):
                for r in rows)
     assert rows[1]["progress_delta"] == 1
     assert rows[2]["model_calls"] == 1
+    assert all(r["path"] == "f.py" for r in rows)  # the
+    # S29-364b find: the first cut's path was a mangled
+    # and/or chain that worked by accident; now asserted
 
 
 def test_byte_identical_rerun_and_dedup(tmp_path):
