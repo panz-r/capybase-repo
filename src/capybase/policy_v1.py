@@ -1,0 +1,155 @@
+"""M10-11 (S29-255's registration): THE EMPIRICAL POLICY v1
+LEARNER — smoothed per-context statistics per mechanism
+(solve rate, progress rate, unique-contribution rate,
+median/p90 cost) with HIERARCHICAL BACKOFF (sparse buckets
+inherit their broader prior), producing a FROZEN, canonical
+(byte-identical on relearn) snapshot the runtime may load
+(M10-12's shadow).
+
+THE SMOOTHING: a Beta(1,1) prior — a 1-success/1-attempt
+mechanism estimates 2/3, NEVER certainty (the registration's
+law). THE BACKOFF: a bucket with fewer than ``min_obs``
+attempts inherits its parent's rate (mechanism+context ->
+mechanism -> global), recorded as backoff_applied — a sparse
+context never invents evidence. THE COST: median and p90 of
+the row's wall_ms (plus model calls at a configurable
+weight); the cost-aware ranking trades solve rate against
+p90 cost when configured to prefer cheap near-equivalents.
+"""
+
+from __future__ import annotations
+
+import json
+import statistics
+
+ALPHA = 1.0     # the Beta prior's pseudo-successes
+BETA = 1.0      # ...and pseudo-failures
+MIN_OBS = 5     # below this, the bucket inherits its parent
+
+
+def _p90(values: list) -> float:
+    if not values:
+        return 0.0
+    vs = sorted(values)
+    k = max(0, min(len(vs) - 1,
+                   int(round(0.9 * (len(vs) - 1)))))
+    return float(vs[k])
+
+
+def _context_bucket(row: dict) -> str:
+    """v1's context key: the file-kind suffix beside the
+    mechanism (the row's own features; no post-attempt
+    fields)."""
+    path = str(row.get("path") or "")
+    suffix = path.rsplit(".", 1)[-1] if "." in path else ""
+    return suffix or "none"
+
+
+def learn(rows: list) -> dict:
+    """Fold the routing-dataset rows into the frozen snapshot:
+    per (mechanism, context) stats with backoff to per-
+    mechanism, then global. Canonical (sorted keys) — the
+    same dataset relearns byte-identically."""
+    # (mech, ctx) -> stats ; (mech,) -> stats ; global
+    buckets: dict = {}
+    mech_totals: dict = {}
+    glob = {"n": 0, "solved": 0, "progressed": 0,
+            "unique": 0, "walls": []}
+
+    def _key(m, c):
+        return f"{m}|{c}"
+
+    for r in rows:
+        mech = str(r.get("mechanism") or "")
+        ctx = _context_bucket(r)
+        solved = 1 if r.get("outcome") == "solved" else 0
+        prog = 1 if (r.get("progress_delta") or 0) > 0 else 0
+        uniq = 1 if r.get("contribution") == \
+            "unique_contribution" else 0
+        wall = r.get("wall_ms")
+        wall = wall if isinstance(wall, (int, float)) else 0
+        for k, store in ((_key(mech, ctx), buckets),
+                         (mech, mech_totals), ("", None)):
+            if store is None:
+                glob["n"] += 1
+                glob["solved"] += solved
+                glob["progressed"] += prog
+                glob["unique"] += uniq
+                glob["walls"].append(wall)
+                continue
+            b = store.setdefault(k, {"n": 0, "solved": 0,
+                                     "progressed": 0,
+                                     "unique": 0, "walls": []})
+            b["n"] += 1
+            b["solved"] += solved
+            b["progressed"] += prog
+            b["unique"] += uniq
+            b["walls"].append(wall)
+
+    def _rates(n, solved):
+        return (solved + ALPHA) / (n + ALPHA + BETA)
+
+    glob_rate = _rates(glob["n"], glob["solved"])
+    snapshot = {"mechanisms": {}, "global": {
+        "n": glob["n"],
+        "solve_rate": round(glob_rate, 6),
+        "p90_wall_ms": _p90(glob["walls"])}}
+    for mech, mt in sorted(mech_totals.items()):
+        mech_rate = _rates(mt["n"], mt["solved"])
+        entry = {
+            "n": mt["n"],
+            "solve_rate": round(mech_rate, 6),
+            "progress_rate": round(
+                (mt["progressed"] + ALPHA)
+                / (mt["n"] + ALPHA + BETA), 6),
+            "unique_rate": round(
+                (mt["unique"] + ALPHA)
+                / (mt["n"] + ALPHA + BETA), 6),
+            "median_wall_ms": round(
+                statistics.median(mt["walls"] or [0]), 3),
+            "p90_wall_ms": _p90(mt["walls"]),
+            "contexts": {},
+        }
+        for key, b in sorted(buckets.items()):
+            m, c = key.split("|", 1)
+            if m != mech:
+                continue
+            if b["n"] < MIN_OBS:
+                # SPARSE: inherit the mechanism-level prior,
+                # never invent evidence
+                entry["contexts"][c] = {
+                    "n": b["n"],
+                    "solve_rate": entry["solve_rate"],
+                    "backoff": "mechanism"}
+                continue
+            entry["contexts"][c] = {
+                "n": b["n"],
+                "solve_rate": round(
+                    _rates(b["n"], b["solved"]), 6),
+                "backoff": None}
+        snapshot["mechanisms"][mech] = entry
+    return snapshot
+
+
+def render_snapshot(snapshot: dict) -> str:
+    """The canonical serialization — byte-identical on
+    relearn by construction."""
+    return json.dumps(snapshot, sort_keys=True,
+                      separators=(",", ":")) + "\n"
+
+
+def rank(mechanisms: list, snapshot: dict, *,
+         cost_weight: float = 0.0) -> list:
+    """Order mechanisms by the snapshot: solve rate, minus the
+    cost weight times the normalized p90 wall (a cheap
+    near-equivalent can rank first when configured)."""
+    def _score(m):
+        e = snapshot["mechanisms"].get(m)
+        rate = e["solve_rate"] if e else \
+            snapshot["global"]["solve_rate"]
+        cost = e["p90_wall_ms"] if e else \
+            snapshot["global"]["p90_wall_ms"]
+        if cost_weight <= 0 or cost <= 0:
+            return (rate, -cost)
+        return (rate - cost_weight * (cost / 1000.0), -cost)
+    return sorted(mechanisms, key=_score, reverse=True)

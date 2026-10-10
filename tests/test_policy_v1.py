@@ -1,0 +1,79 @@
+"""M10-11: the v1 learner — the synthetic A/B/C proofs (A
+1/1 never certain; sparse backs off; B > A under uncertainty;
+C before B cost-aware; byte-identical snapshots)."""
+
+from capybase.policy_v1 import learn, rank, render_snapshot
+
+
+def _rows():
+    rows = []
+    # A: 1 success / 1 attempt
+    rows.append({"mechanism": "A", "outcome": "solved",
+                 "path": "f.py", "wall_ms": 10,
+                 "contribution": "unique_contribution",
+                 "progress_delta": 0})
+    # B: 800 / 1000
+    for i in range(1000):
+        rows.append({"mechanism": "B",
+                     "outcome": "solved" if i < 800 else
+                     "declined",
+                     "path": "f.py", "wall_ms": 100,
+                     "contribution":
+                         "unique_contribution" if i < 800
+                     else "no_effect",
+                     "progress_delta": 0})
+    # C: 700 / 1000 but 100x cheaper
+    for i in range(1000):
+        rows.append({"mechanism": "C",
+                     "outcome": "solved" if i < 700 else
+                     "declined",
+                     "path": "f.py", "wall_ms": 1,
+                     "contribution":
+                         "unique_contribution" if i < 700
+                     else "no_effect",
+                     "progress_delta": 0})
+    return rows
+
+
+def test_a_is_not_certain_and_b_beats_it():
+    snap = learn(_rows())
+    a = snap["mechanisms"]["A"]["solve_rate"]
+    b = snap["mechanisms"]["B"]["solve_rate"]
+    assert a < 0.9                  # 1/1 is NOT certainty
+    assert a > 0.5                  # but the success counts
+    assert b > a                    # where uncertainty matters
+
+
+def test_sparse_contexts_back_off():
+    rows = _rows()
+    # a sparse (mechanism, context) bucket: 2 observations
+    rows += [{"mechanism": "B", "outcome": "solved",
+              "path": "f.rs", "wall_ms": 100,
+              "contribution": "no_effect",
+              "progress_delta": 0}] * 2
+    snap = learn(rows)
+    ctx = snap["mechanisms"]["B"]["contexts"]["rs"]
+    assert ctx["n"] == 2
+    assert ctx["backoff"] == "mechanism"
+    # the inherited rate IS the mechanism's rate
+    assert ctx["solve_rate"] == \
+        snap["mechanisms"]["B"]["solve_rate"]
+    # the dense context computed its own
+    assert snap["mechanisms"]["B"]["contexts"]["py"][
+        "backoff"] is None
+
+
+def test_c_ranks_before_b_cost_aware():
+    snap = learn(_rows())
+    plain = rank(["A", "B", "C"], snap)
+    assert plain[0] == "B"           # solve rate first
+    cheap = rank(["A", "B", "C"], snap, cost_weight=5.0)
+    assert cheap[0] == "C"           # the cheap near-equiv
+    # under a strong preference (the registration's "when
+    # configured to prefer" — a gentle weight keeps B)
+
+
+def test_byte_identical_snapshot():
+    r1 = render_snapshot(learn(_rows()))
+    r2 = render_snapshot(learn(_rows()))
+    assert r1 == r2 and r1.count("\n") == 1
