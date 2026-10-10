@@ -132,7 +132,7 @@ def build_manifest(root: Path, provider_name: str) -> dict:
     }
     manifest["manifest_id"] = "hm-" + _sha(json.dumps(
         manifest, sort_keys=True,
-        separators=(",", ":")).encode()).hexdigest()[:16]
+        separators=(",", ":")).encode())[:16]
     return manifest, snap_render
 
 
