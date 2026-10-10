@@ -765,3 +765,85 @@ def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
                                      "list_union"], label
             assert p["v1_choice"] in ("docs_union",
                                       "list_union"), label
+
+
+def test_the_budget_escalate_survives_an_emit_failure(tmp_path):
+    """S29-374 (the S29-371b-noted wart, probed live): the
+    escalate used to sit INSIDE the best-effort try at the
+    budget gate — an emit failure there swallowed it and
+    UN-BLOCKED the model (three model calls under a ZERO
+    budget, escalated=False). The budget law is the branch;
+    the journal is only its audit — an audit failure must
+    never re-eligible an exhausted mechanism."""
+    from tests.test_gate_parity import _value_conflict_repo
+    import capybase.journal as _J
+
+    repo = _value_conflict_repo(tmp_path, "budget-emit")
+    cfg = _config(tmp_path)
+    cfg.budget.model_calls = 0
+    client = _SpliceClient()
+    client.calls = 0
+    _orig = client.complete
+
+    def _counting(*a, **k):
+        client.calls += 1
+        return _orig(*a, **k)
+
+    client.complete = _counting
+    _emit = _J.Journal.emit
+
+    def _poisoned(self, event_type, payload=None, **fields):
+        bad = (event_type == "mechanism_considered"
+               and isinstance(payload, dict)
+               and payload.get("eligibility")
+               == "budget_exhausted")
+        if bad:
+            raise RuntimeError("journal exploded (the pin)")
+        return _emit(self, event_type, payload, **fields)
+
+    _J.Journal.emit = _poisoned
+    try:
+        report = _drive(repo, cfg, routing="1", client=client)
+    finally:
+        _J.Journal.emit = _emit
+    assert report.escalated, "the escalate MUST hold"
+    assert client.calls == 0, "the model must stay blocked"
+
+
+def test_the_nan_snapshot_degrades_at_load(tmp_path):
+    """S29-374 (the S29-372b-noted gap, probed live): a NaN
+    solve_rate passed the TYPE check, loaded, and ranked
+    garbage inside the shadow (11 v1 events on poisoned
+    keys — the S29-370b lie class: nothing crashes,
+    everything lies). The load check is FINITE now: the
+    snapshot degrades at load (journaled), v0 stays
+    authoritative, the tree is identical to the no-snapshot
+    run."""
+    import shutil
+
+    snap = {"mechanisms": {
+        "docs_union": {"n": 6, "solve_rate": float("nan"),
+                       "median_wall_ms": 10, "p90_wall_ms": 10},
+        "list_union": {"n": 6, "solve_rate": 0.25,
+                       "median_wall_ms": 10, "p90_wall_ms": 10},
+    }, "global": {"n": 12, "solve_rate": 0.5,
+                  "p90_wall_ms": 10}}
+    snap_path = tmp_path / "nan-snapshot.json"
+    snap_path.write_text(json.dumps(snap), encoding="utf-8")
+    repo = tmp_path / "nan"
+    shutil.copytree(_authors_repo(tmp_path, "seed"), repo)
+    repo2 = tmp_path / "plain"
+    shutil.copytree(_authors_repo(tmp_path, "seed2"), repo2)
+
+    cfg = _config(tmp_path)
+    cfg.policy_v1_snapshot = str(snap_path)
+    r = _drive(repo, cfg, routing="1")
+    evs = _events(r)
+    loads = [e["payload"] for e in evs
+             if e["event_type"] == "policy_v1_load"]
+    assert loads == [{"loaded": False, "path": str(snap_path),
+                      "reason": "not a snapshot shape"}]
+    assert not any(e["event_type"] == "routing_v1_shadow"
+                   for e in evs)
+    r2 = _drive(repo2, _config(tmp_path), routing="1")
+    assert _tree(repo) == _tree(repo2)

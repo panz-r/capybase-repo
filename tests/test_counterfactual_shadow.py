@@ -469,3 +469,60 @@ def test_the_hard_zero_cap(tmp_path):
     assert {x["reason"] for x in
             cfs[0]["not_shadowed"]} == {"session_cap"}
     assert len(cfs[0]["not_shadowed"]) == 2
+
+
+def test_the_sbcr_direct_accept_fires_the_shadow(tmp_path):
+    """S29-374 (S29-368b's recorded gap, probed live): sbcr's
+    accept emits candidate_accepted DIRECTLY — the seam never
+    saw its acceptances (combination_search solved, via=sbcr
+    accepted, ZERO counterfactual events under the switch).
+    The one-line call at the direct emitter: the addition
+    shape solves through sbcr and the journal carries the
+    proposers' rows; the switch off -> nothing; the tree is
+    identical either way (the shadow never acts)."""
+    from tests.conftest import git
+
+    def _addition_repo(name, tag):
+        r = tmp_path / name
+        r.mkdir()
+        git(r, "init", "-q", "-b", "main")
+        (r / "items.txt").write_text("")
+        git(r, "add", "-A"); git(r, "commit", "-qm", "S")
+        git(r, "checkout", "-q", "-b", "feat")
+        (r / "items.txt").write_text(f"c{tag}\nd{tag}\n")
+        git(r, "add", "-A"); git(r, "commit", "-qm", "R")
+        git(r, "checkout", "-q", "main")
+        (r / "items.txt").write_text(f"a{tag}\nb{tag}\n")
+        git(r, "add", "-A"); git(r, "commit", "-qm", "T")
+        git(r, "checkout", "-q", "feat")
+        return r
+
+    repo = _addition_repo("sbcr-on", 1)
+    repo_off = _addition_repo("sbcr-off", 1)
+    cfg = _config(tmp_path)
+    cfg.features.counterfactual_shadow = True
+    r = _drive(repo, cfg, client=_UnionClient())
+    evs = _events(r)
+    attempts = [(e["payload"]["mechanism"],
+                 e["payload"]["outcome"]) for e in evs
+                if e["event_type"] == "mechanism_attempt"]
+    assert attempts == [("combination_search", "solved")]
+    cf = [e["payload"] for e in evs
+          if e["event_type"] == "counterfactual_shadow"]
+    assert len(cf) == 1
+    assert cf[0]["via"] == "combination_search"
+    rows = {row["mechanism"]: row["proposal_outcome"]
+            for row in cf[0]["alternatives"]}
+    # both whitelisted proposers shadowed (the via is not one)
+    assert set(rows) == {"docs_union", "list_union"}
+    assert all(v in ("would_have_solved", "differs",
+                     "no_change", "declined")
+               for v in rows.values())
+    # the switch off -> the seam silent, the tree unchanged
+    cfg_off = _config(tmp_path)
+    cfg_off.features.counterfactual_shadow = False
+    r_off = _drive(repo_off, cfg_off, client=_UnionClient())
+    assert not any(e["event_type"] == "counterfactual_shadow"
+                   for e in _events(r_off))
+    assert (repo / "items.txt").read_text() \
+        == (repo_off / "items.txt").read_text()

@@ -50,13 +50,15 @@ _record_resolution_attempt accept seam — docs/list union,
 empty_side, generated_file_side, def_site_race,
 convergence_seed, and the model family. Every accept path
 that emits candidate_accepted DIRECTLY is OUTSIDE v1's
-shadow: sbcr (the midband tier — a real gap, the changelog
-probe caught it winning while docs_union declined at block
-granularity), the structural resolver, the reuse tiers, and
+shadow: sbcr (the midband tier — WAS a real gap until
+S29-374: the changelog probe caught it winning while
+docs_union declined at block granularity), the structural
+resolver, the reuse tiers, and
 manual mode. Extending the seam to a direct emitter is a
-one-line call plus its own witness pin — a later round's
-scope, recorded here so the learner's coverage is never
-overread.
+one-line call plus its own witness pin — sbcr's is WIRED
+(S29-374, the live-probed gap); the structural resolver, the
+reuse tiers, and manual mode remain unwired, recorded here so
+the learner's coverage is never overread.
 
 THE PATH-DISJOINTNESS FACT: docs_union and list_union gate
 on disjoint path classes, so B-is-the-other-union

@@ -8703,6 +8703,21 @@ class Orchestrator:
             path=unit.path,
             unit_id=unit.unit_id,
         )
+        # S29-368b's recorded gap, closed (S29-374): sbcr's
+        # accept is a DIRECT emitter — the M10-13 seam never
+        # saw its acceptances (probed live: combination_search
+        # solved, via=sbcr accepted, ZERO counterfactual
+        # events under the switch). The same one-line shadow
+        # call the acceptance recorder makes — evaluation
+        # mode, pure proposers, best-effort, never acts. The
+        # OTHER direct emitters (the structural resolver, the
+        # reuse tiers, manual mode) stay recorded in
+        # counterfactual.py's coverage note.
+        try:
+            self._counterfactual_shadow(
+                unit, "combination_search", cand.resolved_text)
+        except Exception:  # noqa: BLE001 — shadow, best-effort
+            pass
         return outcome
 
     def _try_test_gated_side(self, unit: ConflictUnit) -> UnitOutcome | None:
@@ -20834,10 +20849,20 @@ class Orchestrator:
         journal said loaded). A snapshot that loads but crashes
         rank disappears silently — the check makes the
         degradation happen ONCE, at load, where it is journaled.
-        bool is an int subclass and is refused (the house law)."""
+        bool is an int subclass and is refused (the house law).
+        FINITE TOO (S29-374, the S29-372b-noted gap, probed
+        live: a NaN solve_rate passed the type check, loaded,
+        and ranked garbage inside the shadow — the S29-370b lie
+        class, nothing crashes and everything lies; NaN/inf
+        now degrade at load like any other wrong shape — and
+        this closes the recorded tie-break residual, since a
+        poisoned snapshot can no longer reach rank at all)."""
+        import math as _math
+
         def _num(v) -> bool:
             return isinstance(v, (int, float)) \
-                and not isinstance(v, bool)
+                and not isinstance(v, bool) \
+                and _math.isfinite(v)
 
         try:
             mech = snap["mechanisms"]
@@ -21575,12 +21600,19 @@ class Orchestrator:
                     step_index=self.step,
                     path=getattr(unit, "path", None),
                     unit_id=getattr(unit, "unit_id", None))
-                outcome.escalated = True
-                outcome.reason = \
-                    "model-call budget exhausted"
-                return outcome
             except Exception:  # noqa: BLE001
                 pass
+            # THE ESCALATE SITS OUTSIDE THE TRY (S29-374, the
+            # S29-371b-noted wart, probed live: an emit failure
+            # here used to swallow the escalate and UN-BLOCK
+            # the model — three model calls under a zero
+            # budget). The budget law is the branch; the
+            # journal is only its audit — an audit failure
+            # must never re-eligible an exhausted mechanism
+            outcome.escalated = True
+            outcome.reason = \
+                "model-call budget exhausted"
+            return outcome
 
         # M10-4: the same selection point's v0 shadow — the
         # generic fallback tier chose the model path; v0 says
