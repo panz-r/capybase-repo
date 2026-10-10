@@ -26833,14 +26833,17 @@ class Orchestrator:
         import time as _time
         _gate_started = _time.monotonic()
         run = self._run_test_command(cmd, cwd=test_cwd)
-        # EF+: the test gate's charge (one launch, measured
-        # wall) — accounting rides the journal, never gates
+        # EF+: the test gate's charge (launches include the
+        # lock-retries — the true count, not a flat 1) —
+        # accounting rides the journal, never gates
         from capybase.cost_ledger import CostRecord
         self.cost_ledger.charge(CostRecord(
             mechanism="test_gate",
             wall_ms=int((_time.monotonic() - _gate_started)
                         * 1000),
-            process_launches=1), step=self.step)
+            process_launches=getattr(self,
+                                     "_last_gate_launches", 1)),
+            step=self.step)
         # The shipped-default command wasn't found and couldn't be auto-resolved
         # to one that exists (e.g. a Go/JS repo with no pytest and no cargo).
         # Treat it as "no test gate for this repo" rather than a hard failure:
@@ -27143,6 +27146,10 @@ class Orchestrator:
         backoff_seconds = 5.0
         for attempt in range(max_lock_retries + 1):
             run = self.tests.run(cmd, cwd=cwd)
+            # EF+: the gate's true launch count (retries included)
+            # — the charge site reads this (the _last_* stash
+            # family's pattern)
+            self._last_gate_launches = attempt + 1
             # s27-76: a PASSED run is never retried even if its output
             # text looks transient (a test named "*lock*" printed under -v)
             if run.passed or not run.verdict.is_transient \
