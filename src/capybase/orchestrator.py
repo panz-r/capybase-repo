@@ -21554,7 +21554,12 @@ class Orchestrator:
         if self._budget_blocks("model"):
             # M10-16: routed through the ONE stop path — the
             # structural reason journaled beside the considered
-            # event (escalate, NEVER accept)
+            # event (escalate, NEVER accept). NOTE (the
+            # review's correction): the sites pass the facts
+            # and journal the decision; no site BRANCHES on
+            # it — the branch conditions are each site's own
+            # structural check, and the decision layer is the
+            # auditable path, not a second gate
             self._stop_decision(
                 unit, eligible=("llm",), attempted=set(),
                 budget_exhausted=True, state_seen_before=False,
@@ -21653,6 +21658,14 @@ class Orchestrator:
                 and (_time.monotonic() - unit_start - _verify_time_accumulated - self._unit_verify_time) >= wall_budget
                 and (retry_count > 0 or critic_retry_count > 0)
             ):
+                # M10-16 (the review's find): routed — the
+                # BUDGET class, the WALL dimension of the same
+                # consult
+                self._stop_decision(
+                    unit, eligible=("llm",), attempted=set(),
+                    budget_exhausted=True,
+                    state_seen_before=False,
+                    cegis_cap_reached=False)
                 outcome.escalated = True
                 outcome.retry_count = retry_count
                 effective_elapsed = _time.monotonic() - unit_start - _verify_time_accumulated
@@ -21765,6 +21778,16 @@ class Orchestrator:
                                 # with a measured class-member split candidate when
                                 # one exists (the protobuf-0055 class).
                                 self._journal_class_member_candidate(unit)
+                                # M10-16 (the review's find):
+                                # routed — the NO_ELIGIBLE
+                                # class (the pre-construction
+                                # guard's sibling)
+                                self._stop_decision(
+                                    unit, eligible=(),
+                                    attempted=set(),
+                                    budget_exhausted=False,
+                                    state_seen_before=False,
+                                    cegis_cap_reached=False)
                                 outcome.escalated = True
                                 outcome.retry_count = retry_count
                                 outcome.reason = (
