@@ -20492,24 +20492,48 @@ class Orchestrator:
         import time as _time
 
         from capybase.mechanism_attempt import (
+            ALREADY_ATTEMPTED_SAME_STATE,
             OUTCOME_DECLINED,
             OUTCOME_ERROR,
             OUTCOME_SOLVED,
+            attempt_fingerprint,
             attempt_payload,
+            digest_of_strings,
+            routing_state_key,
             sides_digest,
-            state_fingerprint,
         )
+        # M10-2: the state's identity (content-derived; the
+        # mechanism deliberately absent) and the once-per-state
+        # law — a mechanism may not run twice against the
+        # identical state within this resolution invocation
+        state_key = self._routing_state_key(unit)
+        attempted = getattr(self, "_attempted_for_state", None)
+        if attempted is None:
+            attempted = {}
+            self._attempted_for_state = attempted
+        # the registry keys on THE STATE (a changed state is a
+        # different state — its mechanisms start fresh)
+        if name in attempted.get(state_key, ()):
+            # suppressed: NOT an invocation (no attempt event —
+            # the M10-1 law), journaled with M10-3's reason
+            # spelling, returns the cascade's decline
+            try:
+                self.journal.emit(
+                    "mechanism_suppressed",
+                    {"mechanism": name, "state_key": state_key,
+                     "reason": ALREADY_ATTEMPTED_SAME_STATE},
+                    step_index=self.step,
+                    path=getattr(unit, "path", None),
+                    unit_id=getattr(unit, "unit_id", None))
+            except Exception:  # noqa: BLE001 — best-effort
+                pass
+            return None
+        fingerprint = attempt_fingerprint(state_key, name)
         ledger_before = self.cost_ledger.totals()
         models_before = ledger_before["model_calls"]
         validations_before = self._validation_calls
         residuals_before = self._step_residual_count()
         obligations_before = self._unit_obligation_count(unit)
-        fingerprint = state_fingerprint(
-            step=self.step, unit_id=getattr(unit, "unit_id", ""),
-            path=getattr(unit, "path", ""),
-            sides_digest=sides_digest(unit),
-            resolved_so_far=self._step_units_resolved(),
-            mechanism=name)
         started = _time.monotonic()
         errored = False
         try:
@@ -20558,7 +20582,66 @@ class Orchestrator:
                 unit_id=getattr(unit, "unit_id", None))
         except Exception:  # noqa: BLE001 — journaling is best-effort
             pass
+        attempted.setdefault(state_key, set()).add(name)
         return result
+
+    def _routing_state_key(self, unit) -> str:
+        """M10-2: the routing state's identity at a selection
+        point — content-derived only, shared by the cascade
+        bracket and the LLM baseline (the same state must key
+        identically wherever it is observed)."""
+        from capybase.mechanism_attempt import (
+            digest_of_strings, routing_state_key,
+            sides_digest as _sd)
+        return routing_state_key(
+            step=self.step, unit_id=getattr(unit, "unit_id", ""),
+            path=getattr(unit, "path", ""),
+            sides_digest=_sd(unit),
+            residual_set_digest=self._step_residual_set_digest(),
+            obligations_digest=self._unit_obligations_digest(unit),
+            failures_digest=digest_of_strings(
+                getattr(self, "_current_unit_failures", None)
+                or ()))
+
+    def _step_residual_set_digest(self) -> str:
+        """The residual SET's identity (M10-2): the unresolved
+        units' ids + side digests — stronger than the count
+        (a swap among equals changes the key; the count would
+        not). Falls back to the count's string when the unit
+        map is unavailable (stub shapes)."""
+        from capybase.mechanism_attempt import (
+            digest_of_strings, sides_digest as _sd)
+        result = getattr(self, "_active_step_result", None)
+        if result is None or not hasattr(result, "units_by_path"):
+            return f"count:{self._step_residual_count()}"
+        accepted_ids = {
+            o.unit.unit_id for o in result.outcomes
+            if o.accepted is not None
+            and not getattr(o, "superseded", False)}
+        parts = []
+        for units in result.units_by_path.values():
+            for u in units:
+                if getattr(u, "unit_id", None) not in accepted_ids:
+                    parts.append(f"{getattr(u, 'unit_id', '')}"
+                                 f":{_sd(u)}")
+        return digest_of_strings(parts)
+
+    def _unit_obligations_digest(self, unit) -> str:
+        """The unit's obligations' CONTENT digest (M10-2):
+        sorted str() of each obligation — the set's identity,
+        not its size."""
+        from capybase.mechanism_attempt import digest_of_strings
+        snapshot = self._history_snapshots.get(
+            getattr(unit, "unit_id", None) or id(unit))             if hasattr(self, "_history_snapshots") else None
+        obls = getattr(snapshot, "future_obligations", None)             if snapshot is not None else None
+        if obls is None:
+            return "none"
+        try:
+            return digest_of_strings(
+                str(o) for o in (getattr(obls, "obligations", ())
+                                 or ()))
+        except TypeError:
+            return "none"
 
     def _step_residual_count(self) -> int:
         """The step's unresolved-unit count at this moment (the
@@ -20611,6 +20694,15 @@ class Orchestrator:
         # loop that exited without recording must not leak
         # into this unit's window)
         self._llm_attempt_baseline = None
+        # M10-2: the once-per-state window — one FRESH registry
+        # per resolution invocation (the whole-file re-resolve
+        # legitimately re-runs mechanisms: its pattern-reuse
+        # store has grown; CEGIS retries change the failures,
+        # hence the state). Suppression fires only when the
+        # SAME state is revisited WITHIN one invocation —
+        # inert in the legacy flow by construction.
+        self._attempted_for_state = {}
+        self._current_unit_failures = seed_failures
         outcome = UnitOutcome(unit=unit)
         # D1: inherit per-step convergence hashes so _whole_file_repair's
         # re-resolve of this unit sees the cosmetic variations already rejected
@@ -20949,10 +21041,10 @@ class Orchestrator:
         # model/validation diffs, residual/obligation counts)
         # when the LLM path records its outcome
         from capybase.mechanism_attempt import (
-            sides_digest as _ma_sides_digest,
-            state_fingerprint as _ma_fingerprint,
+            attempt_fingerprint as _ma_attempt_fp,
         )
         import time as _ma_time
+        _ma_state_key = self._routing_state_key(unit)
         self._llm_attempt_baseline = {
             "unit_id": getattr(unit, "unit_id", ""),
             "started": _ma_time.monotonic(),
@@ -20960,12 +21052,8 @@ class Orchestrator:
             "validation_calls": self._validation_calls,
             "residuals": self._step_residual_count(),
             "obligations": self._unit_obligation_count(unit),
-            "fingerprint": _ma_fingerprint(
-                step=self.step, unit_id=getattr(unit, "unit_id", ""),
-                path=getattr(unit, "path", ""),
-                sides_digest=_ma_sides_digest(unit),
-                resolved_so_far=self._step_units_resolved(),
-                mechanism="llm"),
+            "state_key": _ma_state_key,
+            "fingerprint": _ma_attempt_fp(_ma_state_key, "llm"),
         }
         # Set True when the duplicate-def enrichment verifies a modify/delete
         # where one side's function additions are ALL duplicates — the correct

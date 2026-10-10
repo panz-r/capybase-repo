@@ -19,8 +19,12 @@ from capybase.config import Config
 from capybase.cost_ledger import CostLedger, CostRecord
 from capybase.mechanism_attempt import (
     OUTCOMES,
+    ALREADY_ATTEMPTED_SAME_STATE,
+    attempt_fingerprint,
     attempt_payload,
-    state_fingerprint,
+    digest_of_strings,
+    routing_state_key,
+    sides_digest,
 )
 from capybase.orchestrator import Orchestrator
 from capybase.resolution_engine import ResolutionEngine
@@ -53,7 +57,9 @@ class _StubOrch(Orchestrator):
         self._history_snapshots = {}
         self.unit = SimpleNamespace(
             unit_id="u1", path="f.py",
-            base_text="b", current_text="c", replayed_text="r")
+            base=SimpleNamespace(text="b"),
+            current=SimpleNamespace(text="c"),
+            replayed=SimpleNamespace(text="r"))
 
 
 def test_the_outcome_vocabulary_and_payload_guards():
@@ -90,15 +96,77 @@ def test_the_outcome_vocabulary_and_payload_guards():
     assert raised
 
 
-def test_the_fingerprint_is_content_derived():
+def test_the_state_key_and_fingerprint_are_content_derived():
     kw = dict(step=1, unit_id="u", path="p", sides_digest="abc",
-              resolved_so_far=0, mechanism="m")
-    assert state_fingerprint(**kw) == state_fingerprint(**kw)
-    changed = dict(kw, sides_digest="abd")
-    assert state_fingerprint(**changed) != state_fingerprint(**kw)
-    # the attempted mechanism is part of the state
-    other_mech = dict(kw, mechanism="m2")
-    assert state_fingerprint(**other_mech) != state_fingerprint(**kw)
+              residual_set_digest="r", obligations_digest="o",
+              failures_digest="f")
+    k1 = routing_state_key(**kw)
+    assert k1 == routing_state_key(**kw)      # pure of time
+    assert routing_state_key(**dict(
+        kw, sides_digest="abd")) != k1        # content enters
+    # the attempted mechanism is NOT part of the state key but
+    # IS part of the attempt fingerprint
+    assert routing_state_key(**kw) == k1
+    assert attempt_fingerprint(k1, "m") != attempt_fingerprint(k1, "m2")
+    assert attempt_fingerprint(k1, "m") == attempt_fingerprint(k1, "m")
+    # the digest over strings is order-independent and content-strict
+    assert digest_of_strings(["b", "a"]) == digest_of_strings(["a", "b"])
+    assert digest_of_strings(["a"]) != digest_of_strings(["b"])
+
+
+def test_the_once_per_state_law():
+    """M10-2: a mechanism may not run twice against the
+    identical state within one resolution invocation — the
+    second invocation is SUPPRESSED (no attempt event, the fn
+    never called); a state change lifts the suppression."""
+    orch = _StubOrch()
+    calls = {"n": 0}
+
+    def mech(unit):
+        calls["n"] += 1
+        return None
+
+    first = orch._cascade_mechanism("def_site_race", mech,
+                                    orch.unit)
+    assert first is None and calls["n"] == 1
+    # identical state -> suppressed, fn NOT called
+    second = orch._cascade_mechanism("def_site_race", mech,
+                                     orch.unit)
+    assert second is None and calls["n"] == 1
+    suppressed = [p for e, p, _ in orch.journal.events
+                  if e == "mechanism_suppressed"]
+    assert len(suppressed) == 1
+    assert suppressed[0]["reason"] == ALREADY_ATTEMPTED_SAME_STATE
+    assert suppressed[0]["mechanism"] == "def_site_race"
+    assert suppressed[0]["state_key"]
+    # no attempt event for the suppression (never invoked)
+    attempts = orch.journal.of("mechanism_attempt")
+    assert len(attempts) == 1
+    # a DIFFERENT mechanism on the same state still runs
+    orch._cascade_mechanism("docs_union", mech, orch.unit)
+    assert calls["n"] == 2
+    # a state change lifts the suppression: one side changes
+    orch.unit.replayed.text = "r2"
+    orch._cascade_mechanism("def_site_race", mech, orch.unit)
+    assert calls["n"] == 3
+    assert len(orch.journal.of("mechanism_attempt")) == 3
+
+
+def test_identical_fixtures_give_identical_state_keys():
+    """Re-run the identical fixture twice: identical state
+    keys and fingerprints (content-derived identity; journal
+    timestamps and wall clocks never enter)."""
+    keys = []
+    for _ in range(2):
+        orch = _StubOrch()
+        orch._cascade_mechanism("structural_resolve",
+                                lambda u: None, orch.unit)
+        ev = orch.journal.of("mechanism_attempt")[0]
+        keys.append(ev["fingerprint"])
+        sup = [e for e, _, _ in orch.journal.events
+               if e == "mechanism_suppressed"]
+        assert sup == []            # fresh window per invocation
+    assert keys[0] == keys[1]
 
 
 def test_sides_digest_reads_the_real_unit_shape():
@@ -286,10 +354,8 @@ def test_the_live_flow_journals_attempts(tmp_path):
     llm = [p for p in attempts if p["mechanism"] == "llm"]
     for p in llm:
         assert p["model_calls"] >= 1   # the wrapped fake client
-    # determinism: the same fingerprint inputs give the same
-    # digest (spot-checked via the module function)
-    assert state_fingerprint(
-        step=1, unit_id="x", path="y", sides_digest="z",
-        resolved_so_far=0, mechanism="m") == state_fingerprint(
-        step=1, unit_id="x", path="y", sides_digest="z",
-        resolved_so_far=0, mechanism="m")
+    # M10-2: the suppression is INERT in the legacy flow —
+    # no identical-state revisit exists, no suppression event
+    sups = [e for e in events
+            if e["event_type"] == "mechanism_suppressed"]
+    assert sups == []

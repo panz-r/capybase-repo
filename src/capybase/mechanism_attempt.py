@@ -46,19 +46,54 @@ OUTCOMES = frozenset({
 })
 
 
-def state_fingerprint(*, step: int, unit_id: str, path: str,
-                      sides_digest: str, resolved_so_far: int,
-                      mechanism: str) -> str:
-    """The deterministic routing-state digest at one attempt.
-    Content-derived inputs only — journal timestamps and
-    session ids never enter (the S29-315x law: identity is
-    content, not chronology)."""
+def routing_state_key(*, step: int, unit_id: str, path: str,
+                      sides_digest: str,
+                      residual_set_digest: str,
+                      obligations_digest: str,
+                      failures_digest: str) -> str:
+    """The STATE's identity at one selection point (M10-2):
+    content-derived inputs ONLY — the unit and its three
+    sides, the residual set's identity, the obligations'
+    content, the unit's CEGIS seed failures (the semantic-
+    counterexample input in its present form). Journal
+    timestamps, wall clocks, and session ids NEVER enter
+    (the S29-315x law: identity is content, not chronology).
+    The ATTEMPTED MECHANISM is deliberately NOT part of the
+    state key — it rides attempt_fingerprint(), so the
+    once-per-state registry can key on the state alone.
+
+    SCOPE (recorded): causal roots and evolution relations do
+    not exist at the cascade seam (a fresh unit resolve); they
+    enter the key at the routing points where they exist —
+    M10-6's re-route-after-progress. The registration's full
+    input set is honored where the inputs are real."""
     blob = json.dumps({
         "step": step, "unit_id": unit_id, "path": path,
-        "sides": sides_digest, "resolved": resolved_so_far,
-        "mechanism": mechanism,
+        "sides": sides_digest, "residuals": residual_set_digest,
+        "obligations": obligations_digest,
+        "failures": failures_digest,
     }, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def attempt_fingerprint(state_key: str, mechanism: str) -> str:
+    """One ATTEMPT's fingerprint: the state's identity plus
+    the mechanism attempted against it (the M10-1 event's
+    fingerprint — same state, different mechanism, different
+    attempt)."""
+    blob = json.dumps({"state": state_key,
+                       "mechanism": mechanism},
+                      sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def digest_of_strings(parts) -> str:
+    """A deterministic digest over an iterable of strings
+    (sorted, order-independent): the residual set's identity,
+    the obligations' content, the failures' content."""
+    blob = json.dumps(sorted(str(p) for p in parts),
+                      separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 
 def sides_digest(unit) -> str:
@@ -82,6 +117,11 @@ def sides_digest(unit) -> str:
         else:
             parts.append("-")
     return ".".join(parts)
+
+
+#: the suppression reason (M10-3's mechanism_considered
+#: vocabulary adopts this spelling)
+ALREADY_ATTEMPTED_SAME_STATE = "already_attempted_same_state"
 
 
 def attempt_payload(*, mechanism: str, fingerprint: str,
