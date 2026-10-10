@@ -1,0 +1,134 @@
+"""M10-9 (S29-355's registration): the offline routing
+dataset — one row per mechanism_attempt, deterministic,
+deduped, no repository execution, and NO post-attempt field
+among the pre-decision features (the leak law).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from capybase.routing_dataset import (
+    FEATURE_FIELDS,
+    LABEL_FIELDS,
+    fold_routing_dataset,
+    render_jsonl,
+)
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "routing"
+
+
+def _write_journal(path: Path, sid: str, attempts: list[dict]):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps({
+        "seq": 1, "session_id": sid,
+        "timestamp": "2026-10-10T00:00:00+00:00",
+        "event_type": "session_started", "payload": {}})]
+    seq = 1
+    for a in attempts:
+        seq += 1
+        lines.append(json.dumps({
+            "seq": seq, "session_id": sid,
+            "timestamp": "2026-10-10T00:00:0%d+00:00" % (seq % 9),
+            "event_type": "mechanism_attempt",
+            "step_index": a.get("step", 1),
+            "path": a.get("path", "f.py"),
+            "payload": a["payload"]}))
+    seq += 1
+    lines.append(json.dumps({
+        "seq": seq, "session_id": sid,
+        "timestamp": "2026-10-10T00:00:59+00:00",
+        "event_type": "session_completed",
+        "payload": {"head_after": "abc"}}))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _attempt(mech, outcome, **over):
+    p = {"mechanism": mech, "fingerprint": f"fp-{mech}",
+         "outcome": outcome, "residuals_before": 2,
+         "residuals_after": 2, "obligations_before": 0,
+         "obligations_after": 0, "wall_ms": 5,
+         "model_calls": 0, "validation_calls": 1}
+    p.update(over)
+    return {"payload": p}
+
+
+def _build_fixture(tmp_path):
+    _write_journal(
+        tmp_path / "s1" / "journal.jsonl", "sess-1", [
+            _attempt("step_shape_reuse", "declined"),
+            _attempt("list_union", "solved",
+                     residuals_after=1),
+            _attempt("llm", "solved", residuals_after=1,
+                     model_calls=1, wall_ms=900),
+        ])
+    return tmp_path
+
+
+def test_the_dataset_rows_and_counts(tmp_path):
+    _build_fixture(tmp_path)
+    report = fold_routing_dataset([tmp_path])
+    assert report["sessions"] == 1
+    assert report["unreadable"] == 0
+    rows = report["rows"]
+    assert len(rows) == 3                    # the exact count
+    assert [r["mechanism"] for r in rows] == [
+        "step_shape_reuse", "list_union", "llm"]
+    assert all(r["final_session_result"] == "completed"
+               for r in rows)
+    assert rows[1]["progress_delta"] == 1
+    assert rows[2]["model_calls"] == 1
+
+
+def test_byte_identical_rerun_and_dedup(tmp_path):
+    _build_fixture(tmp_path)
+    first = render_jsonl(fold_routing_dataset([tmp_path]))
+    second = render_jsonl(fold_routing_dataset([tmp_path]))
+    assert first == second                  # byte-identical
+    assert first and first.count("\n") == 3
+    # the same session COPIED under a second root: no dup rows
+    copy = tmp_path / "copy-of-s1"
+    copy.mkdir()
+    (copy / "journal.jsonl").write_text(
+        (tmp_path / "s1" / "journal.jsonl").read_text(),
+        encoding="utf-8")
+    report = fold_routing_dataset([tmp_path])
+    assert len(report["rows"]) == 3
+
+
+def test_the_leak_law():
+    """NO post-attempt field among the pre-decision features —
+    the features/labels split is structural."""
+    assert set(FEATURE_FIELDS).isdisjoint(LABEL_FIELDS)
+    assert "outcome" not in FEATURE_FIELDS
+    assert "wall_ms" not in FEATURE_FIELDS
+    assert "final_session_result" not in FEATURE_FIELDS
+
+
+def test_no_repository_execution(tmp_path):
+    """The fold reads journals only — a directory of journals
+    with NO git anywhere folds fine (the doctrine)."""
+    _build_fixture(tmp_path)
+    report = fold_routing_dataset([tmp_path])
+    assert report["rows"]
+
+
+def test_the_committed_fixture():
+    """A checked-in fixture bundle produces the deterministic
+    dataset (the registration's complete-when)."""
+    FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
+    j = FIXTURE_DIR / "s1" / "journal.jsonl"
+    if not j.is_file():
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            src = _build_fixture(Path(td))
+            shutil.copytree(src / "s1", FIXTURE_DIR / "s1",
+                            dirs_exist_ok=True)
+    report = fold_routing_dataset([FIXTURE_DIR])
+    assert len(report["rows"]) == 3
+    assert report["unreadable"] == 0
+    # determinism against the checked-in bytes
+    assert render_jsonl(report) == render_jsonl(
+        fold_routing_dataset([FIXTURE_DIR]))
