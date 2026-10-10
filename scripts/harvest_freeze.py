@@ -1,0 +1,218 @@
+"""S29-388: THE HARVEST FREEZE — the one-time provenance
+artifact for the 30-hour evaluation. Trains v1-harvest-final
+ONCE from all pre-harvest flights, hashes everything the
+harvest's interpretation depends on, and freezes the
+manifest; --verify recomputes every hash and refuses any
+drift. The harvest then runs against the FROZEN snapshot
+with no within-run retraining; every flight references the
+manifest id via CAPYBASE_HARVEST_MANIFEST (the
+session_started stamp).
+
+Usage:
+  python scripts/harvest_freeze.py <flights_root> [--verify]
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _file_sha(path: Path) -> str:
+    return _sha(path.read_bytes())
+
+
+def _git(args: list) -> str:
+    return subprocess.run(
+        ["git", "-C", str(REPO), *args],
+        capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _corpus_fingerprint(root: Path) -> dict:
+    """The corpus revision: the sorted case dirs + the sha of
+    every flight journal (content-derived — a re-preserved
+    session changes the fingerprint honestly)."""
+    cases = sorted(d.name for d in root.glob("flights/*")
+                   if d.is_dir())
+    journals = sorted(root.glob("flights/*/*/journal.jsonl"))
+    h = hashlib.sha256()
+    for j in journals:
+        h.update(j.relative_to(root).as_posix().encode())
+        h.update(_file_sha(j).encode())
+    return {"case_dirs": len(cases),
+            "case_list_sha": _sha("\n".join(cases).encode()),
+            "journals_sha": h.hexdigest()}
+
+
+def _training_dataset(root: Path) -> tuple:
+    """The deterministic training inputs (dataset + labels),
+    canonically rendered then hashed — the exact rows the
+    frozen snapshot was trained on."""
+    from capybase.contribution_labels import fold_contributions
+    from capybase.routing_dataset import (
+        fold_routing_dataset, render_jsonl)
+    ds = fold_routing_dataset([root])
+    labels = fold_contributions([root])
+    ds_render = render_jsonl(
+        {"rows": sorted(ds["rows"],
+                        key=lambda r: json.dumps(r,
+                                                 sort_keys=True))})
+    lab_render = json.dumps(
+        sorted(labels["rows"],
+               key=lambda r: json.dumps(r, sort_keys=True)),
+        sort_keys=True, separators=(",", ":"))
+    return ds_render, lab_render, len(ds["rows"]), \
+        len(labels["rows"])
+
+
+def build_manifest(root: Path, provider_name: str) -> dict:
+    from capybase.policy_v1 import train_snapshot, \
+        render_snapshot
+
+    snap, audit = train_snapshot([root])
+    snap_render = render_snapshot(snap)
+    ds_render, lab_render, n_rows, n_labels = \
+        _training_dataset(root)
+    provider = json.loads(subprocess.run(
+        [sys.executable, "-m", "capybase", "provider", "show",
+         provider_name],
+        capture_output=True, text=True, check=True,
+        cwd=str(REPO)).stdout)
+    manifest = {
+        "frozen_at": None,  # stamped below the id fold
+        "code_commit": _git(["rev-parse", "HEAD"]),
+        "code_dirty": bool(_git(["status", "--porcelain"])),
+        "corpus": _corpus_fingerprint(root),
+        "v0_policy_sha": _file_sha(
+            REPO / "src/capybase/policy_v0.py"),
+        "v1_snapshot_sha": _sha(snap_render.encode()),
+        "v1_training_dataset": {
+            "rows": audit["rows"],
+            "labeled": audit["labeled"],
+            "dataset_sha": _sha(ds_render.encode()),
+            "labels_sha": _sha(lab_render.encode()),
+        },
+        "mechanism_vocabulary_sha": _sha(
+            b"".join(_file_sha(REPO / f"src/capybase/{m}")
+                     .encode() for m in
+                     ("mechanism_attempt.py",
+                      "stop_policy.py"))),
+        "feature_schema_sha": _file_sha(
+            REPO / "src/capybase/routing_dataset.py"),
+        "calibration": {
+            "provider": provider_name,
+            "profile": provider.get("profile", ""),
+            "model": provider.get("model", ""),
+        },
+        "posture": {
+            "adaptive_routing": "ON (default; kill switch "
+                                "CAPYBASE_ADAPTIVE_ROUTING=0)",
+            "authoritative_policy": "frozen v0",
+            "v1": "SHADOW, frozen (this snapshot; NO "
+                  "within-run retraining)",
+            "counterfactual_exploration":
+                "ON (CAPYBASE_COUNTERFACTUAL_SHADOW=1; "
+                "M10-14 selection, knobs default "
+                "exhaustive)",
+            "online_learning": "OFF (none exists; the "
+                               "lifecycle forbids it "
+                               "within-run)",
+            "legacy_fallback": "ON",
+            "telemetry": "all attempt/cost/evidence "
+                         "journaling ON",
+        },
+    }
+    manifest["manifest_id"] = "hm-" + _sha(json.dumps(
+        manifest, sort_keys=True,
+        separators=(",", ":")).encode()).hexdigest()[:16]
+    return manifest, snap_render
+
+
+def main() -> int:
+    root = Path(sys.argv[1] if len(sys.argv) > 1 else
+                "/var/tmp/capybase-flights-m9-smoke")
+    verify = "--verify" in sys.argv
+    import os as _os
+    provider_name = ""
+    if "--provider" in sys.argv:
+        provider_name = sys.argv[
+            sys.argv.index("--provider") + 1]
+    provider_name = (provider_name
+                     or _os.environ.get("CAPYBASE_PROVIDER", ""))
+    if not provider_name:
+        print("the provider name is required (--provider or "
+              "CAPYBASE_PROVIDER) — the manifest records the "
+              "calibration fingerprint it ran under")
+        return 2
+    manifest, snap_render = build_manifest(root, provider_name)
+    snap_path = root / "v1-harvest-final.json"
+    man_path = root / "harvest-manifest.json"
+    if verify:
+        old_man = json.loads(man_path.read_text())
+        old_snap_sha = _sha(snap_path.read_bytes())
+        problems = []
+        # the FROZEN artifacts must hold; the corpus
+        # legitimately GROWS during the harvest (new flights
+        # accumulate under the same root) — reported, never
+        # counted as drift
+        for k in ("code_commit", "v0_policy_sha",
+                  "v1_snapshot_sha",
+                  "v1_training_dataset",
+                  "mechanism_vocabulary_sha",
+                  "feature_schema_sha", "calibration",
+                  "posture"):
+            if manifest[k] != old_man.get(k):
+                problems.append(k)
+        if manifest["corpus"] != old_man.get("corpus"):
+            print(f"  corpus grew: "
+                  f"{old_man['corpus']['case_dirs']} -> "
+                  f"{manifest['corpus']['case_dirs']} case "
+                  f"dirs (expected during the harvest)")
+        print(f"VERIFY manifest_id={manifest['manifest_id']}"
+              f" (frozen {old_man['manifest_id']})")
+        print(f"  snapshot sha: {old_snap_sha[:16]} vs "
+              f"recomputed "
+              f"{manifest['v1_snapshot_sha'][:16]}")
+        if problems:
+            print(f"  DRIFT in: {problems}")
+            return 1
+        if old_snap_sha != manifest["v1_snapshot_sha"]:
+            print("  DRIFT: the frozen snapshot bytes differ")
+            return 1
+        print("  all hashes identical — the freeze holds")
+        return 0
+    import datetime as _dt
+    manifest["frozen_at"] = _dt.datetime.now(
+        _dt.timezone.utc).isoformat(
+        timespec="seconds")
+    snap_path.write_text(snap_render, encoding="utf-8")
+    man_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
+    print(f"FROZEN manifest_id={manifest['manifest_id']}")
+    print(f"  code: {manifest['code_commit'][:12]}"
+          f"{' (DIRTY)' if manifest['code_dirty'] else ''}")
+    print(f"  corpus: {manifest['corpus']['case_dirs']} case"
+          f" dirs; journals sha "
+          f"{manifest['corpus']['journals_sha'][:16]}")
+    print(f"  v1 snapshot sha "
+          f"{manifest['v1_snapshot_sha'][:16]} over "
+          f"{manifest['v1_training_dataset']['rows']} rows")
+    print(f"  written: {snap_path} + {man_path}")
+    print("run the harvest with:")
+    print("  CAPYBASE_POLICY_V1_SNAPSHOT=" + str(snap_path))
+    print("  CAPYBASE_HARVEST_MANIFEST="
+          + manifest["manifest_id"])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

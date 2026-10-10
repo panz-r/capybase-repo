@@ -894,3 +894,24 @@ def test_the_session_envelope_stamps_version_and_cache_stats(
     for f in ("hits", "misses", "entries"):
         assert isinstance(caches[0][f], int) \
             and caches[0][f] >= 0
+
+
+def test_the_harvest_manifest_stamp(tmp_path, monkeypatch):
+    """S29-388 (the freeze): a flight run under
+    CAPYBASE_HARVEST_MANIFEST names the frozen provenance on
+    its session envelope; absent outside a harvest run."""
+    from capybase.adapters.llm_openai import LLMResponse
+
+    repo = _authors_repo(tmp_path, "hm")
+    monkeypatch.setenv("CAPYBASE_HARVEST_MANIFEST",
+                       "hm-test123")
+    r = _drive(repo, _config(tmp_path), routing="1")
+    started = [e["payload"] for e in _events(r)
+               if e["event_type"] == "session_started"]
+    assert started[0].get("harvest_manifest") == "hm-test123"
+    monkeypatch.delenv("CAPYBASE_HARVEST_MANIFEST")
+    repo2 = _authors_repo(tmp_path, "hm2")
+    r2 = _drive(repo2, _config(tmp_path), routing="1")
+    started2 = [e["payload"] for e in _events(r2)
+                if e["event_type"] == "session_started"]
+    assert "harvest_manifest" not in started2[0]

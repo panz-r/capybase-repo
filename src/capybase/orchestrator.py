@@ -6267,6 +6267,13 @@ class Orchestrator:
                 # envelope once (per-attempt stamping would be
                 # noise: one session, one code version)
                 "capybase_version": __version__,
+                # S29-388 (the freeze): the harvest manifest
+                # reference — every flight names the frozen
+                # provenance it ran under (absent outside a
+                # harvest run)
+                **({"harvest_manifest": _hm}
+                   if (_hm := __import__("os").environ.get(
+                       "CAPYBASE_HARVEST_MANIFEST")) else {}),
             },
         )
         if config.journal.enabled:
