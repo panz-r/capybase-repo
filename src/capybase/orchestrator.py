@@ -56,6 +56,7 @@ from capybase.verification import (
 from capybase.adapters.tests import TestRunner
 from capybase.test_output import parse_passing_node_ids
 from capybase.test_output import _tool_of as _tool_of_test_cmd
+from capybase import __version__
 from capybase.config import Config
 from capybase.consensus import rank_by_consensus
 from capybase.preflight import run_rebase_preflight
@@ -6258,6 +6259,14 @@ class Orchestrator:
                 "session_id": self.session_id,
                 "config_source": config.source_path,
                 "mode": "orchestrator",
+                # S29-379 (the integration audit, §6): the
+                # version stamp — every downstream fold (the
+                # dataset, the labels, the replay) reads
+                # journals whose behavior depends on the code
+                # that wrote them; the stamp rides the session
+                # envelope once (per-attempt stamping would be
+                # noise: one session, one code version)
+                "capybase_version": __version__,
             },
         )
         if config.journal.enabled:
@@ -9566,6 +9575,7 @@ class Orchestrator:
                     )
                     return outcome
                 # warn policy: fall through to declare success.
+            self._emit_cache_stats()
             self.journal.emit(
                 "session_completed",
                 {"head_after": head_after, "clean": True},
@@ -13347,6 +13357,7 @@ class Orchestrator:
                 # guardian; advisory only (never escalates).
                 self._run_evolution_audit_on_completion()
                 head_after = self.git.head_oid()
+                self._emit_cache_stats()
                 self.journal.emit(
                     "session_completed",
                     {"head_after": head_after},
@@ -21174,6 +21185,21 @@ class Orchestrator:
                     parts.append(f"{getattr(u, 'unit_id', '')}"
                                  f":{self._sides_digest_cached(u)}")
         return digest_of_strings(parts)
+
+    def _emit_cache_stats(self) -> None:
+        """S29-379 (the integration audit, §11/§24): the
+        freshness cache's hit/miss was COUNTER-ONLY — the
+        full-evaluation journal reconciliation could not see
+        cache telemetry. One summary event at session end
+        (never per-lookup: the digest cache fires per state-key
+        computation — per-lookup events would be noise)."""
+        cache = getattr(self, "_digest_cache", None)
+        if cache is None:
+            return
+        try:
+            self.journal.emit("cache_stats", cache.stats())
+        except Exception:  # noqa: BLE001 — telemetry, best-effort
+            pass
 
     def _unit_obligations_digest(self, unit) -> str:
         """The unit's obligations' CONTENT digest (M10-2).

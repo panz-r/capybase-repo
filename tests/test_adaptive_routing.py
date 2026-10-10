@@ -859,3 +859,38 @@ def test_the_nan_snapshot_degrades_at_load(tmp_path):
     r2 = _drive(repo2, _config(tmp_path), routing="1")
     for repo in refusals:
         assert _tree(repo) == _tree(repo2)
+
+
+def test_the_session_envelope_stamps_version_and_cache_stats(
+        tmp_path):
+    """S29-379 (the integration audit, §6/§11): the journal
+    carried NO code-version stamp (every downstream fold reads
+    journals whose behavior depends on the code that wrote
+    them) and the freshness cache's hit/miss was counter-only
+    (the full-evaluation reconciliation could not see cache
+    telemetry). Both additive: the version once on the
+    session envelope; the cache stats as ONE summary event at
+    session end (never per-lookup — the digest cache fires
+    per state-key computation)."""
+    import capybase as _cb
+
+    repo = _value_repo_audit(tmp_path) if False else \
+        _authors_repo(tmp_path, "envelope")
+    cfg = _config(tmp_path)
+    r = _drive(repo, cfg, routing="1")
+    evs = _events(r)
+    started = [e["payload"] for e in evs
+               if e["event_type"] == "session_started"]
+    assert started and started[0].get("capybase_version") \
+        == _cb.__version__
+    caches = [e["payload"] for e in evs
+              if e["event_type"] == "cache_stats"]
+    assert len(caches) == 1
+    assert caches[0]["name"] == "obligation_digests"
+    # the counters are non-negative ints; a no-obligations flow
+    # honestly reports an untouched cache (the early 'none'
+    # return comes after cache creation) — the hit/miss
+    # BEHAVIOR is M10-8's own battery's proof
+    for f in ("hits", "misses", "entries"):
+        assert isinstance(caches[0][f], int) \
+            and caches[0][f] >= 0

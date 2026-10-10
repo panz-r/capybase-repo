@@ -657,3 +657,39 @@ def _BCOrch(repo, client):
         cfg, repo=str(repo),
         resolution_engine=ResolutionEngine(cfg.model, client=client),
         out=lambda *_a, **_k: None)
+
+
+def test_a_shadow_exception_is_inert(tmp_path):
+    """S29-379 (the integration audit, §23 — the 'during
+    shadow execution' injection row): the shadow call sites
+    are best-effort by construction; pinned — a counterfactual
+    that RAISES leaves the resolution, the tree, and the
+    journal's real classes untouched (fail-open observable,
+    never a gate)."""
+    from tests.conftest import git
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    import shutil as _sh
+
+    repo = _authors_repo(tmp_path, "boom")
+    repo_off = tmp_path / "off"
+    _sh.copytree(_authors_repo(tmp_path, "seed2"), repo_off)
+    cfg = _config(tmp_path)
+    cfg.features.counterfactual_shadow = True
+    from capybase.orchestrator import Orchestrator as _O
+    _orig = _O._counterfactual_shadow
+
+    def _boom(*a, **k):
+        raise RuntimeError("shadow exploded (the injection)")
+
+    _O._counterfactual_shadow = _boom
+    try:
+        r = _drive(repo, cfg, client=_UnionClient())
+    finally:
+        _O._counterfactual_shadow = _orig
+    assert r.escalated is False
+    assert not any(e["event_type"] == "counterfactual_shadow"
+                   for e in _events(r))
+    r_off = _drive(repo_off, _config(tmp_path),
+                   client=_UnionClient())
+    assert _tree(repo) == _tree(repo_off)
