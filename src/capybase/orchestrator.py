@@ -20748,6 +20748,28 @@ class Orchestrator:
                 pass
             return None
 
+    def _stop_decision(self, unit, **facts) -> "object":
+        """M10-16: the ONE auditable stop path — every
+        stopping condition routes through consider_stop and
+        journals stop_decision with its STRUCTURAL reason (the
+        closed vocabulary; a reason outside it raises inside
+        the decision itself). The caller keeps its own
+        outcome.reason text (user-facing, unchanged); this is
+        the auditable layer, not a behavior change."""
+        from capybase.stop_policy import consider_stop
+        dec = consider_stop(**facts)
+        try:
+            self.journal.emit(
+                "stop_decision",
+                {"stop": dec.stop, "reason": dec.reason,
+                 "detail": dec.detail},
+                step_index=self.step,
+                path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
+        except Exception:  # noqa: BLE001 — journaling best-effort
+            pass
+        return dec
+
     def _budget_blocks(self, kind: str) -> bool:
         """M10-7: does the session's shared budget make a
         mechanism of this kind INELIGIBLE? None budgets never
@@ -21475,6 +21497,14 @@ class Orchestrator:
         if failures is None:
             oversized, essential_t, available_t = self._llm_oversized_for_window(unit)
             if oversized:
+                # M10-16: routed — the NO_ELIGIBLE class (the
+                # tier already declined; the model is
+                # structurally unusable at this size)
+                self._stop_decision(
+                    unit, eligible=(), attempted=set(),
+                    budget_exhausted=False,
+                    state_seen_before=False,
+                    cegis_cap_reached=False)
                 outcome.escalated = True
                 outcome.reason = (
                     f"conflict too large for model window "
@@ -21522,6 +21552,13 @@ class Orchestrator:
         # exhausted model budget makes the LLM INELIGIBLE
         # (journaled; never an acceptance: the unit escalates)
         if self._budget_blocks("model"):
+            # M10-16: routed through the ONE stop path — the
+            # structural reason journaled beside the considered
+            # event (escalate, NEVER accept)
+            self._stop_decision(
+                unit, eligible=("llm",), attempted=set(),
+                budget_exhausted=True, state_seen_before=False,
+                cegis_cap_reached=False)
             try:
                 from capybase.mechanism_attempt import (
                     REASON_BUDGET_EXHAUSTED,
@@ -22572,6 +22609,12 @@ class Orchestrator:
                         step_index=self.step, path=unit.path,
                         unit_id=unit.unit_id)
                 if not _header_repaired:
+                    # M10-16: routed — the CEGIS cap class
+                    self._stop_decision(
+                        unit, eligible=("llm",),
+                        attempted=set(), budget_exhausted=False,
+                        state_seen_before=False,
+                        cegis_cap_reached=True)
                     outcome.escalated = True
                     outcome.retry_count = retry_count
                     outcome.reason = (
@@ -22701,6 +22744,12 @@ class Orchestrator:
                     )
                     return outcome
                 else:
+                    # M10-16: routed — the CEGIS cap class
+                    self._stop_decision(
+                        unit, eligible=("llm",),
+                        attempted=set(), budget_exhausted=False,
+                        state_seen_before=False,
+                        cegis_cap_reached=True)
                     outcome.escalated = True
                     outcome.retry_count = retry_count
                     outcome.reason = (
@@ -23394,6 +23443,16 @@ class Orchestrator:
                                      "retry_count": retry_count},
                                     step_index=self.step, path=unit.path, unit_id=unit.unit_id,
                                 )
+                                # M10-16: routed — the CYCLE
+                                # class (a repeated failure
+                                # signature is a returned-to
+                                # loop state)
+                                self._stop_decision(
+                                    unit, eligible=("llm",),
+                                    attempted=set(),
+                                    budget_exhausted=False,
+                                    state_seen_before=True,
+                                    cegis_cap_reached=False)
                                 outcome.escalated = True
                                 outcome.retry_count = retry_count
                                 outcome.reason = (
@@ -23417,6 +23476,14 @@ class Orchestrator:
                 else self.risk._effective_budget(validation.features)
             )
             if osc_count > osc_budget:
+                # M10-16: routed — the CYCLE class (an
+                # identical candidate is a returned-to loop
+                # state)
+                self._stop_decision(
+                    unit, eligible=("llm",), attempted=set(),
+                    budget_exhausted=False,
+                    state_seen_before=True,
+                    cegis_cap_reached=False)
                 self.journal.emit(
                     "candidate_rejected",
                     {"candidate_id": cand.candidate_id,
@@ -23445,6 +23512,13 @@ class Orchestrator:
             if conv_threshold > 0 and cand.resolved_text:
                 norm_count = outcome._seen_normalized_hashes.get(norm_hash, 0)
                 if norm_count >= conv_threshold and norm_hash != cand_hash:
+                    # M10-16: routed — the CYCLE class
+                    # (cosmetic-variation cycling)
+                    self._stop_decision(
+                        unit, eligible=("llm",), attempted=set(),
+                        budget_exhausted=False,
+                        state_seen_before=True,
+                        cegis_cap_reached=False)
                     # Only fire when the normalized hash differs from the exact
                     # hash (exact-repeat is already handled above). This ensures
                     # the convergence check catches ONLY cosmetic-variation

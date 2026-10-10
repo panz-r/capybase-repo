@@ -1,0 +1,148 @@
+"""M10-16 (S29-355's registration): THE CONSERVATIVE
+STOP-POLICY pins — the stopping conditions in ONE auditable
+path, structural reasons only, and the no-learned-stopping
+law enforced BY CONSTRUCTION (the signature cannot express a
+learned-probability stop).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from capybase.stop_policy import (
+    BUDGET, CEGIS_CAP, CYCLE, EXHAUSTED, NO_ELIGIBLE,
+    STRUCTURAL_REASONS, StopDecision, consider_stop,
+)
+
+_TIER = ("empty_side_fragment", "docs_union", "list_union",
+         "combination_search", "source_portfolio")
+
+
+def _facts(**over):
+    facts = dict(eligible=_TIER, attempted=set(),
+                 budget_exhausted=False,
+                 state_seen_before=False,
+                 cegis_cap_reached=False)
+    facts.update(over)
+    return facts
+
+
+def test_the_identical_state_cycle_terminates():
+    """THE REGISTRATION'S RULE: a returned-to state stops —
+    cycling cannot make progress — even with every mechanism
+    still nominally eligible."""
+    dec = consider_stop(**_facts(state_seen_before=True))
+    assert dec.stop and dec.reason == CYCLE
+
+
+def test_a_new_state_resets_relevant_exhaustion():
+    """State A exhausts every eligible mechanism -> stop; the
+    NEW state's call arrives with a fresh attempted-set (the
+    once-per-state registry is per-state) -> NO stop — the
+    exhaustion never carries across states."""
+    exhausted = consider_stop(
+        **_facts(attempted=set(_TIER)))
+    assert exhausted.stop and exhausted.reason == EXHAUSTED
+    fresh_state = consider_stop(
+        **_facts(attempted=set()))
+    assert fresh_state.stop is False
+    assert fresh_state.reason == ""
+
+
+def test_one_eligible_remaining_is_no_early_stop():
+    """THE REGISTRATION'S LAW: an UNTRIED mechanism is never
+    skipped — every tier mechanism attempted, the model still
+    eligible -> no stop."""
+    dec = consider_stop(**_facts(
+        eligible=_TIER + ("llm",),
+        attempted=set(_TIER)))
+    assert dec.stop is False
+
+
+def test_budget_exhaustion_beats_everything_and_never_accepts(
+        tmp_path):
+    """The LIVE leg (M10-7's fixture shape): model_calls=0 ->
+    the model mechanism is ineligible BEFORE any call, the
+    journal carries stop_decision{budget_exhausted} from the
+    ONE path, and the unit ESCALATES (a stop is an
+    escalation, never an acceptance). The precedence leg:
+    budget beats a simultaneous cycle."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    from tests.conftest import git
+    from tests.test_adaptive_routing import (
+        _Client, _config, _drive, _events)
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("t = 10\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("t = 20\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("t = 30\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    git(repo, "checkout", "-q", "feat")
+    cfg = _config(tmp_path)
+    cfg.budget.model_calls = 0
+    r = _drive(repo, cfg, routing="1")
+    assert r.escalated is True
+    stops = [e["payload"] for e in _events(r)
+             if e["event_type"] == "stop_decision"]
+    assert stops and all(
+        s["stop"] is True and s["reason"] == BUDGET
+        for s in stops)
+    # never accepts: no candidate_accepted for the unit
+    assert not any(e["event_type"] == "candidate_accepted"
+                   for e in _events(r))
+    # the precedence: budget beats a simultaneous cycle
+    dec = consider_stop(**_facts(
+        budget_exhausted=True, state_seen_before=True))
+    assert dec.reason == BUDGET
+
+
+def test_the_closed_vocabulary_and_the_precedence():
+    """A stop reason outside the structural vocabulary RAISES
+    (the closed-set law), and the precedence is deterministic:
+    budget > cycle > no-eligible > exhausted > cap."""
+    with pytest.raises(ValueError, match="structural"):
+        StopDecision(True, "model_probs_say_stop")
+    assert StopDecision(False, "").stop is False  # no-reason
+    assert consider_stop(**_facts(
+        state_seen_before=True,
+        eligible=(), attempted=set(_TIER))).reason == CYCLE
+    assert consider_stop(**_facts(
+        eligible=(), attempted=set())).reason == NO_ELIGIBLE
+    assert consider_stop(**_facts(
+        attempted=set(_TIER))).reason == EXHAUSTED
+    assert consider_stop(**_facts(
+        cegis_cap_reached=True)).reason == CEGIS_CAP
+    assert STRUCTURAL_REASONS == frozenset(
+        {BUDGET, CYCLE, NO_ELIGIBLE, EXHAUSTED, CEGIS_CAP})
+
+
+def test_the_signature_law_no_learned_stopping():
+    """THE LAW, AUDITABLE: consider_stop's inputs are EXACTLY
+    the five structural facts — keyword-only, no default
+    probability/score/threshold parameter exists for a
+    learned stop to hide in. A learned-probability stop
+    cannot even be EXPRESSED through this path."""
+    import inspect
+    sig = inspect.signature(consider_stop)
+    params = list(sig.parameters.values())
+    assert [p.name for p in params] == [
+        "eligible", "attempted", "budget_exhausted",
+        "state_seen_before", "cegis_cap_reached"]
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY
+               for p in params)
+    # and the decision itself carries only the structural
+    # vocabulary — no score field to launder
+    fields = {f for f in StopDecision.__dataclass_fields__}
+    assert fields == {"stop", "reason", "detail"}
