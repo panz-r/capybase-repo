@@ -153,3 +153,41 @@ def rank(mechanisms: list, snapshot: dict, *,
             return (rate, -cost)
         return (rate - cost_weight * (cost / 1000.0), -cost)
     return sorted(mechanisms, key=_score, reverse=True)
+
+
+def merge_labeled(dataset_rows: list,
+                  labeled_rows: list) -> list:
+    """M10-12's first wiring (the S29-366b scope): the dataset
+    rows JOINED with their contribution labels on
+    (session_id, seq) — the learner's true input. Rows without
+    a label join unlabeled (the learner degrades to the
+    prior; never a crash)."""
+    by_key = {(str(r.get("session_id")),
+               r.get("seq")): r for r in labeled_rows}
+    merged = []
+    for r in dataset_rows:
+        lab = by_key.get((str(r.get("session_id")),
+                          r.get("seq")))
+        row = dict(r)
+        if lab is not None:
+            row["contribution"] = lab.get("contribution")
+        merged.append(row)
+    return merged
+
+
+def train_snapshot(roots) -> "tuple[dict, dict]":
+    """The training pipeline over retained journals: the
+    dataset rows + the contribution labels -> the merged rows
+    -> the frozen snapshot (plus the report for audit)."""
+    from capybase.contribution_labels import fold_contributions
+    from capybase.routing_dataset import fold_routing_dataset
+    ds = fold_routing_dataset(list(roots))
+    labels = fold_contributions(list(roots))
+    merged = merge_labeled(ds["rows"], labels["rows"])
+    return learn(merged), {
+        "rows": len(merged),
+        "labeled": sum(1 for r in merged
+                       if "contribution" in r),
+        "sessions": ds["sessions"],
+        "unreadable": ds["unreadable"]
+        + labels["unreadable"]}

@@ -5981,6 +5981,37 @@ class Orchestrator:
         # bracket reads (routing unchanged; observation only)
         self._step_units_total: "int | None" = None
         self._active_step_result = None
+        # M10-12: the frozen v1 snapshot, loaded TOLERANTLY —
+        # a missing or corrupt file degrades to no-v1 (v0
+        # continues; the load outcome journaled once)
+        self._v1_snapshot = None
+        _v1_path = getattr(config, "policy_v1_snapshot", None)
+        if _v1_path:
+            try:
+                import json as _json
+                from pathlib import Path as _P
+                snap = _json.loads(_P(_v1_path).read_text(
+                    encoding="utf-8", errors="replace"))
+                if (isinstance(snap, dict)
+                        and self._v1_snapshot_ok(snap)):
+                    self._v1_snapshot = snap
+                    self.journal.emit(
+                        "policy_v1_load",
+                        {"loaded": True, "path": str(_v1_path)})
+                else:
+                    self.journal.emit(
+                        "policy_v1_load",
+                        {"loaded": False, "path": str(_v1_path),
+                         "reason": "not a snapshot shape"})
+            except Exception as exc:  # noqa: BLE001 — degrade
+                try:
+                    self.journal.emit(
+                        "policy_v1_load",
+                        {"loaded": False, "path": str(_v1_path),
+                         "reason": f"{type(exc).__name__}: "
+                                   f"{exc}"[:120]})
+                except Exception:  # noqa: BLE001
+                    pass
         # wrap only an engine that CARRIES a client (the
         # battery's fake engines are legitimate duck-types
         # without one — their "model calls" are not real and
@@ -20564,6 +20595,10 @@ class Orchestrator:
                 unit_id=getattr(unit, "unit_id", None))
         except Exception:  # noqa: BLE001 — shadow, best-effort
             pass
+        # M10-12: Policy v1 IN SHADOW beside the same selection
+        # point — the learned snapshot's ranking over the
+        # eligible set (pure computation; NEVER acts)
+        self._v1_shadow(unit, name, state_key)
         fingerprint = attempt_fingerprint(state_key, name)
         ledger_before = self.cost_ledger.totals()
         models_before = ledger_before["model_calls"]
@@ -20761,6 +20796,80 @@ class Orchestrator:
             return env == "1"
         return bool(getattr(self.config.features,
                             "adaptive_routing", True))
+
+    @staticmethod
+    def _v1_snapshot_ok(snap) -> bool:
+        """M10-12: the load shape check — the snapshot must carry
+        exactly what rank() touches (solve_rate and p90_wall_ms on
+        global and on EVERY mechanism entry), else it does not
+        load. A snapshot that loads but crashes rank would die
+        inside the shadow's blanket except and silently disappear
+        — the check makes the degradation happen ONCE, at load,
+        where it is journaled."""
+        try:
+            mech = snap["mechanisms"]
+            glob = snap["global"]
+            if not isinstance(mech, dict) \
+                    or not isinstance(glob, dict):
+                return False
+            for e in list(mech.values()) + [glob]:
+                if not isinstance(e, dict):
+                    return False
+                float(e["solve_rate"])
+                float(e["p90_wall_ms"])
+            return True
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    def _v1_eligible_mechanisms(self) -> list:
+        """M10-12: the mechanisms v1 may propose — exactly the
+        tier's invocable cascade fns at this seam (the repair
+        classes are not invocable here; a config-disabled
+        mechanism is not eligible — the same never-ineligible
+        guard the flip enforces for v0)."""
+        return [name for name in (
+            "empty_side_fragment", "docs_union", "list_union",
+            "combination_search", "source_portfolio",
+        ) if self._v0_cascade_fn(name) is not None]
+
+    def _v1_shadow(self, unit, running_choice, state_key) -> None:
+        """M10-12: Policy v1 IN SHADOW beside the authoritative
+        choice — what the learned snapshot would rank FIRST over
+        the eligible set, journaled beside what is about to run;
+        NEVER acts. No snapshot -> no event (the load event
+        already named that degradation). Pure computation over
+        names — zero extra model/build/test work by
+        construction."""
+        try:
+            snap = self._v1_snapshot
+            if snap is None:
+                return
+            from capybase.policy_v1 import rank
+            eligible = self._v1_eligible_mechanisms()
+            order = rank(eligible, snap)
+            v1_choice = order[0] if order else None
+            entry = (snap["mechanisms"].get(v1_choice)
+                     if v1_choice else None)
+            if entry is not None:
+                reason = (f"solve_rate={entry['solve_rate']:.3f} "
+                          f"n={entry.get('n', 0)}")
+            elif v1_choice is not None:
+                reason = "no observations (prior)"
+            else:
+                reason = "no eligible mechanism"
+            self.journal.emit(
+                "routing_v1_shadow",
+                {"running_choice": running_choice,
+                 "v1_choice": v1_choice,
+                 "agree": v1_choice == running_choice,
+                 "v1_reason": reason,
+                 "eligible": list(eligible),
+                 "state_key": state_key},
+                step_index=self.step,
+                path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
+        except Exception:  # noqa: BLE001 — shadow, best-effort
+            pass
 
     def _v0_cascade_fn(self, choice: str):
         """v0's choice -> its cascade mechanism fn, NONE for a
@@ -21370,6 +21479,9 @@ class Orchestrator:
                 unit_id=getattr(unit, "unit_id", None))
         except Exception:  # noqa: BLE001 — shadow, best-effort
             pass
+        # M10-12: the same selection point's v1 shadow (beside
+        # the LLM baseline — the tier's ranking, journaled)
+        self._v1_shadow(unit, "llm", _ma_state_key)
         self._llm_attempt_baseline = {
             "unit_id": getattr(unit, "unit_id", ""),
             "started": _ma_time.monotonic(),

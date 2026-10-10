@@ -1608,6 +1608,10 @@ class Config(BaseModel):
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     future: FutureConfig = Field(default_factory=FutureConfig)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
+    #: M10-12: the frozen v1 policy snapshot's path (None = no
+    #: v1 shadow; missing/corrupt files degrade gracefully —
+    #: v0 continues, the load journaled)
+    policy_v1_snapshot: "str | None" = None
     source_path: str | None = None
 
     # Loader diagnostics (NOT a toml key; excluded from model_dump): applied

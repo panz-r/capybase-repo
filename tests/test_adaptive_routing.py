@@ -520,3 +520,218 @@ def test_the_obligations_digest_rides_the_cache():
     d3 = orch._unit_obligations_digest(unit_with(None))
     assert d3 != d1
     assert orch._digest_cache.stats()["misses"] == 2
+
+
+# ---------------- M10-12: Policy v1 in shadow beside v0 ----------------
+
+def _v1_learn_rows():
+    """The snapshot's evidence: docs_union strong (5/6 solved),
+    list_union weak (1/6) — enough observations to clear
+    MIN_OBS=5 at the mechanism level, so the rates are the
+    buckets' own, never backoff inventions."""
+    from capybase.policy_v1 import learn, render_snapshot
+    rows = []
+
+    def _row(mech, outcome):
+        rows.append({"session_id": "s", "seq": len(rows),
+                     "mechanism": mech, "path": "AUTHORS",
+                     "outcome": outcome,
+                     "progress_delta":
+                         1 if outcome == "solved" else 0,
+                     "contribution":
+                         "unique_contribution"
+                         if outcome == "solved" else "no_effect",
+                     "wall_ms": 10})
+
+    for _ in range(5):
+        _row("docs_union", "solved")
+    _row("docs_union", "declined")
+    for _ in range(1):
+        _row("list_union", "solved")
+    for _ in range(5):
+        _row("list_union", "declined")
+    return learn(rows), render_snapshot
+
+
+def test_v1_shadow_disagrees_and_never_acts(tmp_path):
+    """THE DISAGREEMENT WITNESS: a snapshot preferring
+    docs_union over the running list_union journals
+    routing_v1_shadow with agree=false — and NOTHING changes:
+    the same attempts in the same order, the same final tree
+    as a no-snapshot run (v1 NEVER acts; the load rides
+    policy_v1_load)."""
+    from capybase.policy_v1 import render_snapshot
+    snap, _ = _v1_learn_rows()
+    snap_path = tmp_path / "v1_snapshot.json"
+    snap_path.write_text(render_snapshot(snap), encoding="utf-8")
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    import shutil
+    shutil.copytree(_authors_repo(tmp_path, "seed"),
+                    repo, dirs_exist_ok=True)
+    repo2 = tmp_path / "repo2"
+    shutil.copytree(_authors_repo(tmp_path, "seed2"),
+                    repo2, dirs_exist_ok=True)
+
+    cfg = _config(tmp_path)
+    cfg.policy_v1_snapshot = str(snap_path)
+    r = _drive(repo, cfg, routing="1")
+    assert r.escalated is False
+    evs = _events(r)
+    # the load rode once
+    loads = [e for e in evs
+             if e["event_type"] == "policy_v1_load"]
+    assert len(loads) == 1
+    assert loads[0]["payload"]["loaded"] is True
+    # the shadow fired beside the running choice
+    v1s = [e for e in evs
+           if e["event_type"] == "routing_v1_shadow"]
+    assert v1s, "the v1 shadow must fire at the cascade seam"
+    first = v1s[0]["payload"]
+    assert first["running_choice"] == "list_union"
+    assert first["v1_choice"] == "docs_union"
+    assert first["agree"] is False
+    # the harness defaults: empty_side/combination_search on,
+    # the portfolio off — the UNOBSERVED two rank by the global
+    # prior (0.5), below docs_union's 0.75
+    assert first["eligible"] == [
+        "empty_side_fragment", "docs_union", "list_union",
+        "combination_search"]
+    assert "solve_rate=0.750" in first["v1_reason"]
+    assert "n=6" in first["v1_reason"]
+    assert first["state_key"]
+    # NEVER ACTS + ZERO EXTRA WORK: identical attempt sequence
+    # (names, outcomes, and the per-attempt cost counters) and
+    # tree vs the no-snapshot run on the identical fixture —
+    # the shadow is pure computation by construction, and the
+    # counters prove no hidden work rode along
+    cfg2 = _config(tmp_path)
+    r2 = _drive(repo2, cfg2, routing="1")
+    evs2 = _events(r2)
+
+    def _attempts(events):
+        return [(e["payload"]["mechanism"],
+                 e["payload"]["outcome"],
+                 e["payload"]["model_calls"],
+                 e["payload"]["validation_calls"])
+                for e in events
+                if e["event_type"] == "mechanism_attempt"]
+
+    a1, a2 = _attempts(evs), _attempts(evs2)
+    assert a1 == a2
+    assert _tree(repo) == _tree(repo2)
+    assert not any(e["event_type"] == "routing_v1_shadow"
+                   for e in evs2)
+
+
+def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
+    """THE DEGRADATIONS: no path configured -> no load event,
+    no v1 events (v0 authoritative, unchanged); a corrupt file
+    and a valid-JSON wrong-shape file each journal loaded=false
+    ONCE and degrade to exactly that."""
+    from capybase.policy_v1 import render_snapshot
+    # absent: nothing configured
+    repo = _authors_repo(tmp_path, "absent")
+    cfg = _config(tmp_path)
+    r = _drive(repo, cfg, routing="1")
+    assert r.escalated is False
+    evs = _events(r)
+    assert not any(e["event_type"] == "policy_v1_load"
+                   for e in evs)
+    assert not any(e["event_type"] == "routing_v1_shadow"
+                   for e in evs)
+    # v0 still shadowed (the authoritative policy unchanged)
+    assert any(e["event_type"] == "routing_shadow"
+               for e in evs)
+
+    # corrupt bytes: JSONDecodeError named, degraded
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    repo2 = _authors_repo(tmp_path, "corrupt")
+    cfg2 = _config(tmp_path)
+    cfg2.policy_v1_snapshot = str(bad)
+    r2 = _drive(repo2, cfg2, routing="1")
+    assert r2.escalated is False
+    loads = [e for e in _events(r2)
+             if e["event_type"] == "policy_v1_load"]
+    assert len(loads) == 1
+    assert loads[0]["payload"]["loaded"] is False
+    assert loads[0]["payload"]["reason"].startswith(
+        "JSONDecodeError")
+    assert not any(e["event_type"] == "routing_v1_shadow"
+                   for e in _events(r2))
+
+    # valid JSON, wrong shape (rank's fields absent): refused
+    # at LOAD, not silently swallowed per-event later
+    shaped = tmp_path / "shaped.json"
+    shaped.write_text(json.dumps(
+        {"mechanisms": {"docs_union": {"n": 1}}}),
+        encoding="utf-8")
+    repo3 = _authors_repo(tmp_path, "shapecorrupt")
+    cfg3 = _config(tmp_path)
+    cfg3.policy_v1_snapshot = str(shaped)
+    r3 = _drive(repo3, cfg3, routing="1")
+    assert r3.escalated is False
+    loads3 = [e for e in _events(r3)
+              if e["event_type"] == "policy_v1_load"]
+    assert len(loads3) == 1
+    assert loads3[0]["payload"] == {
+        "loaded": False, "path": str(shaped),
+        "reason": "not a snapshot shape"}
+    assert not any(e["event_type"] == "routing_v1_shadow"
+                   for e in _events(r3))
+
+
+def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
+    """THE NEVER-INELIGIBLE GUARD: a snapshot whose BEST
+    mechanisms are config-disabled (empty_side_fragment,
+    combination_search, source_portfolio all 8/8) cannot make
+    v1 propose any of them — the shadow ranks over the
+    ELIGIBLE set only (the same guard the flip enforces for
+    v0)."""
+    from capybase.policy_v1 import learn, render_snapshot
+    rows = []
+
+    def _row(mech, outcome):
+        rows.append({"session_id": "s", "seq": len(rows),
+                     "mechanism": mech, "path": "f.py",
+                     "outcome": outcome,
+                     "progress_delta":
+                         1 if outcome == "solved" else 0,
+                     "contribution":
+                         "unique_contribution"
+                         if outcome == "solved" else "no_effect",
+                     "wall_ms": 10})
+
+    for _ in range(8):
+        _row("combination_search", "solved")
+        _row("empty_side_fragment", "solved")
+        _row("source_portfolio", "solved")
+    for _ in range(2):
+        _row("docs_union", "declined")
+        _row("list_union", "declined")
+    snap_path = tmp_path / "v1_best_disabled.json"
+    snap_path.write_text(render_snapshot(learn(rows)),
+                         encoding="utf-8")
+
+    # the seam REFUSES the snapshot's favorites: all three
+    # 8/8 mechanisms are config-disabled for this run — v1
+    # ranks over what is actually invocable, never the names
+    for label, mk in (("list-union", _authors_repo),
+                      ("empty-side", _empty_side_repo)):
+        repo = mk(tmp_path, f"{label}-inelig")
+        cfg = _config(tmp_path)
+        cfg.future.enable_empty_side_rule = False
+        cfg.features.combination_search = False
+        cfg.policy_v1_snapshot = str(snap_path)
+        r = _drive(repo, cfg, routing="1")
+        assert r.escalated is False, label
+        v1s = [e["payload"] for e in _events(r)
+               if e["event_type"] == "routing_v1_shadow"]
+        assert v1s, label
+        for p in v1s:
+            assert p["eligible"] == ["docs_union",
+                                     "list_union"], label
+            assert p["v1_choice"] in ("docs_union",
+                                      "list_union"), label

@@ -77,3 +77,61 @@ def test_byte_identical_snapshot():
     r1 = render_snapshot(learn(_rows()))
     r2 = render_snapshot(learn(_rows()))
     assert r1 == r2 and r1.count("\n") == 1
+
+
+def test_train_snapshot_over_the_committed_fixture():
+    """M10-12's assembly over the REAL journal bundle (the
+    S29-365b law — no hand-built dicts): the fixture's 3
+    attempts join their 3 labels, the snapshot carries every
+    mechanism the dataset saw, and the audit counts re-derive
+    from the bundle alone."""
+    from pathlib import Path
+    from capybase.policy_v1 import train_snapshot
+    roots = [Path(__file__).parent / "fixtures" / "routing"]
+    snap, audit = train_snapshot(roots)
+    assert audit == {"rows": 3, "labeled": 3,
+                     "sessions": 1, "unreadable": 0}
+    assert set(snap["mechanisms"]) == {
+        "list_union", "llm", "step_shape_reuse"}
+    assert snap["global"]["n"] == 3
+    # the labels rode: all three rows are no_effect and each
+    # mechanism saw n=1 -> the unique_rate is the smoothed
+    # prior (0+1)/(1+2), never a crash, never invented
+    # evidence
+    for entry in snap["mechanisms"].values():
+        assert entry["unique_rate"] == 0.333333
+
+
+def test_train_snapshot_labelless_degrades_to_prior(tmp_path):
+    """A journal bundle whose attempts carry NO labels (no
+    final result to attribute against): the merge joins
+    unlabeled, the learner still runs — contribution counts
+    stay at the prior, the audit names the gap."""
+    import json as _json
+    from capybase.policy_v1 import train_snapshot
+    lines = []
+    for i, mech in enumerate(("docs_union", "list_union",
+                              "docs_union")):
+        lines.append(_json.dumps({
+            "seq": i + 1, "session_id": "bare",
+            "timestamp": "2026-10-10T00:00:00+00:00",
+            "event_type": "mechanism_attempt",
+            "path": "f.py",
+            "payload": {
+                "mechanism": mech, "outcome": "solved",
+                "wall_ms": 5, "model_calls": 0,
+                "validation_calls": 0}}))
+    d = tmp_path / "bare"
+    (d / "journal.jsonl").parent.mkdir(parents=True,
+                                        exist_ok=True)
+    (d / "journal.jsonl").write_text("\n".join(lines) + "\n",
+                                      encoding="utf-8")
+    snap, audit = train_snapshot([tmp_path])
+    assert audit["rows"] == 3
+    assert audit["labeled"] == 0
+    # unlabeled rows count as not-unique: docs_union (n=2)
+    # -> 1/4, list_union (n=1) -> 1/3 — the smoothed prior
+    assert snap["mechanisms"]["docs_union"][
+        "unique_rate"] == 0.25
+    assert snap["mechanisms"]["list_union"][
+        "unique_rate"] == 0.333333

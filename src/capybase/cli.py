@@ -1190,6 +1190,9 @@ def _config_key_index() -> dict[str, tuple[str, str]]:
     for name in Config.model_fields:
         if name == "source_path":  # set by load(), not a toml key
             continue
+        if name == "policy_v1_snapshot":  # programmatic (the
+            # harness sets it; a path, not a toml section key)
+            continue
         section = getattr(root, name)
         for field in type(section).model_fields:
             index[f"{name}.{field}"] = (name, field)

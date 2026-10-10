@@ -116,6 +116,9 @@ def fold_contributions(roots) -> dict:
                 if et == "mechanism_attempt":
                     p = ev.get("payload") or {}
                     attempts.append({**p,
+                                     "seq": ev.get("seq"),
+                                     "session_id": ev.get(
+                                         "session_id"),
                                      "unit_id": ev.get("unit_id"),
                                      "path": ev.get("path")})
                 elif et == "candidate_accepted":
