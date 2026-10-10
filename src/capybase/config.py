@@ -1584,6 +1584,22 @@ class FeaturesConfig(BaseModel):
     counterfactual_shadow: bool = False
 
 
+class CounterfactualConfig(BaseModel):
+    """M10-13/14: the cheap counterfactual shadow's knobs
+    (the enable flag lives in features.counterfactual_shadow
+    — evaluation mode, default OFF)."""
+
+    #: M10-14: how many alternatives may shadow ONE
+    #: acceptance (None = all — M10-13's exhaustive posture).
+    #: When set, the slots go to the POORLY MEASURED first
+    #: (v1's observation counts, ascending).
+    max_per_acceptance: "int | None" = None
+    #: M10-14: the HARD cost cap — the session's total shadow
+    #: executions (proposer calls). Once spent, nothing is
+    #: shadowed regardless of uncertainty (None = unbounded).
+    session_cap: "int | None" = None
+
+
 class BudgetConfig(BaseModel):
     """EF+ (the budget accounting): the session's resolution
     budget. v1 carries the WALL dimension only; ``wall_ms``
@@ -1615,6 +1631,8 @@ class Config(BaseModel):
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     future: FutureConfig = Field(default_factory=FutureConfig)
     budget: BudgetConfig = Field(default_factory=BudgetConfig)
+    counterfactual: CounterfactualConfig = Field(
+        default_factory=CounterfactualConfig)
     #: M10-12: the frozen v1 policy snapshot's path (None = no
     #: v1 shadow; missing/corrupt files degrade gracefully —
     #: v0 continues, the load journaled)

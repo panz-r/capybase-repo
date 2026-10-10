@@ -178,3 +178,65 @@ def shadow_rows(unit, *, via: str, accepted_text: "str | None",
                                 errors="replace")).hexdigest()[:16]
         rows.append(row)
     return rows
+
+
+def _observation_count(snapshot: "dict | None",
+                       mechanism: str) -> int:
+    """The mechanism's observation count from v1's snapshot
+    (0 when unknown — unknown = maximal uncertainty, the
+    count IS the uncertainty signal; the Beta posterior's
+    width is monotone in n for a fixed rate, so the
+    count-ascending rank is the uncertainty-descending rank)."""
+    if not snapshot:
+        return 0
+    e = (snapshot.get("mechanisms") or {}).get(mechanism)
+    if not isinstance(e, dict):
+        return 0
+    try:
+        return int(e.get("n") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def select_alternatives(candidates, *, snapshot=None,
+                        max_per_acceptance=None,
+                        session_cap=None, rows_used=0):
+    """M10-14: WHICH whitelisted alternatives to shadow —
+    the POORLY MEASURED first (v1's observation counts,
+    ascending; ties keep the whitelist order — deterministic
+    by construction). ``max_per_acceptance`` bounds the slots
+    per acceptance; ``session_cap``/``rows_used`` are the
+    HARD cost cap (spent -> nothing is shadowed, regardless
+    of uncertainty). Returns (kept, not_shadowed, ranked):
+    the not-shadowed carry their reason; the ranked list
+    rides the journal so the selection is re-derivable."""
+    ranked = sorted(
+        candidates,
+        key=lambda m: _observation_count(snapshot, m))
+    ranked_info = [
+        {"mechanism": m,
+         "n": _observation_count(snapshot, m)} for m in ranked]
+    remaining_cap = (None if session_cap is None
+                     else max(0, session_cap - rows_used))
+    if remaining_cap == 0:
+        return [], [{"mechanism": m,
+                     "reason": "session_cap",
+                     "n": _observation_count(snapshot, m)}
+                    for m in candidates], ranked_info
+    slot_bound = (len(ranked) if max_per_acceptance is None
+                  else max(0, int(max_per_acceptance)))
+    slots = slot_bound
+    if remaining_cap is not None:
+        slots = min(slots, remaining_cap)
+    kept = ranked[:slots]
+    # the BINDING bound names the reason: the cap only when it
+    # is the tighter of the two (both active: cap < slots ->
+    # session_cap; else the slot limit)
+    binding = ("session_cap"
+               if remaining_cap is not None
+               and remaining_cap < slot_bound else "slot_limit")
+    not_shadowed = [
+        {"mechanism": m, "reason": binding,
+         "n": _observation_count(snapshot, m)}
+        for m in ranked[slots:]]
+    return kept, not_shadowed, ranked_info

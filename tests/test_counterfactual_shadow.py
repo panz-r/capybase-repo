@@ -294,3 +294,134 @@ def test_config_on_without_env(tmp_path):
     r = _drive(repo, cfg)
     assert any(e["event_type"] == "counterfactual_shadow"
                for e in _events(r))
+
+
+# ---------------- M10-14: uncertainty-driven selection ----------------
+
+def _counts_snapshot(docs_n: int, list_n: int, tmp_path):
+    """A real-shape v1 snapshot with the two mechanisms'
+    observation counts set (equal ~0.5 rates — EQUIVALENT
+    standing, so only n differs)."""
+    from capybase.policy_v1 import learn, render_snapshot
+    rows = []
+
+    def _add(mech, n, path):
+        for i in range(n):
+            rows.append({
+                "session_id": "s", "seq": len(rows),
+                "mechanism": mech, "path": path,
+                "outcome": "solved" if i % 2 == 0
+                else "declined",
+                "progress_delta": 1 if i % 2 == 0 else 0,
+                "contribution": "unique_contribution"
+                if i % 2 == 0 else "no_effect",
+                "wall_ms": 10})
+
+    _add("docs_union", docs_n, "CHANGELOG.md")
+    _add("list_union", list_n, "AUTHORS")
+    path = tmp_path / f"snap-{docs_n}-{list_n}.json"
+    path.write_text(render_snapshot(learn(rows)),
+                    encoding="utf-8")
+    return path
+
+
+def _two_list_repo(tmp_path, name) -> Path:
+    """TWO identical list conflicts (AUTHORS + CONTRIBUTORS)
+    in one replayed commit — two units, two model accepts."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    for fname in ("AUTHORS", "CONTRIBUTORS"):
+        (repo / fname).write_text("alice\nbob\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    for fname in ("AUTHORS", "CONTRIBUTORS"):
+        (repo / fname).write_text("alice\nbob\ncarol\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    git(repo, "checkout", "-q", "main")
+    for fname in ("AUTHORS", "CONTRIBUTORS"):
+        (repo / fname).write_text("alice\nbob\ndave\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def test_the_poorly_measured_wins_the_slot(tmp_path):
+    """THE REGISTRATION'S A: a 3-observation mechanism is
+    shadowed over an EQUIVALENT 300-observation one — the
+    slot goes where the learner lacks data; the not-shadowed
+    carries its reason and count; the ranked list rides the
+    journal (the selection is re-derivable)."""
+    snap = _counts_snapshot(300, 3, tmp_path)
+    repo = _authors_repo(tmp_path, "slot")
+    cfg = _witness_cfg(tmp_path)
+    cfg.policy_v1_snapshot = str(snap)
+    cfg.counterfactual.max_per_acceptance = 1
+    r = _drive(repo, cfg)
+    assert r.escalated is False
+    cf = [e["payload"] for e in _events(r)
+          if e["event_type"] == "counterfactual_shadow"][0]
+    assert [a["mechanism"] for a in cf["alternatives"]] == [
+        "list_union"]
+    assert [a["mechanism"]
+            for a in cf["not_shadowed"]] == ["docs_union"]
+    assert cf["not_shadowed"][0]["reason"] == "slot_limit"
+    assert cf["not_shadowed"][0]["n"] == 300
+    assert cf["selection"]["ranked"] == [
+        {"mechanism": "list_union", "n": 3},
+        {"mechanism": "docs_union", "n": 300}]
+    # the policy_v1_load rode too (the snapshot is loaded)
+    assert any(e["event_type"] == "policy_v1_load"
+               for e in _events(r))
+
+
+def test_raising_counts_flips_the_selection(tmp_path):
+    """THE REGISTRATION'S B: the same fixtures with the
+    counts RAISED on list_union (3 -> 300) and lowered on
+    docs_union — the selection flips to docs_union."""
+    snap = _counts_snapshot(3, 300, tmp_path)
+    repo = _authors_repo(tmp_path, "flip")
+    cfg = _witness_cfg(tmp_path)
+    cfg.policy_v1_snapshot = str(snap)
+    cfg.counterfactual.max_per_acceptance = 1
+    r = _drive(repo, cfg)
+    assert r.escalated is False
+    cf = [e["payload"] for e in _events(r)
+          if e["event_type"] == "counterfactual_shadow"][0]
+    assert [a["mechanism"] for a in cf["alternatives"]] == [
+        "docs_union"]
+    assert [a["mechanism"]
+            for a in cf["not_shadowed"]] == ["list_union"]
+    assert cf["not_shadowed"][0]["n"] == 300
+
+
+def test_the_hard_cap_stops_exploration_at_max_uncertainty(tmp_path):
+    """THE REGISTRATION'S C: session_cap=1 with NO snapshot
+    (every count 0 — MAXIMAL uncertainty, the state that
+    demands exploration most) — the FIRST acceptance spends
+    the cap's one slot, the SECOND gets nothing; every
+    not-shadowed alternative carries session_cap."""
+    repo = _two_list_repo(tmp_path, "capped")
+    cfg = _witness_cfg(tmp_path)
+    cfg.counterfactual.session_cap = 1
+    r = _drive(repo, cfg)
+    assert r.escalated is False
+    cfs = [e["payload"] for e in _events(r)
+           if e["event_type"] == "counterfactual_shadow"]
+    assert len(cfs) == 2, "one shadow event per acceptance"
+    first, second = cfs
+    # the cap's one slot: whitelist order under the all-zero
+    # tie — the cap (not a slot limit) bound it
+    assert [a["mechanism"] for a in
+            first["alternatives"]] == ["docs_union"]
+    assert [x["mechanism"] for x in
+            first["not_shadowed"]] == ["list_union"]
+    assert first["not_shadowed"][0]["reason"] == "session_cap"
+    # the cap is SPENT: the second acceptance shadows nothing
+    assert second["alternatives"] == []
+    assert {x["reason"] for x in
+            second["not_shadowed"]} == {"session_cap"}
+    assert len(second["not_shadowed"]) == 2

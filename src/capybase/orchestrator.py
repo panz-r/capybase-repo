@@ -5985,6 +5985,9 @@ class Orchestrator:
         # a missing or corrupt file degrades to no-v1 (v0
         # continues; the load outcome journaled once)
         self._v1_snapshot = None
+        # M10-14: the session's shadow executions (the hard
+        # cost cap's unit — the proposer call)
+        self._counterfactual_rows = 0
         _v1_path = getattr(config, "policy_v1_snapshot", None)
         if _v1_path:
             try:
@@ -20913,18 +20916,34 @@ class Orchestrator:
         boundary (pure proposers only)."""
         if not self._counterfactual_enabled():
             return
-        from capybase.counterfactual import PROPOSERS, shadow_rows
-        alts = [name for name in PROPOSERS if name != via]
-        if not alts:
+        from capybase.counterfactual import (
+            PROPOSERS, select_alternatives, shadow_rows)
+        cands = [name for name in PROPOSERS if name != via]
+        if not cands:
             return
+        # M10-14: WHICH alternatives — the POORLY MEASURED
+        # first (v1's own snapshot supplies the counts; no
+        # snapshot = every count 0 = maximal uncertainty, the
+        # whitelist order holds), bounded by the per-acceptance
+        # slots and the HARD session cap (spent -> nothing,
+        # regardless of uncertainty)
+        knobs = getattr(self.config, "counterfactual", None)
+        kept, not_shadowed, ranked = select_alternatives(
+            cands, snapshot=self._v1_snapshot,
+            max_per_acceptance=getattr(
+                knobs, "max_per_acceptance", None),
+            session_cap=getattr(knobs, "session_cap", None),
+            rows_used=self._counterfactual_rows)
         rows = shadow_rows(unit, via=via,
                            accepted_text=accepted_text,
-                           alternatives=alts)
-        if not rows:
-            return
+                           alternatives=kept) if kept else []
+        self._counterfactual_rows += len(kept)
         self.journal.emit(
             "counterfactual_shadow",
             {"via": via, "alternatives": rows,
+             "not_shadowed": not_shadowed,
+             "selection": {"policy": "uncertainty_v1",
+                           "ranked": ranked},
              "state_key": self._routing_state_key(unit)},
             step_index=self.step,
             path=getattr(unit, "path", None),
