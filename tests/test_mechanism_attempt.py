@@ -1,0 +1,271 @@
+"""M10-1 (S29-355's registration, released): JOURNAL EVERY
+MECHANISM ATTEMPT in the existing, UNCHANGED fixed pipeline —
+one mechanism_attempt event per actual invocation (mechanism
+id, state fingerprint, the six-value outcome vocabulary,
+before/after residual + obligation counts, wall, model calls,
+validation calls). Routing is unchanged; the bracket observes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+from tests.conftest import git
+
+from capybase.config import Config
+from capybase.cost_ledger import CostLedger, CostRecord
+from capybase.mechanism_attempt import (
+    OUTCOMES,
+    attempt_payload,
+    state_fingerprint,
+)
+from capybase.orchestrator import Orchestrator
+from capybase.resolution_engine import ResolutionEngine
+
+
+class _RecJournal:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, event, payload=None, **fields):
+        self.events.append((event, payload, fields))
+
+    def of(self, kind):
+        return [p for e, p, _ in self.events if e == kind]
+
+
+class _StubOrch(Orchestrator):
+    """Just enough orchestrator for the bracket; no git, no
+    engine (the established _StubOrch pattern)."""
+
+    def __init__(self):
+        self.journal = _RecJournal()
+        self.cost_ledger = CostLedger(self.journal)
+        self.step = 1
+        self._validation_calls = 0
+        self._step_units_total = 3
+        self._active_step_result = SimpleNamespace(
+            outcomes=[SimpleNamespace(
+                accepted=object(), superseded=False)])  # 1 resolved
+        self._history_snapshots = {}
+        self.unit = SimpleNamespace(
+            unit_id="u1", path="f.py",
+            base_text="b", current_text="c", replayed_text="r")
+
+
+def test_the_outcome_vocabulary_and_payload_guards():
+    # the six values, verbatim from the registration
+    assert OUTCOMES == {"solved", "progress", "no_effect",
+                        "declined", "error", "timeout"}
+    payload = attempt_payload(
+        mechanism="m", fingerprint="f", outcome="declined",
+        residuals_before=2, residuals_after=2,
+        obligations_before=0, obligations_after=0,
+        wall_ms=3, model_calls=0, validation_calls=1)
+    assert payload["outcome"] == "declined"
+    # an outcome outside the vocabulary is a caller bug
+    try:
+        attempt_payload(mechanism="m", fingerprint="f",
+                        outcome="maybe", residuals_before=0,
+                        residuals_after=0, obligations_before=0,
+                        obligations_after=0, wall_ms=0,
+                        model_calls=0, validation_calls=0)
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+    # non-int counts are refused
+    try:
+        attempt_payload(mechanism="m", fingerprint="f",
+                        outcome="declined", residuals_before="2",
+                        residuals_after=0, obligations_before=0,
+                        obligations_after=0, wall_ms=0,
+                        model_calls=0, validation_calls=0)
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+
+
+def test_the_fingerprint_is_content_derived():
+    kw = dict(step=1, unit_id="u", path="p", sides_digest="abc",
+              resolved_so_far=0, mechanism="m")
+    assert state_fingerprint(**kw) == state_fingerprint(**kw)
+    changed = dict(kw, sides_digest="abd")
+    assert state_fingerprint(**changed) != state_fingerprint(**kw)
+    # the attempted mechanism is part of the state
+    other_mech = dict(kw, mechanism="m2")
+    assert state_fingerprint(**other_mech) != state_fingerprint(**kw)
+
+
+def test_the_abc_fixture(tmp_path):
+    """A declines, B declines-with-cost, C solves: EXACTLY three
+    attempt events in that order, the counts real, the costs
+    from the ledger."""
+    orch = _StubOrch()
+
+    def a(unit):
+        return None                      # declines
+
+    def b(unit):
+        # makes a real charged model call on the way to
+        # declining (costs are observable even without a solve)
+        orch.cost_ledger.charge(CostRecord(
+            mechanism="model", wall_ms=15, model_calls=1))
+        orch._validation_calls += 1
+        return None
+
+    def c(unit):
+        return SimpleNamespace(accepted=object())  # solves
+
+    for name, fn in (("A", a), ("B", b), ("C", c)):
+        result = orch._cascade_mechanism(name, fn, orch.unit)
+        if name == "C":
+            assert result is not None
+    attempts = orch.journal.of("mechanism_attempt")
+    assert [p["mechanism"] for p in attempts] == ["A", "B", "C"]
+    assert [p["outcome"] for p in attempts] == ["declined",
+                                                "declined", "solved"]
+    # the counts reflect the real fixture: 3 total units, 1
+    # already resolved -> residuals 2 before AND after (the
+    # acceptance lands in the unit loop AFTER the bracket)
+    for p in attempts:
+        assert p["residuals_before"] == 2
+        assert p["residuals_after"] == 2
+        assert p["wall_ms"] >= 0
+    # B's charged model call and validation diff ride its event
+    assert attempts[1]["model_calls"] == 1
+    assert attempts[1]["validation_calls"] == 1
+    assert attempts[0]["model_calls"] == 0
+    # every event carries a fingerprint
+    assert all(p["fingerprint"] for p in attempts)
+
+
+def test_a_never_invoked_mechanism_has_no_event():
+    orch = _StubOrch()
+    orch._cascade_mechanism("structural_resolve",
+                            lambda u: None, orch.unit)
+    attempts = orch.journal.of("mechanism_attempt")
+    # exactly one event, for the mechanism that ran; docs_union
+    # never invoked -> no event for it
+    assert [p["mechanism"] for p in attempts] == \
+        ["structural_resolve"]
+    assert "docs_union" not in [p["mechanism"]
+                                for p in attempts]
+
+
+def test_an_exception_journals_error_and_falls_through():
+    orch = _StubOrch()
+
+    def boom(unit):
+        raise RuntimeError("mechanism bug")
+
+    result = orch._cascade_mechanism("def_site_race", boom,
+                                     orch.unit)
+    assert result is None            # the containment: a decline
+    attempts = orch.journal.of("mechanism_attempt")
+    assert len(attempts) == 1
+    assert attempts[0]["outcome"] == "error"
+    assert attempts[0]["mechanism"] == "def_site_race"
+    # the S28-86 containment event still fires (unchanged)
+    errs = [e for e, _, _ in orch.journal.events
+            if e == "cascade_mechanism_error"]
+    assert len(errs) == 1
+
+
+def test_the_live_flow_journals_attempts(tmp_path):
+    """THE LIVE SEAM: a real candidate flow (the gate-parity
+    harness shape) journals mechanism_attempt events through
+    the real bracket — the cascade mechanisms in the legacy
+    order, the LLM attempt with its charged model call — and
+    the flow's outcome is unchanged (the whole existing gate
+    is the no-output-change proof)."""
+    from capybase.candidate_ref import run_candidate_rebase
+
+    repo = tmp_path / "live"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("t = 10\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("t = 20\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("t = 30\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    git(repo, "checkout", "-q", "feat")
+
+    from capybase.adapters.llm_openai import LLMResponse
+
+    class _Client:
+        def complete(self, messages, *, model, temperature,
+                     max_tokens, json_mode):
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "t = 20",
+                 "explanation": "splice",
+                 "self_reported_confidence": 0.8}))
+
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+
+    saved = {k: os.environ.get(k) for k in
+             ("CAPYBASE_REPLAY_PLANNER",
+              "CAPYBASE_PATCH_MAP_TRANSPORT")}
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
+    try:
+        report = run_candidate_rebase(
+            cfg, repo, "main",
+            resolution_engine=ResolutionEngine(
+                cfg.model, client=_Client()))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert report.escalated is False   # routing unchanged
+
+    journal = Path(report.state_path).parent / "session" \
+        / "journal.jsonl"
+    events = [json.loads(l) for l in
+              journal.read_text().splitlines()]
+    attempts = [e["payload"] for e in events
+                if e["event_type"] == "mechanism_attempt"]
+    assert attempts, "the live flow must journal attempts"
+    outcomes = {p["outcome"] for p in attempts}
+    assert outcomes <= OUTCOMES
+    # the attempts carry the full field set
+    for p in attempts:
+        for field in ("mechanism", "fingerprint", "outcome",
+                      "residuals_before", "residuals_after",
+                      "obligations_before", "obligations_after",
+                      "wall_ms", "model_calls",
+                      "validation_calls"):
+            assert field in p, field
+    # the session reconstructs: at least one mechanism solved
+    # the unit, and the LLM attempt (if it ran) carries its
+    # charged model call from the EF+ ledger
+    solved = [p for p in attempts if p["outcome"] == "solved"]
+    assert solved, "the flow resolved; some attempt solved it"
+    llm = [p for p in attempts if p["mechanism"] == "llm"]
+    for p in llm:
+        assert p["model_calls"] >= 1   # the wrapped fake client
+    # determinism: the same fingerprint inputs give the same
+    # digest (spot-checked via the module function)
+    assert state_fingerprint(
+        step=1, unit_id="x", path="y", sides_digest="z",
+        resolved_so_far=0, mechanism="m") == state_fingerprint(
+        step=1, unit_id="x", path="y", sides_digest="z",
+        resolved_so_far=0, mechanism="m")

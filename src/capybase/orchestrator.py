@@ -5977,6 +5977,10 @@ class Orchestrator:
         self.resolution_budget = ResolutionBudget(
             wall_ms=config.budget.wall_ms,
             ledger=self.cost_ledger)
+        # M10-1: the per-attempt observability stashes the
+        # bracket reads (routing unchanged; observation only)
+        self._step_units_total: "int | None" = None
+        self._active_step_result = None
         # wrap only an engine that CARRIES a client (the
         # battery's fake engines are legitimate duck-types
         # without one — their "model calls" are not real and
@@ -6042,6 +6046,17 @@ class Orchestrator:
         set_anti_reroll_feedback(
             getattr(config.future, "enable_anti_reroll_feedback", False))
         self.verification = VerificationEngine.default(_val_cfg)
+        # M10-1: the validation-call counter — one wrap on the
+        # engine's verify; every mechanism_attempt's
+        # validation_calls field diffs this (observation only)
+        self._validation_calls = 0
+        _orig_verify = self.verification.verify
+
+        def _counting_verify(*a, **k):
+            self._validation_calls += 1
+            return _orig_verify(*a, **k)
+
+        self.verification.verify = _counting_verify
         # Sprint-19 P3: the session build-state tracker journals every
         # build probe/transition into the flight journal (the 300s silent
         # gaps in every sprint-18 protobuf journal were unjournaled
@@ -13314,6 +13329,11 @@ class Orchestrator:
     # ------------------------------------------------------------------ step core
 
     def _resolve_step(self) -> StepResult:
+        # M10-1: reset the per-step observability stashes (the
+        # unit loop re-initializes them at the first file; the
+        # mechanism_attempt bracket reads them)
+        self._step_units_total = None
+        self._active_step_result = None
         # RP16: the SHADOW pass first — every conflict stop's plan
         # journaled (construct, DO NOT act) whether the transport,
         # the rescue, or the resolver ends up handling it; the
@@ -13629,6 +13649,13 @@ class Orchestrator:
             # the ONLY failing unit?" before granting an extra retry.
             self._file_failing_unit_count = 0
             for unit in units:
+                # M10-1: the step stashes the bracket reads (set
+                # once — the first file's loop initializes them)
+                if getattr(self, "_step_units_total", None) is None:
+                    self._step_units_total = sum(
+                        len(us) for us in
+                        result.units_by_path.values())
+                    self._active_step_result = result
                 _parent = unit.structural_metadata.get("parent_unit_id")
                 # Parent-aware asymmetry: if the parent conflict had substantial
                 # deletions on either side (computed by the conflict extractor
@@ -20454,11 +20481,42 @@ class Orchestrator:
         belongs at the seam, not in each mechanism (the sprint-24 pipeline
         gets this right for its registry). A mechanism error journals
         ``cascade_mechanism_error`` and counts as a decline.
+
+        M10-1: the SAME seam is the fixed pipeline's mechanism dispatcher,
+        so the mechanism_attempt bracket lives here — wall, cost-ledger
+        diffs (model calls), the validation counter, the residual and
+        obligation counts, the state fingerprint, and the outcome in the
+        six-value vocabulary. ROUTING IS UNCHANGED: the bracket observes,
+        the dispatch and its fall-throughs are byte-identical.
         """
+        import time as _time
+
+        from capybase.mechanism_attempt import (
+            OUTCOME_DECLINED,
+            OUTCOME_ERROR,
+            OUTCOME_SOLVED,
+            attempt_payload,
+            sides_digest,
+            state_fingerprint,
+        )
+        ledger_before = self.cost_ledger.totals()
+        models_before = ledger_before["model_calls"]
+        validations_before = self._validation_calls
+        residuals_before = self._step_residual_count()
+        obligations_before = self._unit_obligation_count(unit)
+        fingerprint = state_fingerprint(
+            step=self.step, unit_id=getattr(unit, "unit_id", ""),
+            path=getattr(unit, "path", ""),
+            sides_digest=sides_digest(unit),
+            resolved_so_far=self._step_units_resolved(),
+            mechanism=name)
+        started = _time.monotonic()
+        errored = False
         try:
-            return fn(unit)
+            result = fn(unit)
         except Exception as exc:  # noqa: BLE001 — one mechanism's bug must
             # never kill the case; the decline path is the honest outcome.
+            errored = True
             try:
                 self.journal.emit(
                     "cascade_mechanism_error",
@@ -20470,7 +20528,78 @@ class Orchestrator:
                 )
             except Exception:  # noqa: BLE001 — journaling is best-effort
                 pass
-            return None
+            result = None
+        wall_ms = int((_time.monotonic() - started) * 1000)
+        if errored:
+            outcome = OUTCOME_ERROR
+        elif result is not None:
+            # the cascade's contract: a non-None return short-circuits the
+            # cascade with the unit handled — the accepted outcome
+            outcome = OUTCOME_SOLVED
+        else:
+            outcome = OUTCOME_DECLINED
+        try:
+            self.journal.emit(
+                "mechanism_attempt",
+                attempt_payload(
+                    mechanism=name, fingerprint=fingerprint,
+                    outcome=outcome,
+                    residuals_before=residuals_before,
+                    residuals_after=self._step_residual_count(),
+                    obligations_before=obligations_before,
+                    obligations_after=self._unit_obligation_count(unit),
+                    wall_ms=wall_ms,
+                    model_calls=(self.cost_ledger.totals()
+                                 ["model_calls"]) - models_before,
+                    validation_calls=(self._validation_calls
+                                      - validations_before)),
+                step_index=self.step,
+                path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
+        except Exception:  # noqa: BLE001 — journaling is best-effort
+            pass
+        return result
+
+    def _step_residual_count(self) -> int:
+        """The step's unresolved-unit count at this moment (the
+        cascade bracket's residual field): total units for the
+        step minus the outcomes accepted so far. 0 when no
+        step is active (the bracket only runs inside one)."""
+        result = getattr(self, "_active_step_result", None)
+        total = getattr(self, "_step_units_total", None)
+        if result is None or total is None:
+            return 0
+        accepted = sum(
+            1 for o in result.outcomes
+            if o.accepted is not None and not getattr(o, "superseded",
+                                                      False))
+        return max(0, total - accepted)
+
+    def _step_units_resolved(self) -> int:
+        result = getattr(self, "_active_step_result", None)
+        if result is None:
+            return 0
+        return sum(
+            1 for o in result.outcomes
+            if o.accepted is not None and not getattr(o, "superseded",
+                                                      False))
+
+    def _unit_obligation_count(self, unit) -> int:
+        """The unit's tracked future obligations (the honest
+        countable obligation state at the seam): the history
+        snapshot's obligation list when one was derived, else 0
+        (no obligations tracked for this unit)."""
+        snapshot = self._history_snapshots.get(
+            getattr(unit, "unit_id", None) or id(unit)) \
+            if hasattr(self, "_history_snapshots") else None
+        obls = getattr(snapshot, "future_obligations", None) \
+            if snapshot is not None else None
+        if obls is None:
+            return 0
+        try:
+            return len(getattr(obls, "obligations", ()) or ())
+        except TypeError:
+            return 0
 
     def _resolve_unit_core(
         self, unit: ConflictUnit, *, seed_failures: list | None = None,
@@ -20811,6 +20940,28 @@ class Orchestrator:
                 return outcome
 
         _dup_def_retried = False  # one duplicate-def CEGIS retry per unit
+        # M10-1: the LLM attempt's baseline — the model loop
+        # begins here; the recorder journals the attempt (wall,
+        # model/validation diffs, residual/obligation counts)
+        # when the LLM path records its outcome
+        from capybase.mechanism_attempt import (
+            sides_digest as _ma_sides_digest,
+            state_fingerprint as _ma_fingerprint,
+        )
+        import time as _ma_time
+        self._llm_attempt_baseline = {
+            "started": _ma_time.monotonic(),
+            "model_calls": self.cost_ledger.totals()["model_calls"],
+            "validation_calls": self._validation_calls,
+            "residuals": self._step_residual_count(),
+            "obligations": self._unit_obligation_count(unit),
+            "fingerprint": _ma_fingerprint(
+                step=self.step, unit_id=getattr(unit, "unit_id", ""),
+                path=getattr(unit, "path", ""),
+                sides_digest=_ma_sides_digest(unit),
+                resolved_so_far=self._step_units_resolved(),
+                mechanism="llm"),
+        }
         # Set True when the duplicate-def enrichment verifies a modify/delete
         # where one side's function additions are ALL duplicates — the correct
         # resolution is to accept the deletion (empty resolved_text). Persists
@@ -23167,6 +23318,45 @@ class Orchestrator:
             step_index=self.step, path=outcome.unit.path,
             unit_id=outcome.unit.unit_id,
         )
+        # M10-1: the LLM path's attempt journals from its
+        # baseline (set where the model loop begins) — the
+        # cascade mechanisms bracket at their own seam
+        baseline = getattr(self, "_llm_attempt_baseline", None)
+        # the model path records under its task label (plain_llm,
+        # history_augmented_llm, ...) — the LLM family, one seam
+        if "llm" in mechanism and baseline is not None:
+            self._llm_attempt_baseline = None
+            import time as _ma_time
+            from capybase.mechanism_attempt import (
+                OUTCOME_DECLINED as _MA_DECLINED,
+                OUTCOME_SOLVED as _MA_SOLVED,
+                attempt_payload as _ma_payload,
+            )
+            try:
+                self.journal.emit(
+                    "mechanism_attempt",
+                    _ma_payload(
+                        mechanism="llm",
+                        fingerprint=baseline["fingerprint"],
+                        outcome=(_MA_SOLVED if decision == "accept"
+                                 else _MA_DECLINED),
+                        residuals_before=baseline["residuals"],
+                        residuals_after=self._step_residual_count(),
+                        obligations_before=baseline["obligations"],
+                        obligations_after=self._unit_obligation_count(
+                            outcome.unit),
+                        wall_ms=int((_ma_time.monotonic()
+                                     - baseline["started"]) * 1000),
+                        model_calls=(self.cost_ledger.totals()
+                                     ["model_calls"]
+                                     - baseline["model_calls"]),
+                        validation_calls=(
+                            self._validation_calls
+                            - baseline["validation_calls"])),
+                    step_index=self.step, path=outcome.unit.path,
+                    unit_id=outcome.unit.unit_id)
+            except Exception:  # noqa: BLE001 — journaling best-effort
+                pass
         return attempt
 
     def _any_unit_used_llm(self, result: StepResult) -> bool:
