@@ -101,6 +101,30 @@ def test_the_fingerprint_is_content_derived():
     assert state_fingerprint(**other_mech) != state_fingerprint(**kw)
 
 
+def test_sides_digest_reads_the_real_unit_shape():
+    """THE S29-356b REVIEW FIND: the first cut read nonexistent
+    ``*_text`` attrs and every digest collapsed to '-.-.-' —
+    content-blind fingerprints (M10-2's identical-state law
+    would be vacuous). The REAL shape: ConflictSide objects
+    (base/current/replayed, each .text)."""
+    from capybase.mechanism_attempt import sides_digest
+
+    def unit_with(b, c, r):
+        return SimpleNamespace(
+            unit_id="u", path="p",
+            base=SimpleNamespace(text=b),
+            current=SimpleNamespace(text=c),
+            replayed=SimpleNamespace(text=r))
+
+    u1 = unit_with("b", "c", "r")
+    u2 = unit_with("b", "c", "r")
+    u3 = unit_with("B", "c", "r")        # one side changed
+    d1, d2, d3 = sides_digest(u1), sides_digest(u2), sides_digest(u3)
+    assert d1 == d2                       # same content, same digest
+    assert d1 != d3                       # content enters
+    assert "-" not in d1                  # no silent collapse
+
+
 def test_the_abc_fixture(tmp_path):
     """A declines, B declines-with-cost, C solves: EXACTLY three
     attempt events in that order, the counts real, the costs

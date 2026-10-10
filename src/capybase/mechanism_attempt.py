@@ -63,11 +63,19 @@ def state_fingerprint(*, step: int, unit_id: str, path: str,
 
 def sides_digest(unit) -> str:
     """The unit's three conflict sides' content digest (the
-    routing-relevant text state at the seam)."""
+    routing-relevant text state at the seam). ConflictUnit
+    carries base/current/replayed as ConflictSide objects
+    (``.text``) — the review's find: the first cut read
+    nonexistent ``*_text`` attrs and every digest silently
+    collapsed to '-.-.-' (content-blind fingerprints; the
+    sides MUST enter or M10-2's identical-state law is
+    vacuous)."""
     import hashlib
     parts = []
-    for attr in ("base_text", "current_text", "replayed_text"):
-        text = getattr(unit, attr, None)
+    for side in (getattr(unit, "base", None),
+                 getattr(unit, "current", None),
+                 getattr(unit, "replayed", None)):
+        text = getattr(side, "text", None)
         if isinstance(text, str):
             parts.append(hashlib.sha256(
                 text.encode("utf-8")).hexdigest()[:12])

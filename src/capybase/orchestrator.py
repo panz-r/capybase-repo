@@ -20607,6 +20607,10 @@ class Orchestrator:
         wall_deadline: float | None = None,
         max_retries: int | None = None,
     ) -> UnitOutcome:
+        # M10-1: drop any stale LLM baseline (a prior unit's
+        # loop that exited without recording must not leak
+        # into this unit's window)
+        self._llm_attempt_baseline = None
         outcome = UnitOutcome(unit=unit)
         # D1: inherit per-step convergence hashes so _whole_file_repair's
         # re-resolve of this unit sees the cosmetic variations already rejected
@@ -20950,6 +20954,7 @@ class Orchestrator:
         )
         import time as _ma_time
         self._llm_attempt_baseline = {
+            "unit_id": getattr(unit, "unit_id", ""),
             "started": _ma_time.monotonic(),
             "model_calls": self.cost_ledger.totals()["model_calls"],
             "validation_calls": self._validation_calls,
@@ -23324,7 +23329,9 @@ class Orchestrator:
         baseline = getattr(self, "_llm_attempt_baseline", None)
         # the model path records under its task label (plain_llm,
         # history_augmented_llm, ...) — the LLM family, one seam
-        if "llm" in mechanism and baseline is not None:
+        if ("llm" in mechanism and baseline is not None
+                and baseline.get("unit_id")
+                == getattr(outcome.unit, "unit_id", None)):
             self._llm_attempt_baseline = None
             import time as _ma_time
             from capybase.mechanism_attempt import (
