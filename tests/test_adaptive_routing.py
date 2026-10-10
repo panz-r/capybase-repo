@@ -466,3 +466,57 @@ def test_the_final_gate_reservation_executable(tmp_path):
     assert any(e["event_type"] == "tests_started" for e in events)
     assert any(e["event_type"] == "tests_finished"
                for e in events)
+
+
+def test_the_freshness_cache_avoids_work():
+    """M10-8: the cache's law — the KEY is the freshness
+    fingerprint; a hit is counted avoided work; a change
+    recomputes; cached and uncached results are identical."""
+    from capybase.freshness_cache import FreshnessCache
+
+    c = FreshnessCache("test")
+    assert c.get("k") is None and c.misses == 1
+    c.put("k", "v")
+    assert c.get("k") == "v" and c.hits == 1    # avoided work
+    assert c.get("k") == "v" and c.hits == 2
+    assert c.get("k2") is None and c.misses == 2  # a change
+    assert c.stats() == {"name": "test", "hits": 2,
+                         "misses": 2, "entries": 1}
+
+
+def test_the_obligations_digest_rides_the_cache():
+    """The wired consumer: the same obligations digest twice
+    -> ONE computation counted (miss once, hit once); a
+    changed obligation set recomputes (the freshness key)."""
+    import sys
+    sys.path.insert(0, "tests")
+    from types import SimpleNamespace
+    from test_mechanism_attempt import _StubOrch
+
+    orch = _StubOrch()
+
+    def unit_with(obls):
+        return SimpleNamespace(
+            unit_id="u1", path="p",
+            base=SimpleNamespace(text="b"),
+            current=SimpleNamespace(text="c"),
+            replayed=SimpleNamespace(text="r"),
+            structural_metadata={})
+
+    snap = SimpleNamespace(future_obligations=SimpleNamespace(
+        obligations=[SimpleNamespace(kind="symbol_survival",
+                                     symbol="f")]))
+    orch._history_snapshots = {"u1": snap}
+    d1 = orch._unit_obligations_digest(unit_with(None))
+    d2 = orch._unit_obligations_digest(unit_with(None))
+    assert d1 == d2                        # identical results
+    st = orch._digest_cache.stats()
+    assert st["misses"] == 1 and st["hits"] == 1
+    # a changed obligation set -> the key changes -> recompute
+    snap2 = SimpleNamespace(future_obligations=SimpleNamespace(
+        obligations=[SimpleNamespace(kind="import",
+                                     symbol="g")]))
+    orch._history_snapshots = {"u1": snap2}
+    d3 = orch._unit_obligations_digest(unit_with(None))
+    assert d3 != d1
+    assert orch._digest_cache.stats()["misses"] == 2

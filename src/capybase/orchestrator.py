@@ -20882,20 +20882,37 @@ class Orchestrator:
     def _unit_obligations_digest(self, unit) -> str:
         """The unit's obligations' CONTENT digest (M10-2):
         sorted str() of each obligation — the set's identity,
-        not its size."""
+        not its size. M10-8: the digest rides the freshness
+        cache — the recomputation the re-ask path repeated is
+        now counted work-avoided (the freshness key is the
+        obligations' own content identity: the same set hits,
+        any change recomputes)."""
         from capybase.mechanism_attempt import digest_of_strings
+        cache = getattr(self, "_digest_cache", None)
+        if cache is None:
+            from capybase.freshness_cache import FreshnessCache
+            cache = FreshnessCache("obligation_digests")
+            self._digest_cache = cache
         snapshot = self._history_snapshots.get(
-            getattr(unit, "unit_id", None) or id(unit))             if hasattr(self, "_history_snapshots") else None
-        obls = getattr(snapshot, "future_obligations", None)             if snapshot is not None else None
+            getattr(unit, "unit_id", None) or id(unit)) \
+            if hasattr(self, "_history_snapshots") else None
+        obls = getattr(snapshot, "future_obligations", None) \
+            if snapshot is not None else None
         if obls is None:
             return "none"
         try:
-            return digest_of_strings(
-                str(o) for o in (getattr(obls, "obligations", ())
-                                 or ()))
+            body = tuple(str(o) for o in
+                         (getattr(obls, "obligations", ())
+                          or ()))
         except TypeError:
             return "none"
-
+        key = digest_of_strings(body)   # the freshness key
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+        value = digest_of_strings(body)
+        cache.put(key, value)
+        return value
     def _step_residual_count(self) -> int:
         """The step's unresolved-unit count at this moment (the
         cascade bracket's residual field): total units for the
