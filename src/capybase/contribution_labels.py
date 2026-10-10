@@ -35,6 +35,17 @@ NO_EFFECT = "no_effect"
 UNKNOWN = "unknown"
 
 
+def _via_matches(via: str, mechanism: str) -> bool:
+    """The unit's final acceptance's via names the mechanism —
+    exact, OR the LLM family (the model path records under
+    plain_llm / history_augmented_llm / ... — the S29-356
+    find, applied here before it laundered every model solve
+    into no_effect)."""
+    if via == mechanism:
+        return True
+    return mechanism == "llm" and "llm" in via
+
+
 def label_attempts(attempts: list[dict], acceptances: list[dict],
                    final_result: str) -> list[dict]:
     """Label one session's attempt rows. ``acceptances`` are
@@ -55,8 +66,8 @@ def label_attempts(attempts: list[dict], acceptances: list[dict],
     labeled = []
     for a in attempts:
         unit_key = str(a.get("unit_id") or a.get("path") or "")
-        if a.get("outcome") == "solved" \
-                and final_via.get(unit_key) == a.get("mechanism"):
+        if a.get("outcome") == "solved" and _via_matches(
+                final_via.get(unit_key, ""), a.get("mechanism")):
             labeled.append({**a, "contribution": UNIQUE})
         else:
             # a decline produced nothing used; a solve whose
@@ -108,7 +119,16 @@ def fold_contributions(roots) -> dict:
                                      "unit_id": ev.get("unit_id"),
                                      "path": ev.get("path")})
                 elif et == "candidate_accepted":
-                    acceptances.append(ev.get("payload") or {})
+                    # THE REVIEW'S FIND: real acceptance payloads
+                    # carry NO unit_id/path (they ride the event's
+                    # top level) — passing the bare payload keyed
+                    # every unit on "" and NOTHING ever labeled
+                    # unique from real journals (the pins passed
+                    # only via hand-built dicts)
+                    acceptances.append({
+                        **(ev.get("payload") or {}),
+                        "unit_id": ev.get("unit_id"),
+                        "path": ev.get("path")})
             final = ("escalated" if "escalated" in kinds
                      else "completed" if "session_completed"
                      in kinds else "unknown")

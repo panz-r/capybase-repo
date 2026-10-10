@@ -63,3 +63,33 @@ def test_marginal_and_redundant_reserved():
     assert rows[0]["contribution"] == NO_EFFECT
     assert all(r["contribution"] not in (MARGINAL, REDUNDANT)
                for r in rows)
+
+
+def test_the_fold_labels_from_real_journal_shapes(tmp_path):
+    """THE REVIEW'S PROOF: a REAL-shaped journal (acceptance
+    payloads WITHOUT unit_id — the identity rides the event's
+    top level; via='plain_llm' — the family label) labels the
+    model solve UNIQUE through the fold."""
+    import json as _json
+    from capybase.contribution_labels import fold_contributions
+    d = tmp_path / "s1"
+    d.mkdir()
+    lines = [
+        {"seq": 1, "session_id": "s", "event_type":
+         "session_started", "payload": {}},
+        {"seq": 2, "session_id": "s", "event_type":
+         "mechanism_attempt", "unit_id": "f.py:1:0",
+         "path": "f.py", "payload": {
+             "mechanism": "llm", "outcome": "solved"}},
+        {"seq": 3, "session_id": "s", "event_type":
+         "candidate_accepted", "unit_id": "f.py:1:0",
+         "path": "f.py", "payload": {
+             "candidate_id": "x", "via": "plain_llm"}},
+        {"seq": 4, "session_id": "s", "event_type":
+         "session_completed", "payload": {}},
+    ]
+    (d / "journal.jsonl").write_text(
+        "\n".join(_json.dumps(l) for l in lines) + "\n",
+        encoding="utf-8")
+    report = fold_contributions([tmp_path])
+    assert report["rows"][0]["contribution"] == UNIQUE
