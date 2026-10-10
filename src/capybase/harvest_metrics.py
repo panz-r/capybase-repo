@@ -1,0 +1,307 @@
+"""S29-383 (the pre-harvest feedback round): THE RESOLUTION-
+UNIVERSE PARTITION + THE HARVEST METRICS — the reporting fold
+that keeps the final evaluation honest about WHERE cases
+resolve. Roughly half the trial cases resolved BEFORE the
+adaptive cascade (the patch-map transport, the planner, the
+whole-file portfolio) — publishing "the router covered X% of
+cases" without a denominator definition would make IMPROVED
+pre-cascade machinery look like router regression.
+
+THE PARTITION (never one exclusive label — a case can
+traverse more than one stage; report both):
+- entry_universe: where the case's resolution STARTED —
+  "pre_cascade" when a rescue/whole-file accept resolved it
+  with ZERO cascade attempts, "cascade" when the router
+  entered (any mechanism_attempt);
+- universes_participated: the SET of stages whose machinery
+  ran — pre_cascade (a patch_map_rescued / replay_plan_
+  rescued / true-side-portfolio accept), cascade (attempts),
+  post_candidate (a candidate was created and REJECTED — the
+  repair loop; CEGIS signatures; the honest repair signals).
+
+THE METRICS (the feedback's two asks):
+- waste_ratio: wasted_cost (NO_EFFECT + REDUNDANT attempts)
+  over total_mechanism_cost — adaptive routing's first job is
+  SAME correctness with LESS useless work; the components
+  ride the report so the denominator is visible (UNKNOWN
+  attempts count in the total, conservatively in neither
+  bucket);
+- shadow_data_quality: the counterfactual outcome
+  distribution + coverage — the SA22 rate 0.0 is the
+  SILENT-WRONG-MERGE rate (the semantic gate would have
+  rejected nothing — enforcement unearned; it is NOT the
+  shadow's usefulness); the cf distribution is the separate
+  data-quality view (declines teach nothing — the harvest
+  wants shadow rows where a different result is PLAUSIBLE),
+  and authoritative_effect is 0 BY CONSTRUCTION (the shadow
+  never acts; the tree-parity pins) — reported, never
+  assumed nonzero.
+
+THE DOCTRINE: the offline-journal-mining fold — tolerant
+readers, event dedup on (session_id, seq), canonical
+byte-identical render.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+#: the universe vocabulary
+PRE_CASCADE = "pre_cascade"
+CASCADE = "cascade"
+POST_CANDIDATE = "post_candidate"
+
+#: the early-resolution signals (rescues + the whole-file
+#: portfolio accept — a rescue SHADOW alone is a look, not a
+#: resolution)
+_RESCUE_EVENTS = frozenset({
+    "patch_map_rescued", "replay_plan_rescued",
+    "true_side_portfolio",
+})
+#: the repair-loop signals (a candidate EXISTED and the flow
+#: repaired past it)
+_REPAIR_EVENTS = frozenset({
+    "candidate_rejected", "cegis_family_signature",
+})
+
+#: the counterfactual outcome vocabulary (M10-13) mapped to
+#: the feedback's counters (would_have_solved IS the shadow's
+#: SOLVED; the proposers are pure — PROGRESS is not in their
+#: vocabulary, the counter stays 0 by honesty, not omission)
+_CF_COUNTERS = {
+    "would_have_solved": "shadow_solved",
+    "differs": "shadow_differs",
+    "no_change": "shadow_no_change",
+    "declined": "shadow_declined",
+}
+
+
+def _scan_events(roots) -> "tuple[list, int]":
+    """The tolerant scan (the routing_dataset pattern): roots
+    are journal files or directories; events dedup on
+    (session_id, seq) — the journal-copies law; garbled lines
+    counted, never fatal."""
+    events: list = []
+    unreadable = 0
+    seen_dirs: set = set()
+    seen_keys: set = set()
+    for root in roots:
+        root = Path(root)
+        if (root / "journal.jsonl").is_file():
+            candidates = [root / "journal.jsonl"]
+        elif root.is_file() and root.name == "journal.jsonl":
+            candidates = [root]
+        else:
+            candidates = sorted(
+                root.glob("**/journal.jsonl"),
+                key=lambda p: p.stat().st_mtime, reverse=True)
+        for journal in candidates:
+            if not journal.is_file():
+                continue
+            if journal.parent in seen_dirs:
+                continue
+            seen_dirs.add(journal.parent)
+            for line in journal.read_text(
+                    encoding="utf-8",
+                    errors="replace").splitlines():
+                try:
+                    ev = json.loads(line)
+                    if isinstance(ev, dict):
+                        key = (str(ev.get("session_id") or ""),
+                               ev.get("seq"))
+                        if isinstance(key[1], bool) \
+                                or not isinstance(key[1], int):
+                            unreadable += 1
+                            continue
+                        if key not in seen_keys:
+                            seen_keys.add(key)
+                            events.append(ev)
+                        continue
+                except json.JSONDecodeError:
+                    pass
+                unreadable += 1
+    return events, unreadable
+
+
+def classify_session(events: list) -> dict:
+    """One session's universe shape: entry_universe (where
+    resolution STARTED) + universes_participated (the SET —
+    non-exclusive by design)."""
+    kinds = {e.get("event_type", "") for e in events}
+    has_cascade = "mechanism_attempt" in kinds
+    has_rescue = bool(kinds & _RESCUE_EVENTS)
+    has_repair = bool(kinds & _REPAIR_EVENTS)
+    participated = []
+    if has_rescue:
+        participated.append(PRE_CASCADE)
+    if has_cascade:
+        participated.append(CASCADE)
+    if has_repair:
+        participated.append(POST_CANDIDATE)
+    if has_rescue and not has_cascade:
+        entry = PRE_CASCADE
+    else:
+        entry = CASCADE if has_cascade else (
+            POST_CANDIDATE if has_repair else "none")
+    return {"entry_universe": entry,
+            "universes_participated": participated}
+
+
+def fold_harvest_report(roots) -> dict:
+    """The harvest report fold: the partition, the per-universe
+    blocks, the waste ratio (over the contribution labels),
+    and the shadow data-quality counters."""
+    from capybase.contribution_labels import fold_contributions
+    from capybase.policy_v1 import merge_labeled
+    from capybase.routing_dataset import fold_routing_dataset
+
+    events, unreadable = _scan_events(roots)
+
+    # per-session grouping (one journal per session by the
+    # dedup law; group by session_id)
+    sessions: dict = {}
+    for ev in events:
+        sid = str(ev.get("session_id") or "")
+        sessions.setdefault(sid, []).append(ev)
+
+    shape = {sid: classify_session(evs)
+             for sid, evs in sessions.items()}
+
+    def _count(pred):
+        return sum(1 for s in shape.values() if pred(s))
+
+    entry_pre = _count(lambda s: s["entry_universe"]
+                       == PRE_CASCADE)
+    entry_cascade = _count(lambda s: s["entry_universe"]
+                           == CASCADE)
+
+    # the waste ratio over the LABELED attempts (rows joined
+    # with their contribution labels; wall_ms the cost unit)
+    ds = fold_routing_dataset(list(roots))
+    labels = fold_contributions(list(roots))
+    merged = merge_labeled(ds["rows"], labels["rows"])
+    wasted = useful = unknown = total = 0
+    for row in merged:
+        wall = row.get("wall_ms")
+        if not isinstance(wall, (int, float)) \
+                or isinstance(wall, bool):
+            continue
+        wall = float(wall)
+        total += wall
+        c = row.get("contribution")
+        if c in ("no_effect", "redundant"):
+            wasted += wall
+        elif c in ("unique_contribution",
+                   "marginal_contribution"):
+            useful += wall
+        else:
+            unknown += wall
+    waste_ratio = (wasted / total) if total else None
+
+    # the shadow data-quality counters + the SA22 rate's
+    # interpretation, stated where the report reader needs it
+    shadow = {"shadow_rows": 0, "shadow_solved": 0,
+              "shadow_differs": 0, "shadow_no_change": 0,
+              "shadow_declined": 0,
+              "not_shadowed_declines": 0,
+              # BY CONSTRUCTION (the shadow never acts; the
+              # tree-parity pins) — reported, never assumed
+              "authoritative_effect": 0}
+    cascade_metrics = {"selection_points": 0,
+                       "v1_selection_points": 0,
+                       "v1_disagreements": 0,
+                       "mechanism_attempts": 0}
+    cost_totals = {"cost_recorded_events": 0}
+    pre_cascade_provenance: dict = {}
+    for ev in events:
+        et = ev.get("event_type", "")
+        p = ev.get("payload") or {}
+        if et == "routing_shadow":
+            cascade_metrics["selection_points"] += 1
+        elif et == "routing_v1_shadow":
+            cascade_metrics["v1_selection_points"] += 1
+            if not p.get("agree"):
+                cascade_metrics["v1_disagreements"] += 1
+        elif et == "mechanism_attempt":
+            cascade_metrics["mechanism_attempts"] += 1
+        elif et == "counterfactual_shadow":
+            for row in p.get("alternatives") or []:
+                if isinstance(row, dict):
+                    shadow["shadow_rows"] += 1
+                    oc = row.get("proposal_outcome")
+                    for vocab, counter in _CF_COUNTERS.items():
+                        if oc == vocab:
+                            shadow[counter] += 1
+            for row in p.get("not_shadowed") or []:
+                if isinstance(row, dict):
+                    shadow["not_shadowed_declines"] += 1
+        elif et == "cost_recorded":
+            cost_totals["cost_recorded_events"] += 1
+        elif et in _RESCUE_EVENTS:
+            pre_cascade_provenance[et] = \
+                pre_cascade_provenance.get(et, 0) + 1
+
+    report = {
+        "sessions": len(sessions),
+        "resolution_universe": {
+            "note": ("entry_universe is where resolution "
+                     "STARTED; a case may participate in "
+                     "several stages — improvements in "
+                     "pre-cascade machinery legitimately "
+                     "shrink the cascade fraction"),
+            "entry_pre_cascade": entry_pre,
+            "entry_cascade": entry_cascade,
+            "entry_other": len(sessions)
+                           - entry_pre - entry_cascade,
+            "participation_counts": {
+                PRE_CASCADE: _count(
+                    lambda s: PRE_CASCADE
+                    in s["universes_participated"]),
+                CASCADE: _count(
+                    lambda s: CASCADE
+                    in s["universes_participated"]),
+                POST_CANDIDATE: _count(
+                    lambda s: POST_CANDIDATE
+                    in s["universes_participated"]),
+            },
+            "pre_cascade_provenance": dict(
+                sorted(pre_cascade_provenance.items())),
+        },
+        "cascade": cascade_metrics,
+        "waste": {
+            "note": ("adaptive routing's first job: the same "
+                     "correctness with less useless work; "
+                     "UNKNOWN attempts count in the total, "
+                     "conservatively in neither bucket"),
+            "wasted_cost_wall_ms": round(wasted, 3),
+            "useful_cost_wall_ms": round(useful, 3),
+            "unknown_cost_wall_ms": round(unknown, 3),
+            "total_mechanism_cost_wall_ms": round(total, 3),
+            "waste_ratio": round(waste_ratio, 6)
+            if waste_ratio is not None else None,
+            "attempts_labeled": len(merged),
+        },
+        "shadow_data_quality": {
+            "note": ("the SA22 rate 0.0 is the SILENT-WRONG-"
+                     "MERGE rate — the semantic gate would "
+                     "have rejected nothing (enforcement "
+                     "unearned); it is NOT the shadow's "
+                     "usefulness. THIS block is the cf "
+                     "shadow's data-quality view: declines "
+                     "teach nothing — the harvest wants rows "
+                     "where a different result is plausible"),
+            **shadow,
+        },
+        "cost": cost_totals,
+        "unreadable": unreadable,
+    }
+    return report
+
+
+def render_report(report: dict) -> str:
+    """The canonical serialization — byte-identical on rerun
+    by construction (the render is the verifier: no NaN)."""
+    return json.dumps(report, sort_keys=True,
+                      separators=(",", ":"),
+                      allow_nan=False) + "\n"

@@ -510,6 +510,23 @@ def build_parser() -> argparse.ArgumentParser:
              "trained from the same roots — the current "
              "policy over history, named as evaluation data)",
     )
+    hr_p = sub.add_parser(
+        "harvest-report",
+        help="S29-383: the resolution-universe partition + the "
+             "harvest metrics over session journals — where "
+             "cases resolve (pre-cascade / cascade / "
+             "post-candidate, entry + participation), the "
+             "waste ratio (same correctness with less useless "
+             "work), and the shadow data-quality counters "
+             "(the SA22 rate's interpretation stated where the "
+             "reader needs it)",
+    )
+    hr_p.add_argument(
+        "paths",
+        nargs="+",
+        help="journal.jsonl files or directories to search "
+             "recursively",
+    )
     pr_p.add_argument(
         "--cost-weight",
         type=float,
@@ -1711,6 +1728,30 @@ def main(argv: list[str] | None = None) -> int:
               f"disagree; cost_weight {v1['cost_weight']}, "
               f"snapshot {v1['snapshot_source']}, unreadable "
               f"{report['unreadable']})")
+        return 0
+    if args.command == "harvest-report":
+        # Offline journal mining — same doctrine (no repo, no
+        # LLM, no compilers).
+        import json as _json
+
+        from capybase.harvest_metrics import (
+            fold_harvest_report, render_report)
+        rep = fold_harvest_report(args.paths)
+        print(_json.dumps(rep, indent=2))
+        ru = rep["resolution_universe"]
+        w = rep["waste"]
+        print(f"HARVEST REPORT: {rep['sessions']} sessions — "
+              f"entry pre-cascade {ru['entry_pre_cascade']} / "
+              f"cascade {ru['entry_cascade']}; "
+              f"waste_ratio "
+              f"{w['waste_ratio'] if w['waste_ratio'] is not None else 'n/a'}"
+              f" ({w['wasted_cost_wall_ms']:.0f}ms wasted / "
+              f"{w['total_mechanism_cost_wall_ms']:.0f}ms total); "
+              f"shadow rows {rep['shadow_data_quality']['shadow_rows']} "
+              f"(solved {rep['shadow_data_quality']['shadow_solved']}, "
+              f"differs {rep['shadow_data_quality']['shadow_differs']}); "
+              f"authoritative_effect "
+              f"{rep['shadow_data_quality']['authoritative_effect']}")
         return 0
     if args.command == "evidence" and args.evidence_cmd == "replay":
         # Offline journal replay — same doctrine (no repo, no LLM).
