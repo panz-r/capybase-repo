@@ -20880,13 +20880,15 @@ class Orchestrator:
         return digest_of_strings(parts)
 
     def _unit_obligations_digest(self, unit) -> str:
-        """The unit's obligations' CONTENT digest (M10-2):
-        sorted str() of each obligation — the set's identity,
-        not its size. M10-8: the digest rides the freshness
-        cache — the recomputation the re-ask path repeated is
-        now counted work-avoided (the freshness key is the
-        obligations' own content identity: the same set hits,
-        any change recomputes)."""
+        """The unit's obligations' CONTENT digest (M10-2).
+        M10-8: rides the freshness cache — THE REVIEW'S FIND:
+        the first cut keyed the cache by the digest ITSELF (the
+        expensive computation ran on every call just to build
+        the key — nothing was avoided). An in-session cache
+        needs a CHEAP fresh key: the snapshot object's
+        identity (the snapshots dict holds it alive; a rebuilt
+        snapshot is a fresh identity -> recompute; the same
+        snapshot -> a hit, and the digest runs once)."""
         from capybase.mechanism_attempt import digest_of_strings
         cache = getattr(self, "_digest_cache", None)
         if cache is None:
@@ -20900,17 +20902,17 @@ class Orchestrator:
             if snapshot is not None else None
         if obls is None:
             return "none"
-        try:
-            body = tuple(str(o) for o in
-                         (getattr(obls, "obligations", ())
-                          or ()))
-        except TypeError:
-            return "none"
-        key = digest_of_strings(body)   # the freshness key
+        key = f"{getattr(unit, 'unit_id', '')}:{id(obls)}"
         hit = cache.get(key)
         if hit is not None:
             return hit
-        value = digest_of_strings(body)
+        try:
+            value = digest_of_strings(
+                str(o) for o in
+                (getattr(obls, "obligations", ())
+                 or ()))
+        except TypeError:
+            return "none"
         cache.put(key, value)
         return value
     def _step_residual_count(self) -> int:
