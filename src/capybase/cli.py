@@ -487,6 +487,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="also print the per-mechanism breakdown",
     )
 
+    pr_p = sub.add_parser(
+        "policy-replay",
+        help="M10-17: replay the v0/v1 routing decisions from "
+             "historical routing-state events with no git, no "
+             "models, no compilers, no tests — a policy tweak "
+             "compared across the whole history in seconds "
+             "(agreement/disagreement, the alternative's known "
+             "outcome, the estimated cost difference)",
+    )
+    pr_p.add_argument(
+        "paths",
+        nargs="+",
+        help="journal.jsonl files or directories to search "
+             "recursively (the routing_shadow / "
+             "routing_v1_shadow events)",
+    )
+    pr_p.add_argument(
+        "--snapshot",
+        default=None,
+        help="a v1 snapshot JSON to replay under (default: "
+             "trained from the same roots — the current "
+             "policy over history, named as evaluation data)",
+    )
+    pr_p.add_argument(
+        "--cost-weight",
+        type=float,
+        default=0.0,
+        help="rank's cost preference (default 0.0 — the "
+             "runtime shadow's own posture; this replay is "
+             "where a cost preference honestly enters)",
+    )
+
     ev_p = sub.add_parser(
         "evidence",
         help="the evidence fabric's offline surfaces (journal replay)",
@@ -1645,6 +1677,31 @@ def main(argv: list[str] | None = None) -> int:
             print(_json.dumps(report["by_mechanism"], indent=2))
         print(f"sessions: {report['overall']['sessions']}, "
               f"unreadable rows: {report['unreadable']}")
+        return 0
+    if args.command == "policy-replay":
+        # Offline journal mining — same doctrine (no repo, no
+        # LLM, no compilers; the pure policy functions only).
+        import json as _json
+        from pathlib import Path as _Path
+
+        from capybase.policy_replay import replay_policy
+        snapshot = None
+        if args.snapshot:
+            snapshot = _json.loads(
+                _Path(args.snapshot).read_text(encoding="utf-8"))
+        report = replay_policy(
+            args.paths, snapshot=snapshot,
+            cost_weight=args.cost_weight)
+        print(_json.dumps(report, indent=2))
+        v0 = report["v0"]
+        v1 = report["v1"]
+        print(f"POLICY REPLAY: v1 {v1['replay_disagree']}/"
+              f"{v1['selection_points']} selection points "
+              f"disagree (recorded agree {v1['recorded_agree']}; "
+              f"v0 {v0['disagree']}/{v0['selection_points']} "
+              f"disagree; cost_weight {v1['cost_weight']}, "
+              f"snapshot {v1['snapshot_source']}, unreadable "
+              f"{report['unreadable']})")
         return 0
     if args.command == "evidence" and args.evidence_cmd == "replay":
         # Offline journal replay — same doctrine (no repo, no LLM).
