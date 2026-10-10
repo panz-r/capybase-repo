@@ -44,21 +44,24 @@ data from pure functions, and the actionable row is exactly
 acceptance" — the enable-it evidence. The whitelist is the
 safety boundary.
 
-COVERAGE (v1, recorded not silent — the review's live probe
-extended the outside list): the shadow fires at the
-_record_resolution_attempt accept seam — docs/list union,
+COVERAGE (v2, recorded not silent — the S29-375 mechanical
+sweep of EVERY candidate_accepted site): the shadow fires at
+the _record_resolution_attempt accept seam (docs/list union,
 empty_side, generated_file_side, def_site_race,
-convergence_seed, and the model family. Every accept path
-that emits candidate_accepted DIRECTLY is OUTSIDE v1's
-shadow: sbcr (the midband tier — WAS a real gap until
-S29-374: the changelog probe caught it winning while
-docs_union declined at block granularity), the structural
-resolver, the reuse tiers, and
-manual mode. Extending the seam to a direct emitter is a
-one-line call plus its own witness pin — sbcr's is WIRED
-(S29-374, the live-probed gap); the structural resolver, the
-reuse tiers, and manual mode remain unwired, recorded here so
-the learner's coverage is never overread.
+convergence_seed, the model family) AND at every direct
+cascade emitter, each wired with a one-line call plus a
+witness pin: sbcr (S29-374), structural_resolve,
+test_gated_side, ordered_splice, block_capture, and manual
+mode (S29-375 — the first note's enumeration was INCOMPLETE:
+the sweep found test_gated_side/ordered_splice/block_capture
+in neither list, and the 'reuse tiers' claim was WRONG —
+they have no accept-emit site at all; they resolve through
+recorded outcomes or decline). The remaining OUTSIDE
+surfaces, recorded: the whole-file swap reconciliation emit
+in _resolve_step (a RE-ATTRIBUTION emit, not a fresh accept)
+and R3 best-of-n (harvest-only) — extending to either is the
+same one-line pattern, recorded here so the learner's
+coverage is never overread.
 
 THE PATH-DISJOINTNESS FACT: docs_union and list_union gate
 on disjoint path classes, so B-is-the-other-union

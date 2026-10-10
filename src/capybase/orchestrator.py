@@ -6770,6 +6770,16 @@ class Orchestrator:
             path=unit.path,
             unit_id=unit.unit_id,
         )
+        # S29-375: the direct-emitter seam completion (the
+        # counterfactual coverage note's remaining cascade
+        # gaps — each probed live: accepted, zero
+        # counterfactual events under the switch). The same
+        # one-line shadow call the acceptance recorder makes.
+        try:
+            self._counterfactual_shadow(
+                unit, "manual", cand.resolved_text)
+        except Exception:  # noqa: BLE001 — shadow, best-effort
+            pass
         return outcome
 
     def _strictness_blocks_pre_llm(
@@ -7349,6 +7359,16 @@ class Orchestrator:
              "deferred_core_resolved": core_was_resolved},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
+        # S29-375: the direct-emitter seam completion (the
+        # counterfactual coverage note's remaining cascade
+        # gaps — each probed live: accepted, zero
+        # counterfactual events under the switch). The same
+        # one-line shadow call the acceptance recorder makes.
+        try:
+            self._counterfactual_shadow(
+                unit, "structural_resolve", cand.resolved_text)
+        except Exception:  # noqa: BLE001 — shadow, best-effort
+            pass
         return outcome
 
     def _resolve_deferred_core(
@@ -8872,6 +8892,16 @@ class Orchestrator:
              "side": side_label},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
+        # S29-375: the direct-emitter seam completion (the
+        # counterfactual coverage note's remaining cascade
+        # gaps — each probed live: accepted, zero
+        # counterfactual events under the switch). The same
+        # one-line shadow call the acceptance recorder makes.
+        try:
+            self._counterfactual_shadow(
+                unit, "test_gated_side", cand.resolved_text)
+        except Exception:  # noqa: BLE001 — shadow, best-effort
+            pass
         return outcome
 
     def _try_ordered_splice(self, unit: ConflictUnit) -> UnitOutcome | None:
@@ -8979,6 +9009,16 @@ class Orchestrator:
              "order": order},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
+        # S29-375: the direct-emitter seam completion (the
+        # counterfactual coverage note's remaining cascade
+        # gaps — each probed live: accepted, zero
+        # counterfactual events under the switch). The same
+        # one-line shadow call the acceptance recorder makes.
+        try:
+            self._counterfactual_shadow(
+                unit, "ordered_splice", cand.resolved_text)
+        except Exception:  # noqa: BLE001 — shadow, best-effort
+            pass
         return outcome
 
     def _try_block_capture(self, unit: ConflictUnit) -> UnitOutcome | None:
@@ -9152,6 +9192,16 @@ class Orchestrator:
             path=unit.path,
             unit_id=unit.unit_id,
         )
+        # S29-375: the direct-emitter seam completion (the
+        # counterfactual coverage note's remaining cascade
+        # gaps — each probed live: accepted, zero
+        # counterfactual events under the switch). The same
+        # one-line shadow call the acceptance recorder makes.
+        try:
+            self._counterfactual_shadow(
+                unit, "block_capture", cand.resolved_text)
+        except Exception:  # noqa: BLE001 — shadow, best-effort
+            pass
         return outcome
 
     def _build_retriever(self, config: Config) -> object:

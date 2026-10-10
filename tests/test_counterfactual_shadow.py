@@ -526,3 +526,129 @@ def test_the_sbcr_direct_accept_fires_the_shadow(tmp_path):
                    for e in _events(r_off))
     assert (repo / "items.txt").read_text() \
         == (repo_off / "items.txt").read_text()
+
+
+def test_the_remaining_direct_emitters_fire_the_shadow(
+        tmp_path, monkeypatch):
+    """S29-375 (the seam completion): the FIRST coverage note's
+    enumeration was incomplete — the mechanical sweep of every
+    candidate_accepted site found five more direct emitters in
+    neither list (structural_resolve, test_gated_side,
+    ordered_splice, block_capture, manual mode) each probed
+    live (accepted, ZERO counterfactual events under the
+    switch). All five wired; each acceptance now fires exactly
+    one counterfactual event with both proposers' rows."""
+    from collections import Counter
+
+    from tests.conftest import git
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.test_block_capture import (
+        _FakeClient as _BCClient, _large_modify_delete_unit)
+    from tests.test_splice_selection import (
+        _config as _os_cfg, _splice_answer, _unit as _os_unit)
+    from tests.test_structural_orchestrator import (
+        CallCountingClient, _config as _st_cfg,
+        _make_disjoint_conflict)
+    from tests.test_test_gated_side import (
+        _config as _tg_cfg, _make_value_conflict)
+
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.delenv("CAPYBASE_REPLAY_PLANNER", raising=False)
+
+    def _seed(name):
+        r = tmp_path / name
+        r.mkdir()
+        git(r, "init", "-q", "-b", "main")
+        return r
+
+    def _cf(orch):
+        return [e.payload for e in orch.journal.read_events()
+                if e.event_type == "counterfactual_shadow"]
+
+    def _assert_one(payloads, via):
+        assert len(payloads) == 1, via
+        assert payloads[0]["via"] == via
+        rows = {row["mechanism"]: row["proposal_outcome"]
+                for row in payloads[0]["alternatives"]}
+        assert set(rows) == {"docs_union", "list_union"}, via
+
+    # structural_resolve — disjoint conflict, no LLM call
+    repo = _seed("st")
+    _make_disjoint_conflict(repo)
+    cfg = _st_cfg(repo)
+    cfg.features.counterfactual_shadow = True
+    client = CallCountingClient()
+    orch = Orchestrator(
+        cfg, repo=str(repo), resolution_engine=ResolutionEngine(
+            cfg.model, client=client),
+        out=lambda *_a, **_k: None)
+    orch.run()
+    assert client.calls == 0, "structural must own this accept"
+    _assert_one(_cf(orch), "structural_resolve")
+
+    # test_gated_side — the side picker accepts on the test gate
+    repo = _seed("tg")
+    _make_value_conflict(repo)
+    cfg = _tg_cfg(repo)
+    cfg.features.counterfactual_shadow = True
+    orch = Orchestrator(
+        cfg, repo=str(repo), resolution_engine=ResolutionEngine(
+            cfg.model, client=_UnionClient()),
+        out=lambda *_a, **_k: None)
+    orch.run()
+    assert "9090" in (repo / "app.py").read_text()
+    _assert_one(_cf(orch), "test_gated_side")
+
+    # block_capture — unit level, the accept_deletion splice
+    repo = _seed("bc")
+    (repo / "x.txt").write_text("seed\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "S")
+    orch = _BCOrch(repo, _BCClient("accept_deletion"))
+    orch.config.features.counterfactual_shadow = True
+    outcome = orch._try_block_capture(
+        _large_modify_delete_unit())
+    assert outcome is not None and outcome.accepted is not None
+    _assert_one(_cf(orch), "block_capture")
+
+    # ordered_splice — the post-failure rescue accepts
+    repo = _seed("os")
+    (repo / "x.txt").write_text("seed\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "S")
+
+    class _OS:
+        def complete(self, messages, *, model, temperature,
+                     max_tokens, json_mode):
+            return _splice_answer(messages)
+
+    orch = _os_cfg(repo, _OS())
+    orch.config.features.counterfactual_shadow = True
+    outcome = orch._resolve_unit(_os_unit(fitness=0.5),
+                                 max_retries=0)
+    assert outcome.accepted is not None
+    _assert_one(_cf(orch), "ordered_splice")
+
+    # manual mode — method level (the human's paste accepts)
+    repo = _seed("man")
+    (repo / "x.txt").write_text("seed\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "S")
+    orch = _BCOrch(repo, _BCClient("accept_deletion"))
+    orch.config.features.counterfactual_shadow = True
+    unit = _large_modify_delete_unit()
+    outcome = orch._apply_manual_resolution(
+        unit, unit.replayed.text)
+    assert outcome.accepted is not None
+    _assert_one(_cf(orch), "manual")
+
+
+def _BCOrch(repo, client):
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    cfg = Config()
+    cfg.tests.required = False
+    return Orchestrator(
+        cfg, repo=str(repo),
+        resolution_engine=ResolutionEngine(cfg.model, client=client),
+        out=lambda *_a, **_k: None)
