@@ -1728,6 +1728,15 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     _v1_snap = os.environ.get("CAPYBASE_POLICY_V1_SNAPSHOT", "")
     if _v1_snap:
         cfg.policy_v1_snapshot = _v1_snap
+    # S29-386 (the witness leg): the CONFIG-OFF cf posture —
+    # disable the union proposers so the MODEL resolves
+    # proposer-shaped conflicts and the counterfactual shadow
+    # can observe would_have_solved live (the M10-13 enable-it
+    # evidence doctrine; the disabled mechanism stays in the
+    # shadow's pure whitelist by design)
+    if os.environ.get("CAPYBASE_DISABLE_UNIONS", "") == "1":
+        cfg.future.enable_docs_union = False
+        cfg.future.enable_list_union = False
     # Build-target narrowing: for sqlite and redis, compile only the conflict
     # file's translation unit instead of the full project. sqlite's Makefile
     # has per-object rules (delete.o:, update.o:, etc.) and redis has a %.o
