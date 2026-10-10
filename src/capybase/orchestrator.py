@@ -13334,6 +13334,7 @@ class Orchestrator:
         # mechanism_attempt bracket reads them)
         self._step_units_total = None
         self._active_step_result = None
+        self._unit_sides_cache: dict = {}
         # RP16: the SHADOW pass first — every conflict stop's plan
         # journaled (construct, DO NOT act) whether the transport,
         # the rescue, or the resolver ends up handling it; the
@@ -20585,18 +20586,36 @@ class Orchestrator:
         attempted.setdefault(state_key, set()).add(name)
         return result
 
+    def _sides_digest_cached(self, unit) -> str:
+        """The unit's sides digest, memoized per step (the
+        sides are immutable within a step — the S29-357b
+        review's efficiency find: whole-file marker sides were
+        re-hashed for every mechanism attempt × every residual
+        unit)."""
+        cache = getattr(self, "_unit_sides_cache", None)
+        if cache is None:
+            cache = {}
+            self._unit_sides_cache = cache
+        key = getattr(unit, "unit_id", None)
+        if key is not None and key in cache:
+            return cache[key]
+        from capybase.mechanism_attempt import sides_digest
+        d = sides_digest(unit)
+        if key is not None:
+            cache[key] = d
+        return d
+
     def _routing_state_key(self, unit) -> str:
         """M10-2: the routing state's identity at a selection
         point — content-derived only, shared by the cascade
         bracket and the LLM baseline (the same state must key
         identically wherever it is observed)."""
         from capybase.mechanism_attempt import (
-            digest_of_strings, routing_state_key,
-            sides_digest as _sd)
+            digest_of_strings, routing_state_key)
         return routing_state_key(
             step=self.step, unit_id=getattr(unit, "unit_id", ""),
             path=getattr(unit, "path", ""),
-            sides_digest=_sd(unit),
+            sides_digest=self._sides_digest_cached(unit),
             residual_set_digest=self._step_residual_set_digest(),
             obligations_digest=self._unit_obligations_digest(unit),
             failures_digest=digest_of_strings(
@@ -20609,8 +20628,7 @@ class Orchestrator:
         (a swap among equals changes the key; the count would
         not). Falls back to the count's string when the unit
         map is unavailable (stub shapes)."""
-        from capybase.mechanism_attempt import (
-            digest_of_strings, sides_digest as _sd)
+        from capybase.mechanism_attempt import digest_of_strings
         result = getattr(self, "_active_step_result", None)
         if result is None or not hasattr(result, "units_by_path"):
             return f"count:{self._step_residual_count()}"
@@ -20623,7 +20641,7 @@ class Orchestrator:
             for u in units:
                 if getattr(u, "unit_id", None) not in accepted_ids:
                     parts.append(f"{getattr(u, 'unit_id', '')}"
-                                 f":{_sd(u)}")
+                                 f":{self._sides_digest_cached(u)}")
         return digest_of_strings(parts)
 
     def _unit_obligations_digest(self, unit) -> str:
@@ -20657,15 +20675,6 @@ class Orchestrator:
             if o.accepted is not None and not getattr(o, "superseded",
                                                       False))
         return max(0, total - accepted)
-
-    def _step_units_resolved(self) -> int:
-        result = getattr(self, "_active_step_result", None)
-        if result is None:
-            return 0
-        return sum(
-            1 for o in result.outcomes
-            if o.accepted is not None and not getattr(o, "superseded",
-                                                      False))
 
     def _unit_obligation_count(self, unit) -> int:
         """The unit's tracked future obligations (the honest

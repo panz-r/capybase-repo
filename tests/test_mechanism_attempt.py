@@ -145,8 +145,13 @@ def test_the_once_per_state_law():
     # a DIFFERENT mechanism on the same state still runs
     orch._cascade_mechanism("docs_union", mech, orch.unit)
     assert calls["n"] == 2
-    # a state change lifts the suppression: one side changes
-    orch.unit.replayed.text = "r2"
+    # a state change lifts the suppression: a sibling unit
+    # resolves (the residual set — a real key input — shrinks;
+    # the sides themselves are immutable within a step, which
+    # is the digest cache's documented assumption)
+    orch._active_step_result.outcomes.append(
+        SimpleNamespace(unit=SimpleNamespace(unit_id="u2"),
+                        accepted=object(), superseded=False))
     orch._cascade_mechanism("def_site_race", mech, orch.unit)
     assert calls["n"] == 3
     assert len(orch.journal.of("mechanism_attempt")) == 3
