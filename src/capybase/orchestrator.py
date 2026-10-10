@@ -20619,6 +20619,37 @@ class Orchestrator:
         except Exception:  # noqa: BLE001 — journaling is best-effort
             pass
         attempted.setdefault(state_key, set()).add(name)
+        # M10-6: RE-ROUTE AFTER PROGRESS — a declined attempt
+        # that CHANGED the routing state (the mechanism
+        # discovered knowledge under the contract) re-asks v0
+        # instead of blindly continuing the legacy list. The
+        # once-per-state registry bounds the loop (each
+        # state+mechanism fires once) and the in-reroute guard
+        # bounds the recursion.
+        try:
+            if (result is None
+                    and not getattr(self, "_in_reroute", False)
+                    and self._adaptive_routing_enabled()):
+                new_key = self._routing_state_key(unit)
+                if new_key != state_key:
+                    self.journal.emit(
+                        "routing_reroute",
+                        {"after_mechanism": name,
+                         "old_state_key": state_key,
+                         "new_state_key": new_key},
+                        step_index=self.step,
+                        path=getattr(unit, "path", None),
+                        unit_id=getattr(unit, "unit_id", None))
+                    self._in_reroute = True
+                    try:
+                        rerouted = self._v0_route_first(unit)
+                    finally:
+                        self._in_reroute = False
+                        if rerouted is not None:
+                            return rerouted
+        except Exception:  # noqa: BLE001 — re-routing is
+            # best-effort; the legacy order is the floor
+            pass
         return result
 
     def _v0_route_first(self, unit):
@@ -20636,7 +20667,8 @@ class Orchestrator:
             from capybase.policy_v0 import (
                 policy_v0_choose, routing_features)
             v0_choice, v0_reason = policy_v0_choose(
-                routing_features(unit))
+                routing_features(unit,
+                                 **self._routing_evidence(unit)))
             if v0_choice == "source_portfolio":
                 # THE CONSERVATIVE DOCTRINE (the M10-5 debug
                 # loop's find): the generic fallback tier is
@@ -20677,6 +20709,24 @@ class Orchestrator:
             except Exception:  # noqa: BLE001
                 pass
             return None
+
+    def _routing_evidence(self, unit) -> dict:
+        """M10-6: the DISCOVERY CONTRACT — a mechanism that
+        learns something routing-relevant writes it to the
+        unit's structural_metadata under the agreed keys
+        (evolution_relations / causal_regressions /
+        semantic_counterexamples); the router reads them and
+        re-routes. Empty when nothing was discovered (the
+        cascade's declines today, mostly)."""
+        md = getattr(unit, "structural_metadata", None) or {}
+        return {
+            "evolution_relations": md.get("evolution_relations")
+            or (),
+            "causal_regressions": md.get("causal_regressions")
+            or (),
+            "semantic_counterexamples":
+                md.get("semantic_counterexamples") or (),
+        }
 
     def _adaptive_routing_enabled(self) -> bool:
         """M10-5: the one-switch A/B (the RP16 pattern) —
@@ -20768,6 +20818,11 @@ class Orchestrator:
         identically wherever it is observed)."""
         from capybase.mechanism_attempt import (
             digest_of_strings, routing_state_key)
+        # M10-6: the DISCOVERED evidence enters the key (the
+        # M10-2 scope note lands here — the knowledge a
+        # mechanism writes under the contract changes the
+        # state, so a re-ask is owed)
+        evidence = self._routing_evidence(unit)
         return routing_state_key(
             step=self.step, unit_id=getattr(unit, "unit_id", ""),
             path=getattr(unit, "path", ""),
@@ -20776,7 +20831,9 @@ class Orchestrator:
             obligations_digest=self._unit_obligations_digest(unit),
             failures_digest=digest_of_strings(
                 getattr(self, "_current_unit_failures", None)
-                or ()))
+                or ()) + "|" + digest_of_strings(
+                str(x) for group in evidence.values()
+                for x in group))
 
     def _step_residual_set_digest(self) -> str:
         """The residual SET's identity (M10-2): the unresolved

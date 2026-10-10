@@ -251,3 +251,92 @@ def test_the_kill_switch_matrix(tmp_path):
     a3 = [e["payload"]["mechanism"] for e in _events(r3)
           if e["event_type"] == "mechanism_attempt"]
     assert a3[0] == "list_union"
+
+
+def _stub_reroute_orch():
+    """A stub with the metadata dict a real ConflictUnit
+    carries (the discovery contract's home)."""
+    import sys
+    sys.path.insert(0, "tests")
+    from test_mechanism_attempt import _StubOrch
+    orch = _StubOrch()
+    orch.unit.structural_metadata = {}
+    _ns = __import__("types").SimpleNamespace
+    orch.config = _ns(
+        features=_ns(adaptive_routing=True),
+        future=_ns(enable_empty_side_rule=True,
+                   enable_docs_union=True, enable_list_union=True,
+                   enable_source_portfolio=True))
+    return orch
+
+
+def test_the_reroute_after_discovered_knowledge():
+    """M10-6's registered fixture: a generic unit; mechanism A
+    declines BUT discovers an API-evolution relation (the
+    discovery contract); the fingerprint CHANGES; the next
+    route chooses the API-evolution repair — the legacy next
+    is not blindly executed first."""
+    orch = _stub_reroute_orch()
+
+    def discovers(unit):
+        unit.structural_metadata["evolution_relations"] = [
+            "parse:str->Optional[str]"]
+        return None                      # declines, but learned
+
+    orch._cascade_mechanism("step_pattern_reuse", discovers,
+                            orch.unit)
+    events = orch.journal.events
+    reroutes = [p for e, p, _ in events if e == "routing_reroute"]
+    assert len(reroutes) == 1
+    assert reroutes[0]["after_mechanism"] == "step_pattern_reuse"
+    assert reroutes[0]["old_state_key"] != reroutes[0][
+        "new_state_key"]                # the fingerprint changed
+    # the re-ask chose the API-evolution repair (journaled as
+    # the unsupported-choice fallback at this seam — the
+    # CHOICE is the assert; the invocation mapping is later
+    # wiring), BEFORE any legacy continuation
+    fallbacks = [p for e, p, _ in events
+                 if e == "routing_fallback"]
+    assert fallbacks and fallbacks[0]["v0_choice"] == \
+        "api_evolution_repair"
+    # the ordering: reroute -> fallback, then the legacy order
+    kinds = [e for e, _, _ in events]
+    assert kinds.index("routing_reroute") < kinds.index(
+        "routing_fallback")
+
+
+def test_the_causal_and_semantic_equivalents():
+    orch = _stub_reroute_orch()
+
+    def discovers_causal(unit):
+        unit.structural_metadata["causal_regressions"] = ["r1"]
+        return None
+
+    orch._cascade_mechanism("exact_reuse", discovers_causal,
+                            orch.unit)
+    fb = [p for e, p, _ in orch.journal.events
+          if e == "routing_fallback"]
+    assert fb and fb[0]["v0_choice"] == "causal_repair"
+
+    orch2 = _stub_reroute_orch()
+
+    def discovers_semantic(unit):
+        unit.structural_metadata["semantic_counterexamples"] = \
+            ["cx-1"]
+        return None
+
+    orch2._cascade_mechanism("exact_reuse", discovers_semantic,
+                             orch2.unit)
+    fb2 = [p for e, p, _ in orch2.journal.events
+           if e == "routing_fallback"]
+    assert fb2 and fb2[0]["v0_choice"] == "semantic_repair"
+
+
+def test_no_progress_no_reroute():
+    """A decline that discovers NOTHING does not re-ask — the
+    legacy list continues (the cascade's common case)."""
+    orch = _stub_reroute_orch()
+    orch._cascade_mechanism("exact_reuse", lambda u: None,
+                           orch.unit)
+    assert [e for e, _, _ in orch.journal.events
+            if e == "routing_reroute"] == []
