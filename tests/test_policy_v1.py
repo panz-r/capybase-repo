@@ -90,7 +90,9 @@ def test_train_snapshot_over_the_committed_fixture():
     roots = [Path(__file__).parent / "fixtures" / "routing"]
     snap, audit = train_snapshot(roots)
     assert audit == {"rows": 3, "labeled": 3,
-                     "sessions": 1, "unreadable": 0}
+                     "sessions": 1,
+                     "dataset_unreadable": 0,
+                     "labels_unreadable": 0}
     assert set(snap["mechanisms"]) == {
         "list_union", "llm", "step_shape_reuse"}
     assert snap["global"]["n"] == 3
@@ -124,11 +126,16 @@ def test_train_snapshot_labelless_degrades_to_prior(tmp_path):
     d = tmp_path / "bare"
     (d / "journal.jsonl").parent.mkdir(parents=True,
                                         exist_ok=True)
-    (d / "journal.jsonl").write_text("\n".join(lines) + "\n",
-                                      encoding="utf-8")
+    # one garbled line rides beside the valid attempts: the
+    # two folds each see it — NAMED per fold, never summed
+    # (a sum would report the one physical line twice)
+    (d / "journal.jsonl").write_text(
+        "\n".join(lines) + "\n{garbled\n", encoding="utf-8")
     snap, audit = train_snapshot([tmp_path])
     assert audit["rows"] == 3
     assert audit["labeled"] == 0
+    assert audit["dataset_unreadable"] == 1
+    assert audit["labels_unreadable"] == 1
     # unlabeled rows count as not-unique: docs_union (n=2)
     # -> 1/4, list_union (n=1) -> 1/3 — the smoothed prior
     assert snap["mechanisms"]["docs_union"][

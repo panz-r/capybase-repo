@@ -20801,11 +20801,19 @@ class Orchestrator:
     def _v1_snapshot_ok(snap) -> bool:
         """M10-12: the load shape check — the snapshot must carry
         exactly what rank() touches (solve_rate and p90_wall_ms on
-        global and on EVERY mechanism entry), else it does not
-        load. A snapshot that loads but crashes rank would die
-        inside the shadow's blanket except and silently disappear
-        — the check makes the degradation happen ONCE, at load,
-        where it is journaled."""
+        global and on EVERY mechanism entry), and they must BE
+        numbers (TYPE, not float() coercibility — the review's
+        live probe: a string "0.75" coerced clean at load, then
+        rank's mixed str/float sort died in the shadow's blanket
+        except and EVERY event silently vanished while the
+        journal said loaded). A snapshot that loads but crashes
+        rank disappears silently — the check makes the
+        degradation happen ONCE, at load, where it is journaled.
+        bool is an int subclass and is refused (the house law)."""
+        def _num(v) -> bool:
+            return isinstance(v, (int, float)) \
+                and not isinstance(v, bool)
+
         try:
             mech = snap["mechanisms"]
             glob = snap["global"]
@@ -20815,8 +20823,9 @@ class Orchestrator:
             for e in list(mech.values()) + [glob]:
                 if not isinstance(e, dict):
                     return False
-                float(e["solve_rate"])
-                float(e["p90_wall_ms"])
+                if not _num(e["solve_rate"]) \
+                        or not _num(e["p90_wall_ms"]):
+                    return False
             return True
         except (KeyError, TypeError, ValueError):
             return False

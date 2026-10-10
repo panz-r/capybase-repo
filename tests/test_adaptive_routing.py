@@ -668,19 +668,49 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
     shaped.write_text(json.dumps(
         {"mechanisms": {"docs_union": {"n": 1}}}),
         encoding="utf-8")
-    repo3 = _authors_repo(tmp_path, "shapecorrupt")
-    cfg3 = _config(tmp_path)
-    cfg3.policy_v1_snapshot = str(shaped)
-    r3 = _drive(repo3, cfg3, routing="1")
-    assert r3.escalated is False
-    loads3 = [e for e in _events(r3)
-              if e["event_type"] == "policy_v1_load"]
-    assert len(loads3) == 1
-    assert loads3[0]["payload"] == {
-        "loaded": False, "path": str(shaped),
-        "reason": "not a snapshot shape"}
-    assert not any(e["event_type"] == "routing_v1_shadow"
-                   for e in _events(r3))
+
+    # THE REVIEW'S LIVE FIND (S29-367b), pinned: TYPE, not
+    # float() coercibility — a string "0.75" and a bool True
+    # both coerced clean at load, then rank's mixed sort died
+    # in the shadow's blanket except and EVERY event silently
+    # vanished while the journal said loaded. Both tamper
+    # classes must degrade AT LOAD, journaled, v0 untouched
+    from capybase.policy_v1 import learn as _learn,         render_snapshot as _rs
+    _rows = [{"session_id": "s", "seq": i,
+              "mechanism": "docs_union", "path": "AUTHORS",
+              "outcome": "solved", "progress_delta": 1,
+              "contribution": "unique_contribution",
+              "wall_ms": 10} for i in range(6)]
+    string_t = tmp_path / "string_tampered.json"
+    _snap = _learn(_rows)
+    for _e in _snap["mechanisms"].values():
+        _e["solve_rate"] = str(_e["solve_rate"])
+    string_t.write_text(_rs(_snap), encoding="utf-8")
+    bool_t = tmp_path / "bool_tampered.json"
+    _snap2 = _learn([dict(r, mechanism="list_union")
+                     for r in _rows[:5]])
+    _snap2["mechanisms"]["list_union"]["solve_rate"] = True
+    bool_t.write_text(_rs(_snap2), encoding="utf-8")
+
+    for label, path in (("shaped", shaped),
+                        ("string", string_t),
+                        ("bool", bool_t)):
+        repo_x = _authors_repo(tmp_path, f"{label}-x")
+        cfg_x = _config(tmp_path)
+        cfg_x.policy_v1_snapshot = str(path)
+        r_x = _drive(repo_x, cfg_x, routing="1")
+        assert r_x.escalated is False, label
+        evs_x = _events(r_x)
+        loads_x = [e["payload"] for e in evs_x
+                   if e["event_type"] == "policy_v1_load"]
+        assert loads_x == [{
+            "loaded": False, "path": str(path),
+            "reason": "not a snapshot shape"}], label
+        assert not any(e["event_type"] == "routing_v1_shadow"
+                       for e in evs_x), label
+        # v0 still shadowed and authoritative in every case
+        assert any(e["event_type"] == "routing_shadow"
+                   for e in evs_x), label
 
 
 def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):

@@ -189,5 +189,9 @@ def train_snapshot(roots) -> "tuple[dict, dict]":
         "labeled": sum(1 for r in merged
                        if "contribution" in r),
         "sessions": ds["sessions"],
-        "unreadable": ds["unreadable"]
-        + labels["unreadable"]}
+        # NAMED, never summed: both folds scan the SAME
+        # journals and each counts unreadable LINES — a sum
+        # would report one physical garbled line twice (the
+        # review's second find)
+        "dataset_unreadable": ds["unreadable"],
+        "labels_unreadable": labels["unreadable"]}
