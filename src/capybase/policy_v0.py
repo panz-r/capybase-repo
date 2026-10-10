@@ -1,0 +1,134 @@
+"""M10-4 (S29-355's registration): POLICY v0 IN SHADOW — the
+conservative rule-based policy computed at every mechanism
+selection point while LEGACY ROUTING still controls
+execution. The shadow journals ``routing_shadow``
+{legacy_choice, v0_choice, agree/disagree, v0_reason, state_key}:
+what the fixed pipeline is about to run, what v0 would pick
+from the same state, and why. ZERO behavioral effect (the
+SA21/RP16 shadow doctrine — construct, journal, never act;
+the authoritative flip is M10-5's gated step).
+
+THE RULES (conservative, evidence-gated, ordered — the
+first matching evidence wins; every rule names its reason):
+- a semantic counterexample against the current candidate ->
+  semantic repair (the counterexample IS the error signal);
+- a causal regression -> causal repair (the regression names
+  its mechanism);
+- API-evolution evidence -> the API-evolution repair (the
+  evolution relation is the mapping);
+- an empty marker-block side -> empty_side_fragment (the
+  deterministic option space is side-discriminated);
+- a changelog-shaped path -> docs_union (append-only logs
+  union in order);
+- a one-entry-per-line name list -> list_union (the
+  corpus-measured union policy);
+- an addition-only conflict (empty base) -> combination_search
+  (order-preserving interleaving);
+- otherwise -> the deterministic fallback tier
+  (source_portfolio — source compositions before the model).
+
+THE SCOPE (honest): the first three rules' evidence (the
+counterexample, the causal regression, the evolution
+relation) does not exist at the cascade seam today — the
+features default absent there and the rules fire when the
+evidence arrives (M10-6's re-route-after-progress computes
+exactly these). The choice names for the repair classes name
+the CLASS; mapping a v0 choice to a concrete invocation in
+the repair universe is M10-6's wiring.
+"""
+
+from __future__ import annotations
+
+from capybase.mechanism_attempt import sides_digest
+
+#: v0's choice names for the repair classes (the class, not a
+#: concrete invocation — M10-6 maps choices to invocations)
+SEMANTIC_REPAIR = "semantic_repair"
+CAUSAL_REPAIR = "causal_repair"
+API_EVOLUTION_REPAIR = "api_evolution_repair"
+
+_CHANGELOG_NAMES = ("changelog", "history", "news", "changes")
+_LIST_NAMES = ("authors", "contributors", "mailmap", "maintainers")
+
+
+def routing_features(unit, *, causal_regressions=(),
+                     semantic_counterexamples=(),
+                     evolution_relations=()) -> dict:
+    """The state's routing-relevant features (v0's inputs).
+    The repair-universe evidence defaults absent — the
+    callers that have it pass it (today: none at the cascade
+    seam; M10-6's re-route points do)."""
+    path = (getattr(unit, "path", "") or "").lower()
+    name = path.rsplit("/", 1)[-1]
+    cur = getattr(getattr(unit, "current", None), "text", "")
+    rep = getattr(getattr(unit, "replayed", None), "text", "")
+    base = getattr(getattr(unit, "base", None), "text", "")
+    return {
+        "semantic_counterexamples": tuple(
+            semantic_counterexamples),
+        "causal_regressions": tuple(causal_regressions),
+        "evolution_relations": tuple(evolution_relations),
+        "empty_side": (cur.strip() == "") != (rep.strip() == ""),
+        "changelog_path": any(n in name for n in _CHANGELOG_NAMES),
+        "list_path": any(n in name for n in _LIST_NAMES),
+        "addition_only": base.strip() == ""
+                          and cur.strip() != "" and rep.strip() != "",
+        "sides_digest": sides_digest(unit),
+    }
+
+
+def policy_v0_choose(features: dict) -> "tuple[str, str] | None":
+    """The conservative rules, ordered — the first matching
+    evidence wins, and every choice carries its reason. None
+    when the features support no rule (the caller falls back
+    to the legacy's own choice; v0 never guesses)."""
+    if features.get("semantic_counterexamples"):
+        return (SEMANTIC_REPAIR,
+                "a semantic counterexample stands against the "
+                "candidate — the counterexample is the error "
+                "signal; repair semantically")
+    if features.get("causal_regressions"):
+        return (CAUSAL_REPAIR,
+                "a causal regression is observed — the "
+                "regression names its repair mechanism")
+    if features.get("evolution_relations"):
+        return (API_EVOLUTION_REPAIR,
+                "an evolution relation maps the conflict — the "
+                "relation is the repair's evidence")
+    if features.get("empty_side"):
+        return ("empty_side_fragment",
+                "exactly one marker-block side is empty — the "
+                "deterministic option space is side-"
+                "discriminated")
+    if features.get("changelog_path"):
+        return ("docs_union",
+                "an append-only log — the ordered union of "
+                "both sides")
+    if features.get("list_path"):
+        return ("list_union",
+                "a one-entry-per-line name list — the "
+                "corpus-measured union policy")
+    if features.get("addition_only"):
+        return ("combination_search",
+                "an addition-only conflict — order-preserving "
+                "interleaving")
+    return ("source_portfolio",
+            "the deterministic fallback tier — source "
+            "compositions before the model")
+
+
+def shadow_payload(*, legacy_choice: str,
+                   v0_choice: "str | None",
+                   v0_reason: str,
+                   state_key: str) -> dict:
+    """The routing_shadow journal payload (the registration's
+    fields verbatim)."""
+    agree = bool(v0_choice) and v0_choice == legacy_choice
+    return {
+        "legacy_choice": legacy_choice,
+        "v0_choice": v0_choice,
+        "agree": agree,
+        "disagree": not agree,
+        "v0_reason": v0_reason,
+        "state_key": state_key,
+    }

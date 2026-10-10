@@ -20546,6 +20546,24 @@ class Orchestrator:
                 unit_id=getattr(unit, "unit_id", None))
         except Exception:  # noqa: BLE001 — best-effort
             pass
+        # M10-4: POLICY v0 IN SHADOW at the same selection
+        # point — what v0 would choose from this state, beside
+        # what the legacy order is about to run; NEVER acts
+        try:
+            from capybase.policy_v0 import (
+                policy_v0_choose, routing_features,
+                shadow_payload as _sp)
+            v0_choice, v0_reason = policy_v0_choose(
+                routing_features(unit))
+            self.journal.emit(
+                "routing_shadow",
+                _sp(legacy_choice=name, v0_choice=v0_choice,
+                    v0_reason=v0_reason, state_key=state_key),
+                step_index=self.step,
+                path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
+        except Exception:  # noqa: BLE001 — shadow, best-effort
+            pass
         fingerprint = attempt_fingerprint(state_key, name)
         ledger_before = self.cost_ledger.totals()
         models_before = ledger_before["model_calls"]
@@ -21106,6 +21124,23 @@ class Orchestrator:
                 step_index=self.step, path=getattr(unit, "path", None),
                 unit_id=getattr(unit, "unit_id", None))
         except Exception:  # noqa: BLE001 — best-effort
+            pass
+        # M10-4: the same selection point's v0 shadow — the
+        # generic fallback tier chose the model path; v0 says
+        # what it would pick from the same state
+        try:
+            from capybase.policy_v0 import (
+                policy_v0_choose, routing_features,
+                shadow_payload as _sp)
+            _v0c, _v0r = policy_v0_choose(
+                routing_features(unit))
+            self.journal.emit(
+                "routing_shadow",
+                _sp(legacy_choice="llm", v0_choice=_v0c,
+                    v0_reason=_v0r, state_key=_ma_state_key),
+                step_index=self.step, path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
+        except Exception:  # noqa: BLE001 — shadow, best-effort
             pass
         self._llm_attempt_baseline = {
             "unit_id": getattr(unit, "unit_id", ""),
