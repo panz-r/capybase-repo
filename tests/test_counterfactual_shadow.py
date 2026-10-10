@@ -425,3 +425,47 @@ def test_the_hard_cap_stops_exploration_at_max_uncertainty(tmp_path):
     assert {x["reason"] for x in
             second["not_shadowed"]} == {"session_cap"}
     assert len(second["not_shadowed"]) == 2
+
+
+def test_the_cap_carries_across_acceptances_and_binds(tmp_path):
+    """THE CROSS-ACCEPTANCE STATE (the review's live probe):
+    max_per=2 + session_cap=3 over TWO acceptances — the
+    first keeps both (slot bound), the second keeps ONE with
+    the drop reason session_cap (the remaining cap 1 is now
+    the TIGHTER bound; the reason names it)."""
+    repo = _two_list_repo(tmp_path, "carry")
+    cfg = _witness_cfg(tmp_path)
+    cfg.counterfactual.max_per_acceptance = 2
+    cfg.counterfactual.session_cap = 3
+    r = _drive(repo, cfg)
+    assert r.escalated is False
+    cfs = [e["payload"] for e in _events(r)
+           if e["event_type"] == "counterfactual_shadow"]
+    assert len(cfs) == 2
+    first, second = cfs
+    assert [a["mechanism"] for a in
+            first["alternatives"]] == ["docs_union", "list_union"]
+    assert first["not_shadowed"] == []
+    assert [a["mechanism"] for a in
+            second["alternatives"]] == ["docs_union"]
+    assert [(x["mechanism"], x["reason"]) for x in
+            second["not_shadowed"]] == [
+        ("list_union", "session_cap")]
+
+
+def test_the_hard_zero_cap(tmp_path):
+    """session_cap=0: NOTHING ever shadows (the hard cap at
+    zero — exploration forbidden outright), and the event
+    still journals the declination with its reason."""
+    repo = _authors_repo(tmp_path, "zero")
+    cfg = _witness_cfg(tmp_path)
+    cfg.counterfactual.session_cap = 0
+    r = _drive(repo, cfg)
+    assert r.escalated is False
+    cfs = [e["payload"] for e in _events(r)
+           if e["event_type"] == "counterfactual_shadow"]
+    assert len(cfs) == 1
+    assert cfs[0]["alternatives"] == []
+    assert {x["reason"] for x in
+            cfs[0]["not_shadowed"]} == {"session_cap"}
+    assert len(cfs[0]["not_shadowed"]) == 2
