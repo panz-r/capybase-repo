@@ -10,6 +10,12 @@ eight PASS criteria.
 
 THE HONEST SCOPE (stated): the seven classes are conflict-
 SHAPE families realized as minimal deterministic fixtures —
+(the review's probes: docs_union DECLINES the changelog
+shape at this granularity — v0's rule names the right class,
+combination_search carries the solve; the empty-side variant
+resolves to the deletion OUTSIDE the attempt bracket, ten
+declines and no model call; both are deterministic outcomes
+and the parity fold covers them like any other) —
 patch-map successes (the planner rescues everything:
 replay_plan_rescued, zero units) and residuals (the plan
 declines: replay_plan_rescue_declined, the cascade resolves);
@@ -455,6 +461,11 @@ def test_zero_skipped_mandatory_validations(gate):
             assert starts == finishes, \
                 f"{r['case']}/{leg}: {starts} starts vs " \
                 f"{finishes} finishes"
+            # non-vacuous (the review's probe: every leg runs
+            # its gates — a zero-test leg would pass the
+            # pairing above for free)
+            assert starts >= 1, \
+                f"{r['case']}/{leg}: no tests ran at all"
             bypassed = [e["event_type"] for e in evs
                         if "validation" in e["event_type"]
                         and any(s in e["event_type"]
@@ -479,10 +490,18 @@ def test_zero_router_induced_stuck_sessions(gate):
 def test_the_legacy_fallback_works_when_invoked(gate):
     # CRITERION 4a: the OFF legs ARE the fallback invoked at
     # scale — 42 kill-switch runs, byte-identical trees
-    # (criterion 1's fold). 4b: the journaled in-run fallback
-    # — v0 jumping at a choice it cannot dispatch — lives in
-    # its own test below (it needs the forced-choice patch)
+    # (criterion 1's fold) — and the posture is PURE: no v1
+    # shadow, no counterfactual, no snapshot load rides the
+    # fallback (the review's probe verified it; now pinned —
+    # a future leak fails here). 4b: the journaled in-run
+    # fallback lives in its own test below
     assert len(gate["records"]) == len(CASES)
+    for r in gate["records"]:
+        leaked = [e["event_type"] for e in r["off"]["events"]
+                  if e["event_type"] in (
+                      "routing_v1_shadow", "counterfactual_shadow",
+                      "policy_v1_load")]
+        assert not leaked, (r["case"], leaked)
 
 
 def test_the_forced_choice_falls_back_journaled(tmp_path):
@@ -543,6 +562,36 @@ def test_every_attempt_journals_complete_data(gate):
                 and p["fingerprint"], r["case"]
     assert total >= len(CASES) - 3  # the rescued legs attempt
     # nothing — every other case attempts at least once
+
+
+def test_the_flip_reorders_observably(gate):
+    # THE POSTURE IS NOT INERT (the review's probe): v0's
+    # authoritative jump DISPATCHES ITS PICK FIRST — the
+    # deterministic/multi-commit legs' first attempt is
+    # v0's own choice (docs_union moved from legacy position
+    # 6 to 1 on the changelog legs) — and the jump
+    # short-circuits the cascade where its pick solves
+    # (strictly fewer attempts). Attempts may legitimately
+    # REORDER (equal counts); the expensive dims are
+    # criterion 8's law
+    jumped = 0
+    strictly_fewer = []
+    for r in gate["records"]:
+        on = r["on"]["events"]
+        attempts = [e["payload"]["mechanism"] for e in on
+                    if e["event_type"] == "mechanism_attempt"]
+        v0 = [e["payload"]["v0_choice"] for e in on
+              if e["event_type"] == "routing_shadow"]
+        if attempts and v0 and v0[0] == attempts[0]:
+            jumped += 1
+        off_n = sum(1 for e in r["off"]["events"]
+                    if e["event_type"] == "mechanism_attempt")
+        if len(attempts) < off_n:
+            strictly_fewer.append(r["case"])
+    assert jumped >= 6, \
+        f"v0's jump dispatched first on {jumped} legs only"
+    assert len(strictly_fewer) >= 2, \
+        f"the jump never short-circuited: {strictly_fewer}"
 
 
 def test_v1_disagreement_events_exist(gate):
