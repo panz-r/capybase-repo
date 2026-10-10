@@ -50,6 +50,7 @@ report — and a canonical, byte-identical rendering.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 #: the journal events the fold consumes (the routing-state
@@ -65,18 +66,32 @@ KNOWN_ACTUAL = "actual"
 KNOWN_SHADOW = "shadow"
 
 
-def _is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+def _is_finite_num(v) -> bool:
+    """A REAL finite number (the S29-370b law: NaN makes every
+    comparison a lie and json.dumps emits it as a bare token —
+    invalid strict JSON; bool is an int subclass and is
+    refused)."""
+    return (isinstance(v, (int, float))
+            and not isinstance(v, bool)
+            and math.isfinite(v))
+
+
+#: rank() indexes solve_rate/p90_wall_ms directly (its global
+#: fallback reads the same two) — REQUIRED, finite; the cost
+#: model's median is validated where present
+_SNAPSHOT_REQUIRED_NUM_FIELDS = ("solve_rate", "p90_wall_ms")
+_SNAPSHOT_OPTIONAL_NUM_FIELDS = ("median_wall_ms",)
 
 
 def _validate_snapshot(snapshot) -> None:
     """The provided snapshot is a CALLER ARGUMENT (P73:
     construction validates) — a wrong shape refuses loudly
-    here, not as a TypeError deep inside rank. The check is
-    deliberately lighter than the runtime's load law (the
-    replay has no blanket except for a bad number to vanish
-    into — it would crash visibly, which is correct for an
-    offline tool)."""
+    here, never as garbage inside rank. The review's lesson:
+    a NaN entry does NOT crash rank — it LIES (every
+    comparison False, the ordering degrades, the replay can
+    silently flip its answer), so type-checking alone is not
+    strictness; every numeric field the fold or rank reads
+    must be FINITE."""
     if not isinstance(snapshot, dict):
         raise ValueError(
             "the replay snapshot must be a JSON object, got "
@@ -87,20 +102,57 @@ def _validate_snapshot(snapshot) -> None:
         raise ValueError(
             "the replay snapshot must carry 'mechanisms' and "
             "'global' objects")
-    for name, entry in mech.items():
+
+    def _check(entry, label):
         if not isinstance(entry, dict):
             raise ValueError(
-                f"snapshot mechanism {name!r} must be an object")
+                f"snapshot {label} must be an object")
+        for field in (_SNAPSHOT_REQUIRED_NUM_FIELDS
+                      + _SNAPSHOT_OPTIONAL_NUM_FIELDS):
+            if field not in entry:
+                if field in _SNAPSHOT_REQUIRED_NUM_FIELDS:
+                    raise ValueError(
+                        f"snapshot {label} requires {field} "
+                        f"(rank reads it)")
+                continue
+            if not _is_finite_num(entry[field]):
+                raise ValueError(
+                    f"snapshot {label} {field} must be a real "
+                    f"finite number, got {entry[field]!r}")
+
+    for name, entry in mech.items():
+        _check(entry, f"mechanism {name!r}")
+    _check(glob, "global")
+
+
+def _nonfinite_cost_count(snapshot) -> int:
+    """The TRAINED path's honest meter: learn() can inherit a
+    non-finite median/p90 from a tampered journal wall (json
+    accepts NaN literals; routing_dataset keeps float walls),
+    and a cost preference cannot honestly rank on one."""
+    count = 0
+    entries = list((snapshot.get("mechanisms") or {}).values()) \
+        + [snapshot.get("global")]
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for field in ("p90_wall_ms", "median_wall_ms"):
+            v = entry.get(field)
+            if v is not None and not _is_finite_num(v):
+                count += 1
+    return count
 
 
 def _validate_cost_weight(cost_weight) -> float:
-    """A cost preference, not a cost INVERSION: the weight is
-    a real number >= 0.0 (bool refused — it is an int
-    subclass)."""
-    if not _is_num(cost_weight) or cost_weight < 0:
+    """A cost preference, not a cost INVERSION or a lie: the
+    weight is a real FINITE number >= 0.0 (bool refused — it
+    is an int subclass; NaN/inf refused — NaN degrades every
+    comparison and inf degenerates the ranking to cost-only,
+    both probed live in the review)."""
+    if not _is_finite_num(cost_weight) or cost_weight < 0:
         raise ValueError(
-            "cost_weight must be a real number >= 0.0, got "
-            f"{cost_weight!r}")
+            "cost_weight must be a real finite number >= 0.0, "
+            f"got {cost_weight!r}")
     return float(cost_weight)
 
 
@@ -136,8 +188,21 @@ def _scan_events(roots) -> "tuple[list, int]":
                 try:
                     ev = json.loads(line)
                     if isinstance(ev, dict):
+                        seq = ev.get("seq")
+                        if isinstance(seq, bool) \
+                                or not isinstance(seq, int):
+                            # THE SEQ GATE (the review's probe:
+                            # a seq-less event keyed (sid, None)
+                            # and every later one silently
+                            # VANISHED — the S29-367b shape, an
+                            # event class disappearing while
+                            # the reader said nothing). A row
+                            # that cannot be keyed cannot be
+                            # lawfully deduped: name it, skip it
+                            unreadable += 1
+                            continue
                         key = (str(ev.get("session_id") or ""),
-                               ev.get("seq"))
+                               seq)
                         if key not in seen_keys:
                             seen_keys.add(key)
                             events.append(ev)
@@ -161,9 +226,31 @@ def replay_policy(roots, *, snapshot=None,
     events, unreadable = _scan_events(roots)
 
     trained_audit: "dict | None" = None
+    trained_nonfinite_costs = 0
     if snapshot is None:
         snapshot, trained_audit = train_snapshot(list(roots))
         snapshot_source = "trained"
+        # journals are UNTRUSTED: a tampered wall_ms (json
+        # accepts NaN literals) rides routing_dataset's float
+        # walls into learn()'s medians. A cost preference
+        # cannot honestly rank on a non-finite cost — refuse
+        # it; at weight 0 the rates (int counts by
+        # construction) stay honest and the count is NAMED in
+        # the report. RECORDED RESIDUAL: at weight 0 a
+        # non-finite p90 still poisons rank's TIE-BREAK on
+        # exactly-equal rates (the comparator's nan
+        # comparisons are False) — the primary key is honest;
+        # the tie-break arbitrariness is the named price of
+        # not reimplementing train_snapshot (one source of
+        # truth).
+        trained_nonfinite_costs = _nonfinite_cost_count(snapshot)
+        if trained_nonfinite_costs and cost_weight > 0:
+            raise ValueError(
+                f"the trained snapshot carries "
+                f"{trained_nonfinite_costs} non-finite cost "
+                f"fields (tampered journal walls?) — a cost "
+                f"preference cannot rank on them; rerun with "
+                f"--cost-weight 0 or a provided snapshot")
     else:
         _validate_snapshot(snapshot)
         snapshot_source = "provided"
@@ -256,7 +343,7 @@ def replay_policy(roots, *, snapshot=None,
         if not isinstance(e, dict):
             return None
         v = e.get("median_wall_ms")
-        return v if _is_num(v) else None
+        return v if _is_finite_num(v) else None
 
     disagreements: list = []
     replay_agree = 0
@@ -359,12 +446,19 @@ def replay_policy(roots, *, snapshot=None,
                 trained_audit["dataset_unreadable"],
             "labels_unreadable":
                 trained_audit["labels_unreadable"],
+            "nonfinite_costs": trained_nonfinite_costs,
         }
     return report
 
 
 def render_report(report: dict) -> str:
     """The canonical serialization — byte-identical on rerun
-    by construction (sorted keys, compact separators)."""
+    by construction (sorted keys, compact separators).
+    allow_nan=False is the VERIFIER half of the house law: a
+    NaN/inf that ever slipped past construction's validation
+    REFUSES here rather than serializing as a bare NaN/
+    Infinity token — invalid strict JSON (the review's probe
+    caught exactly that rendering)."""
     return json.dumps(report, sort_keys=True,
-                      separators=(",", ":")) + "\n"
+                      separators=(",", ":"),
+                      allow_nan=False) + "\n"

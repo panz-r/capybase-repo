@@ -1685,13 +1685,22 @@ def main(argv: list[str] | None = None) -> int:
         from pathlib import Path as _Path
 
         from capybase.policy_replay import replay_policy
-        snapshot = None
-        if args.snapshot:
-            snapshot = _json.loads(
-                _Path(args.snapshot).read_text(encoding="utf-8"))
-        report = replay_policy(
-            args.paths, snapshot=snapshot,
-            cost_weight=args.cost_weight)
+        # the house error convention (the review's probe: a
+        # missing --snapshot file or a non-finite cost weight
+        # escaped as a raw traceback): a caller error is a
+        # clean `capybase: error:` line and rc 2, never a stack
+        try:
+            snapshot = None
+            if args.snapshot:
+                snapshot = _json.loads(_Path(
+                    args.snapshot).read_text(encoding="utf-8"))
+            report = replay_policy(
+                args.paths, snapshot=snapshot,
+                cost_weight=args.cost_weight)
+        except (OSError, _json.JSONDecodeError,
+                ValueError) as exc:
+            print(f"capybase: error: {exc}", file=sys.stderr)
+            return 2
         print(_json.dumps(report, indent=2))
         v0 = report["v0"]
         v1 = report["v1"]

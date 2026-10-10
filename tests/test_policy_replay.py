@@ -9,6 +9,7 @@ sessions -> EXACT disagreement counts; byte-identical rerun.
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -301,8 +302,9 @@ def test_byte_identical_rerun_and_ingest_twice(tmp_path):
 def test_zero_subprocess_and_no_engine_load(tmp_path):
     # THE REGISTRATION'S SECOND TEST: zero external
     # subprocess/model calls — the fold runs under a poisoned
-    # subprocess surface, and importing the module pulls in
-    # no orchestrator/engine machinery at all
+    # subprocess AND socket surface (a model call is a network
+    # call), and importing the module pulls in no
+    # orchestrator/engine machinery at all
     snap = _disagree_fixture(tmp_path)
 
     def _boom(*a, **k):
@@ -311,20 +313,182 @@ def test_zero_subprocess_and_no_engine_load(tmp_path):
 
     saved = {name: getattr(subprocess, name) for name in
              ("run", "Popen", "check_call", "check_output")}
+    saved_socket = socket.socket
     for name in saved:
         setattr(subprocess, name, _boom)
+    socket.socket = _boom
     try:
         rep = replay_policy([tmp_path], snapshot=snap)
         assert rep["v1"]["selection_points"] == 2
     finally:
         for name, fn in saved.items():
             setattr(subprocess, name, fn)
+        socket.socket = saved_socket
     probe = subprocess.run(
         [sys.executable, "-c",
          "import capybase.policy_replay, sys; "
          "assert 'capybase.orchestrator' not in sys.modules"],
         capture_output=True, text=True)
     assert probe.returncode == 0, probe.stderr
+
+
+def test_nonfinite_cost_weight_refused(tmp_path):
+    # THE REVIEW'S P1/P1b (probed live): NaN made every score
+    # NaN — the sort degraded and the report SILENTLY claimed
+    # agreement; inf degenerated the ranking to cost-only and
+    # both serialize as bare JSON tokens. Both refused at
+    # construction now; the CLI refuses cleanly (rc 2, the
+    # house error line — never a traceback)
+    snap = _disagree_fixture(tmp_path)
+    for bad in (float("nan"), float("inf"), float("-inf"),
+                -0.5, True):
+        with pytest.raises(ValueError):
+            replay_policy([tmp_path], snapshot=snap,
+                          cost_weight=bad)
+
+
+def test_provided_snapshot_nonfinite_refused(tmp_path):
+    # THE REVIEW'S P2/P3 (probed live): a NaN entry did NOT
+    # crash rank — it LIED (the poisoned snapshot silently
+    # flipped the replay's answer from disagreement to
+    # agreement). Every numeric field the fold or rank reads
+    # must be a real FINITE number; rank's two direct reads
+    # are required outright
+    _session(
+        tmp_path / "s" / "journal.jsonl", "sess", [
+            _v1_row("st-1", "docs_union",
+                    ["docs_union", "list_union"],
+                    "docs_union", True),
+        ])
+    base = {"mechanisms": {
+        "docs_union": _mech(0.5, 50, 20),
+        "list_union": _mech(0.9, 50, 10),
+    }, "global": {"n": 100, "solve_rate": 0.5,
+                  "p90_wall_ms": 10}}
+    # the truthful snapshot: list_union (0.9) -> disagreement
+    rep = replay_policy([tmp_path],
+                        snapshot=json.loads(json.dumps(base)))
+    assert rep["v1"]["replay_disagree"] == 1
+    # every poisoned shape refuses (never silently agrees)
+    for field, value in (
+            ("median_wall_ms", float("nan")),
+            ("median_wall_ms", float("inf")),
+            ("solve_rate", float("nan")),
+            ("p90_wall_ms", float("nan")),
+    ):
+        bad = json.loads(json.dumps(base))
+        bad["mechanisms"]["list_union"][field] = value
+        with pytest.raises(ValueError, match="finite"):
+            replay_policy([tmp_path], snapshot=bad)
+    bad_glob = json.loads(json.dumps(base))
+    bad_glob["global"]["p90_wall_ms"] = float("nan")
+    with pytest.raises(ValueError, match="global"):
+        replay_policy([tmp_path], snapshot=bad_glob)
+    missing = json.loads(json.dumps(base))
+    del missing["mechanisms"]["docs_union"]["solve_rate"]
+    with pytest.raises(ValueError, match="solve_rate"):
+        replay_policy([tmp_path], snapshot=missing)
+
+
+def test_journal_nan_wall_degrades_to_unknown(tmp_path):
+    # THE REVIEW'S P4 (probed live): a tampered journal wall
+    # (json accepts NaN literals) rode the float walls into
+    # the trained snapshot's medians and the "canonical"
+    # render carried a bare NaN token — invalid strict JSON.
+    # Now: the delta is None (unknown, never a guess), the
+    # render is strict-clean, the count is NAMED in the
+    # report, and a cost preference over poisoned costs
+    # REFUSES
+    _session(
+        tmp_path / "s2" / "journal.jsonl", "sess-2", [
+            {"event_type": "mechanism_attempt", "payload": {
+                "mechanism": "docs_union",
+                "fingerprint": "fp-x",
+                "outcome": "declined", "residuals_before": 2,
+                "residuals_after": 2,
+                "obligations_before": 0,
+                "obligations_after": 0,
+                "wall_ms": float("nan"),
+                "model_calls": 0, "validation_calls": 1}},
+            _v1_row("st-c", "docs_union",
+                    ["docs_union", "list_union"],
+                    "docs_union", True),
+        ])
+    _session(
+        tmp_path / "s3" / "journal.jsonl", "sess-3", [
+            {"event_type": "mechanism_attempt", "payload": {
+                "mechanism": "list_union",
+                "fingerprint": "fp-y",
+                "outcome": "solved", "residuals_before": 2,
+                "residuals_after": 0,
+                "obligations_before": 0,
+                "obligations_after": 0, "wall_ms": 7,
+                "model_calls": 0, "validation_calls": 1}},
+        ])
+    rep = replay_policy([tmp_path])  # trained, weight 0
+    d = next(d for d in rep["disagreements"]
+             if d["running_choice"] == "docs_union")
+    assert d["replay_v1_choice"] == "list_union"
+    assert d["cost_delta_median_ms"] is None
+    assert rep["trained_snapshot"]["nonfinite_costs"] >= 1
+    rendered = render_report(rep)
+    assert "NaN" not in rendered and "Infinity" not in rendered
+    json.loads(rendered, parse_constant=lambda s: (_ for _ in
+                                                   ()).throw(
+        ValueError(s)))  # strict-parse clean
+    # a cost preference cannot rank on the poisoned costs
+    with pytest.raises(ValueError, match="non-finite"):
+        replay_policy([tmp_path], cost_weight=0.5)
+
+
+def test_render_is_the_verifier(tmp_path):
+    # the house law's other half: construction validates, the
+    # render JUDGES — a NaN that ever slipped past would
+    # refuse here rather than serialize as a bare token
+    with pytest.raises(ValueError):
+        render_report({"v1": {"cost_weight": float("nan")}})
+    with pytest.raises(ValueError):
+        render_report({"x": float("inf")})
+
+
+def test_seqless_events_named_not_collapsed(tmp_path):
+    # THE REVIEW'S P5 (probed live): a seq-less event keyed
+    # (sid, None) and every later event of that session
+    # SILENTLY VANISHED (2 written, 1 counted, 0 named). A row
+    # that cannot be keyed cannot be lawfully deduped: name it
+    # unreadable, skip it
+    (tmp_path / "noseq").mkdir()
+    lines = [json.dumps({
+        "session_id": "sn",
+        "event_type": "routing_v1_shadow",
+        "payload": {"running_choice": f"m{i}",
+                    "v1_choice": f"m{i}", "agree": True,
+                    "eligible": [f"m{i}"],
+                    "state_key": f"k{i}"}})
+        for i in (1, 2)]
+    (tmp_path / "noseq" / "journal.jsonl").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8")
+    rep = replay_policy([tmp_path / "noseq"],
+                        snapshot=_snap({}))
+    assert rep["v1"]["selection_points"] == 0
+    assert rep["unreadable"] == 2  # named, both
+
+
+def test_cli_error_convention(tmp_path, capsys):
+    # THE REVIEW'S P6: a missing --snapshot file (and a
+    # non-finite weight) escape as raw tracebacks — now the
+    # house line `capybase: error:` + rc 2
+    from capybase.cli import main
+
+    _disagree_fixture(tmp_path)
+    rc = main(["policy-replay", str(tmp_path), "--snapshot",
+               str(tmp_path / "missing.json")])
+    assert rc == 2
+    assert "capybase: error:" in capsys.readouterr().err
+    rc2 = main(["policy-replay", str(tmp_path),
+                "--cost-weight", "nan"])
+    assert rc2 == 2
+    assert "capybase: error:" in capsys.readouterr().err
 
 
 def test_trained_snapshot_default_deterministic(tmp_path):
