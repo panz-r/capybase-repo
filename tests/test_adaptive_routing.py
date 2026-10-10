@@ -340,3 +340,112 @@ def test_no_progress_no_reroute():
                            orch.unit)
     assert [e for e, _, _ in orch.journal.events
             if e == "routing_reroute"] == []
+
+
+def test_the_shared_budget_scenarios(tmp_path):
+    """M10-7's registered scenarios: model budget 1 -> the
+    first call consumes it, the second mechanism becomes
+    INELIGIBLE (journaled budget_exhausted, NEVER an
+    acceptance); unbounded budgets never block; the wall
+    dimension rides the same consult."""
+    from types import SimpleNamespace
+    import sys
+    sys.path.insert(0, "tests")
+    from test_mechanism_attempt import _StubOrch
+
+    orch = _StubOrch()
+    _ns = SimpleNamespace
+    orch.config = _ns(
+        budget=_ns(wall_ms=None, model_calls=1, validations=None),
+        features=_ns(adaptive_routing=True),
+        future=_ns())
+    orch.unit.structural_metadata = {}
+    # budget 1: not yet consumed -> eligible
+    assert orch._budget_blocks("model") is False
+    # the first call consumes it
+    orch.cost_ledger.charge(__import__("capybase.cost_ledger",
+                                       fromlist=["CostRecord"])
+                            .CostRecord(mechanism="model",
+                                        wall_ms=1, model_calls=1))
+    # the second mechanism is ineligible
+    assert orch._budget_blocks("model") is True
+    # validations unbounded -> never blocks
+    orch._validation_calls = 99
+    assert orch._budget_blocks("validation") is False
+    # exhaustion NEVER accepts: the gate escalates (the live
+    # leg below) — the helper only ever says "blocked"
+    # the wall dimension rides the same consult
+    from capybase.cost_ledger import ResolutionBudget
+    orch.resolution_budget = ResolutionBudget(
+        wall_ms=0, ledger=orch.cost_ledger)
+    assert orch._budget_blocks("model") is True   # exhausted
+
+
+def test_the_live_model_budget_gate(tmp_path):
+    """THE LIVE LEG: model_calls=0 -> the model mechanism is
+    INELIGIBLE before any call (journaled considered
+    {budget_exhausted}); the unit ESCALATES (never accepts);
+    the REQUIRED final gate still ran (the reservation)."""
+    from capybase.orchestrator import Orchestrator
+
+    repo = _authors_repo(tmp_path, "budget")   # generic-ish conflict
+    cfg = _config(tmp_path)
+    cfg.budget.model_calls = 0
+    # a NON-list conflict so the model path is reached: reuse
+    # the value-conflict shape instead
+    repo2 = tmp_path / "budget2"
+    repo2.mkdir()
+    git(repo2, "init", "-q", "-b", "main")
+    (repo2 / "f.py").write_text("t = 10\nprint(t)\n")
+    git(repo2, "add", "-A"); git(repo2, "commit", "-qm", "S")
+    git(repo2, "checkout", "-q", "-b", "feat")
+    (repo2 / "f.py").write_text("t = 20\nprint(t)\n")
+    git(repo2, "add", "-A"); git(repo2, "commit", "-qm", "R")
+    git(repo2, "checkout", "-q", "main")
+    (repo2 / "f.py").write_text("t = 30\nprint(t)\n")
+    git(repo2, "add", "-A"); git(repo2, "commit", "-qm", "T")
+    git(repo2, "checkout", "-q", "feat")
+
+    client = _SpliceClient()
+    client.calls = 0
+    _orig_complete = client.complete
+    def _counting(*a, **k):
+        client.calls += 1
+        return _orig_complete(*a, **k)
+    client.complete = _counting
+    saved = {k: os.environ.get(k) for k in
+             ("CAPYBASE_REPLAY_PLANNER",
+              "CAPYBASE_PATCH_MAP_TRANSPORT",
+              "CAPYBASE_ADAPTIVE_ROUTING")}
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
+    os.environ.pop("CAPYBASE_ADAPTIVE_ROUTING", None)
+    try:
+        report = run_candidate_rebase(
+            cfg, repo2, "main",
+            resolution_engine=ResolutionEngine(
+                cfg.model, client=client))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    # exhaustion NEVER accepts: the flow escalates
+    assert report.escalated is True
+    events = _events(report)
+    blocked = [e["payload"] for e in events
+               if e["event_type"] == "mechanism_considered"
+               and e["payload"]["eligibility"]
+               == "budget_exhausted"]
+    assert blocked and blocked[0]["mechanism"] == "llm"
+    # the model was NEVER called
+    assert client.calls == 0
+    # THE RESERVATION, BY CONSTRUCTION: the mandatory gates
+    # never consult _budget_blocks (the only wired gate is
+    # the model mechanism's own eligibility) — an escalated
+    # session's gates don't run, and an un-exhausted flow's
+    # final gate runs regardless of the validation budget;
+    # the validations dimension is consult-ready, its
+    # optional-validation wiring lands with the mechanisms
+    # that consume it

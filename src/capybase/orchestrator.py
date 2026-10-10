@@ -20645,8 +20645,8 @@ class Orchestrator:
                         rerouted = self._v0_route_first(unit)
                     finally:
                         self._in_reroute = False
-                        if rerouted is not None:
-                            return rerouted
+                    if rerouted is not None:
+                        return rerouted
         except Exception:  # noqa: BLE001 — re-routing is
             # best-effort; the legacy order is the floor
             pass
@@ -20709,6 +20709,28 @@ class Orchestrator:
             except Exception:  # noqa: BLE001
                 pass
             return None
+
+    def _budget_blocks(self, kind: str) -> bool:
+        """M10-7: does the session's shared budget make a
+        mechanism of this kind INELIGIBLE? None budgets never
+        block (the unbounded default — the legacy behavior).
+        The REQUIRED final gate never consults this (the
+        reservation: mandatory validation always runs)."""
+        b = getattr(self.config, "budget", None)
+        if b is None:
+            return False
+        if kind == "model":
+            cap = getattr(b, "model_calls", None)
+            if cap is not None                     and self.cost_ledger.totals()["model_calls"]                     >= cap:
+                return True
+        if kind == "validation":
+            cap = getattr(b, "validations", None)
+            if cap is not None and self._validation_calls >= cap:
+                return True
+        if getattr(self, "resolution_budget", None) is not None \
+                and self.resolution_budget.exhausted:
+            return True            # the wall dimension
+        return False
 
     def _routing_evidence(self, unit) -> dict:
         """M10-6: the DISCOVERY CONTRACT — a mechanism that
@@ -21290,6 +21312,28 @@ class Orchestrator:
                 unit_id=getattr(unit, "unit_id", None))
         except Exception:  # noqa: BLE001 — best-effort
             pass
+        # M10-7: the model mechanism's budget eligibility — an
+        # exhausted model budget makes the LLM INELIGIBLE
+        # (journaled; never an acceptance: the unit escalates)
+        if self._budget_blocks("model"):
+            try:
+                from capybase.mechanism_attempt import (
+                    REASON_BUDGET_EXHAUSTED,
+                    considered_payload as _cp)
+                self.journal.emit(
+                    "mechanism_considered",
+                    _cp(mechanism="llm",
+                        eligibility=REASON_BUDGET_EXHAUSTED),
+                    step_index=self.step,
+                    path=getattr(unit, "path", None),
+                    unit_id=getattr(unit, "unit_id", None))
+                outcome.escalated = True
+                outcome.reason = \
+                    "model-call budget exhausted"
+                return outcome
+            except Exception:  # noqa: BLE001
+                pass
+
         # M10-4: the same selection point's v0 shadow — the
         # generic fallback tier chose the model path; v0 says
         # what it would pick from the same state
