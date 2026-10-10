@@ -255,6 +255,15 @@ _A_RETURN_RE = re.compile(r"^\s*(?:(?:pub|export|public|private|static|unsafe|in
 _A_ASSIGN_RE = re.compile(
     r"^\s*(?:(?:pub|export|public|private|static|unsafe|inline)\s+)*"
     r"(?:(?:let|var|const)\s+(?:mut\s+)?)?"  # optional binding keyword
+    # S29-377 (probed live: C value conflicts escalated — int t = 10;
+    # never classified, so the both-sides token pressure flagged every
+    # one-value splice): an optional TYPED-DECLARATION prefix
+    # (int x = / unsigned long flags =). The trailing = and the
+    # prefix-signature comparison disambiguate: `t = 1` still matches
+    # target t (the type group backtracks to None), and `int t = 1`
+    # vs `long t = 2` carry DIFFERENT signatures -> declined (a type
+    # change is not a value resolution).
+    r"(?:[A-Za-z_][\w]*(?:\s+[A-Za-z_][\w]*)*\s+)?"
     r"(?P<target>[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)"  # name or obj.field
     r"\s*(?::\s*[^=]+)?="  # optional type annotation, then =
 )

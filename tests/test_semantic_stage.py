@@ -466,3 +466,151 @@ def test_the_r_uncapture_decline_names_the_git_error(
     # no capture -> no shadow; the step continued regardless
     assert "semantic_assurance_shadow" not in types
     assert "semantic_assurance_error" not in types
+
+class _CClient:
+    def complete(self, messages, *, model, temperature,
+                 max_tokens, json_mode):
+        from capybase.adapters.llm_openai import LLMResponse
+        return LLMResponse(text=json.dumps(
+            {"resolved_text": "int t = 20;",
+             "explanation": "splice",
+             "self_reported_confidence": 0.8}))
+
+
+def _c_repo(tmp_path: Path, name: str) -> Path:
+    """A C value conflict: S t=10; feat t=20; main t=30 — the
+    pick conflicts, the model splices, and the step's only
+    conflicted file is .c (the class S29-376's flights proved
+    sat outside the .py-only shadow's denominator)."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.c").write_text("#include <stdio.h>\n"
+                              "int t = 10;\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.c").write_text("#include <stdio.h>\n"
+                              "int t = 20;\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.c").write_text("#include <stdio.h>\n"
+                              "int t = 30;\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def test_the_c_conflict_shadows_s29_377(tmp_path):
+    """S29-377's ACCEPTANCE: a C conflict — a whole class that
+    declined 'no python surface' since SA21 — now runs the
+    four-version probe (cc -fsyntax-only), journals the
+    capture + the shadow verdict, and NEVER enforces (parity
+    with the kill-switch run)."""
+    repo = _c_repo(tmp_path, "clive")
+    saved = {k: os.environ.get(k) for k in
+             ("CAPYBASE_REPLAY_PLANNER",
+              "CAPYBASE_PATCH_MAP_TRANSPORT",
+              "CAPYBASE_SEMANTIC_ASSURANCE")}
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
+    try:
+        report = run_candidate_rebase(
+            _config(tmp_path), repo, "main",
+            resolution_engine=ResolutionEngine(
+                _config(tmp_path).model, client=_CClient()))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert report.escalated is False
+    events = _events(report)
+    captures = [e["payload"] for e in events
+                if e["event_type"]
+                == "semantic_assurance_capture"]
+    shadows = [e["payload"] for e in events
+               if e["event_type"]
+               == "semantic_assurance_shadow"]
+    skips = [e["payload"] for e in events
+             if e["event_type"]
+             == "semantic_assurance_skipped"]
+    assert captures and shadows and not skips
+    assert captures[-1]["probe_file"] == "f.c"
+    assert set(captures[-1]["versions"]) == {
+        "source", "replay", "target", "candidate"}
+    # a self-contained C file parses on all four versions:
+    # agreed + preserved, normal accepted, zero witnesses
+    sh = shadows[-1]
+    assert sh["normal_accepted"] is True
+    assert sh["would_reject"] is False  # zero witnesses
+    # never a gate: the kill-switch run resolves identically
+    repo2 = _c_repo(tmp_path, "coff")
+    saved = {k: os.environ.get(k) for k in
+             ("CAPYBASE_REPLAY_PLANNER",
+              "CAPYBASE_PATCH_MAP_TRANSPORT",
+              "CAPYBASE_SEMANTIC_ASSURANCE")}
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    os.environ["CAPYBASE_SEMANTIC_ASSURANCE"] = "0"
+    os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
+    try:
+        report2 = run_candidate_rebase(
+            _config(tmp_path), repo2, "main",
+            resolution_engine=ResolutionEngine(
+                _config(tmp_path).model, client=_CClient()))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert report2.escalated is False
+    import subprocess
+    a = subprocess.run(["git", "-C", str(repo),
+                        "rev-parse", "main^{tree}"],
+                       capture_output=True, text=True,
+                       check=True).stdout
+    b = subprocess.run(["git", "-C", str(repo2),
+                        "rev-parse", "main^{tree}"],
+                       capture_output=True, text=True,
+                       check=True).stdout
+    assert a == b
+
+
+def test_the_rust_conflict_declines_named_s29_377(tmp_path):
+    """Rust is RECORDED-OUT (single-file rustc is uniform-error
+    noise): a .rs conflict resolves and the shadow declines
+    with the reason naming rust — observable, never silent."""
+    repo = tmp_path / "rlive"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.rs").write_text("fn main() {\n"
+                               "    let t = 10;\n"
+                               "}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.rs").write_text("fn main() {\n"
+                               "    let t = 20;\n"
+                               "}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.rs").write_text("fn main() {\n"
+                               "    let t = 30;\n"
+                               "}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    git(repo, "checkout", "-q", "feat")
+    report = _drive(repo, _config(tmp_path))
+    assert report.escalated is False
+    skips = [e["payload"] for e in _events(report)
+             if e["event_type"]
+             == "semantic_assurance_skipped"]
+    assert skips and "rust" in skips[-1]["reason"]
+    assert not any(e["event_type"]
+                   == "semantic_assurance_shadow"
+                   for e in _events(report))

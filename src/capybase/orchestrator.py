@@ -10719,8 +10719,10 @@ class Orchestrator:
         (the evolved base the pick integrates with), R the
         captured staged-post-resolution tree, C the staged
         candidate NOW (post-repair). v1's probes: the step's
-        first conflicted python file run as a script (import-
-        time behavior IS behavior; L2) PLUS L0 — SA4's
+        first conflicted file with a LANGUAGE CHECKER (S29-377:
+        python as an import-time script — unchanged; c/cpp via
+        cc/c++ -fsyntax-only; php -l capability-gated; rust
+        recorded-out) PLUS L0 — SA4's
         discovered existing tests for the step (S29-346b: the
         corpus's one imperfect resolution diverged in a TEST
         FILE'S BODY, import-invisible by construction; test-
@@ -10751,17 +10753,24 @@ class Orchestrator:
                 what="semantic shadow: T tree")
             if not s_tree.ok or not t_tree.ok:
                 return
-            py_files = sorted(
-                p for p in getattr(result, "units_by_path", {})
-                if p.endswith(".py"))
-            if not py_files:
+            # S29-377: the LANGUAGE-AWARE selection (the .py-only
+            # selection declined every non-python dataset — the
+            # corpus's newest flights sat outside the shadow's
+            # denominator; python unchanged, c/cpp via
+            # -fsyntax-only, php -l capability-gated, rust
+            # recorded-out). The decline reasons ride the skip
+            # event verbatim.
+            from capybase.semantic_probes import (
+                select_step_probe)
+            probe, decline = select_step_probe(
+                getattr(result, "units_by_path", {}))
+            if probe is None:
                 self.journal.emit(
                     "semantic_assurance_skipped",
-                    {"step": self.step,
-                     "reason": "no python surface in the step"},
+                    {"step": self.step, "reason": decline},
                     step_index=self.step)
                 return
-            probe_file = py_files[0]
+            probe_file, probe_argv, probe_input_class = probe
             from capybase.differ import differential_run
             from capybase.semantic_probes import (
                 KIND_DISCOVERED_TEST, ProbeSpec)
@@ -10772,9 +10781,9 @@ class Orchestrator:
 
             spec = ProbeSpec(
                 probe_id=f"sa-step-{self.step}",
-                command=(_sys.executable, probe_file),
+                command=tuple(probe_argv),
                 cwd_rel="", focus=probe_file,
-                input_value=None, input_class="file_import",
+                input_value=None, input_class=probe_input_class,
                 origin_kind="live_surface",
                 provenance="", region="", detail="")
             versions = {

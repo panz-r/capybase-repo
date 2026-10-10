@@ -315,3 +315,50 @@ def test_strict_store():
     with pytest.raises(ValueError, match="string"):
         ChangedSurface(entity="parse",
                        enum_members=("Strict", 7))
+
+
+def test_the_language_checkers_table():
+    """S29-377 (S29-376's recorded increment): the step probe's
+    selection is LANGUAGE-AWARE — python unchanged (the file
+    as an import-time script), c/cpp via cc/c++
+    -fsyntax-only (parse-level acceptance; out-of-tree
+    includes fail identically on all four versions — uniform
+    errors stay honest AGREEDs), php -l capability-gated,
+    rust recorded-out (single-file rustc is uniform-error
+    noise — the harness's own finding)."""
+    from capybase.semantic_probes import select_step_probe
+    # python unchanged
+    (probe, reason) = select_step_probe({"f.py": 1})
+    assert probe[0] == "f.py" and probe[2] == "file_import"
+    assert probe[1][1:] == ("f.py",) and reason == ""
+    # c/cpp/php parse checkers, sorted-first precedence
+    (probe, _) = select_step_probe({"z.py": 1, "a.c": 1})
+    assert probe == ("a.c", ("cc", "-fsyntax-only", "a.c"),
+                     "file_parse")
+    (probe, _) = select_step_probe({"m.hpp": 1, "b.cpp": 1})
+    assert probe[0] == "b.cpp" and probe[1] == (
+        "c++", "-fsyntax-only", "b.cpp")
+    (probe, reason) = select_step_probe({"x.php": 1})
+    # php is capability-gated: the argv where php exists, the
+    # NAMED decline where it does not (this box: absent)
+    assert (probe is not None
+            and probe[1] == ("php", "-l", "x.php")) or \
+           (probe is None and "php not available" in reason)
+    # rust declines by name (recorded-out)
+    (probe, reason) = select_step_probe({"f.rs": 1})
+    assert probe is None and "rust" in reason
+    # no covered surface at all
+    (probe, reason) = select_step_probe({"Cargo.toml": 1})
+    assert probe is None and "no probe surface" in reason
+
+
+def test_the_capability_decline_is_named(monkeypatch):
+    """An absent checker binary is a NAMED decline — never a
+    garbage rc-127 probe on all four versions."""
+    import capybase.semantic_probes as sp
+    (probe, reason) = sp.select_step_probe({"f.c": 1})
+    if probe is not None:  # cc exists here; force the leg
+        monkeypatch.setattr(sp._shutil, "which",
+                            lambda b: None)
+        (probe, reason) = sp.select_step_probe({"f.c": 1})
+    assert probe is None and "cc not available" in reason

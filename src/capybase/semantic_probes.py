@@ -590,3 +590,74 @@ def rank_probes(probes, surface: ChangedSurface) -> list:
                                  score=score)))
     ranked.sort(key=lambda entry: (-entry[2].score, entry[0]))
     return [(probe, rank) for _, probe, rank in ranked]
+
+
+# ----------------------------------------------------------------- S29-377
+# THE LANGUAGE CHECKERS (the step probe's per-language commands)
+
+#: S29-377 (S29-376's recorded increment): the shadow pass's
+#: probe selection was .py-ONLY — every non-python dataset
+#: (php/c/cpp/rust) declined with "no python surface" and the
+#: corpus's seven newest flights sat OUTSIDE the shadow's
+#: denominator. The table: python stays the file-as-import-
+#: script probe (unchanged); C/C++ probe via cc/c++
+#: -fsyntax-only (parse-level acceptance — a merge that breaks
+#: syntax diverges; includes outside the tree fail IDENTICALLY
+#: on all four versions, so uniform errors stay honest
+#: AGREEDs, never false witnesses); PHP via php -l,
+#: capability-gated (an absent binary is a NAMED decline, not
+#: a garbage rc-127 probe). RUST IS RECORDED-OUT: single-file
+#: rustc fails for era-independent reasons (extern crates,
+#: ``use crate::`` — the live harness's own finding), so a
+#: single-file rust probe would be uniform-error noise; the
+#: crate-context probe is a later increment.
+import shutil as _shutil
+import sys as _sys
+
+#: suffix -> (checker argv prefix, input_class, input_class
+#: label for the capability decline)
+_STEP_CHECKERS: dict = {
+    ".py": (None, "file_import"),
+    ".c": (("cc", "-fsyntax-only"), "file_parse"),
+    ".h": (("cc", "-fsyntax-only"), "file_parse"),
+    ".cpp": (("c++", "-fsyntax-only"), "file_parse"),
+    ".cc": (("c++", "-fsyntax-only"), "file_parse"),
+    ".cxx": (("c++", "-fsyntax-only"), "file_parse"),
+    ".hpp": (("c++", "-fsyntax-only"), "file_parse"),
+    ".php": (("php", "-l"), "file_parse"),
+}
+
+
+def select_step_probe(units_by_path) \
+        -> "tuple[tuple[str, tuple[str, ...], str] | None, str]":
+    """The step probe's language-aware selection (probes are
+    DATA): the first (sorted) conflicted path whose suffix has
+    a checker, with the checker's argv and input class. A
+    missing checker binary is a NAMED decline (never a
+    garbage command-not-found probe). Returns
+    ((probe_file, argv, input_class), "") on success or
+    (None, reason) on decline."""
+    covered: list = []
+    for path in units_by_path:
+        suffix = path.rsplit(".", 1)[-1] if "." in path else ""
+        if f".{suffix}" in _STEP_CHECKERS:
+            covered.append(path)
+    if not covered:
+        return None, ("no probe surface in the step (no "
+                      ".py/.c/.cpp/.php file; rust is "
+                      "recorded-out — the single-file rustc "
+                      "probe is uniform-error noise)")
+    probe_file = sorted(covered)[0]
+    prefix, input_class = _STEP_CHECKERS[
+        f".{probe_file.rsplit('.', 1)[-1]}"]
+    if prefix is None:
+        return (probe_file,
+                (_sys.executable, probe_file),
+                input_class), ""
+    binary = prefix[0]
+    if _shutil.which(binary) is None:
+        return None, (f"no probe surface in the step "
+                      f"({binary} not available for "
+                      f"{probe_file})")
+    return (probe_file, (*prefix, probe_file),
+            input_class), ""

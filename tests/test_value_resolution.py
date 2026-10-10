@@ -277,3 +277,28 @@ def test_as_feature_format():
     assert ValueResolution("return").as_feature() == "return"
     assert ValueResolution("assignment", "a").as_feature() == "assignment:a"
     assert ValueResolution("augassign", "count").as_feature() == "augassign:count"
+
+
+def test_typed_declarations_classify_s29_377():
+    """S29-377 (probed live: C value conflicts ESCALATED —
+    `int t = 10;` never classified, so the both-sides token
+    pressure flagged every one-value splice as a dropped
+    side). The family-A assignment regex now takes an optional
+    TYPED-DECLARATION prefix; the prefix-signature comparison
+    stays the conservative guard (a type change across sides
+    is NOT a value resolution)."""
+    from capybase.value_resolution import (
+        classify_value_resolution as c)
+    vr = c("int t = 10;", "int t = 30;", "int t = 20;", "c")
+    assert vr is not None and vr.kind == "assignment" \
+        and vr.target == "t"
+    vr = c("unsigned long f = 1;", "unsigned long f = 3;",
+           "unsigned long f = 2;", "cpp")
+    assert vr is not None and vr.target == "f"
+    # a TYPE change is not a value resolution
+    assert c("int t = 10;", "long t = 30;", "int t = 20;",
+             "c") is None
+    # the pre-existing shapes unchanged
+    assert c("t = 10", "t = 30", "t = 20", "rust").target == "t"
+    assert c("let mut x = 1;", "let mut x = 3;",
+             "let mut x = 2;", "rust").target == "x"
