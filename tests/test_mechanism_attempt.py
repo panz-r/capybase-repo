@@ -20,8 +20,12 @@ from capybase.cost_ledger import CostLedger, CostRecord
 from capybase.mechanism_attempt import (
     OUTCOMES,
     ALREADY_ATTEMPTED_SAME_STATE,
+    ELIGIBLE,
+    REASON_UNSUPPORTED_LANGUAGE,
+    REASON_WRONG_PHASE,
     attempt_fingerprint,
     attempt_payload,
+    considered_payload,
     digest_of_strings,
     routing_state_key,
     sides_digest,
@@ -133,10 +137,13 @@ def test_the_once_per_state_law():
     second = orch._cascade_mechanism("def_site_race", mech,
                                      orch.unit)
     assert second is None and calls["n"] == 1
+    # M10-3: the suppression rides the CONSIDERED vocabulary
     suppressed = [p for e, p, _ in orch.journal.events
-                  if e == "mechanism_suppressed"]
+                  if e == "mechanism_considered"
+                  and p["eligibility"] != ELIGIBLE]
     assert len(suppressed) == 1
-    assert suppressed[0]["reason"] == ALREADY_ATTEMPTED_SAME_STATE
+    assert suppressed[0]["eligibility"] == \
+        ALREADY_ATTEMPTED_SAME_STATE
     assert suppressed[0]["mechanism"] == "def_site_race"
     assert suppressed[0]["state_key"]
     # no attempt event for the suppression (never invoked)
@@ -168,8 +175,9 @@ def test_identical_fixtures_give_identical_state_keys():
                                 lambda u: None, orch.unit)
         ev = orch.journal.of("mechanism_attempt")[0]
         keys.append(ev["fingerprint"])
-        sup = [e for e, _, _ in orch.journal.events
-               if e == "mechanism_suppressed"]
+        sup = [p for e, p, _ in orch.journal.events
+               if e == "mechanism_considered"
+               and p["eligibility"] != ELIGIBLE]
         assert sup == []            # fresh window per invocation
     assert keys[0] == keys[1]
 
@@ -359,8 +367,95 @@ def test_the_live_flow_journals_attempts(tmp_path):
     llm = [p for p in attempts if p["mechanism"] == "llm"]
     for p in llm:
         assert p["model_calls"] >= 1   # the wrapped fake client
-    # M10-2: the suppression is INERT in the legacy flow —
-    # no identical-state revisit exists, no suppression event
-    sups = [e for e in events
-            if e["event_type"] == "mechanism_suppressed"]
-    assert sups == []
+    # M10-2/3: the suppression is INERT in the legacy flow —
+    # no identical-state revisit exists; every CONSIDERED row
+    # in a fresh resolve is eligible (no wrong_phase on a
+    # fresh unit, no suppression)
+    cons = [e["payload"] for e in events
+            if e["event_type"] == "mechanism_considered"]
+    assert cons
+    assert all(c["eligibility"] == ELIGIBLE for c in cons)
+    # the complete sequence: considered{eligible} immediately
+    # precedes its mechanism_attempt (the audit trail's shape)
+    seq = [(e["event_type"],
+            e["payload"].get("mechanism")) for e in events
+           if e["event_type"] in ("mechanism_considered",
+                                  "mechanism_attempt")]
+    for i, (kind, mech) in enumerate(seq):
+        if kind == "mechanism_attempt":
+            assert seq[i - 1] == ("mechanism_considered", mech)
+
+
+def test_the_phase_gate_journals_wrong_phase():
+    """M10-3: a CEGIS-retry unit (failures set) is a different
+    phase — the gate journals considered{wrong_phase} and the
+    mechanism NEVER runs (no attempt event); a fresh unit
+    passes."""
+    orch = _StubOrch()
+    assert orch._phase_gate("docs_union", None) is True
+    assert orch._phase_gate("docs_union", ["seed failure"]) is False
+    considered = [p for e, p, _ in orch.journal.events
+                  if e == "mechanism_considered"]
+    assert [c["eligibility"] for c in considered] == \
+        [REASON_WRONG_PHASE]     # only the blocked one journals
+    # the eligible case journals from the DISPATCHER, the
+    # blocked case from the gate — one considered per
+    # evaluation, never both
+
+
+def test_the_open_vocabulary_rides_real_reasons():
+    """The registration's vocabulary is OPEN ("a concrete
+    reason SUCH AS") — a gate's real reason rides verbatim,
+    never laundered into a wrong bucket."""
+    orch = _StubOrch()
+    orch._phase_gate("cpp_demangle", ["f"])   # wrong_phase
+    payload = considered_payload(
+        mechanism="cpp_demangle",
+        eligibility=REASON_UNSUPPORTED_LANGUAGE,
+        state_key="k")
+    assert payload["eligibility"] == REASON_UNSUPPORTED_LANGUAGE
+    # an empty eligibility is refused (a considered event
+    # names its reason)
+    try:
+        considered_payload(mechanism="m", eligibility="")
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+
+
+def test_the_complete_considered_invoked_sequence():
+    """THE M10-3 FIXTURE: the complete sequence — a phase-gated
+    mechanism (considered eligible -> attempted), a blocked one
+    (considered wrong_phase, never attempted), and a
+    same-state revisit (considered already_attempted, never
+    attempted)."""
+    orch = _StubOrch()
+    calls = {"n": 0}
+
+    def mech(unit):
+        calls["n"] += 1
+        return None
+
+    # 1. eligible -> attempted
+    assert orch._phase_gate("list_union", None) is True
+    orch._cascade_mechanism("list_union", mech, orch.unit)
+    # 2. blocked phase -> never attempted
+    assert orch._phase_gate("def_site_race", ["f"]) is False
+    # 3. same-state revisit -> suppressed
+    orch._cascade_mechanism("list_union", mech, orch.unit)
+    assert calls["n"] == 1          # ONLY the eligible one ran
+    seq = [(e, p["mechanism"], p.get("eligibility"))
+           for e, p, _ in orch.journal.events
+           if e in ("mechanism_considered", "mechanism_attempt")]
+    # a PASSING gate journals nothing (the dispatcher's
+    # eligible follows immediately); only blocked evaluations
+    # and the suppression journal their reasons
+    assert seq == [
+        ("mechanism_considered", "list_union", ELIGIBLE),
+        ("mechanism_attempt", "list_union", None),
+        ("mechanism_considered", "def_site_race",
+         REASON_WRONG_PHASE),
+        ("mechanism_considered", "list_union",
+         ALREADY_ATTEMPTED_SAME_STATE),
+    ]

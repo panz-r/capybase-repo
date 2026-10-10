@@ -20516,19 +20516,36 @@ class Orchestrator:
         # different state — its mechanisms start fresh)
         if name in attempted.get(state_key, ()):
             # suppressed: NOT an invocation (no attempt event —
-            # the M10-1 law), journaled with M10-3's reason
-            # spelling, returns the cascade's decline
+            # the M10-1 law); M10-3 unifies the audit into the
+            # considered vocabulary; returns the cascade's decline
             try:
+                from capybase.mechanism_attempt import (
+                    considered_payload as _cp)
                 self.journal.emit(
-                    "mechanism_suppressed",
-                    {"mechanism": name, "state_key": state_key,
-                     "reason": ALREADY_ATTEMPTED_SAME_STATE},
+                    "mechanism_considered",
+                    _cp(mechanism=name,
+                        eligibility=ALREADY_ATTEMPTED_SAME_STATE,
+                        state_key=state_key),
                     step_index=self.step,
                     path=getattr(unit, "path", None),
                     unit_id=getattr(unit, "unit_id", None))
             except Exception:  # noqa: BLE001 — best-effort
                 pass
             return None
+        # M10-3: every selection point journals its evaluation
+        # BEFORE the invocation — eligible, then the attempt
+        try:
+            from capybase.mechanism_attempt import (
+                considered_payload as _cp, ELIGIBLE as _ELIG)
+            self.journal.emit(
+                "mechanism_considered",
+                _cp(mechanism=name, eligibility=_ELIG,
+                    state_key=state_key),
+                step_index=self.step,
+                path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
+        except Exception:  # noqa: BLE001 — best-effort
+            pass
         fingerprint = attempt_fingerprint(state_key, name)
         ledger_before = self.cost_ledger.totals()
         models_before = ledger_before["model_calls"]
@@ -20585,6 +20602,27 @@ class Orchestrator:
             pass
         attempted.setdefault(state_key, set()).add(name)
         return result
+
+    def _phase_gate(self, name: str, failures) -> bool:
+        """M10-3: the CEGIS-phase eligibility — a fresh resolve
+        (failures is None) may run the pre-LLM cascade; a retry
+        is a different phase. Journals mechanism_considered
+        with the concrete reason when the gate blocks; the
+        legacy order and its outcomes are unchanged."""
+        if failures is None:
+            return True
+        try:
+            from capybase.mechanism_attempt import (
+                ELIGIBLE, REASON_WRONG_PHASE,
+                considered_payload as _cp)
+            self.journal.emit(
+                "mechanism_considered",
+                _cp(mechanism=name,
+                    eligibility=REASON_WRONG_PHASE),
+                step_index=self.step)
+        except Exception:  # noqa: BLE001 — best-effort
+            pass
+        return False
 
     def _sides_digest_cached(self, unit) -> str:
         """The unit's sides digest, memoized per step (the
@@ -20856,7 +20894,7 @@ class Orchestrator:
         # counterexample). Any resolution still runs the full validation pipeline;
         # on failure it falls through to the model, so this can only cut LLM load,
         # never produce a worse merge. Gated by [features] structural_resolution.
-        if failures is None and getattr(self.config.future,
+        if self._phase_gate("generated_file_side", failures) and getattr(self.config.future,
                                         "enable_generated_file_side", True):
             # S28-104: build-generated files (arginfo-class codegen output)
             # resolve by churn-winner side-take — BEFORE structural: the
@@ -20867,7 +20905,7 @@ class Orchestrator:
                 "generated_file_side", self._try_generated_file_side, unit)
             if early is not None:
                 return early
-        if failures is None and self.config.features.structural_resolution:
+        if self._phase_gate("structural_resolve", failures) and self.config.features.structural_resolution:
             early = self._cascade_mechanism(
                 "structural_resolve", self._try_structural_resolve, unit)
             if early is not None:
@@ -20878,7 +20916,7 @@ class Orchestrator:
         # discriminated by the empty side's FILE-level kind. Resolves the
         # zenodo-0027 class (mid-expression deletion fragments) without an
         # LLM call; failure falls through, as everywhere in this cascade.
-        if failures is None and self.config.future.enable_empty_side_rule:
+        if self._phase_gate("empty_side_fragment", failures) and self.config.future.enable_empty_side_rule:
             early = self._cascade_mechanism(
                 "empty_side_fragment", self._try_empty_side_fragment, unit)
             if early is not None:
@@ -20887,7 +20925,7 @@ class Orchestrator:
         # Docs-union (S27-08): changelog-shaped conflicts resolve to the
         # ordered union of both sides' entries (append-only logs). Runs
         # after empty-side; failure falls through, as everywhere here.
-        if failures is None and getattr(
+        if self._phase_gate("docs_union", failures) and getattr(
                 self.config.future, "enable_docs_union", True):
             early = self._cascade_mechanism(
                 "docs_union", self._try_docs_union, unit)
@@ -20899,7 +20937,7 @@ class Orchestrator:
         # the replayed side's additions — the target's dedups are respected,
         # not unioned back (the corpus-measured human policy). Failure
         # falls through, as everywhere here.
-        if failures is None and getattr(
+        if self._phase_gate("list_union", failures) and getattr(
                 self.config.future, "enable_list_union", True):
             early = self._cascade_mechanism(
                 "list_union", self._try_list_union, unit)
@@ -20908,7 +20946,7 @@ class Orchestrator:
 
         # Def-site race (S27-24): the move-race shape's strong seed.
         # Shape-gated candidate generator; validated, never bypasses.
-        if failures is None and getattr(
+        if self._phase_gate("def_site_race", failures) and getattr(
                 self.config.future, "enable_def_site_race", False):
             early = self._cascade_mechanism(
                 "def_site_race", self._try_def_site_race, unit)
@@ -20921,7 +20959,7 @@ class Orchestrator:
         # validated before acceptance, so an invalid combination falls through to
         # the model. Only on a FRESH resolve. Gated by [features]
         # combination_search.
-        if failures is None and self.config.features.combination_search:
+        if self._phase_gate("combination_search", failures) and self.config.features.combination_search:
             # Difficulty-aware SBCR skip: SBCR is addition-only
             # (empty-base scope), and hard conflicts are overwhelmingly
             # modification conflicts where SBCR's search would decline on scope
@@ -20950,7 +20988,7 @@ class Orchestrator:
         # asserts ==9090). The documented job of the test gate (conftest port
         # pattern), but as a PRE-LLM discriminator instead of post-LLM. Only on a
         # FRESH resolve, same as the other pre-LLM layers.
-        if failures is None:
+        if self._phase_gate("test_gated_side", failures):
             self._last_side_probe_failures = None  # reset before the probe
             early = self._cascade_mechanism(
                 "test_gated_side", self._try_test_gated_side, unit)
@@ -20970,7 +21008,7 @@ class Orchestrator:
         # escaping corruption). Instead it makes a keep/accept_deletion/needs_human
         # decision and capybase splices the chosen side verbatim. AFTER the other
         # pre-LLM layers decline and BEFORE the LLM loop, on a FRESH resolve only.
-        if failures is None and self.config.future.enable_block_capture:
+        if self._phase_gate("block_capture", failures) and self.config.future.enable_block_capture:
             early = self._cascade_mechanism(
                 "block_capture", self._try_block_capture, unit)
             if early is not None:
@@ -20982,7 +21020,7 @@ class Orchestrator:
         # merge resolutions contain only lines from the input sides. When a
         # source composition compiles, it's a valid merge — no generation
         # artifacts (dropped braces, missing semicolons). Zero LLM calls.
-        if failures is None and getattr(self.config.future, "enable_source_portfolio", True):
+        if self._phase_gate("source_portfolio", failures) and getattr(self.config.future, "enable_source_portfolio", True):
             early = self._cascade_mechanism(
                 "source_candidate_portfolio", self._try_source_candidate_portfolio, unit)
             if early is not None:
@@ -21054,6 +21092,21 @@ class Orchestrator:
         )
         import time as _ma_time
         _ma_state_key = self._routing_state_key(unit)
+        # M10-3: the model mechanism's selection point — the
+        # cascade fell through to the LLM; considered eligible
+        # immediately before the loop (the audit trail's shape)
+        try:
+            from capybase.mechanism_attempt import (
+                ELIGIBLE as _ELIG,
+                considered_payload as _cp)
+            self.journal.emit(
+                "mechanism_considered",
+                _cp(mechanism="llm", eligibility=_ELIG,
+                    state_key=_ma_state_key),
+                step_index=self.step, path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
+        except Exception:  # noqa: BLE001 — best-effort
+            pass
         self._llm_attempt_baseline = {
             "unit_id": getattr(unit, "unit_id", ""),
             "started": _ma_time.monotonic(),

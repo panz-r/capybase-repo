@@ -160,3 +160,31 @@ def attempt_payload(*, mechanism: str, fingerprint: str,
         "model_calls": model_calls,
         "validation_calls": validation_calls,
     }
+
+
+#: M10-3: the mechanism_considered vocabulary — "either
+#: eligible or a concrete reason"; the registration's examples
+#: are the load-bearing spellings, the set is OPEN (a gate's
+#: real reason rides verbatim — never laundered into a wrong
+#: bucket)
+ELIGIBLE = "eligible"
+REASON_WRONG_PHASE = "wrong_phase"
+REASON_UNSUPPORTED_LANGUAGE = "unsupported_language"
+REASON_MISSING_MAPPING = "missing_mapping"
+REASON_ALREADY_ATTEMPTED_SAME_STATE = \
+    ALREADY_ATTEMPTED_SAME_STATE
+REASON_BUDGET_EXHAUSTED = "budget_exhausted"
+
+
+def considered_payload(*, mechanism: str, eligibility: str,
+                       state_key: str = "") -> dict:
+    """The mechanism_considered payload: what was evaluated at
+    a selection point and why it did or did not proceed."""
+    if not isinstance(eligibility, str) or not eligibility:
+        raise ValueError(
+            "a considered event names its eligibility "
+            "(eligible or a concrete reason), got "
+            f"{eligibility!r}")
+    return {"mechanism": mechanism,
+            "eligibility": eligibility,
+            "state_key": state_key}
