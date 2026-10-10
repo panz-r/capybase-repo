@@ -1571,6 +1571,16 @@ class FeaturesConfig(BaseModel):
     semantic_assurance: bool = True
 
 
+class BudgetConfig(BaseModel):
+    """EF+ (the budget accounting): the session's resolution
+    budget. v1 carries the WALL dimension only; ``wall_ms``
+    None (the default) is UNBOUNDED — accounting without a
+    ceiling. No policy consumes the budget yet (the consult
+    exists; the consumption flip is a later gated decision)."""
+
+    wall_ms: "int | None" = None
+
+
 class Config(BaseModel):
     features: FeaturesConfig = Field(default_factory=FeaturesConfig)
     model: ModelConfig = Field(default_factory=ModelConfig)
@@ -1583,6 +1593,7 @@ class Config(BaseModel):
     calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     future: FutureConfig = Field(default_factory=FutureConfig)
+    budget: BudgetConfig = Field(default_factory=BudgetConfig)
     source_path: str | None = None
 
     # Loader diagnostics (NOT a toml key; excluded from model_dump): applied

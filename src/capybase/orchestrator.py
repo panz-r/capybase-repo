@@ -5966,6 +5966,26 @@ class Orchestrator:
         self.resolution_engine = resolution_engine or ResolutionEngine(
             config.model, log_prompts_dir=log_prompts_dir,
         )
+        # EF+ (the budget accounting): the session ledger rides
+        # the ONE journal; the engine's client is wrapped IN
+        # PLACE (covers the default client AND a passed-in
+        # engine — one seam, every model call). v1 ACCOUNTS AND
+        # EXPOSES: no policy consumes the budget yet.
+        from capybase.cost_ledger import (
+            BudgetedClient, CostLedger, ResolutionBudget)
+        self.cost_ledger = CostLedger(self.journal)
+        self.resolution_budget = ResolutionBudget(
+            wall_ms=config.budget.wall_ms,
+            ledger=self.cost_ledger)
+        # wrap only an engine that CARRIES a client (the
+        # battery's fake engines are legitimate duck-types
+        # without one — their "model calls" are not real and
+        # charge nothing)
+        _inner_client = getattr(self.resolution_engine,
+                                "client", None)
+        if _inner_client is not None:
+            self.resolution_engine.client = BudgetedClient(
+                _inner_client, self.cost_ledger)
         # Wire the deferred-comment masking toggle from config (the upstream
         # half of the two-level comment architecture, design §4). When True
         # (default), DEFERRED comments in the conflict sides are blanked before
@@ -10697,9 +10717,22 @@ class Orchestrator:
                               in versions.items()}},
                 step_index=self.step)
             specs = [spec] + l0_specs
+            import time as _time
+            from capybase.cost_ledger import CostRecord
+            _probe_started = _time.monotonic()
             report = differential_run(
                 scratch_git, specs, versions=versions,
                 top_k=len(specs))
+            # EF+: the probes' charge — wall measured, launches
+            # 4 per probe by the executor's construction (one
+            # subprocess per version; differential_run requires
+            # all four)
+            self.cost_ledger.charge(CostRecord(
+                mechanism="semantic_probe",
+                wall_ms=int((_time.monotonic() - _probe_started)
+                            * 1000),
+                process_launches=4 * len(report.records)),
+                step=self.step)
             witnesses = list(report.candidates)
             verdict = shadow_verdict(
                 subject=f"step-{self.step}",
@@ -26797,7 +26830,17 @@ class Orchestrator:
         # the workspace root. Anchor on the first conflicted file's nearest crate
         # dir (the same nearest-manifest logic the cargo syntax check uses).
         test_cwd = self._cargo_test_cwd(result, cmd)
+        import time as _time
+        _gate_started = _time.monotonic()
         run = self._run_test_command(cmd, cwd=test_cwd)
+        # EF+: the test gate's charge (one launch, measured
+        # wall) — accounting rides the journal, never gates
+        from capybase.cost_ledger import CostRecord
+        self.cost_ledger.charge(CostRecord(
+            mechanism="test_gate",
+            wall_ms=int((_time.monotonic() - _gate_started)
+                        * 1000),
+            process_launches=1), step=self.step)
         # The shipped-default command wasn't found and couldn't be auto-resolved
         # to one that exists (e.g. a Go/JS repo with no pytest and no cargo).
         # Treat it as "no test gate for this repo" rather than a hard failure:

@@ -1,0 +1,294 @@
+"""EF+ (S29-255's registration, released): the BUDGET ACCOUNTING
+— CostRecord from every expensive mechanism, the session ledger
+riding the one journal, the consult (remaining/exhausted), the
+model-call wrapper, and the offline fold. v1 ACCOUNTS AND
+EXPOSES: no policy consumes the budget (the SA21 shadow-first
+precedent).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from capybase.cost_ledger import (
+    BudgetedClient,
+    CostLedger,
+    CostRecord,
+    ResolutionBudget,
+    fold_costs,
+)
+
+
+class _Journal:
+    """The minimal journal the ledger needs (the emit sink)."""
+
+    def __init__(self):
+        self.events = []
+
+    def emit(self, event_type, payload=None, **fields):
+        self.events.append((event_type, payload, fields))
+        return self.events[-1]
+
+
+class _FakeClient:
+    """The fake model (the gate-parity harness shape)."""
+
+    def __init__(self, *, latency_ms=None, usage=(None, None)):
+        self.latency_ms = latency_ms
+        self.usage = usage
+        self.calls = 0
+
+    def complete(self, messages, *, model, temperature,
+                 max_tokens, json_mode):
+        from capybase.adapters.llm_openai import LLMResponse
+        self.calls += 1
+        return LLMResponse(text="{}", latency_ms=self.latency_ms,
+                           usage_prompt_tokens=self.usage[0],
+                           usage_completion_tokens=self.usage[1])
+
+
+def test_the_strict_store():
+    r = CostRecord(mechanism="model", wall_ms=12,
+                   model_calls=1, tokens=90)
+    back = CostRecord.from_dict(r.to_dict())
+    assert back == r
+    # garbled shapes are REFUSED, never defaulted
+    assert CostRecord.from_dict({}) is None
+    assert CostRecord.from_dict({"mechanism": ""}) is None
+    assert CostRecord.from_dict(
+        {"mechanism": "m", "wall_ms": "12"}) is None
+    assert CostRecord.from_dict(
+        {"mechanism": "m", "wall_ms": True}) is None
+    assert CostRecord.from_dict(
+        {"mechanism": "m", "wall_ms": 1, "tokens": "9"}) is None
+    assert CostRecord.from_dict("not a dict") is None
+
+
+def test_the_ledger_charges_the_journal():
+    j = _Journal()
+    led = CostLedger(j)
+    led.charge(CostRecord(mechanism="test_gate", wall_ms=40,
+                          process_launches=1), step=1)
+    led.charge(CostRecord(mechanism="model", wall_ms=120,
+                          model_calls=2, tokens=800))
+    assert [e[0] for e in j.events] == ["cost_recorded"] * 2
+    assert j.events[0][2].get("step_index") == 1
+    totals = led.totals()
+    assert totals["records"] == 2 and totals["wall_ms"] == 160
+    assert totals["model_calls"] == 2 and totals["tokens"] == 800
+    assert totals["process_launches"] == 1
+    by = led.by_mechanism()
+    assert set(by) == {"test_gate", "model"}
+    assert by["model"]["wall_ms"] == 120
+    # the ledger charges records, never garbage
+    try:
+        led.charge({"mechanism": "x"})
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+
+
+def test_the_consult():
+    j = _Journal()
+    led = CostLedger(j)
+    unb = ResolutionBudget(wall_ms=None, ledger=led)
+    assert unb.remaining_wall_ms() is None
+    assert unb.exhausted is False   # unbounded never exhausts
+    led.charge(CostRecord(mechanism="model", wall_ms=1000))
+    assert unb.remaining_wall_ms() is None
+
+    bounded = ResolutionBudget(wall_ms=1500, ledger=led)
+    assert bounded.remaining_wall_ms() == 500
+    assert bounded.exhausted is False
+    led.charge(CostRecord(mechanism="test_gate", wall_ms=600))
+    assert bounded.remaining_wall_ms() == 0
+    assert bounded.exhausted is True
+    # the snapshot carries both sides (spent + remaining)
+    snap = bounded.snapshot()
+    assert snap["wall_budget_ms"] == 1500
+    assert snap["remaining_wall_ms"] == 0
+    assert snap["spent"]["wall_ms"] == 1600  # overspent, honest
+    # a negative or non-int budget is refused
+    for bad in (-1, "x", True, 1.5):
+        try:
+            ResolutionBudget(wall_ms=bad, ledger=led)
+            ok = False
+        except ValueError:
+            ok = True
+        assert ok
+
+
+def test_the_budgeted_client():
+    j = _Journal()
+    led = CostLedger(j)
+    inner = _FakeClient(latency_ms=42, usage=(100, 20))
+    wrapped = BudgetedClient(inner, led)
+    resp = wrapped.complete([], model="m", temperature=0.0,
+                            max_tokens=10, json_mode=True)
+    assert resp is not None and inner.calls == 1
+    rec = led.records[-1]
+    assert rec.mechanism == "model"
+    assert rec.wall_ms == 42          # the response's own latency
+    assert rec.model_calls == 1
+    assert rec.tokens == 120          # prompt + completion
+    # no latency on the response -> the wrapper's own clock
+    inner2 = _FakeClient(latency_ms=None)
+    wrapped2 = BudgetedClient(inner2, CostLedger(j))
+    wrapped2.complete([], model="m", temperature=0.0,
+                      max_tokens=10, json_mode=True)
+    rec2 = j and wrapped2._ledger.records[-1]
+    assert rec2.wall_ms >= 0 and rec2.tokens == 0  # honest zero
+
+
+def _write_journal(path: Path, rows: list[dict],
+                   extra_lines=()):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps({
+        "seq": i + 1, "session_id": "s1",
+        "timestamp": "2026-10-10T00:00:00+00:00",
+        "event_type": "cost_recorded", "payload": r})
+        for i, r in enumerate(rows)]
+    lines.extend(extra_lines)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_the_offline_fold(tmp_path):
+    rows = [
+        {"mechanism": "model", "wall_ms": 100,
+         "model_calls": 1, "tokens": 50},
+        {"mechanism": "test_gate", "wall_ms": 200,
+         "process_launches": 1},
+        {"mechanism": "semantic_probe", "wall_ms": 300,
+         "process_launches": 8},
+    ]
+    _write_journal(tmp_path / "s1" / "journal.jsonl", rows)
+    report = fold_costs([tmp_path])
+    ov = report["overall"]
+    assert ov["sessions"] == 1 and ov["records"] == 3
+    assert ov["wall_ms"] == 600
+    assert ov["model_calls"] == 1 and ov["tokens"] == 50
+    assert ov["process_launches"] == 9
+    assert report["by_mechanism"]["model"]["wall_ms"] == 100
+    assert report["unreadable"] == 0
+    # garbled rows are counted and named, never a crash:
+    # a torn line, a non-object line, a wrong-shaped payload
+    _write_journal(tmp_path / "s2" / "journal.jsonl", [],
+                   extra_lines=["{torn", "[1, 2]",
+                                json.dumps({
+                                    "event_type":
+                                        "cost_recorded",
+                                    "payload": {"mechanism":
+                                                "m"}})])
+    report2 = fold_costs([tmp_path])
+    assert report2["unreadable"] == 3
+    assert report2["overall"]["records"] == 3  # unchanged
+    # an empty root folds clean zeros
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    report3 = fold_costs([empty])
+    assert report3["overall"]["sessions"] == 0
+
+
+def test_the_live_flow_charges(tmp_path):
+    """THE LIVE SEAM: a real candidate flow (the gate-parity
+    harness shape) journals cost_recorded events from the
+    wired sites — the model call (the wrapped fake client),
+    the test gate, and the semantic probe — without changing
+    the flow's outcome (accounting is observation)."""
+    import os
+    import sys
+
+    from tests.conftest import git
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.config import Config
+    from capybase.resolution_engine import ResolutionEngine
+
+    repo = tmp_path / "live"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("t = 10\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("t = 20\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("t = 30\nprint(t)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    git(repo, "checkout", "-q", "feat")
+
+    from capybase.adapters.llm_openai import LLMResponse
+
+    class _Client:
+        def complete(self, messages, *, model, temperature,
+                     max_tokens, json_mode):
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "t = 20",
+                 "explanation": "splice",
+                 "self_reported_confidence": 0.8}))
+
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+
+    saved = {k: os.environ.get(k) for k in
+             ("CAPYBASE_REPLAY_PLANNER",
+              "CAPYBASE_PATCH_MAP_TRANSPORT")}
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
+    try:
+        report = run_candidate_rebase(
+            cfg, repo, "main",
+            resolution_engine=ResolutionEngine(
+                cfg.model, client=_Client()))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert report.escalated is False   # accounting changed nothing
+
+    journal = Path(report.state_path).parent / "session" \
+        / "journal.jsonl"
+    events = [json.loads(l) for l in
+              journal.read_text().splitlines()]
+    costs = [e["payload"] for e in events
+             if e["event_type"] == "cost_recorded"]
+    mechs = {c["mechanism"] for c in costs}
+    # all three wired sites charged
+    assert "model" in mechs
+    assert "test_gate" in mechs
+    assert "semantic_probe" in mechs
+    model_rows = [c for c in costs if c["mechanism"] == "model"]
+    assert model_rows and model_rows[0]["model_calls"] == 1
+    probe_rows = [c for c in costs
+                  if c["mechanism"] == "semantic_probe"]
+    assert probe_rows and probe_rows[0]["process_launches"] >= 4
+    # the offline fold reads the same journals back
+    folded = fold_costs([journal.parent])
+    assert folded["overall"]["records"] == len(costs)
+    assert folded["overall"]["model_calls"] \
+        == sum(c["model_calls"] for c in costs)
+
+
+def test_the_cli_dispatch(tmp_path, capsys):
+    from capybase.cli import main
+
+    _write_journal(tmp_path / "journal.jsonl", [
+        {"mechanism": "model", "wall_ms": 10,
+         "model_calls": 1, "tokens": 5}])
+    rc = main(["costs", str(tmp_path), "--by-mechanism"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert '"wall_ms": 10' in out
+    assert '"model"' in out
+    assert "unreadable rows: 0" in out

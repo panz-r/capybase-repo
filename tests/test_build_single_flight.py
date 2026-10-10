@@ -144,6 +144,8 @@ class _StubOrch:
     def __init__(self, *, tests_required=False, pre_continue="make -j4"):
         self.journal = _RecJournal()
         self.step = 1
+        from capybase.cost_ledger import CostLedger
+        self.cost_ledger = CostLedger(self.journal)
         self.config = SimpleNamespace(
             tests=SimpleNamespace(
                 required=tests_required, pre_continue=pre_continue))

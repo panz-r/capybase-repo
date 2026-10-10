@@ -468,6 +468,25 @@ def build_parser() -> argparse.ArgumentParser:
              "wrong merges)",
     )
 
+    co_p = sub.add_parser(
+        "costs",
+        help="the EF+ budget accounting's offline fold: total "
+             "the cost_recorded events over session journals "
+             "(wall / launches / model calls / tokens — the "
+             "PASS-rate-vs-cost table's source)",
+    )
+    co_p.add_argument(
+        "paths",
+        nargs="+",
+        help="journal.jsonl files or directories to search "
+             "recursively (the cost_recorded events)",
+    )
+    co_p.add_argument(
+        "--by-mechanism",
+        action="store_true",
+        help="also print the per-mechanism breakdown",
+    )
+
     ev_p = sub.add_parser(
         "evidence",
         help="the evidence fabric's offline surfaces (journal replay)",
@@ -1611,6 +1630,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{mark} (rate {rate}, {decision.shadowed} shadowed, "
               f"bars {decision.rate_bar}/{decision.min_shadowed}, "
               f"unreadable {decision.unreadable})")
+        return 0
+    if args.command == "costs":
+        # Offline journal mining — same doctrine (no repo, no LLM).
+        import json as _json
+
+        from capybase.cost_ledger import fold_costs
+        report = fold_costs(args.paths)
+        print(_json.dumps(report["overall"], indent=2))
+        if args.by_mechanism:
+            print(_json.dumps(report["by_mechanism"], indent=2))
+        print(f"sessions: {report['overall']['sessions']}, "
+              f"unreadable rows: {report['unreadable']}")
         return 0
     if args.command == "evidence" and args.evidence_cmd == "replay":
         # Offline journal replay — same doctrine (no repo, no LLM).
