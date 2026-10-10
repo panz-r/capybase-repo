@@ -20621,6 +20621,106 @@ class Orchestrator:
         attempted.setdefault(state_key, set()).add(name)
         return result
 
+    def _v0_route_first(self, unit):
+        """M10-5: the authoritative v0 dispatch on a fresh
+        resolve — its choice runs FIRST through the standard
+        bracket; a decline returns None and the legacy order
+        proceeds (the once-per-state registry suppresses the
+        duplicate); cannot-choose / error / unsupported ->
+        the journaled routing_fallback, immediately legacy.
+        The WHOLE machinery is guarded: any exception — the
+        switch, the features, the choice — reproduces OFF."""
+        try:
+            if not self._adaptive_routing_enabled():
+                return None
+            from capybase.policy_v0 import (
+                policy_v0_choose, routing_features)
+            v0_choice, v0_reason = policy_v0_choose(
+                routing_features(unit))
+            if v0_choice == "source_portfolio":
+                # THE CONSERVATIVE DOCTRINE (the M10-5 debug
+                # loop's find): the generic fallback tier is
+                # NOT a queue-jump reason — the legacy order IS
+                # the tier's implementation (it deliberately
+                # runs the cheaper specialists first; a generic
+                # jump let the portfolio's first composition
+                # win validation and DROP a side). v0 routes
+                # only on SPECIFIC evidence; the shadow still
+                # records the tier as its choice.
+                return None
+            v0_fn = self._v0_cascade_fn(v0_choice)
+            if v0_fn is None:
+                # a repair-class choice (or an unknown name):
+                # not invocable at this seam — the journaled
+                # fallback, never a silent drop
+                self.journal.emit(
+                    "routing_fallback",
+                    {"reason": "unsupported_choice",
+                     "v0_choice": v0_choice,
+                     "v0_reason": v0_reason},
+                    step_index=self.step,
+                    path=getattr(unit, "path", None),
+                    unit_id=getattr(unit, "unit_id", None))
+                return None
+            return self._cascade_mechanism(v0_choice, v0_fn, unit)
+        except Exception as exc:  # noqa: BLE001 — a router
+            # error must reproduce the OFF pipeline exactly
+            try:
+                self.journal.emit(
+                    "routing_fallback",
+                    {"reason": "router_error",
+                     "error": f"{type(exc).__name__}: "
+                              f"{exc}"[:200]},
+                    step_index=self.step,
+                    path=getattr(unit, "path", None),
+                    unit_id=getattr(unit, "unit_id", None))
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+
+    def _adaptive_routing_enabled(self) -> bool:
+        """M10-5: the one-switch A/B (the RP16 pattern) —
+        CAPYBASE_ADAPTIVE_ROUTING=0/1 overrides the config both
+        ways; else features.adaptive_routing (default True —
+        the flip)."""
+        import os as _os
+        env = _os.environ.get("CAPYBASE_ADAPTIVE_ROUTING")
+        if env in ("0", "1"):
+            return env == "1"
+        return bool(getattr(self.config.features,
+                            "adaptive_routing", True))
+
+    def _v0_cascade_fn(self, choice: str):
+        """v0's choice -> its cascade mechanism fn, NONE for a
+        choice that is not an invocable cascade mechanism AT
+        THIS SEAM (the repair classes — their evidence and
+        wiring arrive with M10-6) or one disabled by config
+        (the site gates mirrored; a disabled mechanism is not
+        eligible, the legacy order proceeds)."""
+        futs = self.config.future
+        feats = self.config.features
+        table = {
+            "empty_side_fragment": (
+                getattr(futs, "enable_empty_side_rule", False),
+                self._try_empty_side_fragment),
+            "docs_union": (
+                getattr(futs, "enable_docs_union", True),
+                self._try_docs_union),
+            "list_union": (
+                getattr(futs, "enable_list_union", True),
+                self._try_list_union),
+            "combination_search": (
+                getattr(feats, "combination_search", False),
+                self._try_combination_search),
+            "source_portfolio": (
+                getattr(futs, "enable_source_portfolio", True),
+                self._try_source_candidate_portfolio),
+        }
+        row = table.get(choice)
+        if row is None or not row[0]:
+            return None
+        return row[1]
+
     def _phase_gate(self, name: str, failures) -> bool:
         """M10-3: the CEGIS-phase eligibility — a fresh resolve
         (failures is None) may run the pre-LLM cascade; a retry
@@ -20871,6 +20971,14 @@ class Orchestrator:
         # PROMPT_REPAIR (shows the broken candidate + the compile diagnostic)
         # instead of PROMPT_RETRY (blind regeneration).
         prev_candidate = seed_candidate
+
+        # M10-5: THE AUTHORITATIVE FLIP — Policy v0 chooses the
+        # next mechanism on a fresh resolve (the whole flip
+        # guarded: any exception reproduces the OFF pipeline)
+        if failures is None:
+            early = self._v0_route_first(unit)
+            if early is not None:
+                return early
 
         # Exact history reuse (#9 step 4): BEFORE every other mechanism, check
         # whether an IDENTICAL prior conflict was already accepted. If so, replay

@@ -60,9 +60,18 @@ def routing_features(unit, *, causal_regressions=(),
     seam; M10-6's re-route points do)."""
     path = (getattr(unit, "path", "") or "").lower()
     name = path.rsplit("/", 1)[-1]
-    cur = getattr(getattr(unit, "current", None), "text", "")
-    rep = getattr(getattr(unit, "replayed", None), "text", "")
-    base = getattr(getattr(unit, "base", None), "text", "")
+    # THE HUNK-LEVEL SIDES (the M10-5 debug loop's find): a
+    # marker unit's base.text is the WHOLE FILE — the
+    # addition-only and empty-side rules read the diff3-
+    # refined hunk sides when they exist (the same view the
+    # prompt builders prefer), falling back to the raw sides
+    refined = getattr(unit, "refined_sides", None)
+    if refined is not None:
+        cur, base, rep = refined[0], refined[1], refined[2]
+    else:
+        cur = getattr(getattr(unit, "current", None), "text", "")
+        rep = getattr(getattr(unit, "replayed", None), "text", "")
+        base = getattr(getattr(unit, "base", None), "text", "")
     return {
         "semantic_counterexamples": tuple(
             semantic_counterexamples),

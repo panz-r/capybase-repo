@@ -1569,6 +1569,12 @@ class FeaturesConfig(BaseModel):
     # that cannot act is safe to observe); the env
     # CAPYBASE_SEMANTIC_ASSURANCE=0/1 is the one-switch A/B.
     semantic_assurance: bool = True
+    #: M10-5: Policy v0 routes the next mechanism (its choice
+    #: dispatches first; declines fall through to the legacy
+    #: order with the once-per-state registry suppressing the
+    #: duplicate). CAPYBASE_ADAPTIVE_ROUTING=0 is the true
+    #: fixed-pipeline fallback.
+    adaptive_routing: bool = True
 
 
 class BudgetConfig(BaseModel):

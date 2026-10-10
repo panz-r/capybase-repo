@@ -1,0 +1,253 @@
+"""M10-5 (S29-355's registration): POLICY v0 AUTHORITATIVE
+with legacy fallback — v0 chooses the next mechanism on a
+fresh resolve; CAPYBASE_ADAPTIVE_ROUTING=0 is the true
+fixed-pipeline fallback; cannot-choose / error / unsupported
+state fall back to the remaining legacy order, journaled.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from tests.conftest import git
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.candidate_ref import run_candidate_rebase
+from capybase.config import Config
+from capybase.resolution_engine import ResolutionEngine
+
+
+class _Client:
+    def complete(self, messages, *, model, temperature,
+                 max_tokens, json_mode):
+        return LLMResponse(text=json.dumps(
+            {"resolved_text": self.answer,
+             "explanation": "splice",
+             "self_reported_confidence": 0.8}))
+
+
+class _SpliceClient(_Client):
+    answer = "t = 20"
+
+
+def _config(tmp_path) -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    return cfg
+
+
+def _authors_repo(tmp_path, name: str) -> Path:
+    """A list-file conflict: both sides append distinct lines —
+    the one-entry-per-line union class."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "AUTHORS").write_text("alice\nbob\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "AUTHORS").write_text("alice\nbob\ncarol\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R: carol joins")
+    git(repo, "checkout", "-q", "main")
+    (repo / "AUTHORS").write_text("alice\nbob\ndave\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T: dave joins")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _empty_side_repo(tmp_path, name: str) -> Path:
+    """An empty-side conflict: the replayed side deletes the
+    block; the current side keeps it (diverged)."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "R: removes the block")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("x = 2\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _drive(repo, cfg, *, routing: str, client=None):
+    saved = {k: os.environ.get(k) for k in
+             ("CAPYBASE_REPLAY_PLANNER",
+              "CAPYBASE_PATCH_MAP_TRANSPORT",
+              "CAPYBASE_ADAPTIVE_ROUTING")}
+    os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
+    os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
+    os.environ["CAPYBASE_ADAPTIVE_ROUTING"] = routing
+    try:
+        return run_candidate_rebase(
+            cfg, repo, "main",
+            resolution_engine=ResolutionEngine(
+                cfg.model, client=client or _SpliceClient()))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _events(report) -> list:
+    journal = Path(report.state_path).parent / "session" \
+        / "journal.jsonl"
+    return [json.loads(l) for l in
+            journal.read_text().splitlines()]
+
+
+def _tree(repo) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "main^{tree}"],
+        capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_on_off_oid_match_and_the_order_change(tmp_path):
+    """THE PARITY: routing ON vs OFF on TWO order-changed
+    fixtures — the accepted tree OIDs MATCH, the mandatory
+    validation runs in both modes, and v0's choice runs FIRST
+    under ON (the order change) while the legacy position
+    holds under OFF."""
+    for label, mk in (("list-union", _authors_repo),
+                      ("empty-side", _empty_side_repo)):
+        on = mk(tmp_path, f"{label}-on")
+        off = mk(tmp_path, f"{label}-off")
+        cfg = _config(tmp_path)
+        r_on = _drive(on, cfg, routing="1")
+        r_off = _drive(off, cfg, routing="0")
+        assert r_on.escalated is False
+        assert r_off.escalated is False
+        assert _tree(on) == _tree(off), label
+
+        on_events = _events(r_on)
+        off_events = _events(r_off)
+        # mandatory validation in BOTH modes
+        for evs in (on_events, off_events):
+            assert any(e["event_type"] == "tests_started"
+                       for e in evs)
+        # the order change: v0's choice is the FIRST attempt
+        attempts_on = [e["payload"]["mechanism"] for e
+                       in on_events
+                       if e["event_type"] == "mechanism_attempt"]
+        attempts_off = [e["payload"]["mechanism"] for e
+                        in off_events
+                        if e["event_type"] == "mechanism_attempt"]
+        first = {"list-union": "list_union",
+                 "empty-side": "empty_side_fragment"}[label]
+        assert attempts_on[0] == first, (
+            label, attempts_on[:3])
+        assert attempts_off[0] != first or len(attempts_off) == 1
+        # no duplicate invocation under ON. When v0's pick
+        # SOLVES first (these fixtures), the legacy order never
+        # runs at all — the unit resolved; the suppression
+        # appears only on declines (the registry's designed
+        # window)
+        assert attempts_on.count(first) == 1
+
+
+def test_the_router_exception_reproduces_off(tmp_path):
+    """A forced router error: the journaled fallback fires and
+    the final outcome matches routing OFF (the tree OID)."""
+    on = _authors_repo(tmp_path, "exc-on")
+    off = _authors_repo(tmp_path, "exc-off")
+    cfg = _config(tmp_path)
+
+    import capybase.orchestrator as orch_mod
+    orig = orch_mod.Orchestrator._adaptive_routing_enabled
+
+    def broken(self):
+        raise RuntimeError("router exploded")
+
+    orch_mod.Orchestrator._adaptive_routing_enabled = broken
+    try:
+        r_on = _drive(on, cfg, routing="1")
+    finally:
+        orch_mod.Orchestrator._adaptive_routing_enabled = orig
+    r_off = _drive(off, cfg, routing="0")
+    assert r_on.escalated is False and r_off.escalated is False
+    assert _tree(on) == _tree(off)
+    fallbacks = [e["payload"] for e in _events(r_on)
+                 if e["event_type"] == "routing_fallback"]
+    assert fallbacks and fallbacks[0]["reason"] == "router_error"
+
+
+def test_the_unsupported_choice_falls_back_journaled(tmp_path):
+    """v0 names a non-cascade mechanism (a repair class): the
+    journaled unsupported_choice fallback, then the legacy
+    order executes and the outcome matches OFF."""
+    on = _authors_repo(tmp_path, "uns-on")
+    off = _authors_repo(tmp_path, "uns-off")
+    cfg = _config(tmp_path)
+
+    import capybase.policy_v0 as p0
+    orig = p0.policy_v0_choose
+    p0.policy_v0_choose = (
+        lambda f: ("api_evolution_repair", "forced for test"))
+    try:
+        r_on = _drive(on, cfg, routing="1")
+    finally:
+        p0.policy_v0_choose = orig
+    r_off = _drive(off, cfg, routing="0")
+    assert _tree(on) == _tree(off)
+    fallbacks = [e["payload"] for e in _events(r_on)
+                 if e["event_type"] == "routing_fallback"]
+    assert fallbacks and fallbacks[0]["reason"] == \
+        "unsupported_choice"
+    assert fallbacks[0]["v0_choice"] == "api_evolution_repair"
+
+
+def test_the_kill_switch_matrix(tmp_path):
+    """The one-switch A/B: env 0 overrides the config's ON; the
+    config alone disables; env 1 overrides a config OFF."""
+    on = _authors_repo(tmp_path, "kill")
+    cfg = _config(tmp_path)
+    # env 0 (the default config is ON)
+    r = _drive(on, cfg, routing="0")
+    events = _events(r)
+    assert not any(e["event_type"] == "routing_fallback"
+                   for e in events)
+    attempts = [e["payload"]["mechanism"] for e in events
+                if e["event_type"] == "mechanism_attempt"]
+    assert attempts[0] != "list_union" or len(attempts) == 1
+
+    # the config alone disables (env unset)
+    on2 = _authors_repo(tmp_path, "kill2")
+    cfg2 = _config(tmp_path)
+    cfg2.features.adaptive_routing = False
+    saved = os.environ.pop("CAPYBASE_ADAPTIVE_ROUTING", None)
+    try:
+        r2 = run_candidate_rebase(
+            cfg2, on2, "main",
+            resolution_engine=ResolutionEngine(
+                cfg2.model, client=_SpliceClient()))
+    finally:
+        if saved is not None:
+            os.environ["CAPYBASE_ADAPTIVE_ROUTING"] = saved
+    assert r2.escalated is False
+
+    # env 1 overrides a config OFF
+    on3 = _authors_repo(tmp_path, "kill3")
+    cfg3 = _config(tmp_path)
+    cfg3.features.adaptive_routing = False
+    r3 = _drive(on3, cfg3, routing="1")
+    a3 = [e["payload"]["mechanism"] for e in _events(r3)
+          if e["event_type"] == "mechanism_attempt"]
+    assert a3[0] == "list_union"
