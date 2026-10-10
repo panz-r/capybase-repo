@@ -1720,6 +1720,14 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         cfg.tests.pre_continue = "true"
     cfg.tests.final = cfg.tests.pre_continue
     cfg.tests.required = False  # harness judges; don't double-gate
+    # S29-380 (the pre-harvest trials): the FULL intended posture's
+    # pass-throughs — the v1 witness snapshot (config-only knob, no
+    # env path; the harness's own env-knob pattern) and the
+    # counterfactual switch flows via its own env (the orchestrator
+    # reads CAPYBASE_COUNTERFACTUAL_SHADOW directly)
+    _v1_snap = os.environ.get("CAPYBASE_POLICY_V1_SNAPSHOT", "")
+    if _v1_snap:
+        cfg.policy_v1_snapshot = _v1_snap
     # Build-target narrowing: for sqlite and redis, compile only the conflict
     # file's translation unit instead of the full project. sqlite's Makefile
     # has per-object rules (delete.o:, update.o:, etc.) and redis has a %.o
