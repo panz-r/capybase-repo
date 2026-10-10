@@ -205,26 +205,42 @@ def order_rungs(profile: RepairProfile) -> "tuple[tuple, list]":
     return tuple(ordered), ranking
 
 
+def _score_ok(v) -> bool:
+    """A subtask score as the PROBED profile writes them: a
+    real number in [0.0, 1.0] (passes over trials). TYPE, not
+    coercibility — the M10-12-review lesson applied at this
+    seam: bool is an int subclass (true -> 1.0 laundered a
+    boolean into a score), numeric strings coerce, and NaN
+    passes float() while making every comparison a lie (the
+    range check rejects it — NaN comparisons are False)."""
+    return (isinstance(v, (int, float))
+            and not isinstance(v, bool)
+            and 0.0 <= v <= 1.0)
+
+
 def profile_from_json(text: str) -> "RepairProfile | None":
     """M10-15's injection seam: a JSON dict carrying the five
     subtask scores becomes a profile directly (the evaluation
-    posture — synthetic profiles without probe calls). None
-    on anything else (the caller journals the decline — a
-    silent fail-open is the law's violation)."""
+    posture — synthetic profiles without probe calls). STRICT:
+    every score must be a real number in [0, 1] as the probed
+    profile writes them (the review's live probe: bools,
+    numeric strings, out-of-range, and NaN all coerced clean
+    through float() before the fix). None on anything else
+    (the caller journals the decline — a silent fail-open is
+    the law's violation)."""
     try:
         d = json.loads(text)
     except (json.JSONDecodeError, TypeError):
         return None
     if not isinstance(d, dict):
         return None
-    try:
-        return RepairProfile(
-            candidate_selection=float(
-                d["candidate_selection"]),
-            strict_json=float(d["strict_json"]),
-            typed_plan=float(d["typed_plan"]),
-            exact_span=float(d["exact_span"]),
-            multi_edit_atomic=float(
-                d["multi_edit_atomic"]))
-    except (KeyError, TypeError, ValueError):
+    if not all(_score_ok(d.get(k)) for k in (
+            "candidate_selection", "strict_json", "typed_plan",
+            "exact_span", "multi_edit_atomic")):
         return None
+    return RepairProfile(
+        candidate_selection=d["candidate_selection"],
+        strict_json=d["strict_json"],
+        typed_plan=d["typed_plan"],
+        exact_span=d["exact_span"],
+        multi_edit_atomic=d["multi_edit_atomic"])

@@ -421,3 +421,26 @@ def test_the_garbled_injection_declines_observably(
                          "error": "unparseable profile JSON"}]
     assert not any(et == "model_task_order"
                    for et, _ in events)
+
+
+def test_the_injection_is_strict_not_coercing():
+    """THE REVIEW'S LIVE PROBE, pinned: bools (the int-subclass
+    law — true laundered into 1.0), numeric strings, an
+    out-of-range 7.5, a negative, and NaN (float() accepts it;
+    every comparison becomes a lie) ALL loaded through the
+    coercing reader — now every one is REFUSED. Honest integer
+    scores (0 and 1 — as real probes write them, passes over
+    trials) still load."""
+    from capybase.repair_calibration import profile_from_json
+    base = ('"strict_json": 0.5, "typed_plan": 0.5, '
+            '"exact_span": 0.5, "multi_edit_atomic": 0.5}')
+    for garbled in ("true", '"0.9"', "7.5", "-0.5", "NaN"):
+        assert profile_from_json(
+            '{"candidate_selection": ' + garbled
+            + ", " + base + "}") is None, garbled
+    honest = profile_from_json(
+        '{"candidate_selection": 1, "strict_json": 0, '
+        '"typed_plan": 1, "exact_span": 0, '
+        '"multi_edit_atomic": 1}')
+    assert honest is not None
+    assert honest.candidate_selection == 1

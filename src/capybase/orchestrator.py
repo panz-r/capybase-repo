@@ -27017,7 +27017,10 @@ class Orchestrator:
         """P71: the endpoint's per-subtask capability profile — probed
         ONCE per run (cached), OPT-IN via CAPYBASE_REPAIR_CALIBRATION=1
         (probes spend model calls; the default-off keeps scripted
-        clients' budgets intact). Returns (profile, routing) or
+        clients' budgets intact). M10-15: the env may instead carry a
+        JSON profile dict (the injection seam — synthetic profiles,
+        zero probe calls; a garbled value declines OBSERVABLY and the
+        legacy ladder order runs). Returns (profile, routing) or
         (None, None) when disabled; never raises."""
         cached = getattr(self, "_repair_calibration_cache", None)
         if cached is not None:
@@ -27392,8 +27395,9 @@ class Orchestrator:
             except Exception:  # noqa: BLE001 — journaling best-effort
                 pass
         else:
-            ordered = ("template_fill", "typed_plan",
-                       "replace_region")
+            from capybase.repair_calibration import (
+                SYNTHESIS_RUNGS)
+            ordered = SYNTHESIS_RUNGS
         typed_only = tuple(k for k in TYPED_KINDS if k != "FREEFORM")
         for _rung_name in ordered:
             if _rung_name == "template_fill":
