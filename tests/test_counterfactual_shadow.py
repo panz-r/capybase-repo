@@ -640,6 +640,11 @@ def test_the_remaining_direct_emitters_fire_the_shadow(
         unit, unit.replayed.text)
     assert outcome.accepted is not None
     _assert_one(_cf(orch), "manual")
+    # S29-375b: manual's accept payload names its mechanism
+    # (the label fold keys final contributors on the via)
+    acc = [e.payload for e in orch.journal.read_events()
+           if e.event_type == "candidate_accepted"]
+    assert acc[-1].get("via") == "manual"
 
 
 def _BCOrch(repo, client):

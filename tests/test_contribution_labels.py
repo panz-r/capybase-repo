@@ -156,3 +156,97 @@ def test_the_superseded_cover_is_not_a_cover(tmp_path):
     # redundant stands
     assert _journal([differs, covered], "final-covered") \
         == REDUNDANT
+
+
+def test_the_accept_via_aliases(tmp_path):
+    """S29-375b (the review's live probe): two mechanisms emit
+    their acceptances under SHORTER via spellings than their
+    attempt names ('structural'/'sbcr' vs
+    'structural_resolve'/'combination_search') — with exact
+    matching every such solve labeled NO_EFFECT (probed on a
+    real structural accept: solved -> no_effect; the learner
+    never saw their contributions) and their counterfactual
+    covers were unreachable. The fold normalizes through the
+    alias map; the payloads stay unchanged."""
+    from capybase.contribution_labels import (
+        _via_family_matches, _via_matches)
+    assert _via_matches("structural", "structural_resolve")
+    assert _via_matches("sbcr", "combination_search")
+    assert _via_family_matches("structural_resolve", "structural")
+    assert _via_family_matches("combination_search", "sbcr")
+    assert _via_family_matches("sbcr", "combination_search")
+    # non-aliases stay exact-only
+    assert not _via_matches("structural", "docs_union")
+    assert not _via_family_matches("sbcr", "list_union")
+
+
+def test_the_alias_fixes_real_journals(tmp_path, monkeypatch):
+    """THE LIVE LEGS: a real structural accept and a real sbcr
+    accept, folded — each solve now labels UNIQUE (both were
+    no_effect before the aliases; the structural leg probed
+    on a real disjoint-conflict journal)."""
+    from pathlib import Path as _P
+
+    from tests.conftest import git
+    from capybase.config import Config
+    from capybase.contribution_labels import fold_contributions
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.test_counterfactual_shadow import (
+        _UnionClient, _drive, _events)
+    from tests.test_structural_orchestrator import (
+        CallCountingClient, _config as _st_cfg,
+        _make_disjoint_conflict)
+
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.delenv("CAPYBASE_REPLAY_PLANNER", raising=False)
+
+    # structural: disjoint conflict, no LLM, folded
+    repo = tmp_path / "st"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    _make_disjoint_conflict(repo)
+    cfg = _st_cfg(repo)
+    cfg.features.counterfactual_shadow = True
+    client = CallCountingClient()
+    orch = Orchestrator(
+        cfg, repo=str(repo), resolution_engine=ResolutionEngine(
+            cfg.model, client=client),
+        out=lambda *_a, **_k: None)
+    orch.run()
+    journal = next(repo.rglob("journal.jsonl"))
+    rows = fold_contributions([journal.parent])["rows"]
+    solved = {r["mechanism"]: r["contribution"] for r in rows
+              if r.get("outcome") == "solved"}
+    assert solved == {"structural_resolve":
+                      "unique_contribution"}
+
+    # sbcr: the addition shape, folded
+    repo2 = tmp_path / "add"
+    repo2.mkdir()
+    git(repo2, "init", "-q", "-b", "main")
+    (repo2 / "items.txt").write_text("")
+    git(repo2, "add", "-A"); git(repo2, "commit", "-qm", "S")
+    git(repo2, "checkout", "-q", "-b", "feat")
+    (repo2 / "items.txt").write_text("c1\nd1\n")
+    git(repo2, "add", "-A"); git(repo2, "commit", "-qm", "R")
+    git(repo2, "checkout", "-q", "main")
+    (repo2 / "items.txt").write_text("a1\nb1\n")
+    git(repo2, "add", "-A"); git(repo2, "commit", "-qm", "T")
+    git(repo2, "checkout", "-q", "feat")
+    cfg2 = Config()
+    cfg2.model.model = "fake"
+    cfg2.tests.required = False
+    cfg2.tests.pre_continue = "true"
+    cfg2.tests.final = "true"
+    cfg2.future.enable_source_portfolio = False
+    cfg2.features.structural_resolution = False
+    cfg2.features.counterfactual_shadow = True
+    rep = _drive(repo2, cfg2, client=_UnionClient())
+    rows2 = fold_contributions(
+        [_P(rep.state_path).parent])["rows"]
+    solved2 = {r["mechanism"]: r["contribution"] for r in rows2
+               if r.get("outcome") == "solved"}
+    assert solved2 == {"combination_search":
+                       "unique_contribution"}

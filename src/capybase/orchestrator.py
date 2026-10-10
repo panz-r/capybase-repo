@@ -6765,7 +6765,10 @@ class Orchestrator:
         outcome.accepted = cand
         self.journal.emit(
             "candidate_accepted",
-            {"candidate_id": cand.candidate_id},
+            # S29-375b: the via field rides manual's accept too
+            # (every other accept payload names its mechanism;
+            # the label fold keys final contributors on it)
+            {"candidate_id": cand.candidate_id, "via": "manual"},
             step_index=self.step,
             path=unit.path,
             unit_id=unit.unit_id,

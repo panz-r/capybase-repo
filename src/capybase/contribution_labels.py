@@ -42,23 +42,47 @@ NO_EFFECT = "no_effect"
 UNKNOWN = "unknown"
 
 
+#: THE ACCEPT-VIA ALIASES (S29-375b, the review's live probe):
+#: two mechanisms EMIT their acceptances under SHORTER via
+#: spellings than their attempt names — candidate_accepted
+#: says "structural"/"sbcr" while the attempt (and the
+#: counterfactual event's via) says "structural_resolve"/
+#: "combination_search". With exact matching, every such
+#: solve labeled NO_EFFECT (the structural probe: solved ->
+#: no_effect — the learner never saw their contributions)
+#: and their counterfactual covers were unreachable. The
+#: fold normalizes through this ONE map; the payloads
+#: themselves stay unchanged (their spellings are
+#: user-visible journal vocabulary).
+_ACCEPT_VIA_ALIASES = {
+    "structural": "structural_resolve",
+    "sbcr": "combination_search",
+}
+
+
+def _norm_via(via: str) -> str:
+    return _ACCEPT_VIA_ALIASES.get(via, via)
+
+
 def _via_matches(via: str, mechanism: str) -> bool:
     """The unit's final acceptance's via names the mechanism —
-    exact, OR the LLM family (the model path records under
-    plain_llm / history_augmented_llm / ... — the S29-356
-    find, applied here before it laundered every model solve
-    into no_effect)."""
-    if via == mechanism:
+    exact (after the accept-via aliases), OR the LLM family
+    (the model path records under plain_llm /
+    history_augmented_llm / ... — the S29-356 find, applied
+    here before it laundered every model solve into
+    no_effect)."""
+    if _norm_via(via) == mechanism:
         return True
     return mechanism == "llm" and "llm" in via
 
 
 def _via_family_matches(a: str, b: str) -> bool:
-    """Two via labels name the same contributor — exact, or
-    both members of the LLM family (plain_llm /
-    history_augmented_llm / ...; the counterfactual event's
-    via records the task label verbatim)."""
-    if a == b:
+    """Two via labels name the same contributor — exact (after
+    the accept-via aliases), or both members of the LLM
+    family (plain_llm / history_augmented_llm / ...; the
+    counterfactual event's via records the task label
+    verbatim)."""
+    if _norm_via(a) == _norm_via(b):
         return True
     return "llm" in a and "llm" in b
 
