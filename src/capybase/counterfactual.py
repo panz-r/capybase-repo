@@ -44,12 +44,19 @@ data from pure functions, and the actionable row is exactly
 acceptance" — the enable-it evidence. The whitelist is the
 safety boundary.
 
-COVERAGE (v1, recorded not silent): the shadow fires at the
-_record_resolution_attempt accept seam — the tier mechanisms
-(docs/list union, empty_side, generated_file_side,
-def_site_race, convergence) and the model family. The reuse
-tiers' and manual-mode acceptances emit candidate_accepted
-directly and are OUTSIDE v1's shadow.
+COVERAGE (v1, recorded not silent — the review's live probe
+extended the outside list): the shadow fires at the
+_record_resolution_attempt accept seam — docs/list union,
+empty_side, generated_file_side, def_site_race,
+convergence_seed, and the model family. Every accept path
+that emits candidate_accepted DIRECTLY is OUTSIDE v1's
+shadow: sbcr (the midband tier — a real gap, the changelog
+probe caught it winning while docs_union declined at block
+granularity), the structural resolver, the reuse tiers, and
+manual mode. Extending the seam to a direct emitter is a
+one-line call plus its own witness pin — a later round's
+scope, recorded here so the learner's coverage is never
+overread.
 
 THE PATH-DISJOINTNESS FACT: docs_union and list_union gate
 on disjoint path classes, so B-is-the-other-union

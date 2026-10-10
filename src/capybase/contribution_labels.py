@@ -99,10 +99,16 @@ def label_attempts(attempts: list[dict], acceptances: list[dict],
                 str(cf.get("via") or ""),
                 final_via.get(key, "")):
             continue
-        for alt in cf.get("alternatives") or []:
-            if isinstance(alt, dict) and alt.get(
-                    "proposal_outcome") == "would_have_solved":
-                covered[key] = True
+        # LAST via-matching event per unit wins (assignment in
+        # journal order overwrites) — a repair re-acceptance
+        # supersedes the earlier text, and a cover of a
+        # SUPERSEDED acceptance is not a cover of the final
+        # answer (the review's live probe: the stale first
+        # cover laundered REDUNDANT onto a differs-only final)
+        covered[key] = any(
+            isinstance(alt, dict) and alt.get(
+                "proposal_outcome") == "would_have_solved"
+            for alt in cf.get("alternatives") or [])
     labeled = []
     for a in attempts:
         unit_key = str(a.get("unit_id") or a.get("path") or "")
