@@ -1,0 +1,661 @@
+"""s29-closeout: THE HARVEST ANALYSIS — the full post-harvest
+fold over a completed harvest root (flights/ + results.json +
+v2-snapshot.json + the recorded SA22 decision), answering the
+one question the M10 arc was built for: THE PROMOTION GATE.
+
+THE GATE'S QUESTION, decomposed honestly per selection point:
+the runtime shadow journaled what v1 (the frozen snapshot)
+would rank first beside what the pipeline was about to run.
+Where the two differ, the HARVEST itself supplies the evidence
+— the ladder's fall-through re-attempts the same state-key
+until something solves, so the alternative's outcome is KNOWN
+whenever it actually ran against that same state (the
+attempt-fingerprint join, session-scoped). The four-way
+classification (V1_BETTER / V0_BETTER / EQUIVALENT / UNKNOWN)
+is computed over BOTH sides' recorded outcomes, never guessed:
+UNKNOWN means the alternative never ran against that state —
+named, with its directional decomposition (the running choice
+solved first vs the flow stopped before the alternative), but
+never promoted to evidence.
+
+THE ALIAS LAW (this fold's own find, measured not assumed): the
+snapshot is keyed by ATTEMPT names (source_candidate_portfolio)
+while the shadow's eligible set spells the cascade FN name
+(source_portfolio) — so the runtime rank fell to the GLOBAL
+prior for v1's own choice (every recorded reason says "no
+observations (prior)"). This fold joins through the alias and
+VERIFIES the recorded choice coincides with the correctly-keyed
+ranking at every point (the coincidence is measured, not
+presumed), and re-counts the recorded disagreements minus the
+portfolio-vs-portfolio spelling agreements (the same mechanism
+under two names is not a disagreement).
+
+THE HINDSIGHT NOTE (policy_replay's, inherited verbatim): a
+paired same-state outcome is observational evidence — both
+mechanisms really ran against identical content in the same
+session — but it is not a causal counterfactual over the whole
+ladder. The per-point walls are paired; the downstream ladder
+consequences of reordering are named, not simulated.
+
+Everything else is census: verdicts (overall and per dataset),
+the stop-decision census, the resolution-universe partition and
+waste block (harvest_metrics' fold, reused verbatim so the two
+reports can never disagree about what a session IS), waste by
+mechanism (which mechanisms carry the waste ratio), the v2
+table, SA22's witnesses identified by case and rung, and the
+shadow data-quality counters.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from capybase.harvest_metrics import fold_harvest_report  # noqa: E402
+from capybase.mechanism_attempt import attempt_fingerprint  # noqa: E402
+from capybase.policy_v1 import rank  # noqa: E402
+
+#: choice-name -> the attempt-name spellings the same mechanism
+#: journals under (the snapshot and the attempts are attempt-
+#: named; the shadow's eligible set is fn-named)
+ALIAS = {
+    "source_portfolio": ("source_portfolio",
+                         "source_candidate_portfolio"),
+    "llm": ("llm", "model", "plain_llm"),
+}
+#: the eligible-set spelling fix (fn name -> attempt name)
+ELIGIBLE_ALIAS = {"source_portfolio": "source_candidate_portfolio"}
+
+SOLVED = "solved"
+PROGRESS = "progress"
+
+
+def _finite(v) -> bool:
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(v))
+
+
+def _scan(root: Path, wanted: set) -> "tuple[list, int, dict]":
+    """The tolerant event scan (the house pattern): dedup on
+    (session_id, seq) — the journal-copies law; garbled lines
+    counted, never fatal. Returns (events, unreadable,
+    session_to_case)."""
+    events: list = []
+    unreadable = 0
+    seen_dirs: set = set()
+    seen_keys: set = set()
+    session_to_case: dict = {}
+    for journal in sorted(root.glob("**/journal.jsonl")):
+        if not journal.is_file():
+            continue
+        session_dir = journal.parent
+        if session_dir in seen_dirs:
+            continue
+        seen_dirs.add(session_dir)
+        for line in journal.read_text(encoding="utf-8",
+                                      errors="replace").splitlines():
+            try:
+                ev = json.loads(line)
+                if not isinstance(ev, dict) \
+                        or isinstance(ev.get("seq"), bool) \
+                        or not isinstance(ev.get("seq"), int):
+                    unreadable += 1
+                    continue
+            except json.JSONDecodeError:
+                unreadable += 1
+                continue
+            key = (str(ev.get("session_id") or ""), ev["seq"])
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            if ev.get("event_type") in wanted:
+                events.append(ev)
+            sid = str(ev.get("session_id") or "")
+            if sid and sid not in session_to_case:
+                session_to_case[sid] = session_dir.parent.name
+    return events, unreadable, session_to_case
+
+
+def _classify(alt_out: str, run_out: str) -> str:
+    """The four-way gate over BOTH sides' recorded outcomes.
+    Neither solved -> progress is the tiebreak; both useless is
+    EQUIVALENT (the waste block carries that cost story)."""
+    alt_s = alt_out == SOLVED
+    run_s = run_out == SOLVED
+    if alt_s != run_s:
+        return "V1_BETTER" if alt_s else "V0_BETTER"
+    if alt_s and run_s:
+        return "EQUIVALENT"
+    alt_p = alt_out == PROGRESS
+    run_p = run_out == PROGRESS
+    if alt_p != run_p:
+        return "V1_BETTER" if alt_p else "V0_BETTER"
+    return "EQUIVALENT"
+
+
+def fold_promotion_gate(events: list, snapshot: dict) -> dict:
+    """The gate over the recorded v1 shadow rows: the alias
+    join, the both-sides outcomes, the four-way classification,
+    the per-running-choice breakdown, the paired cost deltas,
+    and the correctly-keyed replay validation."""
+    attempts: dict = {}   # (sid, fingerprint) -> (mech, out, wall)
+    v1_rows: list = []
+    for ev in events:
+        et = ev.get("event_type")
+        p = ev.get("payload") or {}
+        if not isinstance(p, dict):
+            continue
+        sid = str(ev.get("session_id") or "")
+        if et == "mechanism_attempt":
+            attempts.setdefault(
+                (sid, str(p.get("fingerprint") or "")),
+                (str(p.get("mechanism") or ""),
+                 str(p.get("outcome") or ""), p.get("wall_ms")))
+        elif et == "routing_v1_shadow":
+            v1_rows.append({
+                "sid": sid, "seq": ev.get("seq"),
+                "state": str(p.get("state_key") or ""),
+                "run": str(p.get("running_choice") or ""),
+                "alt": str(p.get("v1_choice") or ""),
+                "agree": bool(p.get("agree")),
+                "reason": str(p.get("v1_reason") or ""),
+                "eligible": [str(m) for m in (p.get("eligible")
+                              or []) if isinstance(m, str)],
+            })
+    v1_rows.sort(key=lambda r: (r["sid"], r["seq"] or 0))
+
+    def _join(sid: str, state: str, mech: str):
+        for name in ALIAS.get(mech, (mech,)):
+            a = attempts.get((sid, attempt_fingerprint(state, name)))
+            if a is not None:
+                return name, a
+        return None, None
+
+    # the alias-blindness measurement: the recorded reasons +
+    # the correctly-keyed replay over the aliased eligible set
+    reasons: dict = {}
+    keyed_match = 0
+    keyed_total = 0
+    spelling_agree = 0
+    classes: dict = {c: 0 for c in ("V1_BETTER", "V0_BETTER",
+                                    "EQUIVALENT")}
+    equiv_sub: dict = {"both_solved": 0, "both_failed": 0}
+    unknown = {"run_solved": 0, "run_failed": 0, "run_unknown": 0}
+    delta_ms = {"V1_BETTER": 0, "V0_BETTER": 0, "EQUIVALENT": 0}
+    paired_rows = 0
+    per_run: dict = {}
+    llm_lever = {"n": 0, "run_wall": 0, "alt_wall": 0,
+                 "alt_solved": 0, "run_solved": 0}
+    for r in v1_rows:
+        reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
+        if r["eligible"]:
+            keyed = [ELIGIBLE_ALIAS.get(m, m)
+                     for m in r["eligible"]]
+            order = rank(keyed, snapshot)
+            if order:
+                keyed_total += 1
+                if ELIGIBLE_ALIAS.get(r["alt"], r["alt"]) \
+                        == order[0]:
+                    keyed_match += 1
+        alt_names = set(ALIAS.get(r["alt"], (r["alt"],)))
+        if r["run"] in alt_names:
+            spelling_agree += 1
+            continue          # the same mechanism, two spellings
+        _, alt_a = _join(r["sid"], r["state"], r["alt"])
+        _, run_a = _join(r["sid"], r["state"], r["run"])
+        cell = per_run.setdefault(
+            r["run"], {"n": 0, "classifiable": 0, "V1_BETTER": 0,
+                       "V0_BETTER": 0, "EQUIVALENT": 0,
+                       "unknown": 0, "run_solved": 0,
+                       "alt_solved": 0})
+        cell["n"] += 1
+        if r["run"] == "llm":
+            llm_lever["n"] += 1
+        if alt_a is not None and run_a is not None:
+            cls = _classify(alt_a[1], run_a[1])
+            classes[cls] += 1
+            cell["classifiable"] += 1
+            cell[cls] += 1
+            paired_rows += 1
+            if alt_a[1] == SOLVED:
+                cell["alt_solved"] += 1
+            if run_a[1] == SOLVED:
+                cell["run_solved"] += 1
+            if alt_a[1] == SOLVED and run_a[1] == SOLVED:
+                equiv_sub["both_solved"] += 1
+            if alt_a[1] not in (SOLVED, PROGRESS) \
+                    and run_a[1] not in (SOLVED, PROGRESS):
+                equiv_sub["both_failed"] += 1
+            if _finite(alt_a[2]) and _finite(run_a[2]):
+                delta_ms[cls] += alt_a[2] - run_a[2]
+            if r["run"] == "llm":
+                if _finite(run_a[2]):
+                    llm_lever["run_wall"] += run_a[2]
+                if _finite(alt_a[2]):
+                    llm_lever["alt_wall"] += alt_a[2]
+                if alt_a[1] == SOLVED:
+                    llm_lever["alt_solved"] += 1
+                if run_a[1] == SOLVED:
+                    llm_lever["run_solved"] += 1
+        else:
+            cell["unknown"] += 1
+            if run_a is None:
+                unknown["run_unknown"] += 1
+            elif run_a[1] in (SOLVED, PROGRESS):
+                unknown["run_solved"] += 1
+                cell["run_solved"] += 1
+            else:
+                unknown["run_failed"] += 1
+            if r["run"] == "llm" and run_a is not None \
+                    and run_a[1] == SOLVED:
+                llm_lever["run_solved"] += 1
+    total = len(v1_rows)
+    recorded_agree = sum(1 for r in v1_rows if r["agree"])
+    semantic = total - spelling_agree
+    return {
+        "selection_points": total,
+        "recorded_agreements": recorded_agree,
+        "recorded_disagreements": total - recorded_agree,
+        "spelling_agreements": spelling_agree,
+        "semantic_disagreements": semantic,
+        "v1_choice_census": _census(r["alt"] for r in v1_rows),
+        "v1_reason_census": reasons,
+        "correctly_keyed_replay": {
+            "points": keyed_total, "matches": keyed_match},
+        "classification": {
+            **classes,
+            "EQUIVALENT_both_solved": equiv_sub["both_solved"],
+            "EQUIVALENT_both_failed": equiv_sub["both_failed"],
+            "UNKNOWN": semantic - paired_rows,
+            "unknown_decomposition": unknown,
+            "paired_wall_delta_ms": {
+                k: round(v) for k, v in delta_ms.items()},
+        },
+        "llm_lever": {k: (round(v) if isinstance(v, float) else v)
+                      for k, v in llm_lever.items()
+                      if not k.startswith("_")},
+        "per_running_choice": {
+            k: v for k, v in sorted(per_run.items())},
+    }
+
+
+def _census(values) -> dict:
+    out: dict = {}
+    for v in values:
+        out[v] = out.get(v, 0) + 1
+    return dict(sorted(out.items(),
+                       key=lambda kv: -kv[1]))
+
+
+PORTFOLIO_NAMES = ("source_portfolio",
+                   "source_candidate_portfolio")
+MODEL_NAMES = ("llm", "model", "plain_llm")
+
+
+def fold_state_view(events: list, session_to_case: dict,
+                    case_verdicts: dict) -> dict:
+    """The per-STATE decomposition (the row counts are ladder-
+    correlated — one state contributes one row per declined
+    rung, so the gate's honest unit is the state). Per (session,
+    state_key): reconstruct the attempts that ran against that
+    state via the fingerprint join over the full attempt
+    vocabulary, then classify the ladder's outcome and what
+    portfolio-first would have changed."""
+    attempts: dict = {}   # (sid, fp) -> (mech, out, wall, seq)
+    states: dict = {}     # (sid, state) -> {rows, rungs}
+    vocab: set = set()
+    for ev in events:
+        et = ev.get("event_type")
+        p = ev.get("payload") or {}
+        if not isinstance(p, dict):
+            continue
+        sid = str(ev.get("session_id") or "")
+        if et == "mechanism_attempt":
+            mech = str(p.get("mechanism") or "")
+            vocab.add(mech)
+            attempts.setdefault(
+                (sid, str(p.get("fingerprint") or "")),
+                (mech, str(p.get("outcome") or ""),
+                 p.get("wall_ms"), ev.get("seq") or 0))
+        elif et == "routing_v1_shadow":
+            states.setdefault(
+                (sid, str(p.get("state_key") or "")),
+                {"rows": 0})["rows"] += 1
+    out = {
+        "states": len(states),
+        "portfolio_solved": {"states": 0, "prefix_wall_ms": 0,
+                             "prefix_wall_median_ms": 0},
+        "portfolio_declined": {"states": 0,
+                               "model_solved_same_state": 0,
+                               "other_solved_same_state": 0,
+                               "nothing_solved": 0},
+        "portfolio_never_ran": {"states": 0, "solved_by_other": 0,
+                                "solvers": {}, "nothing_solved": 0,
+                                "unsolved_session_verdicts": {}},
+    }
+    solved_prfx: list = []
+    for (sid, state), info in states.items():
+        found = []
+        for mech in sorted(vocab):
+            a = attempts.get((sid, attempt_fingerprint(
+                state, mech)))
+            if a is not None:
+                found.append(a)
+        found.sort(key=lambda a: a[3])
+        outs = {a[1] for a in found}
+        port = [a for a in found
+                if a[0] in PORTFOLIO_NAMES]
+        solver = next((a[0] for a in found
+                       if a[1] == SOLVED), None)
+        if port:
+            if any(a[1] == SOLVED for a in port):
+                cell = out["portfolio_solved"]
+                cell["states"] += 1
+                prfx = sum(a[2] for a in found
+                           if a[3] < port[0][3]
+                           and _finite(a[2]))
+                cell["prefix_wall_ms"] += prfx
+                solved_prfx.append(prfx)
+            else:
+                cell = out["portfolio_declined"]
+                cell["states"] += 1
+                if any(a[0] in MODEL_NAMES
+                       and a[1] == SOLVED for a in found):
+                    cell["model_solved_same_state"] += 1
+                elif solver:
+                    cell["other_solved_same_state"] += 1
+                else:
+                    cell["nothing_solved"] += 1
+        else:
+            cell = out["portfolio_never_ran"]
+            cell["states"] += 1
+            if solver:
+                cell["solved_by_other"] += 1
+                cell["solvers"][solver] = \
+                    cell["solvers"].get(solver, 0) + 1
+            else:
+                cell["nothing_solved"] += 1
+                verdict = case_verdicts.get(
+                    session_to_case.get(sid, "?"), "?")
+                key = f"{verdict}"
+                cell["unsolved_session_verdicts"][key] = \
+                    cell["unsolved_session_verdicts"].get(
+                        key, 0) + 1
+    if solved_prfx:
+        solved_prfx.sort()
+        out["portfolio_solved"]["prefix_wall_median_ms"] = \
+            round(solved_prfx[len(solved_prfx) // 2])
+    out["portfolio_solved"]["prefix_wall_ms"] = \
+        round(out["portfolio_solved"]["prefix_wall_ms"])
+    cell = out["portfolio_never_ran"]
+    cell["solvers"] = dict(sorted(cell["solvers"].items(),
+                                  key=lambda kv: -kv[1]))
+    cell["unsolved_session_verdicts"] = dict(
+        sorted(cell["unsolved_session_verdicts"].items(),
+               key=lambda kv: -kv[1]))
+    return out
+
+
+def fold_analysis(root: Path, *,
+                  keyed_snapshot: "tuple[dict, str] | None" = None
+                  ) -> dict:
+    flights = root / "flights"
+    events, unreadable, session_to_case = _scan(
+        flights, {"routing_v1_shadow", "mechanism_attempt",
+                  "stop_decision", "session_started",
+                  "semantic_assurance_shadow",
+                  "counterfactual_shadow"})
+
+    # -- verdicts (results.json; the runner's own census) --
+    results = json.loads((root / "results.json").read_text())
+    case_verdicts = {str(r.get("id")): str(r.get("verdict") or "?")
+                     for r in results}
+    verdicts = _census(str(r.get("verdict") or "?")
+                       for r in results)
+    by_dataset: dict = {}
+    for r in results:
+        d = str(r.get("dataset") or "?")
+        by_dataset.setdefault(d, {})
+        v = str(r.get("verdict") or "?")
+        by_dataset[d][v] = by_dataset[d].get(v, 0) + 1
+    passes = verdicts.get("PASS", 0)
+
+    # -- posture stamps --
+    manifests: dict = {}
+    sessions = 0
+    for ev in events:
+        if ev.get("event_type") != "session_started":
+            continue
+        sessions += 1
+        p = ev.get("payload") or {}
+        m = str(p.get("harvest_manifest") or "(none)")
+        manifests[m] = manifests.get(m, 0) + 1
+
+    # -- stop census --
+    stops: dict = {}
+    continued = 0
+    for ev in events:
+        if ev.get("event_type") != "stop_decision":
+            continue
+        p = ev.get("payload") or {}
+        if p.get("stop"):
+            reason = str(p.get("reason") or "?")
+            stops[reason] = stops.get(reason, 0) + 1
+        else:
+            continued += 1
+
+    # -- SA22: the witnesses, identified --
+    from capybase.semantic_enforcement import shadow_rows_from_roots
+    from capybase.semantic_shadow import dedup_verdicts
+    sa_rows, sa_unreadable = shadow_rows_from_roots([flights])
+    corpus = dedup_verdicts(sa_rows)
+    witnesses = []
+    for row in corpus:
+        if row.would_reject:
+            sid = row.subject.split("/", 1)[0]
+            witnesses.append({
+                "subject": row.subject,
+                "case": session_to_case.get(sid, "?"),
+                "levels_run": list(row.levels_run),
+                "counterexamples": list(getattr(
+                    row, "counterexample_ids", ()) or ()),
+            })
+
+    # -- counterfactual shadow quality --
+    cf = {"rows": 0}
+    for ev in events:
+        if ev.get("event_type") != "counterfactual_shadow":
+            continue
+        p = ev.get("payload") or {}
+        for a in (p.get("alternatives") or []):
+            if isinstance(a, dict):
+                cf["rows"] += 1
+                o = str(a.get("proposal_outcome") or "?")
+                cf[o] = cf.get(o, 0) + 1
+
+    # -- v2 table --
+    v2 = json.loads((root / "v2-snapshot.json").read_text())
+    table = [{"mechanism": m, "n": e["n"],
+              "solve_rate": e["solve_rate"],
+              "median_wall_ms": e.get("median_wall_ms"),
+              "p90_wall_ms": e.get("p90_wall_ms")}
+             for m, e in v2["mechanisms"].items()]
+    table.sort(key=lambda r: -r["solve_rate"])
+
+    gate_snapshot = keyed_snapshot or (v2, "v2-snapshot.json")
+    gate = fold_promotion_gate(events, gate_snapshot[0])
+    gate["correctly_keyed_replay"]["snapshot"] = gate_snapshot[1]
+    state_view = fold_state_view(events, session_to_case,
+                                 case_verdicts)
+
+    # -- the shared partition/waste fold (reused verbatim) --
+    harvest = fold_harvest_report([flights])
+
+    return {
+        "verdicts": {
+            "total": len(results), "census": verdicts,
+            "pass_rate": round(passes / len(results), 4)
+            if results else None,
+            "by_dataset": {d: dict(sorted(c.items(),
+                                          key=lambda kv: -kv[1]))
+                           for d, c in sorted(by_dataset.items())},
+        },
+        "sessions": {
+            "journals": sessions,
+            "manifest_stamps": manifests,
+            "unreadable_events": unreadable,
+        },
+        "stops": {"routed_stops": dict(sorted(stops.items(),
+                                              key=lambda kv: -kv[1])),
+                  "considered_continued": continued},
+        "sa22": {
+            "shadowed": len(corpus),
+            "would_reject": len(witnesses),
+            "witnesses": witnesses,
+            "unreadable": sa_unreadable,
+        },
+        "counterfactual_shadow": dict(sorted(cf.items())),
+        "v2_table": table,
+        "promotion_gate": gate,
+        "state_view": state_view,
+        "harvest_metrics": harvest,
+    }
+
+
+def render_report(a: dict) -> str:
+    """The human-readable closeout report (canonical numbers;
+    the JSON render is the machine copy)."""
+    L = []
+    v = a["verdicts"]
+    L.append("== VERDICTS ==")
+    L.append(f"total {v['total']}  pass_rate {v['pass_rate']}")
+    for k, n in v["census"].items():
+        L.append(f"  {k:20s} {n}")
+    L.append("== SESSIONS ==")
+    s = a["sessions"]
+    L.append(f"journals {s['journals']}  stamps {s['manifest_stamps']}"
+             f"  unreadable {s['unreadable_events']}")
+    L.append("== STOPS ==")
+    L.append(f"routed {a['stops']['routed_stops']}  "
+             f"continued {a['stops']['considered_continued']}")
+    L.append("== SA22 ==")
+    sa = a["sa22"]
+    L.append(f"shadowed {sa['shadowed']}  would_reject "
+             f"{sa['would_reject']}")
+    for w in sa["witnesses"]:
+        L.append(f"  witness {w['case']}  levels {w['levels_run']}"
+                 f"  cx {w['counterexamples']}")
+    L.append("== COUNTERFACTUAL SHADOW ==")
+    L.append(json.dumps(a["counterfactual_shadow"],
+                        sort_keys=True))
+    L.append("== V2 TABLE ==")
+    for r in a["v2_table"]:
+        L.append(f"  {r['mechanism']:28s} rate={r['solve_rate']:.4f}"
+                 f" n={r['n']:5d} med={r['median_wall_ms']}"
+                 f" p90={r['p90_wall_ms']}")
+    g = a["promotion_gate"]
+    L.append("== PROMOTION GATE ==")
+    L.append(f"selection points {g['selection_points']}  "
+             f"recorded agree {g['recorded_agreements']} / "
+             f"disagree {g['recorded_disagreements']}  "
+             f"spelling-agreements {g['spelling_agreements']}  "
+             f"semantic disagreements {g['semantic_disagreements']}")
+    L.append(f"v1_choice census {g['v1_choice_census']}")
+    L.append(f"reason census {g['v1_reason_census']}")
+    L.append(f"correctly-keyed replay matches "
+             f"{g['correctly_keyed_replay']['matches']}/"
+             f"{g['correctly_keyed_replay']['points']}")
+    c = g["classification"]
+    L.append(f"V1_BETTER {c['V1_BETTER']}  V0_BETTER "
+             f"{c['V0_BETTER']}  EQUIVALENT "
+             f"{c['EQUIVALENT']} (both_solved "
+             f"{c['EQUIVALENT_both_solved']}, both_failed "
+             f"{c['EQUIVALENT_both_failed']})  UNKNOWN {c['UNKNOWN']}")
+    L.append(f"unknown decomposition {c['unknown_decomposition']}")
+    L.append(f"paired wall delta ms {c['paired_wall_delta_ms']}")
+    L.append(f"llm lever {g['llm_lever']}")
+    L.append("per running choice:")
+    for name, cell in g["per_running_choice"].items():
+        L.append(f"  {name:28s} n={cell['n']:5d} V1+{cell['V1_BETTER']:4d}"
+                 f" V0+{cell['V0_BETTER']:4d} eq={cell['EQUIVALENT']:4d}"
+                 f" unk={cell['unknown']:4d}"
+                 f" run_solved={cell['run_solved']:4d}"
+                 f" alt_solved={cell['alt_solved']:4d}")
+    sv = a["state_view"]
+    L.append("== STATE VIEW (the gate's honest unit) ==")
+    L.append(f"states {sv['states']}")
+    ps = sv["portfolio_solved"]
+    L.append(f"portfolio SOLVED: {ps['states']} states  "
+             f"declined-prefix wall total {ps['prefix_wall_ms']}ms"
+             f" median {ps['prefix_wall_median_ms']}ms")
+    pd_ = sv["portfolio_declined"]
+    L.append(f"portfolio DECLINED: {pd_['states']} states  "
+             f"(model solved same state {pd_['model_solved_same_state']},"
+             f" other solved {pd_['other_solved_same_state']},"
+             f" nothing solved {pd_['nothing_solved']})")
+    pn = sv["portfolio_never_ran"]
+    L.append(f"portfolio NEVER RAN: {pn['states']} states  "
+             f"solved-by-other {pn['solved_by_other']}  "
+             f"nothing-solved {pn['nothing_solved']}")
+    L.append(f"  never-ran solvers {pn['solvers']}")
+    L.append(f"  never-ran unsolved session verdicts "
+             f"{pn['unsolved_session_verdicts']}")
+    hm = a["harvest_metrics"]
+    L.append("== HARVEST METRICS (the shared fold) ==")
+    L.append(f"sessions {hm['sessions']}  "
+             f"unreadable {hm['unreadable']}")
+    ru = hm["resolution_universe"]
+    L.append(f"universe: pre-cascade {ru['entry_pre_cascade']}"
+             f" / cascade {ru['entry_cascade']}"
+             f" / other {ru['entry_other']}  "
+             f"pre-cascade provenance "
+             f"{ru['pre_cascade_provenance']}")
+    w = hm["waste"]
+    L.append(f"waste ratio {w['waste_ratio']}  wasted "
+             f"{w['wasted_cost_wall_ms']:.0f}ms of "
+             f"{w['total_mechanism_cost_wall_ms']:.0f}ms"
+             f"  useful {w['useful_cost_wall_ms']:.0f}ms"
+             f"  unknown {w['unknown_cost_wall_ms']:.0f}ms")
+    sq = hm["shadow_data_quality"]
+    L.append(f"shadow rows {sq['shadow_rows']} declined "
+             f"{sq['shadow_declined']} solved "
+             f"{sq['shadow_solved']} differs "
+             f"{sq['shadow_differs']}  "
+             f"authoritative_effect {sq['authoritative_effect']}")
+    return "\n".join(L) + "\n"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="the s29-closeout harvest analysis fold")
+    ap.add_argument("root", type=Path,
+                    help="the harvest root (flights/, results.json, "
+                         "v2-snapshot.json)")
+    ap.add_argument("--json", type=Path, default=None,
+                    help="also write the canonical JSON here")
+    ap.add_argument("--snapshot", type=Path, default=None,
+                    help="the snapshot for the correctly-keyed "
+                         "replay check (default: the root's "
+                         "v2-snapshot.json)")
+    args = ap.parse_args()
+    keyed = None
+    if args.snapshot is not None:
+        keyed = (json.loads(args.snapshot.read_text()),
+                 str(args.snapshot))
+    analysis = fold_analysis(args.root, keyed_snapshot=keyed)
+    report = render_report(analysis)
+    if args.json:
+        args.json.write_text(json.dumps(
+            analysis, sort_keys=True, separators=(",", ":"),
+            allow_nan=False) + "\n")
+    sys.stdout.write(report)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

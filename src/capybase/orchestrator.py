@@ -20965,8 +20965,33 @@ class Orchestrator:
         tier's invocable cascade fns at this seam (the repair
         classes are not invocable here; a config-disabled
         mechanism is not eligible — the same never-ineligible
-        guard the flip enforces for v0)."""
-        return [name for name in (
+        guard the flip enforces for v0).
+
+        THE ATTEMPT-NAME LAW (s29-closeout's find, measured on
+        the whole harvest): the snapshot is keyed by the ATTEMPT
+        names the cascade brackets journal (the learner folds
+        attempt rows), and the portfolio's fn name
+        (source_portfolio) diverges from its attempt name
+        (source_candidate_portfolio) — ranking the fn spelling
+        made rank() fall to the GLOBAL prior for v1's own
+        choice (all 18,225 harvest reasons read "no
+        observations (prior)"; benign THERE only because the
+        fallback ordering happened to coincide with the keyed
+        one — measured 18,225/18,225, never presumed — and NOT
+        benign under v2's rates, where the global prior ranks
+        combination_search over the portfolio). The eligible
+        set therefore carries ATTEMPT names: rank() reads the
+        measured entries, and the journaled choice/eligible
+        vocabulary joins the attempts, the replay, and the
+        learner in one spelling."""
+        alias = {
+            "empty_side_fragment": "empty_side_fragment",
+            "docs_union": "docs_union",
+            "list_union": "list_union",
+            "combination_search": "combination_search",
+            "source_portfolio": "source_candidate_portfolio",
+        }
+        return [alias[name] for name in (
             "empty_side_fragment", "docs_union", "list_union",
             "combination_search", "source_portfolio",
         ) if self._v0_cascade_fn(name) is not None]
