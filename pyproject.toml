@@ -55,6 +55,12 @@ capybase = "capybase.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# M11-2: the shipped policy artifact travels with the package —
+# without this, a built wheel omits the JSON and the zero-env
+# default degrades on install (the editable install masks it)
+[tool.setuptools.package-data]
+capybase = ["policy_snapshot_shipped.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
