@@ -13282,22 +13282,31 @@ class Orchestrator:
                 _uv_family = "string"
         _lines0 = spliced.split("\n")
 
-        def _local_gate(v: str) -> bool:
+        def _local_gate(v: str, hit_line: int) -> bool:
             """THE LOCAL GATE (M12-1's doctrine, corrected by the S30-17
-            live replication): the TARGETED family is eliminated in the
+            live replication): the TARGETED instance is eliminated in the
             variant — not whole-buffer parse cleanliness, which a
             PRE-EXISTING defect elsewhere in the file (sklearn-0005's
             original carries an unterminated string at ~3164, outside
             every conflict block) would veto while the unit's own local
-            repair is correct. The FULL gate is the loop's validators
+            repair is correct. A LATER instance of the same family (also
+            pre-existing, downstream of the repaired one) does not veto
+            either — the rescan must come back clean OR strictly past
+            the repaired line. The FULL gate is the loop's validators
             downstream — with the pre-existing-error excuse judging the
             inherited defects."""
-            if _uv_family == "closer":
-                return _python_find_mismatched_closer_line(v) is None
-            return _python_find_unterminated_string_line(v) is None
+            _rescan = (
+                _python_find_mismatched_closer_line(v)
+                if _uv_family == "closer"
+                else _python_find_unterminated_string_line(v))
+            return _rescan is None or _rescan[0] > hit_line
 
+        _uv_hit_line = (
+            _python_find_mismatched_closer_line(spliced)[0]
+            if _uv_family == "closer"
+            else (_python_find_unterminated_string_line(spliced) or (0,))[0])
         for v in variants:
-            if not _local_gate(v):
+            if not _local_gate(v, _uv_hit_line):
                 continue
             _lines1 = v.split("\n")
             if len(_lines1) != len(_lines0):

@@ -283,3 +283,56 @@ def test_unit_variant_injection_captured():
         "family": "closer", "changed_lines": [5], "region": [2, 3]}]
     out = _f._render(fun, None)
     assert "[unit-variants] injected=1 freeze_declined=1" in out
+
+
+def test_result_pattern_events_all_in_funnel_vocabulary():
+    """S30-17b: THE SYSTEMATIC VOCABULARY PIN — the funnel went blind to
+    a new mechanism's events three times (beam, injection, fall-through)
+    because coverage was add-hoc. The rule now: every orchestrator event
+    whose name carries a RESULT pattern (applied/declined/rescued/
+    engaged/injected/retargeted/succeeded/error) is either in the
+    funnel's vocabulary or on the explicit non-funnel allowlist (the
+    takeover/adjudication/portfolio internals the funnel deliberately
+    does not stage). Adding a mechanism event without covering it fails
+    HERE first."""
+    import re
+    from pathlib import Path
+    import importlib.util
+    orch_src = (Path(__file__).resolve().parent.parent
+                / "src" / "capybase" / "orchestrator.py").read_text()
+    emitted = sorted(set(re.findall(
+        r'journal\.emit\(\s*\n?\s*"([a-z_0-9]+)"', orch_src)))
+    spec = importlib.util.spec_from_file_location(
+        "af_vocab", Path(__file__).resolve().parent.parent
+        / "scripts" / "attribution_funnel.py")
+    af = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(af)
+    #: Events with result-pattern names that the funnel deliberately
+    #: does NOT stage (portfolio/adjudication/takeover internals —
+    #: their outcomes surface through the case row and the rescue
+    #: stages). Anything new must JOIN THE FUNNEL, not this list.
+    NON_FUNNEL_ALLOWLIST = {
+        "alternation_collapse_applied", "asymmetry_takeover_declined",
+        "cascade_mechanism_error", "causal_validation_error",
+        "closure_declined", "combination_declined",
+        "comment_fast_path_applied", "defer_to_ladder_declined",
+        "defer_to_ladder_engaged", "defer_to_ladder_error",
+        "defer_to_ladder_rescued", "era_election_engaged",
+        "f1_tier2_adjudication_declined", "f1_tier2_side_build_declined",
+        "gate_judge_unavailable", "inject_arbitration_declined",
+        "phase1_fast_path_declined", "semantic_assurance_error",
+        "side_takeover_rescue_declined", "strictness_declined",
+        "tree_absent_trigger_declined", "true_side_portfolio_declined",
+        "whole_side_repair_declined",
+    }
+    result_pat = re.compile(
+        r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"
+        r"|_succeeded|_error)$")
+    missing = [
+        e for e in emitted
+        if result_pat.search(e)
+        and e not in af._FUNNEL_EVENTS
+        and e not in NON_FUNNEL_ALLOWLIST]
+    assert missing == [], (
+        f"result-pattern events missing from the funnel vocabulary (and "
+        f"not allowlisted): {missing}")

@@ -56,6 +56,19 @@ _FUNNEL_EVENTS = {
     "mismatch_closer_retargeted",
     "hunk_substitution_applied", "hunk_substitution_declined",
     "unit_variant_injected", "unit_variant_freeze_declined",
+    "beam_fallthrough_round",
+    "string_close_applied", "string_close_declined",
+    "triple_quote_applied", "triple_quote_declined",
+    "rename_rung_applied", "rename_rung_declined",
+    "expected_token_applied", "exptok_declined",
+    "indblock_declined", "indented_block_applied",
+    "paren_closer_applied", "parenclose_declined",
+    "tree_absent_deletion_applied", "symbol_inject_applied",
+    "signature_injection_applied", "signature_injection_declined",
+    "exact_reuse_applied", "micro_cegis_succeeded",
+    "causal_repair_succeeded", "causal_repair_error",
+    "causal_repair_model_error", "repair_rung_error",
+    "gate_pass_cache_rescued", "gate_pass_cache_declined",
 }
 
 
@@ -99,6 +112,7 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
             "retargets": [],
         },
         "unit_variants": {"injected": [], "freeze_declined": []},
+        "rung_events": [],
         "candidate_changed": False,
         "terminal_stage": "",
         "terminal_reason": "",
@@ -232,6 +246,15 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
             if not fun["terminal_reason"]:
                 fun["terminal_reason"] = (
                     f"{et}: " + json.dumps(p)[:160])
+        else:
+            # S30-17b: the GENERIC rung capture — any vocabulary member
+            # not specially handled above still shows (the funnel never
+            # again goes blind to a repair attempt it knows by name).
+            if et in _FUNNEL_EVENTS:
+                fun["rung_events"].append(
+                    {"event": et,
+                     "head": (p.get("reason") or p.get("line")
+                              or p.get("cmd") or "")})
         # a re-gate is any tests_finished AFTER a repair round began
         if (et == "tests_finished" and fun["model_repair"]["rounds"]
                 and not p.get("passed")):
@@ -262,13 +285,6 @@ def _derive_terminal_stage(fun: dict) -> None:
     if not failures:
         fun["terminal_stage"] = "no_gate_failure"
         return
-    uv = fun["unit_variants"]
-    if uv["injected"] or uv["freeze_declined"]:
-        out.append(f"   [unit-variants] injected={len(uv['injected'])} "
-                   f"freeze_declined={len(uv['freeze_declined'])}")
-        for inj in uv["injected"][:2]:
-            out.append(f"      injected: {inj['provenance']} "
-                       f"({inj['candidate_id']})")
     mr = fun["model_repair"]
     if fun.get("repaired"):
         fun["terminal_stage"] = "model_repair_succeeded"
@@ -355,6 +371,11 @@ def _render(fun: dict, row: dict | None) -> str:
         out.append(f"   [cluster @{c['seq']}] roots={c['roots']} "
                    f"files={c['files']} edits={c['edits']} "
                    f"symbols={c['symbols']} coalesced={c['coalesced']}")
+    if fun["rung_events"]:
+        heads = ", ".join(f"{r['event']}:{r['head']}" for r in
+                          fun["rung_events"][:4])
+        out.append(f"   [rung-events] {heads}"
+                   + (" ..." if len(fun["rung_events"]) > 4 else ""))
     uv = fun["unit_variants"]
     if uv["injected"] or uv["freeze_declined"]:
         out.append(f"   [unit-variants] injected={len(uv['injected'])} "
