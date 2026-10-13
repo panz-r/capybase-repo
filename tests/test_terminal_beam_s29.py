@@ -138,6 +138,46 @@ def test_routing_declines_an_unchanged_assembly_the_gate_rejects(
     assert orch.journal.events[2][1]["reason"] == "unchanged_assembly"
 
 
+def test_routing_feeds_the_assembly_gate_failures_to_the_rounds(
+        monkeypatch):
+    """S30-21b: the assembly-pass pre-check's gate failures are the
+    LIVE diagnostics of the exact buffer the rounds repair — the stale
+    escalated splice diagnostics must not lead the rungs (sklearn-0005:
+    the assembly's actual defect is duplicate_definition while the
+    escalated failures still say mismatched-closer)."""
+    orch = _orch()
+    substrate = [(_unit(), _cand("x\n", "c0"))]
+    _gate_failure = SimpleNamespace(
+        validator="duplicate_definition",
+        message="variable 't' defined more than once")
+
+    def _verify_file(*a, **k):
+        return SimpleNamespace(passed=False,
+                               hard_failures=[_gate_failure])
+
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    captured = {}
+
+    def _wf(self, path, accepted, original, failures, **k):
+        captured["failures"] = failures
+        return None
+
+    monkeypatch.setattr(Orchestrator, "_whole_file_repair", _wf)
+    escalated = [SimpleNamespace(validator="syntax",
+                                 message="mismatched closer")]
+    assert orch._terminal_beam_rescue("src/m.py", substrate,
+                                      escalated) is None
+    # the union: the gate's LIVE failure leads; the stale escalated
+    # diagnostic follows (deduped)
+    assert captured["failures"][0] is _gate_failure
+    assert captured["failures"][1:] == escalated
+    kinds = [e[0] for e in orch.journal.events]
+    assert kinds == ["terminal_beam_engaged",
+                     "beam_assembly_gate_declined",
+                     "terminal_beam_declined"]
+    assert orch.journal.events[2][1]["reason"] == "no_rung_applied"
+
+
 def test_routing_revalidates_the_beam_output(monkeypatch):
     """The arms' doctrine at the boundary: a CHANGED assembly that fails
     the whole-file gate does not rescue — the beam's internal gating is

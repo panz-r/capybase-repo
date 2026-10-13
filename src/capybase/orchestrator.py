@@ -3742,6 +3742,21 @@ def _try_deterministic_pystring_repair(
         spliced = _resolved_buffer(original, accepted)
     except Exception:  # noqa: BLE001 - splice may fail on bad spans
         return None, "splice_exception"
+    # S30-21b: THE SEAM GUARD — an ORPHANED delimiter (the conflict
+    # boundary cut the docstring OPENER; the closer survives
+    # downstream) also reads as "unterminated string", but this rung's
+    # closer-append SWALLOWS the file tail — the destructive variant
+    # the S30-21b live-failure wiring exposed. When a standalone-
+    # delimiter insertion parses, the defect is seam-shaped: decline,
+    # and the seam-delimiter rung (later in the fall-through) inserts
+    # the MATCHED delimiter instead.
+    import ast as _ast_sg
+    try:
+        _ast_sg.parse(spliced)
+    except SyntaxError as _sg_exc:
+        if _python_seam_delimiter_variants(
+                spliced, getattr(_sg_exc, "lineno", None) or 1):
+            return None, "seam_shaped"
     detected = None
     import re as _re
     for f in failures:
@@ -13247,7 +13262,27 @@ class Orchestrator:
                 step_index=self.step, path=path)
             return substrate
         _round_substrate = substrate
-        _round_failures = failures
+        # S30-21b: the assembly-pass pre-check's gate failures are the
+        # LIVE diagnostics of the exact buffer the rounds repair — the
+        # escalated units' splice diagnostics are STALE against it
+        # (sklearn-0005: the escalated failures still say
+        # mismatched-closer at the splice while the assembly's actual
+        # defect is duplicate_definition at 2763). The rungs must see
+        # the assembly's own defects; the gate's failures lead.
+        _gate_failures = (
+            list(_ap_val.hard_failures)
+            if (_ap_val is not None and not _ap_val.passed
+                and (_ap_val.hard_failures or []))
+            else [])
+        _round_failures = (
+            _gate_failures
+            + [f for f in failures
+               if (getattr(f, "validator", ""),
+                   getattr(f, "message", "")) not in {
+                       (getattr(g, "validator", ""),
+                        getattr(g, "message", ""))
+                       for g in _gate_failures}]
+            if _gate_failures else failures)
         for _round in (1, 2):
             try:
                 beam = self._whole_file_repair(
@@ -13432,10 +13467,14 @@ class Orchestrator:
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id)
             return None
         _saw_any = False
+        _skipped_empty = 0
+        _skipped_reroll = 0
         for _tp_cand in _fresh or []:
             if not (_tp_cand.resolved_text or "").strip():
+                _skipped_empty += 1
                 continue
             if _whitespace_equal(_tp_cand.resolved_text, _own):
+                _skipped_reroll += 1
                 continue
             _saw_any = True
             if not python_fragment_parses(_tp_cand.resolved_text):
@@ -13472,7 +13511,9 @@ class Orchestrator:
             self.journal.emit(
                 "typed_plan_declined",
                 {"unit_id": unit.unit_id,
-                 "reason": "no_fresh_candidate"},
+                 "reason": "no_fresh_candidate",
+                 "empty_returns": _skipped_empty,
+                 "reroll_returns": _skipped_reroll},
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id)
         else:
             self.journal.emit(

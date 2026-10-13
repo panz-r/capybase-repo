@@ -183,14 +183,19 @@ def test_own_defect_engages_and_engine_error_declines(tmp_path):
 
 def test_reroll_only_declines_no_fresh_candidate(tmp_path):
     """A whitespace-equal resubmission is a reroll — not a fresh
-    candidate (the shatter rescue's anti-reroll law, S28-259.2)."""
+    candidate (the shatter rescue's anti-reroll law, S28-259.2). The
+    S30-21b detail: empty and reroll returns are counted separately
+    (M12-2's negative entries need the distinction)."""
     orch = _orch(tmp_path, "tp-reroll")
-    orch.resolution_engine = _Engine(results=[_cand(OWN_DEFECT + "\n")])
+    orch.resolution_engine = _Engine(results=[
+        _cand("", "c-empty"), _cand(OWN_DEFECT + "\n", "c-reroll")])
     orch.verification = _Ver(passed=True)
     got, _, _ = _run(orch, _cand(OWN_DEFECT))
     assert got is None
     declined = _events(orch, "typed_plan_declined")
     assert declined and declined[0]["reason"] == "no_fresh_candidate"
+    assert declined[0]["empty_returns"] == 1
+    assert declined[0]["reroll_returns"] == 1
 
 
 def test_still_defective_candidate_declines(tmp_path):
