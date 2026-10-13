@@ -13213,9 +13213,14 @@ class Orchestrator:
                 repo_root=str(self.git.repo), whole_text=_ap_before)
         except Exception:  # noqa: BLE001 — best-effort
             _ap_val = None
+        # STRICTLY the syntax validator: cargo build failures arrive as
+        # validator="syntax" (detail.source="whole_file_build") and are
+        # re-verified by verify_file's cargo branch, so they stay
+        # eligible; validator="build_test" (the python harness build)
+        # is deliberately EXCLUDED — verify_file never re-runs it, and
+        # its failures live in file-level validation, never per-unit.
         _ap_syntax_only = all(
             "syntax" in (getattr(f, "validator", "") or "").lower()
-            or getattr(f, "validator", "") == "build_test"
             for f in failures)
         if (_ap_val is not None and _ap_val.passed and _ap_syntax_only):
             self.journal.emit(
@@ -19763,6 +19768,12 @@ class Orchestrator:
                                 {"path": path, "line": _sc_line,
                                  "gate_still_fails": True,
                                  "variants_tried": len(_sc_variants)},
+                                step_index=self.step, path=path)
+                        else:
+                            self.journal.emit(
+                                "string_close_declined",
+                                {"path": path, "line": _sc_line,
+                                 "reason": "no_variants"},
                                 step_index=self.step, path=path)
                 except Exception as _sc_exc:  # noqa: BLE001 — best-effort
                     try:

@@ -115,9 +115,13 @@ def test_beam_declines_safely_when_no_rung_applies(tmp_path):
     broken = "def f(x):\n    return oops_undefined\n"   # parses clean
     substrate = _substrate("a.py", "python", broken, broken,
                            (broken, broken, broken))
+    # a REAL content-family validator (pyright flags the undefined
+    # name; py_compile passes it) — the exact laundering class the
+    # syntax-family scoping exists to block
     failures = [VerificationFailure(
-        validator="execution", severity="error",
-        message="NameError: name 'oops_undefined' is not defined",
+        validator="lsp_diagnostics", severity="error",
+        message='pyright: "oops_undefined" is not defined '
+                '(reportUndefinedVariable)',
         detail={})]
     beam = orch._terminal_beam_rescue("a.py", substrate, failures)
     assert beam is None

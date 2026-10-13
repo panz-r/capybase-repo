@@ -111,7 +111,7 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
         "terminal_rescue": {
             "arms_declined": [], "rescued_by": "",
             "rungs_applied": [], "rungs_declined": [],
-            "retargets": [],
+            "retargets": [], "assembly_pass": False,
         },
         "unit_variants": {"injected": [], "freeze_declined": []},
         "rung_events": [],
@@ -165,6 +165,12 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                 "arm": p.get("arm"), "reason": (p.get("reason") or "")[:80]})
         elif et == "terminal_path_rescued":
             fun["terminal_rescue"]["rescued_by"] = "arms"
+        elif et == "beam_assembly_pass":
+            # S30-20: the assembly-pass rescue — the substrate itself
+            # passed the gate (skeleton-noise per-unit failures); the
+            # caller still emits terminal_beam_rescued, so rescued_by
+            # stays "beam" — this records WHICH beam path rescued.
+            fun["terminal_rescue"]["assembly_pass"] = True
         elif et == "terminal_beam_rescued":
             fun["terminal_rescue"]["rescued_by"] = "beam"
         elif et in ("side_pick_applied", "mismatch_closer_applied",
@@ -360,11 +366,12 @@ def _render(fun: dict, row: dict | None) -> str:
                    f"declined={det.get('declined')}")
     tr = fun["terminal_rescue"]
     if (tr["arms_declined"] or tr["rungs_applied"] or tr["rungs_declined"]
-            or tr["retargets"]):
+            or tr["retargets"] or tr["assembly_pass"]):
         arms = ", ".join(f"{a['arm']}:{a['reason']}"
                          for a in tr["arms_declined"][:3])
         out.append(f"   [terminal-rescue] arms_declined=[{arms}] "
-                   f"rungs_applied={tr['rungs_applied'] or '-'}")
+                   f"rungs_applied={tr['rungs_applied'] or '-'}"
+                   + (" assembly_pass=1" if tr["assembly_pass"] else ""))
         for rt in tr["retargets"][:2]:
             out.append(f"      retarget {rt['from_line']} -> {rt['to_line']}")
         for rd in tr["rungs_declined"][:3]:

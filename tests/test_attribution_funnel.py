@@ -263,6 +263,26 @@ def test_terminal_rescue_retarget_captured():
     assert "retarget 1936 -> 1941" in out
 
 
+def test_assembly_pass_rescue_attributed_to_beam():
+    """S30-20b: the assembly-pass rescue (the substrate itself passed the
+    gate; the per-unit failures were skeleton noise) must attribute to
+    the BEAM — the caller emits terminal_beam_rescued on the non-None
+    return — and the funnel must record WHICH beam path rescued (the
+    rung-based rescue and the assembly-pass rescue both say "beam"; only
+    the assembly_pass flag separates them)."""
+    events = [
+        _ev(4, "terminal_beam_engaged", path="a.py", substrate_units=2),
+        _ev(5, "beam_assembly_pass", path="a.py"),
+        _ev(6, "terminal_beam_rescued", path="a.py"),
+    ]
+    fun = _f.build_funnel("synthetic-assembly-pass", events)
+    assert fun["terminal_rescue"]["rescued_by"] == "beam"
+    assert fun["terminal_rescue"]["assembly_pass"] is True
+    assert fun["terminal_stage"] == "terminal_beam_rescued"
+    out = _f._render(fun, None)
+    assert "assembly_pass=1" in out
+
+
 def test_unit_variant_injection_captured():
     """S30-16b: the unit-level variant injection is a funnel stage — the
     injected candidates and the FREEZE declines carry (the freeze events
