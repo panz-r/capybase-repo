@@ -272,6 +272,11 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
     region) — the negative entry's regression contract."""
     atts = [a for a in entry["attempts"] if a["rung"] == "unit_variant"]
     if not atts:
+        # S30-25: the file-scoped beam family replays from the
+        # substrate snapshot; anything else is honestly out of scope
+        if any(a["rung"] in ("terminal_beam", "assembly_pass")
+               for a in entry["attempts"]):
+            return replay_beam_entry(entry, session_dir)
         return {"entry": entry["entry_id"], "verdict": "unreplayable_family"}
     resolved = (session_dir / "final"
                 / ("resolved-" + entry["path"].replace("/", "__")))
@@ -364,6 +369,146 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
     return {"entry": entry["entry_id"], "verdict": "diverged",
             "recorded": _shape(recorded),
             "observed": _shape(observed)}
+
+
+def replay_beam_entry(entry: dict, session_dir: Path) -> dict:
+    """THE FILE-SCOPED REPLAY (S30-25): the beam family, from the
+    SUBSTRATE SNAPSHOT persisted at engagement. The reconstruction is
+    the snapshot's own record (the (unit, candidate-text) pairs, the
+    original worktree text, the escalated failures, the stage sides
+    the side-pick rung saw — replayed via a recorded-sides shim on
+    `_micro_stage_sides`, since the throwaway repo carries no
+    conflict); the re-run is the REAL `_terminal_beam_rescue` (the
+    full chain: the assembly-pass pre-check, the two rounds, the
+    gate). THE CONTRACT: the terminal outcome reproduces (rescued, or
+    declined for the recorded reason) AND the rung decline reasons
+    match as a multiset."""
+    snap_path = (session_dir / "final" / "debug"
+                 / ("beam_" + entry["path"].replace("/", "_"))
+                 / "substrate.json")
+    if not snap_path.exists():
+        return {"entry": entry["entry_id"],
+                "verdict": "missing_material"}
+    try:
+        snap = json.loads(snap_path.read_text(errors="replace"))
+    except (json.JSONDecodeError, OSError):
+        return {"entry": entry["entry_id"],
+                "verdict": "missing_material"}
+
+    from capybase.conflict_model import (
+        CandidateResolution as _CR,
+        ConflictSide as _CS,
+        ConflictUnit as _CU,
+    )
+    from capybase.verification import VerificationFailure as _VF
+
+    substrate = []
+    for pair in snap.get("substrate") or []:
+        u = _CU(
+            session_id="replay", step_index=1, path=entry["path"],
+            language=snap.get("language") or "python",
+            unit_id=pair.get("unit_id") or (entry["path"] + ":0"),
+            unit_kind=("text_marker_block" if pair.get("marker_span")
+                       else "whole_file"),
+            marker_span=tuple(pair["marker_span"])
+            if pair.get("marker_span") else None,
+            base=_CS(label="BASE", text=""),
+            current=_CS(label="CURRENT_UPSTREAM_SIDE", text=""),
+            replayed=_CS(label="REPLAYED_COMMIT_SIDE", text=""),
+            original_worktree_text=snap.get(
+                "original_worktree_text") or "")
+        c = _CR(
+            candidate_id=(pair.get("unit_id") or "u") + ":replay",
+            unit_id=u.unit_id,
+            model_name=pair.get("model_name") or "replay",
+            prompt_version="replay",
+            resolved_text=pair.get("candidate_text") or "")
+        substrate.append((u, c))
+    if not substrate:
+        return {"entry": entry["entry_id"],
+                "verdict": "missing_material"}
+    failures = [
+        _VF(validator=f.get("validator", "") or "syntax",
+            severity="error", message=f.get("message", "") or "",
+            detail={})
+        for f in (snap.get("escalated_failures") or []) if f.get("message")]
+
+    orch = _replay_orch()
+    _sides = snap.get("micro_stage_sides") or {}
+    _rec_sides = ({
+        k: v for k, v in (("current", _sides.get("current", "")),
+                          ("replayed", _sides.get("replayed", "")))
+        if v}, _sides.get("base", ""))
+
+    def _shimmed_sides(_path, _s=_rec_sides):
+        return _s
+
+    _orig_sides = orch._micro_stage_sides
+    orch._micro_stage_sides = _shimmed_sides
+    _ev_before = len(orch.journal.read_events())
+    try:
+        got = orch._terminal_beam_rescue(
+            entry["path"], substrate, failures)
+    finally:
+        orch._micro_stage_sides = _orig_sides
+    new_events = orch.journal.read_events()[_ev_before:]
+    beam_events = [
+        e for e in new_events
+        if e.event_type in ("terminal_beam_declined",
+                            "terminal_beam_rescued",
+                            "seam_delimiter_declined",
+                            "mismatch_closer_declined",
+                            "string_close_declined",
+                            "dup_eradication_declined",
+                            "beam_assembly_gate_declined",
+                            "beam_assembly_pass")]
+    observed_final = next(
+        (e.payload.get("reason") for e in reversed(beam_events)
+         if e.event_type == "terminal_beam_declined"), None)
+    # the caller (not the rescue itself) emits terminal_beam_rescued in
+    # production — the replay calls the rescue directly, so the RETURN
+    # is the rescue signal here
+    observed_rescued = (got is not None) or any(
+        e.event_type in ("terminal_beam_rescued", "beam_assembly_pass")
+        for e in beam_events)
+    recorded_final = next(
+        (a.get("reason") for a in reversed(entry["attempts"])
+         if a["rung"] == "terminal_beam" and a["outcome"] == "declined"),
+        None)
+    recorded_rescued = any(
+        a["outcome"] == "applied" and a["rung"] in ("terminal_beam",
+                                                    "assembly_pass")
+        for a in entry["attempts"])
+    # the rung-reason multiset: the PER-RUNG declines only (the
+    # terminal outcome compares separately as the final)
+    observed_reasons = sorted(
+        f"{e.event_type}:{(e.payload.get('reason') or '')}"
+        for e in beam_events
+        if e.event_type != "terminal_beam_declined")
+    recorded_reasons = sorted(
+        f"{_rung_event_name(a['rung'], a['outcome'])}:{a.get('reason', '')}"
+        for a in entry["attempts"]
+        if a["rung"] in ("seam_delimiter", "mismatch_closer",
+                         "string_close", "dup_eradication",
+                         "assembly_pass")
+        and a["outcome"] == "declined")
+    ok = (got is not None) == recorded_rescued and (
+        observed_rescued == recorded_rescued
+        and (recorded_rescued or observed_final == recorded_final))
+    return {"entry": entry["entry_id"],
+            "verdict": "reproduced" if ok else "diverged",
+            "recorded_final": recorded_final,
+            "observed_final": observed_final,
+            "recorded_rescued": recorded_rescued,
+            "observed_rescued": observed_rescued,
+            "rung_reasons_match": (
+                observed_reasons == recorded_reasons)}
+
+
+def _rung_event_name(rung: str, outcome: str) -> str:
+    name = f"{rung}_{'applied' if outcome == 'applied' else 'declined'}"
+    return {"assembly_pass_declined": "beam_assembly_gate_declined",
+            "assembly_pass_applied": "beam_assembly_pass"}.get(name, name)
 
 
 def _render_summary(entries: list[dict]) -> str:

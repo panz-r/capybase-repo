@@ -270,7 +270,9 @@ def test_replay_missing_material_and_unreplayable(tmp_path):
     assert _m.replay_entry(
         entries2[0], root2 / "synthetic-freeze" / "s1")["verdict"] == (
         "missing_material")
-    # a file-scoped entry (the beam family) is honestly out of scope
+    # a file-scoped BEAM entry WITHOUT a snapshot is the new honest
+    # class (S30-25: the beam family replays from the snapshot); an
+    # arms-only entry remains unreplayable_family
     file_root = _session(tmp_path / "c", "synthetic-file", "s2", [
         {"event_type": "terminal_beam_declined", "path": "a.py",
          "payload": {"reason": "no_rung_applied"}}])
@@ -278,7 +280,161 @@ def test_replay_missing_material_and_unreplayable(tmp_path):
     assert fe["scope"] == "file"
     assert _m.replay_entry(
         fe, file_root / "synthetic-file" / "s2")["verdict"] == (
+        "missing_material")
+    arms_root = _session(tmp_path / "d", "synthetic-arms", "s3", [
+        {"event_type": "terminal_arms_declined", "path": "a.py",
+         "payload": {"arm": "pystring", "reason": "not_string_failure"}}])
+    ae = _m.build_corpus([arms_root])[0]
+    assert _m.replay_entry(
+        ae, arms_root / "synthetic-arms" / "s3")["verdict"] == (
         "unreplayable_family")
+
+
+# ---------------------------------------------------------------------------
+# S30-25: the substrate snapshot + the file-scoped (beam) replay
+# ---------------------------------------------------------------------------
+
+_DUP_ORIGINAL = ("import numpy as np\n"
+                 "transformed = np.asarray(X)\n"
+                 "\n"
+                 "def predict(m):\n"
+                 "    return m\n")
+_DUP_ASSEMBLY = ("import numpy as np\n"
+                 "transformed = np.asarray(X)\n"
+                 "transformed = np.asarray(X, dtype=float)\n"
+                 "\n"
+                 "def predict(m):\n"
+                 "    return m\n")
+
+
+def test_beam_engagement_persists_the_substrate_snapshot(tmp_path):
+    """The snapshot lands through the _dump_conflict_bundles channel
+    (best-effort instrumentation): the (unit, candidate-text) pairs,
+    the original worktree text, the escalated failures, and the stage
+    sides — the exact material the file-scoped replay needs."""
+    import json as _json
+    orch = _m._replay_orch()
+    from capybase.conflict_model import (
+        CandidateResolution as _CR,
+        ConflictSide as _CS,
+        ConflictUnit as _CU,
+    )
+    from capybase.verification import VerificationFailure as _VF
+    unit = _CU(
+        session_id="replay", step_index=1, path="a.py",
+        language="python", unit_id="a.py:1:0", unit_kind="whole_file",
+        marker_span=None,
+        base=_CS(label="BASE", text=""),
+        current=_CS(label="CURRENT_UPSTREAM_SIDE", text=_DUP_ASSEMBLY),
+        replayed=_CS(label="REPLAYED_COMMIT_SIDE", text=_DUP_ASSEMBLY),
+        original_worktree_text=_DUP_ORIGINAL)
+    cand = _CR(candidate_id="c", unit_id=unit.unit_id, model_name="m",
+               prompt_version="v", resolved_text=_DUP_ASSEMBLY)
+    orch._terminal_beam_rescue(
+        "a.py", [(unit, cand)],
+        [_VF(validator="syntax", severity="error",
+             message="SyntaxError: invalid syntax (at line 2)",
+             detail={})])
+    snap_path = (orch.paths.final / "debug" / "beam_a.py"
+                 / "substrate.json")
+    assert snap_path.exists(), "the snapshot must persist at engagement"
+    snap = _json.loads(snap_path.read_text())
+    assert snap["path"] == "a.py" and snap["language"] == "python"
+    assert snap["original_worktree_text"] == _DUP_ORIGINAL
+    assert snap["substrate"][0]["candidate_text"] == _DUP_ASSEMBLY
+    assert snap["substrate"][0]["unit_id"] == "a.py:1:0"
+    assert snap["escalated_failures"][0]["validator"] == "syntax"
+    assert "micro_stage_sides" in snap
+
+
+def _beam_flight(tmp_path, *, assembly, original, recorded_rescued,
+                 tamper_reason=None):
+    """A synthetic flight with a HAND-BUILT substrate snapshot (the
+    writer is pinned separately) plus the journal record of the beam's
+    own verdict, for the replay to reproduce or diverge against."""
+    import json as _json
+    # the record must carry the FULL real event set the chain emits
+    # (the gate decline, the seam decline on the parsing assembly, the
+    # dup verdict, the terminal outcome) — the replay compares multisets
+    events = [
+        {"event_type": "beam_assembly_gate_declined",
+         "path": "a.py",
+         "payload": {"failures": [
+             ["duplicate_definition",
+              "line 3: variable 'transformed' defined more than "
+              "once"]]}},
+        {"event_type": "seam_delimiter_declined", "path": "a.py",
+         "payload": {"reason": "assembly_parses"}},
+    ]
+    if recorded_rescued:
+        events.append(
+            {"event_type": "terminal_beam_rescued", "path": "a.py",
+             "payload": {}})
+    else:
+        events.append(
+            {"event_type": "dup_eradication_declined", "path": "a.py",
+             "payload": {"reason": tamper_reason
+                         or "semantic_divergence"}})
+        events.append(
+            {"event_type": "terminal_beam_declined", "path": "a.py",
+             "payload": {"reason": tamper_reason or "no_rung_applied"}})
+    root = _session(tmp_path, "synthetic-beam", "s1", events)
+    snap_dir = (root / "synthetic-beam" / "s1" / "final" / "debug"
+                / "beam_a.py")
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    snap_dir.joinpath("substrate.json").write_text(_json.dumps({
+        "path": "a.py", "language": "python",
+        "original_worktree_text": original,
+        "substrate": [{"unit_id": "a.py:1:0", "marker_span": None,
+                       "candidate_text": assembly,
+                       "model_name": "m", "provenance": "plain_llm"}],
+        "escalated_failures": [
+            {"validator": "syntax",
+             "message": "SyntaxError: invalid syntax (at line 2)"}],
+        "micro_stage_sides": {"current": "", "replayed": "",
+                              "base": ""},
+    }))
+    return root
+
+
+def test_beam_replay_reproduces_the_dup_rescue(tmp_path):
+    """The POSITIVE direction: the kept-base duplicate assembly — the
+    replay's real beam (assembly-pass gate decline -> the S30-21b
+    wiring -> the S30-22 eradication) RESCUES, reproducing the
+    record."""
+    root = _beam_flight(tmp_path, assembly=_DUP_ASSEMBLY,
+                        original=_DUP_ORIGINAL, recorded_rescued=True)
+    entries = _m.build_corpus([root])
+    assert any(a["rung"] == "terminal_beam" for a in entries[0]["attempts"])
+    r = _m.replay_entry(entries[0], root / "synthetic-beam" / "s1")
+    assert r["verdict"] == "reproduced", r
+    assert r["observed_rescued"] is True and r["recorded_rescued"] is True
+
+
+def test_beam_replay_reproduces_the_divergence_decline(tmp_path):
+    """The NEGATIVE direction (the gold): the two fresh-and-different
+    copies — the replay's dup rung declines semantic_divergence and the
+    beam declines no_rung_applied, both matching the record; a tampered
+    final reason diverges."""
+    diverged = _DUP_ORIGINAL.replace(
+        "transformed = np.asarray(X)\n",
+        "transformed = asarray(X)\ntransformed = csr_matrix(X)\n")
+    root = _beam_flight(tmp_path, assembly=diverged,
+                        original=_DUP_ORIGINAL, recorded_rescued=False)
+    entries = _m.build_corpus([root])
+    r = _m.replay_entry(entries[0], root / "synthetic-beam" / "s1")
+    assert r["verdict"] == "reproduced", r
+    assert r["observed_final"] == "no_rung_applied"
+    assert r["rung_reasons_match"] is True
+    # the tampered record diverges
+    root2 = _beam_flight(tmp_path / "b", assembly=diverged,
+                         original=_DUP_ORIGINAL, recorded_rescued=False,
+                         tamper_reason="gate_rejects")
+    entries2 = _m.build_corpus([root2])
+    r2 = _m.replay_entry(entries2[0], root2 / "synthetic-beam" / "s1")
+    assert r2["verdict"] == "diverged"
+    assert r2["recorded_final"] == "gate_rejects"
+    assert r2["observed_final"] == "no_rung_applied"
 
 
 def test_render_summary_covers_reasons_and_failure_heads(tmp_path):
