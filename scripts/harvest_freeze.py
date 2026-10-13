@@ -113,10 +113,17 @@ def build_manifest(root: Path, provider_name: str) -> dict:
             "model": provider.get("model", ""),
         },
         "posture": {
-            "adaptive_routing": "ON (default; kill switch "
-                                "CAPYBASE_ADAPTIVE_ROUTING=0)",
-            "authoritative_policy": "frozen v0",
-            "v1": "SHADOW, frozen (this snapshot; NO "
+            # M11-1: the switch is RETIRED — the learned tier
+            # dispatches when a valid snapshot is loaded (the
+            # shipped artifact is the zero-env default; the
+            # CAPYBASE_POLICY_V1_SNAPSHOT override is the experiment
+            # posture); v0 is the degradation tier
+            "adaptive_routing": "PROMOTED (the switch retired; "
+                                "learned dispatch on a valid "
+                                "snapshot, v0 the degradation tier)",
+            "authoritative_policy": "learned tier (dispatched); "
+                                    "v0 the degradation tier",
+            "v1": "AUTHORITATIVE (this snapshot; NO "
                   "within-run retraining)",
             "counterfactual_exploration":
                 "ON (CAPYBASE_COUNTERFACTUAL_SHADOW=1; "

@@ -92,7 +92,7 @@ def test_budget_exhaustion_beats_everything_and_never_accepts(
     git(repo, "checkout", "-q", "feat")
     cfg = _config(tmp_path)
     cfg.budget.model_calls = 0
-    r = _drive(repo, cfg, routing="1")
+    r = _drive(repo, cfg)
     assert r.escalated is True
     stops = [e["payload"] for e in _events(r)
              if e["event_type"] == "stop_decision"]

@@ -1,7 +1,8 @@
 """M10-5 (S29-355's registration): POLICY v0 AUTHORITATIVE
 with legacy fallback — v0 chooses the next mechanism on a
-fresh resolve; CAPYBASE_ADAPTIVE_ROUTING=0 is the true
-fixed-pipeline fallback; cannot-choose / error / unsupported
+fresh resolve (M11-1: the switch is RETIRED — the
+learned tier dispatches on a valid snapshot; the OFF world
+is the whole-flip guard's exception behavior).; cannot-choose / error / unsupported
 state fall back to the remaining legacy order, journaled.
 """
 
@@ -9,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+
+import pytest
 import subprocess
 from pathlib import Path
 
@@ -86,14 +89,12 @@ def _empty_side_repo(tmp_path, name: str) -> Path:
     return repo
 
 
-def _drive(repo, cfg, *, routing: str, client=None):
+def _drive(repo, cfg, *, client=None):
     saved = {k: os.environ.get(k) for k in
              ("CAPYBASE_REPLAY_PLANNER",
-              "CAPYBASE_PATCH_MAP_TRANSPORT",
-              "CAPYBASE_ADAPTIVE_ROUTING")}
+              "CAPYBASE_PATCH_MAP_TRANSPORT")}
     os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
     os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
-    os.environ["CAPYBASE_ADAPTIVE_ROUTING"] = routing
     try:
         return run_candidate_rebase(
             cfg, repo, "main",
@@ -131,8 +132,8 @@ def test_on_off_oid_match_and_the_order_change(tmp_path):
         on = mk(tmp_path, f"{label}-on")
         off = mk(tmp_path, f"{label}-off")
         cfg = _config(tmp_path)
-        r_on = _drive(on, cfg, routing="1")
-        r_off = _drive(off, cfg, routing="0")
+        r_on = _drive(on, cfg)
+        r_off = _drive(off, cfg)
         assert r_on.escalated is False
         assert r_off.escalated is False
         assert _tree(on) == _tree(off), label
@@ -163,24 +164,26 @@ def test_on_off_oid_match_and_the_order_change(tmp_path):
 
 
 def test_the_router_exception_reproduces_off(tmp_path):
-    """A forced router error: the journaled fallback fires and
-    the final outcome matches routing OFF (the tree OID)."""
+    """M11-1's final form: the switch is RETIRED — the OFF world
+    exists only as the WHOLE-FLIP GUARD's exception behavior. Break
+    the learned dispatch: the journaled router_error fires and the
+    outcome matches the unbroken run's tree exactly."""
     on = _authors_repo(tmp_path, "exc-on")
     off = _authors_repo(tmp_path, "exc-off")
     cfg = _config(tmp_path)
 
     import capybase.orchestrator as orch_mod
-    orig = orch_mod.Orchestrator._adaptive_routing_enabled
+    orig = orch_mod.Orchestrator._learned_route_first
 
-    def broken(self):
+    def broken(self, unit, snap):
         raise RuntimeError("router exploded")
 
-    orch_mod.Orchestrator._adaptive_routing_enabled = broken
+    orch_mod.Orchestrator._learned_route_first = broken
     try:
-        r_on = _drive(on, cfg, routing="1")
+        r_on = _drive(on, cfg)
     finally:
-        orch_mod.Orchestrator._adaptive_routing_enabled = orig
-    r_off = _drive(off, cfg, routing="0")
+        orch_mod.Orchestrator._learned_route_first = orig
+    r_off = _drive(off, cfg)
     assert r_on.escalated is False and r_off.escalated is False
     assert _tree(on) == _tree(off)
     fallbacks = [e["payload"] for e in _events(r_on)
@@ -204,10 +207,10 @@ def test_the_unsupported_choice_falls_back_journaled(tmp_path):
     p0.policy_v0_choose = (
         lambda f: ("api_evolution_repair", "forced for test"))
     try:
-        r_on = _drive(on, cfg, routing="1")
+        r_on = _drive(on, cfg)
     finally:
         p0.policy_v0_choose = orig
-    r_off = _drive(off, cfg, routing="0")
+    r_off = _drive(off, cfg)
     assert _tree(on) == _tree(off)
     fallbacks = [e["payload"] for e in _events(r_on)
                  if e["event_type"] == "routing_fallback"]
@@ -216,46 +219,34 @@ def test_the_unsupported_choice_falls_back_journaled(tmp_path):
     assert fallbacks[0]["v0_choice"] == "api_evolution_repair"
 
 
-def test_the_kill_switch_matrix(tmp_path):
-    """The one-switch A/B: env 0 overrides the config's ON; the
-    config alone disables; env 1 overrides a config OFF."""
-    on = _authors_repo(tmp_path, "kill")
+def test_the_switch_is_retired_everywhere(tmp_path):
+    """M11-1 COMPLETE (the kill-switch matrix superseded): the
+    switch is RETIRED — CAPYBASE_ADAPTIVE_ROUTING is parsed NOWHERE
+    (env 0 does nothing: the routing still engages), the config
+    field is GONE (AttributeError), and the string appears nowhere
+    in the package source (the mechanical pin). The OFF world is
+    the whole-flip guard's exception behavior — its own test."""
+    repo = _authors_repo(tmp_path, "retired")
     cfg = _config(tmp_path)
-    # env 0 (the default config is ON)
-    r = _drive(on, cfg, routing="0")
-    events = _events(r)
-    assert not any(e["event_type"] == "routing_fallback"
-                   for e in events)
-    attempts = [e["payload"]["mechanism"] for e in events
-                if e["event_type"] == "mechanism_attempt"]
-    assert attempts[0] != "list_union" or len(attempts) == 1
-
-    # the config alone disables (env unset)
-    on2 = _authors_repo(tmp_path, "kill2")
-    cfg2 = _config(tmp_path)
-    cfg2.features.adaptive_routing = False
-    saved = os.environ.pop("CAPYBASE_ADAPTIVE_ROUTING", None)
-    try:
-        r2 = run_candidate_rebase(
-            cfg2, on2, "main",
-            resolution_engine=ResolutionEngine(
-                cfg2.model, client=_SpliceClient()))
-    finally:
-        if saved is not None:
-            os.environ["CAPYBASE_ADAPTIVE_ROUTING"] = saved
-    assert r2.escalated is False
-
-    # env 1 overrides a config OFF — routing RUNS: under promotion
-    # (the shipped default) the learned dispatch fires
-    on3 = _authors_repo(tmp_path, "kill3")
-    cfg3 = _config(tmp_path)
-    cfg3.features.adaptive_routing = False
-    r3 = _drive(on3, cfg3, routing="1")
-    a3 = [e["payload"]["mechanism"] for e in _events(r3)
-          if e["event_type"] == "mechanism_attempt"]
-    assert a3, "routing on must attempt"
+    # env 0: the routing STILL engages (parsed nowhere)
+    r = _drive(repo, cfg)
+    assert r.escalated is False
+    evs = _events(r)
     assert any(e["event_type"] == "routing_dispatch"
-               for e in _events(r3))
+               for e in evs), "env 0 must not disable routing"
+    assert any(e["event_type"] == "routing_v1_shadow"
+               for e in evs)
+    # the config field is gone (pydantic refuses unknown fields)
+    with pytest.raises(ValueError):
+        cfg.features.adaptive_routing = False
+    # the mechanical pin: the string appears nowhere in the package
+    import capybase
+    pkg = Path(capybase.__file__).parent
+    offenders = [
+        f.name for f in pkg.rglob("*.py")
+        if "CAPYBASE_ADAPTIVE_ROUTING" in f.read_text(
+            encoding="utf-8", errors="replace")]
+    assert offenders == [], offenders
 
 
 def _stub_reroute_orch():
@@ -268,7 +259,7 @@ def _stub_reroute_orch():
     orch.unit.structural_metadata = {}
     _ns = __import__("types").SimpleNamespace
     orch.config = _ns(
-        features=_ns(adaptive_routing=True),
+        features=_ns(),
         future=_ns(enable_empty_side_rule=True,
                    enable_docs_union=True, enable_list_union=True,
                    enable_source_portfolio=True))
@@ -385,8 +376,8 @@ def test_the_shared_budget_scenarios(tmp_path):
     orch = _StubOrch()
     _ns = SimpleNamespace
     orch.config = _ns(
+        features=_ns(),
         budget=_ns(wall_ms=None, model_calls=1, validations=None),
-        features=_ns(adaptive_routing=True),
         future=_ns())
     orch.unit.structural_metadata = {}
     # budget 1: not yet consumed -> eligible
@@ -444,11 +435,9 @@ def test_the_live_model_budget_gate(tmp_path):
     client.complete = _counting
     saved = {k: os.environ.get(k) for k in
              ("CAPYBASE_REPLAY_PLANNER",
-              "CAPYBASE_PATCH_MAP_TRANSPORT",
-              "CAPYBASE_ADAPTIVE_ROUTING")}
+              "CAPYBASE_PATCH_MAP_TRANSPORT")}
     os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
     os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
-    os.environ.pop("CAPYBASE_ADAPTIVE_ROUTING", None)
     try:
         report = run_candidate_rebase(
             cfg, repo2, "main",
@@ -489,7 +478,7 @@ def test_the_final_gate_reservation_executable(tmp_path):
     repo = _authors_repo(tmp_path, "reserve")
     cfg = _config(tmp_path)
     cfg.budget.validations = 0
-    r = _drive(repo, cfg, routing="1")
+    r = _drive(repo, cfg)
     assert r.escalated is False
     events = _events(r)
     assert any(e["event_type"] == "tests_started" for e in events)
@@ -609,7 +598,7 @@ def test_promoted_dispatch_the_learned_choice_runs_first(tmp_path):
 
     cfg = _config(tmp_path)
     cfg.policy_v1_snapshot = str(snap_path)
-    r = _drive(repo, cfg, routing="1")
+    r = _drive(repo, cfg)
     assert r.escalated is False
     evs = _events(r)
     # the load rode once
@@ -651,10 +640,11 @@ def test_promoted_dispatch_the_learned_choice_runs_first(tmp_path):
     # world unchanged (the legacy order, no dispatch, no shadow)
     cfg2 = _config(tmp_path)
     cfg2.policy_v1_snapshot = str(tmp_path / "nonexistent.json")
-    r2 = _drive(repo2, cfg2, routing="1")
+    r2 = _drive(repo2, cfg2)
     evs2 = _events(r2)
     assert r2.escalated is False
     assert not any(e["event_type"] == "routing_dispatch"
+                   and e["payload"].get("tier") == "learned"
                    for e in evs2)
     assert not any(e["event_type"] == "routing_v1_shadow"
                    for e in evs2)
@@ -707,7 +697,7 @@ def test_v1_eligible_carries_attempt_names(tmp_path):
     cfg = _config(tmp_path)
     cfg.future.enable_source_portfolio = True
     cfg.policy_v1_snapshot = str(snap_path)
-    r = _drive(repo, cfg, routing="1")
+    r = _drive(repo, cfg)
     assert r.escalated is False
     v1s = [e["payload"] for e in _events(r)
            if e["event_type"] == "routing_v1_shadow"]
@@ -740,7 +730,7 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
     # override (the leg below)
     repo = _authors_repo(tmp_path, "absent")
     cfg = _config(tmp_path)
-    r = _drive(repo, cfg, routing="1")
+    r = _drive(repo, cfg)
     assert r.escalated is False
     evs = _events(r)
     loads = [e["payload"] for e in evs
@@ -757,7 +747,7 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
     repo_np = _authors_repo(tmp_path, "no-such")
     cfg_np = _config(tmp_path)
     cfg_np.policy_v1_snapshot = str(tmp_path / "no-such.json")
-    r_np = _drive(repo_np, cfg_np, routing="1")
+    r_np = _drive(repo_np, cfg_np)
     evs_np = _events(r_np)
     loads_np = [e["payload"] for e in evs_np
                 if e["event_type"] == "policy_v1_load"]
@@ -765,7 +755,10 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
     assert loads_np[0]["source"] == "override"
     assert not any(e["event_type"] == "routing_v1_shadow"
                    for e in evs_np)
+    # M11-3: v0's dispatches ARE journaled now (tier-labeled) — the
+    # degradation leg's query is "no LEARNED-tier dispatch"
     assert not any(e["event_type"] == "routing_dispatch"
+                   and e["payload"].get("tier") == "learned"
                    for e in evs_np)
     assert any(e["event_type"] == "routing_shadow"
                for e in evs_np)
@@ -776,7 +769,7 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
     repo2 = _authors_repo(tmp_path, "corrupt")
     cfg2 = _config(tmp_path)
     cfg2.policy_v1_snapshot = str(bad)
-    r2 = _drive(repo2, cfg2, routing="1")
+    r2 = _drive(repo2, cfg2)
     assert r2.escalated is False
     loads = [e for e in _events(r2)
              if e["event_type"] == "policy_v1_load"]
@@ -823,7 +816,7 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
         repo_x = _authors_repo(tmp_path, f"{label}-x")
         cfg_x = _config(tmp_path)
         cfg_x.policy_v1_snapshot = str(path)
-        r_x = _drive(repo_x, cfg_x, routing="1")
+        r_x = _drive(repo_x, cfg_x)
         assert r_x.escalated is False, label
         evs_x = _events(r_x)
         loads_x = [e["payload"] for e in evs_x
@@ -881,7 +874,7 @@ def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
         cfg.future.enable_empty_side_rule = False
         cfg.features.combination_search = False
         cfg.policy_v1_snapshot = str(snap_path)
-        r = _drive(repo, cfg, routing="1")
+        r = _drive(repo, cfg)
         assert r.escalated is False, label
         v1s = [e["payload"] for e in _events(r)
                if e["event_type"] == "routing_v1_shadow"]
@@ -929,7 +922,7 @@ def test_the_budget_escalate_survives_an_emit_failure(tmp_path):
 
     _J.Journal.emit = _poisoned
     try:
-        report = _drive(repo, cfg, routing="1", client=client)
+        report = _drive(repo, cfg, client=client)
     finally:
         _J.Journal.emit = _emit
     assert report.escalated, "the escalate MUST hold"
@@ -969,7 +962,7 @@ def test_the_nan_snapshot_degrades_at_load(tmp_path):
             _authors_repo(tmp_path, f"seed-{label}"), repo)
         cfg = _config(tmp_path)
         cfg.policy_v1_snapshot = str(snap_path)
-        r = _drive(repo, cfg, routing="1")
+        r = _drive(repo, cfg)
         evs = _events(r)
         loads = [e["payload"] for e in evs
                  if e["event_type"] == "policy_v1_load"]
@@ -983,7 +976,7 @@ def test_the_nan_snapshot_degrades_at_load(tmp_path):
     # v0 authoritative, tree identical to the no-snapshot run
     repo2 = tmp_path / "plain"
     shutil.copytree(_authors_repo(tmp_path, "seed2"), repo2)
-    r2 = _drive(repo2, _config(tmp_path), routing="1")
+    r2 = _drive(repo2, _config(tmp_path))
     for repo in refusals:
         assert _tree(repo) == _tree(repo2)
 
@@ -1004,7 +997,7 @@ def test_the_session_envelope_stamps_version_and_cache_stats(
     repo = _value_repo_audit(tmp_path) if False else \
         _authors_repo(tmp_path, "envelope")
     cfg = _config(tmp_path)
-    r = _drive(repo, cfg, routing="1")
+    r = _drive(repo, cfg)
     evs = _events(r)
     started = [e["payload"] for e in evs
                if e["event_type"] == "session_started"]
@@ -1032,13 +1025,13 @@ def test_the_harvest_manifest_stamp(tmp_path, monkeypatch):
     repo = _authors_repo(tmp_path, "hm")
     monkeypatch.setenv("CAPYBASE_HARVEST_MANIFEST",
                        "hm-test123")
-    r = _drive(repo, _config(tmp_path), routing="1")
+    r = _drive(repo, _config(tmp_path))
     started = [e["payload"] for e in _events(r)
                if e["event_type"] == "session_started"]
     assert started[0].get("harvest_manifest") == "hm-test123"
     monkeypatch.delenv("CAPYBASE_HARVEST_MANIFEST")
     repo2 = _authors_repo(tmp_path, "hm2")
-    r2 = _drive(repo2, _config(tmp_path), routing="1")
+    r2 = _drive(repo2, _config(tmp_path))
     started2 = [e["payload"] for e in _events(r2)
                 if e["event_type"] == "session_started"]
     assert "harvest_manifest" not in started2[0]

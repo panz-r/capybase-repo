@@ -21968,8 +21968,7 @@ class Orchestrator:
         # this seam when it can consume evidence).
         try:
             if (result is None
-                    and not getattr(self, "_in_reroute", False)
-                    and self._adaptive_routing_enabled()):
+                    and not getattr(self, "_in_reroute", False)):
                 new_key = self._routing_state_key(unit)
                 if new_key != state_key:
                     self.journal.emit(
@@ -22007,8 +22006,6 @@ class Orchestrator:
         tier, the rank, the dispatch — reproduces the OFF pipeline
         exactly (tree-OID parity, never a partial fallback)."""
         try:
-            if not self._adaptive_routing_enabled():
-                return None
             snap = getattr(self, "_v1_snapshot", None)
             if snap is not None:
                 return self._learned_route_first(unit, snap)
@@ -22105,8 +22102,6 @@ class Orchestrator:
         The WHOLE machinery is guarded: any exception — the
         switch, the features, the choice — reproduces OFF."""
         try:
-            if not self._adaptive_routing_enabled():
-                return None
             from capybase.policy_v0 import (
                 policy_v0_choose, routing_features)
             v0_choice, v0_reason = policy_v0_choose(
@@ -22122,6 +22117,20 @@ class Orchestrator:
                 # win validation and DROP a side). v0 routes
                 # only on SPECIFIC evidence; the shadow still
                 # records the tier as its choice.
+                # M11-3: the deferral is NAMED (the chain's
+                # every fall distinguishable in the journals —
+                # "which tier scheduled this session" is a
+                # query, never an inference).
+                self.journal.emit(
+                    "routing_dispatch",
+                    {"tier": "v0", "choice": v0_choice,
+                     "mode": "legacy_deferred",
+                     "reason": "generic tier — the legacy order "
+                               "is its implementation",
+                     "state_key": self._routing_state_key(unit)},
+                    step_index=self.step,
+                    path=getattr(unit, "path", None),
+                    unit_id=getattr(unit, "unit_id", None))
                 return None
             v0_fn = self._v0_cascade_fn(v0_choice)
             if v0_fn is None:
@@ -22137,6 +22146,19 @@ class Orchestrator:
                     path=getattr(unit, "path", None),
                     unit_id=getattr(unit, "unit_id", None))
                 return None
+            # M11-3: the v0 dispatch is tier-labeled (the same
+            # event vocabulary as the learned tier — the tier
+            # field distinguishes; a session's scheduling tier is
+            # a journal query)
+            self.journal.emit(
+                "routing_dispatch",
+                {"tier": "v0", "choice": v0_choice,
+                 "mode": "dispatched",
+                 "reason": v0_reason,
+                 "state_key": self._routing_state_key(unit)},
+                step_index=self.step,
+                path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
             return self._cascade_mechanism(v0_choice, v0_fn, unit)
         except Exception as exc:  # noqa: BLE001 — a router
             # error must reproduce the OFF pipeline exactly
@@ -22214,18 +22236,6 @@ class Orchestrator:
             "semantic_counterexamples":
                 md.get("semantic_counterexamples") or (),
         }
-
-    def _adaptive_routing_enabled(self) -> bool:
-        """M10-5: the one-switch A/B (the RP16 pattern) —
-        CAPYBASE_ADAPTIVE_ROUTING=0/1 overrides the config both
-        ways; else features.adaptive_routing (default True —
-        the flip)."""
-        import os as _os
-        env = _os.environ.get("CAPYBASE_ADAPTIVE_ROUTING")
-        if env in ("0", "1"):
-            return env == "1"
-        return bool(getattr(self.config.features,
-                            "adaptive_routing", True))
 
     @staticmethod
     def _v1_snapshot_ok(snap) -> bool:
@@ -22317,12 +22327,6 @@ class Orchestrator:
         try:
             snap = self._v1_snapshot
             if snap is None:
-                return
-            # M11-2: the kill switch silences the whole routing
-            # OBSERVATION layer too — with routing off, the fallback
-            # legs carry only the shipped artifact's identity stamp
-            # (the load event); the shadow is posture machinery
-            if not self._adaptive_routing_enabled():
                 return
             from capybase.policy_v1 import rank
             eligible = self._v1_eligible_mechanisms()

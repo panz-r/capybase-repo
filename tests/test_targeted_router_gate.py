@@ -1,10 +1,11 @@
 """M10-18 (S29-355's registration): THE TARGETED ACTIVE-ROUTER
 GATE — test-only, no new routing features. 42 cases (the
 registration's 40-60) across the seven registered shape
-classes, each run in BOTH postures — the legacy fallback
-(CAPYBASE_ADAPTIVE_ROUTING=0) and the full routing posture
-(v0 authoritative + the v1 witness snapshot + the cheap
-counterfactual shadow with M10-14's uncertainty-driven
+classes, each run in BOTH postures — the env-'0' legs (the
+switch RETIRED: they run promoted too — the retirement's own
+ensemble proof) and the full routing posture (the learned
+dispatch + the witness snapshot + the cheap counterfactual
+shadow with M10-14's uncertainty-driven
 selection knobs) — and folded against the registration's
 eight PASS criteria.
 
@@ -314,17 +315,15 @@ def make_case(tmp, cls, i, leg):
 
 # ---------------------------------------------------------------- the gate
 
-def _drive(repo, cfg, client, *, routing):
+def _drive(repo, cfg, client, *, cf=None):
     saved = {k: os.environ.get(k) for k in
              ("CAPYBASE_REPLAY_PLANNER",
               "CAPYBASE_PATCH_MAP_TRANSPORT",
-              "CAPYBASE_ADAPTIVE_ROUTING",
               "CAPYBASE_COUNTERFACTUAL_SHADOW")}
     os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
     os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
-    os.environ["CAPYBASE_ADAPTIVE_ROUTING"] = routing
     os.environ["CAPYBASE_COUNTERFACTUAL_SHADOW"] = (
-        "1" if routing == "1" else "0")
+        "1" if cf == "1" else "0")
     try:
         return run_candidate_rebase(
             cfg, repo, "main",
@@ -413,9 +412,9 @@ def gate(tmp_path_factory):
         repo_on, client_on = make_case(tmp, cls, i, "on")
         repo_off, client_off = make_case(tmp, cls, i, "off")
         rep_on = _drive(repo_on, _on_config(tmp, on=True),
-                        client_on, routing="1")
+                        client_on, cf="1")
         rep_off = _drive(repo_off, _on_config(tmp, on=False),
-                         client_off, routing="0")
+                         client_off, cf="0")
         records.append({
             "case": f"{cls}-{i}", "cls": cls,
             "on": {"rep": rep_on, "events": _events(rep_on),
@@ -488,22 +487,26 @@ def test_zero_router_induced_stuck_sessions(gate):
 
 
 def test_the_legacy_fallback_works_when_invoked(gate):
-    # CRITERION 4a: the OFF legs ARE the fallback invoked at
-    # scale — 42 kill-switch runs, byte-identical trees
-    # (criterion 1's fold) — and the posture is PURE: no v1
-    # shadow, no counterfactual, no snapshot load rides the
-    # fallback (the review's probe verified it; now pinned —
-    # a future leak fails here). 4b: the journaled in-run
-    # fallback lives in its own test below
+    # CRITERION 4a, M11-1's RETIREMENT form: there is no OFF
+    # posture — the env-'0' legs RUN PROMOTED (the dispatches
+    # present are the retirement's own proof) and the tree parity
+    # holds across the postures (criterion 1's fold). The legacy
+    # fallback lives in the whole-flip guard's exception world
+    # (its own test). The purity claim: no EXPERIMENT machinery
+    # (counterfactual, override loads) rides either posture's
+    # legs; the shipped identity stamp is the one load allowed.
     assert len(gate["records"]) == len(CASES)
+    # the ENSEMBLE still routes under env 0 (legs whose units never
+    # reach the fresh-resolve seam — resolved by reuse before any
+    # unit loop — have nothing to dispatch)
+    off_dispatches = sum(
+        1 for r in gate["records"]
+        for e in r["off"]["events"]
+        if e["event_type"] == "routing_dispatch")
+    assert off_dispatches >= 30, off_dispatches
     for r in gate["records"]:
-        # M11-2: the shipped default's IDENTITY STAMP (source=
-        # shipped) is the one load allowed on the fallback legs —
-        # the experiment machinery (shadow, counterfactual, an
-        # override load) still leaks and fails here
         leaked = [e["event_type"] for e in r["off"]["events"]
-                  if e["event_type"] in (
-                      "routing_v1_shadow", "counterfactual_shadow")
+                  if e["event_type"] == "counterfactual_shadow"
                   or (e["event_type"] == "policy_v1_load"
                       and e["payload"].get("source") != "shipped")]
         assert not leaked, (r["case"], leaked)
@@ -531,15 +534,14 @@ def test_the_forced_choice_falls_back_journaled(tmp_path):
 
     p0.policy_v0_choose = forced
     try:
-        rep = _drive(repo_on, cfg, client, routing="1")
+        rep = _drive(repo_on, cfg, client)
     finally:
         p0.policy_v0_choose = real
     evs = _events(rep)
     fb = [e for e in evs if e["event_type"] == "routing_fallback"]
     assert fb, "the forced unsupported choice must journal " \
                "routing_fallback"
-    rep_off = _drive(repo_off, cfg, Fixed("v9 = 20"),
-                     routing="0")
+    rep_off = _drive(repo_off, cfg, Fixed("v9 = 20"))
     assert _tree(repo_on) == _tree(repo_off)
     assert rep.escalated == rep_off.escalated
 

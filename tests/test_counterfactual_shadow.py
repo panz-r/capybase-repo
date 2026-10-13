@@ -50,15 +50,13 @@ class _SwappedClient(_Client):
     answer = "dave\ncarol\n"
 
 
-def _drive(repo, cfg, *, routing="1", cf=None, client=None):
+def _drive(repo, cfg, *, cf=None, client=None):
     saved = {k: os.environ.get(k) for k in
              ("CAPYBASE_REPLAY_PLANNER",
               "CAPYBASE_PATCH_MAP_TRANSPORT",
-              "CAPYBASE_ADAPTIVE_ROUTING",
               "CAPYBASE_COUNTERFACTUAL_SHADOW")}
     os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
     os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
-    os.environ["CAPYBASE_ADAPTIVE_ROUTING"] = routing
     os.environ.pop("CAPYBASE_COUNTERFACTUAL_SHADOW", None)
     if cf in ("0", "1"):
         os.environ["CAPYBASE_COUNTERFACTUAL_SHADOW"] = cf
