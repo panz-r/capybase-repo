@@ -223,6 +223,133 @@ def build_corpus(roots: list[Path]) -> list[dict]:
     return out
 
 
+def _replay_orch():
+    """A real Orchestrator over a throwaway repo (the rung's replay
+    harness — the unit-variant tests' construction)."""
+    import tempfile
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    td = tempfile.mkdtemp(prefix="m12-2-replay-")
+    repo = Path(td) / "r"
+    repo.mkdir()
+    import subprocess as _sp
+    _sp.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+    (repo / "k.txt").write_text("x\n")
+    _sp.run(["git", "add", "-A"], cwd=repo, check=True)
+    _sp.run(["git", "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "b"], cwd=repo, check=True)
+    cfg = Config()
+    cfg.model.model = "fake"
+    return Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+
+
+def replay_entry(entry: dict, session_dir: Path) -> dict:
+    """THE REPLAY VERIFIER (S30-24): reconstruct the recorded repair
+    from the flight's own materials (zero model calls) and re-run the
+    rung offline — the corpus-derived regression suite's engine.
+
+    UNIT-VARIANT entries this round (the deterministic family with all
+    materials present): the escalated worktree (final/resolved-<path>,
+    the loop-time buffer state for a stalled unit — the buffer
+    provenance rule) is the original; the debug dir's metadata gives
+    the editable unit; last_attempt is the failing candidate; the
+    recorded root diagnostic is the validation. The replay must
+    reproduce the recorded freeze decline (same changed_lines, same
+    region) — the negative entry's regression contract."""
+    atts = [a for a in entry["attempts"] if a["rung"] == "unit_variant"]
+    if not atts:
+        return {"entry": entry["entry_id"], "verdict": "unreplayable_family"}
+    resolved = (session_dir / "final"
+                / ("resolved-" + entry["path"].replace("/", "__")))
+    if not resolved.exists() or not entry.get("unit_id"):
+        return {"entry": entry["entry_id"],
+                "verdict": "missing_material"}
+    try:
+        original = resolved.read_text(errors="replace")
+    except OSError:
+        return {"entry": entry["entry_id"], "verdict": "missing_material"}
+    dd = None
+    meta = None
+    debug_root = session_dir / "final" / "debug"
+    if debug_root.is_dir():
+        for mp in debug_root.rglob("metadata.json"):
+            try:
+                m = json.loads(mp.read_text(errors="replace"))
+            except (json.JSONDecodeError, OSError):
+                continue
+            if m.get("unit_id") == entry["unit_id"]:
+                dd, meta = mp.parent, m
+                break
+    if dd is None:
+        return {"entry": entry["entry_id"], "verdict": "missing_material"}
+    try:
+        cand_text = (dd / "last_attempt.txt").read_text(errors="replace")
+    except OSError:
+        return {"entry": entry["entry_id"], "verdict": "missing_material"}
+
+    from capybase.conflict_model import (
+        CandidateResolution as _CR,
+        ConflictSide as _CS,
+        ConflictUnit as _CU,
+    )
+    from types import SimpleNamespace as _NS
+    from capybase.verification import VerificationFailure as _VF
+
+    _side_labels = {"base": "BASE", "current": "CURRENT_UPSTREAM_SIDE",
+                   "replayed": "REPLAYED_COMMIT_SIDE"}
+
+    def _side(name):
+        try:
+            text = (dd / f"{name}.txt").read_text(errors="replace")
+        except OSError:
+            text = ""
+        return _CS(label=_side_labels[name], text=text)
+
+    unit = _CU(
+        session_id="replay", step_index=1, path=entry["path"],
+        language=meta.get("language") or "python",
+        unit_id=entry["unit_id"], unit_kind="text_marker_block",
+        marker_span=tuple(meta.get("marker_span") or (0, 0)),
+        base=_side("base"),
+        current=_side("current"),
+        replayed=_side("replayed"),
+        original_worktree_text=original)
+    cand = _CR(
+        candidate_id="replay-cand", unit_id=unit.unit_id,
+        model_name="replay", prompt_version="replay",
+        resolved_text=cand_text)
+    validation = _NS(hard_failures=[_VF(
+        validator="syntax", severity="error",
+        message=entry.get("root_diagnostic") or "", detail={})])
+
+    orch = _replay_orch()
+    got = orch._try_unit_deterministic_variant(unit, cand, validation)
+    observed = [
+        e.payload for e in orch.journal.read_events()
+        if e.event_type == "unit_variant_freeze_declined"]
+    recorded = [a for a in atts if a["outcome"] == "declined"]
+    if got is None and observed and recorded:
+        ok = all(
+            o.get("changed_lines") == r.get("changed_lines")
+            and o.get("region") == r.get("region")
+            for o, r in zip(observed, recorded))
+        return {"entry": entry["entry_id"],
+                "verdict": "reproduced" if ok else "diverged",
+                "recorded": [
+                    {"changed_lines": r.get("changed_lines"),
+                     "region": r.get("region")} for r in recorded],
+                "observed": [
+                    {"changed_lines": o.get("changed_lines"),
+                     "region": o.get("region")} for o in observed]}
+    return {"entry": entry["entry_id"], "verdict": "diverged",
+            "recorded": [
+                {"changed_lines": r.get("changed_lines"),
+                 "region": r.get("region")} for r in recorded],
+            "observed": [
+                {"changed_lines": o.get("changed_lines"),
+                 "region": o.get("region")} for o in observed]}
+
+
 def _render_summary(entries: list[dict]) -> str:
     by: dict[tuple, int] = {}
     for e in entries:
@@ -253,9 +380,35 @@ def main() -> int:
                          "summary only)")
     ap.add_argument("--json", action="store_true",
                     help="dump the entries as JSON to stdout")
+    ap.add_argument("--replay", action="store_true",
+                    help="run the REPLAY VERIFIER over the rebuildable "
+                         "entries (the unit-variant family this round; "
+                         "zero model calls)")
     args = ap.parse_args()
 
+    sessions_by_key: dict[tuple, Path] = {}
+    for d in args.case_dirs:
+        if not d.is_dir():
+            continue
+        for jpath in sorted(d.rglob("journal.jsonl")):
+            sd = jpath.parent
+            sessions_by_key[(sd.parent.name, sd.name)] = sd
     entries = build_corpus([d for d in args.case_dirs if d.is_dir()])
+    if args.replay:
+        replays = []
+        for e in entries:
+            sd = sessions_by_key.get((e["case_id"], e["session"]))
+            if sd is not None:
+                replays.append(replay_entry(e, sd))
+        by_verdict: dict[str, int] = {}
+        for r in replays:
+            by_verdict[r["verdict"]] = by_verdict.get(r["verdict"], 0) + 1
+        print(f"replay verifier: {len(replays)} entries -> "
+              + " ".join(f"{k}={v}" for k, v in sorted(by_verdict.items())))
+        for r in replays:
+            if r["verdict"] == "diverged":
+                print(f"   DIVERGED {r['entry']}: recorded="
+                      f"{r.get('recorded')} observed={r.get('observed')}")
     if args.json:
         json.dump(entries, sys.stdout, indent=1)
         print()
