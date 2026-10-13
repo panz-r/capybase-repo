@@ -62,7 +62,7 @@ _RUNG_OUTCOMES = {
 _HEAD_LINES = 40
 _REASONS = ("reason", "family", "changed_lines", "region", "own_line",
             "empty_returns", "reroll_returns", "variants_tried",
-            "failures", "note")
+            "failures", "note", "arm")
 
 
 def _head(text: str, n: int = _HEAD_LINES) -> list[str]:
@@ -295,6 +295,12 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
                  and a["outcome"] == "declined"]))
     if any(a["rung"] == "typed_plan" for a in entry["attempts"]):
         subs.append(replay_typed_plan_entry(entry, session_dir))
+    if any(a["rung"] == "terminal_arms" for a in entry["attempts"]):
+        arms_snap = (session_dir / "final" / "debug"
+                     / ("arms_" + entry["path"].replace("/", "_"))
+                     / "substrate.json")
+        if arms_snap.exists():
+            subs.append(replay_arms_entry(entry, session_dir))
     if not subs:
         if any(a["rung"] in ("terminal_beam", "assembly_pass")
                for a in entry["attempts"]):
@@ -606,29 +612,21 @@ def replay_typed_plan_entry(entry: dict, session_dir: Path) -> dict:
                          "reason": obs_declined}}
 
 
-def replay_beam_entry(entry: dict, session_dir: Path) -> dict:
-    """THE FILE-SCOPED REPLAY (S30-25): the beam family, from the
-    SUBSTRATE SNAPSHOT persisted at engagement. The reconstruction is
-    the snapshot's own record (the (unit, candidate-text) pairs, the
-    original worktree text, the escalated failures, the stage sides
-    the side-pick rung saw — replayed via a recorded-sides shim on
-    `_micro_stage_sides`, since the throwaway repo carries no
-    conflict); the re-run is the REAL `_terminal_beam_rescue` (the
-    full chain: the assembly-pass pre-check, the two rounds, the
-    gate). THE CONTRACT: the terminal outcome reproduces (rescued, or
-    declined for the recorded reason) AND the rung decline reasons
-    match as a multiset."""
+def _reconstruct_from_snapshot(session_dir: Path, path: str,
+                               prefix: str):
+    """The terminal-substrate reconstruction (S30-28: extracted — the
+    arms engine and the beam minimizer share it). Returns
+    (substrate, failures, sides_record) or None when the snapshot is
+    absent/unreadable/empty."""
     snap_path = (session_dir / "final" / "debug"
-                 / ("beam_" + entry["path"].replace("/", "_"))
+                 / (prefix + path.replace("/", "_"))
                  / "substrate.json")
     if not snap_path.exists():
-        return {"entry": entry["entry_id"],
-                "verdict": "missing_material"}
+        return None
     try:
         snap = json.loads(snap_path.read_text(errors="replace"))
     except (json.JSONDecodeError, OSError):
-        return {"entry": entry["entry_id"],
-                "verdict": "missing_material"}
+        return None
 
     from capybase.conflict_model import (
         CandidateResolution as _CR,
@@ -640,9 +638,9 @@ def replay_beam_entry(entry: dict, session_dir: Path) -> dict:
     substrate = []
     for pair in snap.get("substrate") or []:
         u = _CU(
-            session_id="replay", step_index=1, path=entry["path"],
+            session_id="replay", step_index=1, path=path,
             language=snap.get("language") or "python",
-            unit_id=pair.get("unit_id") or (entry["path"] + ":0"),
+            unit_id=pair.get("unit_id") or (path + ":0"),
             unit_kind=("text_marker_block" if pair.get("marker_span")
                        else "whole_file"),
             marker_span=tuple(pair["marker_span"])
@@ -660,20 +658,22 @@ def replay_beam_entry(entry: dict, session_dir: Path) -> dict:
             resolved_text=pair.get("candidate_text") or "")
         substrate.append((u, c))
     if not substrate:
-        return {"entry": entry["entry_id"],
-                "verdict": "missing_material"}
+        return None
     failures = [
         _VF(validator=f.get("validator", "") or "syntax",
             severity="error", message=f.get("message", "") or "",
             detail={})
         for f in (snap.get("escalated_failures") or []) if f.get("message")]
+    return substrate, failures, snap
 
-    orch = _replay_orch()
-    _sides = snap.get("micro_stage_sides") or {}
+
+def _run_terminal_replay(orch, fn, path, substrate, failures, sides):
+    """Run a terminal replay (the arms or the beam) on the harness
+    orch with the recorded-sides shim; returns (got, new_events)."""
     _rec_sides = ({
-        k: v for k, v in (("current", _sides.get("current", "")),
-                          ("replayed", _sides.get("replayed", "")))
-        if v}, _sides.get("base", ""))
+        k: v for k, v in (("current", (sides or {}).get("current", "")),
+                          ("replayed", (sides or {}).get("replayed", "")))
+        if v}, (sides or {}).get("base", ""))
 
     def _shimmed_sides(_path, _s=_rec_sides):
         return _s
@@ -682,11 +682,62 @@ def replay_beam_entry(entry: dict, session_dir: Path) -> dict:
     orch._micro_stage_sides = _shimmed_sides
     _ev_before = len(orch.journal.read_events())
     try:
-        got = orch._terminal_beam_rescue(
-            entry["path"], substrate, failures)
+        got = fn(path, substrate, failures)
     finally:
         orch._micro_stage_sides = _orig_sides
-    new_events = orch.journal.read_events()[_ev_before:]
+    return got, orch.journal.read_events()[_ev_before:]
+
+
+def replay_arms_entry(entry: dict, session_dir: Path) -> dict:
+    """THE ARMS REPLAY (S30-28): the terminal arms from their own
+    substrate snapshot (the shared writer's record). The arms are
+    deterministic (the pystring closer, the boundary glue — zero model
+    requests); the re-run is the REAL `_terminal_path_arms`. THE
+    CONTRACT: the declined (arm, reason) pairs match as a multiset
+    (or the rescue reproduces)."""
+    rec = _reconstruct_from_snapshot(
+        session_dir, entry["path"], "arms_")
+    if rec is None:
+        return {"entry": entry["entry_id"],
+                "verdict": "missing_material"}
+    substrate, failures, snap = rec
+    orch = _replay_orch()
+    got, new_events = _run_terminal_replay(
+        orch, orch._terminal_path_arms, entry["path"], substrate,
+        failures, snap.get("micro_stage_sides"))
+    observed = sorted(
+        f"{e.payload.get('arm')}:{e.payload.get('reason')}"
+        for e in new_events
+        if e.event_type == "terminal_arms_declined")
+    observed_rescued = (got is not None) or any(
+        e.event_type == "terminal_path_rescued" for e in new_events)
+    recorded = sorted(
+        f"{a.get('arm')}:{a.get('reason')}"
+        for a in entry["attempts"]
+        if a["rung"] == "terminal_arms" and a["outcome"] == "declined")
+    recorded_rescued = any(
+        a["rung"] == "terminal_arms" and a["outcome"] == "applied"
+        for a in entry["attempts"])
+    ok = (observed == recorded
+          and observed_rescued == recorded_rescued)
+    return {"entry": entry["entry_id"],
+            "verdict": "reproduced" if ok else "diverged",
+            "recorded": recorded, "observed": observed,
+            "recorded_rescued": recorded_rescued,
+            "observed_rescued": observed_rescued}
+
+
+def _replay_beam_core(entry_id, path, attempts, substrate, failures,
+                     sides):
+    """The beam replay on IN-MEMORY materials (S30-28: the beam
+    minimizer's engine). The contract is COORDINATE-FREE — the
+    terminal outcome (rescued, or declined for the recorded reason)
+    plus the per-rung decline reasons as a multiset — so a windowed
+    fixture needs no remap."""
+    orch = _replay_orch()
+    got, new_events = _run_terminal_replay(
+        orch, orch._terminal_beam_rescue, path, substrate, failures,
+        sides)
     beam_events = [
         e for e in new_events
         if e.event_type in ("terminal_beam_declined",
@@ -700,44 +751,197 @@ def replay_beam_entry(entry: dict, session_dir: Path) -> dict:
     observed_final = next(
         (e.payload.get("reason") for e in reversed(beam_events)
          if e.event_type == "terminal_beam_declined"), None)
-    # the caller (not the rescue itself) emits terminal_beam_rescued in
-    # production — the replay calls the rescue directly, so the RETURN
-    # is the rescue signal here
     observed_rescued = (got is not None) or any(
         e.event_type in ("terminal_beam_rescued", "beam_assembly_pass")
         for e in beam_events)
     recorded_final = next(
-        (a.get("reason") for a in reversed(entry["attempts"])
+        (a.get("reason") for a in reversed(attempts)
          if a["rung"] == "terminal_beam" and a["outcome"] == "declined"),
         None)
     recorded_rescued = any(
         a["outcome"] == "applied" and a["rung"] in ("terminal_beam",
                                                     "assembly_pass")
-        for a in entry["attempts"])
-    # the rung-reason multiset: the PER-RUNG declines only (the
-    # terminal outcome compares separately as the final)
+        for a in attempts)
     observed_reasons = sorted(
         f"{e.event_type}:{(e.payload.get('reason') or '')}"
         for e in beam_events
         if e.event_type != "terminal_beam_declined")
     recorded_reasons = sorted(
         f"{_rung_event_name(a['rung'], a['outcome'])}:{a.get('reason', '')}"
-        for a in entry["attempts"]
+        for a in attempts
         if a["rung"] in ("seam_delimiter", "mismatch_closer",
                          "string_close", "dup_eradication",
                          "assembly_pass")
         and a["outcome"] == "declined")
-    ok = (got is not None) == recorded_rescued and (
-        observed_rescued == recorded_rescued
-        and (recorded_rescued or observed_final == recorded_final))
-    return {"entry": entry["entry_id"],
+    ok = (observed_rescued == recorded_rescued
+          and (recorded_rescued or observed_final == recorded_final))
+    return {"entry": entry_id,
             "verdict": "reproduced" if ok else "diverged",
             "recorded_final": recorded_final,
             "observed_final": observed_final,
             "recorded_rescued": recorded_rescued,
             "observed_rescued": observed_rescued,
-            "rung_reasons_match": (
-                observed_reasons == recorded_reasons)}
+            "rung_reasons_match": (observed_reasons == recorded_reasons),
+            "_expected": {"rescued": recorded_rescued,
+                          "final_reason": recorded_final}}
+
+
+def replay_beam_entry(entry: dict, session_dir: Path) -> dict:
+    """THE FILE-SCOPED REPLAY (S30-25): the beam family, from the
+    SUBSTRATE SNAPSHOT persisted at engagement (S30-28: the verdict
+    core is `_replay_beam_core`; this gather feeds it)."""
+    rec = _reconstruct_from_snapshot(
+        session_dir, entry["path"], "beam_")
+    if rec is None:
+        return {"entry": entry["entry_id"],
+                "verdict": "missing_material"}
+    substrate, failures, snap = rec
+    return _replay_beam_core(
+        entry["entry_id"], entry["path"], entry["attempts"], substrate,
+        failures, snap.get("micro_stage_sides"))
+
+
+def replay_beam_fixture(fixture: dict) -> dict:
+    """Standalone replay of a MINIMIZED beam fixture (S30-28): the
+    fixture carries its own substrate, failures, sides, and the
+    expected outcome — no flight needed. Reconstructs and runs the
+    core, comparing against the fixture's embedded expectation."""
+    from capybase.conflict_model import (
+        CandidateResolution as _CR,
+        ConflictSide as _CS,
+        ConflictUnit as _CU,
+    )
+    from capybase.verification import VerificationFailure as _VF
+    substrate = []
+    for pair in fixture["substrate"]:
+        u = _CU(
+            session_id="replay", step_index=1, path=fixture["path"],
+            language=fixture["language"],
+            unit_id=pair.get("unit_id") or (fixture["path"] + ":0"),
+            unit_kind="whole_file", marker_span=None,
+            base=_CS(label="BASE", text=""),
+            current=_CS(label="CURRENT_UPSTREAM_SIDE", text=""),
+            replayed=_CS(label="REPLAYED_COMMIT_SIDE", text=""),
+            original_worktree_text=fixture["original"])
+        c = _CR(
+            candidate_id=u.unit_id + ":replayfx", unit_id=u.unit_id,
+            model_name="replay", prompt_version="replay",
+            resolved_text=pair["candidate_text"])
+        substrate.append((u, c))
+    failures = [
+        _VF(validator=f.get("validator", "") or "syntax",
+            severity="error", message=f.get("message", "") or "",
+            detail={})
+        for f in fixture.get("escalated_failures") or []
+        if f.get("message")]
+    expected = fixture["expected"]
+    orch = _replay_orch()
+    got, new_events = _run_terminal_replay(
+        orch, orch._terminal_beam_rescue, fixture["path"], substrate,
+        failures, fixture.get("micro_stage_sides"))
+    obs_rescued = (got is not None) or any(
+        e.event_type in ("terminal_beam_rescued", "beam_assembly_pass")
+        for e in new_events)
+    obs_final = next(
+        (e.payload.get("reason") for e in reversed(new_events)
+         if e.event_type == "terminal_beam_declined"), None)
+    ok = (obs_rescued == expected.get("rescued")
+          and (expected.get("rescued")
+               or obs_final == expected.get("final_reason")))
+    return {"verdict": "reproduced" if ok else "diverged",
+            "observed_rescued": obs_rescued,
+            "observed_final": obs_final}
+
+
+def minimize_beam_entry(entry: dict, session_dir: Path) -> dict:
+    """THE BEAM MINIMIZER (S30-28): window the original and every
+    WHOLE-FILE substrate candidate at the same [lo, hi]; K ASCENDING
+    from the defect-guided floor (the recorded assembly-gate failure
+    heads' own `line N:` — the gate's authoritative defect lines; the
+    negative verdicts are coordinate-free, so advisory lines from
+    other rungs would only over-widen). The contract is
+    coordinate-free — no remap. The fixture embeds its expectation
+    (rescued / final reason) and replays standalone via
+    `replay_beam_fixture`. Marker-span substrates decline honestly
+    (their windows would need span remaps — not built)."""
+    rec = _reconstruct_from_snapshot(
+        session_dir, entry["path"], "beam_")
+    if rec is None:
+        return {"entry": entry["entry_id"],
+                "verdict": "missing_material"}
+    substrate, failures, snap = rec
+    if any(u.marker_span for u, _c in substrate):
+        return {"entry": entry["entry_id"],
+                "verdict": "not_minimizable",
+                "why": "marker_span substrate needs span remaps"}
+    base = _replay_beam_core(
+        entry["entry_id"], entry["path"], entry["attempts"], substrate,
+        failures, snap.get("micro_stage_sides"))
+    if base["verdict"] != "reproduced":
+        return {"entry": entry["entry_id"],
+                "verdict": "not_reproducing",
+                "replay": base["verdict"]}
+
+    import re as _re_bm
+    lines = substrate[0][0].original_worktree_text.split("\n")
+    defect = set()
+    for a in entry["attempts"]:
+        if a["rung"] == "assembly_pass" and a.get("failures"):
+            for _v, msg in a["failures"]:
+                m = _re_bm.search(r"line (\d+)", str(msg))
+                if m:
+                    defect.add(int(m.group(1)) - 1)
+    if not defect:
+        return {"entry": entry["entry_id"],
+                "verdict": "not_minimizable",
+                "why": "no_defect_lines_in_record"}
+    anchor = (min(defect) + max(defect)) // 2
+    half = max(max(defect) - anchor, anchor - min(defect))
+    for k in range(half, half + 24):
+        lo = max(0, anchor - k)
+        hi = min(len(lines) - 1, anchor + k)
+        if lo > 0 or hi < len(lines) - 1:
+            pass  # a partial window is the point
+        def _w(text):
+            ls = text.split("\n")
+            return "\n".join(ls[lo:hi + 1]) if hi < len(ls) else text
+        new_substrate = [
+            (u, c.model_copy(update={"resolved_text": _w(
+                c.resolved_text or "")}))
+            for u, c in substrate]
+        new_original = "\n".join(lines[lo:hi + 1])
+        new_substrate = [
+            (u.model_copy(update={"original_worktree_text": new_original}),
+             c) for u, c in new_substrate]
+        v = _replay_beam_core(
+            entry["entry_id"], entry["path"], entry["attempts"],
+            new_substrate, failures, snap.get("micro_stage_sides"))
+        if v["verdict"] == "reproduced":
+            fixture = {
+                "path": entry["path"],
+                "language": substrate[0][0].language,
+                "original": new_original,
+                "substrate": [
+                    {"unit_id": u.unit_id,
+                     "candidate_text": c.resolved_text}
+                    for u, c in new_substrate],
+                "escalated_failures": [
+                    {"validator": getattr(f, "validator", ""),
+                     "message": getattr(f, "message", "")}
+                    for f in failures],
+                "micro_stage_sides": snap.get("micro_stage_sides"),
+                "expected": v["_expected"],
+            }
+            standalone = replay_beam_fixture(fixture)
+            return {
+                "entry": entry["entry_id"], "verdict": "minimized",
+                "window_k": k,
+                "original_lines": len(lines),
+                "fixture_lines": new_original.count("\n") + 1,
+                "standalone": standalone["verdict"],
+                "fixture": fixture}
+    return {"entry": entry["entry_id"], "verdict": "not_minimizable",
+            "why": "no_window_reproduced"}
 
 
 def _rung_event_name(rung: str, outcome: str) -> str:
@@ -799,11 +1003,19 @@ def main() -> int:
         mins = []
         for e in entries:
             sd = sessions_by_key.get((e["case_id"], e["session"]))
-            if sd is None or not any(
-                    a["rung"] == "unit_variant" for a in e["attempts"]):
+            if sd is None:
+                continue
+            is_uv = any(a["rung"] == "unit_variant"
+                        for a in e["attempts"])
+            is_beam = any(a["rung"] in ("terminal_beam", "assembly_pass")
+                          for a in e["attempts"])
+            if not (is_uv or is_beam):
                 continue
             try:
-                m = minimize_uv_entry(e, sd)
+                if is_beam and not is_uv:
+                    m = minimize_beam_entry(e, sd)
+                else:
+                    m = minimize_uv_entry(e, sd)
             except Exception as exc:  # noqa: BLE001
                 m = {"entry": e["entry_id"],
                      "verdict": "minimize_error",

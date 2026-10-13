@@ -668,6 +668,88 @@ def test_arms_engagement_persists_its_own_snapshot(tmp_path):
         "candidate_text"] == clean
 
 
+# ---------------------------------------------------------------------------
+# S30-28: the arms engine + the beam minimizer
+# ---------------------------------------------------------------------------
+
+def _arms_flight(tmp_path):
+    """A pure-arms entry with its OWN snapshot: the assembly parses
+    clean (both arms decline: pystring not_string_failure, glue
+    no_compiling_variant)."""
+    import json as _json
+    clean = "def f(x):\n    return [g(x)]\n"
+    events = [
+        {"event_type": "terminal_arms_declined", "path": "a.py",
+         "payload": {"arm": "pystring",
+                     "reason": "not_string_failure"}},
+        {"event_type": "terminal_arms_declined", "path": "a.py",
+         "payload": {"arm": "boundary_glue",
+                     "reason": "no_compiling_variant"}},
+    ]
+    root = _session(tmp_path, "synthetic-arms2", "s1", events)
+    snap_dir = (root / "synthetic-arms2" / "s1" / "final" / "debug"
+                / "arms_a.py")
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    snap_dir.joinpath("substrate.json").write_text(_json.dumps({
+        "path": "a.py", "language": "python",
+        "original_worktree_text": clean,
+        "substrate": [{"unit_id": "a.py:1:0", "marker_span": None,
+                       "candidate_text": clean,
+                       "model_name": "m", "provenance": "plain_llm"}],
+        "escalated_failures": [
+            {"validator": "syntax",
+             "message": "SyntaxError: invalid syntax (at line 2)"}],
+        "micro_stage_sides": {"current": "", "replayed": "",
+                              "base": ""},
+    }))
+    return root
+
+
+def test_arms_engine_replays_the_declines(tmp_path):
+    root = _arms_flight(tmp_path)
+    entries = _m.build_corpus([root])
+    assert entries[0]["scope"] == "file"
+    r = _m.replay_entry(entries[0], root / "synthetic-arms2" / "s1")
+    assert r["verdict"] == "reproduced", r
+    assert sorted(r["observed"]) == [
+        "boundary_glue:no_compiling_variant",
+        "pystring:not_string_failure"]
+
+
+def test_beam_minimizer_shrinks_the_divergence_shape(tmp_path):
+    """The beam entry (from its snapshot) minimizes: the window keeps
+    the duplicate's lines, the replay reproduces the divergence
+    decline, and the fixture replays STANDALONE."""
+    diverged = _DUP_ORIGINAL.replace(
+        "transformed = np.asarray(X)\n",
+        "transformed = asarray(X)\ntransformed = csr_matrix(X)\n")
+    root = _beam_flight(tmp_path, assembly=diverged,
+                        original=_DUP_ORIGINAL, recorded_rescued=False)
+    sd = root / "synthetic-beam" / "s1"
+    entries = _m.build_corpus([root])
+    r = _m.minimize_beam_entry(entries[0], sd)
+    assert r["verdict"] == "minimized", r
+    assert r["standalone"] == "reproduced"
+    assert r["fixture_lines"] <= r["original_lines"]
+    fx = r["fixture"]
+    # the standalone replay needs no flight
+    assert _m.replay_beam_fixture(fx)["verdict"] == "reproduced"
+    assert fx["expected"] == {"rescued": False,
+                              "final_reason": "no_rung_applied"}
+
+
+def test_beam_minimizer_declines_non_reproducing(tmp_path):
+    """A DECLINE record on the kept-base shape (whose replay RESCUES
+    via the dup rung) — not_reproducing, honestly."""
+    root = _beam_flight(tmp_path, assembly=_DUP_ASSEMBLY,
+                        original=_DUP_ORIGINAL, recorded_rescued=False)
+    sd = root / "synthetic-beam" / "s1"
+    entries = _m.build_corpus([root])
+    r = _m.minimize_beam_entry(entries[0], sd)
+    assert r["verdict"] == "not_reproducing"
+    assert r["replay"] == "diverged"
+
+
 def test_render_summary_covers_reasons_and_failure_heads(tmp_path):
     root = _session(tmp_path, "synthetic-0003", "s3", [
         {"event_type": "beam_assembly_gate_declined", "path": "a.py",
