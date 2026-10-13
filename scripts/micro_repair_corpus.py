@@ -223,9 +223,18 @@ def build_corpus(roots: list[Path]) -> list[dict]:
     return out
 
 
+_REPLAY_ORCH = None
+
+
 def _replay_orch():
-    """A real Orchestrator over a throwaway repo (the rung's replay
-    harness — the unit-variant tests' construction)."""
+    """The replay harness: ONE real Orchestrator over a throwaway repo
+    per process (the unit-variant tests' construction). A per-entry
+    orch leaked one tmp repo per replay — the S30-24b review fix; the
+    singleton's journal is read via a per-replay EVENT OFFSET below, so
+    replays stay isolated without new repos."""
+    global _REPLAY_ORCH
+    if _REPLAY_ORCH is not None:
+        return _REPLAY_ORCH
     import tempfile
     from capybase.config import Config
     from capybase.orchestrator import Orchestrator
@@ -240,7 +249,12 @@ def _replay_orch():
              "commit", "-qm", "b"], cwd=repo, check=True)
     cfg = Config()
     cfg.model.model = "fake"
-    return Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    _REPLAY_ORCH = Orchestrator(cfg, repo=str(repo),
+                                resolution_engine=None)
+    import atexit
+    import shutil as _shUtil
+    atexit.register(_shUtil.rmtree, td, ignore_errors=True)
+    return _REPLAY_ORCH
 
 
 def replay_entry(entry: dict, session_dir: Path) -> dict:
@@ -323,31 +337,33 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
         message=entry.get("root_diagnostic") or "", detail={})])
 
     orch = _replay_orch()
+    _ev_before = len(orch.journal.read_events())
     got = orch._try_unit_deterministic_variant(unit, cand, validation)
     observed = [
-        e.payload for e in orch.journal.read_events()
+        e.payload for e in orch.journal.read_events()[_ev_before:]
         if e.event_type == "unit_variant_freeze_declined"]
     recorded = [a for a in atts if a["outcome"] == "declined"]
+
+    def _shape(rows):
+        return [{"changed_lines": r.get("changed_lines"),
+                 "region": r.get("region")} for r in rows]
+
     if got is None and observed and recorded:
-        ok = all(
-            o.get("changed_lines") == r.get("changed_lines")
-            and o.get("region") == r.get("region")
-            for o, r in zip(observed, recorded))
+        # S30-24b: the COUNT is part of the contract — zip alone would
+        # report "reproduced" through a count drift (2 observed vs 1
+        # recorded matched pairwise).
+        ok = (len(observed) == len(recorded)
+              and all(
+                  o.get("changed_lines") == r.get("changed_lines")
+                  and o.get("region") == r.get("region")
+                  for o, r in zip(observed, recorded)))
         return {"entry": entry["entry_id"],
                 "verdict": "reproduced" if ok else "diverged",
-                "recorded": [
-                    {"changed_lines": r.get("changed_lines"),
-                     "region": r.get("region")} for r in recorded],
-                "observed": [
-                    {"changed_lines": o.get("changed_lines"),
-                     "region": o.get("region")} for o in observed]}
+                "recorded": _shape(recorded),
+                "observed": _shape(observed)}
     return {"entry": entry["entry_id"], "verdict": "diverged",
-            "recorded": [
-                {"changed_lines": r.get("changed_lines"),
-                 "region": r.get("region")} for r in recorded],
-            "observed": [
-                {"changed_lines": o.get("changed_lines"),
-                 "region": o.get("region")} for o in observed]}
+            "recorded": _shape(recorded),
+            "observed": _shape(observed)}
 
 
 def _render_summary(entries: list[dict]) -> str:
@@ -398,8 +414,15 @@ def main() -> int:
         replays = []
         for e in entries:
             sd = sessions_by_key.get((e["case_id"], e["session"]))
-            if sd is not None:
+            if sd is None:
+                continue
+            try:
                 replays.append(replay_entry(e, sd))
+            except Exception as exc:  # noqa: BLE001 — one bad entry
+                replays.append({
+                    "entry": e["entry_id"],
+                    "verdict": "replay_error",
+                    "error": f"{type(exc).__name__}: {exc}"[:160]})
         by_verdict: dict[str, int] = {}
         for r in replays:
             by_verdict[r["verdict"]] = by_verdict.get(r["verdict"], 0) + 1

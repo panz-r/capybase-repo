@@ -158,7 +158,8 @@ def test_both_flight_layouts_discover(tmp_path):
         assert entries[0]["attempts"][0]["reason"] == "no_rung_applied"
 
 
-def _freeze_flight(tmp_path, *, tamper=None, drop_debug=False):
+def _freeze_flight(tmp_path, *, tamper=None, drop_debug=False,
+                   single_record=False):
     """A synthetic flight reproducing the sklearn freeze shape: the
     defect (')' closing while '[' pends) sits OUTSIDE the unit's region
     — the rung's repair lands on line 5 and THE FREEZE declines it."""
@@ -192,6 +193,10 @@ def _freeze_flight(tmp_path, *, tamper=None, drop_debug=False):
                      "changed_lines": tamper or [6],
                      "region": [2, 3]}},
     ]
+    if single_record:
+        # keep the validation + exactly ONE freeze decline (drop the
+        # rung's second — the count drift under test)
+        events[:] = events[:2]
     debug = None if drop_debug else {
         "dir_name": "a.py_1_0",
         "meta": {"unit_id": "a.py:1:0", "path": "a.py",
@@ -236,6 +241,19 @@ def test_replay_detects_divergence(tmp_path):
                               "region": [2, 3]}] * 2
     assert r["observed"] == [{"changed_lines": [6],
                               "region": [2, 3]}] * 2
+
+
+def test_replay_count_drift_diverges(tmp_path):
+    """S30-24b: the COUNT is part of the contract — a record with ONE
+    freeze decline against the rung's TWO (the insert and the flip)
+    diverges; zip alone would have matched pairwise and reported
+    reproduced."""
+    entries = _m.build_corpus(
+        [_freeze_flight(tmp_path, single_record=True)])
+    r = _m.replay_entry(entries[0],
+                        tmp_path / "synthetic-freeze" / "s1")
+    assert r["verdict"] == "diverged"
+    assert len(r["recorded"]) == 1 and len(r["observed"]) == 2
 
 
 def test_replay_missing_material_and_unreplayable(tmp_path):
