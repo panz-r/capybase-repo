@@ -20,6 +20,9 @@ p90 cost when configured to prefer cheap near-equivalents.
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import json
 import statistics
 
 ALPHA = 1.0     # the Beta prior's pseudo-successes
@@ -195,3 +198,43 @@ def train_snapshot(roots) -> "tuple[dict, dict]":
         # review's second find)
         "dataset_unreadable": ds["unreadable"],
         "labels_unreadable": labels["unreadable"]}
+
+
+#: M11-2: the SHIPPED, VERSIONED policy artifact — the default
+#: policy source, a property of the code (zero environment). The
+#: experiment override (CAPYBASE_POLICY_V1_SNAPSHOT / the config
+#: path) loads a RAW snapshot; the shipped artifact carries an
+#: envelope whose identity the load event stamps (version, name,
+#: provenance, sha).
+SHIPPED_ARTIFACT_PATH = Path(__file__).parent / "policy_snapshot_shipped.json"
+
+
+def load_shipped_snapshot():
+    """M11-2: load the shipped policy artifact.
+
+    Returns ``(snapshot | None, meta)`` — the INNER snapshot (the
+    plain v1 shape the ranker and ``_v1_snapshot_ok`` consume) and
+    the identity meta the load event stamps (source=shipped,
+    artifact_version, artifact_name, provenance, and the sha256 of
+    the file BYTES — the same derivation harvest_freeze uses, so the
+    journal's stamp and the freeze machinery's record agree). Best-
+    effort: any failure returns None with the reason in the meta
+    (the degradation tier's world)."""
+    import hashlib
+    try:
+        raw = SHIPPED_ARTIFACT_PATH.read_bytes()
+        envelope = json.loads(raw)
+        snap = envelope.get("snapshot")
+        if not isinstance(snap, dict):
+            return None, {"source": "shipped", "loaded": False,
+                          "reason": "no snapshot in the envelope"}
+        return snap, {
+            "source": "shipped", "loaded": True,
+            "artifact_version": envelope.get("artifact_version"),
+            "artifact_name": envelope.get("artifact_name"),
+            "provenance": str(envelope.get("provenance", ""))[:200],
+            "sha": hashlib.sha256(raw).hexdigest(),
+        }
+    except Exception as exc:  # noqa: BLE001 — degrade to no-v1
+        return None, {"source": "shipped", "loaded": False,
+                      "reason": f"{type(exc).__name__}: {exc}"[:120]}

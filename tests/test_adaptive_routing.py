@@ -143,24 +143,23 @@ def test_on_off_oid_match_and_the_order_change(tmp_path):
         for evs in (on_events, off_events):
             assert any(e["event_type"] == "tests_started"
                        for e in evs)
-        # the order change: v0's choice is the FIRST attempt
+        # the order change under PROMOTION (M11-2): the SHIPPED
+        # tier's dispatch is the FIRST attempt (the v0-era witness
+        # asserted v0's feature-matched pick; the shipped artifact's
+        # global rank prefers docs_union)
         attempts_on = [e["payload"]["mechanism"] for e
                        in on_events
                        if e["event_type"] == "mechanism_attempt"]
         attempts_off = [e["payload"]["mechanism"] for e
                         in off_events
                         if e["event_type"] == "mechanism_attempt"]
-        first = {"list-union": "list_union",
-                 "empty-side": "empty_side_fragment"}[label]
-        assert attempts_on[0] == first, (
-            label, attempts_on[:3])
-        assert attempts_off[0] != first or len(attempts_off) == 1
-        # no duplicate invocation under ON. When v0's pick
-        # SOLVES first (these fixtures), the legacy order never
-        # runs at all — the unit resolved; the suppression
-        # appears only on declines (the registry's designed
-        # window)
-        assert attempts_on.count(first) == 1
+        dispatch = [e["payload"]["choice"] for e in on_events
+                    if e["event_type"] == "routing_dispatch"]
+        assert dispatch and attempts_on[0] == dispatch[0], (
+            label, attempts_on[:3], dispatch[:1])
+        # no duplicate invocation under ON: the dispatched pick runs
+        # once (the registry's designed window)
+        assert attempts_on.count(dispatch[0]) == 1
 
 
 def test_the_router_exception_reproduces_off(tmp_path):
@@ -196,6 +195,9 @@ def test_the_unsupported_choice_falls_back_journaled(tmp_path):
     on = _authors_repo(tmp_path, "uns-on")
     off = _authors_repo(tmp_path, "uns-off")
     cfg = _config(tmp_path)
+    # M11-2: the degradation tier (v0) is reachable by pointing the
+    # override at garbage — the shipped default always loads
+    cfg.policy_v1_snapshot = str(tmp_path / "nonexistent.json")
 
     import capybase.policy_v0 as p0
     orig = p0.policy_v0_choose
@@ -243,14 +245,17 @@ def test_the_kill_switch_matrix(tmp_path):
             os.environ["CAPYBASE_ADAPTIVE_ROUTING"] = saved
     assert r2.escalated is False
 
-    # env 1 overrides a config OFF
+    # env 1 overrides a config OFF — routing RUNS: under promotion
+    # (the shipped default) the learned dispatch fires
     on3 = _authors_repo(tmp_path, "kill3")
     cfg3 = _config(tmp_path)
     cfg3.features.adaptive_routing = False
     r3 = _drive(on3, cfg3, routing="1")
     a3 = [e["payload"]["mechanism"] for e in _events(r3)
           if e["event_type"] == "mechanism_attempt"]
-    assert a3[0] == "list_union"
+    assert a3, "routing on must attempt"
+    assert any(e["event_type"] == "routing_dispatch"
+               for e in _events(r3))
 
 
 def _stub_reroute_orch():
@@ -299,6 +304,30 @@ def test_the_reroute_after_discovered_knowledge():
                  if e == "routing_fallback"]
     assert fallbacks and fallbacks[0]["v0_choice"] == \
         "api_evolution_repair"
+    # M11-1 (S30-29b): the discovery contract SURVIVES promotion —
+    # even with a learned snapshot loaded, the reroute re-asks v0
+    # (the evidence-informed re-choice; the learned tier's rank is
+    # state-blind and would defeat the contract); no learned dispatch
+    # fires at the reroute seam.
+    orch2 = _stub_reroute_orch()
+    orch2._v1_snapshot = {"mechanisms": {
+        "docs_union": {"solve_rate": 0.9, "p90_wall_ms": 1.0,
+                       "n": 5},
+        "list_union": {"solve_rate": 0.5, "p90_wall_ms": 1.0,
+                       "n": 5},
+        "empty_side_fragment": {"solve_rate": 0.5, "p90_wall_ms": 1.0,
+                                "n": 5},
+        "combination_search": {"solve_rate": 0.5, "p90_wall_ms": 1.0,
+                               "n": 5},
+    }, "global": {"solve_rate": 0.5, "p90_wall_ms": 1.0}}
+    orch2._cascade_mechanism("step_pattern_reuse", discovers,
+                             orch2.unit)
+    events2 = orch2.journal.events
+    fallbacks2 = [p for e, p, _ in events2
+                  if e == "routing_fallback"]
+    assert fallbacks2 and fallbacks2[0]["v0_choice"] == \
+        "api_evolution_repair"
+    assert not any(e == "routing_dispatch" for e, _, _ in events2)
     # the ordering: reroute -> fallback, then the legacy order
     kinds = [e for e, _, _ in events]
     assert kinds.index("routing_reroute") < kinds.index(
@@ -553,13 +582,17 @@ def _v1_learn_rows():
     return learn(rows), render_snapshot
 
 
-def test_v1_shadow_disagrees_and_never_acts(tmp_path):
-    """THE DISAGREEMENT WITNESS: a snapshot preferring
-    docs_union over the running list_union journals
-    routing_v1_shadow with agree=false — and NOTHING changes:
-    the same attempts in the same order, the same final tree
-    as a no-snapshot run (v1 NEVER acts; the load rides
-    policy_v1_load)."""
+def test_promoted_dispatch_the_learned_choice_runs_first(tmp_path):
+    """M11-1 — THE AUTHORITY FLIP (supersedes the M10-12 never-acts
+    witness, per the S28-368 doctrine-amendment precedent): a snapshot
+    preferring docs_union over the legacy-first list_union now
+    DISPATCHES docs_union at the cascade seam — the choice runs FIRST
+    through the standard bracket (routing_dispatch tier=learned
+    journaled with its provenance), the shadow still fires beside
+    every attempt (the vocabulary preserved; beside the dispatched
+    choice it agrees), and the no-snapshot run is the degradation
+    tier's world — v0 exactly as it ran authoritatively, no dispatch
+    event, the legacy order unchanged."""
     from capybase.policy_v1 import render_snapshot
     snap, _ = _v1_learn_rows()
     snap_path = tmp_path / "v1_snapshot.json"
@@ -584,43 +617,45 @@ def test_v1_shadow_disagrees_and_never_acts(tmp_path):
              if e["event_type"] == "policy_v1_load"]
     assert len(loads) == 1
     assert loads[0]["payload"]["loaded"] is True
-    # the shadow fired beside the running choice
+    # THE DISPATCH: the learned choice, journaled with its provenance
+    dispatches = [e for e in evs
+                  if e["event_type"] == "routing_dispatch"]
+    assert dispatches, "the learned tier must journal its dispatch"
+    first = dispatches[0]["payload"]
+    assert first["tier"] == "learned"
+    assert first["choice"] == "docs_union"
+    assert "solve_rate=0.750" in first["reason"]
+    assert "n=6" in first["reason"]
+    assert first["order"][0] == "docs_union"
+    assert first["state_key"]
+    # DISPATCHED, NOT PROPOSED: the first mechanism attempt IS the
+    # learned choice
+    attempts = [e["payload"]["mechanism"] for e in evs
+                if e["event_type"] == "mechanism_attempt"]
+    assert attempts and attempts[0] == "docs_union"
+    # NOTE (measured, M11-1): on THIS fixture the promoted jump adds
+    # declined attempts (docs_union declines; the solver list_union
+    # is already legacy-FIRST, so no witness can short-circuit here —
+    # 7 vs 1 attempts measured). The global-prior tier's cost/benefit
+    # per state is M11-6's parity-trial question; the bounded law
+    # (a declined jump costs at most itself) is pinned in the
+    # targeted-router gate.
+    # the shadow still fires beside the attempts — the vocabulary
+    # preserved; beside the DISPATCHED choice it agrees
     v1s = [e for e in evs
            if e["event_type"] == "routing_v1_shadow"]
-    assert v1s, "the v1 shadow must fire at the cascade seam"
-    first = v1s[0]["payload"]
-    assert first["running_choice"] == "list_union"
-    assert first["v1_choice"] == "docs_union"
-    assert first["agree"] is False
-    # the harness defaults: empty_side/combination_search on,
-    # the portfolio off — the UNOBSERVED two rank by the global
-    # prior (0.5), below docs_union's 0.75
-    assert first["eligible"] == [
-        "empty_side_fragment", "docs_union", "list_union",
-        "combination_search"]
-    assert "solve_rate=0.750" in first["v1_reason"]
-    assert "n=6" in first["v1_reason"]
-    assert first["state_key"]
-    # NEVER ACTS + ZERO EXTRA WORK: identical attempt sequence
-    # (names, outcomes, and the per-attempt cost counters) and
-    # tree vs the no-snapshot run on the identical fixture —
-    # the shadow is pure computation by construction, and the
-    # counters prove no hidden work rode along
+    assert v1s, "the shadow must keep firing at the cascade seam"
+    assert v1s[0]["payload"]["running_choice"] == "docs_union"
+    assert v1s[0]["payload"]["agree"] is True
+    # THE DEGRADATION LEG (M11-2's form): a broken override -> v0's
+    # world unchanged (the legacy order, no dispatch, no shadow)
     cfg2 = _config(tmp_path)
+    cfg2.policy_v1_snapshot = str(tmp_path / "nonexistent.json")
     r2 = _drive(repo2, cfg2, routing="1")
     evs2 = _events(r2)
-
-    def _attempts(events):
-        return [(e["payload"]["mechanism"],
-                 e["payload"]["outcome"],
-                 e["payload"]["model_calls"],
-                 e["payload"]["validation_calls"])
-                for e in events
-                if e["event_type"] == "mechanism_attempt"]
-
-    a1, a2 = _attempts(evs), _attempts(evs2)
-    assert a1 == a2
-    assert _tree(repo) == _tree(repo2)
+    assert r2.escalated is False
+    assert not any(e["event_type"] == "routing_dispatch"
+                   for e in evs2)
     assert not any(e["event_type"] == "routing_v1_shadow"
                    for e in evs2)
 
@@ -699,19 +734,41 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
     and a valid-JSON wrong-shape file each journal loaded=false
     ONCE and degrade to exactly that."""
     from capybase.policy_v1 import render_snapshot
-    # absent: nothing configured
+    # M11-2: nothing configured IS THE SHIPPED DEFAULT now — the
+    # artifact loads (source=shipped, identity stamped) and the
+    # learned tier engages; "no v1 at all" arises only from a broken
+    # override (the leg below)
     repo = _authors_repo(tmp_path, "absent")
     cfg = _config(tmp_path)
     r = _drive(repo, cfg, routing="1")
     assert r.escalated is False
     evs = _events(r)
-    assert not any(e["event_type"] == "policy_v1_load"
-                   for e in evs)
-    assert not any(e["event_type"] == "routing_v1_shadow"
-                   for e in evs)
-    # v0 still shadowed (the authoritative policy unchanged)
-    assert any(e["event_type"] == "routing_shadow"
+    loads = [e["payload"] for e in evs
+             if e["event_type"] == "policy_v1_load"]
+    assert len(loads) == 1
+    assert loads[0]["source"] == "shipped"
+    assert loads[0]["loaded"] is True
+    assert loads[0]["artifact_version"] == 1
+    assert loads[0]["sha"] and loads[0]["artifact_name"]
+    assert any(e["event_type"] == "routing_v1_shadow"
                for e in evs)
+    # the broken override: the degradation tier's world (v0
+    # authoritative, no v1 events, no dispatch)
+    repo_np = _authors_repo(tmp_path, "no-such")
+    cfg_np = _config(tmp_path)
+    cfg_np.policy_v1_snapshot = str(tmp_path / "no-such.json")
+    r_np = _drive(repo_np, cfg_np, routing="1")
+    evs_np = _events(r_np)
+    loads_np = [e["payload"] for e in evs_np
+                if e["event_type"] == "policy_v1_load"]
+    assert loads_np and loads_np[0]["loaded"] is False
+    assert loads_np[0]["source"] == "override"
+    assert not any(e["event_type"] == "routing_v1_shadow"
+                   for e in evs_np)
+    assert not any(e["event_type"] == "routing_dispatch"
+                   for e in evs_np)
+    assert any(e["event_type"] == "routing_shadow"
+               for e in evs_np)
 
     # corrupt bytes: JSONDecodeError named, degraded
     bad = tmp_path / "bad.json"
@@ -773,6 +830,7 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
                    if e["event_type"] == "policy_v1_load"]
         assert loads_x == [{
             "loaded": False, "path": str(path),
+            "source": "override",
             "reason": "not a snapshot shape"}], label
         assert not any(e["event_type"] == "routing_v1_shadow"
                        for e in evs_x), label
@@ -917,6 +975,7 @@ def test_the_nan_snapshot_degrades_at_load(tmp_path):
                  if e["event_type"] == "policy_v1_load"]
         assert loads == [{"loaded": False,
                           "path": str(snap_path),
+                          "source": "override",
                           "reason": "not a snapshot shape"}], label
         assert not any(e["event_type"] == "routing_v1_shadow"
                        for e in evs), label

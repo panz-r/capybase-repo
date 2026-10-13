@@ -1,0 +1,619 @@
+{
+ "artifact_name": "harvest-final-v1",
+ "artifact_version": 1,
+ "provenance": "the m9-smoke flights' authoritative decisions (v1-harvest-final), frozen for the M11 promotion: 1039 decisions, 13 mechanisms, per-context rates",
+ "snapshot": {
+  "global": {
+   "n": 1039,
+   "p90_wall_ms": 94.0,
+   "solve_rate": 0.116234
+  },
+  "mechanisms": {
+   "block_capture": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 7,
+      "solve_rate": 0.111111
+     },
+     "cc": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.03125
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.03125
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.03125
+     },
+     "py": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.044444
+     },
+     "rs": {
+      "backoff": null,
+      "n": 8,
+      "solve_rate": 0.1
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.03125
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 62,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.015625,
+    "solve_rate": 0.03125,
+    "unique_rate": 0.03125
+   },
+   "combination_search": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 10,
+      "solve_rate": 0.25
+     },
+     "cc": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.072464
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.072464
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.072464
+     },
+     "py": {
+      "backoff": null,
+      "n": 44,
+      "solve_rate": 0.043478
+     },
+     "rs": {
+      "backoff": null,
+      "n": 8,
+      "solve_rate": 0.1
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.072464
+     }
+    },
+    "median_wall_ms": 2,
+    "n": 67,
+    "p90_wall_ms": 6.0,
+    "progress_rate": 0.014493,
+    "solve_rate": 0.072464,
+    "unique_rate": 0.072464
+   },
+   "docs_union": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 7,
+      "solve_rate": 0.111111
+     },
+     "cc": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.083333
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.083333
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.083333
+     },
+     "md": {
+      "backoff": null,
+      "n": 8,
+      "solve_rate": 0.6
+     },
+     "py": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.022222
+     },
+     "rs": {
+      "backoff": null,
+      "n": 8,
+      "solve_rate": 0.1
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.083333
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 70,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.013889,
+    "solve_rate": 0.083333,
+    "unique_rate": 0.083333
+   },
+   "empty_side_fragment": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 15,
+      "solve_rate": 0.058824
+     },
+     "cc": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.025
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.025
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.025
+     },
+     "py": {
+      "backoff": null,
+      "n": 48,
+      "solve_rate": 0.04
+     },
+     "rs": {
+      "backoff": null,
+      "n": 8,
+      "solve_rate": 0.1
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.025
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 78,
+    "p90_wall_ms": 4.0,
+    "progress_rate": 0.0125,
+    "solve_rate": 0.025,
+    "unique_rate": 0.0125
+   },
+   "exact_reuse": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 20,
+      "solve_rate": 0.045455
+     },
+     "cc": {
+      "backoff": null,
+      "n": 5,
+      "solve_rate": 0.142857
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.008696
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.008696
+     },
+     "md": {
+      "backoff": null,
+      "n": 19,
+      "solve_rate": 0.047619
+     },
+     "py": {
+      "backoff": null,
+      "n": 53,
+      "solve_rate": 0.018182
+     },
+     "rs": {
+      "backoff": null,
+      "n": 11,
+      "solve_rate": 0.076923
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.008696
+     }
+    },
+    "median_wall_ms": 0,
+    "n": 113,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.008696,
+    "solve_rate": 0.008696,
+    "unique_rate": 0.008696
+   },
+   "generated_file_side": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 20,
+      "solve_rate": 0.045455
+     },
+     "cc": {
+      "backoff": null,
+      "n": 5,
+      "solve_rate": 0.142857
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.008696
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.008696
+     },
+     "md": {
+      "backoff": null,
+      "n": 19,
+      "solve_rate": 0.047619
+     },
+     "py": {
+      "backoff": null,
+      "n": 53,
+      "solve_rate": 0.018182
+     },
+     "rs": {
+      "backoff": null,
+      "n": 11,
+      "solve_rate": 0.076923
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.008696
+     }
+    },
+    "median_wall_ms": 0,
+    "n": 113,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.008696,
+    "solve_rate": 0.008696,
+    "unique_rate": 0.008696
+   },
+   "list_union": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 7,
+      "solve_rate": 0.111111
+     },
+     "cc": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.015625
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.015625
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.015625
+     },
+     "py": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.022222
+     },
+     "rs": {
+      "backoff": null,
+      "n": 8,
+      "solve_rate": 0.1
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.015625
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 62,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.015625,
+    "solve_rate": 0.015625,
+    "unique_rate": 0.015625
+   },
+   "llm": {
+    "contexts": {
+     "c": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.818182
+     },
+     "cc": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.818182
+     },
+     "py": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.818182
+     },
+     "rs": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.818182
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.818182
+     }
+    },
+    "median_wall_ms": 51702,
+    "n": 9,
+    "p90_wall_ms": 84431.0,
+    "progress_rate": 0.090909,
+    "solve_rate": 0.818182,
+    "unique_rate": 0.818182
+   },
+   "source_candidate_portfolio": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 7,
+      "solve_rate": 0.666667
+     },
+     "cc": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.761905
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.761905
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.761905
+     },
+     "py": {
+      "backoff": null,
+      "n": 42,
+      "solve_rate": 0.795455
+     },
+     "rs": {
+      "backoff": null,
+      "n": 8,
+      "solve_rate": 0.7
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.761905
+     }
+    },
+    "median_wall_ms": 194,
+    "n": 61,
+    "p90_wall_ms": 925.0,
+    "progress_rate": 0.015873,
+    "solve_rate": 0.761905,
+    "unique_rate": 0.015873
+   },
+   "step_pattern_reuse": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 20,
+      "solve_rate": 0.045455
+     },
+     "cc": {
+      "backoff": null,
+      "n": 5,
+      "solve_rate": 0.142857
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.008696
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.008696
+     },
+     "md": {
+      "backoff": null,
+      "n": 19,
+      "solve_rate": 0.047619
+     },
+     "py": {
+      "backoff": null,
+      "n": 53,
+      "solve_rate": 0.018182
+     },
+     "rs": {
+      "backoff": null,
+      "n": 11,
+      "solve_rate": 0.076923
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.008696
+     }
+    },
+    "median_wall_ms": 0,
+    "n": 113,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.008696,
+    "solve_rate": 0.008696,
+    "unique_rate": 0.008696
+   },
+   "step_shape_reuse": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 20,
+      "solve_rate": 0.045455
+     },
+     "cc": {
+      "backoff": null,
+      "n": 5,
+      "solve_rate": 0.142857
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.033898
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.033898
+     },
+     "md": {
+      "backoff": null,
+      "n": 19,
+      "solve_rate": 0.047619
+     },
+     "py": {
+      "backoff": null,
+      "n": 56,
+      "solve_rate": 0.068966
+     },
+     "rs": {
+      "backoff": null,
+      "n": 11,
+      "solve_rate": 0.076923
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.033898
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 116,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.008475,
+    "solve_rate": 0.033898,
+    "unique_rate": 0.008475
+   },
+   "structural_resolve": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 20,
+      "solve_rate": 0.636364
+     },
+     "cc": {
+      "backoff": null,
+      "n": 5,
+      "solve_rate": 0.714286
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.452174
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 2,
+      "solve_rate": 0.452174
+     },
+     "md": {
+      "backoff": null,
+      "n": 19,
+      "solve_rate": 0.952381
+     },
+     "py": {
+      "backoff": null,
+      "n": 53,
+      "solve_rate": 0.2
+     },
+     "rs": {
+      "backoff": null,
+      "n": 11,
+      "solve_rate": 0.307692
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.452174
+     }
+    },
+    "median_wall_ms": 62,
+    "n": 113,
+    "p90_wall_ms": 564.0,
+    "progress_rate": 0.008696,
+    "solve_rate": 0.452174,
+    "unique_rate": 0.434783
+   },
+   "test_gated_side": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 7,
+      "solve_rate": 0.111111
+     },
+     "cc": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.015625
+     },
+     "cpp": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.015625
+     },
+     "h": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.015625
+     },
+     "py": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.022222
+     },
+     "rs": {
+      "backoff": null,
+      "n": 8,
+      "solve_rate": 0.1
+     },
+     "toml": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.015625
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 62,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.015625,
+    "solve_rate": 0.015625,
+    "unique_rate": 0.015625
+   }
+  }
+ }
+}

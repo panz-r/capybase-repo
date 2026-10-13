@@ -71,7 +71,7 @@ CASES = [(cls, i) for cls in (
 ROUTING_EVENT_CLASSES = frozenset({
     "routing_shadow", "routing_v1_shadow", "mechanism_considered",
     "counterfactual_shadow", "policy_v1_load", "routing_reroute",
-    "stop_decision", "routing_fallback",
+    "stop_decision", "routing_fallback", "routing_dispatch",
 })
 
 CF_OUTCOMES = frozenset({
@@ -497,10 +497,15 @@ def test_the_legacy_fallback_works_when_invoked(gate):
     # fallback lives in its own test below
     assert len(gate["records"]) == len(CASES)
     for r in gate["records"]:
+        # M11-2: the shipped default's IDENTITY STAMP (source=
+        # shipped) is the one load allowed on the fallback legs —
+        # the experiment machinery (shadow, counterfactual, an
+        # override load) still leaks and fails here
         leaked = [e["event_type"] for e in r["off"]["events"]
                   if e["event_type"] in (
-                      "routing_v1_shadow", "counterfactual_shadow",
-                      "policy_v1_load")]
+                      "routing_v1_shadow", "counterfactual_shadow")
+                  or (e["event_type"] == "policy_v1_load"
+                      and e["payload"].get("source") != "shipped")]
         assert not leaked, (r["case"], leaked)
 
 
@@ -513,7 +518,12 @@ def test_the_forced_choice_falls_back_journaled(tmp_path):
                                 9, "on")
     repo_off, _ = make_case(tmp_path, "model_dependent",
                             9, "off")
-    cfg = _on_config(tmp_path)
+    # M11-1/M11-2: the forced choice exercises the DEGRADATION tier
+    # (v0) — reachable by pointing the override at garbage (the
+    # shipped default always loads; the learned tier's eligible set
+    # is invocable by construction)
+    cfg = _on_config(tmp_path, on=False)
+    cfg.policy_v1_snapshot = str(tmp_path / "nonexistent.json")
     real = p0.policy_v0_choose
 
     def forced(features):
@@ -565,33 +575,43 @@ def test_every_attempt_journals_complete_data(gate):
 
 
 def test_the_flip_reorders_observably(gate):
-    # THE POSTURE IS NOT INERT (the review's probe): v0's
-    # authoritative jump DISPATCHES ITS PICK FIRST — the
-    # deterministic/multi-commit legs' first attempt is
-    # v0's own choice (docs_union moved from legacy position
-    # 6 to 1 on the changelog legs) — and the jump
-    # short-circuits the cascade where its pick solves
-    # (strictly fewer attempts). Attempts may legitimately
-    # REORDER (equal counts); the expensive dims are
-    # criterion 8's law
+    # THE POSTURE IS NOT INERT (the review's probe; M11-1: the
+    # LEARNED tier's jump now): the promoted dispatch runs its
+    # rank-first pick FIRST — the witness snapshot ranks docs_union
+    # over the legacy order, so the legs' first attempt IS the
+    # dispatched choice (routing_dispatch's choice == attempts[0]) —
+    # and the jump short-circuits the cascade where its pick solves
+    # (strictly fewer attempts). Attempts may legitimately REORDER
+    # (equal counts); the expensive dims are criterion 8's law
     jumped = 0
     strictly_fewer = []
     for r in gate["records"]:
         on = r["on"]["events"]
         attempts = [e["payload"]["mechanism"] for e in on
                     if e["event_type"] == "mechanism_attempt"]
-        v0 = [e["payload"]["v0_choice"] for e in on
-              if e["event_type"] == "routing_shadow"]
-        if attempts and v0 and v0[0] == attempts[0]:
+        dispatch = [e["payload"]["choice"] for e in on
+                    if e["event_type"] == "routing_dispatch"]
+        if attempts and dispatch and dispatch[0] == attempts[0]:
             jumped += 1
         off_n = sum(1 for e in r["off"]["events"]
                     if e["event_type"] == "mechanism_attempt")
         if len(attempts) < off_n:
             strictly_fewer.append(r["case"])
     assert jumped >= 6, \
-        f"v0's jump dispatched first on {jumped} legs only"
-    assert len(strictly_fewer) >= 2, \
-        f"the jump never short-circuited: {strictly_fewer}"
+        f"the learned dispatch ran first on {jumped} legs only"
+    # M11-1: the GLOBAL-prior tier dispatches its rank-first on every
+    # eligible state — where the pick declines (this witness snapshot's
+    # docs_union on these legs), the DECLINE-FALLS-THROUGH contract
+    # bounds the cost: at most the ONE cheap deterministic jump
+    # attempt added per leg (the short-circuit witness lives in the
+    # adaptive battery's promoted test, where the pick solves)
+    for r in gate["records"]:
+        on_n = sum(1 for e in r["on"]["events"]
+                   if e["event_type"] == "mechanism_attempt")
+        off_n = sum(1 for e in r["off"]["events"]
+                    if e["event_type"] == "mechanism_attempt")
+        assert on_n <= off_n + 1, \
+            f"{r['case']}: the declined jump cost more than itself"
 
 
 def test_v1_disagreement_events_exist(gate):

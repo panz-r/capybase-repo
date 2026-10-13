@@ -367,14 +367,21 @@ def test_the_live_flow_journals_attempts(tmp_path):
     llm = [p for p in attempts if p["mechanism"] == "llm"]
     for p in llm:
         assert p["model_calls"] >= 1   # the wrapped fake client
-    # M10-2/3: the suppression is INERT in the legacy flow —
-    # no identical-state revisit exists; every CONSIDERED row
-    # in a fresh resolve is eligible (no wrong_phase on a
-    # fresh unit, no suppression)
+    # M10-2/3: in the LEGACY flow no identical-state revisit
+    # exists. M11-2 (the shipped default): the learned DISPATCH
+    # creates one — a dispatched mechanism that declines is
+    # revisited by the legacy order on the SAME state, and the
+    # once-per-state registry SUPPRESSES it (the S28-86 doctrine
+    # the dispatch itself relies on). Every other considered row
+    # stays eligible.
     cons = [e["payload"] for e in events
             if e["event_type"] == "mechanism_considered"]
     assert cons
-    assert all(c["eligibility"] == ELIGIBLE for c in cons)
+    disp = {e["payload"]["choice"] for e in events
+            if e["event_type"] == "routing_dispatch"}
+    for c in cons:
+        if c["eligibility"] != ELIGIBLE:
+            assert c["mechanism"] in disp, c
     # the complete sequence: considered{eligible} immediately
     # precedes its mechanism_attempt (the audit trail's shape)
     seq = [(e["event_type"],

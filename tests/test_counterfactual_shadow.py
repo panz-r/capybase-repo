@@ -406,6 +406,9 @@ def test_the_hard_cap_stops_exploration_at_max_uncertainty(tmp_path):
     not-shadowed alternative carries session_cap."""
     repo = _two_list_repo(tmp_path, "capped")
     cfg = _witness_cfg(tmp_path)
+    # M11-2: the no-snapshot premise is the test's own design — the
+    # garbage override keeps it under the shipped default
+    cfg.policy_v1_snapshot = str(tmp_path / "no-snapshot.json")
     cfg.counterfactual.session_cap = 1
     r = _drive(repo, cfg)
     assert r.escalated is False
@@ -435,6 +438,7 @@ def test_the_cap_carries_across_acceptances_and_binds(tmp_path):
     the TIGHTER bound; the reason names it)."""
     repo = _two_list_repo(tmp_path, "carry")
     cfg = _witness_cfg(tmp_path)
+    cfg.policy_v1_snapshot = str(tmp_path / "no-snapshot.json")
     cfg.counterfactual.max_per_acceptance = 2
     cfg.counterfactual.session_cap = 3
     r = _drive(repo, cfg)
@@ -500,6 +504,9 @@ def test_the_sbcr_direct_accept_fires_the_shadow(tmp_path):
     repo = _addition_repo("sbcr-on", 1)
     repo_off = _addition_repo("sbcr-off", 1)
     cfg = _config(tmp_path)
+    # M11-2: the garbage override isolates the shadow machinery from
+    # the shipped default (the selection ordering is not under test)
+    cfg.policy_v1_snapshot = str(tmp_path / "no-snapshot.json")
     cfg.features.counterfactual_shadow = True
     r = _drive(repo, cfg, client=_UnionClient())
     evs = _events(r)

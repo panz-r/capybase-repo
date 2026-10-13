@@ -6459,6 +6459,9 @@ class Orchestrator:
         self._counterfactual_rows = 0
         _v1_path = getattr(config, "policy_v1_snapshot", None)
         if _v1_path:
+            # M11-2: the EXPERIMENT OVERRIDE — a raw snapshot by path
+            # (the CAPYBASE_POLICY_V1_SNAPSHOT posture). The shipped
+            # default needs no environment; this leg is for trials.
             try:
                 import json as _json
                 from pathlib import Path as _P
@@ -6469,21 +6472,40 @@ class Orchestrator:
                     self._v1_snapshot = snap
                     self.journal.emit(
                         "policy_v1_load",
-                        {"loaded": True, "path": str(_v1_path)})
+                        {"loaded": True, "path": str(_v1_path),
+                         "source": "override"})
                 else:
                     self.journal.emit(
                         "policy_v1_load",
                         {"loaded": False, "path": str(_v1_path),
+                         "source": "override",
                          "reason": "not a snapshot shape"})
             except Exception as exc:  # noqa: BLE001 — degrade
                 try:
                     self.journal.emit(
                         "policy_v1_load",
                         {"loaded": False, "path": str(_v1_path),
+                         "source": "override",
                          "reason": f"{type(exc).__name__}: "
                                    f"{exc}"[:120]})
                 except Exception:  # noqa: BLE001
                     pass
+        else:
+            # M11-2: THE SHIPPED DEFAULT — the versioned in-repo
+            # artifact, zero environment; the load event stamps its
+            # full identity (version, name, provenance, sha — the
+            # same derivation the freeze machinery uses).
+            from capybase.policy_v1 import load_shipped_snapshot
+            _snap, _meta = load_shipped_snapshot()
+            if _snap is not None and self._v1_snapshot_ok(_snap):
+                self._v1_snapshot = _snap
+                self.journal.emit("policy_v1_load", _meta)
+            else:
+                self.journal.emit(
+                    "policy_v1_load",
+                    dict(_meta, loaded=False,
+                         reason=_meta.get("reason")
+                         or "not a snapshot shape"))
         # wrap only an engine that CARRIES a client (the
         # battery's fake engines are legitimate duck-types
         # without one — their "model calls" are not real and
@@ -21935,6 +21957,15 @@ class Orchestrator:
         # once-per-state registry bounds the loop (each
         # state+mechanism fires once) and the in-reroute guard
         # bounds the recursion.
+        # M11-1 (S30-29b): the reroute stays on v0 DELIBERATELY —
+        # this seam's whole point is the EVIDENCE-INFORMED re-choice
+        # (v0's features consume the discovered knowledge); the
+        # learned tier's rank is state-BLIND, so routing the reroute
+        # through it re-dispatched the same global-first and defeated
+        # the discovery contract under promotion. The learned tier
+        # owns the FRESH-resolve seam; v0 owns the degradation AND
+        # the evidence re-choice (v2/v3's per-context rank can take
+        # this seam when it can consume evidence).
         try:
             if (result is None
                     and not getattr(self, "_in_reroute", False)
@@ -21960,6 +21991,109 @@ class Orchestrator:
             # best-effort; the legacy order is the floor
             pass
         return result
+
+    def _route_first(self, unit):
+        """M11-1: THE AUTHORITY FLIP — the learned tier's rank-first
+        DISPATCHES at the cascade seam when a valid snapshot is
+        loaded; v0 is demoted to the DEGRADATION TIER (no valid
+        snapshot — exactly as it ran authoritatively through the
+        harvest). ONE choice per fresh resolve on either tier: a
+        declined dispatch falls through to the legacy order (the
+        cascade doctrine), NOT to the other tier. The
+        never-ineligible guard (the eligible set is the invocable,
+        config-enabled mechanisms) and the once-per-state registry
+        (inside _cascade_mechanism) ride unchanged. THE WHOLE FLIP IS
+        GUARDED under the M10-5 law: any exception — the switch, the
+        tier, the rank, the dispatch — reproduces the OFF pipeline
+        exactly (tree-OID parity, never a partial fallback)."""
+        try:
+            if not self._adaptive_routing_enabled():
+                return None
+            snap = getattr(self, "_v1_snapshot", None)
+            if snap is not None:
+                return self._learned_route_first(unit, snap)
+            return self._v0_route_first(unit)
+        except Exception as exc:  # noqa: BLE001 — a router error
+            # must reproduce the OFF pipeline exactly
+            try:
+                self.journal.emit(
+                    "routing_fallback",
+                    {"reason": "router_error",
+                     "error": f"{type(exc).__name__}: "
+                              f"{exc}"[:200]},
+                    step_index=self.step,
+                    path=getattr(unit, "path", None),
+                    unit_id=getattr(unit, "unit_id", None))
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+
+    def _learned_route_first(self, unit, snap):
+        """M11-1: the learned tier's dispatch — rank-first over the
+        ATTEMPT-named eligible set (the s29-closeout vocabulary law:
+        the choice joins the attempts, the replay, and the learner in
+        one spelling). The portfolio IS eligible here on measured
+        evidence (the M10-5 conservative doctrine barred the GENERIC
+        tier's queue-jump, not a measured per-state choice —
+        M11-7's expected strongest lever). Journaled as
+        routing_dispatch {tier: learned} — the decision's provenance
+        from day one; the shadow events continue beside every attempt
+        (their rework is M11-4's, the vocabulary preserved)."""
+        from capybase.policy_v1 import rank
+        eligible = self._v1_eligible_mechanisms()
+        order = rank(eligible, snap)
+        if not order:
+            return None
+        # M11-2 (the shipped-default finding): THE CONSERVATIVE
+        # DOCTRINE EXTENDS TO THE LEARNED TIER'S DISPATCH — the
+        # portfolio's GLOBAL rate (0.76 in the shipped artifact) is
+        # not state-specific evidence, and its first composition can
+        # win validation while DROPPING a side (the M10-5 doctrine's
+        # own named failure mode, reproduced live by the battery: a
+        # both-add-imports state lost a side). The portfolio stays in
+        # the ranked order (the shadow's observations continue);
+        # dispatching it off global evidence is M11-7's designed
+        # experiment, never a blind default.
+        doctrine_skipped = None
+        choice = order[0]
+        if choice == "source_candidate_portfolio":
+            specialists = [m for m in order
+                          if m != "source_candidate_portfolio"]
+            if not specialists:
+                return None
+            doctrine_skipped = choice
+            choice = specialists[0]
+        _reverse = {
+            "empty_side_fragment": "empty_side_fragment",
+            "docs_union": "docs_union",
+            "list_union": "list_union",
+            "combination_search": "combination_search",
+            "source_candidate_portfolio": "source_portfolio",
+        }
+        fn = self._v0_cascade_fn(_reverse.get(choice, choice))
+        if fn is None:
+            self.journal.emit(
+                "routing_fallback",
+                {"reason": "learned_unsupported_choice",
+                 "choice": choice},
+                step_index=self.step,
+                path=getattr(unit, "path", None),
+                unit_id=getattr(unit, "unit_id", None))
+            return None
+        entry = snap["mechanisms"].get(choice)
+        reason = (f"solve_rate={entry['solve_rate']:.3f} "
+                  f"n={entry.get('n', 0)}" if entry is not None
+                  else "no observations (prior)")
+        self.journal.emit(
+            "routing_dispatch",
+            {"tier": "learned", "choice": choice, "reason": reason,
+             "order": list(order),
+             "portfolio_doctrine": doctrine_skipped,
+             "state_key": self._routing_state_key(unit)},
+            step_index=self.step,
+            path=getattr(unit, "path", None),
+            unit_id=getattr(unit, "unit_id", None))
+        return self._cascade_mechanism(choice, fn, unit)
 
     def _v0_route_first(self, unit):
         """M10-5: the authoritative v0 dispatch on a fresh
@@ -22183,6 +22317,12 @@ class Orchestrator:
         try:
             snap = self._v1_snapshot
             if snap is None:
+                return
+            # M11-2: the kill switch silences the whole routing
+            # OBSERVATION layer too — with routing off, the fallback
+            # legs carry only the shipped artifact's identity stamp
+            # (the load event); the shadow is posture machinery
+            if not self._adaptive_routing_enabled():
                 return
             from capybase.policy_v1 import rank
             eligible = self._v1_eligible_mechanisms()
@@ -22604,7 +22744,7 @@ class Orchestrator:
         # next mechanism on a fresh resolve (the whole flip
         # guarded: any exception reproduces the OFF pipeline)
         if failures is None:
-            early = self._v0_route_first(unit)
+            early = self._route_first(unit)
             if early is not None:
                 return early
 
