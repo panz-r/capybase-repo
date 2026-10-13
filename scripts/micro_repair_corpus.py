@@ -249,6 +249,10 @@ def _replay_orch():
              "commit", "-qm", "b"], cwd=repo, check=True)
     cfg = Config()
     cfg.model.model = "fake"
+    # the replay HARNESS arms the typed-plan flag once (a test
+    # context — the S30-27b fix: the per-replay mutation leaked into
+    # the singleton's shared config)
+    cfg.future.enable_model_typed_plan = True
     _REPLAY_ORCH = Orchestrator(cfg, repo=str(repo),
                                 resolution_engine=None)
     import atexit
@@ -279,7 +283,8 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
     if any(a["rung"] == "unit_variant" for a in entry["attempts"]):
         mats = _gather_uv_materials(entry, session_dir)
         if mats is None:
-            subs.append({"verdict": "missing_material"})
+            subs.append({"entry": entry["entry_id"],
+                         "verdict": "missing_material"})
         else:
             subs.append(_replay_uv_core(
                 entry["entry_id"], mats["path"], mats["language"],
@@ -573,7 +578,6 @@ def replay_typed_plan_entry(entry: dict, session_dir: Path) -> dict:
         message=mats["diagnostic"], detail={})])
 
     orch = _replay_orch()
-    orch.config.future.enable_model_typed_plan = True
     _orig_engine = orch.resolution_engine
     orch.resolution_engine = _ScriptedEngine()
     _ev_before = len(orch.journal.read_events())
