@@ -606,6 +606,49 @@ def _python_find_mismatched_closer_line(text: str) -> "tuple[int, int] | None":
     return None
 
 
+def _python_seam_delimiter_variants(
+        text: str, err_line_1based: int, window: int = 60) -> "list[str]":
+    """The buffer-level seam-delimiter repair candidates (S30-20).
+
+    M12-1's registered mechanism: a conflict boundary cut a docstring's
+    delimiter — a region's resolution dropped the OPENER (the S30-19
+    fragment probe's mirror, applied to the ASSEMBLY), so downstream
+    prose reads as code (the bracket-at-prose cascade). The repair:
+    insert a standalone triple-quote line (indent-matched) at each
+    line in a bounded window above the first syntax error — NEAREST
+    first (the seam is usually just above the prose) — and let the
+    parse decide. Only parse-clean candidates return; the gate
+    re-verifies downstream. The parse is the honesty bound: string
+    content is arbitrary, so a wrong insertion either fails to parse
+    or changes nothing the gate accepted before; an own defect
+    elsewhere in the buffer keeps every candidate failing."""
+    import ast as _ast_sd
+    lines = text.split("\n")
+    if not (1 <= err_line_1based <= len(lines)):
+        return []
+    out: list[str] = []
+    _dq = chr(34) * 3
+    _sq = chr(39) * 3
+    lo = max(1, err_line_1based - window)
+    for ln_no in range(err_line_1based - 1, lo - 1, -1):
+        src = lines[ln_no - 1]
+        indent = (src[:len(src) - len(src.lstrip())]
+                  if src.strip() else "")
+        for q in (_dq, _sq):
+            cand_lines = list(lines)
+            cand_lines.insert(ln_no - 1, indent + q)
+            cand = "\n".join(cand_lines)
+            try:
+                _ast_sd.parse(cand)
+            except SyntaxError:
+                continue
+            if cand != text:
+                out.append(cand)
+        if len(out) >= 4:
+            break
+    return out
+
+
 #: The unit-variant families' provenance values (S30-16) — a module
 #: map so the provenance scanner's dynamic-lookup form covers the site
 #: and the registration test holds the values.
@@ -13153,6 +13196,35 @@ class Orchestrator:
         # anyway). Round 2 repairs the REPAIRED substrate with the
         # residual failures.
         _original = substrate[0][0].original_worktree_text
+        # M12-1 (S30-20): THE ASSEMBLY-PASS RESCUE — the sklearn-0005
+        # live finding: the units failed on PER-UNIT skeleton noise (the
+        # conflict boundary's docstring cut poisons every single-region
+        # splice) while the ASSEMBLY of their best attempts PARSES — the
+        # whole-file gate verifies it clean. The change requirement
+        # existed to guard unverified echo content; a GATE-PASSED
+        # unchanged assembly needs no change — it IS the resolution.
+        # SCOPED TO SYNTAX-FAMILY failures only: py_compile-clean is the
+        # syntax gate's authority alone — a content-level failure (a
+        # NameError) passing the compile must NOT ride this rescue.
+        try:
+            _ap_before = _resolved_buffer(_original, substrate)
+            _ap_val = self.verification.verify_file(
+                path, substrate[0][0].language, _original, [],
+                repo_root=str(self.git.repo), whole_text=_ap_before)
+        except Exception:  # noqa: BLE001 — best-effort
+            _ap_val = None
+        _ap_syntax_only = all(
+            "syntax" in (getattr(f, "validator", "") or "").lower()
+            or getattr(f, "validator", "") == "build_test"
+            for f in failures)
+        if (_ap_val is not None and _ap_val.passed and _ap_syntax_only):
+            self.journal.emit(
+                "beam_assembly_pass",
+                {"path": path,
+                 "note": "the best-attempt assembly passes the gate; "
+                         "the per-unit failures were skeleton noise"},
+                step_index=self.step, path=path)
+            return substrate
         _round_substrate = substrate
         _round_failures = failures
         for _round in (1, 2):
@@ -19699,6 +19771,103 @@ class Orchestrator:
                             {"rung": "string_close",
                              "error": (f"{type(_sc_exc).__name__}: "
                                        f"{_sc_exc}")},
+                            step_index=self.step, path=path)
+                    except Exception:  # noqa: BLE001
+                        pass
+            # M12-1 (S30-20): THE SEAM-DELIMITER RUNG — the buffer-level
+            # mirror of the fragment probe: a conflict boundary cut a
+            # docstring's delimiter (a region's resolution dropped the
+            # OPENER), so downstream prose reads as code (the bracket-
+            # at-prose cascade sklearn-0005 exposed — the defect no unit
+            # owns and no closer/string rung can fix). Insert a
+            # standalone triple-quote at each line in a window above the
+            # assembly's first syntax error, NEAREST first; the parse
+            # decides, the gate re-verifies.
+            if (language == "python"
+                    and f"seamdelim:{_sig}" not in _tried):
+                _tried.add(f"seamdelim:{_sig}")
+                try:
+                    import ast as _ast_seam
+                    _sd_buf0 = _resolved_buffer(original, accepted)
+                    _sd_err_line = None
+                    try:
+                        _ast_seam.parse(_sd_buf0)
+                    except SyntaxError as _sd_exc:
+                        _sd_err_line = _sd_exc.lineno
+                    if _sd_err_line is None:
+                        self.journal.emit(
+                            "seam_delimiter_declined",
+                            {"path": path,
+                             "reason": "assembly_parses"},
+                            step_index=self.step, path=path)
+                    else:
+                        _sd_variants = _python_seam_delimiter_variants(
+                            _sd_buf0, _sd_err_line)
+                        for _sd_new in _sd_variants:
+                            _sd_val = self.verification.verify_file(
+                                path, language, original,
+                                [(u.marker_span, c.resolved_text)
+                                 for u, c in accepted],
+                                repo_root=str(self.git.repo),
+                                whole_text=_sd_new,
+                                pristine_side_texts=(
+                                    [t for t in (
+                                        self._micro_stage_sides(path)[0]
+                                        or {}).values() if t.strip()]
+                                    or None),
+                            )
+                            if _sd_val.passed:
+                                _sd_unit = units[0].model_copy(update={
+                                    "marker_span": None,
+                                    "unit_kind": "whole_file"})
+                                _sd_cand = CandidateResolution(
+                                    candidate_id=(
+                                        (accepted[fault_idx][1].candidate_id
+                                         if 0 <= fault_idx < len(accepted)
+                                         else units[0].unit_id)
+                                        + ":seamdelim"),
+                                    unit_id=units[0].unit_id,
+                                    model_name="deterministic",
+                                    resolved_text=_sd_new,
+                                    prompt_version=(
+                                        "deterministic_seam_delimiter"),
+                                    provenance="deterministic_seam_delimiter",
+                                    self_reported_confidence=0.7,
+                                    explanation=(
+                                        "M12-1/S30-20: the assembly's "
+                                        "quote state broke at a seam "
+                                        "(a docstring delimiter cut by "
+                                        "a conflict boundary); the "
+                                        "synthetic delimiter inserted "
+                                        "at the nearest parse-clean "
+                                        "line verifies"),
+                                )
+                                self.journal.emit(
+                                    "seam_delimiter_applied",
+                                    {"path": path,
+                                     "error_line": _sd_err_line},
+                                    step_index=self.step, path=path)
+                                return [(_sd_unit, _sd_cand)]
+                        if _sd_variants:
+                            self.journal.emit(
+                                "seam_delimiter_declined",
+                                {"path": path, "line": _sd_err_line,
+                                 "gate_still_fails": True,
+                                 "variants_tried": len(_sd_variants)},
+                                step_index=self.step, path=path)
+                        else:
+                            self.journal.emit(
+                                "seam_delimiter_declined",
+                                {"path": path, "line": _sd_err_line,
+                                 "reason": "no_parse_clean_insertion"},
+                                step_index=self.step, path=path)
+                except Exception as _sd_exc2:  # noqa: BLE001 — best-effort
+                    try:
+                        self.journal.emit(
+                            "repair_rung_error",
+                            {"rung": "seam_delimiter",
+                             "error": (f"{type(_sd_exc2).__name__}: "
+                                       f"{_sd_exc2}")},
                             step_index=self.step, path=path)
                     except Exception:  # noqa: BLE001
                         pass

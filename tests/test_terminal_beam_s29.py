@@ -89,17 +89,44 @@ def test_routing_returns_beam_output_and_journals_engagement(monkeypatch):
     assert kinds == ["terminal_beam_engaged"]
 
 
-def test_routing_declines_an_unchanged_assembly(monkeypatch):
-    """The beam can echo the substrate back (the echo-strip arm returns
-    the attributed unit's own trial verbatim) — a no-op must NOT rescue
-    the escalation."""
+def test_routing_rescues_a_gate_passed_unchanged_assembly(monkeypatch):
+    """S30-20 doctrine amendment (THE ASSEMBLY-PASS RESCUE): the beam can
+    echo the substrate back (the echo-strip arm returns the attributed
+    unit's own trial verbatim), and an UNCHANGED assembly no longer
+    auto-declines — the change requirement guarded UNVERIFIED echo
+    content, and an assembly the whole-file gate VERIFIES needs no
+    change: it IS the resolution (the sklearn-0005 shape: every per-unit
+    splice is poisoned by skeleton noise while the assembly parses).
+    Scoped to syntax-family escalations — see the M12 beam tests for the
+    content-failure decline. The echo-guard survives as the two tests
+    below (unchanged+rejected, changed+rejected)."""
+    orch = _orch()
+    substrate = [(_unit(), _cand("x\n", "c0"))]
+    monkeypatch.setattr(
+        Orchestrator, "_whole_file_repair",
+        lambda self, *a, **k: (_ for _ in ()).throw(
+            AssertionError("the beam must not run — the assembly-pass "
+                           "check precedes it")))
+    orch.verification = SimpleNamespace(
+        verify_file=_gate_accepting("x\n"))
+    out = orch._terminal_beam_rescue("src/m.py", substrate, [])
+    assert out is not None and out[0][1].candidate_id == "c0"
+    kinds = [e[0] for e in orch.journal.events]
+    assert kinds == ["terminal_beam_engaged", "beam_assembly_pass"]
+
+
+def test_routing_declines_an_unchanged_assembly_the_gate_rejects(
+        monkeypatch):
+    """The S29 echo-guard's surviving leg: the beam echoes the substrate
+    back AND the whole-file gate rejects that assembly — unverified,
+    unchanged, no rescue."""
     orch = _orch()
     substrate = [(_unit(), _cand("x\n", "c0"))]
     monkeypatch.setattr(
         Orchestrator, "_whole_file_repair",
         lambda self, *a, **k: [(_unit(), _cand("x\n", "c0"))])
     orch.verification = SimpleNamespace(
-        verify_file=_gate_accepting("x\n"))
+        verify_file=_gate_accepting("never matches"))
     assert orch._terminal_beam_rescue("src/m.py", substrate, []) is None
     kinds = [e[0] for e in orch.journal.events]
     assert kinds == ["terminal_beam_engaged", "terminal_beam_declined"]

@@ -209,16 +209,21 @@ def test_beam_retarget_rescues_wrong_named_line(tmp_path):
     assert ret["from_line"] == 1 and ret["to_line"] == 3
 
 
-def test_beam_declines_when_assembly_has_no_mismatch(tmp_path):
-    """A mismatch-flavored diagnostic against a BALANCED assembly (the
-    diagnostic came from a different buffer state): the honest decline,
-    the substrate untouched."""
+def test_beam_rescues_stale_mismatch_diagnostic_on_clean_assembly(
+        tmp_path):
+    """S30-20 doctrine amendment (THE ASSEMBLY-PASS RESCUE): a mismatch-
+    flavored diagnostic against a BALANCED assembly that PARSES (the
+    diagnostic came from a different buffer state) — the gate verifies
+    the assembly; the stale diagnostic was skeleton noise. The beam
+    rescues as-is (the rung's honest no_mismatch_in_assembly decline
+    keeps its pin in test_last_mile_beam_m12.py on a non-parsing
+    assembly)."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from test_last_mile_beam_m12 import _orch, _substrate
     from capybase.verification import VerificationFailure
-    orch = _orch(tmp_path, "s30-14-nodecl")
+    orch = _orch(tmp_path, "s30-20-stale-mc")
     clean = "def f(x):\n    return [g(x)]\n"
     substrate = _substrate(
         "a.py", "python", clean, clean, (clean, clean, clean))
@@ -228,11 +233,12 @@ def test_beam_declines_when_assembly_has_no_mismatch(tmp_path):
                  "opening parenthesis '[' (at line 9)"),
         detail={})]
     beam = orch._terminal_beam_rescue("a.py", substrate, failures)
-    assert beam is None
-    declines = [e.payload for e in orch.journal.read_events()
-                if e.event_type == "mismatch_closer_declined"]
-    assert any(d.get("reason") == "no_mismatch_in_assembly"
-               for d in declines)
+    assert beam is not None
+    kinds = [e.event_type for e in orch.journal.read_events()
+             if e.event_type in ("terminal_beam_engaged",
+                                 "beam_assembly_pass",
+                                 "terminal_beam_declined")]
+    assert kinds == ["terminal_beam_engaged", "beam_assembly_pass"]
     assert substrate[0][1].resolved_text == clean
 
 
@@ -293,18 +299,51 @@ def test_beam_string_close_rescues(tmp_path):
     assert "string_close_applied" in kinds
 
 
-def test_beam_string_close_declines_clean_assembly(tmp_path):
-    """A string-flavored diagnostic against an assembly with no
-    unterminated string: the honest decline, substrate untouched."""
+def test_beam_rescues_stale_string_diagnostic_on_clean_assembly(tmp_path):
+    """S30-20 doctrine amendment (THE ASSEMBLY-PASS RESCUE): a string-
+    flavored diagnostic against an assembly with no unterminated string
+    (the diagnostic came from a different buffer state) and an assembly
+    that PARSES — the gate verifies it; the stale per-unit diagnostic was
+    skeleton noise. The beam rescues the assembly as-is. The rung's own
+    honest decline keeps its pin below on a NON-parsing assembly."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from test_last_mile_beam_m12 import _orch, _substrate
     from capybase.verification import VerificationFailure
-    orch = _orch(tmp_path, "s30-15-strdecl")
+    orch = _orch(tmp_path, "s30-20-stale-str")
     clean = 'def f(x):\n    return "ok"\n'
     substrate = _substrate(
         "a.py", "python", clean, clean, (clean, clean, clean))
+    failures = [VerificationFailure(
+        validator="syntax", severity="error",
+        message=("SyntaxError: unterminated string literal "
+                 "(detected at line 1102)"),
+        detail={})]
+    beam = orch._terminal_beam_rescue("a.py", substrate, failures)
+    assert beam is not None
+    kinds = [e.event_type for e in orch.journal.read_events()
+             if e.event_type in ("terminal_beam_engaged",
+                                 "beam_assembly_pass",
+                                 "terminal_beam_declined")]
+    assert kinds == ["terminal_beam_engaged", "beam_assembly_pass"]
+    assert substrate[0][1].resolved_text == clean
+
+
+def test_string_close_rung_honest_decline_journaled(tmp_path):
+    """The surviving leg of the superseded clean-assembly decline: a
+    string-flavored diagnostic against an assembly that does NOT parse
+    (an unrelated two-expression defect no rung repairs) and carries no
+    unterminated string — the rung's honest, journaled decline."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_last_mile_beam_m12 import _orch, _substrate
+    from capybase.verification import VerificationFailure
+    orch = _orch(tmp_path, "s30-20-strdecl")
+    broken = "def f(x):\n    return 'h' i\n"
+    substrate = _substrate(
+        "a.py", "python", broken, broken, (broken, broken, broken))
     failures = [VerificationFailure(
         validator="syntax", severity="error",
         message=("SyntaxError: unterminated string literal "
@@ -316,7 +355,7 @@ def test_beam_string_close_declines_clean_assembly(tmp_path):
                 if e.event_type == "string_close_declined"]
     assert any(d.get("reason") == "no_unterminated_string_in_assembly"
                for d in declines)
-    assert substrate[0][1].resolved_text == clean
+    assert substrate[0][1].resolved_text == broken
 
 
 def test_unterminated_string_scan_resumes_after_triple_close():

@@ -58,6 +58,8 @@ _FUNNEL_EVENTS = {
     "unit_variant_injected", "unit_variant_freeze_declined",
     "beam_fallthrough_round",
     "string_close_applied", "string_close_declined",
+    "seam_delimiter_applied", "seam_delimiter_declined",
+    "beam_assembly_pass",
     "triple_quote_applied", "triple_quote_declined",
     "rename_rung_applied", "rename_rung_declined",
     "expected_token_applied", "exptok_declined",

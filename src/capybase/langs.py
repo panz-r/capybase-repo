@@ -180,6 +180,7 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "deterministic_gate_pass_cache": SafetyClass.HEURISTIC,
     "deterministic_mismatch_closer": SafetyClass.HEURISTIC,
     "deterministic_string_close": SafetyClass.HEURISTIC,
+    "deterministic_seam_delimiter": SafetyClass.HEURISTIC,
     "deterministic_triple_quote": SafetyClass.HEURISTIC,
     "deterministic_cc_repair": SafetyClass.HEURISTIC,
     "deterministic_dup_eradication": SafetyClass.HEURISTIC,

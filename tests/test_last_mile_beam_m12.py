@@ -116,7 +116,7 @@ def test_beam_declines_safely_when_no_rung_applies(tmp_path):
     substrate = _substrate("a.py", "python", broken, broken,
                            (broken, broken, broken))
     failures = [VerificationFailure(
-        validator="syntax", severity="error",
+        validator="execution", severity="error",
         message="NameError: name 'oops_undefined' is not defined",
         detail={})]
     beam = orch._terminal_beam_rescue("a.py", substrate, failures)
@@ -197,7 +197,10 @@ def test_beam_fallthrough_second_round_rescues(tmp_path):
     residual = [VerificationFailure(
         validator="duplicate_definition", severity="error",
         message="name 'f' is already defined", detail={})]
-    _gate = _StubVerification([residual, True])
+    # outcome 0: the assembly-pass pre-check's gate rejects the broken
+    # substrate; then the round-1 gate rejects with the residual; the
+    # round-2 gate passes.
+    _gate = _StubVerification([False, residual, True])
     orch.verification = _gate
     calls = []
 
@@ -271,3 +274,91 @@ def test_beam_fallthrough_same_signature_declines(tmp_path):
                 if e.event_type == "terminal_beam_declined"]
     assert declines and declines[-1]["lineage"] == "same"
     assert declines[-1]["reason"] == "gate_rejects"
+
+
+# ---------------------------------------------------------------------------
+# S30-20: the seam-delimiter rung (the buffer-level repair)
+# ---------------------------------------------------------------------------
+
+def test_seam_delimiter_variants_shapes():
+    """The variants function: the dropped-opener class yields the
+    insertion (nearest first); a genuine bracket defect yields nothing
+    (the parse is the honesty bound)."""
+    import ast
+    from capybase.orchestrator import _python_seam_delimiter_variants as V
+    text = ("def f():\n"
+            "    Encode categorical features.\n"
+            "    The output is sparse.\n"
+            '    """\n'
+            "    return 1\n")
+    err = next(e.lineno for _t in [None] if not _parses_text(text)
+               for e in [_syntax_err(text)])
+    vs = V(text, err)
+    assert vs and all(_parses_text(v) for v in vs)
+    bad = "def f():\n    x = [1, 2)\n    return x\n"
+    assert V(bad, _syntax_err(bad).lineno) == []
+
+
+def _parses_text(text):
+    import ast
+    try:
+        ast.parse(text)
+        return True
+    except SyntaxError:
+        return False
+
+
+def _syntax_err(text):
+    try:
+        import ast
+        ast.parse(text)
+    except SyntaxError as e:
+        return e
+    raise AssertionError("expected a syntax error")
+
+
+def test_beam_seam_delimiter_rescues_dropped_opener(tmp_path):
+    """End-to-end through the beam: an assembly whose region resolution
+    dropped a docstring OPENER (the prose reads as code; the closer
+    survives downstream) — the rung inserts the synthetic delimiter at
+    the nearest parse-clean line, the gate passes, seam_delimiter_applied
+    journaled."""
+    orch = _orch(tmp_path, "s30-20-seam")
+    # the whole-file unit's text: the opener dropped, closer present
+    broken = ("def f():\n"
+              "    Encode categorical features.\n"
+              "    The output is sparse.\n"
+              '    """\n'
+              "    return 1\n")
+    substrate = _substrate("a.py", "python", broken, broken,
+                           (broken, broken, broken))
+    failures = [VerificationFailure(
+        validator="syntax", severity="error",
+        message=("SyntaxError: closing parenthesis ')' does not match "
+                 "opening parenthesis '[' (at line 2)"),
+        detail={})]
+    beam = orch._terminal_beam_rescue("a.py", substrate, failures)
+    assert beam is not None, "the seam-delimiter rung must rescue"
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "seam_delimiter_applied" in kinds
+    assert beam[0][1].provenance == "deterministic_seam_delimiter"
+
+
+def test_beam_seam_delimiter_declines_non_seam_defect(tmp_path):
+    """A defect NO rung fixes and no delimiter insertion can parse (a
+    two-expression break with no triple-closer anywhere to pair with):
+    the honest decline with the reason."""
+    orch = _orch(tmp_path, "s30-20-decline")
+    broken = "def f():\n    return 'h' i\n"
+    substrate = _substrate("a.py", "python", broken, broken,
+                           (broken, broken, broken))
+    failures = [VerificationFailure(
+        validator="syntax", severity="error",
+        message="SyntaxError: invalid syntax (at line 2)",
+        detail={})]
+    beam = orch._terminal_beam_rescue("a.py", substrate, failures)
+    assert beam is None
+    declines = [e.payload for e in orch.journal.read_events()
+                if e.event_type == "seam_delimiter_declined"]
+    assert any(d.get("reason") == "no_parse_clean_insertion"
+               for d in declines)

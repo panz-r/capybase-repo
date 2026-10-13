@@ -61,6 +61,7 @@ def test_provenance_values_match_spec():
         "deterministic_gate_pass_cache",
         "deterministic_mismatch_closer",
         "deterministic_string_close",
+        "deterministic_seam_delimiter",
         "deterministic_triple_quote",
         "deterministic_dup_eradication",
         "deterministic_side_consistency_repair",
