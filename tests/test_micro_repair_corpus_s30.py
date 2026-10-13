@@ -476,6 +476,198 @@ def test_beam_replay_reproduces_the_divergence_decline(tmp_path):
     assert r2["observed_final"] == "no_rung_applied"
 
 
+# ---------------------------------------------------------------------------
+# S30-26: the minimizer (self-contained fixtures)
+# ---------------------------------------------------------------------------
+
+def _padded_freeze_flight(tmp_path):
+    """The freeze shape embedded in a LARGE padded original (40 filler
+    lines above, 30 below) — the minimizer's shrink target."""
+    filler_top = "\n".join(f"# filler line {i}" for i in range(40))
+    filler_bot = "\n".join(f"# tail filler {i}" for i in range(30))
+    original = (
+        filler_top + "\n"
+        "def f():\n"          # line 40 (0-based)
+        "<<<<<<<\n"           # 41 — region start
+        "=======\n"           # 42
+        ">>>>>>>\n"           # 43 — region end
+        "    y = [g(1),\n"    # 44 — '[' opens
+        "    z = h(2))\n"     # 45 — ')' vs pending '['
+        + filler_bot + "\n")
+    events = [
+        {"event_type": "candidate_validated", "path": "a.py",
+         "unit_id": "a.py:1:0",
+         "payload": {"passed": False, "hard_failures": [
+             "SyntaxError: closing parenthesis ')' does not match "
+             "opening parenthesis '[' (at line 46)"]}},
+        {"event_type": "unit_variant_freeze_declined", "path": "a.py",
+         "unit_id": "a.py:1:0",
+         # the rung's true accounting (derived by running it): the
+         # defect line 44 (')' closing while '[' pends), the region
+         # [41, 42] for the span [41, 43]
+         "payload": {"family": "closer", "changed_lines": [44],
+                     "region": [41, 42]}},
+        {"event_type": "unit_variant_freeze_declined", "path": "a.py",
+         "unit_id": "a.py:1:0",
+         "payload": {"family": "closer", "changed_lines": [44],
+                     "region": [41, 42]}},
+    ]
+    root = _session(
+        tmp_path, "synthetic-pad", "s1", events,
+        debug={"dir_name": "a.py_1_0",
+               "meta": {"unit_id": "a.py:1:0", "path": "a.py",
+                        "language": "python", "marker_span": [41, 43],
+                        "escalated": True, "reason": "stalled"},
+               "texts": {"base": "", "current": "ok\n",
+                         "replayed": "ok\n",
+                         "last_attempt": "ok\n"}})
+    final_dir = root / "synthetic-pad" / "s1" / "final"
+    final_dir.mkdir(parents=True, exist_ok=True)
+    (final_dir / "resolved-a.py").write_text(original)
+    return root
+
+
+def test_minimizer_shrinks_to_a_self_contained_fixture(tmp_path):
+    """The padded original (77 lines) minimizes to a small window that
+    still reproduces; the fixture is SELF-CONTAINED — its own original,
+    span, candidate, diagnostic, and the REMAPPED expectation replay
+    through the core WITHOUT the flight."""
+    root = _padded_freeze_flight(tmp_path)
+    sd = root / "synthetic-pad" / "s1"
+    entries = _m.build_corpus([root])
+    # the full-material replay reproduces first
+    assert _m.replay_entry(entries[0], sd)["verdict"] == "reproduced"
+    r = _m.minimize_uv_entry(entries[0], sd)
+    assert r["verdict"] == "minimized", r
+    assert r["original_lines"] == 77 and r["fixture_lines"] < 20
+    fx = r["fixture"]
+    # the fixture replays standalone (offset 0 — the expectation is
+    # already in the fixture's frame)
+    v = _m._replay_uv_core(
+        entries[0]["entry_id"], fx["path"], fx["language"],
+        fx["unit_id"], fx["original"], tuple(fx["marker_span"]),
+        fx["candidate_text"], fx["diagnostic"],
+        [{"changed_lines": e["changed_lines"], "region": e["region"]}
+         for e in fx["expected_freeze_declines"]])
+    assert v["verdict"] == "reproduced", v
+    # the expectation is REMAPPED (the region shifted to the window)
+    assert fx["expected_freeze_declines"][0]["region"][0] == (
+        fx["marker_span"][0])
+
+
+def test_minimizer_declines_not_reproducing_entries(tmp_path):
+    """An entry whose full-material replay diverges is not minimizable
+    (the minimizer only shrinks REPRODUCING fixtures)."""
+    root = _freeze_flight(tmp_path, tamper=[9])
+    sd = tmp_path / "synthetic-freeze" / "s1"
+    entries = _m.build_corpus([root])
+    r = _m.minimize_uv_entry(entries[0], sd)
+    assert r["verdict"] == "not_reproducing"
+    assert r["replay"] == "diverged"
+
+
+# ---------------------------------------------------------------------------
+# S30-27: the typed-plan decline replay + the family aggregation
+# ---------------------------------------------------------------------------
+
+def _typed_plan_flight(tmp_path, *, reason="no_fresh_candidate",
+                       empty=0, reroll=1):
+    own_defect = "def f(x):\n    return [g(x))\n"
+    original = ("def f():\n"
+                "<<<<<<<\n"
+                "=======\n"
+                ">>>>>>>\n"
+                "    y = [g(1),\n"
+                "    z = h(2))\n")
+    events = [
+        {"event_type": "candidate_validated", "path": "a.py",
+         "unit_id": "a.py:1:0",
+         "payload": {"passed": False, "hard_failures": [
+             "SyntaxError: closing parenthesis ')' does not match "
+             "opening parenthesis '[' (at line 5)"]}},
+        {"event_type": "typed_plan_engaged", "path": "a.py",
+         "unit_id": "a.py:1:0",
+         "payload": {"family": "mismatched_closer", "own_line": 2,
+                     "retry_count": 2}},
+        {"event_type": "typed_plan_declined", "path": "a.py",
+         "unit_id": "a.py:1:0",
+         "payload": {"reason": reason, "empty_returns": empty,
+                     "reroll_returns": reroll}},
+    ]
+    root = _session(
+        tmp_path, "synthetic-tp", "s1", events,
+        debug={"dir_name": "a.py_1_0",
+               "meta": {"unit_id": "a.py:1:0", "path": "a.py",
+                        "language": "python", "marker_span": [1, 3],
+                        "escalated": True, "reason": "stalled"},
+               "texts": {"base": "", "current": "ok\n",
+                         "replayed": "ok\n",
+                         "last_attempt": own_defect}})
+    final_dir = root / "synthetic-tp" / "s1" / "final"
+    final_dir.mkdir(parents=True, exist_ok=True)
+    (final_dir / "resolved-a.py").write_text(original)
+    return root
+
+
+def test_typed_plan_no_fresh_candidate_replays(tmp_path):
+    """The decline-side replay: the probe guilt and the engaged family
+    RE-DERIVE from the candidate's own text, and the scripted engine
+    returns the recorded reroll — the replay reproduces the engaged
+    family and the no_fresh_candidate decline."""
+    root = _typed_plan_flight(tmp_path)
+    entries = _m.build_corpus([root])
+    assert any(a["rung"] == "typed_plan" for a in entries[0]["attempts"])
+    r = _m.replay_entry(entries[0], root / "synthetic-tp" / "s1")
+    assert r["verdict"] == "reproduced", r
+    assert r["sub_verdicts"] == ["reproduced"]
+
+
+def test_typed_plan_verify_failed_is_honestly_unreplayable(tmp_path):
+    """verify_failed depends on the fresh candidate's text, which the
+    record does not carry — the honest not_replayable (the aggregate
+    still reports the unit_variant sub-verdict)."""
+    root = _typed_plan_flight(tmp_path, reason="verify_failed")
+    entries = _m.build_corpus([root])
+    r = _m.replay_typed_plan_entry(entries[0],
+                                   root / "synthetic-tp" / "s1")
+    assert r["verdict"] == "not_replayable"
+    assert "unrecorded" in r["why"]
+
+
+def test_arms_engagement_persists_its_own_snapshot(tmp_path):
+    """S30-27: the arms share the substrate writer — their engagement
+    persists arms_<path>/substrate.json (the beam's own snapshot is a
+    distinct record)."""
+    import json as _json
+    orch = _m._replay_orch()
+    from capybase.conflict_model import (
+        CandidateResolution as _CR,
+        ConflictSide as _CS,
+        ConflictUnit as _CU,
+    )
+    from capybase.verification import VerificationFailure as _VF
+    clean = "def f(x):\n    return 1\n"
+    unit = _CU(
+        session_id="replay", step_index=1, path="a.py",
+        language="python", unit_id="a.py:1:0", unit_kind="whole_file",
+        marker_span=None,
+        base=_CS(label="BASE", text=""),
+        current=_CS(label="CURRENT_UPSTREAM_SIDE", text=clean),
+        replayed=_CS(label="REPLAYED_COMMIT_SIDE", text=clean),
+        original_worktree_text=clean)
+    cand = _CR(candidate_id="c", unit_id=unit.unit_id, model_name="m",
+               prompt_version="v", resolved_text=clean)
+    orch._terminal_path_arms(
+        "a.py", [(unit, cand)],
+        [_VF(validator="syntax", severity="error",
+             message="SyntaxError: invalid syntax (at line 2)",
+             detail={})])
+    snap = (orch.paths.final / "debug" / "arms_a.py" / "substrate.json")
+    assert snap.exists()
+    assert _json.loads(snap.read_text())["substrate"][0][
+        "candidate_text"] == clean
+
+
 def test_render_summary_covers_reasons_and_failure_heads(tmp_path):
     root = _session(tmp_path, "synthetic-0003", "s3", [
         {"event_type": "beam_assembly_gate_declined", "path": "a.py",

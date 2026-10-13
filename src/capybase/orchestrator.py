@@ -13345,47 +13345,9 @@ class Orchestrator:
         # anyway). Round 2 repairs the REPAIRED substrate with the
         # residual failures.
         _original = substrate[0][0].original_worktree_text
-        # M12-2 (S30-25): THE SUBSTRATE SNAPSHOT — persist the exact
-        # beam inputs at engagement (the (unit, candidate-text) pairs,
-        # the original worktree text, the escalated failures, and the
-        # stage sides the side-pick rung saw). The corpus replay
-        # verifier's file-scoped families were unreplayable for want
-        # of exactly this material (the flights persist per-UNIT debug
-        # text but never the ASSEMBLY the beam repaired). Pure
-        # instrumentation — no behavioral change; the
-        # _dump_conflict_bundles precedent (best-effort, silent).
-        try:
-            import json as _json_snap
-            _sides, _sides_base = self._micro_stage_sides(path)
-            _snap = {
-                "path": path,
-                "language": substrate[0][0].language,
-                "original_worktree_text": _original,
-                "substrate": [
-                    {"unit_id": u.unit_id,
-                     "marker_span": (list(u.marker_span)
-                                     if u.marker_span else None),
-                     "candidate_text": (c.resolved_text or ""),
-                     "model_name": (c.model_name or ""),
-                     "provenance": (getattr(c, "provenance", "")
-                                    or "")}
-                    for u, c in substrate],
-                "escalated_failures": [
-                    {"validator": (getattr(f, "validator", "") or ""),
-                     "message": (getattr(f, "message", "") or "")[:400]}
-                    for f in failures],
-                "micro_stage_sides": {
-                    "current": _sides.get("current", ""),
-                    "replayed": _sides.get("replayed", ""),
-                    "base": _sides_base or ""},
-            }
-            _snap_dir = (self.paths.final / "debug"
-                         / ("beam_" + path.replace("/", "_")))
-            _snap_dir.mkdir(parents=True, exist_ok=True)
-            (_snap_dir / "substrate.json").write_text(
-                _json_snap.dumps(_snap, indent=1), encoding="utf-8")
-        except Exception:  # noqa: BLE001 — instrumentation only
-            pass
+        # M12-2 (S30-25/27): THE SUBSTRATE SNAPSHOT (the shared writer)
+        self._persist_terminal_substrate(
+            path, substrate, failures, _original, "beam_")
         # M12-1 (S30-20): THE ASSEMBLY-PASS RESCUE — the sklearn-0005
         # live finding: the units failed on PER-UNIT skeleton noise (the
         # conflict boundary's docstring cut poisons every single-region
@@ -13809,6 +13771,57 @@ class Orchestrator:
             )
         return None
 
+    def _persist_terminal_substrate(
+            self, path, substrate, failures, original, prefix):
+        """M12-2 (S30-25/27): persist a terminal mechanism's exact
+        inputs at engagement — the (unit, candidate-text) pairs,
+        the original worktree text, the escalated failures, and
+        the stage sides — for the corpus replay verifier. Both
+        terminal consumers (the arms, the beam) share the writer;
+        the prefix names the mechanism's own directory. Pure
+        instrumentation, best-effort (the _dump_conflict_bundles
+        precedent)."""
+        # the snapshot record (the (unit, candidate-text) pairs,
+        # the original worktree text, the escalated failures, and the
+        # stage sides the side-pick rung saw). The corpus replay
+        # verifier's file-scoped families were unreplayable for want
+        # of exactly this material (the flights persist per-UNIT debug
+        # text but never the ASSEMBLY the beam repaired). Pure
+        # instrumentation — no behavioral change; the
+        # _dump_conflict_bundles precedent (best-effort, silent).
+        try:
+            import json as _json_snap
+            _sides, _sides_base = self._micro_stage_sides(path)
+            _snap = {
+                "path": path,
+                "language": substrate[0][0].language,
+                "original_worktree_text": original,
+                "substrate": [
+                    {"unit_id": u.unit_id,
+                     "marker_span": (list(u.marker_span)
+                                     if u.marker_span else None),
+                     "candidate_text": (c.resolved_text or ""),
+                     "model_name": (c.model_name or ""),
+                     "provenance": (getattr(c, "provenance", "")
+                                    or "")}
+                    for u, c in substrate],
+                "escalated_failures": [
+                    {"validator": (getattr(f, "validator", "") or ""),
+                     "message": (getattr(f, "message", "") or "")[:400]}
+                    for f in failures],
+                "micro_stage_sides": {
+                    "current": _sides.get("current", ""),
+                    "replayed": _sides.get("replayed", ""),
+                    "base": _sides_base or ""},
+            }
+            _snap_dir = (self.paths.final / "debug"
+                         / (prefix + path.replace("/", "_")))
+            _snap_dir.mkdir(parents=True, exist_ok=True)
+            (_snap_dir / "substrate.json").write_text(
+                _json_snap.dumps(_snap, indent=1), encoding="utf-8")
+        except Exception:  # noqa: BLE001 — instrumentation only
+            pass
+
     def _terminal_path_arms(self, path: str, substrate: list,
                             failures: list):
         """S28-233/243 (queue item 4): the deterministic arms at the
@@ -13835,6 +13848,11 @@ class Orchestrator:
             step_index=self.step, path=path,
         )
         _original = substrate[0][0].original_worktree_text
+        # M12-2 (S30-27): the arms share the substrate-snapshot writer —
+        # their replays need the same material (the arms' own rungs are
+        # deterministic; the snapshot unlocks them for the corpus).
+        self._persist_terminal_substrate(
+            path, substrate, failures, _original, "arms_")
         try:
             _spliced = _resolved_buffer(_original, substrate)
         except Exception:  # noqa: BLE001 — splice may fail on bad spans

@@ -262,31 +262,61 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
     from the flight's own materials (zero model calls) and re-run the
     rung offline — the corpus-derived regression suite's engine.
 
-    UNIT-VARIANT entries this round (the deterministic family with all
-    materials present): the escalated worktree (final/resolved-<path>,
+    UNIT-VARIANT entries: the escalated worktree (final/resolved-<path>,
     the loop-time buffer state for a stalled unit — the buffer
     provenance rule) is the original; the debug dir's metadata gives
     the editable unit; last_attempt is the failing candidate; the
     recorded root diagnostic is the validation. The replay must
     reproduce the recorded freeze decline (same changed_lines, same
-    region) — the negative entry's regression contract."""
-    atts = [a for a in entry["attempts"] if a["rung"] == "unit_variant"]
-    if not atts:
-        # S30-25: the file-scoped beam family replays from the
-        # substrate snapshot; anything else is honestly out of scope
+    region) — the negative entry's regression contract. S30-26: the
+    engine is the materials-level `_replay_uv_core` (the minimizer
+    re-runs it on windowed fixtures)."""
+    # S30-27: an entry may carry SEVERAL replayable families (the
+    # sklearn unit entries carry unit_variant AND typed_plan) — every
+    # present family replays; the verdict aggregates (reproduced iff
+    # ALL reproduce).
+    subs = []
+    if any(a["rung"] == "unit_variant" for a in entry["attempts"]):
+        mats = _gather_uv_materials(entry, session_dir)
+        if mats is None:
+            subs.append({"verdict": "missing_material"})
+        else:
+            subs.append(_replay_uv_core(
+                entry["entry_id"], mats["path"], mats["language"],
+                mats["unit_id"], mats["original"], mats["span"],
+                mats["cand_text"], mats["diagnostic"],
+                [a for a in entry["attempts"]
+                 if a["rung"] == "unit_variant"
+                 and a["outcome"] == "declined"]))
+    if any(a["rung"] == "typed_plan" for a in entry["attempts"]):
+        subs.append(replay_typed_plan_entry(entry, session_dir))
+    if not subs:
         if any(a["rung"] in ("terminal_beam", "assembly_pass")
                for a in entry["attempts"]):
             return replay_beam_entry(entry, session_dir)
         return {"entry": entry["entry_id"], "verdict": "unreplayable_family"}
+    verdicts = [s.get("verdict") for s in subs]
+    agg = ("reproduced" if all(v == "reproduced" for v in verdicts)
+           else "diverged" if any(v == "diverged" for v in verdicts)
+           else next(v for v in verdicts if v != "reproduced"))
+    out = dict(subs[0])
+    out["verdict"] = agg
+    out["sub_verdicts"] = verdicts
+    return out
+
+
+def _gather_uv_materials(entry: dict, session_dir: Path) -> dict | None:
+    """The unit-variant replay's materials from the flight: the
+    escalated worktree (the loop-time buffer), the debug metadata's
+    editable unit, the failing candidate, the recorded diagnostic."""
     resolved = (session_dir / "final"
                 / ("resolved-" + entry["path"].replace("/", "__")))
     if not resolved.exists() or not entry.get("unit_id"):
-        return {"entry": entry["entry_id"],
-                "verdict": "missing_material"}
+        return None
     try:
         original = resolved.read_text(errors="replace")
     except OSError:
-        return {"entry": entry["entry_id"], "verdict": "missing_material"}
+        return None
     dd = None
     meta = None
     debug_root = session_dir / "final" / "debug"
@@ -300,12 +330,28 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
                 dd, meta = mp.parent, m
                 break
     if dd is None:
-        return {"entry": entry["entry_id"], "verdict": "missing_material"}
+        return None
     try:
         cand_text = (dd / "last_attempt.txt").read_text(errors="replace")
     except OSError:
-        return {"entry": entry["entry_id"], "verdict": "missing_material"}
+        return None
+    return {"path": entry["path"],
+            "language": (meta or {}).get("language") or "python",
+            "unit_id": entry["unit_id"],
+            "original": original,
+            "span": tuple((meta or {}).get("marker_span") or (0, 0)),
+            "cand_text": cand_text,
+            "diagnostic": entry.get("root_diagnostic") or "",
+            "debug_dir": dd}
 
+
+def _replay_uv_core(entry_id, path, language, unit_id, original, span,
+                    cand_text, diagnostic, recorded, offset=0):
+    """The unit-variant replay on IN-MEMORY materials (S30-26: the
+    minimizer's engine). ``offset`` remaps the RECORDED coordinates
+    into the (possibly windowed) fixture's frame — a windowed original
+    shifts every line, and the contract compares in the fixture's
+    frame; the minimized fixture stores the remapped expectation."""
     from capybase.conflict_model import (
         CandidateResolution as _CR,
         ConflictSide as _CS,
@@ -314,24 +360,13 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
     from types import SimpleNamespace as _NS
     from capybase.verification import VerificationFailure as _VF
 
-    _side_labels = {"base": "BASE", "current": "CURRENT_UPSTREAM_SIDE",
-                   "replayed": "REPLAYED_COMMIT_SIDE"}
-
-    def _side(name):
-        try:
-            text = (dd / f"{name}.txt").read_text(errors="replace")
-        except OSError:
-            text = ""
-        return _CS(label=_side_labels[name], text=text)
-
     unit = _CU(
-        session_id="replay", step_index=1, path=entry["path"],
-        language=meta.get("language") or "python",
-        unit_id=entry["unit_id"], unit_kind="text_marker_block",
-        marker_span=tuple(meta.get("marker_span") or (0, 0)),
-        base=_side("base"),
-        current=_side("current"),
-        replayed=_side("replayed"),
+        session_id="replay", step_index=1, path=path,
+        language=language, unit_id=unit_id,
+        unit_kind="text_marker_block", marker_span=tuple(span),
+        base=_CS(label="BASE", text=""),
+        current=_CS(label="CURRENT_UPSTREAM_SIDE", text=""),
+        replayed=_CS(label="REPLAYED_COMMIT_SIDE", text=""),
         original_worktree_text=original)
     cand = _CR(
         candidate_id="replay-cand", unit_id=unit.unit_id,
@@ -339,7 +374,7 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
         resolved_text=cand_text)
     validation = _NS(hard_failures=[_VF(
         validator="syntax", severity="error",
-        message=entry.get("root_diagnostic") or "", detail={})])
+        message=diagnostic, detail={})])
 
     orch = _replay_orch()
     _ev_before = len(orch.journal.read_events())
@@ -347,28 +382,224 @@ def replay_entry(entry: dict, session_dir: Path) -> dict:
     observed = [
         e.payload for e in orch.journal.read_events()[_ev_before:]
         if e.event_type == "unit_variant_freeze_declined"]
-    recorded = [a for a in atts if a["outcome"] == "declined"]
+
+    def _remap(rows):
+        out = []
+        for r in rows:
+            cl = r.get("changed_lines")
+            rg = r.get("region")
+            out.append({
+                "changed_lines": ([l - offset for l in cl]
+                                  if isinstance(cl, list) and offset
+                                  else cl),
+                "region": ([rg[0] - offset, rg[1] - offset]
+                           if isinstance(rg, list) and offset else rg)})
+        return out
 
     def _shape(rows):
         return [{"changed_lines": r.get("changed_lines"),
                  "region": r.get("region")} for r in rows]
 
+    recorded_r = _remap(recorded)
     if got is None and observed and recorded:
         # S30-24b: the COUNT is part of the contract — zip alone would
         # report "reproduced" through a count drift (2 observed vs 1
         # recorded matched pairwise).
-        ok = (len(observed) == len(recorded)
+        ok = (len(observed) == len(recorded_r)
               and all(
                   o.get("changed_lines") == r.get("changed_lines")
                   and o.get("region") == r.get("region")
-                  for o, r in zip(observed, recorded)))
-        return {"entry": entry["entry_id"],
+                  for o, r in zip(observed, recorded_r)))
+        return {"entry": entry_id,
                 "verdict": "reproduced" if ok else "diverged",
-                "recorded": _shape(recorded),
+                "recorded": _shape(recorded_r),
                 "observed": _shape(observed)}
-    return {"entry": entry["entry_id"], "verdict": "diverged",
-            "recorded": _shape(recorded),
+    return {"entry": entry_id, "verdict": "diverged",
+            "recorded": _shape(recorded_r),
             "observed": _shape(observed)}
+
+
+def minimize_uv_entry(entry: dict, session_dir: Path) -> dict:
+    """THE MINIMIZER (S30-26): shrink the fixture's window around the
+    unit's region until the replay stops reproducing; keep the
+    smallest window that still reproduces. The fixture is
+    SELF-CONTAINED (the windowed original, the remapped span, the
+    candidate, the diagnostic, and the REMAPPED expectation — the
+    flight is no longer needed to replay it).
+
+    The window must contain the marker block (the unit's region) and
+    every recorded changed line (the defect the freeze refused); the
+    search runs K (the lines of context on each side) ASCENDING from
+    the defect-guided floor — the first K that reproduces wins."""
+    mats = _gather_uv_materials(entry, session_dir)
+    if mats is None:
+        return {"entry": entry["entry_id"], "verdict": "missing_material"}
+    recorded = [a for a in entry["attempts"]
+                if a["rung"] == "unit_variant" and a["outcome"] == "declined"]
+    base = _replay_uv_core(
+        entry["entry_id"], mats["path"], mats["language"],
+        mats["unit_id"], mats["original"], mats["span"],
+        mats["cand_text"], mats["diagnostic"], recorded)
+    if base["verdict"] != "reproduced":
+        return {"entry": entry["entry_id"],
+                "verdict": "not_reproducing", "replay": base["verdict"]}
+
+    lines = mats["original"].split("\n")
+    span = list(mats["span"])
+    if not (0 <= span[0] <= span[1] < len(lines)):
+        return {"entry": entry["entry_id"],
+                "verdict": "not_minimizable",
+                "why": "span_out_of_range"}
+    defect = sorted({l for r in recorded
+                     for l in (r.get("changed_lines") or [])})
+    if not defect:
+        return {"entry": entry["entry_id"],
+                "verdict": "not_minimizable", "why": "no_defect_lines"}
+    need_lo = min([span[0]] + defect)
+    need_hi = max([span[1]] + defect)
+    floor_lo = span[0] - need_lo
+    floor_hi = need_hi - span[1]
+    for k in range(max(floor_lo, floor_hi), max(floor_lo, floor_hi) + 12):
+        lo = span[0] - k
+        hi = span[1] + k
+        if lo < 0 or hi >= len(lines):
+            continue
+        new_original = "\n".join(lines[lo:hi + 1])
+        new_span = (span[0] - lo, span[1] - lo)
+        v = _replay_uv_core(
+            entry["entry_id"], mats["path"], mats["language"],
+            mats["unit_id"], new_original, new_span,
+            mats["cand_text"], mats["diagnostic"], recorded,
+            offset=lo)
+        if v["verdict"] == "reproduced":
+            return {
+                "entry": entry["entry_id"], "verdict": "minimized",
+                "window_k": k,
+                "original_lines": len(lines),
+                "fixture_lines": new_original.count("\n") + 1,
+                "fixture": {
+                    "path": mats["path"],
+                    "language": mats["language"],
+                    "unit_id": mats["unit_id"],
+                    "original": new_original,
+                    "marker_span": list(new_span),
+                    "candidate_text": mats["cand_text"],
+                    "diagnostic": mats["diagnostic"],
+                    "expected_freeze_declines": v["recorded"],
+                }}
+    return {"entry": entry["entry_id"], "verdict": "not_minimizable",
+            "why": "no_window_reproduced"}
+
+
+def replay_typed_plan_entry(entry: dict, session_dir: Path) -> dict:
+    """THE TYPED-PLAN DECLINE-SIDE REPLAY (S30-27): the deterministic
+    gates re-derive from the flight materials (the prior candidate's
+    own-defect verdict via the probes; the engaged family via the
+    scanners on its own text), and the ENGINE is a fake scripted to
+    the recorded decline shape — the model's response itself is not
+    offline-replayable by design. Replayable declines:
+    no_fresh_candidate (empty/reroll returns per the recorded counts),
+    own_text_still_defective (a defective non-reroll text), engine_error
+    (the fake raises). verify_failed is honestly NOT replayable (the
+    fresh candidate's text is not recorded)."""
+    atts = [a for a in entry["attempts"] if a["rung"] == "typed_plan"]
+    declined = next((a for a in atts if a["outcome"] == "declined"), None)
+    engaged = next((a for a in atts if a["outcome"] == "engaged"), None)
+    if declined is None or engaged is None:
+        return {"entry": entry["entry_id"],
+                "verdict": "unreplayable_family"}
+    mats = _gather_uv_materials(entry, session_dir)
+    if mats is None:
+        return {"entry": entry["entry_id"],
+                "verdict": "missing_material"}
+    reason = declined.get("reason")
+    if reason == "verify_failed":
+        return {"entry": entry["entry_id"],
+                "verdict": "not_replayable",
+                "why": "the fresh candidate's text is unrecorded — "
+                       "verify_failed depends on it"}
+
+    from capybase.conflict_model import CandidateResolution as _CR
+
+    cand_text = mats["cand_text"]
+
+    class _ScriptedEngine:
+        def propose(self, unit, context, *, failures=None,
+                    prev_candidate=None, n_samples=1, attempt=0, **kw):
+            if reason == "engine_error":
+                raise RuntimeError("replay-scripted engine_error")
+            if reason == "own_text_still_defective":
+                return [_CR(
+                    candidate_id="replay-fresh",
+                    unit_id=unit.unit_id, model_name="replay",
+                    prompt_version="replay",
+                    resolved_text=cand_text + "  # replay defect")]
+            # no_fresh_candidate: the recorded empty/reroll counts
+            out = []
+            for _i in range(declined.get("empty_returns") or 0):
+                out.append(_CR(candidate_id=f"replay-empty-{_i}",
+                               unit_id=unit.unit_id,
+                               model_name="replay",
+                               prompt_version="replay",
+                               resolved_text=""))
+            for _i in range(declined.get("reroll_returns") or 0):
+                out.append(_CR(candidate_id=f"replay-reroll-{_i}",
+                               unit_id=unit.unit_id,
+                               model_name="replay",
+                               prompt_version="replay",
+                               resolved_text=cand_text + "\n"))
+            return out
+
+    from types import SimpleNamespace as _NS
+    from capybase.conflict_model import (
+        ConflictSide as _CS,
+        ConflictUnit as _CU,
+    )
+    from capybase.verification import VerificationFailure as _VF
+
+    unit = _CU(
+        session_id="replay", step_index=1, path=mats["path"],
+        language=mats["language"], unit_id=mats["unit_id"],
+        unit_kind="text_marker_block", marker_span=tuple(mats["span"]),
+        base=_CS(label="BASE", text=""),
+        current=_CS(label="CURRENT_UPSTREAM_SIDE", text=""),
+        replayed=_CS(label="REPLAYED_COMMIT_SIDE", text=""),
+        original_worktree_text=mats["original"])
+    cand = _CR(candidate_id="replay-cand", unit_id=unit.unit_id,
+               model_name="replay", prompt_version="replay",
+               resolved_text=cand_text)
+    validation = _NS(hard_failures=[_VF(
+        validator="syntax", severity="error",
+        message=mats["diagnostic"], detail={})])
+
+    orch = _replay_orch()
+    orch.config.future.enable_model_typed_plan = True
+    _orig_engine = orch.resolution_engine
+    orch.resolution_engine = _ScriptedEngine()
+    _ev_before = len(orch.journal.read_events())
+    try:
+        outcome_stub = _NS(_typed_plan_tried=False)
+        got = orch._try_model_typed_plan(
+            unit, None, outcome_stub, cand, validation,
+            engaged.get("retry_count") or 2)
+    finally:
+        orch.resolution_engine = _orig_engine
+    new_events = orch.journal.read_events()[_ev_before:]
+    obs_engaged = next(
+        (e.payload.get("family") for e in new_events
+         if e.event_type == "typed_plan_engaged"), None)
+    obs_declined = next(
+        (e.payload.get("reason") for e in new_events
+         if e.event_type == "typed_plan_declined"), None)
+    ok = (obs_engaged == engaged.get("family")
+          and obs_declined == reason
+          and got is None)
+    return {"entry": entry["entry_id"],
+            "verdict": "reproduced" if ok else "diverged",
+            "recorded": {"family": engaged.get("family"),
+                         "reason": reason},
+            "observed": {"family": obs_engaged,
+                         "reason": obs_declined}}
 
 
 def replay_beam_entry(entry: dict, session_dir: Path) -> dict:
@@ -541,6 +772,11 @@ def main() -> int:
                          "summary only)")
     ap.add_argument("--json", action="store_true",
                     help="dump the entries as JSON to stdout")
+    ap.add_argument("--minimize", action="store_true",
+                    help="run THE MINIMIZER over the unit-variant "
+                         "entries (self-contained fixtures; the replay "
+                         "engine decides when a window stops "
+                         "reproducing)")
     ap.add_argument("--replay", action="store_true",
                     help="run the REPLAY VERIFIER over the rebuildable "
                          "entries (the unit-variant family this round; "
@@ -555,6 +791,31 @@ def main() -> int:
             sd = jpath.parent
             sessions_by_key[(sd.parent.name, sd.name)] = sd
     entries = build_corpus([d for d in args.case_dirs if d.is_dir()])
+    if args.minimize:
+        mins = []
+        for e in entries:
+            sd = sessions_by_key.get((e["case_id"], e["session"]))
+            if sd is None or not any(
+                    a["rung"] == "unit_variant" for a in e["attempts"]):
+                continue
+            try:
+                m = minimize_uv_entry(e, sd)
+            except Exception as exc:  # noqa: BLE001
+                m = {"entry": e["entry_id"],
+                     "verdict": "minimize_error",
+                     "error": f"{type(exc).__name__}: {exc}"[:160]}
+            if m.get("verdict") == "minimized":
+                e["minimized_fixture"] = m["fixture"]
+            mins.append(m)
+        by_v = {}
+        for m in mins:
+            by_v[m["verdict"]] = by_v.get(m["verdict"], 0) + 1
+        print(f"minimizer: {len(mins)} entries -> "
+              + " ".join(f"{k}={v}" for k, v in sorted(by_v.items())))
+        for m in mins:
+            if m["verdict"] == "minimized":
+                print(f"   {m['entry'][:64]}: window_k={m['window_k']} "
+                      f"{m['original_lines']} -> {m['fixture_lines']} lines")
     if args.replay:
         replays = []
         for e in entries:
