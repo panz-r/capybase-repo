@@ -3,8 +3,10 @@
 mining, zero model calls, zero side effects.
 
 Walks trial flight dirs (the same shape attribution_funnel takes) and
-emits ONE CORPUS ENTRY PER (session, unit, repair-rung family) in the
-registered M12-2 schema:
+emits ONE CORPUS ENTRY PER (session, unit) — ALL repair-rung families
+for that unit land in the single ``attempts`` ledger, exactly as the
+registration demands ("ALL repair attempts with decline reasons") — in
+the registered M12-2 schema:
 
   - source/base/target identifiers (case, session, dataset, path, unit)
   - the localized editable unit (marker_span, escalated, reason — the
@@ -60,7 +62,7 @@ _RUNG_OUTCOMES = {
 _HEAD_LINES = 40
 _REASONS = ("reason", "family", "changed_lines", "region", "own_line",
             "empty_returns", "reroll_returns", "variants_tried",
-            "failures")
+            "failures", "note")
 
 
 def _head(text: str, n: int = _HEAD_LINES) -> list[str]:
