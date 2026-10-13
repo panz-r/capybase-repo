@@ -166,6 +166,16 @@ def fold_promotion_gate(events: list, snapshot: dict) -> dict:
                 "reason": str(p.get("v1_reason") or ""),
                 "eligible": [str(m) for m in (p.get("eligible")
                               or []) if isinstance(m, str)],
+                # M11-4: the decision provenance (the authoritative
+                # record's own fields — absent on pre-promotion
+                # journals, where the fold falls back to the legacy
+                # agree computation)
+                "tier": p.get("tier"),
+                "dispatched": (str(p["dispatched"])
+                               if p.get("dispatched") else None),
+                "doctrine_skipped": (str(p["doctrine_skipped"])
+                                     if p.get("doctrine_skipped")
+                                     else None),
             })
     v1_rows.sort(key=lambda r: (r["sid"], r["seq"] or 0))
 
@@ -257,10 +267,21 @@ def fold_promotion_gate(events: list, snapshot: dict) -> dict:
     total = len(v1_rows)
     recorded_agree = sum(1 for r in v1_rows if r["agree"])
     semantic = total - spelling_agree
+    # M11-4: the DOCTRINE SKIPS — promoted-posture rows whose
+    # rank-first was the portfolio the conservative doctrine
+    # refused (the dispatched specialist is the decision; the rank
+    # is the counterfactual). Legacy agreement counting read these
+    # as disagreements; they are a third category.
+    doctrine_skips = sum(
+        1 for r in v1_rows
+        if r.get("doctrine_skipped") and r.get("dispatched")
+        and r["doctrine_skipped"] == r["alt"]
+        and r["dispatched"] != r["alt"])
     return {
         "selection_points": total,
         "recorded_agreements": recorded_agree,
         "recorded_disagreements": total - recorded_agree,
+        "doctrine_skips": doctrine_skips,
         "spelling_agreements": spelling_agree,
         "semantic_disagreements": semantic,
         "v1_choice_census": _census(r["alt"] for r in v1_rows),
@@ -564,7 +585,8 @@ def render_report(a: dict) -> str:
              f"recorded agree {g['recorded_agreements']} / "
              f"disagree {g['recorded_disagreements']}  "
              f"spelling-agreements {g['spelling_agreements']}  "
-             f"semantic disagreements {g['semantic_disagreements']}")
+             f"semantic disagreements {g['semantic_disagreements']} "
+        f"doctrine skips {g.get('doctrine_skips', 0)}")
     L.append(f"v1_choice census {g['v1_choice_census']}")
     L.append(f"reason census {g['v1_reason_census']}")
     L.append(f"correctly-keyed replay matches "

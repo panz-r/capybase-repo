@@ -22081,6 +22081,10 @@ class Orchestrator:
         reason = (f"solve_rate={entry['solve_rate']:.3f} "
                   f"n={entry.get('n', 0)}" if entry is not None
                   else "no observations (prior)")
+        self._current_dispatch = {
+            "tier": "learned", "choice": choice,
+            "doctrine_skipped": doctrine_skipped,
+            "state_key": self._routing_state_key(unit)}
         self.journal.emit(
             "routing_dispatch",
             {"tier": "learned", "choice": choice, "reason": reason,
@@ -22121,6 +22125,10 @@ class Orchestrator:
                 # every fall distinguishable in the journals —
                 # "which tier scheduled this session" is a
                 # query, never an inference).
+                self._current_dispatch = {
+                    "tier": "v0", "choice": None,
+                    "doctrine_skipped": v0_choice,
+                    "state_key": self._routing_state_key(unit)}
                 self.journal.emit(
                     "routing_dispatch",
                     {"tier": "v0", "choice": v0_choice,
@@ -22150,6 +22158,10 @@ class Orchestrator:
             # event vocabulary as the learned tier — the tier
             # field distinguishes; a session's scheduling tier is
             # a journal query)
+            self._current_dispatch = {
+                "tier": "v0", "choice": v0_choice,
+                "doctrine_skipped": None,
+                "state_key": self._routing_state_key(unit)}
             self.journal.emit(
                 "routing_dispatch",
                 {"tier": "v0", "choice": v0_choice,
@@ -22317,13 +22329,17 @@ class Orchestrator:
         ) if self._v0_cascade_fn(name) is not None]
 
     def _v1_shadow(self, unit, running_choice, state_key) -> None:
-        """M10-12: Policy v1 IN SHADOW beside the authoritative
-        choice — what the learned snapshot would rank FIRST over
-        the eligible set, journaled beside what is about to run;
-        NEVER acts. No snapshot -> no event (the load event
-        already named that degradation). Pure computation over
-        names — zero extra model/build/test work by
-        construction."""
+        """M10-12 / M11-4: THE AUTHORITATIVE DECISION RECORD (the
+        event name and the legacy fields preserved — the folds
+        consume them by name). Beside the counterfactual — what the
+        learned snapshot would rank FIRST over the eligible set —
+        the payload carries WHAT THE SEAM DISPATCHED (the tier, the
+        dispatched choice, the doctrine skip): the decision and its
+        counterfactual in one record. STILL NEVER ACTS (the
+        dispatch happens at the seam; this is the observation
+        layer). No snapshot -> no event (the load event already
+        named that degradation). Pure computation over names — zero
+        extra model/build/test work by construction."""
         try:
             snap = self._v1_snapshot
             if snap is None:
@@ -22341,6 +22357,24 @@ class Orchestrator:
                 reason = "no observations (prior)"
             else:
                 reason = "no eligible mechanism"
+            # M11-4: DECISION PROVENANCE — the event is the
+            # AUTHORITATIVE DECISION RECORD (the names and the
+            # legacy fields preserved; the folds consume them by
+            # name): beside the counterfactual rank (v1_choice) it
+            # now carries WHAT THE SEAM ACTUALLY DISPATCHED (the
+            # tier, the dispatched choice, and the doctrine skip —
+            # the rank-first portfolio the conservative doctrine
+            # refused). The agree field's legacy semantics stay
+            # byte-identical; the fold reads the decision from the
+            # provenance fields, never infers it.
+            _disp = getattr(self, "_current_dispatch", None) or {}
+            if _disp.get("state_key") != state_key:
+                # S30-33b: THE STALE-CONTEXT GUARD — the dispatch
+                # context belongs to ITS state; a shadow row for a
+                # different state (a guard-path unit still carrying
+                # the previous dispatch, a post-reroute state)
+                # reports NO provenance rather than a misattribution
+                _disp = {}
             self.journal.emit(
                 "routing_v1_shadow",
                 {"running_choice": running_choice,
@@ -22348,7 +22382,10 @@ class Orchestrator:
                  "agree": v1_choice == running_choice,
                  "v1_reason": reason,
                  "eligible": list(eligible),
-                 "state_key": state_key},
+                 "state_key": state_key,
+                 "tier": _disp.get("tier"),
+                 "dispatched": _disp.get("choice"),
+                 "doctrine_skipped": _disp.get("doctrine_skipped")},
                 step_index=self.step,
                 path=getattr(unit, "path", None),
                 unit_id=getattr(unit, "unit_id", None))
