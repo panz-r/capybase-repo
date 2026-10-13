@@ -261,3 +261,25 @@ def test_terminal_rescue_retarget_captured():
         "mismatch_closer_applied"]
     out = _f._render(fun, None)
     assert "retarget 1936 -> 1941" in out
+
+
+def test_unit_variant_injection_captured():
+    """S30-16b: the unit-level variant injection is a funnel stage — the
+    injected candidates and the FREEZE declines carry (the freeze events
+    are M12-2's first negative corpus entries)."""
+    events = [
+        _ev(3, "candidate_validated", passed=False, hard_failures=["x"]),
+        _ev(4, "unit_variant_injected", provenance="deterministic_string_close",
+            candidate_id="u:1:0:c1:detvar"),
+        _ev(5, "unit_variant_freeze_declined", family="closer",
+            changed_lines=[5], region=[2, 3]),
+        _ev(6, "candidate_accepted", candidate_id="u:1:0:c1:detvar"),
+    ]
+    fun = _f.build_funnel("synthetic-inj", events)
+    assert fun["unit_variants"]["injected"] == [{
+        "provenance": "deterministic_string_close",
+        "candidate_id": "u:1:0:c1:detvar"}]
+    assert fun["unit_variants"]["freeze_declined"] == [{
+        "family": "closer", "changed_lines": [5], "region": [2, 3]}]
+    out = _f._render(fun, None)
+    assert "[unit-variants] injected=1 freeze_declined=1" in out

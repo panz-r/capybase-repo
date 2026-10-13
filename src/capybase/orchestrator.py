@@ -606,6 +606,15 @@ def _python_find_mismatched_closer_line(text: str) -> "tuple[int, int] | None":
     return None
 
 
+#: The unit-variant families' provenance values (S30-16) — a module
+#: map so the provenance scanner's dynamic-lookup form covers the site
+#: and the registration test holds the values.
+_UNIT_VARIANT_PROV: dict[str, str] = {
+    "closer": "deterministic_mismatch_closer",
+    "string": "deterministic_string_close",
+}
+
+
 def _python_find_unterminated_string_line(text: str) -> "tuple[int, str] | None":
     """(line_1based, quote_char) of the first physical line that opens a
     non-triple string and ends the line unclosed, or None.
@@ -13177,6 +13186,97 @@ class Orchestrator:
             return None
         return beam
 
+    def _try_unit_deterministic_variant(self, unit, cand, validation):
+        """M12-1 (S30-16): THE UNIT-LEVEL VARIANT INJECTION's producer.
+
+        The S30-15 live finding: sklearn-0005's failing UNIT carried the
+        bracket mismatch while the beam's whole-file assembly was
+        balanced — the deterministic syntax variants must reach the unit
+        retry loop, not only the terminal beam. Given a FAILED python
+        candidate and its validation, try the closer/string variant
+        families on the candidate's SPLICED text (the validator's own
+        shape); a variant that PARSES (the local gate) AND whose every
+        changed line falls INSIDE the unit's region (THE FREEZE — M12-1's
+        mechanically-enforceable law, first live use) becomes the next
+        retry candidate. Zero model draws; the caller stashes it and the
+        loop's normal machinery validates it like any candidate — no
+        special authority. Returns the candidate or None.
+        """
+        import ast as _ast_uv
+        import re as _re_uv
+        from capybase.adapters.parsers import splice_resolution as _sr_uv
+        from capybase.verification import _blank_markers
+
+        msgs = "\n".join(
+            (getattr(f, "message", "") or "") for f in validation.hard_failures)
+        text = cand.resolved_text or ""
+        if not text.strip():
+            return None
+        if unit.marker_span is not None:
+            spliced = _blank_markers(
+                _sr_uv(unit.original_worktree_text, unit.marker_span, text),
+                unit.language)
+            _region_start = unit.marker_span[0]
+            _region_len = len(text.split("\n")) if text else 0
+            _region_end = _region_start + _region_len - 1
+        else:
+            spliced = _blank_markers(text, unit.language)
+            _region_start, _region_end = 0, len(spliced.split("\n"))
+        variants: list[str] = []
+        _uv_family = ""
+        if _re_uv.search(
+                r"closing parenthesis '\)' does not match "
+                r"opening parenthesis '\['", msgs):
+            _hit = _python_find_mismatched_closer_line(spliced)
+            if _hit is not None:
+                variants = _python_mismatch_closer_variants(spliced, _hit[0])
+                _uv_family = "closer"
+        if not variants and "unterminated string literal" in msgs:
+            _hit = _python_find_unterminated_string_line(spliced)
+            if _hit is not None:
+                variants = _python_unterminated_string_variants(
+                    spliced, _hit[0], _hit[1])
+                _uv_family = "string"
+        _lines0 = spliced.split("\n")
+        for v in variants:
+            try:
+                _ast_uv.parse(v)
+            except SyntaxError:
+                continue
+            _lines1 = v.split("\n")
+            if len(_lines1) != len(_lines0):
+                continue  # a unit variant never adds/removes lines
+            changed = [i for i, (a, b) in
+                       enumerate(zip(_lines0, _lines1)) if a != b]
+            if not changed:
+                continue
+            # THE FREEZE: every changed line inside the unit's region —
+            # a repair touching the surrounding original declines whole.
+            if not all(_region_start <= i <= _region_end for i in changed):
+                self.journal.emit(
+                    "unit_variant_freeze_declined",
+                    {"unit_id": unit.unit_id, "family": _uv_family,
+                     "changed_lines": changed[:5],
+                     "region": [_region_start, _region_end]},
+                    step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+                continue
+            region_text = "\n".join(
+                _lines1[_region_start:_region_end + 1])
+            return CandidateResolution(
+                candidate_id=(cand.candidate_id or unit.unit_id) + ":detvar",
+                unit_id=unit.unit_id,
+                model_name="deterministic",
+                prompt_version="deterministic_unit_variant",
+                provenance=_UNIT_VARIANT_PROV.get(_uv_family, ""),
+                resolved_text=region_text,
+                self_reported_confidence=0.7,
+                explanation=(
+                    "M12-1/S30-16 unit-level deterministic variant: the "
+                    "syntax-family repair, parse-verified and frozen to "
+                    "the unit's region"),
+            )
+        return None
+
     def _terminal_path_arms(self, path: str, substrate: list,
                             failures: list):
         """S28-233/243 (queue item 4): the deterministic arms at the
@@ -22444,12 +22544,25 @@ class Orchestrator:
             # this branch pre-draws the full set (unchanged semantics).
             self_consistency = self.config.model.enable_self_consistency
 
+            # M12-1 (S30-16): THE UNIT-LEVEL VARIANT INJECTION — a
+            # deterministic variant stashed at the previous iteration's
+            # retry decision becomes THIS iteration's candidate, zero
+            # model draws. It flows through the loop's entire normal
+            # machinery (validation, risk, strictness, acceptance) — no
+            # special authority; the freeze already held at production.
+            candidates = None
+            _uv_pending = getattr(self, "_pending_unit_variant", None)
+            if (_uv_pending is not None
+                    and _uv_pending.get("unit_id") == unit.unit_id):
+                self._pending_unit_variant = None
+                candidates = [_uv_pending["candidate"]]
+
             # Recovery retry (CEGIS loop hardening): a model that self-reported
             # needs_human gets one retry with build_recovery_prompt (a reframed
             # resolve that strips the needs_human escape hatch). Overrides the
             # normal difficulty routing — it's a single-sample recovery probe,
             # not a fresh multi-sample resolve.
-            if pending_recovery:
+            if candidates is None and pending_recovery:
                 pending_recovery = False  # consume
                 # S28-157: the recovery ladder ROTATES strategies — a model
                 # that refused in format A may solve in format B (the
@@ -22470,7 +22583,7 @@ class Orchestrator:
                     {"unit_id": unit.unit_id, "strategy": _recovery_strategy,
                      "recovery_retries": recovery_retry_count},
                     step_index=self.step, path=unit.path, unit_id=unit.unit_id)
-            elif difficulty == "simple":
+            elif candidates is None and difficulty == "simple":
                 # Fast path: one low-temperature sample, no intent pass, no
                 # consensus. Simple isolated hunks resolve trivially. Force
                 # n_samples=1 so a calibrated samples>1 never leaks into the
@@ -22479,7 +22592,8 @@ class Orchestrator:
                     unit, context, failures=failures, prev_candidate=prev_candidate,
                     n_samples=1, attempt=retry_count,
                 )
-            elif failures is None and self.config.model.two_pass:
+            elif (candidates is None and failures is None
+                  and self.config.model.two_pass):
                 # Two-pass prompting: extract intents once, then generate the
                 # code candidate conditioned on them. ONE draw per iteration
                 # on the standard path. A FAILED two-pass iteration does NOT
@@ -22499,7 +22613,7 @@ class Orchestrator:
                     candidates, consensus_report = (
                         rank_by_consensus(candidates, unit.language)
                     )
-            elif self_consistency:
+            elif candidates is None and self_consistency:
                 candidates, consensus_report = (
                     self.resolution_engine.propose_with_consensus(
                         unit, context, failures=failures,
@@ -22507,7 +22621,7 @@ class Orchestrator:
                         attempt=retry_count,
                     )
                 )
-            else:
+            elif candidates is None:
                 # Standard path: ONE validated draw per iteration. The outer
                 # while-loop (with the repair/retry ladder + this ceiling) is
                 # the multisampling — an upper limit, not an upfront spend.
@@ -23587,6 +23701,41 @@ class Orchestrator:
                 path=unit.path,
                 unit_id=unit.unit_id,
             )
+            # M12-1 (S30-16): THE UNIT-LEVEL VARIANT INJECTION — at the
+            # retry decision, give the deterministic syntax families
+            # their chance BEFORE the next model draw (the S30-15 live
+            # finding: the failing UNIT carries the defect the beam's
+            # balanced assembly never sees). The produced candidate is
+            # stashed; the next iteration consumes it at the draw head
+            # and it flows through the FULL normal machinery. One
+            # injection per unit (the guard above: no pending variant
+            # already stashed).
+            if (decision.action == "retry"
+                    and unit.language == "python"
+                    and getattr(getattr(self.config, "future", None),
+                                "enable_unit_variant_injection", True)
+                    and validation is not None and not validation.passed
+                    and validation.hard_failures
+                    # S30-16b: a STALE pending entry (its unit's loop broke
+                    # between set and consume — an exception mid-iteration)
+                    # must not block every LATER unit's injection; the slot
+                    # is per-current-unit (an entry for THIS unit means the
+                    # injection already fired — one per unit).
+                    and (getattr(self, "_pending_unit_variant", None) is None
+                         or self._pending_unit_variant.get("unit_id")
+                         != unit.unit_id)):
+                _uv_cand = self._try_unit_deterministic_variant(
+                    unit, cand, validation)
+                if _uv_cand is not None:
+                    self._pending_unit_variant = {
+                        "unit_id": unit.unit_id, "candidate": _uv_cand}
+                    self.journal.emit(
+                        "unit_variant_injected",
+                        {"unit_id": unit.unit_id,
+                         "provenance": _uv_cand.provenance,
+                         "candidate_id": _uv_cand.candidate_id},
+                        step_index=self.step, path=unit.path,
+                        unit_id=unit.unit_id)
             # Sprint-19 P2 (R1 tagging + Best-of-N stash): a
             # validation-PASSING candidate force-retried by the
             # preservation heuristic is the Best-of-N baseline. Tag it

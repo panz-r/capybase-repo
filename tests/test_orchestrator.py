@@ -2748,6 +2748,11 @@ def test_empty_oscillation_band_retargets_shattered_rescue(conflicted_repo):
     ])
     _cfg = _self_consistency_config(repo)
     _cfg.future.enable_empty_fast_fail = False
+    # S30-16: the unit-variant injection repairs the fixture's defect-2
+    # (an unterminated string) before the band forms — a BETTER outcome,
+    # but this test unit-tests the BAND machinery. Pin the injection off
+    # (the S28-368 fixture precedent).
+    _cfg.future.enable_unit_variant_injection = False
     # The hermetic _config disables the per-unit syntax check (fake snippets
     # false-fail it); this test NEEDS it — the defect candidates' rejection
     # signatures are the band's parse defects.

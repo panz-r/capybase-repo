@@ -1086,6 +1086,12 @@ class FutureConfig(BaseModel):
     # journal); its conservative gate re-verify guards the rescue.
     # Zero model requests. Fixture: cython-0054's session journal.
     enable_terminal_beam: bool = False
+    # M12-1 (S30-16): the unit-level deterministic-variant injection —
+    # the syntax-family repairs (closer/string) feed the unit retry loop
+    # before the next model draw, frozen to the unit's region. Default
+    # ON (the deterministic-first law); tests documenting other paths
+    # pin it off.
+    enable_unit_variant_injection: bool = True
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.

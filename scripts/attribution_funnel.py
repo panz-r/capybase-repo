@@ -55,6 +55,7 @@ _FUNNEL_EVENTS = {
     "side_pick_applied", "mismatch_closer_applied", "mismatch_closer_declined",
     "mismatch_closer_retargeted",
     "hunk_substitution_applied", "hunk_substitution_declined",
+    "unit_variant_injected", "unit_variant_freeze_declined",
 }
 
 
@@ -97,6 +98,7 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
             "rungs_applied": [], "rungs_declined": [],
             "retargets": [],
         },
+        "unit_variants": {"injected": [], "freeze_declined": []},
         "candidate_changed": False,
         "terminal_stage": "",
         "terminal_reason": "",
@@ -158,6 +160,15 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                 "reason": (p.get("reason")
                            or ("gate_still_fails" if p.get("gate_still_fails")
                                else ""))[:80]})
+        elif et == "unit_variant_injected":
+            fun["unit_variants"]["injected"].append({
+                "provenance": p.get("provenance"),
+                "candidate_id": p.get("candidate_id")})
+        elif et == "unit_variant_freeze_declined":
+            fun["unit_variants"]["freeze_declined"].append({
+                "family": p.get("family"),
+                "changed_lines": p.get("changed_lines"),
+                "region": p.get("region")})
         elif et == "mismatch_closer_retargeted":
             # S30-14: the diagnostic's line number belonged to a
             # different buffer — the repair acted on the scan's line.
@@ -251,6 +262,13 @@ def _derive_terminal_stage(fun: dict) -> None:
     if not failures:
         fun["terminal_stage"] = "no_gate_failure"
         return
+    uv = fun["unit_variants"]
+    if uv["injected"] or uv["freeze_declined"]:
+        out.append(f"   [unit-variants] injected={len(uv['injected'])} "
+                   f"freeze_declined={len(uv['freeze_declined'])}")
+        for inj in uv["injected"][:2]:
+            out.append(f"      injected: {inj['provenance']} "
+                       f"({inj['candidate_id']})")
     mr = fun["model_repair"]
     if fun.get("repaired"):
         fun["terminal_stage"] = "model_repair_succeeded"
@@ -337,6 +355,13 @@ def _render(fun: dict, row: dict | None) -> str:
         out.append(f"   [cluster @{c['seq']}] roots={c['roots']} "
                    f"files={c['files']} edits={c['edits']} "
                    f"symbols={c['symbols']} coalesced={c['coalesced']}")
+    uv = fun["unit_variants"]
+    if uv["injected"] or uv["freeze_declined"]:
+        out.append(f"   [unit-variants] injected={len(uv['injected'])} "
+                   f"freeze_declined={len(uv['freeze_declined'])}")
+        for inj in uv["injected"][:2]:
+            out.append(f"      injected: {inj['provenance']} "
+                       f"({inj['candidate_id']})")
     mr = fun["model_repair"]
     accepted = [r for r in mr["rungs"] if r["accepted"]]
     out.append(f"   [model] rungs_tried={len(mr['rungs'])} "
