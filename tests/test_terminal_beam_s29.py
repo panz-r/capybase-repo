@@ -86,7 +86,10 @@ def test_routing_returns_beam_output_and_journals_engagement(monkeypatch):
     out = orch._terminal_beam_rescue("src/m.py", substrate, [])
     assert out is not None and out[0][1].candidate_id == "c0:mc"
     kinds = [e[0] for e in orch.journal.events]
-    assert kinds == ["terminal_beam_engaged"]
+    # S30-21: the pre-beam assembly-pass check journals its gate decline
+    # (the stub accepts only the repaired text, not the substrate).
+    assert kinds == ["terminal_beam_engaged",
+                     "beam_assembly_gate_declined"]
 
 
 def test_routing_rescues_a_gate_passed_unchanged_assembly(monkeypatch):
@@ -129,8 +132,10 @@ def test_routing_declines_an_unchanged_assembly_the_gate_rejects(
         verify_file=_gate_accepting("never matches"))
     assert orch._terminal_beam_rescue("src/m.py", substrate, []) is None
     kinds = [e[0] for e in orch.journal.events]
-    assert kinds == ["terminal_beam_engaged", "terminal_beam_declined"]
-    assert orch.journal.events[1][1]["reason"] == "unchanged_assembly"
+    assert kinds == ["terminal_beam_engaged",
+                     "beam_assembly_gate_declined",
+                     "terminal_beam_declined"]
+    assert orch.journal.events[2][1]["reason"] == "unchanged_assembly"
 
 
 def test_routing_revalidates_the_beam_output(monkeypatch):
@@ -146,8 +151,10 @@ def test_routing_revalidates_the_beam_output(monkeypatch):
         verify_file=_gate_accepting("never matches"))
     assert orch._terminal_beam_rescue("src/m.py", substrate, []) is None
     kinds = [e[0] for e in orch.journal.events]
-    assert kinds == ["terminal_beam_engaged", "terminal_beam_declined"]
-    assert orch.journal.events[1][1]["reason"] == "gate_rejects"
+    assert kinds == ["terminal_beam_engaged",
+                     "beam_assembly_gate_declined",
+                     "terminal_beam_declined"]
+    assert orch.journal.events[2][1]["reason"] == "gate_rejects"
 
 
 def test_routing_journals_and_declines_on_beam_exception(monkeypatch):

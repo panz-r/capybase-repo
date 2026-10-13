@@ -1092,6 +1092,15 @@ class FutureConfig(BaseModel):
     # ON (the deterministic-first law); tests documenting other paths
     # pin it off.
     enable_unit_variant_injection: bool = True
+    # M12-1 (S30-21): the MODEL TYPED-PLAN RUNG — at a unit's
+    # no-progress stall (the CEGIS signature repeated; shatter and the
+    # F1 pre-escalate takeover both declined), ONE focused re-ask whose
+    # synthesized CEGIS failure carries the candidate's OWN defect (the
+    # family, the named line, the fragment-parses contract). Admission
+    # through the own-text probe gate + the full verify. Costs ONE model
+    # call per stalled unit, latched once — default OFF, armed in the
+    # live harness (the last-mile contract's model leg).
+    enable_model_typed_plan: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.

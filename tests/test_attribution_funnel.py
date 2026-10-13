@@ -305,6 +305,36 @@ def test_unit_variant_injection_captured():
     assert "[unit-variants] injected=1 freeze_declined=1" in out
 
 
+def test_typed_plan_stage_captured():
+    """S30-21: the model typed-plan rung is a funnel stage — the
+    engagements (family + the candidate's own defect line), the
+    applications, and the honest declines carry; an applied typed plan
+    does NOT change the terminal-stage vocabulary (the unit resolved;
+    the case continues)."""
+    events = [
+        _ev(6, "typed_plan_engaged", unit_id="a.py:2-2",
+            family="mismatched_closer", own_line=2, retry_count=2),
+        _ev(7, "typed_plan_declined", unit_id="a.py:2-2",
+            reason="own_text_still_defective"),
+        _ev(8, "typed_plan_engaged", unit_id="a.py:2-2",
+            family="mismatched_closer", own_line=2, retry_count=3),
+        _ev(9, "typed_plan_applied", unit_id="a.py:2-2",
+            candidate_id="c5", family="mismatched_closer"),
+    ]
+    fun = _f.build_funnel("synthetic-typed-plan", events)
+    assert len(fun["typed_plan"]["engaged"]) == 2
+    assert fun["typed_plan"]["engaged"][0] == {
+        "family": "mismatched_closer", "own_line": 2, "retry_count": 2}
+    assert fun["typed_plan"]["applied"] == [{
+        "candidate_id": "c5", "family": "mismatched_closer"}]
+    assert fun["typed_plan"]["declined"] == [
+        {"reason": "own_text_still_defective"}]
+    out = _f._render(fun, None)
+    assert "[typed-plan] engaged=2 applied=1 declined=1" in out
+    assert "engaged: mismatched_closer own_line=2" in out
+    assert "declined: own_text_still_defective" in out
+
+
 def test_result_pattern_events_all_in_funnel_vocabulary():
     """S30-17b: THE SYSTEMATIC VOCABULARY PIN — the funnel went blind to
     a new mechanism's events three times (beam, injection, fall-through)

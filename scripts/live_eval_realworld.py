@@ -1693,6 +1693,9 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # five's real failing buffers converts 2/5 (cython-0054,
     # sklearn-0028 via side-pick, gate-verified).
     cfg.future.enable_terminal_beam = True
+    # M12-1 (S30-21): the model typed-plan rung armed for the live
+    # harness (the last-mile contract's model leg).
+    cfg.future.enable_model_typed_plan = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's

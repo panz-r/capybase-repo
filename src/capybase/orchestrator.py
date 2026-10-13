@@ -51,6 +51,7 @@ from capybase.verification import (
     ValidationConfig,
     VerificationEngine,
     _braces_balanced,
+    python_fragment_parses,
     structural_gate_applies,
 )
 from capybase.adapters.tests import TestRunner
@@ -13222,6 +13223,21 @@ class Orchestrator:
         _ap_syntax_only = all(
             "syntax" in (getattr(f, "validator", "") or "").lower()
             for f in failures)
+        if (_ap_val is not None and not _ap_val.passed
+                and _ap_syntax_only
+                and (_ap_val.hard_failures or [])):
+            # S30-21: the gate's rejection of a PARSING assembly is the
+            # load-bearing diagnostic (the live finding: the seam rung
+            # says assembly_parses while the whole-file gate declines —
+            # the beyond-syntax reason must be recorded, not swallowed).
+            self.journal.emit(
+                "beam_assembly_gate_declined",
+                {"path": path,
+                 "failures": [
+                     (getattr(f, "validator", "") or "",
+                      (getattr(f, "message", "") or "")[:90])
+                     for f in _ap_val.hard_failures[:3]]},
+                step_index=self.step, path=path)
         if (_ap_val is not None and _ap_val.passed and _ap_syntax_only):
             self.journal.emit(
                 "beam_assembly_pass",
@@ -13246,12 +13262,16 @@ class Orchestrator:
                     step_index=self.step, path=path)
                 return None
             if beam is None:
-                if _round == 2:
-                    self.journal.emit(
-                        "terminal_beam_declined",
-                        {"path": path, "round": _round,
-                         "reason": "no_rung_for_residual"},
-                        step_index=self.step, path=path)
+                # S30-21: round 1's no-rung outcome declined SILENTLY
+                # (only round 2 journaled) — the live sklearn-0005
+                # journal showed the beam engaging, every rung declining,
+                # and then nothing. Both rounds journal now.
+                self.journal.emit(
+                    "terminal_beam_declined",
+                    {"path": path, "round": _round,
+                     "reason": ("no_rung_for_residual" if _round == 2
+                                else "no_rung_applied")},
+                    step_index=self.step, path=path)
                 return None
             # The arms' rescue contract, enforced at the routing boundary:
             # the beam may echo a reduced or unchanged list back (the
@@ -13305,6 +13325,161 @@ class Orchestrator:
                  "lineage": "advanced" if _lineage else "same"},
                 step_index=self.step, path=path)
             return None
+        return None
+
+    def _try_model_typed_plan(self, unit, context, outcome, cand,
+                              validation, retry_count):
+        """M12-1 (S30-21): THE MODEL TYPED-PLAN RUNG — the last-mile
+        contract's model leg.
+
+        The sklearn-0005 two-blocker diagnosis's first blocker: the
+        model's own candidates repeatedly carry a defect in their OWN
+        bytes (S30-19's probe finding: every probe form fails on the
+        candidate's own line 2), and the generic escapes never name the
+        candidate's own defect as such — the CEGIS feedback's line
+        numbers belong to the SPLICE (the S30-14 line-number trust
+        rule), and the shatter rescue only breaks the prompt's shape.
+        This rung, at the no-progress stall (after shatter and the F1
+        takeover both declined), makes ONE focused re-ask whose
+        synthesized CEGIS failure carries the typed plan: the family,
+        the defect's line IN THE CANDIDATE'S OWN TEXT, and the
+        fragment-parses contract. Admission is TWO-GATED: the new
+        candidate's own text must parse under the seam-forgiving probe
+        forms (not own-defective), and the full per-unit verify must
+        pass (the skeleton-aware stack, S30-18's excuse included).
+        Latched once per unit; one model call; returns the resolved
+        outcome or None (the stall's escalation stands)."""
+        if not getattr(
+                getattr(self.config, "future", None),
+                "enable_model_typed_plan", False):
+            return None
+        if getattr(outcome, "_typed_plan_tried", False):
+            return None
+        if (unit.language or "").lower() != "python":
+            return None
+        outcome._typed_plan_tried = True
+        if not (getattr(cand, "resolved_text", "") or "").strip():
+            return None
+        # The own-defect verdict: the candidate's text under the
+        # seam-forgiving probes. Probe-innocent (a docstring seam
+        # fragment, or plain clean text) is NOT this rung's territory —
+        # the stall's cause is the skeleton (the assembly-pass rescue)
+        # or beyond, and the typed plan has nothing to name.
+        if python_fragment_parses(cand.resolved_text):
+            return None
+        # Name the defect best-effort: the family scanners on the
+        # candidate's OWN text (the closer family first — the string
+        # scanner false-positives on seam shapes the probes already
+        # excluded); fall back to the splice compile's own message.
+        _own = cand.resolved_text
+        _tp_line = None
+        _tp_family = "syntax"
+        _tp_msg = ""
+        _hit = _python_find_mismatched_closer_line(_own)
+        if _hit is None:
+            _hit = _python_find_unterminated_string_line(_own)
+            if _hit is not None:
+                _tp_line, _ = _hit
+                _tp_family = "unterminated_string"
+                _tp_msg = ("an unterminated string literal at the "
+                           f"candidate's own line {_tp_line}")
+        else:
+            _tp_line, _ = _hit
+            _tp_family = "mismatched_closer"
+            _tp_msg = ("a mismatched closing bracket at the "
+                       f"candidate's own line {_tp_line}")
+        if not _tp_msg:
+            for _f in (getattr(validation, "hard_failures", None) or []):
+                if "syntax" in (getattr(_f, "validator", "") or "").lower():
+                    _tp_msg = (getattr(_f, "message", "") or "")[:200]
+                    break
+        _plan_note = (
+            "TYPED REPAIR PLAN (the previous candidate is defective in "
+            "its OWN text, independent of the surrounding file): "
+            + (_tp_msg or "a python syntax defect in the candidate text")
+            + ". Produce a replacement resolution for the conflict "
+            "region whose text is a valid python fragment on its own "
+            "(it must parse standalone or as a function body), free of "
+            "the named defect; do not reproduce the previous "
+            "candidate's defect.")
+        self.journal.emit(
+            "typed_plan_engaged",
+            {"unit_id": unit.unit_id,
+             "family": _tp_family,
+             "own_line": _tp_line,
+             "prior_candidate_id": cand.candidate_id,
+             "retry_count": retry_count},
+            step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+        try:
+            _typed = [VerificationFailure(
+                validator="syntax", severity="error",
+                message=_plan_note,
+                detail={"typed_plan": {"family": _tp_family,
+                                       "own_line": _tp_line}})]
+            _fresh = self.resolution_engine.propose(
+                unit, context,
+                failures=_typed,
+                prev_candidate=cand,
+                n_samples=1,
+                attempt=retry_count + 1,
+            )
+        except Exception as _tp_exc:  # noqa: BLE001 — the rung is best-effort
+            self.journal.emit(
+                "typed_plan_declined",
+                {"unit_id": unit.unit_id,
+                 "reason": "engine_error",
+                 "error": f"{type(_tp_exc).__name__}: {_tp_exc}"[:200]},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+            return None
+        _saw_any = False
+        for _tp_cand in _fresh or []:
+            if not (_tp_cand.resolved_text or "").strip():
+                continue
+            if _whitespace_equal(_tp_cand.resolved_text, _own):
+                continue
+            _saw_any = True
+            if not python_fragment_parses(_tp_cand.resolved_text):
+                self.journal.emit(
+                    "typed_plan_declined",
+                    {"unit_id": unit.unit_id,
+                     "reason": "own_text_still_defective",
+                     "candidate_id": _tp_cand.candidate_id},
+                    step_index=self.step, path=unit.path,
+                    unit_id=unit.unit_id)
+                continue
+            _tp_val = self.verification.verify(unit, _tp_cand)
+            self._journal_validation(unit, _tp_cand, _tp_val)
+            if _tp_val.passed:
+                self.journal.emit(
+                    "typed_plan_applied",
+                    {"unit_id": unit.unit_id,
+                     "candidate_id": _tp_cand.candidate_id,
+                     "family": _tp_family,
+                     "warnings": [
+                         getattr(w, "validator", "")
+                         for w in (_tp_val.warnings or [])]},
+                    step_index=self.step, path=unit.path,
+                    unit_id=unit.unit_id)
+                outcome.accepted = _tp_cand
+                outcome.validation = _tp_val
+                outcome.escalated = False
+                outcome.retry_count = retry_count
+                outcome.reason = (
+                    "model typed-plan rung: the own-defect re-ask "
+                    f"eliminated the {_tp_family} family")
+                return outcome
+        if not _saw_any:
+            self.journal.emit(
+                "typed_plan_declined",
+                {"unit_id": unit.unit_id,
+                 "reason": "no_fresh_candidate"},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+        else:
+            self.journal.emit(
+                "typed_plan_declined",
+                {"unit_id": unit.unit_id,
+                 "reason": "verify_failed"},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id)
         return None
 
     def _try_unit_deterministic_variant(self, unit, cand, validation):
@@ -24094,6 +24269,18 @@ class Orchestrator:
                     # do NOT return: the next iteration proposes via
                     # build_recovery_prompt with the failures seed.
                 else:
+                    # M12-1 (S30-21): the BUDGET-EXIT engagement — a
+                    # 2-draw unit (sklearn-0005's live shape: the budget
+                    # exhausts on attempt 2 BEFORE the no-progress
+                    # signature can repeat, so the retry-path guard is
+                    # unreachable) gets the same own-defect re-ask at
+                    # this exit; the latch and the probe gate make it
+                    # identical medicine.
+                    _tp_budget_outcome = self._try_model_typed_plan(
+                        unit, context, outcome, cand, validation,
+                        retry_count)
+                    if _tp_budget_outcome is not None:
+                        return _tp_budget_outcome
                     outcome.retry_count = retry_count
                     self.journal.emit(
                         "candidate_rejected",
@@ -24407,6 +24594,18 @@ class Orchestrator:
                                     step_index=self.step, path=unit.path,
                                     unit_id=unit.unit_id)
                             else:
+                                # M12-1 (S30-21): THE MODEL TYPED-PLAN
+                                # RUNG — the last model rung before the
+                                # stall escalates (shatter broke the
+                                # prompt's shape, F1 found no compiling
+                                # side; the defect is in the CANDIDATE'S
+                                # OWN BYTES). One focused re-ask with the
+                                # typed plan; flag-gated, latched once.
+                                _tp_outcome = self._try_model_typed_plan(
+                                    unit, context, outcome, cand,
+                                    validation, retry_count)
+                                if _tp_outcome is not None:
+                                    return _tp_outcome
                                 stalled_sig = sig_counts.most_common(1)[0][0]
                                 # stalled_sig is frozenset(Counter(...).items())
                                 # where each item is ((validator, msg), count).

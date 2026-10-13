@@ -59,7 +59,8 @@ _FUNNEL_EVENTS = {
     "beam_fallthrough_round",
     "string_close_applied", "string_close_declined",
     "seam_delimiter_applied", "seam_delimiter_declined",
-    "beam_assembly_pass",
+    "beam_assembly_pass", "beam_assembly_gate_declined",
+    "typed_plan_engaged", "typed_plan_applied", "typed_plan_declined",
     "triple_quote_applied", "triple_quote_declined",
     "rename_rung_applied", "rename_rung_declined",
     "expected_token_applied", "exptok_declined",
@@ -114,6 +115,7 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
             "retargets": [], "assembly_pass": False,
         },
         "unit_variants": {"injected": [], "freeze_declined": []},
+        "typed_plan": {"engaged": [], "applied": [], "declined": []},
         "rung_events": [],
         "candidate_changed": False,
         "terminal_stage": "",
@@ -165,6 +167,15 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                 "arm": p.get("arm"), "reason": (p.get("reason") or "")[:80]})
         elif et == "terminal_path_rescued":
             fun["terminal_rescue"]["rescued_by"] = "arms"
+        elif et == "beam_assembly_gate_declined":
+            # S30-21: the beyond-syntax rejection of a parsing assembly
+            # — the failure heads carry (the rungs' declines say nothing
+            # about the gate's own bar).
+            fun["terminal_rescue"]["rungs_declined"].append({
+                "rung": "assembly_pass_gate",
+                "reason": "; ".join(
+                    f"{v}:{m[:40]}" for v, m in (p.get("failures") or [])
+                )[:80] or "gate_rejects"})
         elif et == "beam_assembly_pass":
             # S30-20: the assembly-pass rescue — the substrate itself
             # passed the gate (skeleton-noise per-unit failures); the
@@ -191,6 +202,18 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                 "family": p.get("family"),
                 "changed_lines": p.get("changed_lines"),
                 "region": p.get("region")})
+        elif et == "typed_plan_engaged":
+            fun["typed_plan"]["engaged"].append({
+                "family": p.get("family"),
+                "own_line": p.get("own_line"),
+                "retry_count": p.get("retry_count")})
+        elif et == "typed_plan_applied":
+            fun["typed_plan"]["applied"].append({
+                "candidate_id": p.get("candidate_id"),
+                "family": p.get("family")})
+        elif et == "typed_plan_declined":
+            fun["typed_plan"]["declined"].append({
+                "reason": (p.get("reason") or "")[:60]})
         elif et == "mismatch_closer_retargeted":
             # S30-14: the diagnostic's line number belonged to a
             # different buffer — the repair acted on the scan's line.
@@ -392,6 +415,16 @@ def _render(fun: dict, row: dict | None) -> str:
         for inj in uv["injected"][:2]:
             out.append(f"      injected: {inj['provenance']} "
                        f"({inj['candidate_id']})")
+    tp = fun["typed_plan"]
+    if tp["engaged"] or tp["applied"] or tp["declined"]:
+        out.append(f"   [typed-plan] engaged={len(tp['engaged'])} "
+                   f"applied={len(tp['applied'])} "
+                   f"declined={len(tp['declined'])}")
+        for en in tp["engaged"][:2]:
+            out.append(f"      engaged: {en['family']} "
+                       f"own_line={en['own_line']}")
+        for de in tp["declined"][:3]:
+            out.append(f"      declined: {de['reason']}")
     mr = fun["model_repair"]
     accepted = [r for r in mr["rungs"] if r["accepted"]]
     out.append(f"   [model] rungs_tried={len(mr['rungs'])} "

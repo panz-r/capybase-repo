@@ -4633,6 +4633,52 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
         return _is_ccs_resolution_error(msg)
 
 
+def python_fragment_parses(text: str) -> bool:
+    """The region-local sanity guard (M12-1: S30-18/19b; S30-21 reuse).
+
+    py_compile reports ONE error per run, and the skeleton's
+    pre-existing error MASKS anything later — a candidate with its own
+    defect would be excused sight-unseen. The region text must parse
+    standalone in one of the locally-sane shapes (S30-19b: BOTH seam
+    directions and BOTH quote styles):
+      direct      — the fragment is a valid module;
+      wrapped     — a valid body (one-indent under a probe def);
+      prepend(q)  — a docstring CONTINUATION (the opener lives in a
+                    SIBLING region; a synthetic q prepended forgives
+                    exactly the missing opener);
+      append(q)   — a docstring OPENER fragment (the closer lives in a
+                    LATER region; the synthetic closer appended
+                    forgives exactly it).
+    String content is arbitrary — nothing inside the synthetic quotes
+    can be laundered; an own defect OUTSIDE them (after a
+    continuation's closer, before an opener's text, or in the code
+    around either) still fails every form. S30-21: the MODEL TYPED-PLAN
+    rung reuses this as the OWN-DEFECT verdict — a stalled candidate
+    whose text parses under ANY probe form is NOT own-defective (the
+    stall's cause is the skeleton, the assembly-pass rescue's
+    territory); one that fails EVERY form carries a defect in its own
+    bytes (the typed plan's target)."""
+    import ast as _ast_fg
+    if not text.strip():
+        return True
+    _tdq = chr(34) * 3
+    _tsq = chr(39) * 3
+    _wrapped = ("def _probe():\n" + "\n".join(
+        "    " + ln for ln in text.split("\n")))
+    probes = [text, _wrapped]
+    for _q in (_tdq, _tsq):
+        probes.append(_q + "\n" + text)     # continuation
+        probes.append(text + _q)             # opener fragment
+        probes.append(_wrapped + _q)         # indented opener
+    for probe in probes:
+        try:
+            _ast_fg.parse(probe)
+            return True
+        except SyntaxError:
+            continue
+    return False
+
+
 class PythonSyntaxValidator(_StandaloneSyntaxValidator):
     """Per-unit Python syntax check (CEGIS loop hardening).
 
@@ -4687,43 +4733,7 @@ class PythonSyntaxValidator(_StandaloneSyntaxValidator):
             return []
 
         def _fragment_parses(text: str) -> bool:
-            """The region-local sanity guard: py_compile reports ONE
-            error per run, and the skeleton's pre-existing error MASKS
-            anything later — a candidate with its own defect would be
-            excused sight-unseen. The region text must parse standalone
-            in one of the locally-sane shapes (S30-19b: BOTH seam
-            directions and BOTH quote styles):
-              direct      — the fragment is a valid module;
-              wrapped     — a valid body (one-indent under a probe def);
-              prepend(q)  — a docstring CONTINUATION (the opener lives
-                            in a SIBLING region; a synthetic q prepended
-                            forgives exactly the missing opener);
-              append(q)   — a docstring OPENER fragment (the closer
-                            lives in a LATER region; the synthetic
-                            closer appended forgives exactly it).
-            String content is arbitrary — nothing inside the synthetic
-            quotes can be laundered; an own defect OUTSIDE them (after
-            a continuation's closer, before an opener's text, or in the
-            code around either) still fails every form."""
-            import ast as _ast_fg
-            if not text.strip():
-                return True
-            _tdq = chr(34) * 3
-            _tsq = chr(39) * 3
-            _wrapped = ("def _probe():\n" + "\n".join(
-                "    " + ln for ln in text.split("\n")))
-            probes = [text, _wrapped]
-            for _q in (_tdq, _tsq):
-                probes.append(_q + "\n" + text)     # continuation
-                probes.append(text + _q)             # opener fragment
-                probes.append(_wrapped + _q)         # indented opener
-            for probe in probes:
-                try:
-                    _ast_fg.parse(probe)
-                    return True
-                except SyntaxError:
-                    continue
-            return False
+            return python_fragment_parses(text)
 
         _frag = getattr(ctx.candidate, "resolved_text", "") or ""
         _side_texts = tuple(
