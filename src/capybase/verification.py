@@ -4276,17 +4276,18 @@ class _StandaloneSyntaxValidator:
         tool = self._resolve_compiler(ctx.config)
         if tool is None:
             return
-        cand_msg = _last_error_line(result.message)
-        if not cand_msg:
-            return
         # The refined side text alone is region-only and compiles standalone;
         # it can't witness errors in the surrounding file — the blanked
         # original is the only honest baseline.
         baseline = _blank_markers(
             unit.original_worktree_text or "", unit.language)
-        if not baseline.strip():
-            return
-        cand_set = self._error_lines_for_excuse(ctx, spliced, tool)
+        # S30-18: the SET form needs no message extraction (its own
+        # compile is the extractor) — python's bare single-line
+        # diagnostics ("SyntaxError: ... (at line N)") defeat
+        # _last_error_line's path-prefixed shapes, and the legacy bail
+        # was killing the excuse before the set branch ran.
+        cand_set = (self._error_lines_for_excuse(ctx, spliced, tool)
+                    if baseline.strip() else None)
         base_set = (
             self._error_lines_for_excuse(ctx, baseline, tool)
             if cand_set is not None else None)
@@ -4347,6 +4348,9 @@ class _StandaloneSyntaxValidator:
                     result, cand_set[0], side_union=True)
             return
         # Legacy single-line form (Ccs/sqlite-0039 semantics).
+        cand_msg = _last_error_line(result.message)
+        if not cand_msg or not baseline.strip():
+            return
         try:
             ok, bmsg = self._compile(baseline, tool, ctx.config)
         except Exception:  # noqa: BLE001 - baseline is best-effort
@@ -4662,6 +4666,81 @@ class PythonSyntaxValidator(_StandaloneSyntaxValidator):
 
     def _compile(self, spliced: str, tool: str, cfg: object) -> tuple[bool, str]:
         return _compile_python(spliced)
+
+    def _error_lines_for_excuse(
+        self, ctx: VerificationContext, source: str, tool: str,
+    ) -> "list[str] | None":
+        """M12-1 (S30-18): the SET form for python — kind-normalized.
+
+        The legacy single-line compare kept LINE NUMBERS, and a splice
+        SHIFTS them (sklearn-0005's journal: the bracket error wandered
+        1936->1938 across draws as candidates changed the splice
+        length) — the pre-existing-error excuse never fired for exactly
+        the class it exists for: a skeleton broken by CONSTRUCTION (a
+        conflict boundary cutting a docstring; the oracle and both
+        sides parse fine). The set form normalizes the position out
+        (the message KIND is the identity; multiplicity is py_compile's
+        one-error-per-run, with the whole-file gate re-judging).
+        """
+        ok, msg = _compile_python(source)
+        if ok:
+            return []
+
+        def _fragment_parses(text: str) -> bool:
+            """The region-local sanity guard: py_compile reports ONE
+            error per run, and the skeleton's pre-existing error MASKS
+            anything later — a candidate with its own defect would be
+            excused sight-unseen. The region text must parse standalone
+            in one of the locally-sane shapes (S30-19b: BOTH seam
+            directions and BOTH quote styles):
+              direct      — the fragment is a valid module;
+              wrapped     — a valid body (one-indent under a probe def);
+              prepend(q)  — a docstring CONTINUATION (the opener lives
+                            in a SIBLING region; a synthetic q prepended
+                            forgives exactly the missing opener);
+              append(q)   — a docstring OPENER fragment (the closer
+                            lives in a LATER region; the synthetic
+                            closer appended forgives exactly it).
+            String content is arbitrary — nothing inside the synthetic
+            quotes can be laundered; an own defect OUTSIDE them (after
+            a continuation's closer, before an opener's text, or in the
+            code around either) still fails every form."""
+            import ast as _ast_fg
+            if not text.strip():
+                return True
+            _tdq = chr(34) * 3
+            _tsq = chr(39) * 3
+            _wrapped = ("def _probe():\n" + "\n".join(
+                "    " + ln for ln in text.split("\n")))
+            probes = [text, _wrapped]
+            for _q in (_tdq, _tsq):
+                probes.append(_q + "\n" + text)     # continuation
+                probes.append(text + _q)             # opener fragment
+                probes.append(_wrapped + _q)         # indented opener
+            for probe in probes:
+                try:
+                    _ast_fg.parse(probe)
+                    return True
+                except SyntaxError:
+                    continue
+            return False
+
+        _frag = getattr(ctx.candidate, "resolved_text", "") or ""
+        _side_texts = tuple(
+            (getattr(s, "text", "") or "")
+            for s in (ctx.unit.current, ctx.unit.replayed))
+        if not _fragment_parses(_frag) and not any(
+                _frag == s or (s and s.strip() and _frag.strip()
+                               in s.strip()) for s in _side_texts):
+            # the candidate's own text is not locally sane AND is not a
+            # verbatim transport of an input side — not this excuse's
+            # territory (its defect surfaces behind the skeleton's
+            # first error; the whole-file gate or the retry loop owns
+            # it, never a blind defer). A verbatim side transport IS
+            # the union's case: the input's defect, provably carried.
+            return None
+        import re as _re_pyx
+        return [_re_pyx.sub(r"at line \d+", "at line <N>", msg)]
 
 
 class AstPreservationValidator:

@@ -734,3 +734,152 @@ class TestSideUnionExcuseS30:
             monkeypatch, unit, "fn main() {\n    let v = try!(f());\n}\n")
         assert res.passed
         assert res.features.get("syntax_excused_side_union") is True
+
+
+class TestPythonSetFormExcuseS30:
+    """M12-1 (S30-18): the python pre-existing-error excuse's SET form.
+    The legacy single-line compare kept line numbers — a splice SHIFTS
+    them (sklearn-0005's journal: the bracket error wandered 1936->1938
+    across draws), so the excuse never fired for the skeleton broken by
+    CONSTRUCTION (a conflict boundary cutting a docstring; the oracle
+    and both sides parse). Kind-normalized messages, the multiset
+    machinery inherited (sides-union included)."""
+
+    def _unit(self, *, with_sides=None):
+        from capybase.conflict_model import ConflictSide, ConflictUnit
+        # a SKELETON broken upstream of the region: the docstring's
+        # prose reads as code (the conflict boundary cut its opener in
+        # the real case; here the prose IS bare) — the bracket error at
+        # the prose, line 1, before the region at line 3.
+        original = ("doc prose [0, n_values) bracket break\n"   # line 0
+                    "\n"
+                    "<<<<<<<\nX\n=======\nY\n>>>>>>>\n"          # region lines
+                    "tail = 1\n")
+        span = (2, 6)
+        sides = with_sides or ("    ok()\n", "    ok()\n")
+        return ConflictUnit(
+            session_id="s", step_index=0, path="t.py", unit_id="u",
+            language="python",
+            base=ConflictSide(label="BASE", text=""),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                                 text=sides[0]),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                                  text=sides[1]),
+            original_worktree_text=original, marker_span=span,
+        )
+
+    def _verify(self, monkeypatch, unit, cand_text):
+        from capybase.conflict_model import CandidateResolution
+        from capybase.verification import (
+            PythonSyntaxValidator, VerificationContext, ValidationConfig)
+        cand = CandidateResolution(
+            candidate_id="c", unit_id="u", model_name="m",
+            prompt_version="v", resolved_text=cand_text)
+        return PythonSyntaxValidator().verify(VerificationContext(
+            unit=unit, candidate=cand, config=ValidationConfig()))
+
+    def test_line_shifted_preexisting_error_excused(self):
+        """The legacy form's miss, pinned: the candidate's splice
+        SHIFTS the pre-existing error's line — same KIND, excused."""
+        unit = self._unit()
+        # a candidate of a DIFFERENT length than the block shifts the
+        # prose's error line in the splice
+        res = self._verify(None, unit, "    a = 1\n    b = 2\n")
+        assert res.passed, res.message
+        assert "pre-existing error excused" in res.message
+        assert res.features.get("syntax_excused_preexisting") is True
+
+    def test_new_kind_error_not_excused(self):
+        """A candidate introducing a DIFFERENT-kind error (its own
+        defect) is not laundered by the pre-existing one."""
+        unit = self._unit()
+        res = self._verify(None, unit, "    a = (1\n")  # unclosed paren
+        assert not res.passed
+
+    def test_clean_candidate_on_clean_skeleton_not_touched(self):
+        """A clean skeleton (no pre-existing error): the excuse is inert
+        — a broken candidate fails on its own."""
+        from capybase.conflict_model import ConflictSide, ConflictUnit
+        original = ("x = 1\n"
+                    "<<<<<<<\nX\n=======\nY\n>>>>>>>\n"
+                    "y = 2\n")
+        unit = ConflictUnit(
+            session_id="s", step_index=0, path="t.py", unit_id="u",
+            language="python",
+            base=ConflictSide(label="BASE", text=""),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                                 text="    ok()\n"),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                                  text="    ok()\n"),
+            original_worktree_text=original, marker_span=(1, 5))
+        res = self._verify(None, unit, "    a = [1, 2)\n")
+        assert not res.passed
+
+    def test_transported_side_error_excused_via_union(self):
+        """The sides-union, inherited: the baseline is clean, the
+        replayed side carries the family error, the candidate
+        transports it — excused with the side_union provenance."""
+        unit = self._unit(with_sides=(
+            "        ok()\n", "        z = [1, 2)\n"))
+        # the ORIGINAL skeleton is clean for this fixture; the region
+        # sits INSIDE a function (an indented body context)
+        from capybase.conflict_model import ConflictSide, ConflictUnit
+        unit.original_worktree_text = (
+            "def head():\n"
+            "    if True:\n"
+            "<<<<<<<\nX\n=======\nY\n>>>>>>>\n"
+            "tail = 1\n")
+        res = self._verify(None, unit, "        z = [1, 2)\n")
+        assert res.passed, res.message
+        assert res.features.get("syntax_excused_side_union") is True
+
+    def test_seam_aware_probe_excuses_docstring_continuation(self):
+        """S30-19: the fragment guard's blind side, fixed — a docstring
+        CONTINUATION (the conflict boundary cut its opener into a
+        sibling region) never parsed standalone; the seam-aware probe
+        (a synthetic triple-quote prepended — forgiving exactly the
+        missing opener, nothing else) lets the perfect continuation
+        through the guard, and the set-form excuse defers it."""
+        unit = self._unit()
+        # the candidate: prose continuing a docstring opened in a
+        # SIBLING region, ending with its own closer
+        cont = ("        Encode categorical features using a one-hot\n"
+                "        scheme.\n"
+                "        \"\"\"\n")
+        res = self._verify(None, unit, cont)
+        assert res.passed, res.message
+        assert "pre-existing error excused" in res.message
+
+    def test_seam_probe_forgives_only_the_opener(self):
+        """The probe's honesty leg: an own defect AFTER the fragment's
+        closer still fails the guard — the prepend forgives the missing
+        opener and nothing else."""
+        unit = self._unit()
+        bad = ("        Encode.\n"
+               "        \"\"\"\n"
+               "        x = [1, 2)\n")
+        res = self._verify(None, unit, bad)
+        assert not res.passed, "an own defect must not ride the seam probe"
+
+    def test_seam_probe_both_directions_and_styles(self):
+        """S30-19b: the probe's symmetric completeness — a triple-SINGLE
+        continuation (a ' closer does not close a prepended triple-
+        double), and the REVERSED seam (an opener fragment whose closer
+        lives in a LATER region) both parse; an own defect near either
+        seam still fails every form."""
+        unit = self._unit()
+        # triple-single continuation
+        cont_single = ("        Encode features.\n"
+                       "        '''\n")
+        res = self._verify(None, unit, cont_single)
+        assert res.passed, res.message
+        # the reversed seam: an opener fragment (closer in a later region)
+        opener = ("        \"\"\"Encode categorical features.\n"
+                  "\n")
+        res2 = self._verify(None, unit, opener)
+        assert res2.passed, res2.message
+        # an own defect BEFORE the opener's text still fails
+        bad = ("        x = [1, 2)\n"
+               "        \"\"\"prose\n")
+        res3 = self._verify(None, unit, bad)
+        assert not res3.passed
