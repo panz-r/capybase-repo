@@ -4482,11 +4482,93 @@ def _phase2_fallback_build_cmd(pre_continue: str, *, enabled: bool = True) -> st
     return ""
 
 
+def _py_dup_eradication_regions(
+        name: str, source: str, kind: str | None = None,
+) -> "list[tuple[int, int]] | None":
+    """Definition regions of ``name`` in a PYTHON spliced buffer, by the
+    SAME authority as the validator (stdlib ast; S30-22 — the python
+    half of the dup-family answer).
+
+    ``_py_duplicate_definitions`` (the duplicate_definition validator's
+    own finder) reports per-scope (kind, name) collisions with every
+    colliding definition's line; this expands each colliding line to
+    its full statement region (``node.lineno .. node.end_lineno`` —
+    decorators excluded, so a decorated victim that would orphan its
+    decorator fails the parse rail downstream). No parallel regex
+    scanner to drift from the validator's semantics; references
+    (calls, member access, RHS uses) never appear in the finder's
+    collisions, so they never form regions. Returns 0-based inclusive
+    (start, end) pairs sorted, ``[]`` when the name is not duplicated,
+    or None when the buffer doesn't parse (the syntax gate's
+    territory, not this rung's)."""
+    import ast as _ast_du
+    from capybase.verification import _py_duplicate_definitions
+    try:
+        tree = _ast_du.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    dupes = _py_duplicate_definitions(source)
+    if not dupes:
+        return []
+    dupe_linenos: set[int] = set()
+    for k, n, linenos in dupes:
+        if n == name and (kind is None or k == kind):
+            dupe_linenos.update(linenos)
+    if not dupe_linenos:
+        return []
+    regions: list[tuple[int, int]] = []
+    for node in _ast_du.walk(tree):
+        if not isinstance(node, (_ast_du.FunctionDef,
+                                 _ast_du.AsyncFunctionDef,
+                                 _ast_du.ClassDef, _ast_du.Assign,
+                                 _ast_du.AnnAssign)):
+            continue
+        end = getattr(node, "end_lineno", None) or node.lineno
+        if isinstance(node, (_ast_du.FunctionDef, _ast_du.AsyncFunctionDef,
+                             _ast_du.ClassDef)):
+            if (getattr(node, "name", "") == name
+                    and node.lineno in dupe_linenos):
+                regions.append((node.lineno - 1, end - 1))
+        else:
+            targets = (list(node.targets) if isinstance(node, _ast_du.Assign)
+                       else ([node.target] if node.target else []))
+            if (any(isinstance(tg, _ast_du.Name) and tg.id == name
+                    for tg in targets)
+                    and node.lineno in dupe_linenos):
+                regions.append((node.lineno - 1, end - 1))
+    regions.sort()
+    return regions
+
+
+def _py_name_def_count(name: str, source: str) -> int:
+    """How many times ``name`` is DEFINED in a python buffer (defs,
+    classes, bare-name assignments — S30-22's survivor check)."""
+    import ast as _ast_dc
+    try:
+        tree = _ast_dc.parse(source)
+    except (SyntaxError, ValueError):
+        return 0
+    n = 0
+    for node in _ast_dc.walk(tree):
+        if isinstance(node, (_ast_dc.FunctionDef, _ast_dc.AsyncFunctionDef,
+                             _ast_dc.ClassDef)):
+            if getattr(node, "name", "") == name:
+                n += 1
+        elif isinstance(node, (_ast_dc.Assign, _ast_dc.AnnAssign)):
+            targets = (list(node.targets) if isinstance(node, _ast_dc.Assign)
+                       else ([node.target] if node.target else []))
+            if any(isinstance(tg, _ast_dc.Name) and tg.id == name
+                   for tg in targets):
+                n += 1
+    return n
+
+
 def _try_duplicate_eradication_repair(
     failures: list,
     original: str,
     accepted: list[tuple[ConflictUnit, CandidateResolution]],
     fault_idx: int,
+    journal=None,
 ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
     """Skeleton-aware eradication of duplicate definitions (sprint-18 WS1).
 
@@ -4511,23 +4593,51 @@ def _try_duplicate_eradication_repair(
     Safe by construction: acts only on the compiler-named entity, requires
     exactly two regions, deletes a region whose content provably survives
     elsewhere, and the caller's whole-file loop re-validates the result.
+
+    S30-22: the PYTHON half — the duplicate_definition validator (stdlib
+    ast, per-scope) is the diagnostic authority, and the region finder
+    is the validator's own finder expanded to statement regions; the
+    victim rules are unchanged; the rail is the parse plus the
+    survivor-is-unique re-check. Declines journal through the optional
+    ``journal`` callback (the gcc-fixit precedent) — the reasons are
+    M12-2's negative entries.
     """
     from capybase.verification import _braces_balanced
     from capybase.conflict_model import CandidateResolution as _CR
 
+    def _decl(reason: str):
+        if journal is not None:
+            try:
+                journal("dup_eradication_declined", {"reason": reason})
+            except Exception:  # noqa: BLE001 — observability is best-effort
+                pass
+        return None
+
     if fault_idx < 0 or fault_idx >= len(accepted):
-        return None
+        return _decl("fault_idx_out_of_range")
     unit, _old_cand = accepted[fault_idx]
-    if not is_c_family(unit.language):
-        return None
+    _lang = (unit.language or "").strip().lower()
+    _is_py = _lang == "python"
+    if not _is_py and not is_c_family(unit.language):
+        return _decl("unsupported_language")
     # Entity name from the diagnostic: gcc/clang quote it after
     # "redefinition of" (possibly with return type / params — take the
     # identifier before any '(' and drop type tokens).
     import re as _re_dup
 
     name = None
+    kind = None
     for f in failures:
         msg = getattr(f, "message", "") or ""
+        # S30-22: the python validator's own shape —
+        # "line N: variable 'X' defined more than once ..." — names the
+        # entity AND its kind in one match.
+        _pm = _re_dup.search(
+            r"\b(variable|function|class)\s+'([A-Za-z_]\w*)'", msg)
+        if _pm:
+            kind = _pm.group(1)
+            name = _pm.group(2)
+            break
         m = _re_dup.search(r"redefinition of\s+'([^']+)'", msg) or _re_dup.search(
             r"redefinition of\s+([A-Za-z_][\w:]*)", msg)
         if m:
@@ -4538,15 +4648,20 @@ def _try_duplicate_eradication_repair(
                 name = cand_name
                 break
     if not name:
-        return None
+        return _decl("no_name_in_diagnostic")
     try:
         spliced = _resolved_buffer(original, accepted)
     except Exception:  # noqa: BLE001 - splice may fail on bad spans
-        return None
+        return _decl("splice_exception")
     lines = spliced.split("\n")
-    regions = _dup_eradication_regions(lines, name)
+    if _is_py:
+        regions = _py_dup_eradication_regions(name, spliced, kind=kind)
+        if regions is None:
+            return _decl("assembly_unparseable")
+    else:
+        regions = _dup_eradication_regions(lines, name)
     if len(regions) != 2:
-        return None
+        return _decl(f"region_count_{len(regions)}")
 
     def _text(r: tuple[int, int]) -> str:
         return "\n".join(lines[r[0]:r[1] + 1])
@@ -4571,16 +4686,34 @@ def _try_duplicate_eradication_repair(
         victim = regions[1]
         diag = "region 2 is the pre-merge copy"
     if victim is None:
-        return None
+        return _decl("semantic_divergence")
     new_lines = lines[:victim[0]] + lines[victim[1] + 1:]
     repaired = "\n".join(new_lines)
     if "<<<<<<<" in repaired or ">>>>>>>" in repaired:
-        return None
-    if not _braces_balanced(repaired, unit.language):
-        return None
-    # The surviving definition must still be present exactly once.
-    if sum(1 for ln in new_lines if _re_dup.search(rf"\b{_re_dup.escape(name)}\b", ln.split("//")[0])) < 1:
-        return None
+        return _decl("markers_in_repaired")
+    if _is_py:
+        # The python rail is the parse itself — a removed region that
+        # breaks indentation or orphans a decorator fails here.
+        from capybase.verification import _compile_python as _cp_du
+        if not _cp_du(repaired)[0]:
+            return _decl("repaired_unparseable")
+        from capybase.verification import (
+            _py_duplicate_definitions as _pdd_du,
+        )
+        _dupes_after = _pdd_du(repaired)
+        if _dupes_after is None:
+            return _decl("repaired_unparseable")
+        if any(n == name and (kind is None or k == kind)
+               for k, n, _ls in _dupes_after):
+            return _decl("duplicate_persists")
+        if _py_name_def_count(name, repaired) < 1:
+            return _decl("survivor_absent")
+    else:
+        if not _braces_balanced(repaired, unit.language):
+            return _decl("braces_unbalanced")
+        # The surviving definition must still be present exactly once.
+        if sum(1 for ln in new_lines if _re_dup.search(rf"\b{_re_dup.escape(name)}\b", ln.split("//")[0])) < 1:
+            return _decl("survivor_absent")
     wf_unit = unit.model_copy(update={"marker_span": None, "unit_kind": "whole_file"})
     wf_cand = _CR(
         candidate_id=(getattr(_old_cand, "candidate_id", unit.unit_id) or unit.unit_id) + ":dupfix",
@@ -20686,6 +20819,10 @@ class Orchestrator:
             # only drop the header line, orphaning the body.
             det = _try_duplicate_eradication_repair(
                 failures, original, accepted, fault_idx,
+                journal=lambda _name, _pay: self.journal.emit(
+                    _name, _pay, step_index=self.step, path=path,
+                    unit_id=accepted[fault_idx][0].unit_id
+                    if 0 <= fault_idx < len(accepted) else None),
             )
             if det is not None:
                 unit_new, cand_new = det[0]
