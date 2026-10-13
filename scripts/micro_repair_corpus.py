@@ -731,9 +731,11 @@ def _replay_beam_core(entry_id, path, attempts, substrate, failures,
                      sides):
     """The beam replay on IN-MEMORY materials (S30-28: the beam
     minimizer's engine). The contract is COORDINATE-FREE — the
-    terminal outcome (rescued, or declined for the recorded reason)
-    plus the per-rung decline reasons as a multiset — so a windowed
-    fixture needs no remap."""
+    terminal outcome (rescued, or declined for the recorded reason);
+    the per-rung decline-reason multiset is REPORTED
+    (`rung_reasons_match`) but not part of the verdict (the S30-25
+    semantics, unchanged by the extraction) — so a windowed fixture
+    needs no remap."""
     orch = _replay_orch()
     got, new_events = _run_terminal_replay(
         orch, orch._terminal_beam_rescue, path, substrate, failures,
@@ -900,11 +902,12 @@ def minimize_beam_entry(entry: dict, session_dir: Path) -> dict:
     for k in range(half, half + 24):
         lo = max(0, anchor - k)
         hi = min(len(lines) - 1, anchor + k)
-        if lo > 0 or hi < len(lines) - 1:
-            pass  # a partial window is the point
         def _w(text):
-            ls = text.split("\n")
-            return "\n".join(ls[lo:hi + 1]) if hi < len(ls) else text
+            # window UNCONDITIONALLY: slicing clamps hi per text; the
+            # old `else text` branch left a SHORTER candidate unwindowed
+            # while the original was cut — an asymmetric assembly
+            # (S30-28b).
+            return "\n".join(text.split("\n")[lo:hi + 1])
         new_substrate = [
             (u, c.model_copy(update={"resolved_text": _w(
                 c.resolved_text or "")}))
