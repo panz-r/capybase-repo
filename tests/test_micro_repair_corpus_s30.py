@@ -347,6 +347,45 @@ def test_beam_engagement_persists_the_substrate_snapshot(tmp_path):
     assert "micro_stage_sides" in snap
 
 
+def test_assembly_pass_rescue_also_persists_the_snapshot(tmp_path):
+    """S30-25b: the snapshot write originally sat AFTER the
+    assembly-pass pre-check — whose `return substrate` skipped it
+    entirely, so exactly the assembly-pass-rescued sessions (the
+    mechanism's own success shape) lost their replay material. The
+    write now precedes the pre-check; pinned on the rescue path."""
+    import json as _json
+    orch = _m._replay_orch()
+    from capybase.conflict_model import (
+        CandidateResolution as _CR,
+        ConflictSide as _CS,
+        ConflictUnit as _CU,
+    )
+    from capybase.verification import VerificationFailure as _VF
+    clean = "def f(x):\n    return [g(x)]\n"
+    unit = _CU(
+        session_id="replay", step_index=1, path="a.py",
+        language="python", unit_id="a.py:1:0", unit_kind="whole_file",
+        marker_span=None,
+        base=_CS(label="BASE", text=""),
+        current=_CS(label="CURRENT_UPSTREAM_SIDE", text=clean),
+        replayed=_CS(label="REPLAYED_COMMIT_SIDE", text=clean),
+        original_worktree_text=clean)
+    cand = _CR(candidate_id="c", unit_id=unit.unit_id, model_name="m",
+               prompt_version="v", resolved_text=clean)
+    out = orch._terminal_beam_rescue(
+        "a.py", [(unit, cand)],
+        [_VF(validator="syntax", severity="error",
+             message="SyntaxError: invalid syntax (at line 2)",
+             detail={})])
+    assert out is not None, "the assembly-pass rescue must fire"
+    snap_path = (orch.paths.final / "debug" / "beam_a.py"
+                 / "substrate.json")
+    assert snap_path.exists(), (
+        "the rescue path must persist the snapshot too")
+    snap = _json.loads(snap_path.read_text())
+    assert snap["substrate"][0]["candidate_text"] == clean
+
+
 def _beam_flight(tmp_path, *, assembly, original, recorded_rescued,
                  tamper_reason=None):
     """A synthetic flight with a HAND-BUILT substrate snapshot (the

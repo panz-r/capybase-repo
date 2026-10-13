@@ -13345,6 +13345,47 @@ class Orchestrator:
         # anyway). Round 2 repairs the REPAIRED substrate with the
         # residual failures.
         _original = substrate[0][0].original_worktree_text
+        # M12-2 (S30-25): THE SUBSTRATE SNAPSHOT — persist the exact
+        # beam inputs at engagement (the (unit, candidate-text) pairs,
+        # the original worktree text, the escalated failures, and the
+        # stage sides the side-pick rung saw). The corpus replay
+        # verifier's file-scoped families were unreplayable for want
+        # of exactly this material (the flights persist per-UNIT debug
+        # text but never the ASSEMBLY the beam repaired). Pure
+        # instrumentation — no behavioral change; the
+        # _dump_conflict_bundles precedent (best-effort, silent).
+        try:
+            import json as _json_snap
+            _sides, _sides_base = self._micro_stage_sides(path)
+            _snap = {
+                "path": path,
+                "language": substrate[0][0].language,
+                "original_worktree_text": _original,
+                "substrate": [
+                    {"unit_id": u.unit_id,
+                     "marker_span": (list(u.marker_span)
+                                     if u.marker_span else None),
+                     "candidate_text": (c.resolved_text or ""),
+                     "model_name": (c.model_name or ""),
+                     "provenance": (getattr(c, "provenance", "")
+                                    or "")}
+                    for u, c in substrate],
+                "escalated_failures": [
+                    {"validator": (getattr(f, "validator", "") or ""),
+                     "message": (getattr(f, "message", "") or "")[:400]}
+                    for f in failures],
+                "micro_stage_sides": {
+                    "current": _sides.get("current", ""),
+                    "replayed": _sides.get("replayed", ""),
+                    "base": _sides_base or ""},
+            }
+            _snap_dir = (self.paths.final / "debug"
+                         / ("beam_" + path.replace("/", "_")))
+            _snap_dir.mkdir(parents=True, exist_ok=True)
+            (_snap_dir / "substrate.json").write_text(
+                _json_snap.dumps(_snap, indent=1), encoding="utf-8")
+        except Exception:  # noqa: BLE001 — instrumentation only
+            pass
         # M12-1 (S30-20): THE ASSEMBLY-PASS RESCUE — the sklearn-0005
         # live finding: the units failed on PER-UNIT skeleton noise (the
         # conflict boundary's docstring cut poisons every single-region
@@ -13394,47 +13435,6 @@ class Orchestrator:
                          "the per-unit failures were skeleton noise"},
                 step_index=self.step, path=path)
             return substrate
-        # M12-2 (S30-25): THE SUBSTRATE SNAPSHOT — persist the exact
-        # beam inputs at engagement (the (unit, candidate-text) pairs,
-        # the original worktree text, the escalated failures, and the
-        # stage sides the side-pick rung saw). The corpus replay
-        # verifier's file-scoped families were unreplayable for want
-        # of exactly this material (the flights persist per-UNIT debug
-        # text but never the ASSEMBLY the beam repaired). Pure
-        # instrumentation — no behavioral change; the
-        # _dump_conflict_bundles precedent (best-effort, silent).
-        try:
-            import json as _json_snap
-            _sides, _sides_base = self._micro_stage_sides(path)
-            _snap = {
-                "path": path,
-                "language": substrate[0][0].language,
-                "original_worktree_text": _original,
-                "substrate": [
-                    {"unit_id": u.unit_id,
-                     "marker_span": (list(u.marker_span)
-                                     if u.marker_span else None),
-                     "candidate_text": (c.resolved_text or ""),
-                     "model_name": (c.model_name or ""),
-                     "provenance": (getattr(c, "provenance", "")
-                                    or "")}
-                    for u, c in substrate],
-                "escalated_failures": [
-                    {"validator": (getattr(f, "validator", "") or ""),
-                     "message": (getattr(f, "message", "") or "")[:400]}
-                    for f in failures],
-                "micro_stage_sides": {
-                    "current": _sides.get("current", ""),
-                    "replayed": _sides.get("replayed", ""),
-                    "base": _sides_base or ""},
-            }
-            _snap_dir = (self.paths.final / "debug"
-                         / ("beam_" + path.replace("/", "_")))
-            _snap_dir.mkdir(parents=True, exist_ok=True)
-            (_snap_dir / "substrate.json").write_text(
-                _json_snap.dumps(_snap, indent=1), encoding="utf-8")
-        except Exception:  # noqa: BLE001 — instrumentation only
-            pass
         _round_substrate = substrate
         # S30-21b: the assembly-pass pre-check's gate failures are the
         # LIVE diagnostics of the exact buffer the rounds repair — the
