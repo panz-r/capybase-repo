@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""The M12-2 micro-repair corpus miner (S30-23) — offline journal
+mining, zero model calls, zero side effects.
+
+Walks trial flight dirs (the same shape attribution_funnel takes) and
+emits ONE CORPUS ENTRY PER (session, unit, repair-rung family) in the
+registered M12-2 schema:
+
+  - source/base/target identifiers (case, session, dataset, path, unit)
+  - the localized editable unit (marker_span, escalated, reason — the
+    debug dir's metadata.json)
+  - the read-only repair context (bounded heads + content hashes of the
+    base/current/replayed/refined texts — the entry is an INDEX, not a
+    copy; per-entry minimization is a later step)
+  - candidate-before-repair (last_attempt head + hash)
+  - the root diagnostic + family (the unit's nearest preceding failed
+    validation)
+  - ALL repair attempts with outcomes and decline reasons
+  - the successful repair if any (the applied event)
+  - the validator/toolchain fingerprint (the policy head + version)
+
+NON-CONVERTING ENTRIES ARE GOLD REGRESSION FIXTURES (outcome="declined"
+with every reason recorded) — the corpus tests BOTH directions: the
+positive (a repair succeeded and its shape is replayable) and the
+negative (the repair must safely decline, for the recorded reason).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+# The repair-rung families the corpus tracks (the M12-1 arc's events;
+# vocabulary-mirrored with attribution_funnel's _FUNNEL_EVENTS).
+_RUNG_OUTCOMES = {
+    "unit_variant_freeze_declined": ("unit_variant", "declined"),
+    "unit_variant_injected": ("unit_variant", "applied"),
+    "string_close_applied": ("string_close", "applied"),
+    "string_close_declined": ("string_close", "declined"),
+    "seam_delimiter_applied": ("seam_delimiter", "applied"),
+    "seam_delimiter_declined": ("seam_delimiter", "declined"),
+    "mismatch_closer_applied": ("mismatch_closer", "applied"),
+    "mismatch_closer_declined": ("mismatch_closer", "declined"),
+    "mismatch_closer_retargeted": ("mismatch_closer", "retargeted"),
+    "dup_eradication_declined": ("dup_eradication", "declined"),
+    "typed_plan_engaged": ("typed_plan", "engaged"),
+    "typed_plan_applied": ("typed_plan", "applied"),
+    "typed_plan_declined": ("typed_plan", "declined"),
+    "beam_assembly_pass": ("assembly_pass", "applied"),
+    "beam_assembly_gate_declined": ("assembly_pass", "declined"),
+    "terminal_beam_rescued": ("terminal_beam", "applied"),
+    "terminal_beam_declined": ("terminal_beam", "declined"),
+    "terminal_arms_declined": ("terminal_arms", "declined"),
+    "terminal_path_rescued": ("terminal_arms", "applied"),
+}
+
+_HEAD_LINES = 40
+_REASONS = ("reason", "family", "changed_lines", "region", "own_line",
+            "empty_returns", "reroll_returns", "variants_tried",
+            "failures")
+
+
+def _head(text: str, n: int = _HEAD_LINES) -> list[str]:
+    return text.split("\n")[:n]
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _payload(e: dict) -> dict:
+    return e.get("payload") or {}
+
+
+def _ctx_ref(debug_dir: Path, name: str) -> dict | None:
+    p = debug_dir / f"{name}.txt"
+    if not p.exists():
+        return None
+    try:
+        text = p.read_text(errors="replace")
+    except OSError:
+        return None
+    return {"head": _head(text), "n_lines": text.count("\n") + 1,
+            "sha": _sha(text)}
+
+
+def _session_entries(case_id: str, session_dir: Path) -> list[dict]:
+    jpath = session_dir / "journal.jsonl"
+    if not jpath.exists():
+        return []
+    events = []
+    for line in jpath.read_text(errors="replace").splitlines():
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+
+    policy_head = ""
+    version = ""
+    for e in events:
+        et = e.get("event_type", "")
+        if et == "policy_v1_load" and not policy_head:
+            policy_head = str(_payload(e).get("path", ""))
+        elif et == "session_started" and not version:
+            version = str(_payload(e).get("capybase_version", ""))
+    fingerprint = {"policy_head": policy_head, "capybase_version": version}
+
+    # the debug dirs' unit metadata (the localized editable unit)
+    unit_meta: dict[str, dict] = {}
+    debug_root = session_dir / "final" / "debug"
+    if debug_root.is_dir():
+        for meta_path in debug_root.rglob("metadata.json"):
+            try:
+                meta = json.loads(meta_path.read_text(errors="replace"))
+            except (json.JSONDecodeError, OSError):
+                continue
+            uid = meta.get("unit_id") or ""
+            if uid:
+                unit_meta[uid] = {
+                    "meta": meta, "debug_dir": meta_path.parent}
+
+    # group the rung events by (path, unit) — the attempts ledger
+    attempts: dict[tuple, list[dict]] = {}
+    last_diag: dict[tuple, str] = {}
+    for e in events:
+        et = e.get("event_type", "")
+        p = _payload(e)
+        key = (e.get("path") or "", e.get("unit_id") or "")
+        if et == "candidate_validated" and not p.get("passed"):
+            fails = p.get("hard_failures") or []
+            if fails:
+                last_diag[key] = str(fails[0])[:200]
+            continue
+        if et not in _RUNG_OUTCOMES:
+            continue
+        rung, outcome = _RUNG_OUTCOMES[et]
+        att = {"seq": e.get("seq", 0), "rung": rung, "outcome": outcome}
+        for r in _REASONS:
+            if r in p:
+                att[r] = p[r]
+        attempts.setdefault(key, []).append(att)
+
+    entries = []
+    for (path, unit_id), atts in sorted(attempts.items()):
+        # unit keying: journal events carry unit_id when unit-scoped.
+        # FILE-scoped rungs (the beam/arms/assembly_pass — unit_id
+        # empty) repair the whole file: NO single unit's metadata may
+        # be borrowed for them (an arbitrary sibling unit's span would
+        # misdescribe the edit scope) — they carry scope=file and the
+        # per-unit contexts stay on the unit-scoped entries.
+        if unit_id:
+            meta = unit_meta.get(unit_id)
+        else:
+            meta = None
+        entry = {
+            "entry_id": None,  # filled by the caller (case/session)
+            "scope": "unit" if unit_id else "file",
+            "case_id": case_id,
+            "session": session_dir.name,
+            "path": path,
+            "unit_id": unit_id or None,
+            "language": (meta or {}).get("meta", {}).get("language"),
+            "editable_unit": ({"scope": "file"} if not unit_id
+                              else None),
+            "repair_context": None,
+            "candidate_before_repair": None,
+            "root_diagnostic": last_diag.get((path, unit_id), ""),
+            "attempts": atts,
+            "successful_repair": next(
+                (a for a in atts if a["outcome"] == "applied"), None),
+            "fingerprint": fingerprint,
+            "outcome": ("converted"
+                        if any(a["outcome"] == "applied" for a in atts)
+                        else "declined"),
+        }
+        if unit_id and meta is not None:
+            m = meta["meta"]
+            dd = meta["debug_dir"]
+            entry["editable_unit"] = {
+                "marker_span": m.get("marker_span"),
+                "escalated": m.get("escalated"),
+                "escalation_reason": (m.get("reason") or "")[:120],
+            }
+            ctx = {}
+            for nm in ("base", "current", "replayed", "refined_base",
+                       "refined_current", "refined_replayed",
+                       "last_attempt"):
+                ref = _ctx_ref(dd, nm)
+                if ref is not None:
+                    ctx[nm] = ref
+            entry["repair_context"] = ctx or None
+            entry["candidate_before_repair"] = ctx.get("last_attempt")
+        entries.append(entry)
+    return entries
+
+
+def build_corpus(roots: list[Path]) -> list[dict]:
+    """Every corpus entry under the given roots.
+
+    Discovery is journal-driven (rglob journal.jsonl) so both flight
+    layouts parse — the harness's ``flights/<case>/<session>`` and the
+    --preserve-flights doubled ``flights/flights/<case>/<session>``
+    (the S30-20+ trial shape)."""
+    sessions: list[tuple[str, Path]] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for jpath in sorted(root.rglob("journal.jsonl")):
+            sd = jpath.parent
+            sessions.append((sd.parent.name, sd))
+    out: list[dict] = []
+    for case_id, sd in sessions:
+        for e in _session_entries(case_id, sd):
+            e["entry_id"] = (
+                f"{case_id}/{sd.name}/{(e['unit_id'] or e['path'])}"
+                .replace("/", ":")[:120])
+            out.append(e)
+    return out
+
+
+def _render_summary(entries: list[dict]) -> str:
+    by: dict[tuple, int] = {}
+    for e in entries:
+        for a in e["attempts"]:
+            reason = str(
+                a.get("reason") or a.get("family")
+                or (f"{a['failures'][0][0]}:{a['failures'][0][1][:30]}"
+                    if a.get("failures") else "")
+                or a.get("outcome"))
+            by[(a["rung"], a["outcome"], reason)] = (
+                by.get((a["rung"], a["outcome"], reason), 0) + 1)
+    lines = [f"micro-repair corpus: {len(entries)} entries "
+             f"({sum(1 for e in entries if e['outcome'] == 'declined')} "
+             f"declined / "
+             f"{sum(1 for e in entries if e['outcome'] == 'converted')} "
+             f"converted)"]
+    for (rung, outcome, reason), n in sorted(by.items()):
+        lines.append(f"   {rung:<18} {outcome:<9} x{n:<3} {reason[:60]}")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("case_dirs", nargs="+", type=Path,
+                    help="flight case dirs (each with session subdir(s))")
+    ap.add_argument("--out", default=None,
+                    help="write the JSONL corpus here (default: stdout "
+                         "summary only)")
+    ap.add_argument("--json", action="store_true",
+                    help="dump the entries as JSON to stdout")
+    args = ap.parse_args()
+
+    entries = build_corpus([d for d in args.case_dirs if d.is_dir()])
+    if args.json:
+        json.dump(entries, sys.stdout, indent=1)
+        print()
+    print(_render_summary(entries), file=sys.stderr if args.json
+          else sys.stdout)
+    if args.out:
+        Path(args.out).write_text(
+            "\n".join(json.dumps(e) for e in entries) + "\n")
+        print(f"corpus written: {args.out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
