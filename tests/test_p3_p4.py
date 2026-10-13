@@ -585,3 +585,152 @@ def test_non_empty_resolution_exempts_convergence_delete_seed():
                               config=ValidationConfig())
     res = v.verify(ctx)
     assert res.passed, res.message
+
+
+class TestSideUnionExcuseS30:
+    """M12-1 (S30-13): THE SIDES-UNION EXTENSION of the pre-existing-error
+    excuse. tikv-0012's trial shape: the multiset excuse's baseline is the
+    BLANKED original, whose marker region contains neither side's content —
+    a merge legitimately CARRYING the replayed side's era code (a ``try!``
+    under a modern rustc) shows a multiset diff that is transport, not
+    introduction. The honest region baseline is the INPUTS: each side
+    spliced into the original, compiled, unioned with the original's set.
+    The merge introduced nothing iff it introduced nothing beyond its
+    inputs."""
+
+    def _unit(self):
+        from capybase.conflict_model import ConflictSide, ConflictUnit
+        # marker_span is a 0-based INCLUSIVE line range: lines 1..5 are
+        # the marker block (line 0 = "fn main() {", line 6 = "}").
+        original = ("fn main() {\n"
+                    "<<<<<<<\nX\n=======\nY\n>>>>>>>\n"
+                    "}\n")
+        span = (1, 5)
+        return ConflictUnit(
+            session_id="s", step_index=0, path="t.rs", unit_id="u",
+            language="rust",
+            base=ConflictSide(label="BASE", text=""),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                                 text="    // current side\n"),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                                  text="    let v = try!(f());\n"),
+            original_worktree_text=original, marker_span=span,
+        )
+
+    def _verify(self, monkeypatch, unit, cand_text):
+        import capybase.verification as V
+        from capybase.conflict_model import CandidateResolution
+        from capybase.verification import (
+            VerificationContext, ValidationConfig)
+
+        def _error_lines(source):
+            # One error line PER OCCURRENCE — the multiset doctrine counts
+            # multiplicity, so the fake must too.
+            lines = []
+            lines += (["error: use of deprecated `try` macro"]
+                      * source.count("try!("))
+            lines += (["error: unresolved macro bogus_syntax"]
+                      * source.count("bogus_syntax!("))
+            return lines
+
+        # The two hooks' contracts differ: _compile_rust returns
+        # (ok, message-string); _rustc_metadata_compile (the excuse's
+        # set form) returns (ok, error-line list).
+        def _fake_compile_rust(source, rustc_path=None, edition=None, **kw):
+            lines = _error_lines(source)
+            if lines:
+                return False, lines[0]
+            return True, ""
+
+        def _fake_metadata(source, rustc_path=None, edition=None, **kw):
+            lines = _error_lines(source)
+            if lines:
+                return False, lines + ["error: aborting due to previous error"]
+            return True, []
+
+        class _Stub(V.RustSyntaxValidator):
+            def _resolve_compiler(self, cfg):
+                return "rustc-stub"
+
+        monkeypatch.setattr(V, "_compile_rust", _fake_compile_rust)
+        monkeypatch.setattr(V, "_rustc_metadata_compile", _fake_metadata)
+        cand = CandidateResolution(
+            candidate_id="c", unit_id="u", model_name="m",
+            prompt_version="v", resolved_text=cand_text)
+        return _Stub().verify(VerificationContext(
+            unit=unit, candidate=cand, config=ValidationConfig()))
+
+    def test_side_transported_error_excused(self, monkeypatch):
+        """The merge carries the replayed side's try! — not in the blanked
+        original (empty base set), fully covered by the side's splice."""
+        res = self._verify(
+            monkeypatch, self._unit(), "    let v = try!(f());\n")
+        assert res.passed
+        assert "side-transported error excused" in res.message
+        assert res.features.get("syntax_excused_side_union") is True
+        assert res.features.get("syntax_excused_preexisting") is True
+
+    def test_invented_error_not_excused(self, monkeypatch):
+        """An error NO input carries (an invented macro) is introduction —
+        the union must not launder it."""
+        res = self._verify(
+            monkeypatch, self._unit(),
+            "    let v = try!(f());\n    let w = bogus_syntax!(g);\n")
+        assert not res.passed
+
+    def test_extra_occurrence_beyond_inputs_not_excused(self, monkeypatch):
+        """Multiplicity holds across the union: two try! where the inputs
+        carry one is a real introduction (the Counters subtract)."""
+        res = self._verify(
+            monkeypatch, self._unit(),
+            "    let v = try!(f());\n    let w = try!(g);\n")
+        assert not res.passed
+
+    def test_plain_preexisting_still_original_only(self, monkeypatch):
+        """An error the blanked ORIGINAL already carries excuses through
+        the original-only branch (no side-union feature) — the classes
+        stay split."""
+        from capybase.conflict_model import ConflictSide, ConflictUnit
+        # lines: 0 = fn main, 1 = try! (pre-existing), 2..6 = markers.
+        original = ("fn main() {\n"
+                    "    let v = try!(f());\n"
+                    "<<<<<<<\nX\n=======\nY\n>>>>>>>\n"
+                    "}\n")
+        unit = ConflictUnit(
+            session_id="s", step_index=0, path="t.rs", unit_id="u",
+            language="rust",
+            base=ConflictSide(label="BASE", text=""),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                                 text="    // c\n"),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                                  text="    // r\n"),
+            original_worktree_text=original,
+            marker_span=(2, 6),
+        )
+        res = self._verify(monkeypatch, unit, "    // merged\n")
+        assert res.passed
+        assert "pre-existing error excused" in res.message
+        assert not res.features.get("syntax_excused_side_union")
+
+    def test_whole_file_unit_side_union(self, monkeypatch):
+        """tikv-0012's actual shape: a WHOLE-FILE unit (marker_span None)
+        — the side IS the file, compiled as-is; the extension must not
+        silently skip the flagship case."""
+        from capybase.conflict_model import ConflictSide, ConflictUnit
+        original = ("fn main() {\n"
+                    "<<<<<<<\nX\n=======\nY\n>>>>>>>\n"
+                    "}\n")
+        unit = ConflictUnit(
+            session_id="s", step_index=0, path="t.rs", unit_id="t.rs:1:0",
+            language="rust",
+            base=ConflictSide(label="BASE", text=""),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                                 text="fn main() {\n    // c\n}\n"),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                                  text="fn main() {\n    let v = try!(f());\n}\n"),
+            original_worktree_text=original, marker_span=None,
+        )
+        res = self._verify(
+            monkeypatch, unit, "fn main() {\n    let v = try!(f());\n}\n")
+        assert res.passed
+        assert res.features.get("syntax_excused_side_union") is True

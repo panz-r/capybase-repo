@@ -347,8 +347,24 @@ def _c_build_pair(has_cmake: bool, has_autotools: bool, has_configure: bool,
         # scope the env prefix to autoreconf only (verified: without export,
         # configure omits -std from CFLAGS/BCC and lemon.c fails again).
         _env = f"export CFLAGS='{_cflags}'; " if _cflags else ""
-        return (f"{_env}autoreconf -fi >/dev/null 2>&1; ./configure >/dev/null 2>&1",
-                f"make -j{_jobs}")
+        # S30-4b: autoreconf's rc used to die inside this string — its
+        # >/dev/null 2>&1 plus the `;` discarded it where even the
+        # harness's prepare diagnostics couldn't see it (the libtool
+        # era-drift class was diagnosable only from gate-side symptoms).
+        # The per-part rcs now printf onto stderr — the _PREPARE_DIAG
+        # tail carries them on success AND failure — while the string
+        # still ENDS with configure's rc (`test || (exit "$_cb_cfg")`
+        # propagates it verbatim): standalone in the harness the rc IS
+        # configure's rc; composed with `&& make` in corpus/checks.py
+        # make stays gated on configure exactly as before (an
+        # autoreconf-alone failure remains non-fatal there, as today).
+        return (
+            f"{_env}autoreconf -fi >/dev/null 2>&1; _cb_ar=$?; "
+            f"./configure >/dev/null 2>&1; _cb_cfg=$?; "
+            f"printf 'autoreconf_rc=%d configure_rc=%d\\n' "
+            f"\"$_cb_ar\" \"$_cb_cfg\" >&2; "
+            f"test 0 -eq \"$_cb_cfg\" || (exit \"$_cb_cfg\")",
+            f"make -j{_jobs}")
     if has_configure:
         _jobs = max(4, (_os.cpu_count() or 4))
         _cflags = f"{C_DATASET_CFLAGS.get(dataset, '')} " \

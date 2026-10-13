@@ -4299,6 +4299,52 @@ class _StandaloneSyntaxValidator:
             from collections import Counter
             if cand_set and not (Counter(cand_set) - Counter(base_set)):
                 self._excuse_preexisting(result, cand_set[0])
+                return
+            # M12-1 (S30-13): THE SIDES-UNION EXTENSION. The blanked
+            # original's marker region contains NEITHER side's content,
+            # so a merge legitimately CARRYING a side's era code (tikv's
+            # replayed-side ``try!`` under a modern rustc) shows a
+            # multiset diff that is not the merge's doing — the transport
+            # of an input, not the introduction of an error. The honest
+            # baseline for the region is the INPUTS: each side spliced
+            # into the original, compiled, unioned with the original's
+            # set. The merge introduced nothing iff it introduced
+            # nothing beyond its inputs. Multiset branch only — the
+            # legacy single-line form keeps its stricter shape until it
+            # adopts sets.
+            _side_union: "Counter[str] | None" = None
+            for _side in (unit.current, unit.replayed):
+                _stext = (getattr(_side, "text", "") or "").strip()
+                if not _stext:
+                    continue
+                try:
+                    if unit.marker_span is not None:
+                        _sspliced = _blank_markers(
+                            splice_resolution(
+                                unit.original_worktree_text,
+                                unit.marker_span, _stext),
+                            unit.language)
+                    else:
+                        # whole-file unit: the side IS the file (tikv's
+                        # 1:0 shape) — no splice, blank any residual
+                        # markers, compile it as-is.
+                        _sspliced = _blank_markers(_stext, unit.language)
+                    # S30-13b: the side's compile rides the SAME guard —
+                    # a side baseline that raises (tool vanished, parse
+                    # host hiccup) skips that side, never the verdict.
+                    _ss = self._error_lines_for_excuse(
+                        ctx, _sspliced, tool)
+                except Exception:  # noqa: BLE001 — side baseline is
+                    continue          # best-effort, never the verdict
+                if _ss:
+                    _side_union = (
+                        (Counter(_ss) if _side_union is None
+                         else _side_union + Counter(_ss)))
+            if (cand_set and _side_union is not None
+                    and not (Counter(cand_set)
+                             - (Counter(base_set) + _side_union))):
+                self._excuse_preexisting(
+                    result, cand_set[0], side_union=True)
             return
         # Legacy single-line form (Ccs/sqlite-0039 semantics).
         try:
@@ -4311,6 +4357,7 @@ class _StandaloneSyntaxValidator:
     @staticmethod
     def _excuse_preexisting(
         result: VerificationCheckResult, msg: str,
+        *, side_union: bool = False,
     ) -> None:
         result.passed = True
         result.unknown = False
@@ -4322,14 +4369,22 @@ class _StandaloneSyntaxValidator:
         # are set; the resolution-defer path does the same.
         result.features["syntax_passed"] = True
         result.features["syntax_excused_preexisting"] = True
+        if side_union:
+            # S30-13: the excuse's provenance — pre-existing alone vs
+            # side-transported (the analysis splits the classes; a
+            # side-union excuse is one compile-run deeper of evidence).
+            result.features["syntax_excused_side_union"] = True
         if "rust_syntax_checked" in result.features:
             result.features["rust_syntax_passed"] = True
         if "ccs_syntax_checked" in result.features:
             result.features["ccs_syntax_passed"] = True
         result.message = (
-            f"pre-existing error excused (the pre-conflict "
-            f"file fails identically: {msg[:80]}); "
-            "deferring to whole-file check"
+            (f"pre-existing/side-transported error excused (every error "
+             f"line the candidate shows, an INPUT already had: {msg[:80]})"
+             if side_union else
+             f"pre-existing error excused (the pre-conflict "
+             f"file fails identically: {msg[:80]})")
+            + "; deferring to whole-file check"
         )
 
     def _lang_label(self) -> str:
@@ -5984,6 +6039,102 @@ def _is_missing_build_system(output: str) -> bool:
     )
 
 
+#: Autotools machinery files — the build-system's own inputs. A conflict
+#: IN one of these can itself break the machinery (a malformed
+#: configure.ac kills autoreconf whatever the environment), so an infra
+#: signature in their presence is NOT declinable evidence: the matcher
+#: returns None and the normal attribution path runs.
+_AUTOTOOLS_MACHINERY_FILES = frozenset({
+    "configure.ac", "configure.in", "aclocal.m4", "acinclude.m4",
+    "configure", "config.h.in", "config.h.in~",
+    "ltmain.sh", "libtool.m4", "ltoptions.m4", "ltsugar.m4",
+    "ltversion.m4", "lt~obsolete.m4", "Makefile.am", "Makefile.in",
+})
+
+#: Infrastructure-failure signatures (S30-4a): build output whose failure
+#: is definitionally the MACHINERY, not any source file — the gate could
+#: not run, so it abstains rather than attribute. Named entries, matched
+#: as lowercased substrings; the table is OPEN (a gate's real reason
+#: rides verbatim into the journal, never laundered). The founding class
+#: is php-src's six s29 ESCALATEs: an era-pinned in-tree libtool
+#: (build/ltmain.sh VERSION=1.5.26) under a 2026 host autotools stack —
+#: ``libtool: Version mismatch error`` for ANY resolution content.
+_BUILD_INFRA_SIGNATURES: dict[str, tuple[str, ...]] = {
+    "libtool_version_mismatch": (
+        # libtool: Version mismatch error.  This is libtool 2.5.4, but
+        # the definition of this LT_INIT comes from an older release...
+        "version mismatch error.  this is libtool",
+        "version mismatch error. this is libtool",
+        "but the definition of this lt_init comes from",
+    ),
+    "autotools_tool_missing": (
+        # automake's `missing` script, the maintainer-mode era drift:
+        # WARNING: 'aclocal-1.16' is missing on your system.
+        "' is missing on your system",
+    ),
+    "autoreconf_failure": (
+        "autoreconf: error",
+        "autoreconf: failed with exit status",
+        "autoreconf: cannot find",
+    ),
+    "aclocal_failure": (
+        "aclocal: error",
+        "aclocal: couldn't open",
+    ),
+    "automake_failure": (
+        "automake: error:",
+    ),
+    "ltmain_missing": (
+        "cannot find ltmain.sh",
+        "missing ltmain.sh",
+        "ltmain.sh: no such file",
+    ),
+}
+
+
+def _match_build_infra_signature(
+        output: str, path: str) -> "tuple[str, str] | None":
+    """The (signature, verbatim-evidence) pair in build output, or None.
+
+    The whole-file gate's abstention classifier (S30-4a): an output whose
+    failure is the build MACHINERY itself — the era-pinned-libtool class
+    and its autotools siblings — carries no evidence about the merged
+    file, so the gate abstains (falls to the standalone parse) instead of
+    manufacturing a merge-attributed failure. ``path`` is the conflict
+    file: when it IS an autotools machinery file the machinery failure
+    can be the merge's own doing, and the matcher declines (None) so
+    attribution runs normally. The evidence is the first output line
+    matching the signature, VERBATIM (truncated) — a gate's real reason
+    is never laundered.
+    """
+    if Path(path).name in _AUTOTOOLS_MACHINERY_FILES:
+        return None
+    lines = (output or "").splitlines()
+    for sig, patterns in _BUILD_INFRA_SIGNATURES.items():
+        for ln in lines:
+            if any(p in ln.lower() for p in patterns):
+                return sig, ln.strip()[:200]
+    return None
+
+
+def _is_build_infra_error_line(line: str, path: str = "") -> bool:
+    """True when ONE output line carries a build-infra signature.
+
+    The line-level form of ``_match_build_infra_signature`` for the
+    classifiers that walk error lines (``_classify_build_error_lines``
+    and its callers) — same table, same machinery-file guard (``path``
+    is the conflict file; a machinery file's own conflict keeps the
+    line merge-relevant so attribution runs normally).
+    """
+    if path and Path(path).name in _AUTOTOOLS_MACHINERY_FILES:
+        return False
+    low = (line or "").lower()
+    return any(
+        p in low
+        for patterns in _BUILD_INFRA_SIGNATURES.values()
+        for p in patterns)
+
+
 _NO_RULE_TARGET_RE = re.compile(
     r"No rule to make target ['\"]([^'\"]+)['\"]"
 )
@@ -6707,6 +6858,10 @@ class VerificationEngine:
             _cc_syntax_unknown = False
             _cc_syntax_tool = None
             _cc_syntax_ms = None
+            # S30-4a: the infra-signature abstention state (None when the
+            # build gate never abstained) — the probe census reads it at
+            # the branch tail.
+            _build_infra_abstain: str | None = None
             # C/C++ whole-file verification. Two paths:
             #
             # 1. When a user-supplied build command (``cc_build_command``) is
@@ -7050,6 +7205,52 @@ class VerificationEngine:
                             if not syntax_ok:
                                 stderr = (proc.stderr or "").strip()
                                 err_lines = stderr.splitlines()
+                                # S30-4a: the infrastructure-signature
+                                # abstention comes FIRST — machinery death
+                                # (era-pinned libtool × host autotools and
+                                # siblings) is definitionally not about any
+                                # source file, so it outranks the
+                                # line-level classes below.
+                                _infra = _match_build_infra_signature(
+                                    stderr + "\n" + (proc.stdout or ""), path)
+                                if _infra is not None:
+                                    # The build MACHINERY died before
+                                    # evaluating any source — php-src's six
+                                    # s29 ESCALATEs were exactly this class
+                                    # (in-tree libtool 1.5.26 × host 2.5.4).
+                                    # Not evidence about the merge: ABSTAIN —
+                                    # no hard failure, fall to the standalone
+                                    # parse (the timeout path's fallback),
+                                    # journal gate-infra with the VERBATIM
+                                    # reason (never laundered), and record
+                                    # the abstention in features for the
+                                    # acceptance/census readers. A parse
+                                    # failure still hard-fails below: a
+                                    # genuine parse error is
+                                    # merge-attributable whatever the
+                                    # machinery did.
+                                    _sig, _sig_ev = _infra
+                                    _build_infra_abstain = _sig
+                                    features["build_infra_abstain"] = _sig
+                                    features["build_infra_evidence"] = _sig_ev
+                                    syntax_ok, _infra_fb = (
+                                        _syntax_only_fallback(
+                                            f"build machinery failure "
+                                            f"({_sig})"))
+                                    msg = (
+                                        f"build: infrastructure signature "
+                                        f"{_sig} — gate abstained (the check "
+                                        f"could not run; never a merge "
+                                        f"verdict); gcc -fsyntax-only: "
+                                        f"{_infra_fb}")
+                                    if _bs is not None:
+                                        _bs.emit("gate_infra_abstain", {
+                                            "signature": _sig,
+                                            "evidence": _sig_ev,
+                                            "path": path,
+                                            "site": "whole_file_build",
+                                            "cmd": (build_cmd or "")[:200],
+                                        })
                                 # Distinguish linker errors from compile errors.
                                 # Linker errors (collect2, ld returned, undefined
                                 # reference) are infrastructure failures — the
@@ -7058,12 +7259,11 @@ class VerificationEngine:
                                 # These are NOT model defects; treat as a pass so
                                 # the merge isn't rejected on a linker issue the
                                 # model can't control.
-                                is_linker_error = any(
+                                elif any(
                                     "collect2" in ln or "ld returned" in ln
                                     or "undefined reference" in ln
                                     for ln in err_lines
-                                )
-                                if is_linker_error:
+                                ):
                                     syntax_ok = True  # compile passed; link is infra
                                     msg = "build: linker error (not a model defect; compile succeeded)"
                                 elif _is_missing_build_system(
@@ -7250,8 +7450,10 @@ class VerificationEngine:
                             _bs.record_probe(
                                 build_cmd,
                                 _bs_time.monotonic() - _bs_t0,
-                                "pass" if syntax_ok else "fail",
+                                ("infra_abstain" if _build_infra_abstain
+                                 else "pass" if syntax_ok else "fail"),
                                 path=path, shared=_shared_adopt or None,
+                                kind=_build_infra_abstain,
                                 **_probe_extra)
                     except FileNotFoundError as exc:
                         # Build tool absent → skip (never a false fail), mirroring

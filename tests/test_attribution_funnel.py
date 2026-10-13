@@ -1,0 +1,263 @@
+"""S30-4c — the attribution funnel (scripts/attribution_funnel.py).
+
+The registration's demand: per gate-failed case, the terminal stage and
+exact decline reason across detected -> localized -> deterministic
+repair -> model repair -> full gate, capturing root-before/after,
+decline reasons, cluster size, and whether the candidate changed (else
+"model attempted -> gate failed" cannot distinguish progress from
+noise). These pins hold the stage derivation and the tolerant reads on
+synthetic journals — the four duckdb cases it was built on live in the
+flights, not the repo.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import importlib.util
+import sys
+
+
+def _load_funnel():
+    spec = importlib.util.spec_from_file_location(
+        "attribution_funnel",
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "attribution_funnel.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["attribution_funnel"] = mod
+    spec.loader.exec_module(mod)  # type: ignore[arg-type]
+    return mod
+
+
+_f = _load_funnel()
+
+
+def _ev(seq: int, et: str, **payload) -> dict:
+    return {"seq": seq, "event_type": et, "payload": payload}
+
+
+GATE_FAIL = dict(
+    passed=False, build_gate=True, verdict="unknown",
+    attributed_merge_errors=[
+        "src/a.cpp:15:91: error: no matching function for call to 'X()'"])
+
+
+def test_full_regressed_path_derivates_terminal():
+    """The 0120 shape: detect (legacy+causal+authority) -> deterministic
+    declined -> model plan applied -> re-gate worse -> stall + rollback.
+    The candidate DID change (then was restored)."""
+    events = [
+        _ev(1, "step_started", step=1),
+        _ev(2, "tests_started", label="pre_continue", command="cmake --build build"),
+        _ev(3, "tests_finished", **GATE_FAIL),
+        _ev(4, "causal_validation", causal_interpretation="CANDIDATE_REGRESSION",
+            candidate={"outcome": "FAIL", "diagnostics": 4},
+            baseline={"outcome": "FAIL", "diagnostics": 1},
+            new=4, root_new=1, families=1),
+        _ev(5, "causal_authority_override",
+            new_diagnostics=["src/a.cpp:15:91: error: no matching function"]),
+        _ev(6, "micro_cegis_started", errors=["src/a.cpp:15:91: ..."]),
+        _ev(7, "micro_cegis_declined", stage1_repaired=False, stage2_patched=False),
+        _ev(8, "repair_clusters", roots=1, files=1, edits=6, symbols=0,
+            coalesced=False),
+        _ev(9, "causal_repair_model_rung", rung=3, name="typed_plan",
+            accepted=True, operations=1),
+        _ev(10, "causal_repair_round", round=1, plan_id="model-xyz",
+             origin="model", expected_effect="eliminate D0:src/a.cpp:",
+             applications=[{"file": "src/a.cpp", "mechanism": "typed_REPLACE_REGION"}]),
+        _ev(11, "tests_started", label="pre_continue", command="cmake --build build"),
+        _ev(12, "tests_finished", passed=False, build_gate=True,
+            verdict="unknown", attributed_merge_errors=["src/a.cpp:16:1: error: x"] * 5),
+        _ev(13, "causal_repair_progress", round=1,
+            progress=[[1, 0, 0, 0, 0, 2], [17, 0, 0, 0, 1, 34]]),
+        _ev(14, "causal_repair_rolled_back", touched=["src/a.cpp"],
+            tree="abc"),
+        _ev(15, "causal_repair_stalled", round=1, verdict="stall"),
+    ]
+    fun = _f.build_funnel("synthetic-0001", events)
+    assert fun["gate_failures"][0]["causal"]["root_new"] == 1
+    assert fun["gate_failures"][0]["authority_override"] is True
+    det = fun["deterministic_repair"]
+    assert det["attempted"] and det["declined"]
+    assert fun["clusters"][0]["roots"] == 1
+    assert fun["model_repair"]["rounds"][0]["applications"][0][
+        "file"] == "src/a.cpp"
+    assert fun["candidate_changed"] is True
+    assert fun["model_repair"]["regate"]["attributed_n"] == 5
+    assert fun["model_repair"]["stalled"]
+    assert fun["model_repair"]["rolled_back_files"] == ["src/a.cpp"]
+    assert fun["terminal_stage"] == "model_repair_regressed_or_stalled"
+
+
+def test_unparseable_and_scope_declined_paths():
+    """The 0046 shape (all rungs unparseable, nothing applied) and the
+    0133 shape (plans accepted but every operation deferred by the
+    one-op-per-file guard -> plan construction declined)."""
+    unparseable = [
+        _ev(3, "tests_finished", **GATE_FAIL),
+        _ev(6, "micro_cegis_declined", stage1_repaired=False,
+            stage2_patched=False),
+        _ev(8, "repair_clusters", roots=105, files=1, edits=15, symbols=8,
+            coalesced=True),
+        _ev(11, "causal_repair_model_declined", rung=3,
+            reason="unparseable or out-of-vocabulary proposal"),
+        _ev(12, "causal_repair_model_declined", rung=4,
+            reason="unparseable or out-of-vocabulary proposal"),
+        _ev(13, "causal_repair_declined", round=1,
+            reason="no repair application (obligation guard)"),
+    ]
+    fun = _f.build_funnel("synthetic-0046", unparseable)
+    assert fun["terminal_stage"] == "model_plan_unparseable"
+    assert fun["candidate_changed"] is False
+    assert fun["clusters"][0]["roots"] == 105
+
+    scope = [_ev(3, "tests_finished", **GATE_FAIL)]
+    scope += [_ev(10, "causal_repair_model_rung", rung=3,
+                  name="typed_plan", accepted=True, operations=1)]
+    scope += [_ev(100 + i, "causal_repair_deferred",
+                  file="src/matcher_factory.cpp",
+                  mechanism="typed_REPLACE_REGION",
+                  reason="one operation per file per plan; "
+                         "re-attempts next round")
+              for i in range(39)]
+    scope.append(_ev(200, "causal_repair_declined", round=1,
+                     reason="plan construction declined (op count / scope)"))
+    fun2 = _f.build_funnel("synthetic-0133", scope)
+    assert fun2["terminal_stage"] == "model_plan_scope_declined"
+    assert fun2["model_repair"]["deferrals"] == {
+        "one operation per file per plan; re-attempts next round": 39}
+    assert fun2["candidate_changed"] is False
+
+
+def test_no_gate_and_stage_priorities():
+    assert _f.build_funnel("x", [])["terminal_stage"] == "no_gate_failure"
+    # deferrals outrank plain declines when no round ever applied
+    fun = _f.build_funnel("x", [
+        _ev(3, "tests_finished", **GATE_FAIL),
+        _ev(4, "causal_repair_model_declined", rung=3,
+            reason="operation 0: CHANGE_MEMBER_ACCESS is a cross-file "
+                   "transform (P35, gated on measured misses)"),
+        _ev(5, "causal_repair_deferred", reason="one operation per file"),
+    ])
+    assert fun["terminal_stage"] == "model_plan_scope_declined"
+    # a mixed decline set (not all unparseable) is not model_plan_unparseable
+    fun2 = _f.build_funnel("x", [
+        _ev(3, "tests_finished", **GATE_FAIL),
+        _ev(4, "causal_repair_model_declined", rung=3,
+            reason="unparseable or out-of-vocabulary proposal"),
+        _ev(5, "causal_repair_model_declined", rung=4,
+            reason="operation 0: call text not found in src/a.cpp"),
+    ])
+    assert fun2["terminal_stage"] == "model_plan_declined"
+
+
+def test_repaired_case_derives_succeeded_stage():
+    """S30-11b: a repair round followed by a PASSING gate closes the
+    funnel — model_repair_applied alone read a success as an ambiguity
+    (and last_regate_seq sat dead)."""
+    events = [
+        _ev(3, "tests_finished", **GATE_FAIL),
+        _ev(7, "micro_cegis_declined", stage1_repaired=False,
+            stage2_patched=False),
+        _ev(9, "causal_repair_model_rung", rung=3, name="typed_plan",
+            accepted=True, operations=1),
+        _ev(10, "causal_repair_round", round=1, plan_id="model-ok",
+             origin="model", expected_effect="eliminate D0",
+             applications=[{"file": "src/a.cpp",
+                            "mechanism": "typed_REPLACE_REGION"}]),
+        _ev(12, "tests_finished", passed=True, build_gate=True,
+            verdict="passed"),
+    ]
+    fun = _f.build_funnel("synthetic-fixed", events)
+    assert fun["repaired"] is True
+    assert fun["terminal_stage"] == "model_repair_succeeded"
+    assert fun["candidate_changed"] is True
+
+
+def test_terminal_rescue_attribution():
+    """S30-12b: the funnel must attribute the terminal rescue — a beam
+    conversion is a DETERMINISTIC-RESCUE attribution (split from model
+    variance for the paired comparison), and the rescue check outranks
+    no_gate_failure (a rescued case often has no gate failure at all —
+    the exact bug this pin holds)."""
+    rescued = [
+        _ev(3, "candidate_validated", passed=False, hard_failures=["x"]),
+        _ev(4, "terminal_arms_engaged", path="a.py", substrate_units=1),
+        _ev(5, "terminal_arms_declined", path="a.py", arm="pystring",
+            reason="not_string_failure", detected_line=None),
+        _ev(6, "terminal_arms_declined", path="a.py", arm="boundary_glue",
+            reason="no_compiling_variant", substrate_units=1),
+        _ev(7, "terminal_beam_engaged", path="a.py", substrate_units=1),
+        _ev(9, "terminal_beam_rescued", path="a.py"),
+    ]
+    fun = _f.build_funnel("synthetic-beam", rescued)
+    assert fun["terminal_rescue"]["rescued_by"] == "beam"
+    assert fun["terminal_stage"] == "terminal_beam_rescued"
+    assert fun["terminal_rescue"]["arms_declined"][0] == {
+        "arm": "pystring", "reason": "not_string_failure"}
+
+    declined = [
+        _ev(4, "terminal_arms_engaged", path="b.py", substrate_units=1),
+        _ev(6, "terminal_beam_engaged", path="b.py", substrate_units=1),
+        _ev(7, "mismatch_closer_declined", path="b.py", line=616,
+            gate_still_fails=True),
+        _ev(8, "side_pick_applied", side="replayed", path="b.py",
+            hoisted=True),
+        _ev(9, "terminal_beam_declined", path="b.py",
+            reason="unchanged_assembly"),
+    ]
+    fun2 = _f.build_funnel("synthetic-decline", declined)
+    assert fun2["terminal_rescue"]["rescued_by"] == ""
+    assert fun2["terminal_stage"] == "no_gate_failure"
+    assert fun2["terminal_rescue"]["rungs_applied"] == ["side_pick_applied"]
+    reasons = {r["rung"]: r["reason"]
+               for r in fun2["terminal_rescue"]["rungs_declined"]}
+    assert reasons["mismatch_closer"] == "gate_still_fails"
+    assert reasons["beam"] == "unchanged_assembly"
+
+
+def test_infra_abstention_and_tolerant_reads(tmp_path):
+    fun = _f.build_funnel("x", [
+        _ev(3, "tests_finished", **GATE_FAIL),
+        _ev(4, "gate_infra_abstain", signature="libtool_version_mismatch",
+            site="causal_gate", evidence="libtool: Version mismatch ..."),
+    ])
+    assert fun["infra_abstentions"] == [{
+        "seq": 4, "site": "causal_gate",
+        "signature": "libtool_version_mismatch"}]
+    # tolerant loading: a torn trailing JSON line never aborts the funnel
+    jp = tmp_path / "journal.jsonl"
+    jp.write_text(
+        json.dumps(_ev(1, "step_started", step=1)) + "\n"
+        '{"seq": 2, "event_type": "tests_finished", "payload": {'  # torn
+    )
+    events = _f._load_journal(tmp_path)
+    assert len(events) == 1 and events[0]["event_type"] == "step_started"
+    # the renderer never raises on a sparse funnel (this journal has a
+    # gate failure and no repair layers at all -> detected-only)
+    out = _f._render(fun, {"verdict": "ESCALATE", "matches_oracle": 0.5,
+                           "reason": "compiler authority: ..."})
+    assert "TERMINAL: gate_detected_only" in out
+    assert "infra-abstain" in out
+
+
+def test_terminal_rescue_retarget_captured():
+    """S30-14b: the retarget (the diagnostic's line number belonged to a
+    different buffer; the repair acted on the scan's line) is part of
+    the rescue attribution — the funnel carries it."""
+    events = [
+        _ev(4, "terminal_beam_engaged", path="a.py", substrate_units=3),
+        _ev(5, "mismatch_closer_retargeted", path="a.py",
+            from_line=1936, to_line=1941),
+        _ev(6, "mismatch_closer_applied", path="a.py", line=1941),
+        _ev(7, "terminal_beam_rescued", path="a.py"),
+    ]
+    fun = _f.build_funnel("synthetic-retarget", events)
+    assert fun["terminal_rescue"]["retargets"] == [{
+        "from_line": 1936, "to_line": 1941}]
+    assert fun["terminal_stage"] == "terminal_beam_rescued"
+    assert fun["terminal_rescue"]["rungs_applied"] == [
+        "mismatch_closer_applied"]
+    out = _f._render(fun, None)
+    assert "retarget 1936 -> 1941" in out

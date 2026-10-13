@@ -528,18 +528,275 @@ _TA_SYMBOL_PATTERNS = (
 )
 
 
+def _python_find_mismatched_closer_line(text: str) -> "tuple[int, int] | None":
+    """(line_1based, col_0based) of the first ')' closing while a '[' is
+    pending — the mismatched-closer diagnostic's family — or None.
+
+    M12-1/S30-14 (the sklearn-0005 live finding): the diagnostic's line
+    number is computed against the FAILING CANDIDATE's validation splice,
+    but the repair rung applies it to the CURRENT assembly — different
+    buffers, different line numbers (sklearn-0054/0005's beam-time
+    assembly had a BLANK line at the named 1936). The line number cannot
+    be trusted across buffers; THIS scan finds the true mismatch in the
+    buffer being repaired. String/comment/triple-quote aware; a text
+    that ends inside an unterminated string scans unreliably — None
+    (that class belongs to the string arms, not the closer).
+    """
+    _expect = {"(": ")", "[": "]", "{": "}"}
+    stack: list[str] = []   # the expected closer for each open bracket
+    in_str = ""
+    in_triple = ""
+    i, n = 0, len(text)
+    line, col = 1, 0
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            col = 0
+            i += 1
+            continue
+        if in_triple:
+            if text.startswith(in_triple, i):
+                i += 3
+                col += 3
+                in_triple = ""
+                continue
+            i += 1
+            col += 1
+            continue
+        if in_str:
+            if ch == "\\":
+                i += 2
+                col += 2
+                continue
+            if ch == in_str:
+                in_str = ""
+            i += 1
+            col += 1
+            continue
+        if ch in ("'", '"'):
+            _trip = ch * 3
+            if text.startswith(_trip, i):
+                in_triple = _trip
+                i += 3
+                col += 3
+                continue
+            in_str = ch
+            i += 1
+            col += 1
+            continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch in _expect:
+            stack.append(_expect[ch])
+        elif ch in ")]}":
+            if stack and stack[-1] == ch:
+                stack.pop()
+            else:
+                _pending = stack[-1] if stack else ""
+                if ch == ")" and _pending == "]":
+                    return line, col
+                # a different mismatch family (or an empty stack):
+                # not this rung's shape — decline rather than guess.
+                return None
+        i += 1
+        col += 1
+    return None
+
+
+def _python_find_unterminated_string_line(text: str) -> "tuple[int, str] | None":
+    """(line_1based, quote_char) of the first physical line that opens a
+    non-triple string and ends the line unclosed, or None.
+
+    M12-1/S30-15 (sklearn-0028's family): python's ``unterminated string
+    literal (detected at line N)`` points at the line where the PARSER
+    gave up — often far below the opener. The line-number trust rule
+    applies from the start: scan the buffer under repair, ignore the
+    diagnostic's number. Triple-quote states consume their line
+    wholesale (that family is the pystring arm's); escapes and comments
+    are honored. A text whose string state persists across lines
+    returns at the FIRST offending line (the parse arbitrates the
+    variants downstream).
+    """
+    lines = text.split("\n")
+    in_triple = ""
+    for idx, line in enumerate(lines, 1):
+        i = 0
+        resume_triple = in_triple
+        in_triple = ""
+        # S30-15b: resume mid-line after a triple CLOSES (``x = """a"""
+        # + "oops``) — the v1 whole-line skip missed a same-line
+        # unterminated string after the closer.
+        if resume_triple:
+            while i <= len(line) - 3:
+                if line.startswith(resume_triple, i):
+                    i += 3
+                    break
+                i += 1
+            else:
+                in_triple = resume_triple  # still open; next line
+                continue
+        in_str = ""
+        while i < len(line):
+            ch = line[i]
+            if in_str:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == in_str:
+                    in_str = ""
+                i += 1
+                continue
+            if ch == "#":
+                break
+            if ch in ("'", '"'):
+                trip = ch * 3
+                if line.startswith(trip, i):
+                    close = line.find(trip, i + 3)
+                    if close != -1:
+                        i = close + 3
+                        continue
+                    in_triple = trip
+                    i = len(line)
+                    continue
+                in_str = ch
+            i += 1
+        if in_str:
+            return idx, in_str
+    return None
+
+
+def _python_unterminated_string_variants(
+        text: str, line_1based: int, quote: str) -> "list[str]":
+    """The bounded candidate repairs for an unterminated single-quoted
+    string (the close-at-EOL reading first, then the
+    string-continues-on-the-next-line reading); the parse decides."""
+    lines = text.split("\n")
+    idx = line_1based - 1
+    if not (0 <= idx < len(lines)):
+        return []
+    variants: list[str] = []
+
+    def _with(idx2: int, new_line: str) -> str:
+        new_lines = list(lines)
+        new_lines[idx2] = new_line
+        return "\n".join(new_lines)
+
+    # reading 1: the string should have closed at end of line
+    variants.append(_with(idx, lines[idx] + quote))
+    # reading 2: the string continues — the NEXT line's content joins it,
+    # so it opens with the same quote after its indentation
+    if idx + 1 < len(lines):
+        nxt = lines[idx + 1]
+        stripped = nxt.lstrip()
+        indent = len(nxt) - len(stripped)
+        variants.append(_with(idx + 1, nxt[:indent] + quote + stripped))
+    seen: set[str] = set()
+    return [v for v in variants if v != text
+            and not (v in seen or seen.add(v))]
+
+
+def _python_mismatch_closer_variants(
+        text: str, line_1based: int) -> "list[str]":
+    """The bounded candidate repairs for a mismatched-closer diagnostic
+    (M12-1/S30-13 — the sklearn-0005 cross-line investigation).
+
+    python's "closing X does not match opening Y" admits TWO readings at
+    the closer's line: (a) the closer is WRONG (the Y-block should close
+    here — flip it), or (b) the closer is RIGHT and Y should have closed
+    EARLIER (insert Y's closer just before it). The in-line mismatch
+    case takes the flip; the cross-line case (the line's own tokens
+    balance — the opener lives upstream) takes BOTH. The parse decides:
+    the rung gate-verifies each variant; a wrong one just declines.
+    Returns the deduped, non-identical candidate texts, in try-order
+    (the insert first for the cross-line case — closing the pending
+    block before a correct closer is the more common merge-splice
+    shape)."""
+    _openers = {"(": ")", "[": "]", "{": "}"}
+    _closers = {v: k for k, v in _openers.items()}
+    lines = text.split("\n")
+    idx = line_1based - 1
+    if not (0 <= idx < len(lines)):
+        return []
+    line = lines[idx]
+    variants: list[str] = []
+
+    def _with_line(new_line: str) -> str:
+        new_lines = list(lines)
+        new_lines[idx] = new_line
+        return "\n".join(new_lines)
+
+    # string/comment-aware scan: collect the closer positions that are
+    # REAL code (not inside a string or a trailing comment — the S30-13b
+    # probe showed rfind(")") landing inside `# note)`, editing the
+    # comment while the pending '[' stayed open), and flag the first
+    # closer that mismatches its stack top.
+    stack: list[str] = []
+    in_str = ""
+    esc = False
+    mismatch_pos = None
+    real_paren_closers: list[int] = []
+    for i, ch in enumerate(line):
+        if esc:
+            esc = False
+            continue
+        if ch == "\\":
+            esc = True
+            continue
+        if in_str:
+            if ch == in_str:
+                in_str = ""
+            continue
+        if ch in ("'", '"'):
+            in_str = ch
+            continue
+        if ch == "#":
+            break  # trailing comment: nothing after is code
+        if ch in _openers:
+            stack.append(_openers[ch])
+        elif ch in _closers:
+            if ch == ")":
+                # the diagnostic family names a closing PAREN — the
+                # cross-line target is a paren closer only (a balanced
+                # line with just ']'/'}' never becomes a variant).
+                real_paren_closers.append(i)
+            if not stack or stack[-1] != ch:
+                mismatch_pos = i
+                break
+            stack.pop()
+    if mismatch_pos is not None:
+        # in-line: the closer at mismatch_pos doesn't match its opener —
+        # flip it to the pending opener's closer (the stack holds the
+        # EXPECTED closer directly).
+        _expected = stack[-1] if stack else "]"
+        variants.append(_with_line(
+            line[:mismatch_pos] + _expected
+            + line[mismatch_pos + 1:]))
+        # ...or the pending block should have closed just before it.
+        variants.append(_with_line(
+            line[:mismatch_pos] + _expected
+            + line[mismatch_pos:]))
+    elif real_paren_closers:
+        # cross-line: the diagnostic's opener lives upstream; the LAST
+        # REAL paren closer is the reported one. Insert the expected
+        # square closer AFTER it FIRST (the common splice shape: a
+        # multi-line [...] block closed one token late — the closer
+        # itself correctly ends its own call), then the flip.
+        pos = real_paren_closers[-1]
+        variants.append(_with_line(line[:pos + 1] + "]" + line[pos + 1:]))
+        variants.append(_with_line(
+            line[:pos] + "]" + line[pos + 1:]))
+    seen: set[str] = set()
+    return [v for v in variants if v != text and not (v in seen or seen.add(v))]
+
+
 def _python_mismatch_closer_fix(
         text: str, line_1based: int, expected_closer: str = "]") -> str | None:
-    """S28-365 D2a: the mismatched-closer repair.
-
-    python's diagnostic: closing-parenthesis-does-not-match-opening — the
-    splice closed a square-bracket block with a round closer. The
-    mismatched position is found by a string-aware bracket-stack scan of
-    the line: the first closer that does not match its stack top (or
-    lands on an empty stack — the cross-line case, where the opener is
-    upstream and the diagnostic names it) is substituted with the named
-    opener's closer. Returns the new text, or None (line out of range /
-    no mismatch on the line / no change)."""
+    """S28-365 D2a: the mismatched-closer repair (single-variant legacy
+    form — kept for the rung's journaling contract and the S28 pins; the
+    variant form above is the honest superset)."""
     _openers = {"(": ")", "[": "]", "{": "}"}
     _closers = {v: k for k, v in _openers.items()}
     lines = text.split("\n")
@@ -2721,6 +2978,7 @@ def _classify_build_error_lines(
     classified as sibling/-Werror/build-driver noise.
     """
     from capybase.verification import (
+        _is_build_infra_error_line,
         _is_cc_werror_warning,
         _is_missing_build_system,
         _parse_cc_error_location,
@@ -2744,6 +3002,15 @@ def _classify_build_error_lines(
             or _is_missing_build_system(ln)
         ):
             env_ct += 1  # build-driver summary, not a gcc diagnostic
+            continue
+        # S30-4a: machinery death (the infra signatures — libtool version
+        # mismatch and siblings) is environmental by doctrine; without
+        # this the unparseable line fell to the conservative merge bucket
+        # and raw-build callers synthesized merge-relevant CEGIS feedback
+        # from it. The machinery-file guard keeps a machinery-file
+        # conflict's own failures merge-relevant.
+        if _is_build_infra_error_line(ln, path):
+            env_ct += 1
             continue
         if _is_cc_werror_warning(ln):
             env_ct += 1
@@ -14713,9 +14980,23 @@ class Orchestrator:
                                     # (the build never reached the conflict
                                     # TU). Only a conflict-file error justifies
                                     # the repair loop.
+                                    # S30-4a: infra-signature lines carry no
+                                    # ".c" path, so the old filter DROPPED
+                                    # them — _error_lines came back empty and
+                                    # the block below synthesized a
+                                    # merge-relevant file-level failure from
+                                    # machinery death (garbage CEGIS
+                                    # feedback). They now ride through, the
+                                    # classifier marks them environmental,
+                                    # and the existing accept path fires.
+                                    from capybase.verification import (
+                                        _is_build_infra_error_line as _p2_infra_ln,
+                                    )
                                     _error_lines = [
                                         ln for ln in _build_output.splitlines()
-                                        if "error" in ln.lower() and ".c" in ln.lower()
+                                        if "error" in ln.lower()
+                                        and (".c" in ln.lower()
+                                             or _p2_infra_ln(ln, path))
                                     ][:5]
                                     _merge_lines, _env_ct = (
                                         _classify_build_error_lines(
@@ -19042,6 +19323,10 @@ class Orchestrator:
             # triple-quote — NOT the unmatched-closer shape the D2a
             # predecessor awaited. Message-triggered like the closer;
             # one splice at the named position; accept only on pass.
+            # S30-12 finding: these rungs are default-ON — sklearn-0005's
+            # paren mismatch was never repaired because the beam (the only
+            # route from the per-unit terminal exit into this section)
+            # was never armed, NOT because of any flag.
             if (language == "python"
                     and getattr(
                         getattr(self.config, "future", None),
@@ -19061,9 +19346,57 @@ class Orchestrator:
                             break
                     if _mc_line is not None:
                         _mc_buf0 = _resolved_buffer(original, accepted)
-                        _mc_new = _python_mismatch_closer_fix(
+                        # S30-14: THE LINE-NUMBER TRUST RULE. The
+                        # diagnostic's line number was computed against
+                        # the FAILING candidate's validation splice; this
+                        # rung repairs the CURRENT assembly — different
+                        # buffers (sklearn-0005's live decline: a BLANK
+                        # line at the named 1936). The full-buffer scan
+                        # is the truth for THIS buffer: retarget when it
+                        # finds the family mismatch elsewhere; decline
+                        # honestly when the assembly carries no such
+                        # mismatch (a different-buffer diagnostic).
+                        _scan_hit = _python_find_mismatched_closer_line(
+                            _mc_buf0)
+                        if _scan_hit is not None:
+                            if _scan_hit[0] != _mc_line:
+                                self.journal.emit(
+                                    "mismatch_closer_retargeted",
+                                    {"path": path, "from_line": _mc_line,
+                                     "to_line": _scan_hit[0]},
+                                    step_index=self.step, path=path)
+                                _mc_line = _scan_hit[0]
+                        else:
+                            self.journal.emit(
+                                "mismatch_closer_declined",
+                                {"path": path, "line": _mc_line,
+                                 "reason": "no_mismatch_in_assembly"},
+                                step_index=self.step, path=path)
+                            _mc_line = None
+                    if _mc_line is not None:
+                        # S30-13: the VARIANT form — the mismatched-closer
+                        # diagnostic admits two readings (the closer is
+                        # wrong; the pending block should have closed
+                        # before it). Each variant is gate-verified; the
+                        # parse decides (sklearn-0005's cross-line shape:
+                        # the line's own tokens balance, the '[' lives
+                        # upstream — the old single-variant cross-line
+                        # flip was usually the WRONG reading).
+                        _mc_variants = _python_mismatch_closer_variants(
                             _mc_buf0, _mc_line)
-                        if _mc_new is not None:
+                        if not _mc_variants:
+                            # S30-12: the fix's decline (line out of
+                            # range / no closer on the named line) was
+                            # SILENT — sklearn-0005's live trial showed
+                            # the rung vanishing between engaged and the
+                            # next event; the funnel needs the reason
+                            # (M12-1's diagnostic-lineage law).
+                            self.journal.emit(
+                                "mismatch_closer_declined",
+                                {"path": path, "line": _mc_line,
+                                 "reason": "no_mismatch_found_on_line"},
+                                step_index=self.step, path=path)
+                        for _mc_new in _mc_variants:
                             _mc_val = self.verification.verify_file(
                                 path, language, original,
                                 [(u.marker_span, c.resolved_text)
@@ -19092,10 +19425,10 @@ class Orchestrator:
                                     provenance="deterministic_mismatch_closer",
                                     self_reported_confidence=0.7,
                                     explanation=(
-                                        "S28-365 D2a: the closer did not "
-                                        f"match its opener at line "
-                                        f"{_mc_line}; substituted the "
-                                        "square closer; the splice "
+                                        "S28-365 D2a/S30-13: the closer did "
+                                        f"not match its opener at line "
+                                        f"{_mc_line}; a bounded variant "
+                                        "(flip / close-pending-before) "
                                         "verifies"),
                                 )
                                 self.journal.emit(
@@ -19103,10 +19436,12 @@ class Orchestrator:
                                     {"path": path, "line": _mc_line},
                                     step_index=self.step, path=path)
                                 return [(_mc_unit, _mc_cand)]
+                        if _mc_variants:
                             self.journal.emit(
                                 "mismatch_closer_declined",
                                 {"path": path, "line": _mc_line,
-                                 "gate_still_fails": True},
+                                 "gate_still_fails": True,
+                                 "variants_tried": len(_mc_variants)},
                                 step_index=self.step, path=path)
                 except Exception as _mc_exc:  # noqa: BLE001 — best-effort
                     try:
@@ -19115,6 +19450,90 @@ class Orchestrator:
                             {"rung": "mismatch_closer",
                              "error": (f"{type(_mc_exc).__name__}: "
                                        f"{_mc_exc}")},
+                            step_index=self.step, path=path)
+                    except Exception:  # noqa: BLE001
+                        pass
+            # M12-1 (S30-15): THE UNTERMINATED-STRING RUNG — sklearn-0028's
+            # family (the pystring arm covers the TRIPLE-quote seam; the
+            # single-quote "unterminated string literal" class had no
+            # deterministic rung and declined balance_failed). The
+            # line-number trust rule from the start: the diagnostic's
+            # detected-at line is the parser's giving-up point, often far
+            # below the opener — the buffer scan localizes; the variants
+            # (close-at-EOL, continues-on-next-line) are parse-decided.
+            if (language == "python"
+                    and "unterminated string literal" in "\n".join(
+                        getattr(_f, "message", "") or "" for _f in failures)
+                    and f"strclose:{_sig}" not in _tried):
+                _tried.add(f"strclose:{_sig}")
+                try:
+                    _sc_buf0 = _resolved_buffer(original, accepted)
+                    _sc_hit = _python_find_unterminated_string_line(
+                        _sc_buf0)
+                    if _sc_hit is None:
+                        self.journal.emit(
+                            "string_close_declined",
+                            {"path": path,
+                             "reason": "no_unterminated_string_in_assembly"},
+                            step_index=self.step, path=path)
+                    else:
+                        _sc_line, _sc_quote = _sc_hit
+                        _sc_variants = _python_unterminated_string_variants(
+                            _sc_buf0, _sc_line, _sc_quote)
+                        for _sc_new in _sc_variants:
+                            _sc_val = self.verification.verify_file(
+                                path, language, original,
+                                [(u.marker_span, c.resolved_text)
+                                 for u, c in accepted],
+                                repo_root=str(self.git.repo),
+                                whole_text=_sc_new,
+                                pristine_side_texts=(
+                                    [t for t in (
+                                        self._micro_stage_sides(path)[0]
+                                        or {}).values() if t.strip()]
+                                    or None),
+                            )
+                            if _sc_val.passed:
+                                _sc_unit = units[0].model_copy(update={
+                                    "marker_span": None,
+                                    "unit_kind": "whole_file"})
+                                _sc_cand = CandidateResolution(
+                                    candidate_id=(
+                                        (accepted[fault_idx][1].candidate_id
+                                         if 0 <= fault_idx < len(accepted)
+                                         else units[0].unit_id)
+                                        + ":stringclose"),
+                                    unit_id=units[0].unit_id,
+                                    model_name="deterministic",
+                                    resolved_text=_sc_new,
+                                    prompt_version=(
+                                        "deterministic_string_close"),
+                                    provenance="deterministic_string_close",
+                                    self_reported_confidence=0.7,
+                                    explanation=(
+                                        "M12-1/S30-15: an unterminated "
+                                        f"string at line {_sc_line}; a "
+                                        "bounded close variant verifies"),
+                                )
+                                self.journal.emit(
+                                    "string_close_applied",
+                                    {"path": path, "line": _sc_line},
+                                    step_index=self.step, path=path)
+                                return [(_sc_unit, _sc_cand)]
+                        if _sc_variants:
+                            self.journal.emit(
+                                "string_close_declined",
+                                {"path": path, "line": _sc_line,
+                                 "gate_still_fails": True,
+                                 "variants_tried": len(_sc_variants)},
+                                step_index=self.step, path=path)
+                except Exception as _sc_exc:  # noqa: BLE001 — best-effort
+                    try:
+                        self.journal.emit(
+                            "repair_rung_error",
+                            {"rung": "string_close",
+                             "error": (f"{type(_sc_exc).__name__}: "
+                                       f"{_sc_exc}")},
                             step_index=self.step, path=path)
                     except Exception:  # noqa: BLE001
                         pass
@@ -26493,17 +26912,52 @@ class Orchestrator:
         self._cc_path_index = index
         return index
 
-    def _causal_outcome(self, run, cmd: str = ""):
+    def _causal_outcome(self, run, cmd: str = "", merged_paths=None):
         """(outcome, infra) for a gate run: PASS; UNKNOWN when it could
         not run meaningfully (timeout, uninterpretable rc, no signal);
         FAIL otherwise. ``cmd`` keeps the tool inference consistent with
         the evidence's diagnostic parse (a pytest FAILED line is a
-        signal, not infra)."""
+        signal, not infra).
+
+        S30-4c (the S30-10b note): an INFRA SIGNATURE in the output is
+        not a signal about anything the gate measured — the run reads
+        UNKNOWN (infra), never FAIL, and the same gate_infra_abstain
+        event the whole-file gate emits makes the abstention visible to
+        the census. DOMINANCE-GATED: the consult fires only when the
+        output carries NO located (path-bearing) diagnostic — mixed
+        output (a real file:line gcc error alongside machinery noise)
+        means the gate DID evaluate source, so the run stays FAIL and
+        the regression stays attributable. The machinery-file guard:
+        when a MERGED file is itself autotools machinery, its merge can
+        be what broke the machinery — the consult declines and the run
+        stays FAIL so the differential classifier compares it honestly.
+        ``merged_paths`` is None for the pristine-baseline evidence
+        (nothing merged there; an infra signature is definitionally
+        environment)."""
         from capybase.causal_validation import ValidatorOutcome
         verdict_kind = getattr(getattr(run, "verdict", None), "kind", "")
         output = (getattr(run, "stdout", "") or "") + \
                  (getattr(run, "stderr", "") or "")
-        has_signal = bool(self._gate_diagnostics(cmd, output)) or \
+        _diags = self._gate_diagnostics(cmd, output)
+        _located = [d for d in _diags if getattr(d, "path", None)]
+        if (not run.passed and not getattr(run, "timed_out", False)
+                and not _located):
+            from capybase.verification import (
+                _AUTOTOOLS_MACHINERY_FILES, _match_build_infra_signature,
+            )
+            _machinery_merged = any(
+                Path(p).name in _AUTOTOOLS_MACHINERY_FILES
+                for p in (merged_paths or ()))
+            if not _machinery_merged:
+                _infra = _match_build_infra_signature(output, "")
+                if _infra is not None:
+                    self.journal.emit(
+                        "gate_infra_abstain",
+                        {"signature": _infra[0], "evidence": _infra[1],
+                         "site": "causal_gate", "cmd": (cmd or "")[:200]},
+                        step_index=self.step)
+                    return ValidatorOutcome.UNKNOWN, True
+        has_signal = bool(_diags) or \
             bool(getattr(run, "returncode", 1) == 1 and output.strip())
         if run.passed:
             return ValidatorOutcome.PASS, False
@@ -26585,7 +27039,8 @@ class Orchestrator:
             shutil.rmtree(wt, ignore_errors=True)
 
     def _causal_gate_analysis(self, label: str, cmd: str, run, used_cwd,
-                              *, confirmation_run: bool = False):
+                              *, confirmation_run: bool = False,
+                              merged_paths=None):
         """P25+P28: classify the candidate gate against the pristine
         target and journal BOTH interpretations from the same execution
         (the harvest's A/B attribution). Evidence only — the DECISIONS
@@ -26601,7 +27056,8 @@ class Orchestrator:
         tool = self._causal_tool_for(cmd)
         output = (getattr(run, "stdout", "") or "") + \
                  (getattr(run, "stderr", "") or "")
-        outcome, infra = self._causal_outcome(run, cmd)
+        outcome, infra = self._causal_outcome(
+            run, cmd, merged_paths=merged_paths)
         from capybase.causal_validation import ValidationEvidence
         cand = ValidationEvidence(
             validator=label, command=cmd, outcome=outcome,
@@ -28013,11 +28469,13 @@ class Orchestrator:
                     step_index=self.step,
                 )
         _attributed: list[str] = []
+        _attributed_paths: list[str] = []
         if _is_build_gate and not run.passed and _error_lines and not run.timed_out:
             from capybase.verification import _parse_cc_error_location
 
             _merged_paths = list(getattr(result, "units_by_path", {}) or {})
-            _merged_stems = {Path(p).stem for p in _merged_paths}
+            _merged_by_stem = {Path(p).stem: p for p in _merged_paths}
+            _merged_stems = set(_merged_by_stem)
             from capybase.verification import _is_cc_werror_warning
             for ln in _error_lines:
                 if ln.startswith(("make[", "make:", "ninja:")) or "CMake Error" in ln:
@@ -28034,7 +28492,9 @@ class Orchestrator:
                 stem, _ = _parse_cc_error_location(ln)
                 if stem is not None and stem in _merged_stems:
                     _attributed.append(ln)
+                    _attributed_paths.append(_merged_by_stem[stem])
             _attributed = _attributed[:5]
+            _attributed_paths = _attributed_paths[:5]
         self.journal.emit(
             "tests_finished",
             {
@@ -28049,11 +28509,36 @@ class Orchestrator:
                 ),
                 "build_gate": _is_build_gate,
                 "attributed_merge_errors": _attributed,
+                "duration_s": round(_time.monotonic() - _gate_started, 1),
                 "stdout_tail": run.stdout[-1000:],
                 "stderr_tail": run.stderr[-1000:],
             },
             step_index=self.step,
         )
+        if _is_build_gate:
+            # S30-4b: the pre-continue build becomes a RECORDED SITE. The
+            # harness's wall census (harness_builds) reads this event via
+            # the session subscription and lifts it onto the case row —
+            # the gate that killed duckdb-0014/0114 + protobuf-0063 left
+            # no outcome/duration/attribution record, which is the only
+            # reason attribution-vs-drift stayed open for those classes.
+            # outcome/duration mirror the census row shape; the attributed
+            # FILES (not the error lines — tests_finished already carries
+            # those) are what the next paired comparison joins on.
+            self.journal.emit(
+                "pre_continue_build",
+                {
+                    "label": label,
+                    "command": (cmd or "")[:200],
+                    "outcome": ("pass" if run.passed
+                                else "timeout" if run.timed_out
+                                else "fail"),
+                    "duration_s": round(
+                        _time.monotonic() - _gate_started, 1),
+                    "attributed_files": _attributed_paths,
+                },
+                step_index=self.step,
+            )
         if _attributed:
             self._last_tests_compiler_indictment = True
             # Sprint-20 S20.6: stash the indictment context so the run
@@ -28152,7 +28637,9 @@ class Orchestrator:
             causal_conclusion, delta = None, None
             try:
                 causal_conclusion, delta = self._causal_gate_analysis(
-                    label, cmd, run, test_cwd)
+                    label, cmd, run, test_cwd,
+                    merged_paths=list(
+                        getattr(result, "units_by_path", {}) or {}))
             except Exception as exc:  # noqa: BLE001 — fail-open, always
                 self.journal.emit(
                     "causal_validation_error",
@@ -28176,7 +28663,9 @@ class Orchestrator:
                     step_index=self.step)
                 run2 = self._run_test_command(cmd, cwd=test_cwd)
                 conclusion2, delta2 = self._causal_gate_analysis(
-                    label, cmd, run2, test_cwd, confirmation_run=True)
+                    label, cmd, run2, test_cwd, confirmation_run=True,
+                    merged_paths=list(
+                        getattr(result, "units_by_path", {}) or {}))
                 if conclusion2 is ValidationConclusion.CANDIDATE_REGRESSION:
                     self.journal.emit(
                         "causal_confirmation_confirmed",

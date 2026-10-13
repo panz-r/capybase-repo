@@ -642,8 +642,19 @@ class CaseResult:
     failure_head_region: bool = False
     # S28-171(1): the harness's OWN builds, site-tagged — the session
     # journal cannot see them. Entries {site, outcome, duration_s};
-    # sites: toolchain_probe, runner_c_build, oracle_probe.
+    # sites: toolchain_probe, runner_c_build, oracle_probe, and (S30-4b)
+    # pre_continue_gate — the orchestrator's pre-continue build, lifted
+    # from the session journal because the harness cannot wrap it.
     harness_builds: list = None
+    # S30-4a/4c: a gate (whole-file build or causal) ABSTAINED on an
+    # infrastructure signature at least once this session (era-pinned
+    # libtool × host autotools and siblings) — the session journaled
+    # gate_infra_abstain with the verbatim reason (site distinguishes
+    # which gate). Never a resolver failure by itself; the next paired
+    # comparison splits this environmental class from the results file
+    # alone.
+    gate_infra_abstain: bool = False
+    gate_infra_signatures: list = None
     # S28-194: the engine's own acceptance trust on the row — the
     # libuv-0089 finding: a PASS can be a tier-B PROPOSE_FOR_REVIEW
     # over a FAILED gate, and the harvest could not see the
@@ -1464,11 +1475,17 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                 proc = _run_shell_tree(prepare, cwd=str(repo),
                                        timeout=_prepare_timeout)
                 prepare_ok = proc.returncode == 0
+                # S30-4b: the tail rides ALWAYS, not only on failure —
+                # the autotools prepare string now emits its per-part rcs
+                # (autoreconf_rc=/configure_rc=) on stderr precisely so
+                # this field can see them; recording success-side tails
+                # emptily would re-silence exactly the rc the fix
+                # surfaces. Bounded at 300 chars either way.
                 _PREPARE_DIAG[case.id] = {
                     "cmd": prepare[:200], "timed_out": False,
                     "rc": proc.returncode,
-                    "stderr_tail": ("" if prepare_ok else
-                                    ((proc.stderr or proc.stdout or "")[-300:])),
+                    "stderr_tail": (
+                        (proc.stderr or proc.stdout or "")[-300:]),
                 }
             except Exception as _prep_exc:  # noqa: BLE001 — best-effort
                 prepare_ok = False
@@ -1663,6 +1680,19 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     if os.environ.get("CAPYBASE_ORDERED_SPLICE", "").strip().lower() in (
             "1", "true", "yes"):
         cfg.future.enable_ordered_splice = True
+    # M12-1 (S30-12): THE TERMINAL BEAM ARMED — the deterministic,
+    # zero-model, gate-guarded rescue at the terminal escalation exit
+    # (the mismatch closer, indblock, expected-token/rename, hunk
+    # substitution, side-picks). The s29 funnel finding: the last-mile
+    # five ALL died at the per-unit terminal exit with the two-arm
+    # ladder declining (pystring not_string_failure / boundary_glue
+    # no_compiling_variant) while the beam — complete since S29-117,
+    # its rungs default-ON — was never ARMED (no beam event in any s29
+    # journal; whole_file_repair ROUNDS: 0 on this population). The
+    # flag was the missing ROUTE, not the rungs. Offline replay on the
+    # five's real failing buffers converts 2/5 (cython-0054,
+    # sklearn-0028 via side-pick, gate-verified).
+    cfg.future.enable_terminal_beam = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's
@@ -3252,6 +3282,40 @@ def _is_working(r: "CaseResult") -> bool:
     )
 
 
+def _lift_session_build_records(events) -> "tuple[list, list]":
+    """S30-4a/4b: census rows + infra signatures from session events.
+
+    The pre-continue build runs INSIDE the orchestrator — the harness
+    cannot wrap it with _timed_harness_build, so the orchestrator
+    journals ``pre_continue_build`` (outcome/duration/attributed files)
+    and this lift carries it into the row's harness_builds census (site
+    ``pre_continue_gate``; multiple steps -> multiple rows, journal
+    order). ``gate_infra_abstain`` events (a gate — whole-file build or
+    causal — hitting an infrastructure signature, never a merge
+    verdict) lift into the row's signature list, deduped in journal
+    order (one machinery-dead gate can emit candidate + baseline +
+    confirmation abstentions), so the environmental class splits from
+    the results file alone.
+    """
+    rows: list = []
+    sigs: list = []
+    for e in events or []:
+        et = getattr(e, "event_type", None)
+        p = getattr(e, "payload", None) or {}
+        if et == "pre_continue_build":
+            rows.append({
+                "site": "pre_continue_gate",
+                "duration_s": p.get("duration_s"),
+                "outcome": p.get("outcome"),
+                "label": p.get("label"),
+                "attributed": p.get("attributed_files") or [],
+            })
+        elif et == "gate_infra_abstain" and p.get("signature"):
+            if p["signature"] not in sigs:
+                sigs.append(p["signature"])
+    return rows, sigs
+
+
 def _verdict_chain(r: "CaseResult") -> str:
     """The pure per-run verdict chain (module-level so tests can pin it).
 
@@ -3845,6 +3909,15 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                     res.acceptance_tier = str(_p["tier"])
                 if _p.get("decision"):
                     res.acceptance_decision = str(_p["decision"])
+        # S30-4a/4b: the session-journal lifts — the pre-continue build
+        # census rows and the gate-infra abstention signatures (the
+        # harness cannot time or classify gates it doesn't run; the
+        # orchestrator journals them, the row carries them).
+        _pc_rows, _infra_sigs = _lift_session_build_records(_session_events)
+        _harness_builds.extend(_pc_rows)
+        if _infra_sigs:
+            res.gate_infra_abstain = True
+            res.gate_infra_signatures = _infra_sigs
         # S28-176(a): the terminal gcc diagnostic, attributed (eval-only).
         res.terminal_error_line, res.failure_head_region = (
             _terminal_error_attribution(_session_events))

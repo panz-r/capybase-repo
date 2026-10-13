@@ -42,9 +42,14 @@ class _RotatingEngine(FakeConsensusEngine):
 # failure signature differs (REDUCED effect), none ever clears, and no
 # two consecutive rounds repeat (so the same-signature stop stays out of
 # the way and the no-clear stop is exercised alone).
+# S30-15 (the S28-368 precedent): the second entry used to be an
+# unclosed STRING — the promoted string-close rung now repairs that
+# family deterministically (gate-verified), intercepting the fixture
+# with a BETTER outcome than the tail these tests document. Replaced
+# with a two-expression break no rung targets.
 _BROKEN = [
     "    return 'hi'(",     # unclosed paren
-    "    return 'hi",       # unclosed string
+    "    return 'h' i",     # two expressions
     "    return (hi",       # invalid name expression
     "    return hi +",      # dangling operator
 ]
