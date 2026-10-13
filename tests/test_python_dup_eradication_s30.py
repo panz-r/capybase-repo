@@ -11,10 +11,8 @@ duplicate-persists / survivor-present re-checks."""
 
 from __future__ import annotations
 
-import sys
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 
 from capybase.conflict_model import (
     CandidateResolution,
@@ -48,7 +46,7 @@ ASSEMBLY_KEPT_BASE = (
     "    return m\n")
 
 
-def _unit(original=ORIGINAL, span=(1, 1)):
+def _unit(original=ORIGINAL):
     return ConflictUnit(
         session_id="s", step_index=1, path="a.py", language="python",
         unit_id="a.py:1:0", unit_kind="whole_file", marker_span=None,
