@@ -162,3 +162,112 @@ def test_beam_flag_default_off_rungs_default_on():
     assert cfg.future.enable_terminal_beam is False
     assert cfg.future.enable_tree_absent_deletion is True
     assert cfg.future.enable_hunk_substitution is True
+
+
+# ---------------------------------------------------------------------------
+# S30-17: the multi-unit fall-through (the lineage round)
+# ---------------------------------------------------------------------------
+
+class _StubVerification:
+    """verify_file scripted per call: the round-1 gate rejects with the
+    residual family; the round-2 gate passes."""
+
+    def __init__(self, outcomes):
+        self._outcomes = list(outcomes)
+        self.calls = []
+
+    def verify_file(self, path, language, original, spans, **kw):
+        from types import SimpleNamespace as NS
+        self.calls.append(kw.get("whole_text", ""))
+        out = self._outcomes.pop(0)
+        if isinstance(out, bool):
+            return NS(passed=out, hard_failures=[])
+        return NS(passed=False, hard_failures=out)
+
+
+def test_beam_fallthrough_second_round_rescues(tmp_path):
+    """S30-17: the beam's repair is real but the assembly still fails a
+    DIFFERENT family — round 2 repairs the repaired substrate with the
+    residual failures (TWO ROUNDS ONLY, lineage-gated); the second gate
+    passes and the rescue returns the ROUND-2 beam."""
+    orch = _orch(tmp_path, "s30-17-fallthrough")
+    broken = "def f(x):\n    return x\n"
+    substrate = _substrate("a.py", "python", broken, broken,
+                           (broken, broken, broken))
+    residual = [VerificationFailure(
+        validator="duplicate_definition", severity="error",
+        message="name 'f' is already defined", detail={})]
+    _gate = _StubVerification([residual, True])
+    orch.verification = _gate
+    calls = []
+
+    def _fake_repair(path, accepted, original, failures, deterministic_only):
+        calls.append((id(accepted), tuple(
+            getattr(f, "message", "") for f in failures)))
+        # round 1 returns a CHANGED assembly; round 2 another change
+        if len(calls) == 1:
+            cand = CandidateResolution(
+                candidate_id=accepted[0][1].candidate_id + ":r1",
+                unit_id=accepted[0][0].unit_id, model_name="deterministic",
+                prompt_version="t", resolved_text=broken + "# r1\n",
+                provenance="deterministic_pystring_repair")
+            return [(accepted[0][0], cand)]
+        cand2 = CandidateResolution(
+            candidate_id=accepted[0][1].candidate_id + ":r2",
+            unit_id=accepted[0][0].unit_id, model_name="deterministic",
+            prompt_version="t", resolved_text=broken + "# r1 r2\n",
+            provenance="deterministic_dup_eradication")
+        return [(accepted[0][0], cand2)]
+
+    orch._whole_file_repair = _fake_repair
+    from capybase.conflict_model import CandidateResolution  # noqa: F401
+    beam = orch._terminal_beam_rescue(
+        "a.py", substrate, [VerificationFailure(
+            validator="syntax", severity="error",
+            message="SyntaxError: unterminated string literal",
+            detail={})])
+    assert beam is not None
+    assert beam[0][1].candidate_id.endswith(":r2")
+    # the repair ran twice: round 1 on the original failures, round 2 on
+    # the REPAIRED substrate with the RESIDUAL family
+    assert len(calls) == 2
+    assert calls[0][1] == ("SyntaxError: unterminated string literal",)
+    assert calls[1][1] == ("name 'f' is already defined",)
+    assert calls[1][0] != calls[0][0], "round 2 repairs the repaired substrate"
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "beam_fallthrough_round" in kinds
+    assert "terminal_beam_rescued" not in kinds  # the routing site journals it
+
+
+def test_beam_fallthrough_same_signature_declines(tmp_path):
+    """The lineage law: the residual family is the SAME signature (the
+    repair changed nothing that matters) — NO second round, the honest
+    decline with lineage=same."""
+    orch = _orch(tmp_path, "s30-17-nolineage")
+    broken = "def f(x):\n    return x\n"
+    substrate = _substrate("a.py", "python", broken, broken,
+                           (broken, broken, broken))
+    fam = [VerificationFailure(
+        validator="syntax", severity="error",
+        message="SyntaxError: unterminated string literal", detail={})]
+    orch.verification = _StubVerification([fam, fam])
+    calls = []
+
+    def _fake_repair(path, accepted, original, failures, deterministic_only):
+        calls.append(1)
+        cand = CandidateResolution(
+            candidate_id=accepted[0][1].candidate_id + ":r1",
+            unit_id=accepted[0][0].unit_id, model_name="deterministic",
+            prompt_version="t", resolved_text=broken + "# r1\n",
+            provenance="deterministic_pystring_repair")
+        return [(accepted[0][0], cand)]
+
+    from capybase.conflict_model import CandidateResolution
+    orch._whole_file_repair = _fake_repair
+    beam = orch._terminal_beam_rescue("a.py", substrate, fam)
+    assert beam is None
+    assert len(calls) == 1, "the same signature must not earn round 2"
+    declines = [e.payload for e in orch.journal.read_events()
+                if e.event_type == "terminal_beam_declined"]
+    assert declines and declines[-1]["lineage"] == "same"
+    assert declines[-1]["reason"] == "gate_rejects"

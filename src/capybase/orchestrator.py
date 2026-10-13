@@ -1070,10 +1070,10 @@ def _hard_failure_signature(failures) -> frozenset:
     It keeps its fail-closed semantics in `hard` (verification.py)."""
     from collections import Counter
     return frozenset(Counter(
-        (f.validator,
+        (getattr(f, "validator", ""),
          f"[{_error_class(f.message)}] {_normalize_failure_message(f.message)}")
         for f in failures
-        if f.validator != "coherence"
+        if getattr(f, "validator", "") != "coherence"
     ).items())
 
 
@@ -13140,51 +13140,95 @@ class Orchestrator:
             {"path": path, "substrate_units": len(substrate)},
             step_index=self.step, path=path,
         )
-        try:
-            beam = self._whole_file_repair(
-                path, substrate,
-                substrate[0][0].original_worktree_text,
-                failures, deterministic_only=True)
-        except Exception as exc:  # noqa: BLE001 — the rescue is best-effort
-            self.journal.emit(
-                "terminal_beam_error",
-                {"path": path,
-                 "error": f"{type(exc).__name__}: {str(exc)[:120]}"},
-                step_index=self.step, path=path)
-            return None
-        if beam is None:
-            return None
-        # The arms' rescue contract, enforced at the routing boundary:
-        # the beam may echo a reduced or unchanged list back (the
-        # echo-strip arm returns the attributed unit's own trial
-        # verbatim, caller-trust — the production loop was supposed to
-        # validate), so the rescue requires a CHANGED assembly that
-        # PASSES the whole-file gate.
-        try:
-            _original = substrate[0][0].original_worktree_text
-            _before = _resolved_buffer(_original, substrate)
-            _after = _resolved_buffer(_original, beam)
-        except Exception:  # noqa: BLE001 — an unsplicable beam output
-            return None
-        if not _after or _after == _before:
+        # M12-1 (S30-17): THE MULTI-UNIT FALL-THROUGH (the lineage
+        # round) — the S30-15 live finding: the beam's pystringfix
+        # candidate was py_compile-CLEAN but the whole-file gate
+        # rejected the ASSEMBLY on a DIFFERENT family (another unit's
+        # defect), and the rescue discarded a real repair. TWO ROUNDS
+        # ONLY (the M12-1 law), gated by DIAGNOSTIC LINEAGE: round 2
+        # fires iff the gate's residual failures are a NEW signature
+        # (the previous root eliminated or materially advanced — the
+        # same signature means the repair changed nothing that matters,
+        # and _wf_repair_tried's signature registry blocks the repeat
+        # anyway). Round 2 repairs the REPAIRED substrate with the
+        # residual failures.
+        _original = substrate[0][0].original_worktree_text
+        _round_substrate = substrate
+        _round_failures = failures
+        for _round in (1, 2):
+            try:
+                beam = self._whole_file_repair(
+                    path, _round_substrate,
+                    _original,
+                    _round_failures, deterministic_only=True)
+            except Exception as exc:  # noqa: BLE001 — the rescue is best-effort
+                self.journal.emit(
+                    "terminal_beam_error",
+                    {"path": path, "round": _round,
+                     "error": f"{type(exc).__name__}: {str(exc)[:120]}"},
+                    step_index=self.step, path=path)
+                return None
+            if beam is None:
+                if _round == 2:
+                    self.journal.emit(
+                        "terminal_beam_declined",
+                        {"path": path, "round": _round,
+                         "reason": "no_rung_for_residual"},
+                        step_index=self.step, path=path)
+                return None
+            # The arms' rescue contract, enforced at the routing boundary:
+            # the beam may echo a reduced or unchanged list back (the
+            # echo-strip arm returns the attributed unit's own trial
+            # verbatim, caller-trust — the production loop was supposed to
+            # validate), so the rescue requires a CHANGED assembly that
+            # PASSES the whole-file gate.
+            try:
+                _before = _resolved_buffer(_original, _round_substrate)
+                _after = _resolved_buffer(_original, beam)
+            except Exception:  # noqa: BLE001 — an unsplicable beam output
+                return None
+            if not _after or _after == _before:
+                self.journal.emit(
+                    "terminal_beam_declined",
+                    {"path": path, "round": _round,
+                     "reason": "unchanged_assembly"},
+                    step_index=self.step, path=path)
+                return None
+            try:
+                _val = self.verification.verify_file(
+                    path, substrate[0][0].language, _original, [],
+                    repo_root=str(self.git.repo), whole_text=_after)
+            except Exception:  # noqa: BLE001 — the gate is best-effort
+                return None
+            if _val.passed:
+                return beam
+            _residual = list(_val.hard_failures or [])
+            _lineage = (
+                _hard_failure_signature(_residual)
+                != _hard_failure_signature(_round_failures))
+            # S30-17: a prior root must EXIST — with empty input
+            # failures there is no lineage to advance (the S29 routing
+            # test's shape), and round 2 would repair blind.
+            if (_round == 1 and _residual and _round_failures
+                    and _lineage):
+                self.journal.emit(
+                    "beam_fallthrough_round",
+                    {"path": path, "round": 2, "lineage": "advanced",
+                     "residual_head": [
+                         (getattr(f, "message", "") or "")[:100]
+                         for f in _residual[:2]]},
+                    step_index=self.step, path=path)
+                _round_substrate = beam
+                _round_failures = _residual
+                continue
             self.journal.emit(
                 "terminal_beam_declined",
-                {"path": path, "reason": "unchanged_assembly"},
+                {"path": path, "round": _round,
+                 "reason": "gate_rejects",
+                 "lineage": "advanced" if _lineage else "same"},
                 step_index=self.step, path=path)
             return None
-        try:
-            _val = self.verification.verify_file(
-                path, substrate[0][0].language, _original, [],
-                repo_root=str(self.git.repo), whole_text=_after)
-        except Exception:  # noqa: BLE001 — the gate is best-effort
-            return None
-        if not _val.passed:
-            self.journal.emit(
-                "terminal_beam_declined",
-                {"path": path, "reason": "gate_rejects"},
-                step_index=self.step, path=path)
-            return None
-        return beam
+        return None
 
     def _try_unit_deterministic_variant(self, unit, cand, validation):
         """M12-1 (S30-16): THE UNIT-LEVEL VARIANT INJECTION's producer.
@@ -13202,7 +13246,6 @@ class Orchestrator:
         loop's normal machinery validates it like any candidate — no
         special authority. Returns the candidate or None.
         """
-        import ast as _ast_uv
         import re as _re_uv
         from capybase.adapters.parsers import splice_resolution as _sr_uv
         from capybase.verification import _blank_markers
@@ -13238,10 +13281,23 @@ class Orchestrator:
                     spliced, _hit[0], _hit[1])
                 _uv_family = "string"
         _lines0 = spliced.split("\n")
+
+        def _local_gate(v: str) -> bool:
+            """THE LOCAL GATE (M12-1's doctrine, corrected by the S30-17
+            live replication): the TARGETED family is eliminated in the
+            variant — not whole-buffer parse cleanliness, which a
+            PRE-EXISTING defect elsewhere in the file (sklearn-0005's
+            original carries an unterminated string at ~3164, outside
+            every conflict block) would veto while the unit's own local
+            repair is correct. The FULL gate is the loop's validators
+            downstream — with the pre-existing-error excuse judging the
+            inherited defects."""
+            if _uv_family == "closer":
+                return _python_find_mismatched_closer_line(v) is None
+            return _python_find_unterminated_string_line(v) is None
+
         for v in variants:
-            try:
-                _ast_uv.parse(v)
-            except SyntaxError:
+            if not _local_gate(v):
                 continue
             _lines1 = v.split("\n")
             if len(_lines1) != len(_lines0):
