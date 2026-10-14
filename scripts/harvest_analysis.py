@@ -422,6 +422,127 @@ def fold_state_view(events: list, session_to_case: dict,
     return out
 
 
+# ---------------------------------------------------------------------------
+# M12-3: RESOLUTION-DISTANCE CLASSIFICATION — two axes, never one
+# scalar. The DISTANCE axis is computed from deterministic observable
+# state (the escalation reasons' unit ids and paths) — never oracle
+# similarity; the STATUS axis is orthogonal (a non-actionable class
+# never counts as "farther"). A classification, deliberately not a
+# metric.
+# ---------------------------------------------------------------------------
+
+import re as _re_dist
+
+#: The unit-id grammar inside escalation reasons. Real ids observed in
+#: the m9 flights: ``path:1:2``, ``path:1:0:core``, ``path:1:1:core:core``
+#: (kind tags), and NAMED file-level ids (``path:wholesale_winner_floor``)
+#: with no line:col at all. The digit requirement of the span IS the
+#: bounded-ness test: a named file-level unit deliberately does not
+#: parse — it classifies R4 (no bounded unit) by design. The anchor
+#: accepts the "(" detail suffix, a "; " separator (multi-phrase
+#: reasons), and end-of-string.
+_UNIT_ID = _re_dist.compile(
+    r"could not resolve ([^:(]+?):(\d+:\d+(?::[a-z_]+)*?)"
+    r"(?:\s*\(|\s*;|$)")
+
+#: The journal-side id grammar (the same bounded-ness test, anchored)
+#: for ids sourced from stop_decision events rather than the reason.
+_JOURNAL_UNIT = _re_dist.compile(
+    r"^(.+?):(\d+:\d+(?::[a-z_]+)*)$")
+
+
+def classify_resolution_distance(row: dict, *,
+                                 runner_class: str | None = None,
+                                 journal_units: "list[str] | None" = None,
+                                 ) -> dict:
+    """One case's (distance, status) classification.
+
+    The distance axis: R1 one localized failing unit; R2 multiple
+    failures in one bounded cluster (one path); R3 coupled
+    multi-file/cross-unit; R4 unresolved semantic/global (no bounded
+    unit — the whole-file/oversize shapes). RESOLVED for passes (no
+    distance). The status axis: ACTIONABLE | GATE_UNAVAILABLE |
+    ERA_DEAD | OTHER_ENVIRONMENT (the runner's infrastructure
+    classes — read from the row's own flags: ``era_header_dead`` /
+    ``toolchain_dead``, which are finer than the verdicts they map
+    to). ``journal_units`` (the session's stop=True stop_decision
+    unit ids) rescues the budget-stop shapes whose reason names a
+    bounded unit without its id — the auditable layer carries what
+    the reason omitted; the source is recorded, never blended."""
+    verdict = str(row.get("verdict") or "?")
+    reason = str(row.get("reason") or "")
+    out = {"distance": None, "status": "ACTIONABLE",
+           "verdict": verdict, "reasons": [],
+           "id": row.get("id"), "dataset": row.get("dataset")}
+
+    # -- the status axis (orthogonal; distance N/A when not
+    #    actionable) --
+    cls = str(runner_class or row.get("class") or "")
+    if (row.get("era_header_dead")
+            or "era_dead" in cls or "era_header_dead" in cls):
+        out["status"] = "ERA_DEAD"
+    elif (row.get("toolchain_dead")
+          or verdict in ("SETUP_FAILED", "ESCALATE_TOOLCHAIN")
+          or cls in ("setup_failed", "no_tree", "prepare_failed",
+                     "no_gate", "cargo_infra")
+          # the runner's own infrastructure prefixes (its reason
+          # classifier, live_eval_realworld.py: the harness-crash and
+          # git-lock shapes sat in the ESCALATE column for weeks —
+          # and the no-conflict skip is a corpus non-case, not a
+          # resolver outcome)
+          or reason.startswith(("harness error:", "orch raised:",
+                                "setup failed",
+                                "skipped (no conflict)"))):
+        out["status"] = "OTHER_ENVIRONMENT"
+    elif verdict == "GATE_UNAVAILABLE":
+        out["status"] = "GATE_UNAVAILABLE"
+
+    # NEAR_MATCH/ORACLE_DIVERGENT RESOLVED (below the bar or
+    # diverged — the distance axis is UNRESOLVED failure structure,
+    # not resolution quality)
+    if verdict in ("PASS", "WORKING", "NEAR_MATCH",
+                   "ORACLE_DIVERGENT"):
+        out["distance"] = "RESOLVED"
+        return out
+    if out["status"] != "ACTIONABLE":
+        out["distance"] = "N/A"
+        out["reasons"].append(f"status={out['status']}")
+        return out
+
+    # -- the distance axis (deterministic observables only) --
+    units = list(dict.fromkeys(
+        (m.group(1).strip(), m.group(2))
+        for m in _UNIT_ID.finditer(reason)))
+    source = "reason"
+    if not units and journal_units:
+        units = list(dict.fromkeys(
+            m.groups()
+            for m in (_JOURNAL_UNIT.fullmatch(str(u).strip())
+                      for u in journal_units)
+            if m is not None))
+        source = "journal (stop_decision)"
+    if not units:
+        out["distance"] = ("R4" if reason.strip() else "UNKNOWN")
+        out["reasons"].append(
+            "no bounded unit in the escalation reason")
+        return out
+    paths = {u[0] for u in units}
+    if len(units) == 1:
+        out["distance"] = "R1"
+        out["reasons"].append(f"one unit {units[0][0]}:{units[0][1]}")
+    elif len(paths) == 1:
+        out["distance"] = "R2"
+        out["reasons"].append(
+            f"{len(units)} units in one path {next(iter(paths))}")
+    else:
+        out["distance"] = "R3"
+        out["reasons"].append(
+            f"{len(units)} units across {len(paths)} paths")
+    if source != "reason":
+        out["reasons"].append(f"units from {source}")
+    return out
+
+
 def fold_analysis(root: Path, *,
                   keyed_snapshot: "tuple[dict, str] | None" = None
                   ) -> dict:
@@ -517,7 +638,38 @@ def fold_analysis(root: Path, *,
     # -- the shared partition/waste fold (reused verbatim) --
     harvest = fold_harvest_report([flights])
 
+    # M12-3: the resolution-distance census (the two-axis table).
+    # The budget-stop shapes name a bounded unit only in the journal
+    # (the stop_decision event carries path + unit_id at the event
+    # level) — the join feeds those ids to the classifier when the
+    # reason string carries none, so a wall-time stop reads its true
+    # structural class instead of R4.
+    stop_units: dict = {}
+    for ev in events:
+        if ev.get("event_type") != "stop_decision":
+            continue
+        p = ev.get("payload") or {}
+        uid = str(ev.get("unit_id") or "")
+        if not uid or not isinstance(p, dict) or not p.get("stop"):
+            continue
+        sid = str(ev.get("session_id") or "")
+        lst = stop_units.setdefault(sid, [])
+        if uid not in lst:
+            lst.append(uid)
+    distance_rows = [
+        classify_resolution_distance(
+            r, journal_units=stop_units.get(
+                str(r.get("session_id") or "")))
+        for r in results]
+    distance_census: dict = {}
+    for c in distance_rows:
+        key = f"{c['distance']}/{c['status']}"
+        distance_census[key] = distance_census.get(key, 0) + 1
     return {
+        "resolution_distance": {
+            "census": dict(sorted(distance_census.items())),
+            "rows": distance_rows,
+        },
         "verdicts": {
             "total": len(results), "census": verdicts,
             "pass_rate": round(passes / len(results), 4)
@@ -579,6 +731,11 @@ def render_report(a: dict) -> str:
         L.append(f"  {r['mechanism']:28s} rate={r['solve_rate']:.4f}"
                  f" n={r['n']:5d} med={r['median_wall_ms']}"
                  f" p90={r['p90_wall_ms']}")
+    dist = a.get("resolution_distance") or {}
+    if dist.get("census"):
+        L.append("== RESOLUTION DISTANCE (M12-3) ==")
+        for k, n in dist["census"].items():
+            L.append(f"   {k:<28} {n}")
     g = a["promotion_gate"]
     L.append("== PROMOTION GATE ==")
     L.append(f"selection points {g['selection_points']}  "
