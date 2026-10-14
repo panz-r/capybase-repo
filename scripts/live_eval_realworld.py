@@ -1609,6 +1609,9 @@ _C_BUILD_TARGETS = {
 
 def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     cfg = Config()
+    # M11-7's A/B: the OFF leg — the model-seam interceptor disabled
+    if globals().get("_NO_SOURCE_PORTFOLIO"):
+        cfg.future.enable_source_portfolio = False
     # Endpoint + calibration profile, resolved once in main() from
     # CLI flags > env > provider file (see provider_config.resolve_provider).
     # Layering: the profile's capability/quality knobs apply FIRST (explicitly
@@ -4344,6 +4347,10 @@ def main():
                     help="Print a failure census report from an existing results JSON and exit. "
                          "Classifies each escalated case by root diagnostic category. Example: "
                          "--census /tmp/capybase-live/c-live-full-corpus.json")
+    ap.add_argument("--no-source-portfolio", action="store_true",
+                    help="M11-7's A/B apparatus: the OFF leg — the "
+                         "model-seam interceptor disabled (model-"
+                         "seam states go straight to the LLM)")
     ap.add_argument("--relaxed-floor", action="store_true",
                     help="S28-162 A/B: enable the wholesale-winner floor's "
                          "relaxed band (ratio 0.81, shrinkage dominance "
@@ -4363,6 +4370,8 @@ def main():
     args = ap.parse_args()
     globals()["_ORACLE_CALIBRATE"] = bool(args.oracle_calibrate)
     globals()["_RELAXED_FLOOR"] = bool(args.relaxed_floor)
+    # M11-7: the model-seam A/B's OFF leg (the portfolio interceptor)
+    globals()["_NO_SOURCE_PORTFOLIO"] = bool(args.no_source_portfolio)
 
     # Startup sweep: remove stale capy-rw-* temp dirs from prior runs that
     # were killed (SIGTERM/SIGKILL) before their atexit handler could run.
