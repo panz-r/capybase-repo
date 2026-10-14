@@ -373,6 +373,8 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "phase1_fast_path_declined", "semantic_assurance_error",
         "side_takeover_rescue_declined", "strictness_declined",
         "tree_absent_trigger_declined", "true_side_portfolio_declined",
+        "whole_file_side_declined",  # M12-5c: the fragment guard's
+        # observable decline — admission telemetry, not a funnel stage
         "whole_side_repair_declined",
     }
     result_pat = re.compile(

@@ -2075,14 +2075,60 @@ def _try_coordinated_side_swap(
     return new_accepted
 
 
+def _fragment_share(original_text, side_text):
+    """M12-5c: the span-None fragment check — the share of the file's
+    undisputed scaffold a whole-file-shaped side text must carry
+    (>= 0.90 to seat; None = unjudgeable, allowed). One implementation
+    behind every admission seat."""
+    try:
+        from capybase.merge_intent import scaffold_presence
+        return scaffold_presence(original_text or "", side_text or "")
+    except Exception:  # noqa: BLE001 — never block on infra
+        return None
+
+
+def _emit_wf_side_decline(journal, step, path, side, unit, share):
+    """M12-5c: the fragment guard's observable decline — a span-None
+    side candidate refused its seat as THE FILE (a fragment side text
+    that would have collapsed the buffer). Rides the journal, never
+    silence (the observable-decline law)."""
+    try:
+        journal.emit(
+            "whole_file_side_declined",
+            {"check": "fragment_side_text", "side": side,
+             "unit_id": getattr(unit, "unit_id", "?"),
+             "share": round(share, 4), "path": path},
+            step_index=step, path=path,
+            unit_id=getattr(unit, "unit_id", None))
+    except Exception:  # noqa: BLE001 — telemetry must not break the flow
+        pass
+
+
 def _whole_file_side_candidates(
     units: list,
+    *,
+    on_decline=None,
 ) -> list[tuple[str, list[tuple["ConflictUnit", "CandidateResolution"]]]]:
     """Generate whole-file all-current and all-replayed accepted lists.
 
     Returns ``[("current", [(unit, cand), ...]), ("replayed", [...])]``
     where each candidate takes that side's text verbatim. Pure text
     substitution — no compilation, no side effects.
+
+    M12-5c THE FRAGMENT GUARD: a span-None candidate IS the file
+    verbatim (``_resolved_buffer``'s whole-file path) — a fragment
+    side text must never enter that seat. The live m12-5b trial's two
+    gutters (php-0148: current_only_wf, 2 lines of 1060;
+    sqlite-0103: replayed_only_wf, 2 of 4319 — validated, then
+    collapsed the buffer) both consumed rebuilt/synthetic whole-file
+    units whose side texts were fragments. A non-empty span-None side
+    that fails the scaffold check (< 0.90 of the file's undisputed
+    scaffold; None below the judge's floor = honestly unjudgeable =
+    allowed) is DECLINED — the ladder continues without the pair, and
+    the decline rides the caller's journal via ``on_decline`` (the
+    observable-decline law), never silence. Empty side texts pass
+    (the whole-file delete path); span units pass untouched (their
+    fragments are by-design — the consumers splice them).
     """
     from capybase.conflict_model import CandidateResolution
     out: list[tuple[str, list]] = []
@@ -2103,18 +2149,28 @@ def _whole_file_side_candidates(
             # compiles, verification is real, and dropping the side would
             # remove a legitimate rescue candidate.
             continue
-        cands: list[tuple] = [
-            (unit, CandidateResolution(
+        cands: list[tuple] = []
+        for unit, text in zip(units, texts):
+            if unit.marker_span is None and text.strip():
+                _share = _fragment_share(
+                    unit.original_worktree_text, text)
+                if _share is not None and _share < 0.90:
+                    if on_decline is not None:
+                        try:
+                            on_decline(side, unit, _share)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    continue
+            cands.append((unit, CandidateResolution(
                 candidate_id=f"{unit.unit_id}:{side}_only_wf",
                 unit_id=unit.unit_id,
                 model_name="whole_file_portfolio",
                 resolved_text=text,
                 provenance=f"deterministic_source_{side}_only",
                 prompt_version=f"wf_portfolio.{side}",
-            ))
-            for unit, text in zip(units, texts)
-        ]
-        out.append((side, cands))
+            )))
+        if cands:  # never an empty list — consumers index [0]
+            out.append((side, cands))
     return out
 
 
@@ -2263,7 +2319,11 @@ def _try_whole_file_portfolio(
 
     _lang = getattr(units[0], "language", None) if units else None
     _best: tuple[float, str, list] | None = None
-    for _side, _cand_list in _whole_file_side_candidates(units):
+    for _side, _cand_list in _whole_file_side_candidates(
+            units,
+            on_decline=lambda s, u, sh, _j=journal, _st=step_index,
+                       _pa=path: _emit_wf_side_decline(
+                           _j, _st, _pa, s, u, sh)):
         _buf = _resolved_buffer(original, _cand_list)
         _ic = intent_coverage_score(
             _buf, _base_full, _cur_full, _rep_full)
@@ -3157,6 +3217,27 @@ def _empty_repair_side_fallback(
     that side (nothing to try — the caller escalates as before).
     """
     from capybase.conflict_model import CandidateResolution
+
+    # M12-5c: THE FRAGMENT GUARD, third seat — this fallback builds
+    # whole-file candidates from the units' side texts directly
+    # (outside _whole_file_side_candidates), and the live m12-5c
+    # trial caught it emitting a fragment for a synthetic span-None
+    # unit (sqlite-0103: the 2-line buffer the scaffold floor blocked;
+    # the {side}_only_fallback provenances are even in the collapse
+    # tripwire's allowlist, so the alarm never fired). A span-None
+    # unit whose side text is a fragment means the fallback's material
+    # is corrupt: decline the rescue entirely — the caller escalates
+    # as before (the honest terminal), never writing the fragment.
+    for u, _c in accepted:
+        if u.marker_span is None:
+            for s in ("current", "replayed"):
+                _so = getattr(u, s, None)
+                _tx = (getattr(_so, "text", "") or "") if _so else ""
+                if _tx.strip() and (
+                        _share := _fragment_share(
+                            u.original_worktree_text, _tx)
+                ) is not None and _share < 0.90:
+                    return None
 
     votes = {"current": 0, "replayed": 0}
     for _u, c in accepted:
@@ -15815,7 +15896,10 @@ class Orchestrator:
                         )
                     )
                     if wf_retries == 0 and _wf_is_cross_unit:
-                        for _side, _cand_list in _whole_file_side_candidates(units):
+                        for _side, _cand_list in _whole_file_side_candidates(
+                            units,
+                            on_decline=lambda s, u, sh: _emit_wf_side_decline(
+                                self.journal, self.step, path, s, u, sh)):
                             _wf_buf = _resolved_buffer(original, _cand_list)
                             # Quick brace-balance gate (milliseconds).
                             try:
@@ -19295,7 +19379,10 @@ class Orchestrator:
                 if _absent is not None:
                     _tried.add(f"treeabsent:{_sig}")
                     try:
-                        for _sp_side, _sp_cands in _whole_file_side_candidates(units):
+                        for _sp_side, _sp_cands in _whole_file_side_candidates(
+                            units,
+                            on_decline=lambda s, u, sh: _emit_wf_side_decline(
+                                self.journal, self.step, path, s, u, sh)):
                             if _sp_side != "replayed":
                                 continue
                             _sp_spans = [
@@ -20391,7 +20478,10 @@ class Orchestrator:
             if f"sidepick:{_sig}" not in _tried and _sp_guard is not False:
                 _tried.add(f"sidepick:{_sig}")
                 try:
-                    for _sp_side, _sp_cands in _whole_file_side_candidates(units):
+                    for _sp_side, _sp_cands in _whole_file_side_candidates(
+                    units,
+                    on_decline=lambda s, u, sh: _emit_wf_side_decline(
+                        self.journal, self.step, path, s, u, sh)):
                         _sp_spans = [
                             (u.marker_span, c.resolved_text)
                             for u, c in _sp_cands]
@@ -20716,7 +20806,10 @@ class Orchestrator:
                     _sp_sides, _ = self._micro_stage_sides(path)
                     _sp_pristine = [t for t in (_sp_sides or {}).values()
                                     if t.strip()] or None
-                    for _sp_side, _sp_cands in _whole_file_side_candidates(units):
+                    for _sp_side, _sp_cands in _whole_file_side_candidates(
+                    units,
+                    on_decline=lambda s, u, sh: _emit_wf_side_decline(
+                        self.journal, self.step, path, s, u, sh)):
                         _sp_spans = [
                             (u.marker_span, c.resolved_text)
                             for u, c in _sp_cands]
@@ -21561,6 +21654,17 @@ class Orchestrator:
             text = (getattr(side_obj, "text", "") or "") if side_obj else ""
             if not text.strip():
                 continue
+            # M12-5c (S30-39b): the fourth seat — a span-None unit's
+            # side text accepted here becomes THE file verbatim; a
+            # fragment side declines observably, the retry policy
+            # continues (the honest path).
+            if unit.marker_span is None and (
+                    _share := _fragment_share(
+                        unit.original_worktree_text, text)
+            ) is not None and _share < 0.90:
+                _emit_wf_side_decline(
+                    self.journal, self.step, unit.path, side, unit, _share)
+                continue
             cand = CandidateResolution(
                 candidate_id=f"{unit.unit_id}:{side}_only_empty_fallback",
                 unit_id=unit.unit_id,
@@ -21607,6 +21711,20 @@ class Orchestrator:
                 for _side_name in ("current", "replayed"):
                     _side_text = _sides_p2.get(_side_name, "")
                     if not _side_text.strip():
+                        continue
+                    # M12-5c (S30-39b): THE FRAGMENT GUARD, this seat —
+                    # deterministic_structural is the provenance on
+                    # php-0148's live collapse, and verify_file passes a
+                    # fragment whole_text (the vacuous-verify class): the
+                    # stage side must carry the file's undisputed scaffold
+                    # before it may BE the file. Declined observably.
+                    _share = _fragment_share(
+                        unit.original_worktree_text
+                        or _base_p2 or "", _side_text)
+                    if _share is not None and _share < 0.90:
+                        _emit_wf_side_decline(
+                            self.journal, self.step, unit.path,
+                            _side_name, unit, _share)
                         continue
                     _val_p2 = self.verification.verify_file(
                         unit.path, unit.language,
