@@ -25932,6 +25932,51 @@ class Orchestrator:
                 path=path,
             )
             return
+        # M12-5b: THE SCAFFOLD FLOOR — every acceptance funnels
+        # through this write, so the structural check rides here: the
+        # buffer must preserve the file's undisputed scaffold (the
+        # conflicted original's lines outside every hunk). An empty
+        # or alien buffer passes per-file compile gates yet is not a
+        # resolution of the file at all; the floor trips BEFORE the
+        # write, restores the conflicted original (so the terminal
+        # state carries the markers, not a gutted file), journals
+        # the SA event, and escalates. A STRUCTURAL reason only —
+        # the oracle is never consulted and no similarity threshold
+        # runs here. CALIBRATION (0.90): the marker's clean regions
+        # carry CLEANLY-MERGED content, so a legitimate one-side
+        # take may drop the other side's clean edits — sqlite-0103's
+        # replayed take is the lowest legitimate witness (0.9458);
+        # the alien class sits at ~0.0 (10x separation). Whole-file
+        # conflicts have no scaffold to judge (None — vacuous).
+        if (accepted
+                and getattr(getattr(self.config, "future", None),
+                            "enable_scaffold_floor", False)):
+            try:
+                from capybase.merge_intent import scaffold_presence
+                _share = scaffold_presence(
+                    accepted[0][0].original_worktree_text, buffer)
+            except Exception:  # noqa: BLE001 — the floor never blocks on infra
+                _share = None
+            if _share is not None and _share < 0.90:
+                _trips = getattr(self, "_scaffold_floor_trips", None)
+                if _trips is None:
+                    _trips = set()
+                    self._scaffold_floor_trips = _trips
+                _trips.add(path)
+                self.git.write_worktree_file(
+                    path, accepted[0][0].original_worktree_text.encode(
+                        "utf-8"))
+                result.escalated = True
+                result.reason = (
+                    "scaffold floor: the resolved buffer kept only "
+                    f"{_share:.0%} of the file's undisputed scaffold "
+                    "— not a resolution of this file")
+                self.journal.emit(
+                    "semantic_assurance_floor",
+                    {"check": "scaffold_floor",
+                     "share": round(_share, 4), "path": path},
+                    step_index=self.step, path=path)
+                return
         if self.config.journal.enabled and self.config.journal.store_snapshots:
             # Snapshot the ACTUAL pre-write worktree content — the on-disk file
             # before this resolution overwrites it — so the audit trail shows
@@ -25954,6 +25999,22 @@ class Orchestrator:
             step_index=self.step,
             path=path,
         )
+        # M12-5b review (S30-38b): a floor trip blocks ONE acceptance
+        # attempt, it is not a terminal verdict — the unit loop may
+        # recover and re-reach this write with a real buffer (the
+        # m12-5b trial: candidate_accepted fired AFTER the floor
+        # event). The recovered write supersedes the trip's OWN
+        # escalation — and only the floor's (never another error's),
+        # and only for the path that tripped (a sibling file's
+        # success cannot clear this file's block).
+        _trips = getattr(self, "_scaffold_floor_trips", None)
+        if _trips and path in _trips:
+            _trips.discard(path)
+            if (result.escalated
+                    and str(result.reason or "").startswith(
+                        "scaffold floor")):
+                result.escalated = False
+                result.reason = ""
         if self.config.policy.stage_only_validated_paths:
             self.git.stage_paths([path])
             self.journal.emit(

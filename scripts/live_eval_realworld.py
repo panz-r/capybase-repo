@@ -582,6 +582,17 @@ class CaseResult:
     # not measurable (empty output, or a side with no changes vs base).
     loser_preservation: float | None = None
     winner_preservation: float | None = None
+    # M12-5b: the scaffold share — the resolved output's preservation
+    # of the file's UNDISPUTED scaffold (the conflicted buffer's lines
+    # outside every hunk; capybase.merge_intent.scaffold_presence —
+    # the one judge both sides speak). None when the scaffold is too
+    # small to judge (whole-file conflicts). EVAL stamp + the WORKING
+    # guard's floor: the WORKING judge's deleted-line semantics count
+    # absence as preservation, so an EMPTY buffer reads as a perfect
+    # merge on deletion-heavy churn (php-0148's s29 row — 0.909/0.500
+    # from literal emptiness); the scaffold share is the structural
+    # counter-evidence.
+    scaffold_share: float | None = None
     # S28-167: order-sensitive secondary metrics vs the oracle (EVAL ONLY
     # — never a gate). The token-Jaccard sim is order-blind — identical
     # token multisets score 1.0 in ANY line order — so a scrambled merge
@@ -1699,6 +1710,11 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # M12-1 (S30-21): the model typed-plan rung armed for the live
     # harness (the last-mile contract's model leg).
     cfg.future.enable_model_typed_plan = True
+    # M12-5b: the scaffold floor armed for the live harness — the
+    # accepted buffer must preserve the file's undisputed scaffold
+    # (the sqlite-0103/php-0148 class: empty/alien buffers that
+    # "compiled" through per-file gates, s29).
+    cfg.future.enable_scaffold_floor = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's
@@ -3285,6 +3301,17 @@ def _is_working(r: "CaseResult") -> bool:
         and r.loser_preservation is not None
         and (r.winner_preservation or 0.0) >= WORKING_PRESERVATION_MIN
         and r.loser_preservation >= WORKING_PRESERVATION_MIN
+        # M12-5b: the scaffold floor — the preservation judges are
+        # changed-line-SET membership and count a deleted line
+        # preserved when ABSENT, so an EMPTY buffer scores
+        # deletion-heavy churn at 1.0 (emptiness reads as
+        # deletion-respect — php-0148's s29 WORKING row). The
+        # undisputed scaffold is the structural counter-evidence; a
+        # whole-file conflict has none to judge (None passes). 0.90
+        # matches the acceptance floor's calibration (the lowest
+        # legitimate side-take witness: 0.9458).
+        and (getattr(r, "scaffold_share", None) is None
+             or r.scaffold_share >= 0.90)
     )
 
 
@@ -4125,6 +4152,15 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         _skeleton_similarity(content, case.expected_resolved)
         if content else 0.0)
     res.loser_preservation, res.winner_preservation = _preservation_fields(case, content)
+    # M12-5b: the scaffold stamp (resolved rows only — the judge needs
+    # the final content; the one implementation in merge_intent).
+    if content:
+        try:
+            from capybase.merge_intent import scaffold_presence
+            res.scaffold_share = scaffold_presence(
+                case.marker_original, content)
+        except Exception:  # noqa: BLE001 — the stamp never breaks scoring
+            res.scaffold_share = None
     # S28-167: order-sensitive secondary metrics (EVAL ONLY — never a
     # gate). Recorded on every row; the harvest cross-tabs sim-high /
     # order-low PASS rows as the reorder-audit population and reads the

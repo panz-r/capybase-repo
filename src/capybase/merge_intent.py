@@ -572,6 +572,65 @@ def side_preservation(
     return n_ok / n_tot if n_tot else None
 
 
+def conflict_scaffold_lines(conflict_text: str) -> list[str]:
+    """The conflicted buffer's lines OUTSIDE every conflict hunk.
+
+    Those bytes no side disputed — they passed the three-way merge
+    untouched, identical in base, current, and replayed. Any
+    legitimate resolution (a side take, a unit splice, a frozen
+    repair) carries them forward verbatim; only a buffer that is not
+    a resolution of the file at all loses them. Marker-line scanning
+    (<<<<<<< ... ======= ... >>>>>>>); content between the fences is
+    the dispute, everything else is scaffold.
+    """
+    out: list[str] = []
+    in_hunk = False
+    past_sep = False
+    for ln in conflict_text.splitlines():
+        if not in_hunk and ln.startswith("<<<<<<<"):
+            in_hunk, past_sep = True, False
+        elif in_hunk and not past_sep and ln.startswith("======="):
+            past_sep = True
+        elif in_hunk and past_sep and ln.startswith(">>>>>>>"):
+            in_hunk = False
+        elif not in_hunk:
+            out.append(ln)
+    return out
+
+
+#: M12-5b: below this many nonblank scaffold lines the floor is
+#: vacuous (whole-file conflicts, tiny files) — None, never a pass
+#: or a trip. Sized so a real code file's undisputed context always
+#: clears it while a fully-disputed file (the reflowing generated
+#: grammars: one giant hunk) honestly reports "nothing undisputed".
+_SCAFFOLD_MIN_LINES = 8
+
+
+def scaffold_presence(conflict_text: str, output_text: str) -> "float | None":
+    """Share of the file's UNDISPUTED SCAFFOLD the output preserves.
+
+    Whitespace-normalized line-set membership (side_preservation's
+    conventions): a scaffold line counts preserved when present
+    anywhere in the output — placement is the splice's business,
+    membership is the floor's. The oracle is never consulted; this is
+    a STRUCTURAL check (the buffer is a resolution of THIS file), not
+    a quality or similarity judgment. Returns None when the scaffold
+    is too small to judge (whole-file conflicts).
+
+    CONSISTENCY CONTRACT: the ONE implementation of the scaffold
+    judge — the orchestrator's acceptance floor (M12-5b) and the live
+    eval's WORKING guard + row stamp MUST speak the same numbers.
+    """
+    scaffold = [ln.strip() for ln in
+                conflict_scaffold_lines(conflict_text) if ln.strip()]
+    if len(scaffold) < _SCAFFOLD_MIN_LINES:
+        return None
+    out = {ln.strip() for ln in (output_text or "").splitlines()
+           if ln.strip()}
+    kept = sum(1 for ln in set(scaffold) if ln in out)
+    return kept / len(set(scaffold))
+
+
 def full_file_context(base_text: str, current_text: str, replayed_text: str) -> dict:
     """Whole-file three-way shape summary, for stamping on every unit.
 

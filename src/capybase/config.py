@@ -1101,6 +1101,18 @@ class FutureConfig(BaseModel):
     # call per stalled unit, latched once — default OFF, armed in the
     # live harness (the last-mile contract's model leg).
     enable_model_typed_plan: bool = False
+    # M12-5b: THE SCAFFOLD FLOOR — the accepted buffer must preserve
+    # the file's UNDISPUTED SCAFFOLD (the conflicted buffer's lines
+    # outside every hunk: bytes no side disputed). An empty or alien
+    # buffer "compiles" through a per-file gate yet is not a
+    # resolution of the file at all (sqlite-0103/php-0148: accepted
+    # empties, s29 — and the WORKING judge's deleted-line semantics
+    # counted the emptiness as deletion-respect). A STRUCTURAL reason
+    # only, never a similarity threshold; the floor trips at the
+    # acceptance write, journals semantic_assurance_floor, restores
+    # the conflicted original, and escalates. Default OFF, armed in
+    # the live harness.
+    enable_scaffold_floor: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.
