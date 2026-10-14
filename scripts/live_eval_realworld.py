@@ -1719,6 +1719,8 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     cfg.future.enable_side_choice_adjudication = True
     # M12-4 step 2: the minimal-change shadow armed for the live harness.
     cfg.future.enable_minimal_change_shadow = True
+    # M12-6: the decomposed resolve armed for the live harness.
+    cfg.future.enable_decomposed_resolve = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's

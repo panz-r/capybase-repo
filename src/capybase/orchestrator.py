@@ -21711,6 +21711,353 @@ class Orchestrator:
             )
         return cand
 
+    def _try_decomposed_resolve(
+        self, unit, outcome, cand=None,
+    ) -> "CandidateResolution | None":
+        """M12-6 (S30-46): THE DECOMPOSED RESOLVE — an oversized unit
+        splits at its interior entity-components; each non-identical
+        component gets ONE component-scoped merge call; the
+        reassembly splices the merged bodies into the CURRENT frame
+        (identical components and all glue untouched — byte-for-byte;
+        unresolved components stay residual, never guessed). The
+        assembled candidate flows the NORMAL accept path: the
+        whole-file verification remains the acceptance authority.
+        The v1 boundary (registered): replayed GLUE edits (non-entity
+        text) ride the current frame — the whole-file repair loop
+        owns that residual."""
+        futs = getattr(self.config, "future", None)
+        if not getattr(futs, "enable_decomposed_resolve", False):
+            return None
+        cur = (getattr(unit.current, "text", "") or "")
+        rep = (getattr(unit.replayed, "text", "") or "")
+        if len(cur) + len(rep) < 10_000:
+            return None  # not oversized — the ordinary path owns it
+
+        def _decline(reason: str, **kw):
+            self.journal.emit(
+                "decomposed_resolve_declined",
+                {"reason": reason,
+                 "cur_bytes": len(cur), "rep_bytes": len(rep), **kw},
+                step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id)
+
+        try:
+            from capybase.oversized import (
+                decompose_unit,
+                one_sided_replayed_bytes,
+                reassemble,
+            )
+            comps = decompose_unit(cur, rep, unit.language)
+        except Exception as _dce:  # noqa: BLE001 — never block
+            _decline("exception", error=f"{type(_dce).__name__}"[:80])
+            return None
+        # S30-46b: replay obligations the current-frame reassembly
+        # cannot carry (one-sided replayed entities) would vanish
+        # silently — decline the whole decomposition when substantial.
+        try:
+            _osr = one_sided_replayed_bytes(cur, rep, unit.language)
+        except Exception:  # noqa: BLE001
+            _osr = 0
+        if _osr > 200:
+            _decline("one_sided_replayed_entities",
+                     one_sided_bytes=_osr)
+            return None
+        billable = [c for c in comps
+                    if not c.identical and c.spliceable]
+        if len(comps) < 2 or not billable:
+            _decline("not_decomposable", components=len(comps),
+                     billable=len(billable),
+                     residual=len([c for c in comps
+                                   if not c.spliceable]))
+            return None
+        self.journal.emit(
+            "decomposed_resolve_engaged",
+            {"components": len(comps),
+             "billable": len(billable),
+             "identical": len(comps) - len(billable),
+             "side_bytes": len(cur) + len(rep)},
+            step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+        merged: dict[str, str] = {}
+        for c in billable:
+            key = ",".join(c.entities)
+            cur_bodies = "\n".join(r.body for r in c.current)
+            rep_bodies = "\n".join(r.body for r in c.replayed)
+            try:
+                body = self._component_merge_ask(
+                    unit, key, cur_bodies, rep_bodies)
+            except Exception as _de:  # noqa: BLE001 — residual, not fatal
+                self.journal.emit(
+                    "decomposed_component_residual",
+                    {"component": key,
+                     "error": f"{type(_de).__name__}: {_de}"[:120]},
+                    step_index=self.step, path=unit.path,
+                    unit_id=unit.unit_id)
+                continue
+            if body and body.strip():
+                merged[key] = body
+                self.journal.emit(
+                    "decomposed_component_merged",
+                    {"component": key, "bytes": len(body)},
+                    step_index=self.step, path=unit.path,
+                    unit_id=unit.unit_id)
+        if not merged:
+            return None
+        assembled = reassemble(cur, comps, merged)
+        if assembled == cur:
+            return None
+        from capybase.conflict_model import CandidateResolution
+        out = CandidateResolution(
+            candidate_id=f"{unit.unit_id}:decomposed:{len(merged)}",
+            unit_id=unit.unit_id,
+            model_name="decomposed_resolve",
+            resolved_text=assembled,
+            prompt_version="decomposed.v1",
+            provenance="model_decomposed",
+            explanation=(
+                f"entity-component decomposition: {len(comps)} "
+                f"components ({len(billable)} billable, "
+                f"{len(merged)} merged, "
+                f"{len(billable) - len(merged)} residual)"),
+        )
+        return out
+
+    def _accept_decomposed_resolve(self, unit, outcome):
+        """M12-6: the decomposed candidate's FULL accept machinery —
+        verify + strictness + the accept records — shared by both
+        oversized engagement sites (pre- and post-construction). The
+        whole-file gate at the file level remains the authority."""
+        return self._accept_rescue_candidate(
+            unit, self._try_decomposed_resolve(unit, outcome),
+            "decomposed_resolve",
+            "oversized: decomposed into entity-components")
+
+    def _accept_rescue_candidate(self, unit, cand, mechanism, reason):
+        """S30-47: the oversized rescues' SHARED accept machinery
+        (verify + strictness + the records) — the decomposed resolve
+        and the delete-rewrite adjudication speak it. None-safe: a
+        declined rescue returns None unchanged."""
+        if cand is None:
+            return None
+        val = self.verification.verify(unit, cand)
+        self._journal_validation(unit, cand, val)
+        if not (val.passed and not self._strictness_blocks_pre_llm(
+                unit, cand, val, mechanism)):
+            return None
+        out = UnitOutcome(unit=unit, validation=val, attempts=[cand])
+        out.accepted = cand
+        self._record_resolution_attempt(
+            out, mechanism=mechanism, candidate=cand,
+            validation=val, decision="accept", reason=reason)
+        self.journal.emit(
+            "candidate_accepted",
+            {"candidate_id": cand.candidate_id, "via": mechanism},
+            step_index=self.step, path=unit.path,
+            unit_id=unit.unit_id)
+        return out
+
+    def _try_delete_rewrite_adjudication(
+        self, unit, outcome,
+    ) -> "CandidateResolution | None":
+        """S30-47: THE DELETE-VS-REWRITE ADJUDICATION — the oversized
+        shape the live trials named (current side EMPTY — the region
+        was deleted upstream; replayed REWROTE it; the empty-side
+        rule rightly declines an unadjudicated delete the other side
+        modified, and the oversized guard kills the LLM path). ONE
+        adjudication call with the deletion evidence decides:
+        keep_delete -> the deletion stands (the region resolves
+        empty); keep_replay -> the replayed text (verify-gated, the
+        dup-eradication repair on failure); neither/low-conf -> the
+        escalation stands. The whole-file gate remains the
+        authority."""
+        futs = getattr(self.config, "future", None)
+        if not getattr(futs, "enable_decomposed_resolve", False):
+            return None  # the oversized-rescue family's flag
+        cur = (getattr(unit.current, "text", "") or "")
+        rep = (getattr(unit.replayed, "text", "") or "")
+        base = (getattr(getattr(unit, "base", None), "text", "") or "")
+        if len(cur.strip()) > 50 or len(rep) < 5_000:
+            return None  # not the delete-vs-rewrite oversized shape
+        try:
+            from capybase.adapters import structural
+            rep_names = sorted({
+                e.name for e in
+                (structural.enumerate_entities(rep, unit.language) or [])
+                if len(e.name) >= 3})[:40]
+            base_names = sorted({
+                e.name for e in
+                (structural.enumerate_entities(base, unit.language) or [])
+                if len(e.name) >= 3})[:40]
+        except Exception:  # noqa: BLE001 — summaries are best-effort
+            rep_names, base_names = [], []
+        # S30-47(b): THE DELETION'S EVIDENCE — what CURRENT's file
+        # still contains AFTER the deletion (the marker's scaffold IS
+        # the post-delete file: the non-conflict lines are current's).
+        # The model judging keep_replay blind of this chose the
+        # functional-looking code every time; the matchers still
+        # living elsewhere in current is the keep_delete tell.
+        post_delete_names: list = []
+        try:
+            from capybase.adapters import structural as _st2
+            from capybase.merge_intent import conflict_scaffold_lines
+            _scaffold = "\n".join(
+                conflict_scaffold_lines(
+                    unit.original_worktree_text or ""))
+            post_delete_names = sorted({
+                e.name for e in
+                (_st2.enumerate_entities(_scaffold, unit.language) or [])
+                if len(e.name) >= 3})[:60]
+        except Exception:  # noqa: BLE001 — best-effort
+            post_delete_names = []
+        prompt = (
+            "You are adjudicating a git rebase conflict for "
+            f"`{unit.path}`.\n\n"
+            "CURRENT (the upstream branch being rebased onto) DELETED "
+            f"a large region of this file (~{rep.count(chr(10))} lines "
+            "at issue).\n"
+            "REPLAYED (the commit being applied) REWROTE that same "
+            "region instead.\n\n"
+            f"The deleted region's entities (BASE): "
+            f"{', '.join(base_names) or '(unparseable)'}\n"
+            f"The replayed rewrite's entities: "
+            f"{', '.join(rep_names) or '(unparseable)'}\n"
+            f"CURRENT's file AFTER the deletion still contains: "
+            f"{', '.join(post_delete_names) or '(nothing else)'}\n"
+            f"The replayed rewrite begins:\n"
+            f"{rep[:1200]}\n\n"
+            "Decide the correct outcome:\n\n"
+            "keep_delete — current's deletion is deliberate "
+            "supersession (the code was removed intentionally; the "
+            "replay touched what upstream chose to delete).\n"
+            "keep_replay — the replayed rewrite is essential work "
+            "the deletion did not account for.\n"
+            "neither — genuinely uncertain.\n\n"
+            'Respond as JSON: {"choice": "keep_delete" or '
+            '"keep_replay" or "neither", "confidence": <0.0-1.0>, '
+            '"reason": "<one sentence>"}')
+        try:
+            adj = self._adjudicate_raw(prompt)
+        except Exception:  # noqa: BLE001 — no endpoint -> status quo
+            adj = None
+        self.journal.emit(
+            "delete_rewrite_adjudication",
+            {"adjudication": adj,
+             "rep_bytes": len(rep), "base_bytes": len(base)},
+            step_index=self.step, path=unit.path,
+            unit_id=unit.unit_id)
+        if adj is None or float(adj.get("confidence", 0.0)) < 0.70:
+            return None
+        from capybase.conflict_model import CandidateResolution
+        choice = str(adj.get("choice", "")).strip().lower()
+        if choice == "keep_delete":
+            return CandidateResolution(
+                candidate_id=f"{unit.unit_id}:delete_rewrite:delete",
+                unit_id=unit.unit_id,
+                model_name="delete_rewrite_adjudication",
+                resolved_text="",
+                prompt_version="delete-rewrite.v1",
+                provenance="deterministic_delete_adjudicated",
+                self_reported_confidence=float(adj["confidence"]),
+                explanation=f"deletion adjudicated: {adj['reason']}",
+            )
+        if choice == "keep_replay":
+            text = rep
+            # S30-47b: the pre-gate verifies the SPLICED FILE (the
+            # region in place), not the fragment standalone — a region
+            # fragment parsing alone is weak evidence; the file-level
+            # splice is the honest scope (and the whole-file gate at
+            # the file level remains the authority regardless).
+            from capybase.adapters.parsers import splice_resolution
+
+            def _spliced(candidate_text: str) -> str:
+                try:
+                    if unit.marker_span is not None:
+                        return splice_resolution(
+                            unit.original_worktree_text or "",
+                            unit.marker_span, candidate_text)
+                except Exception:  # noqa: BLE001 — fall back to text
+                    pass
+                return candidate_text
+
+            try:
+                _val = self.verification.verify_file(
+                    unit.path, unit.language,
+                    unit.original_worktree_text or base, [],
+                    repo_root=str(self.git.repo),
+                    whole_text=_spliced(text),
+                    pristine_side_texts=[text])
+                if not (_val.passed
+                        and getattr(_val, "resolved_text", None) is None):
+                    _repaired = _flip_dup_eradication(
+                        unit.language, text, _val.hard_failures)
+                    if _repaired is not None:
+                        _rv = self.verification.verify_file(
+                            unit.path, unit.language,
+                            unit.original_worktree_text or base, [],
+                            repo_root=str(self.git.repo),
+                            whole_text=_spliced(_repaired),
+                            pristine_side_texts=[text])
+                        if _rv.passed and getattr(
+                                _rv, "resolved_text", None) is None:
+                            text = _repaired
+            except Exception:  # noqa: BLE001 — verify is best-effort
+                pass
+            return CandidateResolution(
+                candidate_id=f"{unit.unit_id}:delete_rewrite:replay",
+                unit_id=unit.unit_id,
+                model_name="delete_rewrite_adjudication",
+                resolved_text=text,
+                prompt_version="delete-rewrite.v1",
+                provenance="deterministic_replay_adjudicated",
+                self_reported_confidence=float(adj["confidence"]),
+                explanation=f"replay adjudicated: {adj['reason']}",
+            )
+        return None
+
+    def _adjudicate_raw(self, prompt: str) -> "dict | None":
+        """S30-47: one raw JSON adjudication call (shared shape with
+        _adjudicate_whole_side_pick's parse rules)."""
+        import json as _adj_json
+
+        try:
+            resp = self.resolution_engine.raw_complete(
+                prompt, json_mode=True,
+                max_tokens=max(
+                    2048, self.resolution_engine.config.max_tokens))
+            raw = resp.text if hasattr(resp, "text") else str(resp)
+            parsed = _adj_json.loads(raw)
+            return {
+                "choice": str(parsed.get("choice", "")).strip().lower(),
+                "confidence": round(_safe_conf(
+                    parsed.get("confidence")), 2),
+                "reason": str(parsed.get("reason", ""))[:200],
+            }
+        except Exception:
+            return None
+
+    def _component_merge_ask(self, unit, key, cur_bodies, rep_bodies):
+        """ONE component-scoped merge ask: both sides' bodies in, the
+        merged body out (a fenced code block; the last fence wins)."""
+        lang = unit.language or ""
+        prompt = (
+            f"You are merging ONE component of a larger conflicted "
+            f"file (`{unit.path}`, component: {key}). Merge the two "
+            "versions below into ONE correct version that preserves "
+            "BOTH sides' changes. Output ONLY the merged code in a "
+            f"fenced ```{lang} block.\n\n"
+            f"CURRENT (upstream):\n```{lang}\n{cur_bodies}\n```\n\n"
+            f"REPLAYED (the commit being applied):\n```{lang}\n"
+            f"{rep_bodies}\n```")
+        resp = self.resolution_engine.raw_complete(
+            prompt, json_mode=False,
+            max_tokens=max(
+                2048, self.resolution_engine.config.max_tokens))
+        raw = resp.text if hasattr(resp, "text") else str(resp)
+        fences = re.findall(r"```[a-zA-Z0-9_+*-]*\n(.*?)```",
+                            raw, re.S)
+        if not fences:
+            return None
+        return fences[-1].strip("\n")
+
     def _empty_fast_fail_recovery(
         self, unit: ConflictUnit, failed: "CandidateResolution",
     ) -> "UnitOutcome | None":
@@ -23228,6 +23575,27 @@ class Orchestrator:
                     step_index=self.step, path=unit.path, unit_id=unit.unit_id,
                 )
                 self._journal_class_member_candidate(unit)
+                # M12-6 (S30-46): THE DECOMPOSED RESOLVE — the
+                # PRE-construction oversized site (the essential
+                # tokens alone exceed the window): before the
+                # escalation stands, split the unit's interior
+                # entity-components and solve each within the window.
+                # The assembled candidate walks the FULL accept
+                # machinery; the whole-file gate stays the authority.
+                if (_dco := self._accept_decomposed_resolve(
+                        unit, outcome)) is not None:
+                    return _dco
+                # S30-47: the delete-vs-rewrite shape's adjudication
+                # (the empty-current oversized units the decomposition
+                # rightly declines).
+                if (_dra := self._accept_rescue_candidate(
+                        unit,
+                        self._try_delete_rewrite_adjudication(
+                            unit, outcome),
+                        "delete_rewrite_adjudication",
+                        "oversized: delete-vs-rewrite adjudicated")) \
+                        is not None:
+                    return _dra
                 return outcome
 
         _dup_def_retried = False  # one duplicate-def CEGIS retry per unit
@@ -23502,6 +23870,18 @@ class Orchestrator:
                                     budget_exhausted=False,
                                     state_seen_before=False,
                                     cegis_cap_reached=False)
+                                # M12-6 (S30-46): THE DECOMPOSED
+                                # RESOLVE — before escalating on the
+                                # oversized prompt, split the unit's
+                                # interior entity-components and solve
+                                # each within the window; the assembled
+                                # candidate walks the FULL accept
+                                # machinery (verify + strictness), and
+                                # the whole-file gate at the file level
+                                # remains the acceptance authority.
+                                if (_dco := self._accept_decomposed_resolve(
+                                        unit, outcome)) is not None:
+                                    return _dco
                                 outcome.escalated = True
                                 outcome.retry_count = retry_count
                                 outcome.reason = (
@@ -27532,24 +27912,11 @@ class Orchestrator:
         both-rewrite gate so the two never drift. Returns
         {choice, confidence, reason} or None (unparseable/absent/no
         endpoint)."""
-        import json as _adj_json
-
         try:
             prompt = _whole_side_repair_prompt_both(
                 path, language, base_text, sides,
                 side_failures=side_failures)
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=True,
-                max_tokens=max(
-                    2048, self.resolution_engine.config.max_tokens))
-            raw = resp.text if hasattr(resp, "text") else str(resp)
-            parsed = _adj_json.loads(raw)
-            return {
-                "choice": str(parsed.get("choice", "")).strip().lower(),
-                "confidence": round(_safe_conf(
-                    parsed.get("confidence")), 2),
-                "reason": str(parsed.get("reason", ""))[:200],
-            }
+            return self._adjudicate_raw(prompt)
         except Exception:
             return None
 

@@ -375,6 +375,10 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "tree_absent_trigger_declined", "true_side_portfolio_declined",
         "whole_file_side_declined",  # M12-5c: the fragment guard's
         # observable decline — admission telemetry, not a funnel stage
+        "decomposed_resolve_engaged",  # M12-6: the decomposition's
+        # engagement telemetry, not a funnel stage
+        "decomposed_resolve_declined",  # M12-6: the observable decline
+        # (the delete-vs-rewrite shapes name themselves here)
         "whole_side_repair_declined",
     }
     result_pat = re.compile(

@@ -156,6 +156,13 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     # side substituted whole-file after a >= 0.70 adjudication and a
     # passing whole-file verify (a policy-grade deterministic take).
     "deterministic_side_flip_adjudicated": SafetyClass.POLICY,
+    # M12-6: the decomposed resolve's assembly — model-merged
+    # components, deterministically reassembled; the whole-file
+    # verify gates it.
+    "model_decomposed": SafetyClass.POLICY,
+    # S30-47: the delete-vs-rewrite adjudication's two outcomes
+    "deterministic_delete_adjudicated": SafetyClass.POLICY,
+    "deterministic_replay_adjudicated": SafetyClass.POLICY,
     "test_gated_side": SafetyClass.POLICY,
     # S28-139: the model chooses the ORDER among valid arrangements of
     # verbatim side blocks — a policy choice, not a transplant.

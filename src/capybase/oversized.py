@@ -1,0 +1,203 @@
+"""M12-6 (S30-46): THE OVERSIZED DECOMPOSITION — the runtime splitter.
+
+An oversized conflict unit (few-large-units anatomy, S30-45) splits at
+its INTERIOR entity-components: the def-use graph over the structural
+entities closes into components of independently-solvable size
+(measured 1.6-7.1K bytes on the three persistent duckdb targets). The
+decomposed resolve solves each component separately (one
+component-scoped merge), and the reassembly splices the merged bodies
+back into the CURRENT frame — entities whose sides are byte-identical
+are untouched (the untouched-bytes law), and the glue (non-entity
+text) rides the current frame (the v1 boundary, registered: replayed
+glue edits are a residual the whole-file repair loop owns).
+
+Deterministic only: the same unit decomposes and reassembles to the
+same bytes given the same component resolutions. No oracle, ever.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+#: entities shorter than this are not symbols worth graphing
+_MIN_NAME = 3
+
+
+@dataclass
+class EntityRegion:
+    """One entity's occurrence in ONE side's text: the exact body and
+    its (start, end) byte span in that side."""
+
+    name: str
+    kind: str
+    body: str
+    span: tuple[int, int]
+
+
+@dataclass
+class Component:
+    """A closed set of entities (def-use connected) with per-side
+    regions. ``identical`` marks components whose current and
+    replayed bodies match byte-for-byte — the model is never billed
+    for them (the untouched-bytes law)."""
+
+    entities: list[str] = field(default_factory=list)
+    current: list[EntityRegion] = field(default_factory=list)
+    replayed: list[EntityRegion] = field(default_factory=list)
+    identical: bool = False
+    spliceable: bool = True
+
+
+def _entities(text: str, language: str):
+    from capybase.adapters import structural
+    ents = structural.enumerate_entities(text, language) or []
+    return [e for e in ents if len(e.name) >= _MIN_NAME]
+
+
+def _dedup_longer(ents):
+    by: dict = {}
+    for e in ents:
+        k = (e.kind, e.name)
+        if k not in by or len(getattr(e, "body", "") or "") > len(
+                getattr(by[k], "body", "") or ""):
+            by[k] = e
+    return list(by.values())
+
+
+def _regions_of(ents, side_text: str) -> dict[str, EntityRegion]:
+    """Each entity's (first) exact-body span in the side text."""
+    out: dict[str, EntityRegion] = {}
+    for e in ents:
+        body = getattr(e, "body", "") or ""
+        if not body:
+            continue
+        i = side_text.find(body)
+        if i < 0:
+            continue
+        out[e.name] = EntityRegion(
+            name=e.name, kind=e.kind, body=body, span=(i, i + len(body)))
+    return out
+
+
+#: the current frame under decomposition (gap inspection only —
+#: set per decompose_unit call; the module stays single-threaded-use)
+_frame_text_cache: list[str] = [""]
+
+
+def decompose_unit(current_text: str, replayed_text: str,
+                   language: str) -> list[Component]:
+    _frame_text_cache[0] = current_text
+    """The interior components of one unit, def-use closed, with
+    per-side regions. Deterministic; [] when not decomposable."""
+    cur_ents = _dedup_longer(_entities(current_text, language))
+    rep_ents = _dedup_longer(_entities(replayed_text, language))
+    if not cur_ents or not rep_ents:
+        return []
+    cur_reg = _regions_of(cur_ents, current_text)
+    rep_reg = _regions_of(rep_ents, replayed_text)
+    names = sorted(set(cur_reg) & set(rep_reg))
+    if len(names) < 2:
+        return []  # a single entity is not a decomposition
+    # the def-use graph: an entity's OWN bodies (current + replayed —
+    # conservative) are its mention surface; a mention of another
+    # entity's name keeps them together
+    idx = {n: i for i, n in enumerate(names)}
+    adj: dict[int, set] = {i: set() for i in range(len(names))}
+    for n in names:
+        own = ((cur_reg[n].body if n in cur_reg else "")
+               + "\n"
+               + (rep_reg[n].body if n in rep_reg else ""))
+        for m in re.findall(
+                r"\b[A-Za-z_][A-Za-z0-9_]{%d,}\b" % (_MIN_NAME - 1), own):
+            j = idx.get(m)
+            if j is not None and j != idx[n]:
+                adj[idx[n]].add(j)
+                adj[j].add(idx[n])
+    seen, groups = set(), []
+    for i in range(len(names)):
+        if i in seen:
+            continue
+        stack, comp = [i], []
+        seen.add(i)
+        while stack:
+            k = stack.pop()
+            comp.append(names[k])
+            for j in adj[k]:
+                if j not in seen:
+                    seen.add(j)
+                    stack.append(j)
+        groups.append(sorted(comp))
+    out = []
+    for g in groups:
+        c = Component(entities=g)
+        c.current = [cur_reg[n] for n in g if n in cur_reg]
+        c.replayed = [rep_reg[n] for n in g if n in rep_reg]
+        cur_bodies = "".join(r.body for r in c.current)
+        rep_bodies = "".join(
+            rep_reg[n].body for n in g if n in rep_reg)
+        c.identical = cur_bodies == rep_bodies
+        # THE SPLICEABILITY LAW (S30-46b): the merged body replaces the
+        # component's full current-side byte range — that range may
+        # contain ONLY the component's own, pairwise non-overlapping
+        # regions separated by whitespace. Any foreign entity, comment,
+        # or directive inside the range would be DELETED by the splice
+        # (the no-changed-region-disappears law) — such a component is
+        # residual, never spliced.
+        regs = sorted(c.current, key=lambda r: r.span)
+        c.spliceable = all(
+            regs[i].span[1] <= regs[i + 1].span[0]
+            for i in range(len(regs) - 1))
+        if c.spliceable and len(regs) >= 2:
+            for i in range(len(regs) - 1):
+                gap = _frame_text_cache[0][regs[i].span[1]:
+                                           regs[i + 1].span[0]]
+                if gap.strip():
+                    c.spliceable = False
+                    break
+        out.append(c)
+    # deterministic order: by first current-side span
+    out.sort(key=lambda c: c.current[0].span if c.current else (1 << 30))
+    return out
+
+
+def one_sided_replayed_bytes(current_text: str, replayed_text: str,
+                             language: str) -> int:
+    """Bytes of REPLAYED-side entities with no current-side counterpart
+    — replay obligations the current-frame reassembly cannot carry
+    (they would vanish silently). The rung declines when this is
+    substantial (S30-46b: no changed source region disappears)."""
+    rep_ents = _dedup_longer(_entities(replayed_text, language))
+    cur_names = {e.name for e in _entities(current_text, language) or []}
+    return sum(len(getattr(e, "body", "") or "")
+               for e in rep_ents if e.name not in cur_names)
+
+
+def reassemble(current_text: str, components: list[Component],
+               merged_bodies: dict[str, str]) -> str:
+    """The deterministic reassembly: the CURRENT frame, each
+    non-identical component's CURRENT regions replaced (in reverse
+    span order — no shift) by its merged body. Identical components
+    and all glue untouched — byte-for-byte.
+
+    ``merged_bodies`` maps a component's canonical key (its
+    comma-joined entity names) to the merged text; a missing key
+    leaves that component untouched (the residual law: unresolved
+    components stay residual rather than guessed)."""
+    edits: list[tuple[int, int, str]] = []
+    for c in components:
+        if c.identical or not c.spliceable:
+            continue
+        key = ",".join(c.entities)
+        body = merged_bodies.get(key)
+        if body is None:
+            continue
+        # a component's regions are contiguous-ordered; splice each
+        # region's share: v1 maps the merged body onto the component's
+        # full current-side byte range (first start to last end)
+        start = min(r.span[0] for r in c.current)
+        end = max(r.span[1] for r in c.current)
+        edits.append((start, end, body))
+    for start, end, body in sorted(edits, reverse=True):
+        current_text = current_text[:start] + body + current_text[end:]
+    return current_text

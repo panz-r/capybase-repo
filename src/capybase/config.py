@@ -1132,6 +1132,15 @@ class FutureConfig(BaseModel):
     # tie-break evaluation only. Never a runtime ranking; never
     # oracle-aware. Default OFF, armed in the live harness.
     enable_minimal_change_shadow: bool = False
+    # M12-6 (S30-46): THE DECOMPOSED RESOLVE — an oversized unit
+    # (sides > 10K bytes, prompt over the window) splits at its
+    # interior entity-components (def-use closed, S30-45's measured
+    # granularity); each non-identical component gets ONE
+    # component-scoped merge call; the reassembly splices into the
+    # CURRENT frame (identical components and glue untouched;
+    # unresolved components residual). The whole-file verify remains
+    # the authority. Default OFF, armed in the live harness.
+    enable_decomposed_resolve: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.
