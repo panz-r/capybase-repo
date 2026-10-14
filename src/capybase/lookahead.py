@@ -98,13 +98,16 @@ class Budget:
 @dataclass
 class LookaheadEvidence:
     """One dry replay's hypothetical evidence — namespaced away from
-    authoritative attempt telemetry by construction."""
+    authoritative attempt telemetry by construction. `commit` names
+    the simulated subject (empty when the failure predates any
+    commit, e.g. scratch setup or an exhausted budget at entry)."""
 
     namespace: str = "lookahead"
     hypothetical: bool = True
     classification: str = AMBIGUOUS
     steps_spent: int = 0
     detail: str = ""
+    commit: str = ""
 
 
 def _objects_dir(source_repo: str) -> str:
@@ -244,6 +247,7 @@ class LookaheadProvider:
                         budget=budget)
                     if m.returncode == 0:
                         evidence.append(LookaheadEvidence(
+                        commit=sha,
                             classification=AMBIGUOUS,
                             steps_spent=budget.spent,
                             detail="merge-shaped commit: the dry "
@@ -254,11 +258,13 @@ class LookaheadProvider:
                         "--no-commit-id", sha, budget=budget)
                 except BudgetExhausted:
                     evidence.append(LookaheadEvidence(
+                        commit=sha,
                         classification=BUDGET_EXHAUSTED,
                         steps_spent=budget.spent))
                     break
                 if d.returncode != 0:
                     evidence.append(LookaheadEvidence(
+                        commit=sha,
                         classification=AMBIGUOUS,
                         steps_spent=budget.spent,
                         detail=f"diff-tree: {_text(d.stderr).strip()}"))
@@ -266,6 +272,7 @@ class LookaheadProvider:
                 patch = d.stdout          # BYTES (binary patches)
                 if not patch.strip():
                     evidence.append(LookaheadEvidence(
+                        commit=sha,
                         classification=CLEAN,
                         steps_spent=budget.spent,
                         detail="empty patch"))
@@ -279,12 +286,14 @@ class LookaheadProvider:
                                       input_bytes=patch)
                     if adv.returncode != 0:
                         evidence.append(LookaheadEvidence(
+                        commit=sha,
                             classification=AMBIGUOUS,
                             steps_spent=budget.spent,
                             detail=f"apply-after-check: "
                                    f"{_text(adv.stderr).strip()}"))
                         break
                     evidence.append(LookaheadEvidence(
+                        commit=sha,
                         classification=CLEAN,
                         steps_spent=budget.spent))
                     continue
@@ -295,6 +304,7 @@ class LookaheadProvider:
                     # patch is NOT reverse-applied — recognized, not
                     # rewritten)
                     evidence.append(LookaheadEvidence(
+                        commit=sha,
                         classification=ALREADY_SATISFIED,
                         steps_spent=budget.spent))
                     continue
@@ -302,11 +312,13 @@ class LookaheadProvider:
                 if b"unrecognized input" in both or \
                         b"corrupt patch" in both:
                     evidence.append(LookaheadEvidence(
+                        commit=sha,
                         classification=AMBIGUOUS,
                         steps_spent=budget.spent,
                         detail=_text(fwd.stderr).strip()))
                     break
                 evidence.append(LookaheadEvidence(
+                        commit=sha,
                     classification=CONFLICT,
                     steps_spent=budget.spent,
                     detail=_text(fwd.stderr).strip()))
