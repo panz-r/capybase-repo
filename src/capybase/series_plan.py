@@ -328,6 +328,11 @@ class LineageStore:
     def get(self, file: str, entity: str) -> LineageEntry | None:
         return self._entries.get((file, entity))
 
+    def entries(self) -> tuple:
+        """The recorded entries (a read-only snapshot — M13-8's
+        lineage_strength reads it; mutation goes through record)."""
+        return tuple(self._entries.values())
+
     def prove(self, entry: LineageEntry, tree_oid: str, finder):
         """Take the correspondence proof against the CURRENT tree:
         the finder returns (span, fingerprint) for the entity in the
