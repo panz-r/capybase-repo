@@ -3059,62 +3059,23 @@ def _side_failure_block(side_failures) -> str:
 
 
 def _flip_dup_eradication(language, text, failures):
-    """S30-43(a): one deterministic repair for a flip whose side fails
-    on DUPLICATE DEFINITIONS — cut the later duplicate blocks (keep the
-    first), masked-brace extents; the verify re-run is the rail (the
-    duplicate check + syntax both re-fire). Detection reuses the
-    validator's own finder (structural.duplicate_definitions). Returns
-    the repaired text or None."""
-    if language not in ("c", "cpp", "c++", "rust"):
-        return None
-    if not any("defined more than once" in str(
-            getattr(f, "message", "") or "") for f in (failures or [])):
-        return None
-    if not isinstance(text, str) or not text.strip():
-        return None
-    try:
-        from capybase.adapters import structural
-        from capybase.verification import _mask_strings_and_comments
-    except Exception:  # noqa: BLE001
-        return None
-    if not structural.is_available(language):
-        return None
-    dupes = structural.duplicate_definitions(text, language)
-    if not dupes:
-        return None
-    lines = text.splitlines()
-    masked = _mask_strings_and_comments(text, language).splitlines()
-    cuts: list[tuple[int, int]] = []
-    for _kind, _name, starts in dupes:
-        for ln in starts[1:]:  # keep the FIRST occurrence
-            i = ln - 1
-            if not (0 <= i < len(lines)):
-                continue
-            depth, opened, j = 0, False, i
-            while j < len(lines):
-                mline = masked[j] if j < len(masked) else ""
-                depth += mline.count("{") - mline.count("}")
-                if "{" in mline:
-                    opened = True
-                if opened and depth <= 0:
-                    break
-                if not opened and (";" in mline or (j > i
-                                                   and not mline.strip())):
-                    break
-                j += 1
-            cuts.append((i, min(j, len(lines) - 1)))
-    if not cuts:
-        return None
-    out = list(lines)
-    for i, j in sorted(cuts, reverse=True):
-        if j + 1 < len(out) and not out[j + 1].strip():
-            j += 1
-        del out[i:j + 1]
-    repaired = "\n".join(out)
-    if repaired and not repaired.endswith("\n"):
-        repaired += "\n"
-    return repaired if repaired != text else None
-
+    """S30-43(a): the flip-rescue's eradication entry — delegates to
+    the repair family's ONE implementation in verification.py (moved
+    S30-50 so the file-gate ladder and the flip speak the same
+    finder; the message gate accepts both diagnostic shapes)."""
+    from capybase.verification import (
+        _try_eradicate_duplicate_definitions as _edu,
+    )
+    # per-failure selection (S30-50b): joining the messages would let
+    # the line cut's :line: anchor come from a DIFFERENT failure than
+    # the redeclaration's — cutting the wrong line. The first
+    # redeclaration-bearing message anchors; the joined string is the
+    # fallback for the validator's aggregate shapes.
+    msgs = [str(getattr(f, "message", "") or "") for f in (failures or [])]
+    anchor = next((m for m in msgs if "redeclaration of" in m), None)
+    if anchor is None:
+        anchor = "; ".join(msgs)
+    return _edu(text, anchor, language)
 
 def _whole_side_repair_prompt_both(
     path: str,
