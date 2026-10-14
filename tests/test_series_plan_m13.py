@@ -1,0 +1,110 @@
+"""M13-1 (S30-52): THE SERIES PLAN — the immutable half of the
+stack-aware replay foundation, pinned on the synthetic five-commit
+stack of the registration: the dependency trichotomy (positive
+evidence only — shared files, shared symbols, rename links;
+NO_KNOWN_DEPENDENCY never claims independence; UNKNOWN for
+undecidable extractions), the fixed replay order, the renames
+recorded, and the projection's freshness contract."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+from capybase.series_plan import (
+    DEPENDENT,
+    NO_KNOWN_DEPENDENCY,
+    UNKNOWN,
+    SeriesProjection,
+    build_series_plan,
+)
+
+
+def _git(repo, *a, **kw):
+    subprocess.run(["git", "-C", str(repo), *a], check=True,
+                   capture_output=True, **kw)
+
+
+def _stack(tmp):
+    """The synthetic five-commit stack: C1 adds foo; C2 adds bar
+    calling foo (symbol-dependent); C3 touches an unrelated file;
+    C4 renames foo->foo2; C5 calls foo2 (rename-dependent)."""
+    repo = Path(tempfile.mkdtemp(prefix="m13-stack-", dir=str(tmp)))
+    repo.mkdir(exist_ok=True)
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "seed.txt").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "seed")
+    base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+
+    def _commit(msg, files):
+        for name, text in files.items():
+            p = repo / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+
+    _commit("C1 add foo", {"a.py": "def foo():\n    return 1\n"})
+    _commit("C2 bar calls foo", {
+        "a.py": "def foo():\n    return 1\n\n\ndef bar():\n"
+                "    return foo() + 1\n"})
+    _commit("C3 unrelated", {"b.txt": "hello\n"})
+    _git(repo, "mv", "a.py", "a2.py")
+    _commit("C4 rename a.py -> a2.py", {})
+    _commit("C5 call foo via new module", {
+        "c.py": "from a2 import foo\n\n\ndef baz():\n"
+                "    return foo() + 2\n"})
+    return repo, base
+
+
+def test_the_five_commit_dependency_graph(tmp_path):
+    repo, base = _stack(tmp_path)
+    plan = build_series_plan(repo, base, "HEAD")
+    assert plan.replay_order_status == "OK"
+    assert len(plan.commits) == 5
+    by_subject = {c.subject: c for c in plan.commits}
+    shas = {s: c.sha for s, c in by_subject.items()}
+
+    def dep(later, earlier):
+        return plan.dependency(shas[later], shas[earlier])
+
+    # C2 depends on C1 (the shared file AND the shared symbol)
+    d21 = dep("C2 bar calls foo", "C1 add foo")
+    assert d21.kind == DEPENDENT
+    assert any(e.startswith("file:") for e in d21.evidence)
+    # C3: no positive evidence against C1/C2 — NO_KNOWN (never
+    # independence)
+    for earlier in ("C1 add foo", "C2 bar calls foo"):
+        d = dep("C3 unrelated", earlier)
+        assert d.kind == NO_KNOWN_DEPENDENCY, (earlier, d)
+        assert d.evidence == []
+    # C5 depends on C4 (the rename link: the new module name)
+    d54 = dep("C5 call foo via new module", "C4 rename a.py -> a2.py")
+    assert d54.kind == DEPENDENT
+    # the rename recorded on C4
+    c4 = by_subject["C4 rename a.py -> a2.py"]
+    assert c4.renames.get("a.py") == "a2.py"
+    # C5 vs C1: NO_KNOWN (the file was renamed away before C5)
+    d51 = dep("C5 call foo via new module", "C1 add foo")
+    assert d51.kind == NO_KNOWN_DEPENDENCY
+
+
+def test_the_unknown_shapes_never_flatten(tmp_path):
+    repo, base = _stack(tmp_path)
+    # an unsupported range -> the ORDER itself is UNKNOWN, not a
+    # flattened guess
+    plan = build_series_plan(repo, "no-such-base", "HEAD")
+    assert plan.replay_order_status == UNKNOWN
+    assert plan.commits == []
+
+
+def test_the_projection_freshness_contract():
+    p = SeriesProjection(plan_shas=["a", "b"], tree_oid="oid1")
+    assert p.fresh("oid1") is True
+    assert p.fresh("oid2") is False    # the tree moved — stale
+    assert SeriesProjection().fresh("oid1") is False  # never anchored

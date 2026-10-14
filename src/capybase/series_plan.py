@@ -1,0 +1,562 @@
+"""M13-1 (S30-52): THE SERIES PLAN — the stack-aware replay arc's
+read-only foundation. The artifacts, per the registrations' split
+(each with its own section below):
+
+THE SERIESPLAN carries IMMUTABLE facts only — the original topic
+stack (the commits, in the FIXED ACTUAL replay order; unsupported
+replay-todo forms become UNKNOWN, never flattened into
+parent->commit assumptions), per-commit changed files and symbol
+diffs, renames recorded in topic history, and the commit-to-commit
+dependency trichotomy: DEPENDENT (positive evidence only — shared
+changed files, shared symbols, rename links), NO_KNOWN_DEPENDENCY
+(extraction found no relationship — NEVER independence: only
+positive evidence is authoritative), UNKNOWN (the extraction could
+not decide).
+
+THE SERIESPROJECTION carries target-relative material — current-tree
+mappings and correspondence evidence — recomputed or freshness-
+checked as the rebase advances (earlier candidate choices change the
+tree; a future commit's patch-map regions are PROJECTIONS, never
+precomputed truth). v1: the shell with the freshness contract; the
+correspondence proofs are M13-2's lineage work.
+
+M13-2 (S30-53): THE PERSISTENT CROSS-COMMIT LINEAGE — the authority
+chain (LineageEntry + LineageStore) with APPLY/SATISFIED as the
+second guard.
+
+M13-3 (S30-54): THE DOWNSTREAM DEPENDENCY MAP — the static per-
+position marking of what the remaining series touches.
+
+No behavior change: nothing consumes this yet. The plan is
+re-derivable (journaled when the orchestrator adopts it).
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import dataclass, field
+
+#: the dependency trichotomy's vocabulary (closed)
+DEPENDENT = "DEPENDENT"
+NO_KNOWN_DEPENDENCY = "NO_KNOWN_DEPENDENCY"
+UNKNOWN = "UNKNOWN"
+
+
+def _git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True,
+        text=True, check=False)
+
+
+@dataclass
+class CommitFacts:
+    """One topic commit's immutable extraction."""
+
+    sha: str
+    subject: str = ""
+    files: list[str] = field(default_factory=list)
+    added_symbols: dict[str, list[str]] = field(default_factory=dict)
+    removed_symbols: dict[str, list[str]] = field(default_factory=dict)
+    renames: dict[str, str] = field(default_factory=dict)  # old -> new
+    deleted: list[str] = field(default_factory=list)  # D rows (M13-3)
+    texts: dict[str, str] = field(default_factory=dict)  # new-side contents
+    extraction: str = "OK"  # OK | UNKNOWN (any unsupported shape)
+
+
+@dataclass
+class DependencyEdge:
+    """C_j's dependency on C_i (i earlier in the replay order).
+    Positive evidence only; NO_KNOWN_DEPENDENCY never claims
+    independence."""
+
+    kind: str
+    evidence: list[str] = field(default_factory=list)
+
+
+@dataclass
+class SeriesPlan:
+    """The immutable half: the stack, its facts, its dependencies."""
+
+    commits: list[CommitFacts] = field(default_factory=list)
+    dependencies: dict[tuple[str, str], DependencyEdge] = field(
+        default_factory=dict)  # (later_sha, earlier_sha) -> edge
+    replay_order_status: str = "OK"  # OK | UNKNOWN
+
+    def dependency(self, later: str, earlier: str) -> DependencyEdge:
+        return self.dependencies.get(
+            (later, earlier),
+            DependencyEdge(kind=NO_KNOWN_DEPENDENCY))
+
+
+def _symbol_diff(old_text: str, new_text: str, language):
+    """(added, removed) entity names between two file versions —
+    the structural adapter's enumeration, best-effort."""
+    try:
+        from capybase.adapters import structural
+        if not structural.is_available(language):
+            return None, None
+        old = {e.name for e in
+               (structural.enumerate_entities(old_text, language) or [])}
+        new = {e.name for e in
+               (structural.enumerate_entities(new_text, language) or [])}
+        return sorted(new - old), sorted(old - new)
+    except Exception:  # noqa: BLE001 — best-effort extraction
+        return None, None
+
+
+def _detect_language(path: str) -> str:
+    ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+    return {".py": "python", "py": "python", "rs": "rust",
+            "c": "c", "h": "c", "cpp": "cpp", "hpp": "cpp",
+            "cc": "cpp", "hh": "cpp"}.get(ext, "")
+
+
+def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
+    """Derive the immutable SeriesPlan over the topic range
+    base..head (first-parent order — the replay order; an
+    unsupported/merge-shaped range marks the order UNKNOWN)."""
+    plan = SeriesPlan()
+    log = _git(repo, "log", "--first-parent", "--reverse",
+               "--format=%H%x00%s", f"{base}..{head}")
+    if log.returncode != 0:
+        plan.replay_order_status = UNKNOWN
+        return plan
+    shas = []
+    for line in log.stdout.splitlines():
+        if "\x00" not in line:
+            continue
+        sha, subject = line.split("\x00", 1)
+        shas.append(sha)
+        plan.commits.append(CommitFacts(sha=sha, subject=subject))
+    if not shas:
+        plan.replay_order_status = UNKNOWN
+        return plan
+    for cf, sha in zip(plan.commits, shas):
+        # files + renames (rename detection on)
+        ns = _git(repo, "diff", "--name-status", "-M", f"{sha}^", sha)
+        if ns.returncode != 0:
+            cf.extraction = UNKNOWN
+            continue
+        for row in ns.stdout.splitlines():
+            parts = row.split("\t")
+            if len(parts) == 2 and parts[0] in ("A", "M"):
+                cf.files.append(parts[1])
+            elif len(parts) == 2 and parts[0] == "D":
+                # the file stays in `files` (the symbol diff must see
+                # the removal), and `deleted` ends its obligation
+                cf.files.append(parts[1])
+                cf.deleted.append(parts[1])
+            elif len(parts) == 3 and parts[0].startswith("R"):
+                cf.renames[parts[1]] = parts[2]
+                cf.files.append(parts[2])
+            else:
+                cf.extraction = UNKNOWN
+        # symbol diffs per changed file
+        for f in cf.files:
+            lang = _detect_language(f)
+            if not lang:
+                continue
+            old = _git(repo, "show", f"{sha}^:{f}")
+            new = _git(repo, "show", f"{sha}:{f}")
+            if new.returncode != 0 and old.returncode != 0:
+                continue  # a pure add/delete — the rename/file set says it
+            added, removed = _symbol_diff(
+                old.stdout or "", new.stdout or "", lang)
+            if added is None:
+                cf.extraction = UNKNOWN
+                continue
+            if added:
+                cf.added_symbols[f] = added
+            if removed:
+                cf.removed_symbols[f] = removed
+            if new.returncode == 0:
+                cf.texts[f] = new.stdout
+    # the dependency trichotomy (positive evidence only)
+    for j, later in enumerate(plan.commits):
+        for earlier in plan.commits[:j]:
+            if UNKNOWN in (later.extraction, earlier.extraction):
+                plan.dependencies[(later.sha, earlier.sha)] = \
+                    DependencyEdge(kind=UNKNOWN)
+                continue
+            ev: list[str] = []
+            shared_files = sorted(
+                set(later.files) & set(earlier.files))
+            ev += [f"file:{f}" for f in shared_files]
+            # symbol coupling is CROSS-FILE by design (C_j touching a
+            # symbol C_i added — anywhere — is dependency evidence);
+            # the label names BOTH files honestly (S30-52b: naming
+            # only the earlier file misattributed cross-file hits)
+            for f_early, syms in earlier.added_symbols.items():
+                for f_late in sorted(set(later.files)):
+                    later_syms = (later.added_symbols.get(f_late, [])
+                                  + later.removed_symbols.get(f_late, []))
+                    hit = sorted(set(syms) & set(later_syms))
+                    if hit:
+                        tag = (f"symbols:{f_early}->{f_late}:"
+                               f"{','.join(hit)}")
+                        if tag not in ev:
+                            ev.append(tag)
+            for old, new in earlier.renames.items():
+                if new in later.files or any(
+                        new in s for s in
+                        later.added_symbols.get(new, [])
+                        + later.removed_symbols.get(new, [])):
+                    ev.append(f"rename:{old}->{new}")
+            # a rename link across commits: later touches the OLD name
+            for old in earlier.renames:
+                if old in later.files:
+                    ev.append(f"rename-old:{old}")
+            # ...or MENTIONS the NEW name in its diff content (the
+            # import/use of the renamed module — C5's `from a2 import`)
+            for old, new_name in earlier.renames.items():
+                stem = new_name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                if len(stem) < 2:
+                    continue
+                pat = re.compile(rf"\b{re.escape(stem)}\b")
+                for f, text in later.texts.items():
+                    if f == new_name:
+                        continue  # the renamed file itself — counted above
+                    if pat.search(text):
+                        ev.append(f"rename-mention:{old}->{new_name}"
+                                  f" in {f}")
+                        break
+            plan.dependencies[(later.sha, earlier.sha)] = (
+                DependencyEdge(
+                    kind=DEPENDENT if ev else NO_KNOWN_DEPENDENCY,
+                    evidence=ev))
+    return plan
+
+
+@dataclass
+class SeriesProjection:
+    """The target-relative half (M13-2 fills the lineage): mappings
+    and correspondence evidence tied to CURRENT tree OIDs —
+    recomputed or freshness-checked as the rebase advances. A stale
+    projection never carries mapping authority (the registration's
+    law: future patch-map regions are PROJECTIONS, never
+    precomputed truth)."""
+
+    plan_shas: list[str] = field(default_factory=list)
+    tree_oid: str = ""            # the freshness anchor
+    regions: dict = field(default_factory=dict)  # projections only
+
+    def fresh(self, tree_oid: str) -> bool:
+        """The projection is fresh iff the tree anchor is unchanged
+        (any earlier candidate choice invalidates it)."""
+        return bool(tree_oid) and tree_oid == self.tree_oid
+
+
+# ---------------------------------------------------------------------------
+# M13-2 (S30-53): PERSISTENT CROSS-COMMIT LINEAGE — SEED ONLY. The
+# authority chain: HISTORICAL LINEAGE -> MAPPING CANDIDATE ->
+# CURRENT-TREE CORRESPONDENCE PROOF (tied to the current tree OID and
+# region/entity fingerprints) -> TRANSPORT ELIGIBILITY — with
+# APPLY/SATISFIED as the SECOND guard: a stale mapping could point at
+# a coincidentally matching preimage, so the eligibility gate alone
+# can NEVER make stale lineage safe. A stale entry never itself
+# increases mapping authority; tree changes invalidate -> recompute.
+# Nothing consumes this yet (the seed).
+# ---------------------------------------------------------------------------
+
+#: the authority states (the chain's honest vocabulary)
+AUTHORITATIVE = "AUTHORITATIVE"      # lineage + fresh proof + eligible
+CANDIDATE_ONLY = "CANDIDATE_ONLY"    # lineage recorded, unproven
+STALE = "STALE"                      # the tree moved — recompute
+
+
+@dataclass
+class LineageEntry:
+    """One (file, entity) region's cross-commit lineage.
+
+    The entry is keyed by the path AT RECORD TIME: when the plan
+    reports a rename the consumer re-records under the new path (the
+    old entry degrades to candidate — prove() never guesses paths).
+    transport_eligible is the AUDIT RECORD of the last eligibility
+    determination only — safe_to_apply never consults it (the live
+    eligibility parameter is the guard); the field cannot smuggle
+    authority."""
+
+    file: str
+    entity: str
+    origin_sha: str              # the topic commit that last touched it
+    origin_fingerprint: str      # the region content hash AT origin
+    mapping: "tuple[str, tuple[int, int]] | None" = None  # candidate
+    proof_tree_oid: str = ""     # the tree the proof was taken against
+    proven_span: "tuple[int, int] | None" = None
+    transport_eligible: "bool | None" = None  # audit record — never the guard
+
+    def fresh_at(self, tree_oid: str) -> bool:
+        return bool(tree_oid) and tree_oid == self.proof_tree_oid
+
+
+class LineageStore:
+    """The persistent lineage — record, prove, invalidate, reuse. The
+    finder (locating an entity in a tree text and returning its span
+    + fingerprint) is INJECTED: the store never touches the tree
+    itself, so the proof is always the caller's current-tree
+    evidence."""
+
+    def __init__(self):
+        self._entries: dict[tuple[str, str], LineageEntry] = {}
+
+    def record(self, file: str, entity: str, origin_sha: str,
+               origin_fingerprint: str) -> LineageEntry:
+        key = (file, entity)
+        ent = self._entries.get(key)
+        if ent is None:
+            ent = LineageEntry(
+                file=file, entity=entity, origin_sha=origin_sha,
+                origin_fingerprint=origin_fingerprint)
+            self._entries[key] = ent
+            return ent
+        if origin_sha != ent.origin_sha:
+            # history ADVANCED: a later topic commit touched this
+            # region (the expected replay pattern). The origin moves
+            # with it and any live proof is VOID — it described the
+            # old origin's region content; region identity must be
+            # re-taken against the new origin fingerprint.
+            ent.origin_sha = origin_sha
+            ent.origin_fingerprint = origin_fingerprint
+            ent.proven_span = None
+            ent.proof_tree_oid = ""
+        # the same origin re-recorded is idempotent — the fingerprint
+        # AT origin is immutable (a differing fingerprint for the same
+        # sha is a caller contradiction; the first recording stands)
+        return ent
+
+    def get(self, file: str, entity: str) -> LineageEntry | None:
+        return self._entries.get((file, entity))
+
+    def prove(self, entry: LineageEntry, tree_oid: str, finder):
+        """Take the correspondence proof against the CURRENT tree:
+        the finder returns (span, fingerprint) for the entity in the
+        current tree text, or None. The proof holds iff the CURRENT
+        fingerprint matches the ORIGIN's (region identity) — and it
+        is tied to this tree OID. A coincidental preimage match at a
+        LATER tree never resurrects an earlier proof. A proof without
+        a tree anchor is refused outright (False, nothing mutated):
+        an empty tree_oid must never silently destroy a live proof
+        taken against a real tree."""
+        if not tree_oid:
+            return False
+        found = finder(entry.file, entry.entity)
+        if found is None:
+            entry.proven_span = None
+            entry.proof_tree_oid = ""
+            return False
+        span, fingerprint = found
+        entry.mapping = (entry.file, span)
+        if fingerprint == entry.origin_fingerprint:
+            entry.proof_tree_oid = tree_oid
+            entry.proven_span = span
+            return True
+        # the region identity FAILED at this tree: any earlier proof
+        # is void — the entry is a mere mapping candidate (S30-53:
+        # a coincidentally-matching name never re-proves)
+        entry.proven_span = None
+        entry.proof_tree_oid = ""
+        return False
+
+    def authority(self, entry: LineageEntry, tree_oid: str) -> str:
+        if entry.proven_span is None or not entry.proof_tree_oid:
+            return CANDIDATE_ONLY   # no live proof anywhere
+        if not entry.fresh_at(tree_oid):
+            return STALE            # was proven; the tree moved
+        return AUTHORITATIVE
+
+    def safe_to_apply(self, entry: LineageEntry, tree_oid: str,
+                      eligibility: "bool | None") -> bool:
+        """THE SECOND GUARD (the law): APPLY/SATISFIED requires BOTH
+        the fresh correspondence proof AND the transport eligibility
+        — a passing eligibility gate alone can NEVER make stale (or
+        unproven) lineage safe."""
+        if eligibility is not True:
+            return False
+        return self.authority(entry, tree_oid) == AUTHORITATIVE
+
+
+# ---------------------------------------------------------------------------
+# M13-3 (S30-54): THE DOWNSTREAM DEPENDENCY MAP — static, per replay
+# position, useful WITHOUT lookahead: which obligations the series has
+# accumulated through C_i (files kept, symbols introduced and not yet
+# removed — deletions end obligations, renames move them) are touched
+# by the REMAINING commits C_{i+1}..C_n. All evidence is ORIGINAL-
+# SERIES (pre-candidate by construction — M13-8's phase law: these
+# are later_commit_touches_topic_* features, never candidate-tree
+# mappings). The evidence vocabulary rides the trichotomy: a touch
+# found is positive evidence (SENSITIVE); absence of evidence is
+# NO_KNOWN_DOWNSTREAM (never "safe" — only that extraction found
+# nothing); an extraction gap anywhere makes untouched regions
+# UNKNOWN (never silently untouched). M13-7 consumes this as a
+# RANKING PREFERENCE (do not gratuitously destroy the continuity a
+# demonstrably dependent later change needs) — the kinds carry
+# strength for M13-4 to weigh (a common-stem mention is weak).
+# ---------------------------------------------------------------------------
+
+#: the downstream marking vocabulary (closed; mirrors the trichotomy)
+SENSITIVE = "SENSITIVE"                      # positive evidence exists
+NO_KNOWN_DOWNSTREAM = "NO_KNOWN_DOWNSTREAM"  # never claims safety
+
+
+def file_region(path: str) -> str:
+    """The obligation region key for a file."""
+    return f"file:{path}"
+
+
+def symbol_region(path: str, name: str) -> str:
+    """The obligation region key for a symbol in a file."""
+    return f"sym:{path}::{name}"
+
+
+@dataclass
+class DownstreamTouch:
+    """One later commit's touch on a current obligation region."""
+
+    later_sha: str
+    kind: str      # file | symbols | rename | mention (closed)
+    evidence: str  # the DependencyEdge label vocabulary
+
+
+@dataclass
+class DownstreamMap:
+    """The obligations at one replay position, marked downstream."""
+
+    commit_sha: str                 # C_i — the replay position's commit
+    regions: list[str]              # the accumulated obligation keys
+    touches: dict[str, list[DownstreamTouch]]  # region -> later touches
+    unknown_later: list[str]        # extraction-UNKNOWN later shas
+    accumulation: str = "OK"        # OK | UNKNOWN (the obligation set
+                                    # itself is a lower bound)
+
+    def sensitivity(self, region: str) -> str:
+        """SENSITIVE (positive evidence) | NO_KNOWN_DOWNSTREAM (the
+        remaining commits show no touch — never a safety claim) |
+        UNKNOWN (an extraction gap could hide a touch). A region
+        outside `regions` is not tracked — the map makes no claim
+        about it (check membership first when the distinction
+        matters)."""
+        if self.touches.get(region):
+            return SENSITIVE
+        if self.unknown_later or self.accumulation == UNKNOWN:
+            return UNKNOWN
+        return NO_KNOWN_DOWNSTREAM
+
+
+def build_downstream_map(plan: SeriesPlan, i: int) -> DownstreamMap:
+    """Build the downstream map at replay position i (0-based index
+    into plan.commits): accumulate the obligations through C_i, then
+    mark each with the later commits that touch it. File touches
+    PROPAGATE to the file's symbol regions (a later body edit of
+    foo needs a.py's structure — the registration's "modifies"
+    shape); a pure CALL adds no symbols, so mentions in the later
+    diff content are their own evidence kind. Static plan facts
+    only — no tree access, no simulation (M13-5 is the dynamic
+    complement)."""
+    if not 0 <= i < len(plan.commits):
+        raise ValueError(
+            f"replay position {i} outside the series "
+            f"(0..{len(plan.commits) - 1})")
+    files_obl: set = set()
+    syms_obl: dict = {}
+    accumulation = "OK"
+    for cf in plan.commits[:i + 1]:
+        if cf.extraction == UNKNOWN:
+            # an UNKNOWN commit may carry PARTIAL rows — the set is a
+            # lower bound; NO_KNOWN_DOWNSTREAM is unsound past it
+            accumulation = UNKNOWN
+        for old, new in cf.renames.items():
+            files_obl.discard(old)
+            files_obl.add(new)
+            moved = syms_obl.pop(old, set())
+            if moved:
+                syms_obl.setdefault(new, set()).update(moved)
+        for f in cf.files:
+            if f not in cf.deleted:
+                files_obl.add(f)
+        for f in cf.deleted:
+            files_obl.discard(f)
+            syms_obl.pop(f, None)
+        for f, names in cf.added_symbols.items():
+            syms_obl.setdefault(f, set()).update(names)
+        for f, names in cf.removed_symbols.items():
+            held = syms_obl.get(f)
+            if held:
+                held.difference_update(names)
+    touches: dict = {}
+    seen: set = set()
+    unknown_later: list[str] = []
+
+    def _touch(region, sha, kind, evidence):
+        if (region, sha, evidence) in seen:
+            return
+        seen.add((region, sha, evidence))
+        touches.setdefault(region, []).append(
+            DownstreamTouch(later_sha=sha, kind=kind, evidence=evidence))
+
+    for cj in plan.commits[i + 1:]:
+        if cj.extraction == UNKNOWN:
+            unknown_later.append(cj.sha)
+            continue
+        # file touches (+ propagation: the file's symbol regions ride
+        # any later edit of the containing file)
+        for f in sorted(files_obl & set(cj.files)):
+            _touch(file_region(f), cj.sha, "file", f"file:{f}")
+            for n in sorted(syms_obl.get(f, ())):
+                _touch(symbol_region(f, n), cj.sha, "file", f"file:{f}")
+        # a later rename takes an obligation file away (old side) or
+        # lands on one (new side) — its symbols ride the move
+        for old, new in cj.renames.items():
+            ev = f"rename:{old}->{new}"
+            if old in files_obl:
+                _touch(file_region(old), cj.sha, "rename", ev)
+                for n in sorted(syms_obl.get(old, ())):
+                    _touch(symbol_region(old, n), cj.sha, "rename", ev)
+            if new in files_obl and new != old:
+                _touch(file_region(new), cj.sha, "rename", ev)
+        # symbol-name coupling (cross-file by design; the label names
+        # BOTH files honestly — the S30-52b law)
+        for f_obl in sorted(syms_obl):
+            for f_j in sorted(set(cj.files)):
+                pair = sorted(syms_obl[f_obl] & (
+                    set(cj.added_symbols.get(f_j, []))
+                    | set(cj.removed_symbols.get(f_j, []))))
+                if pair:
+                    ev = f"symbols:{f_obl}->{f_j}:{','.join(pair)}"
+                    for n in pair:
+                        _touch(symbol_region(f_obl, n), cj.sha,
+                               "symbols", ev)
+        # mentions in the later diff content: a pure CALL (or import)
+        # of an obligation entity adds no symbols — the plan's texts
+        # are the evidence. The containing file is excluded (its own
+        # definitions mention themselves trivially).
+        for f_obl in sorted(syms_obl):
+            for n in sorted(syms_obl[f_obl]):
+                if len(n) < 2:
+                    continue
+                pat = re.compile(rf"\b{re.escape(n)}\b")
+                for f_j, text in sorted(cj.texts.items()):
+                    if f_j == f_obl:
+                        continue
+                    if pat.search(text):
+                        _touch(symbol_region(f_obl, n), cj.sha,
+                               "mention", f"mention:{n} in {f_j}")
+        # module-stem mentions (an import of the obligation's module) —
+        # WEAK evidence (common stems match anything); M13-4 weighs it
+        for f_obl in sorted(files_obl):
+            stem = f_obl.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            if len(stem) < 2:
+                continue
+            pat = re.compile(rf"\b{re.escape(stem)}\b")
+            for f_j, text in sorted(cj.texts.items()):
+                if f_j == f_obl:
+                    continue
+                if pat.search(text):
+                    _touch(file_region(f_obl), cj.sha, "mention",
+                           f"mention:{stem} in {f_j}")
+    regions = sorted(
+        [file_region(f) for f in files_obl]
+        + [symbol_region(f, n) for f, ns in syms_obl.items() for n in ns])
+    return DownstreamMap(
+        commit_sha=plan.commits[i].sha, regions=regions, touches=touches,
+        unknown_later=unknown_later, accumulation=accumulation)
