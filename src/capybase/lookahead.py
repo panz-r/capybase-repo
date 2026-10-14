@@ -153,10 +153,6 @@ class _Scratch:
                 "allowlist — the side-effect boundary refuses it")
         if budget is not None:
             budget.spend()
-        env = {k: v for k, v in os.environ.items()
-               if k not in _STRIPPED_ENV}
-        env["LC_ALL"] = "C"
-        env["LANG"] = "C"
         return subprocess.run(
             ["git",
              "-c", f"core.hooksPath={self._hooks}",
@@ -164,20 +160,34 @@ class _Scratch:
              "-c", "core.fileMode=false",
              *args],
             cwd=self.path, capture_output=True,
-            check=False, input=input_bytes, env=env)
+            check=False, input=input_bytes, env=plumbing_env())
 
     def close(self):
         shutil.rmtree(self.path, ignore_errors=True)
 
 
-#: environment keys never passed through to the scratch's git — the
-#: scratch's context is FULLY determined by its cwd and the -c flags
+#: environment keys never passed through to capybase's git — the
+#: command's context is FULLY determined by its cwd and the -c flags
 _STRIPPED_ENV = frozenset({
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_COMMON_DIR",
     "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 })
+
+
+def plumbing_env() -> dict:
+    """The pinned, context-scrubbed environment for capybase's git
+    invocations (ONE source of truth — the escalation snapshot's
+    capture shares it): LC_ALL/LANG=C for deterministic parsable
+    diagnostics, and the git-context variables stripped so a
+    planted environment can never redirect a command at another
+    repository."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in _STRIPPED_ENV}
+    env["LC_ALL"] = "C"
+    env["LANG"] = "C"
+    return env
 
 
 def _text(raw: bytes) -> str:
