@@ -3039,11 +3039,89 @@ superseded  — the compiling side already provides the same behavior, deleted t
 {_json_decision_footer('{"verdict": "keep" or "superseded", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
 
 
+def _side_failure_block(side_failures) -> str:
+    """S30-43(b): render the sides' own validation failures for the
+    adjudicator — 0046's endorsement reasoned about compile necessity
+    BLIND, and 0012's replayed side carried a known duplicate-method
+    hard failure the prompt never saw. Compact, capped, honest when
+    absent."""
+    if not side_failures:
+        return ""
+    parts = []
+    for side in ("current", "replayed"):
+        msgs = [str(m)[:120] for m in (side_failures.get(side) or [])[:3]]
+        if msgs:
+            parts.append(
+                f"NOTE — the {side.upper()} side itself fails our "
+                "validators standalone:\n" + "\n".join(
+                    f"  - {m}" for m in msgs))
+    return ("\n\n".join(parts) + "\n\n" if parts else "")
+
+
+def _flip_dup_eradication(language, text, failures):
+    """S30-43(a): one deterministic repair for a flip whose side fails
+    on DUPLICATE DEFINITIONS — cut the later duplicate blocks (keep the
+    first), masked-brace extents; the verify re-run is the rail (the
+    duplicate check + syntax both re-fire). Detection reuses the
+    validator's own finder (structural.duplicate_definitions). Returns
+    the repaired text or None."""
+    if language not in ("c", "cpp", "c++", "rust"):
+        return None
+    if not any("defined more than once" in str(
+            getattr(f, "message", "") or "") for f in (failures or [])):
+        return None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        from capybase.adapters import structural
+        from capybase.verification import _mask_strings_and_comments
+    except Exception:  # noqa: BLE001
+        return None
+    if not structural.is_available(language):
+        return None
+    dupes = structural.duplicate_definitions(text, language)
+    if not dupes:
+        return None
+    lines = text.splitlines()
+    masked = _mask_strings_and_comments(text, language).splitlines()
+    cuts: list[tuple[int, int]] = []
+    for _kind, _name, starts in dupes:
+        for ln in starts[1:]:  # keep the FIRST occurrence
+            i = ln - 1
+            if not (0 <= i < len(lines)):
+                continue
+            depth, opened, j = 0, False, i
+            while j < len(lines):
+                mline = masked[j] if j < len(masked) else ""
+                depth += mline.count("{") - mline.count("}")
+                if "{" in mline:
+                    opened = True
+                if opened and depth <= 0:
+                    break
+                if not opened and (";" in mline or (j > i
+                                                   and not mline.strip())):
+                    break
+                j += 1
+            cuts.append((i, min(j, len(lines) - 1)))
+    if not cuts:
+        return None
+    out = list(lines)
+    for i, j in sorted(cuts, reverse=True):
+        if j + 1 < len(out) and not out[j + 1].strip():
+            j += 1
+        del out[i:j + 1]
+    repaired = "\n".join(out)
+    if repaired and not repaired.endswith("\n"):
+        repaired += "\n"
+    return repaired if repaired != text else None
+
+
 def _whole_side_repair_prompt_both(
     path: str,
     language: str | None,
     base_text: str,
     sides: dict[str, str],
+    side_failures: "dict[str, list[str]] | None" = None,
 ) -> str:
     """Both pristine sides compile, the spliced merge does not — pick or decline.
 
@@ -3070,6 +3148,7 @@ REPLAYED — the commit being replayed on top of current. Its changes vs BASE:
 {_clip_side_diff(base_text, sides.get("replayed", ""))}
 ```
 
+{_side_failure_block(side_failures)}
 Decide the correct outcome:
 
 current     — the correct merge is CURRENT's file verbatim; REPLAYED's changes are superseded (already provided, cosmetic, or touching deleted code).
@@ -17078,10 +17157,18 @@ class Orchestrator:
             # verbatim is a silent drop of the other side's rewrite
             # (sea-orm-0027). LLM-gated rejection — escalate only when the
             # dropped side is adjudicated not-superseded.
-            if self._check_side_collapse(path, language, units, buffer,
-                                         result, accepted=accepted):
+            _sc = self._check_side_collapse(path, language, units,
+                                            buffer, result,
+                                            accepted=accepted)
+            if _sc is True:
                 self._reconcile_and_record(result)
                 return result
+            if isinstance(_sc, tuple) and _sc and _sc[0] == "flip":
+                # S30-42(a): the both-rewrite adjudication flipped the
+                # file to the other pristine side — stage the flip in
+                # place of the wrong-side take.
+                accepted, buffer = _sc[1], _sc[2]
+                accepted_by_path[path] = accepted
             # S28-173(1): post-splice preservation telemetry — the
             # deterministic accept path has no rescue arm downstream of
             # this point (the floor and deletion-respect checks above are
@@ -26117,6 +26204,30 @@ class Orchestrator:
             step_index=self.step,
             path=path,
         )
+        # M12-4 step 2: THE MINIMAL-CHANGE SHADOW — the accepted
+        # buffer's scorer numbers against the two source histories,
+        # journaled for the offline tie-break evaluation ONLY. Never a
+        # runtime ranking (the accept decision above is already made),
+        # never oracle-aware; best-effort on the stage sides.
+        if getattr(getattr(self.config, "future", None),
+                   "enable_minimal_change_shadow", False):
+            try:
+                _mc_ts = _true_stage_sides(self.git, path)
+                if _mc_ts:
+                    _mc_sides, _mc_base = _mc_ts
+                    from capybase.merge_intent import (
+                        minimal_change_score as _mcs,
+                    )
+                    _mc = _mcs(buffer,
+                               _mc_sides.get("current", ""),
+                               _mc_sides.get("replayed", ""))
+                    if _mc["source_reuse"] is not None:
+                        self.journal.emit(
+                            "minimal_change_shadow",
+                            {"path": path, **_mc},
+                            step_index=self.step, path=path)
+            except Exception:  # noqa: BLE001 — the shadow never blocks
+                pass
         # M12-5b review (S30-38b): a floor trip blocks ONE acceptance
         # attempt, it is not a terminal verdict — the unit loop may
         # recover and re-reach this write with a real buffer (the
@@ -26702,6 +26813,148 @@ class Orchestrator:
         )
         return [(unit, cand)]
 
+    def _both_rewrite_take_gate(
+        self, path: str, language: str | None, buffer: str,
+        accepted: list,
+    ) -> "tuple | bool | None":
+        """S30-42(a): adjudicate a designed one-side take on a
+        both-rewrite shape. Returns False (keep the take — endorsed,
+        neither, unadjudicable, or the shape does not apply), or a
+        FLIP tuple ("flip", new_accepted, new_buffer) when the
+        adjudicator confidently picks the OTHER side and it verifies
+        whole-file. ONE model request, only on the both-rewrite shape;
+        journals every outcome. Never escalates (the conservative
+        direction — a declined gate keeps the S28-163 status quo)."""
+        try:
+            staged = _true_stage_sides(self.git, path)
+        except Exception:  # noqa: BLE001 — infra never blocks the take
+            staged = None
+        if not staged:
+            return None
+        sides, base_text = staged
+        cur = sides.get("current", "") or ""
+        rep = sides.get("replayed", "") or ""
+        if not cur.strip() or not rep.strip():
+            return None
+        from capybase.merge_intent import (
+            FULL_FILE_ASYMMETRY_RATIO,
+            full_file_context as _ffc,
+        )
+        ctx = _ffc(base_text, cur, rep)
+        if (ctx["churn_ratio"] >= FULL_FILE_ASYMMETRY_RATIO
+                or ctx["current_churn"] < 5
+                or ctx["replayed_churn"] < 5):
+            return None  # the inert/cosmetic shapes: exemption unchanged
+        # `taken` by direct containment — NOT _detect_side_collapse
+        # (its >= 25%-of-base rewrite-mass floor is the SILENT-drop
+        # guard's risk model; the designed take is already known
+        # designed, and the S30-41 class includes small-both-rewrite
+        # files — tokio-0046: churns 9/13 — that the detector's floor
+        # would never route here).
+        def _brt_lset(t: str) -> set:
+            return {"".join(ln.split()) for ln in t.splitlines()
+                    if ln.strip()}
+        _buf, _cs, _rs = _brt_lset(buffer), _brt_lset(cur), _brt_lset(rep)
+        if not _buf:
+            return None
+        _in_cur = len(_buf & _cs) / len(_buf)
+        _in_rep = len(_buf & _rs) / len(_buf)
+        if _in_cur >= 0.9 and _in_cur >= _in_rep:
+            taken = "current"
+        elif _in_rep >= 0.9:
+            taken = "replayed"
+        else:
+            return None
+        # S30-43(b): THE ADJUDICATOR'S EVIDENCE — verify BOTH sides up
+        # front and hand the failures to the prompt (0046's endorsement
+        # reasoned about compile necessity blind; 0012's replayed side
+        # carried a known duplicate-method failure the prompt never saw).
+        _orig_for_verify = (accepted[0][0].original_worktree_text
+                            if accepted else base_text)
+        side_failures: dict[str, list[str]] = {}
+        for _sf_side, _sf_text in sides.items():
+            if not _sf_text.strip():
+                continue
+            _sf_val = self.verification.verify_file(
+                path, language, _orig_for_verify, [],
+                repo_root=str(self.git.repo), whole_text=_sf_text,
+                pristine_side_texts=[_sf_text])
+            side_failures[_sf_side] = [
+                str(getattr(f, "message", "") or "")
+                for f in (_sf_val.hard_failures or [])][:3] or [
+                    "passes validation standalone"]
+        adj = self._adjudicate_whole_side_pick(
+            path, language, base_text, sides,
+            side_failures=side_failures)
+        outcome = "kept"
+        if adj is None or float(adj.get("confidence", 0.0)) < 0.70:
+            outcome = "kept"  # unadjudicable / low confidence
+        elif adj["choice"] == taken:
+            outcome = "endorsed"
+        elif adj["choice"] in ("current", "replayed"):
+            other = adj["choice"]
+            other_text = sides[other]
+            val = self.verification.verify_file(
+                path, language, _orig_for_verify, [],
+                repo_root=str(self.git.repo), whole_text=other_text,
+                pristine_side_texts=[other_text])
+            if not (val.passed
+                    and getattr(val, "resolved_text", None) is None):
+                # S30-43(a): THE FLIP-RESCUE — one deterministic repair
+                # round over the other side as the substrate (0012: the
+                # duplicate-method the human's oracle removed); the
+                # verify re-run is the rail.
+                _repaired = _flip_dup_eradication(
+                    language, other_text, val.hard_failures)
+                if _repaired is not None:
+                    # the event fires on the REPAIR'S PRODUCTION (a
+                    # repair that ran and still failed the re-verify
+                    # must be visible — S30-43b; the outcome rides the
+                    # flip/decline events)
+                    self.journal.emit(
+                        "side_collapse_flip_repaired",
+                        {"to": other, "repair": "dup_eradication"},
+                        step_index=self.step, path=path)
+                    _rv = self.verification.verify_file(
+                        path, language, _orig_for_verify, [],
+                        repo_root=str(self.git.repo),
+                        whole_text=_repaired,
+                        pristine_side_texts=[other_text])
+                    if _rv.passed and getattr(
+                            _rv, "resolved_text", None) is None:
+                        other_text, val = _repaired, _rv
+            if val.passed and getattr(val, "resolved_text", None) is None:
+                from capybase.conflict_model import CandidateResolution
+                wf_unit = accepted[0][0].model_copy(
+                    update={"marker_span": None,
+                            "unit_kind": "whole_file"})
+                wf_cand = CandidateResolution(
+                    candidate_id=f"{path}:side_flip:{other}",
+                    unit_id=wf_unit.unit_id,
+                    model_name="side_collapse_gate",
+                    resolved_text=other_text,
+                    prompt_version="side-flip.v1",
+                    provenance="deterministic_side_flip_adjudicated",
+                    self_reported_confidence=float(adj["confidence"]),
+                    explanation=f"both-rewrite adjudication: {adj['reason']}",
+                )
+                self.journal.emit(
+                    "side_collapse_flipped",
+                    {"from": taken, "to": other,
+                     "adjudication": adj},
+                    step_index=self.step, path=path)
+                return ("flip", [(wf_unit, wf_cand)], other_text)
+            outcome = "flip_declined_verify"
+        else:
+            outcome = "kept_neither"
+        self.journal.emit(
+            "side_collapse_adjudicated",
+            {"shape": "both_rewrite", "taken": taken,
+             "churn_ratio": round(ctx["churn_ratio"], 3),
+             "adjudication": adj, "outcome": outcome},
+            step_index=self.step, path=path)
+        return None
+
     def _check_side_collapse(
         self,
         path: str,
@@ -26759,6 +27012,33 @@ class Orchestrator:
                 str(getattr(c, "provenance", "") or "")
                 .startswith("deterministic_source")
                 for _u, c in _acc):
+            # S30-42(a): THE BOTH-REWRITE ADJUDICATION GATE — a
+            # designed one-side take landing on a BOTH-REWRITE shape
+            # (churn_ratio below the asymmetry bar, both sides with
+            # real churn — where a one-side take drops real work)
+            # gets ONE whole-side adjudication (the shared prompt:
+            # accept / flip / neither at >= 0.70 confidence). The
+            # inert-side shapes keep the exemption untouched (the
+            # 79-case woven band's protection — the asymmetry signal
+            # already separates them). The deterministic wrong-take
+            # class (S30-41: per-unit compile validation cannot see
+            # intent; 0012/0046 reproduced their s29 wrong sims to
+            # four decimals) is exactly this shape.
+            if getattr(getattr(self.config, "future", None),
+                       "enable_side_choice_adjudication", False):
+                # the latch: ONE adjudication per path per session —
+                # repair-loop re-entry must not re-bill a verdict the
+                # unchanged sides cannot change (S30-42b).
+                _latched = getattr(self, "_side_choice_adjudicated", None)
+                if _latched is None:
+                    _latched = set()
+                    self._side_choice_adjudicated = _latched
+                if path not in _latched:
+                    _latched.add(path)
+                    _flip = self._both_rewrite_take_gate(
+                        path, language, buffer, _acc)
+                    if _flip is not None:
+                        return _flip
             self.journal.emit(
                 "side_collapse_designed",
                 {"accepted": len(_acc),
@@ -27241,6 +27521,38 @@ class Orchestrator:
             return [(unit, cand)], text, val
         return None
 
+    def _adjudicate_whole_side_pick(
+        self, path: str, language: str | None,
+        base_text: str, sides: dict,
+        side_failures: "dict[str, list[str]] | None" = None,
+    ) -> "dict | None":
+        """S30-42: ONE whole-side adjudication — the existing
+        both-sides prompt (current/replayed/neither + confidence),
+        shared by the whole-side-repair rung and the side-collapse
+        both-rewrite gate so the two never drift. Returns
+        {choice, confidence, reason} or None (unparseable/absent/no
+        endpoint)."""
+        import json as _adj_json
+
+        try:
+            prompt = _whole_side_repair_prompt_both(
+                path, language, base_text, sides,
+                side_failures=side_failures)
+            resp = self.resolution_engine.raw_complete(
+                prompt, json_mode=True,
+                max_tokens=max(
+                    2048, self.resolution_engine.config.max_tokens))
+            raw = resp.text if hasattr(resp, "text") else str(resp)
+            parsed = _adj_json.loads(raw)
+            return {
+                "choice": str(parsed.get("choice", "")).strip().lower(),
+                "confidence": round(_safe_conf(
+                    parsed.get("confidence")), 2),
+                "reason": str(parsed.get("reason", ""))[:200],
+            }
+        except Exception:
+            return None
+
     def _try_whole_side_repair_rung(
         self,
         path: str,
@@ -27393,28 +27705,31 @@ class Orchestrator:
             # work, so the adjudication gets an explicit "neither"
             # escape and must be confident (the woven class must keep
             # its CEGIS repair).
-            import json as _wsr_json
-
-            try:
-                prompt = _whole_side_repair_prompt_both(
-                    path, language, base_text, sides)
-                resp = self.resolution_engine.raw_complete(
-                    prompt, json_mode=True,
-                    max_tokens=max(
-                        2048, self.resolution_engine.config.max_tokens))
-                raw = resp.text if hasattr(resp, "text") else str(resp)
-                parsed = _wsr_json.loads(raw)
-                _choice = str(parsed.get("choice", "")).strip().lower()
-                _conf = _safe_conf(parsed.get("confidence"))
-                adj_info = {
-                    "choice": _choice,
-                    "confidence": round(_conf, 2),
-                    "reason": str(parsed.get("reason", ""))[:200],
-                }
+            adj_info = self._adjudicate_whole_side_pick(
+                path, language, base_text, sides)
+            if adj_info is not None:
+                _choice = adj_info["choice"]
+                _conf = float(adj_info["confidence"])
                 if _choice in ("current", "replayed") and _conf >= 0.70:
                     choice, via = _choice, "repair_adjudication"
-            except Exception:
-                adj_info = None
+                # S30-42(b): THE ABSTENTION-HANDOFF GUARD — a confident
+                # `neither` (the semantic layer saying NO side is right,
+                # at >= 0.70 — duckdb-0094's live specimen said it at
+                # 1.0) BINDS the exhaustion arms: the side-takeover
+                # rescue declines for this path, so a proximity
+                # heuristic can never override a semantic verdict.
+                if (_choice == "neither" and _conf >= 0.70
+                        and getattr(getattr(self.config, "future", None),
+                                    "enable_side_choice_adjudication",
+                                    False)):
+                    # keyed by path -> STEP: a later step's re-conflict
+                    # of the same path is NEW content — a stale neither
+                    # must not bind it (S30-42b).
+                    _neither = getattr(self, "_wsr_neither_paths", None)
+                    if _neither is None:
+                        _neither = {}
+                        self._wsr_neither_paths = _neither
+                    _neither[path] = self.step
             self.journal.emit(
                 "whole_side_repair_adjudication",
                 {"branch": "both_compile", "adjudication": adj_info,
@@ -27526,6 +27841,24 @@ class Orchestrator:
                     step_index=self.step, path=path,
                 )
                 return None
+        # S30-42(b): THE ABSTENTION-HANDOFF GUARD — a confident
+        # `neither` from the whole-side adjudication BINDS: no side
+        # substitution after the semantic layer said no side is right
+        # (duckdb-0094's specimen: a confidence-1.0 neither, then this
+        # rescue took a side on nearest_side with zero-duration vacuous
+        # probes). The woven attempt's buffer stands — the honest
+        # terminal — never a heuristic override of a semantic verdict.
+        _neither_paths = getattr(self, "_wsr_neither_paths", None)
+        if (_neither_paths
+                and _neither_paths.get(path) == self.step
+                and getattr(getattr(self.config, "future", None),
+                            "enable_side_choice_adjudication", False)):
+            self.journal.emit(
+                "side_takeover_rescue_declined",
+                {"reason": "adjudicated_neither"},
+                step_index=self.step, path=path,
+            )
+            return None
         try:
             ts = _true_stage_sides(self.git, path)
         except Exception:

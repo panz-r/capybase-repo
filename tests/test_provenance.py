@@ -76,6 +76,7 @@ def test_provenance_values_match_spec():
         "deterministic_source_replayed_only_stage",
         "deterministic_wholesale_floor_current",
         "deterministic_wholesale_floor_replayed",
+            "deterministic_side_flip_adjudicated",
         "deterministic_source_cur_rep",
         "deterministic_source_rep_cur",
         "deterministic_source_shared",

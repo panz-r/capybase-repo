@@ -551,7 +551,8 @@ def fold_analysis(root: Path, *,
         flights, {"routing_v1_shadow", "mechanism_attempt",
                   "stop_decision", "session_started",
                   "semantic_assurance_shadow",
-                  "counterfactual_shadow"})
+                  "counterfactual_shadow",
+                  "minimal_change_shadow"})
 
     # -- verdicts (results.json; the runner's own census) --
     results = json.loads((root / "results.json").read_text())
@@ -638,6 +639,44 @@ def fold_analysis(root: Path, *,
     # -- the shared partition/waste fold (reused verbatim) --
     harvest = fold_harvest_report([flights])
 
+    # M12-4 step 2: the minimal-change shadow census (the offline
+    # tie-break evaluation's instrument — reuse/unsupported/lean over
+    # the accepted buffers; NEVER a runtime ranking).
+    mc_rows = [e.get("payload") or {} for e in events
+               if e.get("event_type") == "minimal_change_shadow"]
+    mc_reuse = sorted(r["source_reuse"] for r in mc_rows
+                      if isinstance(r.get("source_reuse"), (int, float)))
+    mc_unsup = sorted(r["unsupported"] for r in mc_rows
+                      if isinstance(r.get("unsupported"), (int, float)))
+    _med = lambda xs: (xs[len(xs) // 2]
+                       if xs else None)
+    mc_lean = {"current": 0, "replayed": 0, "mixed": 0}
+    mc_lean_by_verdict: dict = {}
+    for ev in events:
+        if ev.get("event_type") != "minimal_change_shadow":
+            continue
+        r = ev.get("payload") or {}
+        c, p = r.get("reuse_current"), r.get("reuse_replayed")
+        if not isinstance(c, (int, float)) or \
+                not isinstance(p, (int, float)):
+            continue
+        if c >= 0.9 and c - p >= 0.5:
+            lean = "current"
+        elif p >= 0.9 and p - c >= 0.5:
+            lean = "replayed"
+        else:
+            lean = "mixed"
+        mc_lean[lean] += 1
+        # the evaluative join (S30-44b): the lean of the ACCEPTED
+        # buffer per verdict band — the offline tie-break evaluation's
+        # question (does the NEAR band lean differently than PASS?).
+        cid = session_to_case.get(str(ev.get("session_id") or ""))
+        if cid and cid in case_verdicts:
+            band = mc_lean_by_verdict.setdefault(
+                case_verdicts[cid],
+                {"current": 0, "replayed": 0, "mixed": 0})
+            band[lean] += 1
+
     # M12-3: the resolution-distance census (the two-axis table).
     # The budget-stop shapes name a bounded unit only in the journal
     # (the stop_decision event carries path + unit_id at the event
@@ -669,6 +708,16 @@ def fold_analysis(root: Path, *,
         "resolution_distance": {
             "census": dict(sorted(distance_census.items())),
             "rows": distance_rows,
+        },
+        "minimal_change": {
+            "events": len(mc_rows),
+            "median_reuse": _med(mc_reuse),
+            "median_unsupported": _med(mc_unsup),
+            "unsupported_over_20pct": sum(1 for x in mc_unsup
+                                          if x > 0.2),
+            "lean": mc_lean,
+            "lean_by_verdict": dict(sorted(
+                mc_lean_by_verdict.items())),
         },
         "verdicts": {
             "total": len(results), "census": verdicts,
@@ -736,6 +785,14 @@ def render_report(a: dict) -> str:
         L.append("== RESOLUTION DISTANCE (M12-3) ==")
         for k, n in dist["census"].items():
             L.append(f"   {k:<28} {n}")
+    mc = a.get("minimal_change") or {}
+    if mc.get("events"):
+        L.append("== MINIMAL-CHANGE SHADOW (M12-4) ==")
+        L.append(f"   events {mc['events']}  median reuse "
+                 f"{mc['median_reuse']}  median unsupported "
+                 f"{mc['median_unsupported']}  "
+                 f"unsupported>20% {mc['unsupported_over_20pct']}")
+        L.append(f"   lean {mc['lean']}")
     g = a["promotion_gate"]
     L.append("== PROMOTION GATE ==")
     L.append(f"selection points {g['selection_points']}  "

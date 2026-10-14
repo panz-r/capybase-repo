@@ -1715,6 +1715,10 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # (the sqlite-0103/php-0148 class: empty/alien buffers that
     # "compiled" through per-file gates, s29).
     cfg.future.enable_scaffold_floor = True
+    # S30-42: the side-choice adjudication armed for the live harness.
+    cfg.future.enable_side_choice_adjudication = True
+    # M12-4 step 2: the minimal-change shadow armed for the live harness.
+    cfg.future.enable_minimal_change_shadow = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's

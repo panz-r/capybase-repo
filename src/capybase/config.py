@@ -1113,6 +1113,25 @@ class FutureConfig(BaseModel):
     # the conflicted original, and escalates. Default OFF, armed in
     # the live harness.
     enable_scaffold_floor: bool = False
+    # S30-42: THE SIDE-CHOICE ADJUDICATION — (a) a designed one-side
+    # take on a BOTH-REWRITE shape (churn_ratio below the asymmetry
+    # bar, both sides with real churn) gets ONE whole-side
+    # adjudication (the shared prompt: accept / flip / neither at
+    # >= 0.70; the flip substitutes and verifies the other pristine
+    # side); inert-side shapes keep the designed-take exemption (the
+    # 79-case woven band). (b) THE ABSTENTION-HANDOFF GUARD — a
+    # confident `neither` BINDS the exhaustion arms (no nearest_side
+    # substitution after the semantic layer said no side is right;
+    # duckdb-0094: a confidence-1.0 neither overridden by a
+    # zero-evidence heuristic). Default OFF, armed in the live
+    # harness.
+    enable_side_choice_adjudication: bool = False
+    # M12-4 step 2: THE MINIMAL-CHANGE SHADOW — the accepted buffer's
+    # scorer numbers (source_reuse / unsupported / token_grounding /
+    # the lean pair) journaled at the accept funnel for the OFFLINE
+    # tie-break evaluation only. Never a runtime ranking; never
+    # oracle-aware. Default OFF, armed in the live harness.
+    enable_minimal_change_shadow: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.

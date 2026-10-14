@@ -152,6 +152,10 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "deterministic_source_replayed_only_fallback": SafetyClass.POLICY,
     "deterministic_wholesale_floor_current": SafetyClass.POLICY,
     "deterministic_wholesale_floor_replayed": SafetyClass.POLICY,
+    # S30-42: the both-rewrite adjudication flip — the other pristine
+    # side substituted whole-file after a >= 0.70 adjudication and a
+    # passing whole-file verify (a policy-grade deterministic take).
+    "deterministic_side_flip_adjudicated": SafetyClass.POLICY,
     "test_gated_side": SafetyClass.POLICY,
     # S28-139: the model chooses the ORDER among valid arrangements of
     # verbatim side blocks — a policy choice, not a transplant.

@@ -631,6 +631,47 @@ def scaffold_presence(conflict_text: str, output_text: str) -> "float | None":
     return kept / len(set(scaffold))
 
 
+def minimal_change_score(
+    candidate_text: str, current_text: str, replayed_text: str,
+) -> dict:
+    """M12-4: the minimal-change ranking's scorer — SHADOW ONLY, never
+    a runtime ranking and never oracle-aware. Given a candidate and
+    the two source histories, the registered signals as deterministic
+    numbers: ``source_reuse`` (the share of the candidate's nonblank
+    lines present in EITHER side — maximize exact source-chunk reuse);
+    ``unsupported`` (the share present in NEITHER side — minimize
+    edits outside the source histories; a hallucinated rewrite scores
+    ~1.0); ``token_grounding`` (the token-set analogue — prefer
+    expressions already present in either branch); and the LEAN PAIR
+    ``reuse_current``/``reuse_replayed`` (the per-side shares — the
+    style signal: a take scores ~1.0 on one side, a weave mixes).
+    Whitespace-normalized line sets and token sets, the house
+    conventions. TIE-BREAKING ONLY by law: these numbers may never
+    beat obligation-correctness (S30-42's adjudication owns the side
+    question; this owns nothing at runtime)."""
+    def _lset(x: str) -> set:
+        return {"".join(ln.split()) for ln in (x or "").splitlines()
+                if ln.strip()}
+    cand, cur, rep = _lset(candidate_text), _lset(current_text), \
+        _lset(replayed_text)
+    both = cur | rep
+    out = {"source_reuse": None, "unsupported": None,
+           "token_grounding": None, "reuse_current": None,
+           "reuse_replayed": None}
+    if not cand:
+        return out
+    out["source_reuse"] = round(len(cand & both) / len(cand), 4)
+    out["unsupported"] = round(len(cand - both) / len(cand), 4)
+    tc = set((candidate_text or "").split())
+    tb = set((current_text or "").split()) | \
+        set((replayed_text or "").split())
+    out["token_grounding"] = (
+        round(len(tc & tb) / len(tc), 4) if tc else None)
+    out["reuse_current"] = round(len(cand & cur) / len(cand), 4)
+    out["reuse_replayed"] = round(len(cand & rep) / len(cand), 4)
+    return out
+
+
 def full_file_context(base_text: str, current_text: str, replayed_text: str) -> dict:
     """Whole-file three-way shape summary, for stamping on every unit.
 
