@@ -1,0 +1,195 @@
+"""M13-11 (S30-62): THE SeriesCounterexample — a NON-CURRENT-
+CORRECTNESS evidence class on the fabric: the later failure,
+recorded where it happened and retrievable when the earlier
+realization it implicates is reconsidered. (Distinct from the s29
+CEGIS counterexample machinery in capybase/counterexample.py —
+that one carries witness/reproducer evidence for SA6; this one
+carries SERIES evidence for reconsideration.)
+
+CONTENT: the originating commit (where the failure occurred), the
+failure family (the caller's funnel vocabulary), the witness (root
+diagnostics / residual / semantic witness), the implicated symbols
+/ regions / obligations, the dependency path back to the earlier
+commits (evidence-backed DEPENDENT edges, traced via the
+attribution graph — CALLER-SUPPLIED: the trace names the earlier
+endpoint only the caller knows; an UNTRACED failure implicates
+nothing and refuses to record), and freshness fingerprints for
+staleness checking at consumption.
+
+THE MAY / MAY-NEVER LAW (structural): a counterexample MAY say
+"this earlier locally valid realization led to a series dead end
+under the observed path" — the statement is generated on every
+record, never caller-composed. It may NEVER retroactively mark
+that realization locally invalid or satisfy/override an earlier
+replay obligation: the dataclass carries NO validity field and
+the store exposes NO invalidate/satisfy/override method — the
+vocabulary to do so does not exist (pinned on the public surface).
+
+BOUNDED VIEWS for the five registered purposes (ranking, replay
+planning, deterministic repair, CEGIS feedback, model context) —
+each purpose its own projection with its own witness bound; model
+context truncates hardest. An unrecognized purpose refuses.
+
+The counterexample id is content-addressed (deterministic);
+re-recording the same content is idempotent.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+
+#: the view purposes (closed)
+RANKING = "ranking"
+REPLAY_PLANNING = "replay_planning"
+REPAIR = "repair"
+CEGIS = "cegis"
+MODEL_CONTEXT = "model_context"
+
+_PURPOSES = (RANKING, REPLAY_PLANNING, REPAIR, CEGIS, MODEL_CONTEXT)
+
+#: per-purpose witness bounds (model context truncates hardest)
+_VIEW_WITNESS_BOUNDS = {
+    RANKING: 0,            # excluded — counts and family only
+    REPLAY_PLANNING: 0,    # excluded — the path and fingerprints
+    REPAIR: 2000,
+    CEGIS: 2000,
+    MODEL_CONTEXT: 400,
+}
+
+#: THE ALLOWED CLAIM — generated, never caller-composed
+DEAD_END_STATEMENT = (
+    "this earlier locally valid realization led to a series dead "
+    "end under the observed path")
+
+
+@dataclass
+class SeriesCounterexample:
+    """The later failure as series-level evidence."""
+
+    originating_commit: str        # where the failure occurred
+    failure_family: str            # the caller's funnel vocabulary
+    witness: str                   # root diagnostics / residual /
+                                   # semantic witness
+    dependency_path: list = field(default_factory=list)
+    # [(later, earlier, evidence), ...] — evidence-backed DEPENDENT
+    # edges, traced back to the implicated earlier commits
+    implicated_regions: list = field(default_factory=list)
+    implicated_symbols: list = field(default_factory=list)
+    fingerprints: dict = field(default_factory=dict)
+    # e.g. {"origin_tree": <oid>, "path_heads": {...}}
+    counterexample_id: str = ""
+    statement: str = ""
+
+    def finalize(self) -> "SeriesCounterexample":
+        """Stamp the content-addressed id and the allowed claim."""
+        material = "|".join((
+            self.originating_commit, self.failure_family,
+            self.witness,
+            ",".join(self.implicated_regions),
+            ",".join(self.implicated_symbols),
+            "->".join(f"{l}->{e}" for l, e, _
+                      in self.dependency_path),
+            repr(sorted(self.fingerprints.items()))))
+        self.counterexample_id = hashlib.sha256(
+            material.encode()).hexdigest()[:16]
+        self.statement = DEAD_END_STATEMENT
+        return self
+
+
+class CounterexampleFabric:
+    """The fabric seat: record where it happened, retrieve where it
+    implicates. Exposes NO API that could invalidate a realization
+    or satisfy/override a replay obligation — the vocabulary to do
+    so does not exist here."""
+
+    def __init__(self):
+        self._all: list[SeriesCounterexample] = []
+        self._by_id: dict = {}
+        self._by_implicated: dict = {}
+
+    def record(self, counterexample: SeriesCounterexample
+               ) -> SeriesCounterexample:
+        """Index the counterexample under every earlier commit its
+        CALLER-SUPPLIED dependency path implicates. An UNTRACED
+        counterexample (empty path) refuses: it implicates nothing
+        and serves no reconsideration. The id and the statement are
+        GENERATED — caller-supplied values refuse (a composed
+        statement could violate the may-law; a spoofed id could
+        silently collide). The store keeps a DEFENSIVE COPY: the
+        caller's object may be mutated freely after recording
+        without desynchronizing the index."""
+        if counterexample.counterexample_id or counterexample.statement:
+            raise ValueError(
+                "counterexample_id and statement are GENERATED — "
+                "supply the content only")
+        ce = counterexample.finalize()
+        if not ce.dependency_path:
+            raise ValueError(
+                "an untraced counterexample implicates nothing — "
+                "the dependency path to the earlier realization is "
+                "required at record time")
+        existing = self._by_id.get(ce.counterexample_id)
+        if existing is not None:
+            return existing      # idempotent: same content, same
+                                 # counterexample
+        stored = SeriesCounterexample(
+            originating_commit=ce.originating_commit,
+            failure_family=ce.failure_family,
+            witness=ce.witness,
+            dependency_path=[(l, e, list(ev))
+                             for l, e, ev in ce.dependency_path],
+            implicated_regions=list(ce.implicated_regions),
+            implicated_symbols=list(ce.implicated_symbols),
+            fingerprints=dict(ce.fingerprints),
+            counterexample_id=ce.counterexample_id,
+            statement=ce.statement)
+        self._all.append(stored)
+        self._by_id[stored.counterexample_id] = stored
+        for _, earlier, _ in stored.dependency_path:
+            self._by_implicated.setdefault(earlier, []).append(stored)
+        return stored
+
+    def for_reconsideration(self, item_sha: str) -> tuple:
+        """THE AVAILABILITY LAW: the counterexamples available when
+        this earlier item is reconsidered — exactly those whose
+        dependency path implicates it."""
+        return tuple(self._by_implicated.get(item_sha, ()))
+
+    def view(self, counterexample: SeriesCounterexample,
+             purpose: str) -> dict:
+        """A BOUNDED view for one of the five registered purposes."""
+        if purpose not in _PURPOSES:
+            raise ValueError(
+                f"unrecognized view purpose {purpose!r} "
+                f"(closed set: {_PURPOSES})")
+        bound = _VIEW_WITNESS_BOUNDS[purpose]
+        view = {
+            "purpose": purpose,
+            "counterexample_id": counterexample.counterexample_id,
+            "originating_commit": counterexample.originating_commit,
+            "failure_family": counterexample.failure_family,
+            "statement": counterexample.statement,
+        }
+        if purpose == RANKING:
+            view["implicated_region_count"] = len(
+                counterexample.implicated_regions)
+            view["path_length"] = len(counterexample.dependency_path)
+            return view
+        if purpose == REPLAY_PLANNING:
+            view["dependency_path"] = [
+                (later, earlier) for later, earlier, _
+                in counterexample.dependency_path]
+            view["fingerprints"] = dict(counterexample.fingerprints)
+            return view
+        view["witness"] = counterexample.witness[:bound]
+        view["implicated_regions"] = list(
+            counterexample.implicated_regions)
+        view["implicated_symbols"] = list(
+            counterexample.implicated_symbols)
+        if purpose == MODEL_CONTEXT:
+            view["truncated"] = len(counterexample.witness) > bound
+        return view
+
+    def all(self) -> tuple:
+        return tuple(self._all)
