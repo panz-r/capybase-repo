@@ -1,0 +1,279 @@
+"""M13-5 (S30-56): THE EVIDENCE PROVIDER — the registration's laws
+pinned on real repositories: the SIDE-EFFECT BOUNDARY is code (the
+plumbing allowlist refuses porcelain; the source is never even a
+git process — object reads through the alternates file), the
+transaction (the source mutates nothing; the scratch is removed),
+the EQUAL BUDGET (exhaustion reads BUDGET_EXHAUSTED, never CLEAN),
+the NAMESPACED hypothetical evidence, the ALREADY_SATISFIED shape
+(registration fixture 5 — recognized, not penalized), and the
+TWO-COMMIT GATE (commit two only after a deterministic unambiguous
+i+1; never a hypothetical resolution to peek past a conflict)."""
+
+from __future__ import annotations
+
+import glob
+import subprocess
+import tempfile
+import os
+from pathlib import Path
+
+from capybase.lookahead import (
+    ALREADY_SATISFIED,
+    AMBIGUOUS,
+    BUDGET_EXHAUSTED,
+    CLEAN,
+    CONFLICT,
+    BoundaryViolation,
+    Budget,
+    LookaheadProvider,
+    _Scratch,
+)
+
+
+def _git(repo, *a):
+    return subprocess.run(["git", "-C", str(repo), *a], check=True,
+                          capture_output=True, text=True)
+
+
+def _rev(repo, rev):
+    return _git(repo, "rev-parse", rev).stdout.strip()
+
+
+def _commit(repo, msg):
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", msg)
+
+
+class Src:
+    """seed -> A (a.py=1) -> B (a.py=2) -> C (adds b.py) -> M (a
+    merge of side, which added c.txt off B) -> E1/E2 (a binary file
+    added, then changed); D1 (a.py=100) branches from A — the
+    divergent candidate whose a.py defeats B's patch."""
+
+    def __init__(self, tmp):
+        repo = Path(tempfile.mkdtemp(prefix="m13-lap-src-",
+                                     dir=str(tmp)))
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "seed", "--allow-empty")
+        (repo / "a.py").write_text("def foo():\n    return 1\n")
+        _commit(repo, "A introduce a.py")
+        self.A, self.treeA = _rev(repo, "HEAD"), _rev(repo, "HEAD^{tree}")
+        (repo / "a.py").write_text("def foo():\n    return 2\n")
+        _commit(repo, "B edit a.py")
+        self.B, self.treeB = _rev(repo, "HEAD"), _rev(repo, "HEAD^{tree}")
+        (repo / "b.py").write_text("x = 1\n")
+        _commit(repo, "C add b.py")
+        self.C = _rev(repo, "HEAD")
+        _git(repo, "checkout", "-q", "-b", "side", self.B)
+        (repo / "c.txt").write_text("side\n")
+        _commit(repo, "side adds c.txt")
+        _git(repo, "checkout", "-q", "main")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "-q", "--no-ff", "-m", "M merge side", "side")
+        self.M = _rev(repo, "HEAD")
+        (repo / "img.bin").write_bytes(b"\x00\x01\x02\xff\x00bin")
+        _commit(repo, "E1 add binary")
+        self.E1, self.treeE1 = _rev(repo, "HEAD"), _rev(repo, "HEAD^{tree}")
+        (repo / "img.bin").write_bytes(b"\x00\x01\x02\xfe\xffbin!")
+        _commit(repo, "E2 change binary")
+        self.E2 = _rev(repo, "HEAD")
+        _git(repo, "checkout", "-q", self.A)
+        (repo / "a.py").write_text("def foo():\n    return 100\n")
+        _commit(repo, "D1 diverge a.py")
+        self.D1, self.treeD1 = _rev(repo, "HEAD"), _rev(repo, "HEAD^{tree}")
+        _git(repo, "checkout", "-q", "main")
+        self.repo = repo
+
+
+def test_clean_replay(tmp_path):
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    ev = p.simulate_next(src.treeA, src.B, Budget(64))
+    assert ev.classification == CLEAN
+    assert ev.namespace == "lookahead" and ev.hypothetical is True
+    assert ev.steps_spent <= 64
+
+
+def test_conflict_replay(tmp_path):
+    """B's patch (a.py 1->2) meets the divergent tree (a.py=100):
+    neither direction applies — a REAL conflict, with the git
+    diagnostic kept as namespaced evidence."""
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    ev = p.simulate_next(src.treeD1, src.B, Budget(64))
+    assert ev.classification == CONFLICT
+    assert ev.detail.strip() != ""
+    assert ev.namespace == "lookahead" and ev.hypothetical is True
+
+
+def test_already_satisfied_is_recognized_not_penalized(tmp_path):
+    """Registration fixture 5: the later commit's change is already
+    contained in the candidate — reverse-applies — ALREADY_SATISFIED,
+    never CONFLICT."""
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    ev = p.simulate_next(src.treeB, src.B, Budget(64))
+    assert ev.classification == ALREADY_SATISFIED
+
+
+def test_the_two_commit_gate(tmp_path):
+    """Commit two only after a deterministic unambiguous i+1: B then
+    C on treeA runs both (B applies, the scratch advances, C
+    applies); a conflicted i+1 STOPS at one record — never a
+    hypothetical resolution to peek at C; an ALREADY_SATISFIED i+1
+    (deterministic, unambiguous) leaves the tree standing and C
+    still runs."""
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    two = p.simulate_two(src.treeA, src.B, src.C, Budget(64))
+    assert [e.classification for e in two] == [CLEAN, CLEAN]
+    stopped = p.simulate_two(src.treeD1, src.B, src.C, Budget(64))
+    assert [e.classification for e in stopped] == [CONFLICT]
+    assert len(stopped) == 1
+    satisfied = p.simulate_two(src.treeB, src.B, src.C, Budget(64))
+    assert [e.classification for e in satisfied] == [
+        ALREADY_SATISFIED, CLEAN]
+
+
+def test_budget_exhaustion_never_reads_clean(tmp_path):
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    for tiny in (1, 2, 3):
+        ev = p.simulate_next(src.treeA, src.B, Budget(tiny))
+        assert ev.classification == BUDGET_EXHAUSTED, tiny
+        assert ev.steps_spent <= tiny
+
+
+def test_equal_budget_accounting_is_deterministic(tmp_path):
+    """Two candidates, two EQUAL budgets, identical inputs: identical
+    evidence — simulation cost asymmetry cannot bias ranking."""
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    e1 = p.simulate_next(src.treeA, src.B, Budget(64))
+    e2 = p.simulate_next(src.treeA, src.B, Budget(64))
+    assert (e1.classification, e1.steps_spent) == (
+        e2.classification, e2.steps_spent)
+    assert e1.steps_spent == e2.steps_spent
+
+
+def test_the_boundary_is_code(tmp_path):
+    """Porcelain that can run hooks or mutate beyond the scratch is
+    REFUSED by the allowlist — the boundary is not convention."""
+    src = Src(tmp_path)
+    s = _Scratch(src.repo)
+    try:
+        for forbidden in ("commit", "cherry-pick", "merge", "rebase",
+                          "push", "pull", "checkout"):
+            try:
+                s.git(forbidden, "-m", "x")
+            except BoundaryViolation:
+                continue
+            raise AssertionError(f"{forbidden} was not refused")
+        rc = s.git("rev-parse", "--git-dir")   # plumbing passes
+        assert rc.returncode == 0
+    finally:
+        s.close()
+
+
+def test_the_source_is_never_mutated(tmp_path):
+    src = Src(tmp_path)
+    before = (_rev(src.repo, "HEAD"),
+              _rev(src.repo, "HEAD^{tree}"),
+              (src.repo / "a.py").read_text(),
+              _git(src.repo, "status", "--porcelain").stdout)
+    p = LookaheadProvider(src.repo)
+    p.simulate_next(src.treeA, src.B, Budget(64))
+    p.simulate_two(src.treeD1, src.B, src.C, Budget(64))
+    p.simulate_next(src.treeB, src.B, Budget(64))
+    after = (_rev(src.repo, "HEAD"),
+             _rev(src.repo, "HEAD^{tree}"),
+             (src.repo / "a.py").read_text(),
+             _git(src.repo, "status", "--porcelain").stdout)
+    assert before == after
+
+
+def test_the_scratch_is_removed(tmp_path):
+    src = Src(tmp_path)
+    def scratches():
+        return set(glob.glob(os.path.join(
+            tempfile.gettempdir(), "capybase-lookahead-*")))
+    baseline = scratches()
+    p = LookaheadProvider(src.repo)
+    p.simulate_two(src.treeA, src.B, src.C, Budget(64))
+    assert scratches() == baseline
+
+
+def test_operational_failure_reads_ambiguous(tmp_path):
+    """A bogus tree oid is an operational failure — AMBIGUOUS with
+    the diagnostic, never a fabricated verdict."""
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    ev = p.simulate_next("f" * 40, src.B, Budget(64))
+    assert ev.classification == AMBIGUOUS
+    assert "read-tree" in ev.detail
+
+
+def test_a_source_without_objects_is_refused(tmp_path):
+    try:
+        LookaheadProvider(tmp_path / "nope")
+    except ValueError:
+        return
+    raise AssertionError("accepted a source without objects")
+
+
+def test_binary_patches_flow_bytes_end_to_end(tmp_path):
+    """A binary file change crashes a text-decoding pipeline (the
+    UnicodeDecodeError escapes the simulation entirely — nothing
+    catches it); the patch must flow BYTES end-to-end and classify
+    honestly."""
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    ev = p.simulate_next(src.treeE1, src.E2, Budget(64))
+    assert ev.classification == CLEAN
+    # and the satisfied direction for a binary patch too
+    ev2 = p.simulate_next(src.treeE1, src.E1, Budget(64))
+    assert ev2.classification == ALREADY_SATISFIED
+
+
+def test_a_merge_commit_reads_ambiguous_never_clean(tmp_path):
+    """diff-tree prints nothing for a merge commit, so ungated it
+    would read as an empty patch -> CLEAN — silently wrong. Fail
+    closed: AMBIGUOUS, and the two-commit gate stays SHUT behind
+    ambiguity."""
+    src = Src(tmp_path)
+    p = LookaheadProvider(src.repo)
+    ev = p.simulate_next(src.treeA, src.M, Budget(64))
+    assert ev.classification == AMBIGUOUS
+    assert "merge-shaped" in ev.detail
+    two = p.simulate_two(src.treeA, src.M, src.C, Budget(64))
+    assert len(two) == 1
+
+
+def test_the_environment_is_pinned_and_scrubbed(
+        tmp_path, monkeypatch):
+    """LC_ALL=C regardless of the caller's locale (deterministic,
+    parsable diagnostics — the corrupt-patch heuristic string-matches
+    git's stderr) and the git-context variables stripped: a planted
+    GIT_DIR must never redirect the scratch's git at another
+    repository."""
+    import capybase.lookahead as L
+    seen = {}
+    real = subprocess.run
+
+    def rec(*a, **kw):
+        seen["env"] = kw.get("env")
+        return real(*a, **kw)
+
+    monkeypatch.setattr(L.subprocess, "run", rec)
+    src = Src(tmp_path)
+    # plant AFTER the fixture exists: the poison must reach only the
+    # provider's scratch invocations, not the fixture's own git
+    monkeypatch.setenv("GIT_DIR", "/definitely/not/here")
+    monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
+    p = L.LookaheadProvider(src.repo)
+    ev = p.simulate_next(src.treeA, src.B, L.Budget(64))
+    assert ev.classification == CLEAN
+    assert seen["env"]["LC_ALL"] == "C"
+    assert "GIT_DIR" not in seen["env"]

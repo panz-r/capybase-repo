@@ -1,0 +1,322 @@
+"""M13-5 (S30-56): THE EVIDENCE PROVIDER — bounded one/two-commit
+dry replay: a transactional scratch simulation of the next commit
+(two at most) against a candidate tree, cheap mechanisms only.
+
+THE SIDE-EFFECT BOUNDARY IS EXPLICIT AND ENFORCED BY CODE: lookahead
+executes ONLY git plumbing from a closed allowlist (never porcelain
+that can run hooks or mutate beyond the scratch — commit, merge,
+cherry-pick, rebase, push are unrepresentable); every invocation
+overrides core.hooksPath to an EMPTY directory (repository hooks can
+never run, even if configured); the SOURCE repository is never even
+a git process — the scratch reaches its objects through the
+alternates file (pure object reads); never project test/build
+commands, network operations, model calls, or promotion/publish
+actions (nothing but git plumbing runs at all); and nothing mutates
+state outside the throwaway scratch (removed in a finally block).
+
+EQUAL PER-CANDIDATE LOOKAHEAD BUDGET (simulation cost asymmetry must
+not bias ranking): the deterministic unit is one plumbing step; a
+candidate whose simulation exhausts its budget reads
+BUDGET_EXHAUSTED — never CLEAN. All hypothetical evidence is
+NAMESPACED (namespace="lookahead", hypothetical=True) — it can never
+be confused with authoritative attempt telemetry.
+
+THE CLASSIFICATION VOCABULARY (closed): CLEAN (applies exactly) |
+ALREADY_SATISFIED (reverse-applies — the later commit is already
+contained; recognized, NOT penalized) | CONFLICT (neither applies
+nor reverse-applies — a real replay conflict) | AMBIGUOUS (could not
+decide: an operational failure or a corrupt patch) |
+BUDGET_EXHAUSTED.
+
+THE TWO-COMMIT GATE: commit two is simulated only after a
+deterministic, unambiguous i+1 (CLEAN or ALREADY_SATISFIED); if
+conflicted, residual, or ambiguous — STOP, never invent a
+hypothetical resolution to inspect commit two.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+
+#: the classification vocabulary (closed)
+CLEAN = "CLEAN"
+ALREADY_SATISFIED = "ALREADY_SATISFIED"
+CONFLICT = "CONFLICT"
+AMBIGUOUS = "AMBIGUOUS"
+BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
+
+#: the classifications that deterministically open the two-commit gate
+GATE_OPEN = frozenset({CLEAN, ALREADY_SATISFIED})
+
+#: THE PLUMBING ALLOWLIST (the boundary's closed set)
+_PLUMBING = frozenset({
+    "init",            # scratch creation only
+    "read-tree",       # materialize the candidate tree into the index
+    "checkout-index",  # materialize the index into worktree files
+    "diff-tree",       # the next commit's patch (object reads)
+    "apply",           # the dry replay itself (--check or real)
+    "cat-file",
+    "hash-object",
+    "update-index",
+    "write-tree",
+    "rev-parse",
+})
+
+
+class BoundaryViolation(RuntimeError):
+    """A command outside the plumbing allowlist was refused."""
+
+
+class BudgetExhausted(Exception):
+    """The per-candidate lookahead budget ran out mid-simulation."""
+
+
+class Budget:
+    """Equal per-candidate lookahead budget. The deterministic unit
+    is one plumbing step — wall time is environment-dependent and
+    would break reproducibility, so it is deliberately not the
+    unit."""
+
+    def __init__(self, total: int):
+        self.total = total
+        self.spent = 0
+
+    @property
+    def remaining(self) -> int:
+        return self.total - self.spent
+
+    def spend(self):
+        if self.remaining <= 0:
+            raise BudgetExhausted()
+        self.spent += 1
+
+
+@dataclass
+class LookaheadEvidence:
+    """One dry replay's hypothetical evidence — namespaced away from
+    authoritative attempt telemetry by construction."""
+
+    namespace: str = "lookahead"
+    hypothetical: bool = True
+    classification: str = AMBIGUOUS
+    steps_spent: int = 0
+    detail: str = ""
+
+
+def _objects_dir(source_repo: str) -> str:
+    """The source's objects directory (worktree or bare layout)."""
+    src = os.path.abspath(str(source_repo))
+    objects = os.path.join(src, ".git", "objects")
+    if os.path.isdir(objects):
+        return objects
+    objects = os.path.join(src, "objects")  # a bare source
+    if os.path.isdir(objects):
+        return objects
+    raise ValueError(f"{src} carries no git objects directory")
+
+
+class _Scratch:
+    """A throwaway repository reaching the source's objects through
+    the alternates file — the source is read as OBJECT FILES, never
+    run as a git process."""
+
+    def __init__(self, source_repo, budget: "Budget | None" = None):
+        objects = _objects_dir(source_repo)
+        self.path = tempfile.mkdtemp(prefix="capybase-lookahead-")
+        self._hooks = os.path.join(self.path, "hooks-disabled")
+        os.makedirs(self._hooks)   # empty: hooks can never run
+        self.git("init", "-q", budget=budget)
+        info = os.path.join(self.path, ".git", "objects", "info")
+        os.makedirs(info, exist_ok=True)
+        with open(os.path.join(info, "alternates"), "w") as fh:
+            fh.write(objects + "\n")
+
+    def git(self, *args, budget: "Budget | None" = None,
+            input_bytes: bytes | None = None):
+        """Run one allowlisted plumbing command BYTES end-to-end
+        (binary patches must never pass through a text codec) under
+        a pinned, context-scrubbed environment: LC_ALL/LANG=C so git
+        diagnostics are deterministic and parsable regardless of the
+        caller's locale, and the git-context variables (GIT_DIR,
+        GIT_WORK_TREE, ...) stripped so a planted environment can
+        never redirect the scratch's git at another repository."""
+        if args and args[0] not in _PLUMBING:
+            raise BoundaryViolation(
+                f"git {args[0]!r} is outside the lookahead plumbing "
+                "allowlist — the side-effect boundary refuses it")
+        if budget is not None:
+            budget.spend()
+        env = {k: v for k, v in os.environ.items()
+               if k not in _STRIPPED_ENV}
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
+        return subprocess.run(
+            ["git",
+             "-c", f"core.hooksPath={self._hooks}",
+             "-c", "core.autocrlf=false",
+             "-c", "core.fileMode=false",
+             *args],
+            cwd=self.path, capture_output=True,
+            check=False, input=input_bytes, env=env)
+
+    def close(self):
+        shutil.rmtree(self.path, ignore_errors=True)
+
+
+#: environment keys never passed through to the scratch's git — the
+#: scratch's context is FULLY determined by its cwd and the -c flags
+_STRIPPED_ENV = frozenset({
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_COMMON_DIR",
+    "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+})
+
+
+def _text(raw: bytes) -> str:
+    """Decode git output for DISPLAY only (evidence details) —
+    never for re-feeding git (binary patches must stay bytes)."""
+    return raw.decode("utf-8", "replace")
+
+
+class LookaheadProvider:
+    """Runs bounded dry replays of the series' next commits against
+    candidate trees, entirely in throwaway scratches."""
+
+    def __init__(self, source_repo):
+        _objects_dir(source_repo)   # validate loudly at construction
+        self._source = os.path.abspath(str(source_repo))
+
+    def simulate_next(self, tree_oid: str, next_sha: str,
+                      budget: "Budget | None" = None) -> LookaheadEvidence:
+        """One-commit dry replay of next_sha onto tree_oid."""
+        return self._simulate(
+            tree_oid, [next_sha],
+            budget if budget is not None else Budget(64))[0]
+
+    def simulate_two(self, tree_oid: str, next_sha: str,
+                     next_next_sha: str,
+                     budget: "Budget | None" = None
+                     ) -> list[LookaheadEvidence]:
+        """Two-commit dry replay, GATED: commit two is simulated only
+        after a deterministic, unambiguous i+1 (CLEAN or
+        ALREADY_SATISFIED); otherwise one record and STOP."""
+        return self._simulate(
+            tree_oid, [next_sha, next_next_sha],
+            budget if budget is not None else Budget(64))
+
+    def _simulate(self, tree_oid, shas, budget) -> list[LookaheadEvidence]:
+        evidence: list[LookaheadEvidence] = []
+        scratch = None
+        try:
+            try:
+                scratch = _Scratch(self._source, budget=budget)
+                r = scratch.git("read-tree", tree_oid, budget=budget)
+                if r.returncode != 0:
+                    return [LookaheadEvidence(
+                        classification=AMBIGUOUS,
+                        steps_spent=budget.spent,
+                        detail=f"read-tree: {_text(r.stderr).strip()}")]
+                r = scratch.git("checkout-index", "-a",
+                                budget=budget)
+                if r.returncode != 0:
+                    return [LookaheadEvidence(
+                        classification=AMBIGUOUS,
+                        steps_spent=budget.spent,
+                        detail=f"checkout-index: "
+                               f"{_text(r.stderr).strip()}")]
+            except BudgetExhausted:
+                return [LookaheadEvidence(
+                    classification=BUDGET_EXHAUSTED,
+                    steps_spent=budget.spent)]
+            for sha in shas:
+                try:
+                    # a merge commit is inexpressible as a replay
+                    # patch (diff-tree prints nothing for merges) —
+                    # fail closed BEFORE it can read as an empty
+                    # patch, which would silently classify CLEAN
+                    m = scratch.git(
+                        "rev-parse", "-q", "--verify", f"{sha}^2",
+                        budget=budget)
+                    if m.returncode == 0:
+                        evidence.append(LookaheadEvidence(
+                            classification=AMBIGUOUS,
+                            steps_spent=budget.spent,
+                            detail="merge-shaped commit: the dry "
+                                   "replay cannot express a merge"))
+                        break
+                    d = scratch.git(
+                        "diff-tree", "-p", "--binary", "--root",
+                        "--no-commit-id", sha, budget=budget)
+                except BudgetExhausted:
+                    evidence.append(LookaheadEvidence(
+                        classification=BUDGET_EXHAUSTED,
+                        steps_spent=budget.spent))
+                    break
+                if d.returncode != 0:
+                    evidence.append(LookaheadEvidence(
+                        classification=AMBIGUOUS,
+                        steps_spent=budget.spent,
+                        detail=f"diff-tree: {_text(d.stderr).strip()}"))
+                    break
+                patch = d.stdout          # BYTES (binary patches)
+                if not patch.strip():
+                    evidence.append(LookaheadEvidence(
+                        classification=CLEAN,
+                        steps_spent=budget.spent,
+                        detail="empty patch"))
+                    continue
+                fwd = scratch.git("apply", "--check", "-",
+                                  budget=budget, input_bytes=patch)
+                if fwd.returncode == 0:
+                    # advance the scratch for any further commit: the
+                    # REAL apply (still throwaway, still plumbing)
+                    adv = scratch.git("apply", "-", budget=budget,
+                                      input_bytes=patch)
+                    if adv.returncode != 0:
+                        evidence.append(LookaheadEvidence(
+                            classification=AMBIGUOUS,
+                            steps_spent=budget.spent,
+                            detail=f"apply-after-check: "
+                                   f"{_text(adv.stderr).strip()}"))
+                        break
+                    evidence.append(LookaheadEvidence(
+                        classification=CLEAN,
+                        steps_spent=budget.spent))
+                    continue
+                rev = scratch.git("apply", "--check", "--reverse", "-",
+                                  budget=budget, input_bytes=patch)
+                if rev.returncode == 0:
+                    # already contained: the tree stands as-is (the
+                    # patch is NOT reverse-applied — recognized, not
+                    # rewritten)
+                    evidence.append(LookaheadEvidence(
+                        classification=ALREADY_SATISFIED,
+                        steps_spent=budget.spent))
+                    continue
+                both = fwd.stderr + rev.stderr
+                if b"unrecognized input" in both or \
+                        b"corrupt patch" in both:
+                    evidence.append(LookaheadEvidence(
+                        classification=AMBIGUOUS,
+                        steps_spent=budget.spent,
+                        detail=_text(fwd.stderr).strip()))
+                    break
+                evidence.append(LookaheadEvidence(
+                    classification=CONFLICT,
+                    steps_spent=budget.spent,
+                    detail=_text(fwd.stderr).strip()))
+                break
+            return evidence
+        except BudgetExhausted:
+            evidence.append(LookaheadEvidence(
+                classification=BUDGET_EXHAUSTED,
+                steps_spent=budget.spent))
+            return evidence
+        finally:
+            if scratch is not None:
+                scratch.close()
