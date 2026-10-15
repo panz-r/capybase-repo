@@ -57,10 +57,16 @@ class SpeculativeBranch:
 
 
 def open_speculative_branch(repo, spec_journal, origin_oid: str,
-                            worktree_root) -> SpeculativeBranch:
+                            worktree_root, detail: str = "",
+                            ) -> SpeculativeBranch:
     """Fork: mint the ref, plant the isolated worktree AT THE
-    ORIGIN commit (the rewind point), journal branch_attempted.
-    The ref is planted before the worktree; a worktree failure
+    origin_oid (the rewind point), journal branch_attempted.
+    `detail` overrides the event's default "origin {oid}" — a
+    caller whose fork point is NOT the origin (the counterfactual
+    probe forks at the ONTO side) must name its own semantics,
+    never let the event call an onto an origin (the S30-85b
+    review: the default detail LIED for the probe's shape). The
+    ref is planted before the worktree; a worktree failure
     REFUSES with the ref removed (leave-no-trace — the S30-79
     law, at the acting stage's door)."""
     ref = spec_journal.next_ref()
@@ -85,7 +91,7 @@ def open_speculative_branch(repo, spec_journal, origin_oid: str,
                                worktree=str(wt))
     spec_journal.append(
         BRANCH_ATTEMPTED, branch_ref=ref,
-        detail=f"origin {origin_oid[:12]}")
+        detail=detail or f"origin {origin_oid[:12]}")
     return branch
 
 
