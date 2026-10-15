@@ -1,0 +1,222 @@
+"""M13-16 (S30-67): SPECULATIVE FORWARD REPLAY WITH THE NOVELTY
+GATE — the registration's laws pinned: the novelty gate BEFORE any
+replay (the alternative reproducing the original tree, or two
+plans converging on one visited tree, is NO_DISTINCT_ALTERNATIVE —
+discard the origin, move on; candidate-tree novelty JOINS the
+visited-state machinery); the acceptance floor composing; the
+suffix in original order under the REAL explicit mode; an origin
+alternative failing current validation is DEAD_END; a mid-branch
+dead-ender is SPECULATIVE_ESCALATION — NO recursion, structurally;
+SUCCESS = the original escalation commit passing its FULL normal
+gate (an injected gate so SATISFIED/empty counts when policy
+permits); and THE CANONICAL COMPLETE-WHEN — C1=B novel+valid,
+identical C2/C3/C4, C4 passes."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+from capybase.explicit_replay import ExplicitReplayMode
+from capybase.speculative import (
+    BRANCH_PASSED,
+    DEAD_END,
+    ESCALATION_NOT_PASSED,
+    FLOOR_REFUSED,
+    NO_DISTINCT_ALTERNATIVE,
+    SPECULATIVE_ESCALATION,
+    SpeculativeForwardReplay,
+)
+from capybase.series_plan import build_series_plan
+
+
+def _git(repo, *a):
+    return subprocess.run(["git", "-C", str(repo), *a], check=True,
+                          capture_output=True, text=True)
+
+
+def _plan4(tmp_path):
+    """C1..C4 — the canonical fixture's series."""
+    repo = Path(tempfile.mkdtemp(prefix="m13-spec-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "seed", "--allow-empty")
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    for msg, files in (
+            ("C1", {"a.py": "def foo():\n    return 1\n"}),
+            ("C2", {"b.txt": "x\n"}),
+            ("C3", {"c.txt": "y\n"}),
+            ("C4", {"a.py": "def foo():\n    return 2\n"})):
+        for name, text in files.items():
+            (repo / name).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    return build_series_plan(repo, base, "HEAD")
+
+
+def _mode(realize):
+    """An explicit mode whose stages realize per-position via the
+    injected `realize(position) -> realization` callable."""
+    def stages_for(fn):
+        return {
+            "patch_map_transport": lambda ctx: None,
+            "replay_planner": lambda ctx: None,
+            "deterministic_portfolio": lambda ctx: None,
+            "repair_or_model": lambda ctx: ctx.update(
+                {"realization": fn(ctx["position"])}),
+        }
+    return ExplicitReplayMode(
+        stages_for(realize),
+        lambda r, c: r.startswith("valid:"))
+
+
+def test_the_canonical_complete_when(tmp_path):
+    """C1=A valid, C4 escalates; C1=B NOVEL+valid; identical
+    C2/C3/C4; C4 PASSES."""
+    plan = _plan4(tmp_path)
+    mode = _mode(lambda pos: "valid:same-realization")
+    replay = SpeculativeForwardReplay(mode)
+    visited = set()
+    branch = replay.run(
+        plan, 0, 3,
+        alternative_tree="T_B", original_tree="T_A",
+        visited_trees=visited)
+    assert branch.outcome == BRANCH_PASSED
+    assert len(branch.steps) == 4               # C1..C4 replayed
+    assert all(o.locally_valid for o in branch.steps)
+    assert branch.visited_tree == "T_B"
+    assert "T_B" in visited                     # the machinery
+
+
+def test_the_novelty_gate_refuses_non_distinct_alternatives(
+        tmp_path):
+    plan = _plan4(tmp_path)
+    replay = SpeculativeForwardReplay(_mode(lambda p: "valid:x"))
+    # the alternative reproduces the ORIGINAL tree
+    same = replay.run(plan, 0, 3, alternative_tree="T_A",
+                      original_tree="T_A")
+    assert same.outcome == NO_DISTINCT_ALTERNATIVE
+    assert same.steps == []                     # no replay ran
+    # two plans converging on one VISITED tree
+    converged = replay.run(plan, 0, 3, alternative_tree="T_B",
+                           original_tree="T_A",
+                           visited_trees={"T_B"})
+    assert converged.outcome == NO_DISTINCT_ALTERNATIVE
+    assert converged.steps == []
+
+
+def test_the_acceptance_floor_composes(tmp_path):
+    plan = _plan4(tmp_path)
+    replay = SpeculativeForwardReplay(_mode(lambda p: "valid:x"))
+    refused = replay.run(plan, 0, 3, alternative_tree="T_B",
+                         original_tree="T_A",
+                         alternative_floor=0.8,
+                         acceptance_floor=0.9)
+    assert refused.outcome == FLOOR_REFUSED
+    assert refused.steps == []
+    equal = replay.run(plan, 0, 3, alternative_tree="T_C",
+                       original_tree="T_A",
+                       alternative_floor=0.9,
+                       acceptance_floor=0.9)
+    assert equal.outcome == BRANCH_PASSED       # meet-or-exceed
+
+
+def test_the_origin_alternative_dead_ends(tmp_path):
+    plan = _plan4(tmp_path)
+    mode = _mode(lambda pos: "valid:x" if pos else "INVALID-alt")
+    replay = SpeculativeForwardReplay(mode)
+    branch = replay.run(plan, 0, 3, alternative_tree="T_B",
+                        original_tree="T_A")
+    assert branch.outcome == DEAD_END
+    assert len(branch.steps) == 1
+
+
+def test_a_mid_branch_escalation_fails_without_recursion(tmp_path):
+    """NO RECURSION, structurally: a commit dead-ending mid-branch
+    fails the branch — the driver has no origin-selection
+    vocabulary to nest with."""
+    plan = _plan4(tmp_path)
+    mode = _mode(lambda pos: "valid:x" if pos < 2 else "INVALID")
+    replay = SpeculativeForwardReplay(mode)
+    branch = replay.run(plan, 0, 3, alternative_tree="T_B",
+                        original_tree="T_A")
+    assert branch.outcome == SPECULATIVE_ESCALATION
+    assert len(branch.steps) == 3               # C3 dead-ended
+    assert "NO recursion" in branch.note
+    # the driver's public surface has no nesting vocabulary
+    public = [n for n in dir(replay) if not n.startswith("_")]
+    assert not any(s in n.lower() for n in public
+                   for s in ("select", "origin", "backtrack"))
+
+
+def test_the_satisfied_nuance_and_the_stricter_gate(tmp_path):
+    """SUCCESS = the original escalation commit passing its FULL
+    normal gate: an injected gate may accept a SATISFIED/empty
+    outcome (no new commit object required merely because the
+    original conflicted); a stricter gate that rejects reads
+    ESCALATION_NOT_PASSED."""
+    plan = _plan4(tmp_path)
+    # the escalation commit realizes EMPTY — invalid to the
+    # validator, but the policy accepts SATISFIED
+    mode = _mode(lambda pos: "" if pos == 3 else "valid:x")
+    permissive = SpeculativeForwardReplay(
+        mode, escalation_gate=lambda o: (
+            o.realization.startswith("valid:")
+            or o.realization == ""))       # SATISFIED permitted
+    branch = permissive.run(plan, 0, 3, alternative_tree="T_B",
+                            original_tree="T_A")
+    assert branch.outcome == BRANCH_PASSED
+    # the stricter full gate rejects what the validator accepted
+    strict_mode = _mode(lambda pos: "valid:x")
+    strict = SpeculativeForwardReplay(
+        strict_mode, escalation_gate=lambda o: False)
+    branch2 = strict.run(plan, 0, 3, alternative_tree="T_C",
+                         original_tree="T_A")
+    assert branch2.outcome == ESCALATION_NOT_PASSED
+
+
+def test_empty_tree_ids_refuse_loudly(tmp_path):
+    """Trees are REQUIRED FACTS: two empty ids would collide as
+    'reproduces the original tree' and silently discard origins
+    over MISSING DATA — refuse instead."""
+    plan = _plan4(tmp_path)
+    replay = SpeculativeForwardReplay(_mode(lambda p: "valid:x"))
+    for alt, orig in (("", "T_A"), ("T_B", ""), ("", "")):
+        try:
+            replay.run(plan, 0, 3, alternative_tree=alt,
+                       original_tree=orig)
+        except ValueError as e:
+            assert "required" in str(e)
+        else:
+            raise AssertionError(f"empty trees {alt!r}/{orig!r} "
+                                 "accepted")
+
+
+def test_a_misbehaving_mode_cannot_sail_an_invalid_middle_through(
+        tmp_path):
+    """The FIRST invalid outcome decides — robust against an
+    injected mode that does not break at the first failure: an
+    invalid middle commit with a valid last still reads
+    SPECULATIVE_ESCALATION, never gate-bound sail-through."""
+    from capybase.explicit_replay import ReplayOutcome
+
+    class BadMode:
+        def replay_segment(self, plan, o, t):
+            return [
+                ReplayOutcome(commit="c1", realization="valid:x",
+                              locally_valid=True),
+                ReplayOutcome(commit="c2", realization="BAD",
+                              locally_valid=False),
+                ReplayOutcome(commit="c4", realization="valid:x",
+                              locally_valid=True),
+            ]
+
+    plan = _plan4(tmp_path)
+    replay = SpeculativeForwardReplay(BadMode())
+    branch = replay.run(plan, 0, 3, alternative_tree="T_B",
+                        original_tree="T_A")
+    assert branch.outcome == SPECULATIVE_ESCALATION
+    assert "mid-flight" in branch.note
