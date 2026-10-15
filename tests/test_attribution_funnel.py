@@ -380,6 +380,13 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "decomposed_resolve_declined",  # M12-6: the observable decline
         # (the delete-vs-rewrite shapes name themselves here)
         "whole_side_repair_declined",
+        "series_choice_point_retained",  # S30-72: the M13-9 retention
+        # law's first orchestrator seat — adoption telemetry, not a
+        # funnel stage
+        "series_choice_point_declined",  # S30-72b: the observable
+        # decline when the journal refuses the store attribute
+        "routing_features",  # S30-74: the M13-8 post-candidate
+        # feature telemetry at the accept funnel — phase-tagged
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

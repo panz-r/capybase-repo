@@ -1141,6 +1141,21 @@ class FutureConfig(BaseModel):
     # unresolved components residual). The whole-file verify remains
     # the authority. Default OFF, armed in the live harness.
     enable_decomposed_resolve: bool = False
+    # S30-72: the M13-9 retention law's first orchestrator seat —
+    # when the whole-file side-take portfolio holds >= 2 qualifying
+    # candidates at the same acceptance level, the unused valid
+    # alternative is retained as a SeriesChoicePoint (content
+    # fingerprints as the adoption-time CAS stand-in for tree OIDs;
+    # the replay-scratch tree wiring arrives with the full series
+    # integration). Default OFF, armed in the live harness.
+    enable_series_choice_points: bool = False
+    # S30-74: the M13-8 routing-features seat at the accept funnel —
+    # the post-candidate feature set (projected_residual_count, the
+    # residuals the accepted state carries) journaled phase-tagged
+    # for offline routing learning; the pre-candidate side needs the
+    # series context and arrives with that plumbing. Default OFF,
+    # armed in the live harness.
+    enable_routing_features: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.

@@ -410,3 +410,69 @@ def test_a_repair_that_still_fails_declines_honestly(monkeypatch):
     adjud = [e.payload for e in orch.journal.read_events()
              if e.event_type == "side_collapse_adjudicated"]
     assert adjud[0]["outcome"] == "flip_declined_verify"
+
+
+def _orch_with_retention(monkeypatch, flag=True):
+    orch = _orch()
+    orch.config.future.enable_series_choice_points = flag
+    monkeypatch.setattr(
+        orch_mod, "_true_stage_sides", lambda git, path: orch._true_sides(path))
+    return orch
+
+
+def test_the_flip_retains_the_original_take(monkeypatch):
+    """S30-73: M13-9's retention law at the adjudication seat —
+    the flip discards a VALIDATED realization (the original take);
+    both sides verified at the same acceptance level, so the
+    original take is retained as the unused valid alternative,
+    with the adjudication verdict as the pick evidence."""
+    orch = _orch_with_retention(monkeypatch)
+    orch.resolution_engine = _Engine(
+        {"choice": "replayed", "confidence": 0.9, "reason": "supersedes"})
+    orch.verification = _Ver()
+    got = _gate(orch, CUR)              # the designed CURRENT take
+    assert isinstance(got, tuple) and got[0] == "flip"
+    store = getattr(orch.journal, "series_choice_points", None)
+    assert store is not None
+    points = store.points()
+    assert len(points) == 1
+    p = points[0]
+    assert p.accepted_identity == "flip:replayed"
+    assert [a.candidate_identity
+            for a in p.alternatives] == ["take:current"]
+    # the retention journaled with the seat's evidence
+    evs = [e.payload for e in orch.journal.read_events()
+           if e.event_type == "series_choice_point_retained"]
+    assert evs and evs[0]["evidence"]["seat"] == \
+        "both_rewrite_adjudication"
+    assert evs[0]["evidence"]["flipped_to"] == "replayed"
+
+
+def test_endorsements_and_neithers_retain_nothing(monkeypatch):
+    """Only the FLIP holds two verified candidates at the same
+    acceptance level — endorsements (the other side never
+    verified) and neithers retain nothing."""
+    orch = _orch_with_retention(monkeypatch)
+    orch.resolution_engine = _Engine(
+        {"choice": "current", "confidence": 0.9, "reason": "right"})
+    orch.verification = _Ver()
+    got = _gate(orch, CUR)              # endorsed: keep the take
+    assert got is False or got is None
+    assert getattr(orch.journal, "series_choice_points", None) is None
+    orch2 = _orch_with_retention(monkeypatch)
+    orch2.resolution_engine = _Engine(
+        {"choice": "neither", "confidence": 0.9, "reason": "both bad"})
+    orch2.verification = _Ver()
+    _gate(orch2, CUR)
+    assert getattr(orch2.journal, "series_choice_points", None) is None
+
+
+def test_the_flag_off_disables_the_flip_retention(monkeypatch):
+    orch = _orch_with_retention(monkeypatch, flag=False)
+    orch.resolution_engine = _Engine(
+        {"choice": "replayed", "confidence": 0.9, "reason": "supersedes"})
+    orch.verification = _Ver()
+    got = _gate(orch, CUR)
+    assert isinstance(got, tuple) and got[0] == "flip"  # the flip
+    # itself is the S30-42 behavior — only the RETENTION is gated
+    assert getattr(orch.journal, "series_choice_points", None) is None

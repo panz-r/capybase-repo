@@ -2216,6 +2216,84 @@ def _reconstruct_sides_from_markers(marker_text: str) -> tuple[str, str]:
     return "\n".join(_cur_lines), "\n".join(_rep_lines)
 
 
+def _retain_series_choice_point(
+        journal, step_index: int, path: str,
+        sides_bufs: list, picked_label: str,
+        parent_fingerprint: str, evidence: dict = None,
+) -> None:
+    """M13-9's retention law at its orchestrator seats (S30-72:
+    the whole-file side-take portfolio; S30-73: the both-rewrite
+    adjudication flip): when a seat holds >= 2 candidates at the
+    same acceptance level, the unused valid alternative is
+    retained as a SeriesChoicePoint on the journal's
+    session-lifetime store. `sides_bufs` is [(label, buffer)];
+    `picked_label` names the accepted realization; `evidence`
+    carries the seat's own pick evidence into the journal.
+    Deterministic data only: content fingerprints as the
+    adoption-time CAS stand-in for tree OIDs (the replay-scratch
+    tree wiring arrives with the full series integration). The
+    retention journals — never silent."""
+    if len(sides_bufs) < 2:
+        return
+    import hashlib
+    from capybase.choice_points import ChoicePointStore
+    from capybase.comparator import (
+        ResolutionCandidate,
+        rank_candidates,
+    )
+    store = getattr(journal, "series_choice_points", None)
+    if store is None:
+        store = ChoicePointStore()
+        try:
+            journal.series_choice_points = store
+        except Exception:
+            # the journal refuses attributes — the decline is
+            # OBSERVABLE (best-effort emit), never silent
+            try:
+                journal.emit(
+                    "series_choice_point_declined",
+                    {"path": path, "reason": "journal_refuses_attrs"},
+                    step_index=step_index, path=path)
+            except Exception:
+                pass
+            return
+    ordered = [picked_label] + [
+        lbl for lbl, _buf in sides_bufs if lbl != picked_label]
+    rcs = [ResolutionCandidate(
+        identity=lbl, current_verdict="VALID")
+        for lbl in ordered]
+    ranking = rank_candidates(rcs)
+    tree_oids = {
+        lbl: hashlib.sha256(buf.encode()).hexdigest()[:16]
+        for lbl, buf in sides_bufs}
+    parent_oid = f"pre_pick:{parent_fingerprint[:16]}"
+    try:
+        point = store.retain_from_ranking(
+            path, parent_oid, ranking, tree_oids,
+            acceptance_floor=None, validation_fingerprint=parent_oid,
+            plan_fingerprint=f"wf-portfolio@{path}")
+    except ValueError as exc:
+        if "already recorded" in str(exc):
+            return              # the same pick re-derived — already
+            #                   # retained (the identity law)
+        raise                   # a REAL error (e.g. a missing tree
+        #                       # OID) must not read as "already
+        #                       # retained" — never swallow it
+    if point is None:
+        return
+    journal.emit(
+        "series_choice_point_retained",
+        {"path": path,
+         "picked_side": picked_label,
+         "alternatives": len(point.alternatives),
+         "alternative_sides": [a.candidate_identity
+                               for a in point.alternatives],
+         "parent": parent_oid,
+         "evidence": dict(evidence or {})},
+        step_index=step_index, path=path,
+    )
+
+
 def _try_whole_file_portfolio(
     units: list,
     accepted: list,
@@ -2226,6 +2304,7 @@ def _try_whole_file_portfolio(
     path: str = "",
     force: bool = False,
     true_sides: tuple[dict[str, str], str] | None = None,
+    retain_choice_points: bool = False,
 ) -> tuple[list, dict] | None:
     """Generate whole-file side candidates and pick the best by coverage.
 
@@ -2319,6 +2398,7 @@ def _try_whole_file_portfolio(
 
     _lang = getattr(units[0], "language", None) if units else None
     _best: tuple[float, str, list] | None = None
+    _qualifying: list[tuple[str, str, float]] = []
     for _side, _cand_list in _whole_file_side_candidates(
             units,
             on_decline=lambda s, u, sh, _j=journal, _st=step_index,
@@ -2334,12 +2414,27 @@ def _try_whole_file_portfolio(
                 continue  # syntax broken — skip
         except Exception:
             pass
+        # a QUALIFYING candidate: margin + braces passed — the same
+        # acceptance level as every other qualifier (filtered-out
+        # sides are rejected, never retained)
+        _qualifying.append((_side, _buf, _ic))
         if _best is None or _ic > _best[0]:
             _best = (_ic, _side, _cand_list)
 
     if _best is None:
         return None
     _ic, _side, _cand_list = _best
+    if retain_choice_points and journal is not None:
+        import hashlib as _hl
+        _retain_series_choice_point(
+            journal, step_index, path,
+            [(f"wf_side:{s}", buf) for s, buf, _ic in _qualifying],
+            f"wf_side:{_side}",
+            _hl.sha256(_per_unit_buf.encode()).hexdigest(),
+            evidence={"seat": "whole_file_portfolio",
+                      "intent_coverage": {
+                          s: round(ic, 4)
+                          for s, _b, ic in _qualifying}})
     return _cand_list, {
         "side": _side,
         "ic_per_unit": round(_ic_per, 4),
@@ -15183,6 +15278,9 @@ class Orchestrator:
                 units, accepted, original,
                 journal=self.journal, step_index=result.step_index,
                 path=path, true_sides=_wf_true,
+                retain_choice_points=bool(getattr(
+                    getattr(self.config, "future", None),
+                    "enable_series_choice_points", False)),
             )
             if _wf is not None:
                 accepted, _wf_payload = _wf
@@ -26569,6 +26667,41 @@ class Orchestrator:
                             step_index=self.step, path=path)
             except Exception:  # noqa: BLE001 — the shadow never blocks
                 pass
+        # S30-74: THE ROUTING-FEATURES SEAT (M13-8's adoption) — the
+        # post-candidate feature set journaled PHASE-TAGGED for
+        # offline routing learning: projected_residual_count, the
+        # residuals the accepted state carries (the count under THIS
+        # candidate, normally 0 for a clean accept). The pre-candidate
+        # features need the series context (plan/map) and arrive with
+        # that plumbing; the phase tag on every event is the mis-pair
+        # guard — the offline learner cannot train across phases.
+        if getattr(getattr(self.config, "future", None),
+                   "enable_routing_features", False):
+            try:
+                from capybase.routing_features import POST_CANDIDATE
+                # LIVE residuals only: a non-escalated acceptance
+                # carries none BY DEFINITION — the floor recovery
+                # (S30-38b) clears escalated/reason but NOT
+                # hard_failures, so the RAW count on a recovered
+                # clean write would journal the superseded attempt's
+                # stale failures as the accepted state's residuals
+                # (a misleading feature for the offline learner).
+                # The count is live only where the written state is
+                # escalated (the floor's marker-state write).
+                _rf_escalated = bool(
+                    getattr(result, "escalated", False))
+                _rf_residuals = (
+                    len(getattr(result, "hard_failures", None) or [])
+                    if _rf_escalated else 0)
+                self.journal.emit(
+                    "routing_features",
+                    {"phase": POST_CANDIDATE,
+                     "path": path,
+                     "projected_residual_count": _rf_residuals,
+                     "escalated": _rf_escalated},
+                    step_index=self.step, path=path)
+            except Exception:  # noqa: BLE001 — telemetry never blocks
+                pass
         # M12-5b review (S30-38b): a floor trip blocks ONE acceptance
         # attempt, it is not a terminal verdict — the unit loop may
         # recover and re-reach this write with a real buffer (the
@@ -27284,6 +27417,27 @@ class Orchestrator:
                     {"from": taken, "to": other,
                      "adjudication": adj},
                     step_index=self.step, path=path)
+                # S30-73: M13-9's retention law at THIS seat — the
+                # flip discards a VALIDATED realization (the
+                # original take, the buffer that got here through
+                # its gates); both sides verified at the same
+                # acceptance level, so the original take is the
+                # unused valid alternative to retain
+                if bool(getattr(
+                        getattr(self.config, "future", None),
+                        "enable_series_choice_points", False)):
+                    import hashlib as _hl2
+                    _retain_series_choice_point(
+                        self.journal, self.step, path,
+                        [(f"flip:{other}", other_text),
+                         (f"take:{taken}", buffer)],
+                        f"flip:{other}",
+                        _hl2.sha256(
+                            base_text.encode()).hexdigest(),
+                        evidence={
+                            "seat": "both_rewrite_adjudication",
+                            "taken": taken, "flipped_to": other,
+                            "adjudication": adj})
                 return ("flip", [(wf_unit, wf_cand)], other_text)
             outcome = "flip_declined_verify"
         else:
