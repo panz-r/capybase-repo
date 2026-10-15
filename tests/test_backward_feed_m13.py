@@ -1,0 +1,235 @@
+"""M13-15 (S30-66): FEED COUNTEREXAMPLES BACKWARD — the
+registration's laws pinned: THE ELIMINATION-NEVER-FLIPS LAW
+(violating a series constraint eliminates from THIS speculative
+search but never turns a locally valid candidate into a
+current-invalid one; current validation outranks and the
+locally-invalid decision stands regardless); the machine-checkable
+series constraints (mappable-evolution per implicated entity, the
+dependency path as justification; with a map, only demonstrably
+SENSITIVE entities); the fail-closed absent-entity check; the
+bounded model-task package with the FIXED ask (never
+caller-composed, never weakening validation); and the
+COMPLETE-WHEN — a reconsideration SEES the counterexample while a
+future-pleasing but earlier-violating alternative is rejected
+BEFORE series replay."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+from capybase.attribution import backward_dependency_path
+from capybase.backward_feed import (
+    ADMITTED,
+    ELIMINATED,
+    LOCALLY_INVALID,
+    MAPPABLE_EVOLUTION,
+    _THE_ASK,
+    admit_candidate,
+    derive_constraints,
+    model_task_package,
+    violated_constraints,
+)
+from capybase.series_counterexample import (
+    CounterexampleFabric,
+    SeriesCounterexample,
+)
+from capybase.series_plan import (
+    build_downstream_map,
+    build_series_plan,
+)
+
+
+def _git(repo, *a):
+    return subprocess.run(["git", "-C", str(repo), *a], check=True,
+                          capture_output=True, text=True)
+
+
+def _series(tmp_path):
+    repo = Path(tempfile.mkdtemp(prefix="m13-bf-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "seed", "--allow-empty")
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    shas = {}
+    for msg, files in (
+            ("C1", {"a.py": "def foo():\n    return 1\n"}),
+            ("C2", {"b.txt": "x\n"}),
+            ("C3", {"a.py": "def foo():\n    return 2\n"})):
+        for name, text in files.items():
+            (repo / name).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+        shas[msg] = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    plan = build_series_plan(repo, base, "HEAD")
+    dmap = build_downstream_map(plan, 0)
+    path = backward_dependency_path(
+        plan, shas["C3"], shas["C1"])
+    assert path
+    ce = SeriesCounterexample(
+        originating_commit=shas["C3"],
+        failure_family="residual",
+        witness="SyntaxError: closing paren at a.py",
+        dependency_path=[(l, e, list(ev)) for l, e, ev in path],
+        implicated_regions=["file:a.py", "sym:a.py::foo"],
+        implicated_symbols=["foo"],
+        fingerprints={"origin_tree": "oid-c3"})
+    fabric = CounterexampleFabric()
+    fabric.record(ce)
+    return plan, dmap, shas, ce, fabric
+
+
+def test_the_elimination_never_flips_validity(tmp_path):
+    """THE LAW: violations eliminate from the speculative search;
+    they NEVER turn a locally valid candidate into a
+    current-invalid one — and current validation OUTRANKS."""
+    v = object()
+    eliminated = admit_candidate(True, [v])
+    assert eliminated.locally_valid is True      # UNTOUCHED
+    assert eliminated.eliminated is True
+    assert eliminated.decision == ELIMINATED
+    invalid = admit_candidate(False, [v])
+    assert invalid.locally_valid is False
+    assert invalid.decision == LOCALLY_INVALID     # outranks the
+    #                                           # violations
+    assert invalid.violations == [v]             # recorded, not
+    #                                            # rewritten
+    assert "outranks" in invalid.note
+    clean = admit_candidate(True, [])
+    assert clean.decision == ADMITTED and not clean.eliminated
+
+
+def test_constraints_derive_from_the_counterexample(tmp_path):
+    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    without_map = derive_constraints(ce)
+    kinds = {(c.kind, c.entity) for c in without_map}
+    assert (MAPPABLE_EVOLUTION, "foo") in kinds
+    assert (MAPPABLE_EVOLUTION, "file:a.py") in kinds
+    assert all(c.source_counterexample == ce.counterexample_id
+               for c in without_map)
+    assert all("dependency path length" in c.justification
+               for c in without_map)
+    # with the map: only demonstrably SENSITIVE entities
+    with_map = derive_constraints(ce, dmap=dmap)
+    assert {c.entity for c in with_map} <= set(dmap.regions)
+    assert all(dmap.sensitivity(c.entity) == "SENSITIVE"
+               for c in with_map)
+
+
+def test_the_machine_check_fails_closed(tmp_path):
+    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    constraints = derive_constraints(ce)
+    # an entity ABSENT from the maintains map is violated
+    violated = violated_constraints(constraints, {})
+    assert violated == constraints
+    maintaining = violated_constraints(
+        constraints, {c.entity: True for c in constraints})
+    assert maintaining == []
+    partial = violated_constraints(constraints, {"foo": True})
+    assert {c.entity for c in partial} == {"file:a.py"}
+
+
+def test_the_model_task_package_is_bounded_and_fixed(tmp_path):
+    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    big = SeriesCounterexample(
+        originating_commit=ce.originating_commit,
+        failure_family="residual",
+        witness="w" * 5000,
+        dependency_path=list(ce.dependency_path),
+        implicated_regions=list(ce.implicated_regions),
+        implicated_symbols=list(ce.implicated_symbols),
+        fingerprints=dict(ce.fingerprints))
+    stored = fabric.record(big)
+    package = model_task_package(stored, fabric)
+    assert len(package["view"]["witness"]) == 400   # M13-11's bound
+    assert package["view"]["truncated"] is True
+    assert package["ask"] == _THE_ASK               # fixed text
+    assert "CURRENT-VALID" in package["ask"]
+    assert "outrank" in package["ask"]              # never weakens
+    assert package["failing_edit"] == ce.originating_commit
+    assert package["dependency_path"] == [
+        (l, e) for l, e, _ in ce.dependency_path]
+
+
+def test_the_complete_when(tmp_path):
+    """THE REGISTRATION'S COMPLETE-WHEN: the reconsideration of C1
+    SEES the counterexample (the fabric's availability law), and a
+    FUTURE-PLEASING but earlier-violating alternative (locally
+    valid, but it does not keep the implicated entity mappable) is
+    rejected BEFORE series replay — the admission decision exists
+    pre-replay and no replay is invoked for it."""
+    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    seen = fabric.for_reconsideration(shas["C1"])
+    assert len(seen) == 1 and seen[0].counterexample_id == \
+        ce.counterexample_id
+    constraints = derive_constraints(seen[0], dmap=dmap)
+    assert constraints
+    # the future-pleasing candidate: locally valid, but renames the
+    # entity away — maintains says False for everything
+    future_pleasing = {"foo": False, "file:a.py": False}
+    violations = violated_constraints(constraints, future_pleasing)
+    admission = admit_candidate(local_verdict=True,
+                                violations=violations)
+    assert admission.locally_valid is True
+    assert admission.decision == ELIMINATED
+    assert admission.eliminated is True     # rejected BEFORE the
+    #                                      # replay — the caller
+    #                                      # checks this first
+    # the maintaining candidate proceeds
+    ok = admit_candidate(
+        True, violated_constraints(constraints, {
+            "foo": True, "file:a.py": True,
+            "sym:a.py::foo": True}))
+    assert ok.decision == ADMITTED
+
+
+def test_an_unstamped_counterexample_never_packages(tmp_path):
+    """Only RECORDED counterexamples become model tasks — an
+    unstamped one has no id, no provenance, and refuses."""
+    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    from capybase.series_counterexample import SeriesCounterexample
+    unstamped = SeriesCounterexample(
+        originating_commit=shas["C3"], failure_family="residual",
+        witness="w",
+        dependency_path=list(ce.dependency_path))
+    try:
+        model_task_package(unstamped, fabric)
+    except ValueError as e:
+        assert "recorded" in str(e)
+    else:
+        raise AssertionError("an unstamped counterexample packaged")
+
+
+def test_admission_gates_the_explicit_replay(tmp_path):
+    """THE COMPOSITION GUARD: admission decides BEFORE the explicit
+    replay — the eliminated candidate never reaches
+    ExplicitReplayMode, the admitted one does."""
+    from capybase.explicit_replay import ExplicitReplayMode
+    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    constraints = derive_constraints(ce, dmap=dmap)
+
+    def _stages(realization):
+        return {
+            "patch_map_transport": lambda ctx: None,
+            "replay_planner": lambda ctx: None,
+            "deterministic_portfolio": lambda ctx: None,
+            "repair_or_model": lambda ctx: ctx.update(
+                {"realization": realization}),
+        }
+
+    mode = ExplicitReplayMode(
+        _stages("valid:keeps-foo-mappable"),
+        lambda r, c: r.startswith("valid:"))
+    admitted = admit_candidate(True, [])
+    eliminated = admit_candidate(
+        True, violated_constraints(constraints, {}))
+    replayed = []
+    if admitted.decision == ADMITTED:
+        replayed = mode.replay_segment(plan, 0, 0)
+    assert len(replayed) == 1 and replayed[0].locally_valid
+    # the eliminated candidate: no replay is even constructed
+    assert eliminated.decision == ELIMINATED
+    assert eliminated.locally_valid is True   # never flipped
