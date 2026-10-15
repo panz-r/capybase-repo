@@ -1156,6 +1156,14 @@ class FutureConfig(BaseModel):
     # series context and arrives with that plumbing. Default OFF,
     # armed in the live harness.
     enable_routing_features: bool = False
+    # S30-76: the recovery loop's ENTRY MOVE — freeze the
+    # OriginalEscalationSnapshot at the FIRST non-backtracked
+    # escalation (M13-12's law): HEAD/tree/index fingerprints,
+    # todo position, verdict, diagnostics, failure state —
+    # immutable, journaled with its self-verification. The
+    # attribution/origin/branch stages follow with the series
+    # plumbing. Default OFF, armed in the live harness.
+    enable_escalation_snapshot: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.

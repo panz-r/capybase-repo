@@ -10373,6 +10373,10 @@ class Orchestrator:
                 except (ValueError, OSError, TypeError):
                     pass
             self._stop_spinner()
+        # S30-76: the recovery loop's entry move — freeze at the
+        # FIRST non-backtracked escalation (flag-gated, never
+        # blocking; the attribution/origin/branch stages follow).
+        self._freeze_escalation_snapshot(result)
         # 5. On a successful finish (conflicts resolved and replayed), surface
         #    the backup branch so the user can reclaim it after confirming.
         if not result.escalated:
@@ -14221,6 +14225,54 @@ class Orchestrator:
             step_index=self.step, path=path,
             unit_id=pend.get("unit_id"),
         )
+
+    def _freeze_escalation_snapshot(self, result) -> None:
+        """S30-76: THE RECOVERY LOOP'S ENTRY MOVE (M13-12's freeze
+        law) — at the FIRST non-backtracked escalation, freeze the
+        OriginalEscalationSnapshot: HEAD/tree/index fingerprints
+        (plumbing reads; the index hashed as a FILE — the capture
+        writes nothing into the repo), todo position, verdict, root
+        diagnostics, failure state — immutable, journaled with its
+        self-verification, stored for the recovery stages that
+        follow with the series plumbing. The freeze NEVER blocks
+        the escalation handling; captured ONCE per session (the
+        first escalation is the pause point — later re-escalations
+        ride the same freeze)."""
+        if not getattr(result, "escalated", False):
+            return
+        if not getattr(getattr(self.config, "future", None),
+                       "enable_escalation_snapshot", False):
+            return
+        if getattr(self, "_original_escalation_snapshot",
+                   None) is not None:
+            return          # the first freeze holds
+        try:
+            from capybase.escalation_snapshot import (
+                capture_from_repo,
+            )
+            _reason = str(getattr(result, "reason", "") or "")
+            _snap = capture_from_repo(
+                self.git.repo, session_id=self.session_id,
+                todo_position=self.step,
+                candidate_tree=self.git.head_oid()[:16],
+                verdict="ESCALATE",
+                root_diagnostics=(
+                    [_reason] if _reason
+                    else ["unresolved conflict"]),
+                validation_evidence="",
+                failure_state=_reason)
+            self._original_escalation_snapshot = _snap
+            self.journal.emit(
+                "original_escalation_snapshot",
+                {"session_id": _snap.session_id,
+                 "todo_position": _snap.todo_position,
+                 "head": _snap.head_fingerprint[:16],
+                 "tree": _snap.tree_fingerprint[:16],
+                 "index": _snap.index_fingerprint[:16],
+                 "verified": _snap.verify()},
+                step_index=self.step)
+        except Exception:  # noqa: BLE001 — the freeze never blocks
+            pass
 
     def run(self) -> StepResult:
         """Full auto loop: resolve → stage → test → continue, with retries."""

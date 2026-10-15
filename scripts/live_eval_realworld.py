@@ -1727,6 +1727,9 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     cfg.future.enable_series_choice_points = True
     # S30-74: the routing-features telemetry armed (the M13-8 seat).
     cfg.future.enable_routing_features = True
+    # S30-76: the escalation freeze armed (the recovery loop's
+    # entry move).
+    cfg.future.enable_escalation_snapshot = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's

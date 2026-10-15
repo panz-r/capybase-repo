@@ -387,6 +387,9 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # decline when the journal refuses the store attribute
         "routing_features",  # S30-74: the M13-8 post-candidate
         # feature telemetry at the accept funnel — phase-tagged
+        "original_escalation_snapshot",  # S30-76: the recovery
+        # loop's entry move — the M13-12 freeze, journaled with its
+        # self-verification
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"
