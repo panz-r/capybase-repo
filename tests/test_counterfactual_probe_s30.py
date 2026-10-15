@@ -244,3 +244,95 @@ def test_the_attempt_event_names_the_probe_semantics(tmp_path):
     assert f"onto {onto[:12]}" in detail
     assert f"origin {t1[:12]}" in detail
     assert "counterfactual probe" in detail
+
+
+def test_the_changed_outcome_is_an_adoption_candidate(tmp_path):
+    """S30-87: THE ADOPTION-CANDIDATE HANDOFF — a vanished failure
+    keeps its BOOKMARK (the trajectory survives the teardown; the
+    worktree still goes), the outcome carries the trajectory TIP
+    (== the kept ref's target) and the per-ITEM steps (the PLAN's
+    commit identities, all locally valid — the focal's clean
+    completion is the failing item now accepted — exactly what
+    verify_prefix consumes). The UNCHANGED shape keeps nothing."""
+    repo, plan, base, onto, _ = _series(tmp_path)
+    state, counts = _authoritative(repo)
+    j = BridgedSpeculationJournal("sess", lambda e: None)
+    # the anticipating alternative — the vanished-failure shape
+    out = run_counterfactual(
+        repo, j, plan, origin_position=0, through_position=1,
+        onto_oid=onto, base_oid=base, path="a.py",
+        alternative_text="T1\nl2\nl3\nl4X\nl5\n",
+        authoritative_state=state,
+        authoritative_counts=counts,
+        worktree_root=repo.parent / "spec")
+    assert out.outcome == CHANGED
+    # the bookmark SURVIVES and names the trajectory's tip
+    assert out.trajectory_tip
+    got = _git(repo, "rev-parse", out.ref).stdout.strip()
+    assert got == out.trajectory_tip
+    assert not Path(repo.parent / "spec" / "0000").exists()
+    # the steps are the plan's ITEM identities, all valid, the
+    # focal included
+    assert [sha for sha, _v in out.steps] == \
+        [plan.commits[0].sha, plan.commits[1].sha]
+    assert all(v for _s, v in out.steps)
+    # the UNCHANGED shape keeps nothing (the same fixture with the
+    # neutral alternative)
+    repo2, plan2, base2, onto2, _ = _series(tmp_path)
+    state2, counts2 = _authoritative(repo2)
+    j2 = BridgedSpeculationJournal("s2", lambda e: None)
+    out2 = run_counterfactual(
+        repo2, j2, plan2, origin_position=0, through_position=1,
+        onto_oid=onto2, base_oid=base2, path="a.py",
+        alternative_text="U1\nl2\nl3\nl4ALT\nl5\n",
+        authoritative_state=state2,
+        authoritative_counts=counts2,
+        worktree_root=repo2.parent / "spec")
+    assert out2.outcome == UNCHANGED
+    assert out2.trajectory_tip == "" and out2.steps == ()
+    assert _git(repo2, "rev-parse", "--verify",
+                "refs/capybase/spec/s2/0000",
+                check=False).returncode != 0
+
+
+def test_a_failed_repoint_withholds_the_candidate(tmp_path):
+    """THE S30-87b REVIEW FIX: the kept bookmark's re-point to the
+    trajectory tip is CHECKED — a failure leaves the bookmark at
+    the ONTO (the adoption seat would switch the authoritative
+    branch to the WRONG commit). The stale bookmark is DELETED and
+    the candidate facts are WITHHELD (the CHANGED observation
+    itself stands; the reason names the degradation)."""
+    import capybase.counterfactual_probe as cp
+    repo, plan, base, onto, _ = _series(tmp_path)
+    state, counts = _authoritative(repo)
+    orig = cp._git
+
+    def sabotaged(worktree, *a):
+        # fail ONLY the re-point (the plant call passes the ONTO
+        # as its target; the re-point passes the tip)
+        if (len(a) == 3 and a[0] == "update-ref"
+                and str(a[1]).startswith("refs/capybase/spec/")
+                and a[2] != onto):
+            import subprocess as _sp
+            return _sp.CompletedProcess(args=a, returncode=1)
+        return orig(worktree, *a)
+
+    cp._git = sabotaged
+    try:
+        j = BridgedSpeculationJournal("sess", lambda e: None)
+        out = run_counterfactual(
+            repo, j, plan, origin_position=0, through_position=1,
+            onto_oid=onto, base_oid=base, path="a.py",
+            alternative_text="T1\nl2\nl3\nl4X\nl5\n",
+            authoritative_state=state,
+            authoritative_counts=counts,
+            worktree_root=repo.parent / "spec")
+    finally:
+        cp._git = orig
+    assert out.outcome == CHANGED      # the observation stands
+    assert out.ref == ""               # no bookmark offered
+    assert out.trajectory_tip == "" and out.steps == ()
+    assert "withheld" in out.reason
+    # and NO stale bookmark lingers at the onto
+    assert _git(repo, "for-each-ref", "refs/capybase/spec/",
+                check=True).stdout.strip() == ""

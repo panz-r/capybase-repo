@@ -96,13 +96,16 @@ def open_speculative_branch(repo, spec_journal, origin_oid: str,
 
 
 def close_speculative_branch(repo, spec_journal, branch, *,
-                             counter_evidence: str = "") -> dict:
+                             counter_evidence: str = "",
+                             keep_ref: bool = False) -> dict:
     """Teardown: journal the outcome FIRST (the record survives
     the teardown), then remove the worktree and delete the
     bookmark. counter_evidence non-empty -> COUNTEREVIDENCE_FOUND
     with the evidence text; empty -> DISCARDED — either way the
     branch's REAL charged total rides the event (charged even
-    when discarded: M13-12's law). A DOUBLE CLOSE is refused
+    when discarded: M13-12's law). keep_ref=True (the changed
+    counterfactual's shape) keeps the BOOKMARK — the trajectory
+    survives as the adoption candidate. A DOUBLE CLOSE is refused
     loudly (the second event would double-charge the ledger).
     The worktree removal is forced (a speculative checkout may be
     dirty — it is scratch by construction); the teardown's own
@@ -129,7 +132,15 @@ def close_speculative_branch(repo, spec_journal, branch, *,
         # the belt: a stale ADMIN entry (its directory already
         # gone) is exactly what prune exists for
         _git(repo, "worktree", "prune")
-    ref_rm = _git(repo, "update-ref", "-d", branch.ref)
+    if keep_ref:
+        # the ADOPTION-CANDIDATE shape (S30-87): a CHANGED
+        # counterfactual's trajectory survives the teardown — the
+        # bookmark stays naming the adopted-trajectory tip (the
+        # worktree is still scratch and goes); the adoption seat
+        # consumes the ref, the all-fail cleanup deletes it
+        ref_rm = subprocess.CompletedProcess(args=(), returncode=0)
+    else:
+        ref_rm = _git(repo, "update-ref", "-d", branch.ref)
     if wt_rm.returncode == 0:
         # the worktree's now-empty parent is session scratch —
         # prune it so the session root does not accumulate
@@ -138,4 +149,5 @@ def close_speculative_branch(repo, spec_journal, branch, *,
         except OSError:
             pass
     return {"worktree_removed": wt_rm.returncode == 0,
-            "ref_deleted": ref_rm.returncode == 0}
+            "ref_deleted": ref_rm.returncode == 0,
+            "ref_kept": keep_ref}

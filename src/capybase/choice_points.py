@@ -50,6 +50,12 @@ class SeriesAlternative:
 
     candidate_identity: str
     candidate_tree_oid: str
+    material: str = ""           # the WHOLE-FILE buffer this
+    #                             # alternative realizes at its
+    #                             # step (S30-86: the counterfactual
+    #                             # probe realizes it verbatim;
+    #                             # empty = no material — the
+    #                             # on-demand generation case)
     acceptance_tier: str = ""    # the verdict token it held — the
     #                             # tie set may mix equivalent tokens
     #                             # (S30-55b's caller-owned classes);
@@ -102,7 +108,8 @@ class ChoicePointStore:
             ranking, tree_oids: dict,
             acceptance_floor: "float | None" = None,
             validation_fingerprint: str = "",
-            plan_fingerprint: str = ""
+            plan_fingerprint: str = "",
+            materials: dict = None,
             ) -> "SeriesChoicePoint | None":
         """Retain from a comparator RankingResult: the tie set IS
         the same-acceptance-level set. Returns None when fewer than
@@ -118,10 +125,12 @@ class ChoicePointStore:
                     f"no tree OID for tie-set candidate "
                     f"{c.identity!r}")
         accepted = tie[0]         # the ranked-first realization
+        mats = materials or {}
         alts = [
             SeriesAlternative(
                 candidate_identity=c.identity,
                 candidate_tree_oid=tree_oids[c.identity],
+                material=mats.get(c.identity, ""),
                 acceptance_tier=c.current_verdict,
                 rung_values={name: getattr(c, name)
                              for name, _ in _LADDER})

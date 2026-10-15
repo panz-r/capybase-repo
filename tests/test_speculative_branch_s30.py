@@ -88,7 +88,7 @@ def test_close_with_evidence_tears_down_clean(tmp_path):
         counter_evidence="the alternative realization removed "
                          "the failure signature at the focal pick")
     assert report == {"worktree_removed": True,
-                      "ref_deleted": True}
+                      "ref_deleted": True, "ref_kept": False}
     assert not Path(b.worktree).exists()
     assert not _ref_exists(repo, b.ref)
     kinds = [e.kind for e in j.events()]
@@ -231,7 +231,7 @@ def test_the_fork_works_from_a_mid_rebase_repo(tmp_path):
     assert "<<<<<<<" in (repo / "a.txt").read_text()
     report = close_speculative_branch(repo, j, b)
     assert report == {"worktree_removed": True,
-                      "ref_deleted": True}
+                      "ref_deleted": True, "ref_kept": False}
     assert "<<<<<<<" in (repo / "a.txt").read_text()
     assert _git(repo, "rev-parse", "--verify",
                 "REBASE_HEAD").returncode == 0   # still stopped

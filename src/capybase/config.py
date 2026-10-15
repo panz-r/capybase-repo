@@ -1172,6 +1172,24 @@ class FutureConfig(BaseModel):
     # journaled; nothing acts (the speculative/branch/adoption
     # stages are later seats). Default OFF, armed in the harness.
     enable_series_recovery: bool = False
+    # S30-86: the counterfactual probe's seat — after the origin
+    # selection, a within-horizon origin's stored alternative is
+    # realized in the speculative fork (the REAL wall-time charge
+    # on the speculation ledger; the outcome feeding M13-11's
+    # upgrade-only re-attribution). ACTS in scratch only — a
+    # separate flag from the read-only recovery seat. Default OFF,
+    # armed in the live harness.
+    enable_speculative_probe: bool = False
+    # S30-91: the on-demand alternative GENERATION (M13-15's
+    # model seam) — when the selected origin's alternative carries
+    # no material, ONE bounded generation per session (the
+    # once-guarded consideration): the escalation becomes a
+    # recorded SeriesCounterexample, the FIXED ask packages it,
+    # and the engine's response becomes the alternative's
+    # whole-file buffer. SPENDS A MODEL CALL — a separate arm;
+    # the call's cost rides the existing EF+ budget seam. Default
+    # OFF.
+    enable_on_demand_generation: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.

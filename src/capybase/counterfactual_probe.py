@@ -63,9 +63,17 @@ class CounterfactualOutcome:
     reason: str = ""
     ref: str = ""              # the fork's bookmark
     charged: float = 0.0       # the REAL wall-time seconds
+    # THE ADOPTION-CANDIDATE FACTS (S30-87, the vanished-failure
+    # shape only): the trajectory's tip (the kept ref names it)
+    # and the per-ITEM steps verify_prefix consumes — the PLAN's
+    # commit identities (the replay ITEMS, not the realized
+    # commits), each locally valid (the focal's clean completion
+    # IS the originally-failing item now accepted)
+    trajectory_tip: str = ""
+    steps: tuple = ()          # ((item_sha, locally_valid), ...)
 
 
-def _marker_counts(worktree, paths) -> dict:
+def marker_counts(worktree, paths) -> dict:
     """Per path: the marker-hunk count (structural, never the
     marker text); -1 for an ABSENT file (the delete class — a
     distinguishable structural value, never a crash)."""
@@ -151,18 +159,47 @@ def run_counterfactual(repo, spec_journal, plan, origin_position,
         fork_state = capture_stopped_state(branch.worktree)
         charged = round(time.monotonic() - t0, 3)
         if r.returncode == 0:
-            # the focal NEVER conflicted — the failure vanished
+            # the focal NEVER conflicted — the failure vanished:
+            # THE ADOPTION CANDIDATE — the bookmark survives the
+            # teardown naming the trajectory's tip, and the steps
+            # (the plan's item identities, all locally valid — the
+            # focal's clean completion is the failing item now
+            # accepted) ride the outcome for verify_prefix
+            tip = _git(branch.worktree, "rev-parse",
+                       "HEAD").stdout.strip()
             close_speculative_branch(
                 repo, spec_journal, branch,
                 counter_evidence=(
                     "the focal commit applied cleanly under the "
                     "alternative — the downstream failure "
-                    "vanished"))
+                    "vanished"),
+                keep_ref=True)
+            rr = _git(repo, "update-ref", branch.ref, tip)
+            if rr.returncode != 0:
+                # THE REF/OUTCOME DISAGREEMENT GUARD (the S30-87b
+                # review): the kept bookmark still points at the
+                # ONTO — the adoption seat would switch the
+                # authoritative branch to the WRONG commit while
+                # the outcome names the tip. Delete the stale
+                # bookmark and WITHHOLD the candidate facts (the
+                # CHANGED observation itself stands)
+                _git(repo, "update-ref", "-d", branch.ref)
+                return CounterfactualOutcome(
+                    outcome=CHANGED, ref="",
+                    reason=("the focal conflict vanished under the "
+                            "alternative; the candidate bookmark "
+                            "could not be planted — the adoption "
+                            "facts are withheld"),
+                    charged=charged)
             return CounterfactualOutcome(
                 outcome=CHANGED, ref=branch.ref,
                 reason="the focal conflict vanished under the "
                        "alternative",
-                charged=charged)
+                charged=charged, trajectory_tip=tip,
+                steps=tuple(
+                    (plan.commits[i].sha, True)
+                    for i in range(origin_position,
+                                   through_position + 1)))
         if fork_state is None or fork_state.rebase_head != \
                 through_oid:
             # an INTERMEDIATE commit conflicted — not run
@@ -199,7 +236,7 @@ def run_counterfactual(repo, spec_journal, plan, origin_position,
                            "is incomplete for a path — the "
                            "counterfactual is not run",
                     charged=round(time.monotonic() - t0, 3))
-            fork_counts = _marker_counts(
+            fork_counts = marker_counts(
                 branch.worktree, fork_paths)
             if auth_counts == fork_counts:
                 detail = ("the focal failure is structurally "

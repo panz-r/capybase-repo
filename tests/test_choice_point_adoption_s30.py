@@ -237,3 +237,26 @@ def test_the_pick_identity_is_read_only_when_retaining():
     window = src[i:i + 700]
     assert "replay_item=(self._current_replay_item()" in window
     assert "if _wf_retain else" in window
+
+
+def test_the_alternatives_carry_their_material():
+    """S30-86: the store's alternatives gain the WHOLE-FILE buffer
+    they realize (the probe realizes it verbatim); the journal
+    payload stays counts/labels — the text never rides an event."""
+    j = _StubJournal()
+    _retain_series_choice_point(
+        j, 3, "src/a.py",
+        [("wf_side:current", "def a():\n    return 1\n"),
+         ("wf_side:replayed", "def a():\n    return 2\n")],
+        "wf_side:current", "a" * 64,
+        replay_item="f" * 40,
+        evidence={"seat": "whole_file_portfolio"})
+    p = j.series_choice_points.points()[0]
+    assert len(p.alternatives) == 1
+    assert p.alternatives[0].candidate_identity == \
+        "wf_side:replayed"
+    assert p.alternatives[0].material == "def a():\n    return 2\n"
+    # the event carries NO text — counts and labels only
+    _kind, payload, _path = j.events[0]
+    assert "def a" not in str(payload)
+    assert payload["alternatives"] == 1

@@ -403,6 +403,18 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "speculation_branch_attempted",
         "speculation_counterevidence_found",
         "speculation_discarded",
+        "series_on_demand_generation",  # S30-91: the M13-15
+        # generation (the counterexample id + the bounded package;
+        # the generated text NEVER rides an event)
+        "series_forecast",  # S30-89: the scheduler's forecast
+        # registration — M13-6's PURE METADATA (never a gate, a
+        # rank, or a waived validation; the earned-LOW law)
+        "series_adoption",  # S30-88: the adoption seat's outcome
+        # (adopted with the invalidations/resume, or the all-fail
+        # report's essentials — states never merge)
+        "series_counterfactual",  # S30-86: the probe's seat — the
+        # outcome + the REAL charge + the upgraded attribution
+        # level (acts in scratch only)
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

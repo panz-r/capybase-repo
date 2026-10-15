@@ -1808,6 +1808,9 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # S30-81: the read-only recovery stages armed (the discovery,
     # the eligibility gate + attribution, the origin selection).
     cfg.future.enable_series_recovery = True
+    # S30-86: the counterfactual probe's seat armed (a within-
+    # horizon origin's stored alternative realized in the fork).
+    cfg.future.enable_speculative_probe = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's

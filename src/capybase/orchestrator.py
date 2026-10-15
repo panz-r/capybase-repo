@@ -2277,7 +2277,13 @@ def _retain_series_choice_point(
         point = store.retain_from_ranking(
             replay_item or path, parent_oid, ranking, tree_oids,
             acceptance_floor=None, validation_fingerprint=parent_oid,
-            plan_fingerprint=f"wf-portfolio@{path}")
+            plan_fingerprint=f"wf-portfolio@{path}",
+            # S30-86: the alternatives' MATERIAL rides the store —
+            # the buffers are already in hand here, and the
+            # counterfactual probe realizes them verbatim (the
+            # journal payload stays counts/labels only — the text
+            # never rides an event)
+            materials={lbl: buf for lbl, buf in sides_bufs})
     except ValueError as exc:
         if "already recorded" in str(exc):
             return              # the same pick re-derived — already
@@ -14377,6 +14383,327 @@ class Orchestrator:
         except Exception:  # noqa: BLE001
             return ""
 
+    def _rebase_head_name(self) -> str:
+        """The paused rebase's own branch name (rebase-merge/
+        head-name, e.g. "refs/heads/topic") — the authoritative
+        branch the adoption switch must move. '' when unreadable
+        (fail-closed: the adoption declines rather than guessing
+        a branch)."""
+        try:
+            import os
+            gm = self.git._run_raw(
+                ["rev-parse", "--git-path",
+                 "rebase-merge"]).decode("utf-8", "replace").strip()
+            with open(os.path.join(
+                    str(self.git.repo), gm,
+                    "head-name")) as fh:
+                name = fh.read().strip()
+            return name if name.startswith("refs/heads/") else ""
+        except Exception:  # noqa: BLE001 — fail-closed
+            return ""
+
+    def _maybe_adopt_counterfactual(self, out, plan, position
+                                    ) -> None:
+        """S30-88: THE ADOPTION SEAT (M13-17, the designed
+        consumer of the S30-87 candidate): a vanished-failure
+        counterfactual's trajectory either adopts ATOMICALLY or
+        not at all — the CAS against the S30-76 frozen snapshot
+        (the world must not have moved since the pause), the
+        series-prefix verification over the candidate's steps
+        (the plan's item identities, all valid, the focal now
+        accepted), and THE ATOMIC SWITCH — the single update-ref
+        of the authoritative branch to the kept bookmark's tip IS
+        the atomic move (the abort/checkout after are resume
+        mechanics, journaled separately). On success: the closed
+        invalidation set + resume NORMAL git-first. On ANY fail:
+        the all-fail report through the bridged journal and the
+        kept bookmark deleted — nothing merged."""
+        from capybase.adoption import (
+            SeriesAdoption,
+            verify_prefix,
+        )
+        from capybase.speculative import (
+            BRANCH_PASSED,
+            SpeculativeBranch,
+        )
+        snapshot = getattr(self, "_original_escalation_snapshot",
+                           None)
+        if snapshot is None:
+            self._series_recovery_decline(
+                "no frozen escalation snapshot — the adoption CAS "
+                "has no reference")
+            return
+        branch_ref = self._rebase_head_name()
+        if not branch_ref:
+            self._series_recovery_decline(
+                "the paused rebase's branch name is unreadable — "
+                "the adoption switch has no branch to move")
+            return
+        from types import SimpleNamespace
+        candidate = SpeculativeBranch(
+            outcome=BRANCH_PASSED,
+            steps=[SimpleNamespace(commit=sha, locally_valid=valid)
+                   for sha, valid in out.steps])
+        spec_journal = self._speculation_journal()
+
+        def _switch():
+            # THE atomic move — one update-ref, nothing else; the
+            # abort/checkout live AFTER the adoption (resume
+            # mechanics), never inside the switch
+            self.git._run_raw(
+                ["update-ref", branch_ref, out.trajectory_tip])
+            return True
+
+        def _cleanup():
+            # the all-fail deletion of the kept bookmark (the
+            # injected cleanup over the minted ref)
+            try:
+                self.git._run_raw(["update-ref", "-d", out.ref])
+                return [out.ref]
+            except Exception:  # noqa: BLE001 — best-effort
+                return []
+
+        _pos = {c.sha: i for i, c in enumerate(plan.commits)}
+        origin_position = _pos.get(out.steps[0][0], -1) \
+            if out.steps else -1
+        adoption = SeriesAdoption(
+            snapshot, spec_journal, switch=_switch,
+            cleanup=_cleanup)
+        try:
+            result = adoption.adopt(
+                self.git.head_oid(), plan,
+                origin_position=origin_position,
+                escalation_position=position,
+                branch=candidate)
+        except Exception as exc:  # noqa: BLE001 — never blocks
+            self.journal.emit(
+                "series_recovery_error",
+                {"error": f"adoption raised: "
+                          f"{type(exc).__name__}: "
+                          f"{str(exc)[:140]}"},
+                step_index=self.step)
+            return
+        if result.outcome == "adopted":
+            # the resume mechanics: the pause is obsolete (the
+            # adopted trajectory completed the replay). ORDER IS
+            # LOAD-BEARING (the S30-88 pin catch): `rebase
+            # --abort` RESTORES the branch to ORIG_HEAD — it would
+            # CLOBBER the switch if run bare. Abort first (the
+            # branch momentarily old — the session is
+            # single-threaded here), then RE-APPLY the tip and
+            # land the worktree. Failures are operational (the
+            # adoption itself already happened and is journaled
+            # with its recorded tip).
+            try:
+                self.git._run_raw(["rebase", "--abort"])
+                self.git._run_raw(
+                    ["update-ref", branch_ref,
+                     out.trajectory_tip])
+                self.git._run_raw(["checkout", "-q",
+                                   branch_ref])
+                resumed = "normal_git_first"
+            except Exception as exc:  # noqa: BLE001
+                resumed = (f"resume_mechanics_failed: "
+                           f"{str(exc)[:100]}")
+            # THE INVALIDATION ACT (the S30-88b review): the event
+            # must not CLAIM what did not happen — the one
+            # target-relative state existing in the session today
+            # is the choice-point STORE (its tree stand-ins
+            # reference the ABANDONED trajectory — M13's law:
+            # target-relative evidence from the abandoned
+            # trajectory is never trusted). Reset it; the record
+            # survives in the journal's retention events. The
+            # list's other members (the projection anchor, the
+            # lineage proofs, the routing state) have no session
+            # instances yet — their dropping lands with them.
+            try:
+                from capybase.choice_points import ChoicePointStore
+                self.journal.series_choice_points = \
+                    ChoicePointStore()
+                store_reset = True
+            except Exception:  # noqa: BLE001 — best-effort, named
+                store_reset = False
+            self.journal.emit(
+                "series_adoption",
+                {"outcome": result.outcome,
+                 "branch": branch_ref,
+                 "tip": out.trajectory_tip[:16],
+                 "invalidated": result.invalidated,
+                 "store_reset": store_reset,
+                 "resumed": resumed},
+                step_index=self.step)
+            return
+        # ALL-FAIL: the report (the untouched snapshot verbatim +
+        # the backtracking audit) and the bookmark is GONE
+        report = adoption.all_fail_report()
+        self.journal.emit(
+            "series_adoption",
+            {"outcome": result.outcome,
+             "reason": result.reason[:200],
+             "branch": branch_ref,
+             "charges": report.get("backtracking_audit", {})
+                        .get("charges"),
+             "refs_deleted": report.get("backtracking_audit", {})
+                              .get("speculative_refs_deleted")},
+            step_index=self.step)
+
+    def _generate_alternative_on_demand(self, point, plan,
+                                        position, st, sel):
+        """S30-91: THE ON-DEMAND GENERATION (M13-15's model seam,
+        the no-material decline's consumer): the escalation's
+        failure becomes a RECORDED SeriesCounterexample (the
+        fabric stamps the id and the allowed claim),
+        model_task_package bounds the ask (the FIXED text, never
+        caller-composed, never instructing weakened validation),
+        and the engine's response becomes the alternative's
+        MATERIAL — a whole-file buffer, never riding an event.
+        The model call's cost rides the EXISTING EF+ budget seam
+        (the engine's client is budgeted in the harness — no
+        double-charging); the probe's branch charges its own
+        wall-time. Returns the alternative namespace or None (the
+        decline already journaled, always named)."""
+        if not getattr(getattr(self.config, "future", None),
+                       "enable_on_demand_generation", False):
+            self._series_recovery_decline(
+                "the selected origin's alternative carries no "
+                "material — on-demand generation arrives with the "
+                "M13-15 wiring")
+            return None
+        if self.resolution_engine is None:
+            self._series_recovery_decline(
+                "on-demand generation needs a resolution engine — "
+                "none is configured")
+            return None
+        try:
+            from capybase.backward_feed import model_task_package
+            from capybase.series_counterexample import (
+                CounterexampleFabric,
+                SeriesCounterexample,
+            )
+            fabric = getattr(self, "_cx_fabric", None)
+            if fabric is None:
+                fabric = CounterexampleFabric()
+                self._cx_fabric = fabric
+            _edges = []
+            for (later, earlier), edge in \
+                    plan.dependencies.items():
+                if later == st.rebase_head \
+                        and earlier == sel.selected.replay_item:
+                    _edges.append((later, earlier,
+                                   "; ".join(edge.evidence)
+                                   if hasattr(edge, "evidence")
+                                   else "dependent"))
+            path = self._path_from_fingerprint(
+                point.plan_fingerprint)
+            # the fabric stamps the id and the allowed claim
+            # itself — supplying a finalized one is refused ("the
+            # content only")
+            cx = fabric.record(SeriesCounterexample(
+                originating_commit=st.rebase_head,
+                failure_family="escalation",
+                witness=str(getattr(self,
+                                    "_last_escalation_reason",
+                                    "") or "")[:400],
+                dependency_path=_edges,
+                implicated_regions=[path] if path else [],
+                fingerprints={"origin_tree":
+                              point.accepted_tree_oid}))
+            package = model_task_package(cx, fabric)
+            # THE UNTRUSTED DOCTRINE (P72, at the generation's
+            # door): the view carries diagnostics DERIVED FROM
+            # REPO CONTENT — wrapped in the untrusted-source
+            # delimiters, never bare in the prompt
+            from capybase.model_probes import (
+                _UNTRUSTED_BEGIN,
+                _UNTRUSTED_END,
+            )
+            prompt = (f"{package['ask']}\n\n"
+                      f"{_UNTRUSTED_BEGIN}\n"
+                      f"{package['view']}\n"
+                      f"{_UNTRUSTED_END}")
+            resp = self.resolution_engine.raw_complete(
+                prompt, json_mode=False, temperature=0.2)
+            text = (getattr(resp, "text", "") or "")
+            # the emptiness CHECK strips; the MATERIAL is the raw
+            # text — a whole-file buffer's leading/trailing
+            # whitespace is CONTENT, never trimmed (the S30-91
+            # pin catch: the strip ate the trailing newline)
+            if not text.strip():
+                self._series_recovery_decline(
+                    "the on-demand generation returned no "
+                    "material — no alternative to realize")
+                return None
+            if "<<<<<<<" in text:
+                # THE POISONING GUARD (the S30-91b review): a
+                # generated buffer carrying conflict markers would
+                # commit garbage into the fork — refused by name
+                # (the marker echo is a generation defect, never
+                # material)
+                self._series_recovery_decline(
+                    "the on-demand generation returned conflict "
+                    "markers — refused as material")
+                return None
+            from types import SimpleNamespace
+            alt = SimpleNamespace(
+                candidate_identity="on_demand_generated",
+                material=text)
+            self.journal.emit(
+                "series_on_demand_generation",
+                {"counterexample_id": package["counterexample_id"],
+                 "failing_edit": package["failing_edit"],
+                 "dependency_path": package["dependency_path"],
+                 "generated_chars": len(text)},
+                step_index=self.step)
+            return alt
+        except Exception as exc:  # noqa: BLE001 — never blocks
+            try:
+                self.journal.emit(
+                    "series_recovery_error",
+                    {"error": f"on-demand generation: "
+                              f"{type(exc).__name__}: "
+                              f"{str(exc)[:140]}"},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+
+    def _prefetch_dry_run_objects(self, tree_oid: str,
+                                  next_shas: list) -> bool:
+        """THE PARTIAL-CLONE GATE for the forecast's dry run (the
+        S30-90b probe: the provider's scratch borrows objects, and
+        a blob the clone never fetched reads AMBIGUOUS everywhere
+        — the S30-80 lesson at the lookahead's door): materialize
+        the dry run's object closure in the source first (the
+        promisor's own batched lazy fetch, bounded to the tree and
+        the simulated commits). False = the closure is unavailable
+        (the dry run is skipped, the reason surfaced)."""
+        import subprocess as _sp
+        from capybase.lookahead import plumbing_env
+        try:
+            revs = [tree_oid, *next_shas]
+            rl = _sp.run(
+                ["git", "-C", str(self.git.repo),
+                 "rev-list", "--objects", "--no-walk=unsorted",
+                 *revs],
+                capture_output=True, text=True, check=False,
+                env=plumbing_env())
+            if rl.returncode != 0:
+                return False
+            bare = "\n".join(dict.fromkeys(
+                ln.split()[0] for ln in rl.stdout.splitlines()
+                if ln.strip()))
+            batch = _sp.run(
+                ["git", "-C", str(self.git.repo),
+                 "cat-file", "--batch-check"],
+                input=bare, capture_output=True, text=True,
+                check=False, env=plumbing_env())
+            if (batch.returncode != 0
+                    or " missing" in batch.stdout):
+                return False
+            return True
+        except Exception:  # noqa: BLE001 — fail-closed skip
+            return False
+
     def _series_recovery_decline(self, reason: str) -> None:
         try:
             self.journal.emit(
@@ -14420,6 +14747,114 @@ class Orchestrator:
                         "no disposition mapping")
         return mapped, last
 
+    @staticmethod
+    def _path_from_fingerprint(fingerprint: str) -> str:
+        """The retention seats' fingerprint format is
+        "wf-portfolio@{path}": the PREFIX carries no @, so the
+        path is everything after the FIRST one — a path
+        CONTAINING @ survives whole (rsplit would truncate it at
+        the path's own last @ — the S30-86b find)."""
+        return fingerprint.split("@", 1)[-1] if "@" in fingerprint \
+            else ""
+
+    def _maybe_run_counterfactual(self, plan, position, st,
+                                  upstream, base, sel) -> None:
+        """S30-86: THE PROBE'S SEAT — after the origin selection,
+        a within-horizon origin's STORED alternative is realized
+        in the speculative fork (S30-85's probe over S30-84's
+        lifecycle, events through S30-83's bridge): the outcome
+        rides the series_counterfactual event with the REAL charge
+        and the UPGRADED attribution level (M13-11: upgrade-only
+        by counterfactual). ACTS in scratch only; never blocks the
+        escalation handling; every decline NAMED."""
+        if not getattr(getattr(self.config, "future", None),
+                       "enable_speculative_probe", False):
+            return
+        from capybase.backtrack import WITHIN_HORIZON
+        if (sel is None or sel.selected is None
+                or sel.probe != WITHIN_HORIZON):
+            return      # nothing selected for the cheap probe —
+            #           # the selection event already said so
+        try:
+            store = getattr(self.journal, "series_choice_points",
+                            None)
+            point = (store.get(sel.selected.choice_point_key)
+                     if store is not None else None)
+            if point is None:
+                self._series_recovery_decline(
+                    "the selected origin's choice point is no "
+                    "longer in the session store")
+                return
+            alt = next((a for a in point.alternatives
+                        if a.material), None)
+            if alt is None:
+                # S30-91: the on-demand generation (M13-15's model
+                # seam) — the no-material decline's consumer; its
+                # own declines are named inside
+                alt = self._generate_alternative_on_demand(
+                    point, plan, position, st, sel)
+                if alt is None:
+                    return
+            path = self._path_from_fingerprint(
+                point.plan_fingerprint)
+            pos = {c.sha: i for i, c in enumerate(plan.commits)}
+            origin_position = pos.get(sel.selected.replay_item)
+            if origin_position is None or origin_position >= \
+                    position:
+                self._series_recovery_decline(
+                    "the selected origin is not an earlier series "
+                    "item")
+                return
+            from capybase.counterfactual_probe import (
+                marker_counts,
+                run_counterfactual,
+            )
+            counts = marker_counts(
+                self.git.repo,
+                {p for (p, _s, _m, _b) in st.stages})
+            out = run_counterfactual(
+                self.git.repo, self._speculation_journal(),
+                plan, origin_position=origin_position,
+                through_position=position,
+                onto_oid=upstream, base_oid=base,
+                path=path, alternative_text=alt.material,
+                authoritative_state=st,
+                authoritative_counts=counts,
+                worktree_root=self.paths.root / "spec-worktrees")
+            upgraded = ""
+            if out.outcome:
+                from capybase.attribution import (
+                    attribute_escalation,
+                )
+                upgraded = attribute_escalation(
+                    point, plan=plan,
+                    escalation_item=st.rebase_head,
+                    counterfactual=out.outcome).level
+            self.journal.emit(
+                "series_counterfactual",
+                {"outcome": out.outcome,
+                 "reason": out.reason[:200],
+                 "charged": out.charged,
+                 "ref": out.ref,
+                 "alternative": alt.candidate_identity,
+                 "upgraded_level": upgraded},
+                step_index=self.step)
+            # S30-88: a vanished-failure candidate either adopts
+            # atomically or not at all (the CAS/prefix/switch over
+            # the S30-87 candidate facts)
+            if out.trajectory_tip and out.steps:
+                self._maybe_adopt_counterfactual(
+                    out, plan, position)
+        except Exception as exc:  # noqa: BLE001 — never blocks
+            try:
+                self.journal.emit(
+                    "series_recovery_error",
+                    {"error": f"{type(exc).__name__}: "
+                              f"{str(exc)[:160]}"},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001
+                pass
+
     def _series_recovery_consider(self, result) -> None:
         """S30-81: THE RECOVERY LOOP'S READ-ONLY STAGES at the
         escalation tail (after the S30-76 freeze) — the series
@@ -14436,6 +14871,11 @@ class Orchestrator:
         if not getattr(getattr(self.config, "future", None),
                        "enable_series_recovery", False):
             return
+        # the escalation's reason — the counterexample's witness
+        # when the on-demand generation runs (captured ungated:
+        # the generation may be armed without the freeze)
+        self._last_escalation_reason = str(
+            getattr(result, "reason", "") or "")
         if getattr(self, "_series_recovery_considered", False):
             return          # one session, one consideration
         self._series_recovery_considered = True
@@ -14480,6 +14920,78 @@ class Orchestrator:
                     "the stopped pick is not a first-parent series "
                     "item — the escalation has no series position")
                 return
+            # S30-89: THE SCHEDULER'S FORECAST REGISTRATION (M13-6)
+            # — PURE METADATA for the scheduler (reserve OPTIONAL
+            # future budget, front-load analysis, warm caches),
+            # journaled at the position; it NEVER gates acceptance,
+            # ranks candidates, or waives any validation (the
+            # earned-LOW law: absence of evidence is never LOW).
+            # The LOOKAHEAD leg (S30-90): the bounded dry
+            # replay within M13-5's horizon — the dynamic LOW
+            # basis; the classifications ride the event.
+            try:
+                from capybase.forecast import (
+                    forecast_future_conflicts,
+                )
+                from capybase.lookahead import LookaheadProvider
+                from capybase.series_plan import (
+                    build_downstream_map,
+                )
+                _dmap = build_downstream_map(plan, position)
+                _remaining = len(plan.commits) - 1 - position
+                # THE LOOKAHEAD LEG (S30-90): the bounded dry replay
+                # of the next commits (M13-5's horizon of two)
+                # against the BUILT PREFIX's tree — the dynamic
+                # LOW basis; the provider runs in throwaway
+                # scratches under its own Budget, never touching
+                # the authoritative repo
+                _ev = None
+                _dry_run_skipped = ""
+                if _remaining > 0:
+                    _nxt = [plan.commits[position + 1 + k].sha
+                            for k in range(min(2, _remaining))]
+                    if self._prefetch_dry_run_objects(
+                            st.head_tree, _nxt):
+                        _prov = LookaheadProvider(self.git.repo)
+                        _ev = (
+                            _prov.simulate_two(
+                                st.head_tree, _nxt[0], _nxt[1])
+                            if len(_nxt) == 2 else
+                            [_prov.simulate_next(
+                                st.head_tree, _nxt[0])])
+                    else:
+                        _dry_run_skipped = (
+                            "the dry run's objects were unavailable "
+                            "(a partial clone) — the lookahead leg "
+                            "skipped, never guessed")
+                _fc = forecast_future_conflicts(
+                    dmap=_dmap, lookahead=_ev, remaining=_remaining)
+                if _dry_run_skipped:
+                    _fc.unknown_reasons.append(_dry_run_skipped)
+                self.journal.emit(
+                    "series_forecast",
+                    {"label": _fc.label, "basis": _fc.basis,
+                     "kind": _fc.kind,
+                     "sensitive_regions": _fc.sensitive_regions,
+                     "unknown_reasons": list(_fc.unknown_reasons),
+                     "lookahead": [e.classification
+                                   for e in (_ev or [])],
+                     "series_position": position,
+                     "remaining": _remaining},
+                    step_index=self.step)
+            except Exception as exc:  # noqa: BLE001 — metadata
+                # never blocks the recovery stages, but the
+                # swallow is OBSERVABLE (fail-open observable — a
+                # vanished forecast is a silent exclusion wearing
+                # telemetry's coat)
+                try:
+                    self.journal.emit(
+                        "series_recovery_error",
+                        {"error": f"forecast: {type(exc).__name__}: "
+                                  f"{str(exc)[:140]}"},
+                        step_index=self.step)
+                except Exception:  # noqa: BLE001
+                    pass
             store = getattr(self.journal, "series_choice_points",
                             None)
             points = list(store.points()) if store is not None else []
@@ -14546,6 +15058,11 @@ class Orchestrator:
                  "skipped": len(sel.skipped),
                  "refused": len(sel.refused)},
                 step_index=self.step)
+            # S30-86: the acting step — the selected origin's
+            # stored alternative realized in the fork (the outcome
+            # feeding the upgrade-only re-attribution)
+            self._maybe_run_counterfactual(
+                plan, position, st, upstream, base, sel)
         except Exception as exc:  # noqa: BLE001 — never blocks
             try:
                 self.journal.emit(
