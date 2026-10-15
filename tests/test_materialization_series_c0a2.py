@@ -1,0 +1,548 @@
+"""C-0A2 (S30-78): ANCESTRY-PRESERVING MATERIALIZATION — the
+first slice: the mode vocabulary (SERIES_CONTEXT |
+LEGACY_FLATTENED), the anchor + repository-identity check (a
+wrong repo / shallow clone / rewritten history / missing object
+reads ANCHOR-NOT-USABLE — content-addressed shas resolve only in
+the repository that has them), and the real-ancestry
+materialization (alternates to the source objects; local refs
+naming the REAL commits; `git rebase` reproducing the conflict
+through the real history) — with the fallback EXPLICIT AND
+REASONED at every gate, never silent."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+from capybase.materialization import (
+    LEGACY_FLATTENED,
+    SERIES_CONTEXT,
+    materialize_series_context,
+    verify_anchor,
+)
+
+
+def _git(repo, *a, **kw):
+    kw.setdefault("check", True)
+    return subprocess.run(["git", "-C", str(repo), *a],
+                          capture_output=True, text=True, **kw)
+
+
+def _source(tmp_path, conflict=True):
+    """A source repository whose history carries a real merge:
+    base(v0) -> upstream(v1); base -> topic(v2a, v2b); the merge
+    on topic resolves the conflict (or not, per `conflict`)."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a2-src-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(msg, text):
+        (repo / "a.py").write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("base", "def foo():\n    return 0\n")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("u1", "def foo():\n    return 1\n")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    commit("t1", "def foo():\n    return 20\n")
+    commit("t2", "def foo():\n    return 21\n")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    if conflict and m.returncode != 0:
+        # resolve the merge conflict to create the merge commit
+        (repo / "a.py").write_text("def foo():\n    return 3\n")
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "merge resolved")
+        merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    if not conflict:
+        # a clean merge (different files): rebuild separately
+        repo2 = Path(tempfile.mkdtemp(prefix="c0a2-clean-",
+                                      dir=str(tmp_path)))
+        _git(repo2, "init", "-q", "-b", "main")
+        (repo2 / "a.py").write_text("x = 1\n")
+        _git(repo2, "add", "-A")
+        _git(repo2, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "base")
+        _git(repo2, "checkout", "-q", "-b", "upstream")
+        (repo2 / "b.py").write_text("y = 1\n")
+        _git(repo2, "add", "-A")
+        _git(repo2, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "u1")
+        _git(repo2, "checkout", "-q", "main")
+        _git(repo2, "checkout", "-q", "-b", "topic")
+        (repo2 / "c.py").write_text("z = 1\n")
+        _git(repo2, "add", "-A")
+        _git(repo2, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "t1")
+        _git(repo2, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream")
+        return repo2, _git(
+            repo2, "rev-parse", "HEAD").stdout.strip()
+    return repo, merge_sha
+
+
+def _clean_series_source(tmp_path):
+    """A source whose topic series touches the anchored path ONLY
+    at the TIP (t1 edits an unrelated file) — the shape whose
+    per-commit replay reproduces the case's OWN triple (the tip
+    pick's parent still carries the merge-base's content at the
+    path). The merge is made ON topic (the parent-order law's
+    fixture convention)."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a2-cs-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("a.py", "def foo():\n    return 0\n", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "def foo():\n    return 1\n", "u1")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    commit("other.py", "x = 1\n", "t1")
+    commit("a.py", "def foo():\n    return 21\n", "t2")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0
+    (repo / "a.py").write_text("def foo():\n    return 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_the_anchor_verifies_over_real_ancestry(tmp_path):
+    """THE PARENT-ORDER LAW pinned: this fixture's merge was made
+    ON THE TOPIC branch (topic tip = merge^1!) — the sides are
+    assigned BY THE TEXTS, never positionally, and come out
+    CORRECT despite the inverted parent order."""
+    repo, merge_sha = _source(tmp_path)
+    check = verify_anchor(
+        repo, merge_sha, case_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert check.usable is True
+    assert check.reason == "verified"
+    assert check.topic_series_length == 2      # t1, t2 — the REAL
+    #                                          # series
+    assert check.upstream_sha == _git(
+        repo, "rev-parse", "upstream").stdout.strip()
+    # t2 = the merge's FIRST parent here (the merge was made ON
+    # topic) — the branch itself has advanced to the merge
+    assert check.topic_sha == _git(
+        repo, "rev-parse", "topic^1").stdout.strip()
+
+
+def test_a_wrong_repository_anchor_is_not_usable(tmp_path):
+    """THE IDENTITY CHECK: a merge_sha from ANOTHER repository
+    does not resolve — wrong repo / shallow clone / rewritten
+    history / missing object all read the same honest way."""
+    repo, merge_sha = _source(tmp_path)
+    other = Path(tempfile.mkdtemp(prefix="c0a2-other-",
+                                  dir=str(tmp_path)))
+    _git(other, "init", "-q", "-b", "main")
+    (other / "x.txt").write_text("x\n")
+    _git(other, "add", "-A")
+    _git(other, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "unrelated")
+    check = verify_anchor(other, merge_sha, case_path="a.py",
+                          current_text="c", replayed_text="r")
+    assert check.usable is False
+    assert "does not resolve" in check.reason
+
+
+def test_a_non_merge_anchor_is_not_usable(tmp_path):
+    repo, _ = _source(tmp_path)
+    plain = _git(repo, "rev-parse", "main").stdout.strip()
+    check = verify_anchor(repo, plain, case_path="a.py",
+                          current_text="c", replayed_text="r")
+    assert check.usable is False
+    assert "both parents" in check.reason
+    # and the empty anchor / missing path / indistinguishable texts
+    assert verify_anchor(repo, "").usable is False
+    assert "anchored path" in verify_anchor(repo, plain).reason
+    assert "indistinguishable" in verify_anchor(
+        repo, plain, case_path="a.py", current_text="x",
+        replayed_text="x").reason
+
+
+def test_series_context_materialization(tmp_path):
+    """THE C-0A2 CORE: a series whose ONLY anchored-path change is
+    the TIP commit materializes from the REAL ancestry — the rebase
+    reproduces the case's own triple and stops AT THE TIP (the todo
+    EMPTY: the consumer's `rebase --continue` replays nothing
+    further), the mode reads SERIES_CONTEXT, and the series length
+    is the REAL topic series (2), not the flattened 1."""
+    repo, merge_sha = _clean_series_source(tmp_path)
+    target = Path(tempfile.mkdtemp(prefix="c0a2-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == SERIES_CONTEXT
+    assert result.series_length == 2
+    assert (target / ".git" / "rebase-merge").exists()
+    on_disk = (target / "a.py").read_text()
+    assert "<<<<<<<" in on_disk
+    # the stopped conflict IS the case's triple: the sides on disk
+    # are the case's own texts
+    assert "return 1" in on_disk and "return 21" in on_disk
+    # stopped AT THE TIP: the todo is empty (both picks done) and
+    # REBASE_HEAD names the topic tip
+    rm = target / ".git" / "rebase-merge"
+    picks = [
+        ln for ln in (
+            (rm / "git-rebase-todo").read_text()
+            + (rm / "done").read_text()).splitlines()
+        if ln.startswith("pick")]
+    assert len(picks) == 2
+    todo_left = [ln for ln in (rm / "git-rebase-todo")
+                 .read_text().splitlines()
+                 if ln.startswith("pick")]
+    assert todo_left == []
+    rh = _git(target, "rev-parse", "--verify",
+              "REBASE_HEAD^{commit}").stdout.strip()
+    assert rh == result.anchor.topic_sha
+
+
+def test_the_intermediate_path_change_falls_back(tmp_path):
+    """THE CASE-EQUIVALENCE GATE: when an intermediate series
+    commit NET-CHANGED the anchored path, the tip pick's 3-way base
+    is NOT the case's base text — the stopped conflict would carry
+    a different triple than the case's (here t1's v20, not the
+    case's v21) — an explicit, reasoned fallback, never a silently
+    wrong materialization."""
+    repo, merge_sha = _source(tmp_path)   # t1 AND t2 touch a.py
+    target = Path(tempfile.mkdtemp(prefix="c0a2-im-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == LEGACY_FLATTENED
+    assert "intermediate series commit changed the anchored path" \
+        in result.reason
+
+
+def test_the_clean_but_changed_intermediate_falls_back(tmp_path):
+    """THE CONTENT GATE'S UNIQUE CATCH: an intermediate that changes
+    the anchored path in a region upstream never touched replays
+    CLEANLY (the rebase reaches the tip and stops there — the
+    REBASE_HEAD gate passes), but the tip pick's 3-way base is the
+    intermediate's text, not the case's. Only the CONTENT
+    comparison refuses — proving the two gates catch disjoint
+    shapes."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a2-cc-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("a.py", "# header\ndef foo():\n    return 0\n", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "# header\ndef foo():\n    return 1\n", "u1")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    # t1 changes the header (a region upstream never touches —
+    # replays cleanly); t2 is the case's change
+    commit("a.py", "# header touched\ndef foo():\n    return 0\n",
+           "t1")
+    commit("a.py", "# header touched\ndef foo():\n    return 21\n",
+           "t2")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0
+    (repo / "a.py").write_text(
+        "# header touched\ndef foo():\n    return 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    target = Path(tempfile.mkdtemp(prefix="c0a2-cc-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="# header\ndef foo():\n    return 1\n",
+        replayed_text="# header touched\ndef foo():\n    return 21\n")
+    assert result.mode == LEGACY_FLATTENED
+    assert "intermediate series commit changed the anchored path" \
+        in result.reason
+
+
+def test_the_touch_and_revert_series_falls_back_at_the_tip_gate(
+        tmp_path):
+    """THE REBASE_HEAD GATE'S UNIQUE CATCH: t1 changes the path and
+    t2 reverts it — the tip's parent carries the BASE content again
+    (the content gate passes), but the replay CONFLICTS at t1 (the
+    reverted intermediate still fights upstream) and stops BEFORE
+    the tip — the belt-and-braces refuses what the content gate
+    cannot see."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a2-tr-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("a.py", "def foo():\n    return 0\n", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "def foo():\n    return 1\n", "u1")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    commit("a.py", "def foo():\n    return 20\n", "t1")
+    commit("a.py", "def foo():\n    return 0\n", "t2 revert")
+    commit("a.py", "def foo():\n    return 21\n", "t3")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0
+    (repo / "a.py").write_text("def foo():\n    return 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    target = Path(tempfile.mkdtemp(prefix="c0a2-tr-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == LEGACY_FLATTENED
+    assert "stopped before the topic tip" in result.reason
+
+
+def test_the_no_conflict_anchor_falls_back_with_reason(tmp_path):
+    """A clean merge's ancestry does not reproduce a conflict —
+    the fallback is EXPLICIT and REASONED, never silent."""
+    repo, merge_sha = _source(tmp_path, conflict=False)
+    target = Path(tempfile.mkdtemp(prefix="c0a2-clean-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == LEGACY_FLATTENED
+    assert "sides cannot be assigned" in result.reason
+
+
+def test_the_wrong_path_reads_the_side_refusal(tmp_path):
+    """A wrong anchored path refuses at the FIRST gate (the side
+    assignment reads the path — the parents cannot match the case
+    texts there): explicit, reasoned, never silent."""
+    repo, merge_sha = _source(tmp_path)
+    target = Path(tempfile.mkdtemp(prefix="c0a2-wp-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="not/the/path.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == LEGACY_FLATTENED
+    assert "sides cannot be assigned" in result.reason
+
+
+def test_the_delete_class_materializes(tmp_path):
+    """THE S30-78b LOCKOUT FIX: the delete-vs-rewrite corpus class
+    — a DELETED side's Case text IS empty, the deleted parent's
+    `show` fails, and the modify/delete rebase conflict carries NO
+    markers (the file sits in a conflicted porcelain state). All
+    three gates now pass it: the sides assign (upstream = the
+    editor, topic = the deleter), the rebase conflicts in state,
+    and the mode reads SERIES_CONTEXT."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a2-del-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "a.py").write_text("def foo():\n    return 0\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    (repo / "a.py").write_text("def foo():\n    return 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "u1")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    _git(repo, "rm", "-q", "a.py")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "t1 delete a.py")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0           # the modify/delete merge
+    _git(repo, "rm", "-q", "a.py")     # resolve: keep deleted
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    from capybase.materialization import verify_anchor
+    check = verify_anchor(
+        repo, merge_sha, case_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="")               # the DELETED side: empty
+    assert check.usable is True
+    assert check.topic_series_length == 1
+    target = Path(tempfile.mkdtemp(prefix="c0a2-del-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="")
+    assert result.mode == SERIES_CONTEXT
+    assert (target / ".git" / "rebase-merge").exists()
+
+
+def test_a_post_build_refusal_leaves_no_target_behind(tmp_path):
+    """THE TARGET CONTRACT (the S30-79 live-probe catch): a refusal
+    that lands AFTER the build started (here: the touch-and-revert
+    series passing the content gate, then stopping at t1's
+    conflict) removes its own partial build — the caller's world is
+    exactly as found, so a fallback builder starts clean."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a2-ln-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("a.py", "def foo():\n    return 0\n", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "def foo():\n    return 1\n", "u1")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    commit("a.py", "def foo():\n    return 20\n", "t1")
+    commit("a.py", "def foo():\n    return 0\n", "t2 revert")
+    commit("a.py", "def foo():\n    return 21\n", "t3")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0
+    (repo / "a.py").write_text("def foo():\n    return 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    parent = Path(tempfile.mkdtemp(prefix="c0a2-ln-tgt-",
+                                   dir=str(tmp_path)))
+    target = parent / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == LEGACY_FLATTENED
+    assert "stopped before the topic tip" in result.reason
+    # THE CONTRACT: the partial build is GONE (the parent untouched)
+    assert not target.exists()
+    assert parent.is_dir() and list(parent.iterdir()) == []
+
+
+def test_a_populated_target_is_refused_untouched(tmp_path):
+    """SA18's law at this door too: a non-empty target is refused
+    WITHOUT building (and without destroying) — the workspace's
+    contents survive byte-for-byte."""
+    repo, merge_sha = _clean_series_source(tmp_path)
+    target = Path(tempfile.mkdtemp(prefix="c0a2-ne-",
+                                   dir=str(tmp_path))) / "r"
+    target.mkdir()
+    (target / "precious.txt").write_text("do not touch\n")
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == LEGACY_FLATTENED
+    assert "not empty" in result.reason
+    assert (target / "precious.txt").read_text() == "do not touch\n"
+    assert list(target.iterdir()) and not (target / ".git").exists()
+
+
+def test_a_binary_conflict_blob_never_crashes_the_anchor(tmp_path):
+    """THE S30-80 SCAN'S FIND: a BINARY conflict file (bytes no
+    UTF-8 decoder accepts) crashed the side assignment's text read
+    (UnicodeDecodeError on byte 0xab). The comparisons are BYTES
+    end-to-end now — a binary blob either matches its case text's
+    bytes or refuses honestly; it never crashes the check."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a2-bin-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+    blob = b"\xab\xcd\xef binary \x00\xff content\n"
+    (repo / "img.bin").write_bytes(blob)
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    (repo / "img.bin").write_bytes(blob + b"up\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "u1")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    (repo / "img.bin").write_bytes(blob + b"tp\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "t1")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0
+    (repo / "img.bin").write_bytes(b"resolved\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    # the crash shape: the check RUNS and answers (usable or
+    # honestly refused) — never a UnicodeDecodeError
+    check = verify_anchor(
+        repo, merge_sha, case_path="img.bin",
+        current_text=(blob + b"up\n").decode(
+            "utf-8", "surrogateescape"),
+        replayed_text=(blob + b"tp\n").decode(
+            "utf-8", "surrogateescape"))
+    assert check.usable is True   # the surrogateescape round-trip
+    #                          # matches its own bytes exactly
+    # and a NON-matching text refuses honestly (no crash)
+    bad = verify_anchor(
+        repo, merge_sha, case_path="img.bin",
+        current_text="not the blob", replayed_text="nor this")
+    assert bad.usable is False
+    assert "sides cannot be assigned" in bad.reason
+
+
+def test_a_source_missing_blobs_refuses_by_name(tmp_path):
+    """THE PARTIAL-CLONE GATE (the S30-80 regression's find): a
+    blob:none source clone has commits+trees but LAZY blobs — the
+    borrowing target's checkout would silently skip unfetchable
+    blobs (a dirty worktree of phantom deletions) and the rebase
+    would die on unstaged changes. The pre-fetch materializes the
+    series' object closure in the source; when an object cannot be
+    had (here: the blob physically pruned from a fixture clone,
+    standing in for the partial clone's unfetched blob), the named
+    refusal — never a silent dirty checkout."""
+    src, merge_sha = _clean_series_source(tmp_path)
+    # prune ONE series-referenced blob: a.py at the base commit
+    base_sha = _git(src, "rev-parse", "main").stdout.strip()
+    blob = _git(src, "rev-parse", f"{base_sha}:a.py").stdout.strip()
+    obj = src / ".git" / "objects" / blob[:2] / blob[2:]
+    assert obj.is_file()          # loose in a fresh fixture
+    obj.unlink()
+    target = Path(tempfile.mkdtemp(prefix="c0a2-pc-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        src, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == LEGACY_FLATTENED
+    assert "blobs are not locally available" in result.reason
+    assert "partial clone" in result.reason
+    # leave-no-trace: no partial build behind the refusal
+    assert not target.exists()

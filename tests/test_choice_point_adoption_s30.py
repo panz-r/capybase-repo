@@ -178,3 +178,62 @@ def test_the_flag_is_read_from_the_future_config():
     cfg = Config()
     assert hasattr(cfg.future, "enable_series_choice_points")
     assert cfg.future.enable_series_choice_points is False
+
+
+def test_the_series_identity_upgrade_and_the_path_fallback():
+    """S30-82: the points' replay_item is the pick's SERIES sha
+    (REBASE_HEAD) when supplied — the plan and the attribution are
+    COMMIT-keyed, so the points must be too — with the path
+    identity as the fail-closed fallback (and riding
+    plan_fingerprint either way); the journal payload NAMES the
+    identity kind."""
+    # the series-sha identity
+    j = _StubJournal()
+    _retain_series_choice_point(
+        j, 3, "src/a.py",
+        [("wf_side:current", "def a():\n    return 1\n"),
+         ("wf_side:replayed", "def a():\n    return 2\n")],
+        "wf_side:current", "a" * 64,
+        replay_item="f" * 40,
+        evidence={"seat": "whole_file_portfolio"})
+    p = j.series_choice_points.points()[0]
+    assert p.replay_item == "f" * 40          # THE UPGRADE
+    assert p.plan_fingerprint == "wf-portfolio@src/a.py"
+    kind, payload, _path = j.events[0]
+    assert payload["replay_item"] == "f" * 40
+    assert payload["identity"] == "series_sha"
+    # and a SECOND pick at a DIFFERENT sha retains separately (the
+    # identity law now discriminates by series position)
+    _retain_series_choice_point(
+        j, 4, "src/a.py",
+        [("wf_side:current", "def a():\n    return 1\n"),
+         ("wf_side:replayed", "def a():\n    return 2\n")],
+        "wf_side:current", "a" * 64,
+        replay_item="e" * 40,
+        evidence={"seat": "whole_file_portfolio"})
+    assert len(j.series_choice_points.points()) == 2
+    # the path fallback (no replay_item): the pre-upgrade shape
+    j2 = _StubJournal()
+    _retain_series_choice_point(
+        j2, 3, "src/a.py",
+        [("wf_side:current", "x"), ("wf_side:replayed", "y")],
+        "wf_side:current", "a" * 64)
+    p2 = j2.series_choice_points.points()[0]
+    assert p2.replay_item == "src/a.py"
+    _k, payload2, _p = j2.events[0]
+    assert payload2["identity"] == "path_fallback"
+
+
+def test_the_pick_identity_is_read_only_when_retaining():
+    """THE S30-82b REVIEW FIX, source-pinned: the pick identity is
+    a git subprocess — the portfolio caller reads it ONLY when the
+    retention flag is on (it was paid on every portfolio call,
+    flag-off runs included). First-occurrence-based, loud if it
+    breaks."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator)
+    i = src.index("_try_whole_file_portfolio(")
+    window = src[i:i + 700]
+    assert "replay_item=(self._current_replay_item()" in window
+    assert "if _wf_retain else" in window

@@ -390,6 +390,19 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "original_escalation_snapshot",  # S30-76: the recovery
         # loop's entry move — the M13-12 freeze, journaled with its
         # self-verification
+        "series_recovery_declined",  # S30-81: the read-only
+        # recovery stages' NAMED declines (the observability law)
+        "series_attribution",  # S30-81: the M13-11 eligibility gate
+        # + attribution over the retained points (telemetry; the
+        # acting stages are later seats)
+        "series_origin_selection",  # S30-81: the M13-13 selection
+        "series_recovery_error",  # S30-81: fail-open observable
+        "speculation_started",  # S30-83: the M13-12 namespaced
+        # speculation bridge — speculative telemetry on the session
+        # journal, filtered from the authoritative flow by prefix
+        "speculation_branch_attempted",
+        "speculation_counterevidence_found",
+        "speculation_discarded",
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

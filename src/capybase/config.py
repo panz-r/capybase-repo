@@ -1164,6 +1164,14 @@ class FutureConfig(BaseModel):
     # attribution/origin/branch stages follow with the series
     # plumbing. Default OFF, armed in the live harness.
     enable_escalation_snapshot: bool = False
+    # S30-81: the recovery loop's READ-ONLY stages at the escalation
+    # tail — the series discovery (refs + the stopped state, the
+    # C-0A substrate's own reader), the M13-11 eligibility gate +
+    # attribution over the session's retained choice points, and
+    # the M13-13 origin selection. Every decline is NAMED and
+    # journaled; nothing acts (the speculative/branch/adoption
+    # stages are later seats). Default OFF, armed in the harness.
+    enable_series_recovery: bool = False
     # S28-203: the sides-check alignment on the model's validator doubt
     # (pilot-gated, default OFF) — the doubt is tested against the
     # pristine sides before an escalation shelves the candidate.

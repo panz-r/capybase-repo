@@ -225,3 +225,38 @@ class SpeculationJournal:
                         if e.branch_ref in discarded_refs)
         return {"total": total, "discarded": discarded,
                 "events": len(self._events)}
+
+
+class BridgedSpeculationJournal(SpeculationJournal):
+    """S30-83: THE NAMESPACED BRIDGE — every speculation event also
+    rides a caller-supplied sink (the orchestrator's session
+    journal) under the namespaced kind speculation_<kind>, so the
+    primary session's readers (the funnel, the jury) filter
+    speculative telemetry from the authoritative flow by ONE
+    prefix. The sink is best-effort (telemetry-never-blocks — a
+    sink failure never blocks the speculation it observes); the
+    SpeculationJournal itself remains the append-only source of
+    truth, and the closed vocabulary is enforced THROUGH the
+    bridge (the subclass validates via super() first)."""
+
+    def __init__(self, session_id: str, sink):
+        super().__init__(session_id)
+        self._sink = sink
+        #: how many sink calls failed — the swallow is forced (a
+        #: broken journal cannot journal its own brokenness), but
+        #: it is COUNTED, so diagnostics can see the namespaced
+        #: ride is incomplete (fail-open OBSERVABLE, within the
+        #: constraint that the observation cannot ride the sink)
+        self.sink_failures = 0
+
+    def append(self, kind: str, branch_ref: str = "",
+               detail: str = "", resources: float = 0.0
+               ) -> SpeculationEvent:
+        ev = super().append(
+            kind, branch_ref=branch_ref, detail=detail,
+            resources=resources)
+        try:
+            self._sink(ev)
+        except Exception:  # noqa: BLE001 — the sink never blocks
+            self.sink_failures += 1
+        return ev

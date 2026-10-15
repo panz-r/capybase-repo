@@ -1,0 +1,368 @@
+"""C-0A3 (S30-80): THE REWIND/REPLAY ROUND-TRIP REGRESSION — the
+substrate property the M13-B recovery loop depends on: the stopped
+state is a DETERMINISTIC function of the ancestry (abort + re-
+rebase reproduces the identical stop, structurally — the built
+tree, the focal identity, the unmerged STAGE BLOBS, never marker
+text), and THE STAGE-BLOB LAW (the stopped state's stages ARE the
+case's own triple, as blobs)."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+from capybase.materialization import (
+    SERIES_CONTEXT,
+    materialize_series_context,
+)
+from capybase.rewind_replay import (
+    capture_stopped_state,
+    check_expected_stages,
+    hash_blob,
+    rewind_round_trip,
+)
+
+
+def _git(repo, *a, **kw):
+    kw.setdefault("check", True)
+    return subprocess.run(["git", "-C", str(repo), *a],
+                          capture_output=True, text=True, **kw)
+
+
+def _clean_series_source(tmp_path):
+    """The S30-79 admissible shape: the topic touches the anchored
+    path ONLY at the tip (t1 edits an unrelated file — the rewind's
+    clean prefix step)."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a3-cs-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("a.py", "def foo():\n    return 0\n", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "def foo():\n    return 1\n", "u1")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    commit("other.py", "x = 1\n", "t1")
+    commit("a.py", "def foo():\n    return 21\n", "t2")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0
+    (repo / "a.py").write_text("def foo():\n    return 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _materialized(tmp_path):
+    src, merge_sha = _clean_series_source(tmp_path)
+    target = Path(tempfile.mkdtemp(prefix="c0a3-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        src, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert result.mode == SERIES_CONTEXT
+    return src, merge_sha, target
+
+
+BASE = "def foo():\n    return 0\n"
+CUR = "def foo():\n    return 1\n"
+REP = "def foo():\n    return 21\n"
+
+
+def test_the_round_trip_reproduces_the_stop(tmp_path):
+    """THE C-0A3 CORE: rewind (abort) + replay forward (the
+    re-rebase over the clean prefix) arrives at the IDENTICAL stop
+    — the built tree, the focal identity, the stage blobs."""
+    _, _, target = _materialized(tmp_path)
+    before = capture_stopped_state(target)
+    assert before is not None
+    assert before.todo_picks == ()          # stopped at the tip
+    assert {s for (_, s, _, _) in before.stages} == {1, 2, 3}
+    result = rewind_round_trip(target)
+    assert result.ok is True
+    assert result.before == result.after
+    # the state is STILL a valid stopped rebase afterwards (the
+    # round trip ends where it started — the recovery loop can
+    # rewind again)
+    again = capture_stopped_state(target)
+    assert again == before
+
+
+def test_the_round_trip_is_deterministic_twice(tmp_path):
+    _, _, target = _materialized(tmp_path)
+    assert rewind_round_trip(target).ok is True
+    assert rewind_round_trip(target).ok is True
+
+
+def test_the_stage_blob_law(tmp_path):
+    """The stopped state's stages ARE the case's own triple, as
+    blobs — ours (2) == case.current, theirs (3) == case.replayed,
+    base (1) == case.base."""
+    _, _, target = _materialized(tmp_path)
+    check = check_expected_stages(
+        target, "a.py", base_text=BASE, current_text=CUR,
+        replayed_text=REP)
+    assert check.path_unmerged is True
+    assert check.matched == ("base", "ours", "theirs")
+    assert check.mismatched == ()
+    assert check.absent == ()
+    # and the blob identity is exact — the law's arithmetic
+    state = capture_stopped_state(target)
+    blobs = {s: b for (_, s, _, b) in state.stages}
+    assert blobs[2] == hash_blob(CUR)
+    assert blobs[3] == hash_blob(REP)
+    assert blobs[1] == hash_blob(BASE)
+
+
+def test_wrong_texts_read_as_mismatches(tmp_path):
+    _, _, target = _materialized(tmp_path)
+    check = check_expected_stages(
+        target, "a.py", base_text=BASE, current_text=CUR,
+        replayed_text="def foo():\n    return 99\n")   # wrong side
+    assert ("theirs", hash_blob(
+        "def foo():\n    return 99\n")) in [
+        (r, e) for (r, e, _a) in check.mismatched]
+    assert "theirs" not in check.matched
+
+
+def test_not_a_stopped_rebase_fails_closed(tmp_path):
+    """A clean repo (no rebase in progress) captures None and the
+    round trip refuses BY NAME — never a fake fingerprint."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a3-clean-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "x.txt").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c")
+    assert capture_stopped_state(repo) is None
+    result = rewind_round_trip(repo)
+    assert result.ok is False
+    assert "not a rebase stopped in conflict" in result.reason
+
+
+def test_the_resolves_cleanly_class_is_named(tmp_path):
+    """A stop whose re-drive merges CLEANLY (here: the upstream
+    branch moved to a non-overlapping commit underneath the stop)
+    is the NAMED refusal, not a fake reproduction — the round
+    trip's vanishing-conflict class."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a3-vc-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("a.py", "l1\nl2\nl3\nl4\nl5\nl6\n", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "U1\nl2\nl3\nl4\nl5\nl6\n", "u1 overlapping")
+    # a DISJOINT alternative for upstream (from base): six lines
+    # away from the topic's region — adjacent hunks still conflict
+    _git(repo, "checkout", "-q", "-b", "upstream-alt", "main")
+    commit("a.py", "l1\nl2\nl3\nl4\nl5\nL6-ALT\n", "u1 disjoint")
+    _git(repo, "checkout", "-q", "-b", "topic", "main")
+    commit("a.py", "T1\nl2\nl3\nl4\nl5\nl6\n", "t1")
+    r = _git(repo, "rebase", "upstream", check=False)
+    assert r.returncode != 0                # stopped in conflict
+    assert capture_stopped_state(repo) is not None
+    # move the upstream branch under the stop — the re-drive now
+    # merges cleanly (the topic's change is disjoint from the alt)
+    alt = _git(repo, "rev-parse", "upstream-alt").stdout.strip()
+    _git(repo, "branch", "-f", "upstream", alt)
+    result = rewind_round_trip(repo)
+    assert result.ok is False
+    assert "resolved cleanly" in result.reason
+    assert "did not reproduce" in result.reason
+
+
+def test_the_delete_class_stage_law(tmp_path):
+    """The modify/delete stop (S30-78b's class) at the stage level:
+    ours (the upstream edit) and base present and matched; theirs
+    ABSENT with the empty replayed text — the delete class,
+    recorded in `absent`, never a mismatch."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a3-del-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+    base_text = "def foo():\n    return 0\n"
+    (repo / "a.py").write_text(base_text)
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    (repo / "a.py").write_text("def foo():\n    return 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "u1")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    _git(repo, "rm", "-q", "a.py")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "t1 delete a.py")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0
+    _git(repo, "rm", "-q", "a.py")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    target = Path(tempfile.mkdtemp(prefix="c0a3-del-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="")
+    assert result.mode == SERIES_CONTEXT
+    check = check_expected_stages(
+        target, "a.py", base_text=base_text,
+        current_text="def foo():\n    return 1\n",
+        replayed_text="")
+    assert check.path_unmerged is True
+    assert check.matched == ("base", "ours")
+    assert check.mismatched == ()
+    assert check.absent == ("theirs",)
+
+
+def test_the_cjk_conflict_path_stage_law(tmp_path):
+    """THE S30-80b PROBE FIND, pinned: a non-ASCII conflict path
+    (CJK) through the whole chain — the stage law must MATCH, not
+    read vacuously. The old text-parsed ls-files carried quotepath
+    quoting ('"\\351\\205\\215..."'), so the path compared unequal
+    to ITSELF and path_unmerged read False — a silent exclusion.
+    The -z bytes parse fixes the identity."""
+    src = Path(tempfile.mkdtemp(prefix="c0a3-cjk-",
+                                dir=str(tmp_path)))
+    _git(src, "init", "-q", "-b", "main")
+    cjk = "配置文件.py"
+    base_text = "def foo():\n    return 0\n"
+    cur_text = "def foo():\n    return 1\n"
+    rep_text = "def foo():\n    return 21\n"
+
+    def commit(text, msg):
+        (src / cjk).write_text(text)
+        _git(src, "add", "-A")
+        _git(src, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit(base_text, "base")
+    _git(src, "checkout", "-q", "-b", "upstream")
+    commit(cur_text, "u1")
+    _git(src, "checkout", "-q", "main")
+    _git(src, "checkout", "-q", "-b", "topic")
+    commit(rep_text, "t1")
+    m = _git(src, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "upstream", check=False)
+    assert m.returncode != 0
+    (src / cjk).write_text("def foo():\n    return 3\n")
+    _git(src, "add", "-A")
+    _git(src, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    merge_sha = _git(src, "rev-parse", "HEAD").stdout.strip()
+    target = Path(tempfile.mkdtemp(prefix="c0a3-cjk-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        src, merge_sha, target, conflict_path=cjk,
+        current_text=cur_text, replayed_text=rep_text)
+    assert result.mode == SERIES_CONTEXT
+    check = check_expected_stages(
+        target, cjk, base_text=base_text, current_text=cur_text,
+        replayed_text=rep_text)
+    assert check.path_unmerged is True
+    assert check.matched == ("base", "ours", "theirs")
+    assert check.mismatched == ()
+    # and the worktree signature names the path in its own bytes
+    state = capture_stopped_state(target)
+    assert state.worktree == ((cjk, "markers"),)
+
+
+def test_rerere_contamination_and_the_override(tmp_path):
+    """THE S30-80b CONTAMINATION PROBE, pinned: with rr-cache
+    populated, a PLAIN re-drive replaces the markers with the
+    recorded resolution (the rebase still stops, the stages read
+    unchanged — the index-only fingerprint is BLIND to it); the
+    module's rerere override holds, and the WORKTREE SIGNATURE is
+    the component that discriminates the contaminated stop."""
+    src, merge_sha, target = _materialized(tmp_path)
+    # populate rr-cache: rerere on BEFORE the conflict, resolve,
+    # continue; then re-enter the stop
+    _git(target, "config", "rerere.enabled", "true")
+    _git(target, "rebase", "--abort")
+    tip = _git(src, "rev-parse", f"{merge_sha}^1").stdout.strip()
+    _git(target, "checkout", "-q", "-B", "topic", tip)
+    r1 = _git(target, "rebase", "upstream", check=False)
+    assert r1.returncode != 0
+    (target / "a.py").write_text("def foo():\n    return 3\n")
+    _git(target, "add", "-A")
+    _git(target, "-c", "user.email=t@t", "-c", "user.name=t",
+         "rebase", "--continue")
+    # the contaminated class: a PLAIN re-drive (what a consumer
+    # without the override would do) carries the RESOLUTION
+    _git(target, "rebase", "--abort", check=False)
+    _git(target, "checkout", "-q", "-B", "topic", tip)
+    r2 = _git(target, "rebase", "upstream", check=False)
+    assert r2.returncode != 0             # still stops (no autoUpdate)
+    contaminated_body = (target / "a.py").read_text()
+    assert "return 3" in contaminated_body \
+        and "<<<<<<<" not in contaminated_body
+    contaminated = capture_stopped_state(target)
+    # the module's round trip: the OVERRIDE drives clean, and the
+    # SIGNATURE discriminates (markers vs the resolution digest).
+    # (Re-enter the stop with the override FIRST — the round trip
+    # starts from a stopped state.)
+    _git(target, "rebase", "--abort", check=False)
+    _git(target, "checkout", "-q", "-B", "topic", tip)
+    from capybase.rewind_replay import _git as _rgit
+    rr = _rgit(target, "rebase", "upstream")
+    assert rr.returncode != 0
+    result = rewind_round_trip(target)
+    assert result.ok is True
+    assert result.before.worktree == (("a.py", "markers"),)
+    assert result.after.worktree == (("a.py", "markers"),)
+    assert contaminated.worktree != result.before.worktree
+
+
+def test_the_todo_signature_counts_sha_bearing_entries(tmp_path):
+    """An EDIT stop (interactive vocabulary): the remaining todo's
+    picks after the edit point are part of the fingerprint —
+    matched by the second token's sha shape, not a command
+    whitelist (the parser stays current with git's vocabulary)."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a3-todo-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("a.py", "one\n", "c1")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "ONE\n", "u1")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    commit("b.py", "x\n", "t1")
+    commit("a.py", "two\n", "t2")
+    import os as _os
+    env = dict(_os.environ)
+    env["GIT_SEQUENCE_EDITOR"] = "sed -i '1s/^pick/edit/'"
+    r = subprocess.run(
+        ["git", "-C", str(repo), "rebase", "-i", "upstream"],
+        capture_output=True, text=True, check=False, env=env)
+    # an EDIT stop reads rc=0 (unlike a conflict stop) — the stop
+    # is asserted by the STATE, not the return code
+    state = capture_stopped_state(repo)
+    assert state is not None
+    assert state is not None
+    # the LAST series commit remains in the todo after the edit
+    # stop at the first — counted by its sha shape
+    mb = _git(repo, "merge-base", "upstream", "topic").stdout.strip()
+    t2 = _git(repo, "rev-list", "--reverse",
+              mb + "..topic").stdout.split()[-1]
+    assert t2 in state.todo_picks

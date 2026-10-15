@@ -689,6 +689,12 @@ class CaseResult:
     # rows now do too — the merged table must see which trees the pass
     # rewired). None when the pass did not run or did nothing.
     dep_relax_rounds: list = None
+    # C-0A2 slice 2: the materialization mode this case ran under —
+    # {"mode": series_context|legacy_flattened, "reason",
+    # "series_length"} from _MATERIALIZATION_DIAG. None when the
+    # series adoption is unarmed (the legacy behavior exactly; the
+    # S30-9 harvest contract's series-context row field reads this).
+    materialization: dict = None
     # S29-149/T7: the gate-less marker-strip substitution count (0 when
     # the fallback did not run — no residual regions, or the flag off).
     marker_strip_regions: int = 0
@@ -1024,6 +1030,23 @@ _DEP_RELAX = os.environ.get("CAPYBASE_DEP_RELAX", "1") != "0"
 _TERMINAL_MARKER_STRIP = os.environ.get(
     "CAPYBASE_TERMINAL_MARKER_STRIP", "") == "1"
 _DEP_RELAX_DIAG: dict[str, dict] = {}
+# C-0A2 slice 2 (S30-79): SERIES-CONTEXT MATERIALIZATION — default
+# OFF; CAPYBASE_SERIES_MATERIALIZATION=1 arms it. Anchored cases
+# (merge_sha + a local clone) materialize from the REAL ancestry
+# (capybase.materialization.materialize_series_context — the
+# case-equivalence gates there guarantee the stopped rebase IS the
+# case's own triple at the topic tip); every other shape and every
+# refused anchor runs the legacy flattened builder with the REASON
+# recorded (never silent — the row's `materialization` field
+# carries the mode). Rust cases do not attempt series while
+# dep-relax is armed (the relax rewrites the manifest across the
+# synthetic history — impossible on the real one); the
+# CAPYBASE_DEP_RELAX=0 posture adopts them.
+_SERIES_MATERIALIZATION = os.environ.get(
+    "CAPYBASE_SERIES_MATERIALIZATION", "") == "1"
+# The per-case materialization outcome (mode/reason/series_length),
+# keyed by case.id — the case loop lifts it onto the row.
+_MATERIALIZATION_DIAG: dict[str, dict] = {}
 
 
 def _relax_in_manifests(repo: Path, crate: str, ver: str) -> int:
@@ -1236,161 +1259,53 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
         print(f"  [dep-relax] {case_id}: {'; '.join(rounds)}", flush=True)
 
 
-def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None = None) -> None:
-    """Build a git history that produces the case's conflict markers on disk.
+def _materialize_case(case: Case, repo: Path, *, crate_source: Path | None = None) -> None:
+    """C-0A2 slice 2: the ADOPTION SEAM over both materialization
+    modes. Armed (CAPYBASE_SERIES_MATERIALIZATION=1) and anchored
+    (a merge_sha + a local clone, and not a rust case under
+    dep-relax), the case first materializes from the REAL ancestry;
+    SERIES_CONTEXT runs the same post-conflict tail the flattened
+    path runs (vendor/prepare/patches — one shared setup) and
+    returns. Every refusal — unusable anchor, an ancestry that
+    cannot reproduce the case's triple — falls through to the
+    legacy flattened builder with the reason recorded in
+    _MATERIALIZATION_DIAG (the row's `materialization` field); an
+    anchored case never silently switches representations. Unarmed:
+    exactly the legacy behavior (the diag untouched, the row's
+    field None). Raises _NoConflictError only the way the flattened
+    builder always did (the series attempt falls back instead — the
+    vanishing-conflict class stays the flattened path's call)."""
+    if (_SERIES_MATERIALIZATION and crate_source is not None
+            and getattr(case, "merge_sha", "")
+            and not (_DEP_RELAX and case.language == "rust")):
+        from capybase.materialization import materialize_series_context
+        result = materialize_series_context(
+            crate_source, case.merge_sha, repo,
+            conflict_path=(getattr(case, "conflict_path", "")
+                           or case.path),
+            current_text=case.current,
+            replayed_text=case.replayed)
+        _MATERIALIZATION_DIAG[case.id] = {
+            "mode": result.mode,
+            "reason": result.reason,
+            "series_length": result.series_length,
+        }
+        if result.mode == "series_context":
+            _post_conflict_tail(case, repo, crate_source)
+            return
+        # the reasoned fallback — the flattened build runs below
+    _materialize_conflict(case, repo, crate_source=crate_source)
 
-    Three commits: base, current (HEAD), replayed (the branch being rebased).
-    A `git rebase` produces the UU conflict with case.marker_original on disk.
 
-    When ``crate_source`` is provided (pointing to a local clone of the case's
-    repo), the full crate tree at ``merge_sha`` is extracted first via
-    ``git archive``, then the conflict file versions are overlaid on top.
-    This gives the orchestrator's ``_run_cargo_syntax_check`` a real
-    ``Cargo.toml`` and the full ``src/`` tree to compile against — turning
-    the brace-balance gate into a real ``cargo check`` gate.
-    """
-    repo.mkdir(parents=True, exist_ok=True)
-    _git(repo, "init", "-q", "-b", "main")
-
-    # Optionally extract the full crate tree at merge_sha from the clone.
-    # This provides Cargo.toml, Cargo.lock, and the full src/ tree so cargo
-    # check can actually run. Falls back to single-file mode when no clone.
-    if crate_source is not None:
-        merge_sha = getattr(case, "merge_sha", "") or ""
-        if merge_sha:
-            try:
-                import subprocess as _sp
-                # git archive writes a tar of the tree at merge_sha; extract into repo.
-                archive = _sp.run(
-                    ["git", "-C", str(crate_source), "archive", merge_sha],
-                    capture_output=True, check=True,
-                )
-                # Extract the tar into the repo directory.
-                _sp.run(["tar", "-xf", "-", "-C", str(repo)],
-                        input=archive.stdout, check=True)
-            except Exception:  # noqa: BLE001 — best-effort; fall back to single-file
-                pass
-        # S29-110: the yanked-requirement relaxation pass, BEFORE the
-        # conflict history is committed (all three commits carry the
-        # repaired manifest — identical across them, so the rebase never
-        # conflicts on it). Runs only under CAPYBASE_DEP_RELAX=1, only on
-        # rust trees whose resolution is actually broken.
-        if (_DEP_RELAX and case.language == "rust"
-                and (repo / "Cargo.toml").is_file()):
-            _relax_yanked_requirements(repo, case.id)
-
-        # For C cases: run the build-prepare step (e.g. ./configure) AFTER the
-        # rebase, not before. The rebase creates commits that don't touch the
-        # untracked build dir, but git checkout during rebase CAN leave the
-        # tree in a state where cmake's cached paths are stale. Running prepare
-        # after the rebase ensures the build dir is fresh on the final
-        # conflicted state that the orchestrator will resolve.
-        # NOTE: the prepare runs inside _materialize_conflict which is called
-        # BEFORE the orchestrator. The orchestrator's rebase is done here;
-        # the prepare is deferred to after it via a flag the caller checks.
-        # Actually, _materialize_conflict IS the function that sets up the
-        # rebase, so the prepare needs to run at the END of this function
-        # (after the rebase at line 295). Moved below.
-
-    # Write the conflict file at its real path in all three versions.
-    # (Overlays on top of the extracted tree.)
-    (repo / case.path).parent.mkdir(parents=True, exist_ok=True)
-    (repo / case.path).write_text(case.base)
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "base")
-    # current (upstream) commit — the branch HEAD advances to
-    _git(repo, "checkout", "-q", "-b", "current")
-    (repo / case.path).write_text(case.current)
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "current")
-    # replayed commit — off base, will be rebased onto current
-    _git(repo, "checkout", "-q", "main")
-    _git(repo, "checkout", "-q", "-b", "replayed")
-    (repo / case.path).write_text(case.replayed)
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "replayed")
-    # Drive the rebase onto current; expect a conflict.
-    _git(repo, "checkout", "-q", "replayed")
-    r = _git(repo, "rebase", "current", check=False)
-    # S29-129: the rebase's CONFLICT(...) line names the conflict type
-    # (content vs rename/rename vs modify/delete) — previously discarded,
-    # which kept the tikv-0038 class undiagnosable for three sessions.
-    _out = ((r.stderr or "") + (r.stdout or ""))
-    _REBASE_DIAG[case.id] = {
-        "rc": r.returncode,
-        "head": _out[:600],
-        "tail": _out[-600:],
-    }
-    if r.returncode != 0:
-        import re as _re_rb
-        _conflict = _re_rb.search(r"CONFLICT\([^)]*\)[^\n]*", _out)
-        print(f"  [rebase] {case.id}: rc={r.returncode} "
-              f"{_conflict.group(0) if _conflict else _out.strip()[:160]}",
-              flush=True)
-        # S29-130: the could-not-apply shape (tikv-0038: the overlay
-        # lands on the dataset's conflict_path and git's replay fails
-        # WITHOUT writing markers — the worktree keeps the current
-        # side's text, the index stays UU). The dataset's synthetic
-        # conflict is not realizable by rebase; the honest class is the
-        # same as the vanishing-conflict class: SAFE_SKIP via
-        # _NoConflictError, not an unsupported-paths escalate.
-        _overlay = repo / case.path
-        if (_conflict is None and "could not apply" in _out
-                and _overlay.exists()
-                and "<<<<<<<" not in _overlay.read_text(errors="replace")):
-            raise _NoConflictError(
-                f"rebase could not apply the replayed patch; the overlay "
-                f"carries the current side's content with no conflict "
-                f"markers ({case.id})")
-    if r.returncode == 0:
-        # No conflict from git's view — the three versions don't actually
-        # conflict at git's merge level (they touch different regions or the
-        # replayed change is a subset of current). Skip this case (it's not a
-        # real conflict for capybase to resolve). The harness records it as an
-        # escalate so it's not counted as a WRONG merge.
-        raise _NoConflictError(
-            f"git rebase resolved cleanly (no conflict) for {case.id}"
-        )
-
-    # Reconstruct the conflict file using git merge-file on the three
-    # authoritative case versions — but ONLY for massively asymmetric
-    # cases. The rebase's merge engine (merge-ort/merge-recursive) can
-    # produce wider conflict regions than git merge-file when one side
-    # massively rewrote the file (e.g., 8000-line rewrite vs 1-line
-    # change), incorrectly including non-conflicting deletions in the
-    # conflict region. For symmetric conflicts, the rebase's markers are
-    # equivalent or tighter — reconstructing would only risk regression.
-    # Asymmetry heuristic: one side's line count differs from base by >30%.
-    _base_n = len(case.base.splitlines())
-    _cur_n = len(case.current.splitlines())
-    _rep_n = len(case.replayed.splitlines())
-    _asymmetric = _base_n > 0 and (
-        abs(_cur_n - _base_n) / _base_n > 0.30
-        or abs(_rep_n - _base_n) / _base_n > 0.30
-    )
-    if _asymmetric:
-        import tempfile as _tf_merge
-        with _tf_merge.NamedTemporaryFile(mode="w", suffix=".cur", delete=False) as _cf:
-            _cf.write(case.current); _cur_p = _cf.name
-        with _tf_merge.NamedTemporaryFile(mode="w", suffix=".base", delete=False) as _bf:
-            _bf.write(case.base); _base_p = _bf.name
-        with _tf_merge.NamedTemporaryFile(mode="w", suffix=".rep", delete=False) as _rf:
-            _rf.write(case.replayed); _rep_p = _rf.name
-        try:
-            _merge_proc = subprocess.run(
-                ["git", "merge-file", "-p", "--diff3", _cur_p, _base_p, _rep_p],
-                capture_output=True, text=True, timeout=30,
-            )
-            if _merge_proc.returncode > 0 and _merge_proc.stdout:
-                # Overwrite the worktree file with the corrected conflict.
-                (repo / case.path).write_text(_merge_proc.stdout)
-        except Exception:
-            pass  # fall back to the rebase's conflict file
-        finally:
-            from pathlib import Path as _Pf_merge
-            for _p in (_cur_p, _base_p, _rep_p):
-                _Pf_merge(_p).unlink(missing_ok=True)
-
+def _post_conflict_tail(case: Case, repo: Path,
+                        crate_source: Path | None) -> None:
+    """The post-conflict setup BOTH materialization modes share:
+    the rust vendor pass, the adaptive C build-prepare (with
+    the era-recovery patches and the sqlite derived headers),
+    and the tracked-restore that keeps `git rebase --continue`
+    usable on autotools trees. Runs on the STOPPED-rebase
+    worktree — the synthetic flattened one or the real-ancestry
+    series-context one (C-0A2 slice 2) alike."""
     # Sprint-26 A5: rust era recovery — patch the yanked/broken deps and
     # vendor them so the cargo gate runs offline (the tokio registry class).
     if case.language == "rust" and crate_source is not None:
@@ -1587,6 +1502,166 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
             pass
 
 
+def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None = None) -> None:
+    """Build a git history that produces the case's conflict markers on disk.
+
+    Three commits: base, current (HEAD), replayed (the branch being rebased).
+    A `git rebase` produces the UU conflict with case.marker_original on disk.
+
+    When ``crate_source`` is provided (pointing to a local clone of the case's
+    repo), the full crate tree at ``merge_sha`` is extracted first via
+    ``git archive``, then the conflict file versions are overlaid on top.
+    This gives the orchestrator's ``_run_cargo_syntax_check`` a real
+    ``Cargo.toml`` and the full ``src/`` tree to compile against — turning
+    the brace-balance gate into a real ``cargo check`` gate.
+    """
+    repo.mkdir(parents=True, exist_ok=True)
+    _git(repo, "init", "-q", "-b", "main")
+
+    # Optionally extract the full crate tree at merge_sha from the clone.
+    # This provides Cargo.toml, Cargo.lock, and the full src/ tree so cargo
+    # check can actually run. Falls back to single-file mode when no clone.
+    if crate_source is not None:
+        merge_sha = getattr(case, "merge_sha", "") or ""
+        if merge_sha:
+            try:
+                import subprocess as _sp
+                # git archive writes a tar of the tree at merge_sha; extract into repo.
+                archive = _sp.run(
+                    ["git", "-C", str(crate_source), "archive", merge_sha],
+                    capture_output=True, check=True,
+                )
+                # Extract the tar into the repo directory.
+                _sp.run(["tar", "-xf", "-", "-C", str(repo)],
+                        input=archive.stdout, check=True)
+            except Exception:  # noqa: BLE001 — best-effort; fall back to single-file
+                pass
+        # S29-110: the yanked-requirement relaxation pass, BEFORE the
+        # conflict history is committed (all three commits carry the
+        # repaired manifest — identical across them, so the rebase never
+        # conflicts on it). Runs only under CAPYBASE_DEP_RELAX=1, only on
+        # rust trees whose resolution is actually broken.
+        if (_DEP_RELAX and case.language == "rust"
+                and (repo / "Cargo.toml").is_file()):
+            _relax_yanked_requirements(repo, case.id)
+
+        # For C cases: run the build-prepare step (e.g. ./configure) AFTER the
+        # rebase, not before. The rebase creates commits that don't touch the
+        # untracked build dir, but git checkout during rebase CAN leave the
+        # tree in a state where cmake's cached paths are stale. Running prepare
+        # after the rebase ensures the build dir is fresh on the final
+        # conflicted state that the orchestrator will resolve.
+        # NOTE: the prepare runs inside _materialize_conflict which is called
+        # BEFORE the orchestrator. The orchestrator's rebase is done here;
+        # the prepare is deferred to after it via a flag the caller checks.
+        # Actually, _materialize_conflict IS the function that sets up the
+        # rebase, so the prepare needs to run at the END of this function
+        # (after the rebase at line 295). Moved below.
+
+    # Write the conflict file at its real path in all three versions.
+    # (Overlays on top of the extracted tree.)
+    (repo / case.path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / case.path).write_text(case.base)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    # current (upstream) commit — the branch HEAD advances to
+    _git(repo, "checkout", "-q", "-b", "current")
+    (repo / case.path).write_text(case.current)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "current")
+    # replayed commit — off base, will be rebased onto current
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "checkout", "-q", "-b", "replayed")
+    (repo / case.path).write_text(case.replayed)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "replayed")
+    # Drive the rebase onto current; expect a conflict.
+    _git(repo, "checkout", "-q", "replayed")
+    r = _git(repo, "rebase", "current", check=False)
+    # S29-129: the rebase's CONFLICT(...) line names the conflict type
+    # (content vs rename/rename vs modify/delete) — previously discarded,
+    # which kept the tikv-0038 class undiagnosable for three sessions.
+    _out = ((r.stderr or "") + (r.stdout or ""))
+    _REBASE_DIAG[case.id] = {
+        "rc": r.returncode,
+        "head": _out[:600],
+        "tail": _out[-600:],
+    }
+    if r.returncode != 0:
+        import re as _re_rb
+        _conflict = _re_rb.search(r"CONFLICT\([^)]*\)[^\n]*", _out)
+        print(f"  [rebase] {case.id}: rc={r.returncode} "
+              f"{_conflict.group(0) if _conflict else _out.strip()[:160]}",
+              flush=True)
+        # S29-130: the could-not-apply shape (tikv-0038: the overlay
+        # lands on the dataset's conflict_path and git's replay fails
+        # WITHOUT writing markers — the worktree keeps the current
+        # side's text, the index stays UU). The dataset's synthetic
+        # conflict is not realizable by rebase; the honest class is the
+        # same as the vanishing-conflict class: SAFE_SKIP via
+        # _NoConflictError, not an unsupported-paths escalate.
+        _overlay = repo / case.path
+        if (_conflict is None and "could not apply" in _out
+                and _overlay.exists()
+                and "<<<<<<<" not in _overlay.read_text(errors="replace")):
+            raise _NoConflictError(
+                f"rebase could not apply the replayed patch; the overlay "
+                f"carries the current side's content with no conflict "
+                f"markers ({case.id})")
+    if r.returncode == 0:
+        # No conflict from git's view — the three versions don't actually
+        # conflict at git's merge level (they touch different regions or the
+        # replayed change is a subset of current). Skip this case (it's not a
+        # real conflict for capybase to resolve). The harness records it as an
+        # escalate so it's not counted as a WRONG merge.
+        raise _NoConflictError(
+            f"git rebase resolved cleanly (no conflict) for {case.id}"
+        )
+
+    # Reconstruct the conflict file using git merge-file on the three
+    # authoritative case versions — but ONLY for massively asymmetric
+    # cases. The rebase's merge engine (merge-ort/merge-recursive) can
+    # produce wider conflict regions than git merge-file when one side
+    # massively rewrote the file (e.g., 8000-line rewrite vs 1-line
+    # change), incorrectly including non-conflicting deletions in the
+    # conflict region. For symmetric conflicts, the rebase's markers are
+    # equivalent or tighter — reconstructing would only risk regression.
+    # Asymmetry heuristic: one side's line count differs from base by >30%.
+    _base_n = len(case.base.splitlines())
+    _cur_n = len(case.current.splitlines())
+    _rep_n = len(case.replayed.splitlines())
+    _asymmetric = _base_n > 0 and (
+        abs(_cur_n - _base_n) / _base_n > 0.30
+        or abs(_rep_n - _base_n) / _base_n > 0.30
+    )
+    if _asymmetric:
+        import tempfile as _tf_merge
+        with _tf_merge.NamedTemporaryFile(mode="w", suffix=".cur", delete=False) as _cf:
+            _cf.write(case.current); _cur_p = _cf.name
+        with _tf_merge.NamedTemporaryFile(mode="w", suffix=".base", delete=False) as _bf:
+            _bf.write(case.base); _base_p = _bf.name
+        with _tf_merge.NamedTemporaryFile(mode="w", suffix=".rep", delete=False) as _rf:
+            _rf.write(case.replayed); _rep_p = _rf.name
+        try:
+            _merge_proc = subprocess.run(
+                ["git", "merge-file", "-p", "--diff3", _cur_p, _base_p, _rep_p],
+                capture_output=True, text=True, timeout=30,
+            )
+            if _merge_proc.returncode > 0 and _merge_proc.stdout:
+                # Overwrite the worktree file with the corrected conflict.
+                (repo / case.path).write_text(_merge_proc.stdout)
+        except Exception:
+            pass  # fall back to the rebase's conflict file
+        finally:
+            from pathlib import Path as _Pf_merge
+            for _p in (_cur_p, _base_p, _rep_p):
+                _Pf_merge(_p).unlink(missing_ok=True)
+
+    _post_conflict_tail(case, repo, crate_source)
+
+
+
+
 # The resolved provider (endpoint host+model + required calibration profile),
 # set once in main() from CLI flags > env > provider file. No endpoint default
 # lives in this file; a run without a resolution refuses to start.
@@ -1730,6 +1805,9 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # S30-76: the escalation freeze armed (the recovery loop's
     # entry move).
     cfg.future.enable_escalation_snapshot = True
+    # S30-81: the read-only recovery stages armed (the discovery,
+    # the eligibility gate + attribution, the origin selection).
+    cfg.future.enable_series_recovery = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's
@@ -2257,7 +2335,12 @@ def _classify_case(case: "Case") -> dict:
     try:
         repo = Path(td) / "r"
         try:
-            _materialize_conflict(case, repo, crate_source=_crate_source_for(case))
+            _materialize_case(case, repo, crate_source=_crate_source_for(case))
+            # C-0A2 slice 2: the mode rides the classifier's record
+            # too (never silent — the same never-silent law as the
+            # resolution rows' `materialization` field)
+            if _MATERIALIZATION_DIAG.get(case.id):
+                rec["materialization"] = _MATERIALIZATION_DIAG[case.id]
             # the resolution path's env contract (S28-27): a vendored crate
             # probes OFFLINE with capped lints — without this the rust
             # probe dies on network resolution in seconds and the row
@@ -3728,7 +3811,8 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     try:
         repo = Path(td) / "r"
         try:
-            _materialize_conflict(case, repo, crate_source=crate_source)
+            _materialize_case(case, repo, crate_source=crate_source)
+            res.materialization = _MATERIALIZATION_DIAG.get(case.id)
             if _DEP_RELAX_DIAG.get(case.id):
                 res.dep_relax_rounds = (
                     _DEP_RELAX_DIAG[case.id].get("rounds") or [])
@@ -3737,6 +3821,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 os.environ["RUSTFLAGS"] = "--cap-lints warn"
         except _NoConflictError as exc:
             res.elapsed = time.time() - t0
+            res.materialization = _MATERIALIZATION_DIAG.get(case.id)
             # Sprint-22 P1: git resolved cleanly — nothing to resolve.
             # Mark as SAFE_SKIP (excluded from the real-conflict
             # denominator) instead of counting it as a failure.
@@ -3746,6 +3831,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             return res
         except Exception as exc:
             res.elapsed = time.time() - t0
+            res.materialization = _MATERIALIZATION_DIAG.get(case.id)
             res.reason = f"setup failed: {type(exc).__name__}: {str(exc)[:100]}"
             res.escalated = True
             return res

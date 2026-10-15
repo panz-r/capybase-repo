@@ -2220,6 +2220,7 @@ def _retain_series_choice_point(
         journal, step_index: int, path: str,
         sides_bufs: list, picked_label: str,
         parent_fingerprint: str, evidence: dict = None,
+        replay_item: str = "",
 ) -> None:
     """M13-9's retention law at its orchestrator seats (S30-72:
     the whole-file side-take portfolio; S30-73: the both-rewrite
@@ -2229,10 +2230,15 @@ def _retain_series_choice_point(
     session-lifetime store. `sides_bufs` is [(label, buffer)];
     `picked_label` names the accepted realization; `evidence`
     carries the seat's own pick evidence into the journal.
-    Deterministic data only: content fingerprints as the
-    adoption-time CAS stand-in for tree OIDs (the replay-scratch
-    tree wiring arrives with the full series integration). The
-    retention journals — never silent."""
+    `replay_item` is the pick's SERIES identity (REBASE_HEAD —
+    S30-82's upgrade: the plan and the attribution are
+    COMMIT-keyed, so the points must be too); '' falls back to the
+    path identity (the pre-upgrade shape, fail-closed). The path
+    identity rides plan_fingerprint either way. Deterministic
+    data only: content fingerprints as the adoption-time CAS
+    stand-in for tree OIDs (the replay-scratch tree wiring arrives
+    with the full series integration). The retention journals —
+    never silent."""
     if len(sides_bufs) < 2:
         return
     import hashlib
@@ -2269,7 +2275,7 @@ def _retain_series_choice_point(
     parent_oid = f"pre_pick:{parent_fingerprint[:16]}"
     try:
         point = store.retain_from_ranking(
-            path, parent_oid, ranking, tree_oids,
+            replay_item or path, parent_oid, ranking, tree_oids,
             acceptance_floor=None, validation_fingerprint=parent_oid,
             plan_fingerprint=f"wf-portfolio@{path}")
     except ValueError as exc:
@@ -2284,6 +2290,8 @@ def _retain_series_choice_point(
     journal.emit(
         "series_choice_point_retained",
         {"path": path,
+         "replay_item": point.replay_item,
+         "identity": "series_sha" if replay_item else "path_fallback",
          "picked_side": picked_label,
          "alternatives": len(point.alternatives),
          "alternative_sides": [a.candidate_identity
@@ -2305,6 +2313,7 @@ def _try_whole_file_portfolio(
     force: bool = False,
     true_sides: tuple[dict[str, str], str] | None = None,
     retain_choice_points: bool = False,
+    replay_item: str = "",
 ) -> tuple[list, dict] | None:
     """Generate whole-file side candidates and pick the best by coverage.
 
@@ -2436,6 +2445,7 @@ def _try_whole_file_portfolio(
                 f"wf_side:{_side}",
                 _hl.sha256(
                     (_per_unit_buf or "").encode()).hexdigest(),
+                replay_item=replay_item,
                 evidence={"seat": "whole_file_portfolio",
                           "intent_coverage": {
                               s: round(ic, 4)
@@ -10377,6 +10387,10 @@ class Orchestrator:
         # FIRST non-backtracked escalation (flag-gated, never
         # blocking; the attribution/origin/branch stages follow).
         self._freeze_escalation_snapshot(result)
+        # S30-81: the read-only recovery stages — the discovery,
+        # the eligibility gate + attribution, the origin selection
+        # (flag-gated, never blocking, every decline named).
+        self._series_recovery_consider(result)
         # 5. On a successful finish (conflicts resolved and replayed), surface
         #    the backup branch so the user can reclaim it after confirming.
         if not result.escalated:
@@ -14282,6 +14296,239 @@ class Orchestrator:
         except Exception:  # noqa: BLE001 — the freeze never blocks
             pass
 
+    #: S30-81: the structural stop reason -> the M13-11 disposition
+    #: (closed on both sides; an unmapped reason declines by name)
+    _STOP_DISPOSITIONS = {
+        "budget_exhausted": "BUDGET",
+        "cegis_cap": "BUDGET",
+        "mechanisms_exhausted": "RESOLUTION_EXHAUSTED",
+        "no_eligible_mechanisms": "RESOLUTION_EXHAUSTED",
+        "identical_state_cycle": "RESOLUTION_EXHAUSTED",
+    }
+
+    def _speculation_journal(self):
+        """S30-83: THE SESSION'S SPECULATION JOURNAL — M13-12's
+        namespaced append law: speculative work forks into internal
+        refs (refs/capybase/spec/<sid>/... — the journal's own
+        minting) and its telemetry rides the SESSION journal under
+        the speculation_ namespace, so the primary readers (the
+        funnel, the jury) filter it from the authoritative flow by
+        one prefix. Built lazily, ONCE per session; the bridge's
+        sink is best-effort (telemetry-never-blocks)."""
+        j = getattr(self, "_spec_journal", None)
+        if j is None:
+            from capybase.escalation_snapshot import (
+                BridgedSpeculationJournal,
+            )
+
+            def _sink(ev):
+                self.journal.emit(
+                    "speculation_"
+                    + ev.kind.removeprefix("spec_"),
+                    {"branch_ref": ev.branch_ref,
+                     "detail": ev.detail,
+                     "resources": ev.resources},
+                    step_index=self.step)
+
+            j = BridgedSpeculationJournal(
+                self.session_id, _sink)
+            self._spec_journal = j
+        return j
+
+    def _current_replay_item(self) -> str:
+        """The pick's SERIES identity — REBASE_HEAD at the stopped
+        rebase (S30-82: the retention seats' replay_item). '' when
+        unreadable (no rebase in progress, or a git failure) — the
+        caller falls back to the path identity; fail-closed, never
+        a guess."""
+        try:
+            out = self.git._run_raw(
+                ["rev-parse", "--verify",
+                 "REBASE_HEAD^{commit}"],
+            ).decode("utf-8", "replace").strip()
+            return out or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _series_recovery_decline(self, reason: str) -> None:
+        try:
+            self.journal.emit(
+                "series_recovery_declined", {"reason": reason},
+                step_index=self.step)
+        except Exception:  # noqa: BLE001 — journaling best-effort
+            pass
+
+    def _series_recovery_disposition(self) -> "tuple[str, str]":
+        """The escalation's disposition, DERIVED STRUCTURALLY from
+        the journaled stop_decision AT THE ESCALATION'S OWN STEP
+        (the closed reason vocabulary — never free text). A stop
+        decision from an EARLIER step is not this escalation's
+        cause — a session can absorb an earlier unit-level stop
+        via a fallback and continue, and the S30-81b probe showed
+        the last-regardless-of-step read misattributing the class
+        exactly that way. (disposition, structural_reason);
+        ('', reason) declines."""
+        try:
+            events = self.journal.read_events()
+        except Exception:  # noqa: BLE001
+            return "", "the journal cannot be read"
+        last = None
+        for e in events or []:
+            if getattr(e, "event_type", None) != "stop_decision":
+                continue
+            p = getattr(e, "payload", None) or {}
+            if not p.get("stop"):
+                continue
+            if getattr(e, "step_index", None) != self.step:
+                continue        # another step's decision — not this
+                #               # escalation's cause
+            last = p.get("reason") or ""
+        if not last:
+            return "", ("no structural stop decision at this "
+                        "escalation's step — the disposition is "
+                        "undecidable")
+        mapped = self._STOP_DISPOSITIONS.get(last)
+        if mapped is None:
+            return "", (f"the structural stop reason {last!r} has "
+                        "no disposition mapping")
+        return mapped, last
+
+    def _series_recovery_consider(self, result) -> None:
+        """S30-81: THE RECOVERY LOOP'S READ-ONLY STAGES at the
+        escalation tail (after the S30-76 freeze) — the series
+        discovery over the C-0A substrate (the refs + the stopped
+        state via rewind_replay's own reader), the M13-11
+        eligibility gate + attribution over the session's retained
+        choice points, and the M13-13 origin selection. Every
+        decline is NAMED and journaled; NOTHING ACTS (the
+        speculative-branch and CAS-adoption stages are later
+        seats). Considered ONCE per session (the same pause-point
+        law as the freeze); NEVER BLOCKS the escalation handling."""
+        if not getattr(result, "escalated", False):
+            return
+        if not getattr(getattr(self.config, "future", None),
+                       "enable_series_recovery", False):
+            return
+        if getattr(self, "_series_recovery_considered", False):
+            return          # one session, one consideration
+        self._series_recovery_considered = True
+        try:
+            from capybase.rewind_replay import capture_stopped_state
+            repo = self.git.repo
+            st = capture_stopped_state(repo)
+            if st is None:
+                self._series_recovery_decline(
+                    "the repo is not a rebase stopped in conflict")
+                return
+            # THE SERIES DISCOVERY (the C-0A1 law, live): only the
+            # ancestry-preserving materialization carries the
+            # refs; the flattened shape has no rewindable series
+            import subprocess as _sp
+            from capybase.lookahead import plumbing_env
+            def _rev(*a):
+                r = _sp.run(["git", "-C", str(repo), *a],
+                            capture_output=True, text=True,
+                            check=False, env=plumbing_env())
+                return r.stdout.strip() if r.returncode == 0 else ""
+            topic = _rev("rev-parse", "--verify",
+                         "refs/heads/topic^{commit}")
+            upstream = _rev("rev-parse", "--verify",
+                            "refs/heads/upstream^{commit}")
+            if not topic or not upstream:
+                self._series_recovery_decline(
+                    "no series context in this repo (the flattened "
+                    "shape has no rewindable series)")
+                return
+            base = _rev("merge-base", upstream, topic)
+            if not base:
+                self._series_recovery_decline(
+                    "no merge-base between the series refs")
+                return
+            from capybase.series_plan import build_series_plan
+            plan = build_series_plan(repo, base, topic)
+            pos = {c.sha: i for i, c in enumerate(plan.commits)}
+            position = pos.get(st.rebase_head)
+            if position is None:
+                self._series_recovery_decline(
+                    "the stopped pick is not a first-parent series "
+                    "item — the escalation has no series position")
+                return
+            store = getattr(self.journal, "series_choice_points",
+                            None)
+            points = list(store.points()) if store is not None else []
+            if not points:
+                self._series_recovery_decline(
+                    "no retained choice points in the session")
+                return
+            disposition, structural = \
+                self._series_recovery_disposition()
+            if not disposition:
+                self._series_recovery_decline(structural)
+                return
+            # THE INTERACTION SIGNAL (S30-82's rework): a retained
+            # choice whose SERIES COMMIT touches a path still
+            # unmerged at the escalation — the overlap read from
+            # the PLAN's extraction (the point's files), not from a
+            # path identity on the point (the points are
+            # commit-keyed now; a point outside the plan — the
+            # path-fallback shape — contributes nothing,
+            # fail-closed)
+            unmerged = {p for (p, _s, _m, _b) in st.stages}
+
+            def _interacts(pt):
+                i = pos.get(pt.replay_item)
+                if i is None:
+                    return False
+                return bool(
+                    set(plan.commits[i].files) & unmerged)
+
+            interaction = any(_interacts(p) for p in points)
+            from capybase.attribution import (
+                attribute_escalation_over_points,
+            )
+            records, why = attribute_escalation_over_points(
+                disposition, interaction, points, plan=plan,
+                escalation_item=st.rebase_head)
+            self.journal.emit(
+                "series_attribution",
+                {"disposition": disposition,
+                 "structural_reason": structural,
+                 "interaction_evidence": interaction,
+                 "gate": why,
+                 "records": len(records),
+                 "levels": {lvl: sum(1 for r in records
+                                     if r.level == lvl)
+                            for lvl in sorted(
+                                {r.level for r in records})},
+                 "escalation_item": st.rebase_head,
+                 "series_position": position,
+                 "series_length": len(plan.commits)},
+                step_index=self.step)
+            if not records:
+                return          # the gate's reason already rode
+            from capybase.backtrack import select_origin
+            sel = select_origin(plan, records, position)
+            self.journal.emit(
+                "series_origin_selection",
+                {"selected": sel.selected.replay_item
+                 if sel.selected is not None else None,
+                 "probe": sel.probe,
+                 "distance": sel.distance,
+                 "stopped_by": sel.stopped_by,
+                 "on_demand": sel.on_demand,
+                 "skipped": len(sel.skipped),
+                 "refused": len(sel.refused)},
+                step_index=self.step)
+        except Exception as exc:  # noqa: BLE001 — never blocks
+            try:
+                self.journal.emit(
+                    "series_recovery_error",
+                    {"error": f"{type(exc).__name__}: "
+                              f"{str(exc)[:160]}"},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001
+                pass
+
     def run(self) -> StepResult:
         """Full auto loop: resolve → stage → test → continue, with retries."""
         # Preflight.
@@ -15341,13 +15588,20 @@ class Orchestrator:
                     _wf_true = _true_stage_sides(self.git, path)
                 except Exception:
                     _wf_true = None
+            _wf_retain = bool(getattr(
+                getattr(self.config, "future", None),
+                "enable_series_choice_points", False))
             _wf = _try_whole_file_portfolio(
                 units, accepted, original,
                 journal=self.journal, step_index=result.step_index,
                 path=path, true_sides=_wf_true,
-                retain_choice_points=bool(getattr(
-                    getattr(self.config, "future", None),
-                    "enable_series_choice_points", False)),
+                retain_choice_points=_wf_retain,
+                # the pick identity is a git subprocess — read ONLY
+                # when the retention can actually fire (the S30-82b
+                # review: it was paid on every portfolio call,
+                # flag-off runs included)
+                replay_item=(self._current_replay_item()
+                             if _wf_retain else ""),
             )
             if _wf is not None:
                 accepted, _wf_payload = _wf
@@ -22155,6 +22409,7 @@ class Orchestrator:
                         _hl3.sha256(
                             (unit.original_worktree_text
                              or base or "").encode()).hexdigest(),
+                        replay_item=self._current_replay_item(),
                         evidence={
                             "seat": "delete_rewrite_adjudication",
                             "choice": "keep_replay",
@@ -27541,6 +27796,7 @@ class Orchestrator:
                             _hl2.sha256(
                                 (base_text or "").encode()
                             ).hexdigest(),
+                            replay_item=self._current_replay_item(),
                             evidence={
                                 "seat": "both_rewrite_adjudication",
                                 "taken": taken, "flipped_to": other,
