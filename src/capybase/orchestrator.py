@@ -14335,6 +14335,33 @@ class Orchestrator:
             self._spec_journal = j
         return j
 
+    def _open_speculative_branch(self, origin_oid: str):
+        """S30-84: the acting stage's FORK — an isolated worktree
+        at the origin (the rewind point) under the session scratch,
+        bookmarked by the speculation journal's minted ref, the
+        branch_attempted event through the S30-83 bridge. The
+        authoritative repo is never touched."""
+        from capybase.speculative_branch import (
+            open_speculative_branch,
+        )
+        return open_speculative_branch(
+            self.git.repo, self._speculation_journal(), origin_oid,
+            self.paths.root / "spec-worktrees")
+
+    def _close_speculative_branch(self, branch, *,
+                                  counter_evidence: str = "") -> dict:
+        """S30-84: the FORK's teardown — the outcome event (with
+        the branch's REAL charged total) through the bridge, the
+        worktree removed, the bookmark deleted. Returns the
+        teardown report (the events — already journaled — are the
+        record; a teardown failure never raises here)."""
+        from capybase.speculative_branch import (
+            close_speculative_branch,
+        )
+        return close_speculative_branch(
+            self.git.repo, self._speculation_journal(), branch,
+            counter_evidence=counter_evidence)
+
     def _current_replay_item(self) -> str:
         """The pick's SERIES identity — REBASE_HEAD at the stopped
         rebase (S30-82: the retention seats' replay_item). '' when

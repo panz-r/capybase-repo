@@ -1,0 +1,135 @@
+"""S30-84: THE SPECULATIVE BRANCH LIFECYCLE — the acting stages'
+fork mechanics (M13-12's law): a speculative trajectory forks into
+an INTERNAL REF (refs/capybase/spec/<sid>/NNNN — the speculation
+journal's own monotone minting) plus an ISOLATED WORKTREE under
+the session scratch; the authoritative repo is never touched (the
+worktree borrows its objects; the ref is a BOOKMARK, not a branch
+in the user's namespace). Events and charges ride the Bridged
+SpeculationJournal (S30-83's namespace); a discarded branch's REAL
+consumption stays charged; the teardown removes the worktree
+(scratch hygiene) and deletes the bookmark (the EVENTS are the
+record — the pointer is not).
+"""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from capybase.escalation_snapshot import (
+    BRANCH_ATTEMPTED,
+    COUNTEREVIDENCE_FOUND,
+    DISCARDED,
+)
+from capybase.lookahead import plumbing_env
+
+
+def _git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "rerere.enabled=false", *args],
+        capture_output=True, text=True, check=False,
+        env=plumbing_env())
+
+
+@dataclass
+class SpeculativeBranch:
+    """One forked trajectory's lifecycle handle."""
+
+    ref: str                   # the minted bookmark
+    origin_oid: str            # the rewind point
+    worktree: str              # the isolated checkout's path
+    charges: float = 0.0       # the acting driver's REAL tally
+    closed: bool = False       # the double-close guard
+
+    def charge(self, resources: float) -> None:
+        """The acting driver's tally — REAL consumption only (the
+        model calls / wall-time the driver measures); a fake zero
+        for work that ran is a lie the ledger must not hold, and a
+        NEGATIVE would silently un-charge it — the tally is
+        monotone, append-only like the journal it feeds."""
+        resources = float(resources)
+        if resources < 0:
+            raise ValueError(
+                f"negative charge {resources!r} refused — the "
+                "charge tally is monotone")
+        self.charges += resources
+
+
+def open_speculative_branch(repo, spec_journal, origin_oid: str,
+                            worktree_root) -> SpeculativeBranch:
+    """Fork: mint the ref, plant the isolated worktree AT THE
+    ORIGIN commit (the rewind point), journal branch_attempted.
+    The ref is planted before the worktree; a worktree failure
+    REFUSES with the ref removed (leave-no-trace — the S30-79
+    law, at the acting stage's door)."""
+    ref = spec_journal.next_ref()
+    r = _git(repo, "update-ref", ref, origin_oid)
+    if r.returncode != 0:
+        raise RuntimeError(
+            f"could not plant the speculation ref {ref}: "
+            f"{r.stderr.strip()[:120]}")
+    wt = Path(worktree_root) / ref.rsplit("/", 1)[-1]
+    try:
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        r = _git(repo, "worktree", "add", "--detach",
+                 str(wt), ref)
+        if r.returncode != 0:
+            raise RuntimeError(
+                "could not create the speculation worktree: "
+                f"{r.stderr.strip()[:120]}")
+    except BaseException:
+        _git(repo, "update-ref", "-d", ref)
+        raise
+    branch = SpeculativeBranch(ref=ref, origin_oid=origin_oid,
+                               worktree=str(wt))
+    spec_journal.append(
+        BRANCH_ATTEMPTED, branch_ref=ref,
+        detail=f"origin {origin_oid[:12]}")
+    return branch
+
+
+def close_speculative_branch(repo, spec_journal, branch, *,
+                             counter_evidence: str = "") -> dict:
+    """Teardown: journal the outcome FIRST (the record survives
+    the teardown), then remove the worktree and delete the
+    bookmark. counter_evidence non-empty -> COUNTEREVIDENCE_FOUND
+    with the evidence text; empty -> DISCARDED — either way the
+    branch's REAL charged total rides the event (charged even
+    when discarded: M13-12's law). A DOUBLE CLOSE is refused
+    loudly (the second event would double-charge the ledger).
+    The worktree removal is forced (a speculative checkout may be
+    dirty — it is scratch by construction); the teardown's own
+    outcomes are REPORTED, never raised (the events — already
+    journaled — are the record)."""
+    if branch.closed:
+        raise ValueError(
+            f"the branch {branch.ref} is already closed — a "
+            "double close would double-charge the ledger")
+    branch.closed = True
+    if counter_evidence:
+        spec_journal.append(
+            COUNTEREVIDENCE_FOUND, branch_ref=branch.ref,
+            detail=counter_evidence[:400],
+            resources=branch.charges)
+    else:
+        spec_journal.append(
+            DISCARDED, branch_ref=branch.ref,
+            detail="no counter-evidence",
+            resources=branch.charges)
+    wt_rm = _git(repo, "worktree", "remove", "--force",
+                 str(branch.worktree))
+    if wt_rm.returncode != 0:
+        # the belt: a stale ADMIN entry (its directory already
+        # gone) is exactly what prune exists for
+        _git(repo, "worktree", "prune")
+    ref_rm = _git(repo, "update-ref", "-d", branch.ref)
+    if wt_rm.returncode == 0:
+        # the worktree's now-empty parent is session scratch —
+        # prune it so the session root does not accumulate
+        try:
+            Path(branch.worktree).parent.rmdir()
+        except OSError:
+            pass
+    return {"worktree_removed": wt_rm.returncode == 0,
+            "ref_deleted": ref_rm.returncode == 0}
