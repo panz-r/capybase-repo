@@ -154,3 +154,92 @@ def test_keep_replay_verifies_the_spliced_file_not_the_fragment():
     assert seen and "HEAD" in seen[0] and "TAIL" in seen[0], (
         "the verify must see the spliced file")
     assert REP not in seen[0] or "HEAD" in seen[0]
+
+
+def test_keep_replay_retains_the_deletion_as_the_alternative():
+    """S30-75: M13-9's retention law at the delete-rewrite seat,
+    ASYMMETRIC by the law: a keep_replay pick retains the loser
+    (keep_delete — the shape's designed legitimate resolution,
+    valid by construction); the deletion verdict rides as evidence."""
+    orch = _orch()
+    orch.config.future.enable_series_choice_points = True
+    orch.resolution_engine = _Engine(
+        {"choice": "keep_replay", "confidence": 0.85, "reason": "r"})
+    orch.verification = _Ver()
+    cand = orch._try_delete_rewrite_adjudication(_unit(), None)
+    assert cand is not None and cand.resolved_text == REP
+    store = getattr(orch.journal, "series_choice_points", None)
+    assert store is not None
+    points = store.points()
+    assert len(points) == 1
+    p = points[0]
+    assert p.replay_item == _unit().unit_id   # unit-scoped identity
+    assert p.accepted_identity == "dw:keep_replay"
+    assert [a.candidate_identity
+            for a in p.alternatives] == ["dw:keep_delete"]
+    evs = [e.payload for e in orch.journal.read_events()
+           if e.event_type == "series_choice_point_retained"]
+    assert evs and evs[0]["evidence"]["seat"] == \
+        "delete_rewrite_adjudication"
+
+
+def test_keep_delete_retains_nothing():
+    """The asymmetry's other side: on a keep_delete pick the loser
+    (keep_replay) was NEVER VERIFIED — weaker/unknown candidates
+    are never retained (the law)."""
+    orch = _orch()
+    orch.config.future.enable_series_choice_points = True
+    orch.resolution_engine = _Engine(
+        {"choice": "keep_delete", "confidence": 0.9, "reason": "r"})
+    orch.verification = _Ver()
+    cand = orch._try_delete_rewrite_adjudication(_unit(), None)
+    assert cand is not None and cand.resolved_text == ""
+    assert getattr(orch.journal, "series_choice_points", None) is None
+
+
+def test_the_flag_off_disables_the_dw_retention():
+    orch = _orch()      # enable_series_choice_points defaults OFF
+    orch.resolution_engine = _Engine(
+        {"choice": "keep_replay", "confidence": 0.85, "reason": "r"})
+    orch.verification = _Ver()
+    orch._try_delete_rewrite_adjudication(_unit(), None)
+    assert getattr(orch.journal, "series_choice_points", None) is None
+
+
+def test_a_raising_retention_never_blocks_the_pick(monkeypatch):
+    """THE TELEMETRY-NEVER-BLOCKS LAW at this seat: the helper
+    re-raises genuine errors for its direct tests — the seat
+    catches everything, so the keep_replay return survives even a
+    retention that raises."""
+    orch = _orch()
+    orch.config.future.enable_series_choice_points = True
+    orch.resolution_engine = _Engine(
+        {"choice": "keep_replay", "confidence": 0.85, "reason": "r"})
+    orch.verification = _Ver()
+
+    def _poisoned(*a, **k):
+        raise RuntimeError("retention exploded")
+
+    monkeypatch.setattr(
+        __import__("capybase.orchestrator",
+                   fromlist=["_retain_series_choice_point"]),
+        "_retain_series_choice_point", _poisoned)
+    cand = orch._try_delete_rewrite_adjudication(_unit(), None)
+    assert cand is not None and cand.resolved_text == REP  # the
+    #                                             # pick survived
+
+
+def test_the_evidence_carries_the_splice_verify_outcome():
+    """The keep_replay branch returns regardless of its best-effort
+    splice-verify (the file-level gate is the authority) — the
+    retained point's evidence must carry the acceptance's strength
+    (splice_verified), honestly."""
+    orch = _orch()
+    orch.config.future.enable_series_choice_points = True
+    orch.resolution_engine = _Engine(
+        {"choice": "keep_replay", "confidence": 0.85, "reason": "r"})
+    orch.verification = _Ver()   # passes -> splice_verified True
+    orch._try_delete_rewrite_adjudication(_unit(), None)
+    evs = [e.payload for e in orch.journal.read_events()
+           if e.event_type == "series_choice_point_retained"]
+    assert evs[0]["evidence"]["splice_verified"] is True

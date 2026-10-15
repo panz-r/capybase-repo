@@ -2425,16 +2425,23 @@ def _try_whole_file_portfolio(
         return None
     _ic, _side, _cand_list = _best
     if retain_choice_points and journal is not None:
-        import hashlib as _hl
-        _retain_series_choice_point(
-            journal, step_index, path,
-            [(f"wf_side:{s}", buf) for s, buf, _ic in _qualifying],
-            f"wf_side:{_side}",
-            _hl.sha256(_per_unit_buf.encode()).hexdigest(),
-            evidence={"seat": "whole_file_portfolio",
-                      "intent_coverage": {
-                          s: round(ic, 4)
-                          for s, _b, ic in _qualifying}})
+        # the retention NEVER blocks the merge (the
+        # telemetry-never-blocks law)
+        try:
+            import hashlib as _hl
+            _retain_series_choice_point(
+                journal, step_index, path,
+                [(f"wf_side:{s}", buf)
+                 for s, buf, _ic in _qualifying],
+                f"wf_side:{_side}",
+                _hl.sha256(
+                    (_per_unit_buf or "").encode()).hexdigest(),
+                evidence={"seat": "whole_file_portfolio",
+                          "intent_coverage": {
+                              s: round(ic, 4)
+                              for s, _b, ic in _qualifying}})
+        except Exception:  # noqa: BLE001
+            pass
     return _cand_list, {
         "side": _side,
         "ic_per_unit": round(_ic_per, 4),
@@ -22020,6 +22027,7 @@ class Orchestrator:
             )
         if choice == "keep_replay":
             text = rep
+            _dw_verified = False   # the splice-verify rail's outcome
             # S30-47b: the pre-gate verifies the SPLICED FILE (the
             # region in place), not the fragment standalone — a region
             # fragment parsing alone is weak evidence; the file-level
@@ -22058,8 +22066,43 @@ class Orchestrator:
                         if _rv.passed and getattr(
                                 _rv, "resolved_text", None) is None:
                             text = _repaired
+                            _dw_verified = True
+                else:
+                    _dw_verified = True
             except Exception:  # noqa: BLE001 — verify is best-effort
                 pass
+            # S30-75: M13-9's retention law at the delete-rewrite
+            # seat — ASYMMETRIC by the law itself: on a keep_replay
+            # pick the loser (keep_delete, the empty deletion) is a
+            # VALID-BY-CONSTRUCTION alternative (the shape's designed
+            # legitimate resolution — the reason the adjudication
+            # exists), so it is retained; on a keep_delete pick the
+            # loser (keep_replay) was never verified and is NEVER
+            # retained (weaker/unknown candidates never are).
+            if getattr(getattr(self.config, "future", None),
+                       "enable_series_choice_points", False):
+                # the retention NEVER blocks the merge (the
+                # telemetry-never-blocks law; the helper re-raises
+                # genuine errors for its direct tests — this seat
+                # catches everything)
+                try:
+                    import hashlib as _hl3
+                    _retain_series_choice_point(
+                        self.journal, self.step, unit.unit_id,
+                        [("dw:keep_replay", text),
+                         ("dw:keep_delete", "")],
+                        "dw:keep_replay",
+                        _hl3.sha256(
+                            (unit.original_worktree_text
+                             or base or "").encode()).hexdigest(),
+                        evidence={
+                            "seat": "delete_rewrite_adjudication",
+                            "choice": "keep_replay",
+                            "splice_verified": _dw_verified,
+                            "adjudication": adj,
+                            "unit": unit.unit_id})
+                except Exception:  # noqa: BLE001
+                    pass
             return CandidateResolution(
                 candidate_id=f"{unit.unit_id}:delete_rewrite:replay",
                 unit_id=unit.unit_id,
@@ -27426,18 +27469,24 @@ class Orchestrator:
                 if bool(getattr(
                         getattr(self.config, "future", None),
                         "enable_series_choice_points", False)):
-                    import hashlib as _hl2
-                    _retain_series_choice_point(
-                        self.journal, self.step, path,
-                        [(f"flip:{other}", other_text),
-                         (f"take:{taken}", buffer)],
-                        f"flip:{other}",
-                        _hl2.sha256(
-                            base_text.encode()).hexdigest(),
-                        evidence={
-                            "seat": "both_rewrite_adjudication",
-                            "taken": taken, "flipped_to": other,
-                            "adjudication": adj})
+                    # the retention NEVER blocks the merge (the
+                    # telemetry-never-blocks law)
+                    try:
+                        import hashlib as _hl2
+                        _retain_series_choice_point(
+                            self.journal, self.step, path,
+                            [(f"flip:{other}", other_text),
+                             (f"take:{taken}", buffer)],
+                            f"flip:{other}",
+                            _hl2.sha256(
+                                (base_text or "").encode()
+                            ).hexdigest(),
+                            evidence={
+                                "seat": "both_rewrite_adjudication",
+                                "taken": taken, "flipped_to": other,
+                                "adjudication": adj})
+                    except Exception:  # noqa: BLE001
+                        pass
                 return ("flip", [(wf_unit, wf_cand)], other_text)
             outcome = "flip_declined_verify"
         else:
