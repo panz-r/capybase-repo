@@ -1,0 +1,316 @@
+"""M13-20 (S30-71): THE TEN PERMANENT FIXTURES — the registered
+regression suite for the whole M13 arc, driven through the session
+driver: (1) unrelated escalation -> no backtrack; (2) environment
+failure -> no backtrack; (3) proven interaction + existing
+alternative -> rescue (the PAIRED-run hygiene rule); (4) proven
+interaction + Git-clean origin -> explicit-replay rescue via
+on-demand generation; (5) plausible interaction DISPROVED -> the
+original; (6) all branches fail -> the exact original; (7) depth
+> 5 -> no attempt; (8) backward counterexample guidance -> the
+later failure eliminated (the violating alternative never runs);
+(9) intervening speculative failure -> NO recursion; (10) the
+barrier truncates the window. Plus the metrics laws (the closed
+vocabulary; speculation_cost_per_rescue None when nothing
+completed — never a fake 0)."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+from capybase.attribution import (
+    CHANGED,
+    UNCHANGED,
+    attribute_escalation,
+    backtracking_eligible,
+)
+from capybase.backward_feed import (
+    admit_candidate,
+    derive_constraints,
+    violated_constraints,
+)
+from capybase.choice_points import SeriesChoicePoint
+from capybase.series_backtracking import (
+    ORIGINAL_ESCALATION,
+    RESCUED,
+    BacktrackingMetrics,
+    run_backtracking_session,
+    run_paired,
+)
+from capybase.series_counterexample import (
+    CounterexampleFabric,
+    SeriesCounterexample,
+)
+from capybase.speculative import (
+    BRANCH_PASSED,
+    DEAD_END,
+    FLOOR_REFUSED,
+    NO_DISTINCT_ALTERNATIVE,
+    SPECULATIVE_ESCALATION,
+    SpeculativeBranch,
+)
+from capybase.explicit_replay import ReplayOutcome
+from capybase.series_plan import build_series_plan
+
+
+def _git(repo, *a):
+    return subprocess.run(["git", "-C", str(repo), *a], check=True,
+                          capture_output=True, text=True)
+
+
+def _series(tmp_path, prefix="m13-m20-", n=6, touch_a=(0, 5)):
+    """An n-commit series where commits in `touch_a` share a.py
+    (the dependent chain); the others are unrelated."""
+    repo = Path(tempfile.mkdtemp(prefix=prefix, dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "seed", "--allow-empty")
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    shas = {}
+    for i in range(n):
+        if i in touch_a:
+            name, text = "a.py", f"def foo():\n    return {i}\n"
+        else:
+            name, text = f"z{i}.txt", "x\n"
+        (repo / name).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", f"C{i}")
+        shas[f"C{i}"] = _git(
+            repo, "rev-parse", "HEAD").stdout.strip()
+    return build_series_plan(repo, base, "HEAD"), shas
+
+
+def _pt(item):
+    return SeriesChoicePoint(
+        replay_item=item, parent_tree_oid=f"p-{item[:6]}",
+        accepted_identity="acc", accepted_tree_oid=f"t-{item[:6]}",
+        acceptance_tier="VALID")
+
+
+def _rec(plan, shas, origin, esc, counterfactual=None):
+    return attribute_escalation(
+        _pt(shas[origin]), plan, shas[esc],
+        counterfactual=counterfactual)
+
+
+def _branch(outcome, n_steps=2):
+    return SpeculativeBranch(
+        outcome=outcome,
+        steps=[ReplayOutcome(commit=f"c{i}",
+                             realization="valid:x",
+                             locally_valid=True)
+               for i in range(n_steps)])
+
+
+def test_fixture_1_unrelated_escalation_no_backtrack(tmp_path):
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    esc = 5
+    records = [_rec(plan, shas, "C1", "C5"),   # unrelated
+               _rec(plan, shas, "C2", "C5")]   # unrelated
+    ran = []
+    r = run_backtracking_session(
+        plan, esc, "RESOLUTION_EXHAUSTED", True, records,
+        branch_runner=lambda *a: ran.append(1) or _branch(DEAD_END))
+    assert r.outcome == ORIGINAL_ESCALATION
+    assert r.metrics.backtracks_attempted == 0
+    assert ran == []
+
+
+def test_fixture_2_environment_failure_no_backtrack(tmp_path):
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    ok, _ = backtracking_eligible("ENVIRONMENT", True)
+    assert ok is False
+    r = run_backtracking_session(
+        plan, 5, "ENVIRONMENT", True,
+        records=[_rec(plan, shas, "C1", "C5", CHANGED)],
+        branch_runner=lambda *a: _branch(BRANCH_PASSED))
+    assert r.outcome == ORIGINAL_ESCALATION
+    assert r.metrics.backtracks_attempted == 0
+
+
+def test_fixture_3_proven_interaction_existing_alternative_rescue(
+        tmp_path):
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [("alt-B", "tree-B", 0.9)],
+        branch_runner=lambda *a: _branch(BRANCH_PASSED, n_steps=5))
+    assert r.outcome == RESCUED
+    assert r.metrics.backtracks_attempted == 1
+    assert r.metrics.backtracks_succeeded == 1
+    assert r.metrics.commits_replayed == 5
+    # THE PAIRED-RUN HYGIENE RULE: OFF escalates at Cj, ON gets
+    # past Cj and completes the WHOLE series
+    policy = object()
+
+    def run_off(p):
+        assert p is policy
+        return 5, False, 0.0
+
+    def run_on(p):
+        assert p is policy
+        return None, True, 3.0
+    paired = run_paired(policy, run_on, run_off)
+    assert paired["rescued"] is True
+    assert paired["series_completed_after_backtracking"] == 1
+    assert paired["speculation_cost"] == 3.0
+
+
+def test_fixture_4_git_clean_origin_explicit_replay_rescue(tmp_path):
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [],      # git-clean origin
+        generated_alternative=("gen-1", "tree-gen", 0.95),
+        branch_runner=lambda *a: _branch(BRANCH_PASSED))
+    assert r.outcome == RESCUED
+    assert r.metrics.implicit_git_points_expanded == 1
+
+
+def test_fixture_5_plausible_disproved_original(tmp_path):
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    # the counterfactual UNCHANGED: examined, no interaction path
+    records = [_rec(plan, shas, "C1", "C5", UNCHANGED)]
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [("alt-B", "tree-B", 0.9)],
+        branch_runner=lambda *a: _branch(BRANCH_PASSED))
+    assert r.outcome == ORIGINAL_ESCALATION
+    assert r.metrics.backtracks_attempted == 0
+    assert r.metrics.negative_interaction_findings == 1
+
+
+def test_fixture_6_all_branches_fail_the_exact_original(tmp_path):
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [("a1", "t1", 0.9),
+                                      ("a2", "t2", 0.9)],
+        branch_runner=lambda *a: _branch(DEAD_END))
+    assert r.outcome == ORIGINAL_ESCALATION
+    assert r.metrics.backtracks_attempted == 2
+    assert r.metrics.backtracks_succeeded == 0
+    assert r.metrics.speculative_branches_failed_before_original_point == 2
+    assert "exact original" in r.reason
+
+
+def test_fixture_7_depth_six_no_attempt(tmp_path):
+    plan, shas = _series(tmp_path, n=8, touch_a=(0, 7))
+    records = [_rec(plan, shas, "C0", "C7", CHANGED)]
+    ran = []
+    r = run_backtracking_session(
+        plan, 7, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [("a1", "t1", 0.9)],
+        branch_runner=lambda *a: ran.append(1) or _branch(
+            BRANCH_PASSED))
+    assert r.outcome == ORIGINAL_ESCALATION
+    assert ran == []                      # no attempt at depth 7
+    assert r.metrics.backtracks_attempted == 0
+
+
+def test_fixture_8_backward_counterexample_guidance(tmp_path):
+    """The violating alternative NEVER RUNS (eliminated before
+    replay); the maintaining alternative rescues."""
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    fabric = CounterexampleFabric()
+    from capybase.attribution import backward_dependency_path
+    path = backward_dependency_path(plan, shas["C5"], shas["C0"])
+    ce = fabric.record(SeriesCounterexample(
+        originating_commit=shas["C5"], failure_family="residual",
+        witness="w",
+        dependency_path=[(l, e, list(ev)) for l, e, ev in path],
+        implicated_symbols=["foo"]))
+    constraints = derive_constraints(ce)
+    ran = []
+    alternatives = [("violating", "t-bad", 0.9),
+                    ("maintaining", "t-good", 0.9)]
+
+    def alternatives_for(sha):
+        out = []
+        for fp, tree, floor in alternatives:
+            maintains = {"foo": fp == "maintaining"}
+            violations = violated_constraints(constraints,
+                                              maintains)
+            if admit_candidate(True, violations).eliminated:
+                continue          # eliminated BEFORE replay
+            out.append((fp, tree, floor))
+        return out
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True,
+        [_rec(plan, shas, "C0", "C5", CHANGED)],
+        alternatives_for=alternatives_for,
+        branch_runner=lambda *a: ran.append(a[1]) or _branch(
+            BRANCH_PASSED))
+    assert r.outcome == RESCUED
+    assert ran == ["maintaining"]        # the violator never ran
+
+
+def test_fixture_9_intervening_failure_no_recursion(tmp_path):
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    calls = []
+
+    def runner(origin_pos, fp, tree):
+        calls.append(fp)
+        return _branch(SPECULATIVE_ESCALATION)
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True,
+        [_rec(plan, shas, "C1", "C5", CHANGED)],
+        alternatives_for=lambda sha: [("a1", "t1", 0.9),
+                                      ("a2", "t2", 0.9)],
+        branch_runner=runner)
+    assert r.outcome == ORIGINAL_ESCALATION
+    assert calls == ["a1", "a2"]         # alternatives, never a
+    #                                      # nested origin search
+    assert r.metrics.speculative_branches_failed_before_original_point == 2
+
+
+def test_fixture_10_barrier_truncates_the_window(tmp_path):
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        barriers=[shas["C3"]],
+        alternatives_for=lambda sha: [("a1", "t1", 0.9)],
+        branch_runner=lambda *a: _branch(BRANCH_PASSED))
+    assert r.outcome == ORIGINAL_ESCALATION
+    assert r.metrics.backtrack_suppressed_barrier == 1
+    assert r.metrics.backtracks_attempted == 0
+
+
+def test_the_metrics_laws():
+    m = BacktrackingMetrics()
+    assert m.speculation_cost_per_rescue() is None   # never 0.0
+    m.total_speculative_cost = 9.0
+    m.series_completed_after_backtracking = 3
+    assert m.speculation_cost_per_rescue() == 3.0
+    # the closed vocabulary is exactly the registered fields
+    names = set(m.as_dict())
+    assert "backtracks_attempted" in names
+    assert "speculation_cost_per_rescue" not in names  # derived,
+    #                                                   # not stored
+    assert len(names) == 17
+
+
+def test_alternatives_without_a_runner_refuse_before_spending(
+        tmp_path):
+    """Loud and BEFORE any budget spends: a mid-loop
+    NoneType-not-callable would have burned the budget first."""
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    from capybase.lookahead import Budget
+    b = Budget(64)
+    try:
+        run_backtracking_session(
+            plan, 5, "RESOLUTION_EXHAUSTED", True,
+            records=[_rec(plan, shas, "C1", "C5", CHANGED)],
+            alternatives_for=lambda sha: [("a1", "t1", 0.9)],
+            branch_runner=None, budget=b)
+    except ValueError as e:
+        assert "before spending" in str(e)
+    else:
+        raise AssertionError("a runner-less session was accepted")
+    assert b.spent == 0                 # nothing burned
