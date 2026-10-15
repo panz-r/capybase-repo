@@ -14237,7 +14237,15 @@ class Orchestrator:
         follow with the series plumbing. The freeze NEVER blocks
         the escalation handling; captured ONCE per session (the
         first escalation is the pause point — later re-escalations
-        ride the same freeze)."""
+        ride the same freeze).
+
+        FIELD NOTES for the recovery stages: candidate_tree carries
+        the decision-context COMMIT id prefix (not a tree oid — the
+        git wrapper exposes head_oid; honest tree semantics arrive
+        with the series plumbing, and a consumer must not CAS
+        against this field until then); validation_evidence is
+        empty at this seat (no evidence fingerprint is supplied —
+        the reason rides root_diagnostics/failure_state)."""
         if not getattr(result, "escalated", False):
             return
         if not getattr(getattr(self.config, "future", None),
