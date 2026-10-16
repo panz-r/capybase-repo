@@ -4064,7 +4064,9 @@ def _try_cross_file_includes(whole: str, error_msg: str,
         ROLE_DEFINITION,
         apply_include_rows,
         cross_file_plan,
+        include_form_resolves,
         locate_member,
+        observed_include_form,
     )
     try:
         loc = locate_member(repo_root, "", sym,
@@ -4072,9 +4074,28 @@ def _try_cross_file_includes(whole: str, error_msg: str,
         if not loc.definitions:
             return None
         plan = cross_file_plan(loc, whole)
-        headers = [r.header for r in plan.rows
-                   if r.role == ROLE_DEFINITION
-                   and r.action == ACTION_INCLUDE]
+        # S30-124: THE FORM-DERIVATION — the emitted include TEXT
+        # follows the repo's own convention for that header (the
+        # corpus-measured 7% repo-relative / 33% file-relative /
+        # 58% include-root distribution; the shortest observed
+        # referencing form wins, the verbatim site path as
+        # fallback — the reparse's -I repo_root always resolves
+        # it and verifies whatever text lands). S30-124b: THE
+        # RESOLUTION GUARD — a derived form is admitted only when
+        # it resolves to THE SAME header under the verifier's own
+        # include model (a shadowing name would mis-text the
+        # insert, fail the reparse, and deadlock the fire loop —
+        # the verbatim form never getting its chance)
+        headers = []
+        for r in plan.rows:
+            if r.role != ROLE_DEFINITION \
+                    or r.action != ACTION_INCLUDE:
+                continue
+            form = observed_include_form(repo_root, r.header)
+            if form != r.header and not include_form_resolves(
+                    repo_root, path, form, r.header):
+                form = r.header
+            headers.append(form)
         return apply_include_rows(whole, headers)
     except Exception:  # noqa: BLE001 — the rung declines
         return None

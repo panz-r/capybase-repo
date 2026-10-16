@@ -602,3 +602,202 @@ def test_the_variant_aware_path():
         "polars-core/src/frame.rs")
     assert out4 is not None
     assert "use crate::datatypes::dtype::DataType::Ref;" in out4
+
+
+def test_the_include_union_exact_match_boundary():
+    """S30-123: THE EXACT-MATCH BOUNDARY'S SAFE CORE — the union
+    and the acting dedup compare over NORMALIZED inner paths in
+    EITHER bracket form ('.' segments and repeated slashes
+    collapse): an '#include <h>' suppresses the '"h"' insert, an
+    'a/./b.h' variant equals 'a/b.h'. THE SUFFIX TEMPTATION
+    REFUSED, pinned: a shorter path sharing a suffix ('util.h'
+    vs 'src/util.h') is NOT equal — the INCLUDE-default (a
+    redundant but compiling insert) stays the safe direction."""
+    from capybase.member_lookup import (
+        ACTION_ALREADY,
+        ACTION_INCLUDE,
+        apply_include_rows,
+        cross_file_plan,
+        locate_member,
+    )
+    repo = _repo(tmp_path := __import__("pathlib").Path(
+        __import__("tempfile").mkdtemp(prefix="s30-123-")))
+    (repo / "widget.h").write_text(
+        "class GetParseResult {\npublic:\n    int run();\n};\n")
+    sha = _commit(repo)
+    loc = locate_member(repo, sha, "GetParseResult")
+    # the ANGLE form in a side -> ALREADY (bracket-blind compare)
+    plan = cross_file_plan(
+        loc, "#include <widget.h>\nint main() {}\n")
+    assert plan.rows[0].action == ACTION_ALREADY
+    # a '.'-segment variant in a side -> ALREADY (normalized)
+    plan2 = cross_file_plan(
+        loc, '#include "./widget.h"\nint main() {}\n')
+    assert plan2.rows[0].action == ACTION_ALREADY
+    # THE SUFFIX TEMPTATION REFUSED: a bare basename (a DIFFERENT
+    # path — possibly a different header) is NOT equal -> INCLUDE
+    plan3 = cross_file_plan(
+        loc, '#include "widget.h.old"\nint main() {}\n',
+        '#include "get/widget.h"\nint other() {}\n')
+    assert plan3.rows[0].action == ACTION_INCLUDE
+    # the acting dedup: the angle form present -> no '"h"' insert
+    assert apply_include_rows(
+        "#include <widget.h>\nint main() {}\n", ["widget.h"]) is None
+    # the '.'-segment variant present -> no insert
+    assert apply_include_rows(
+        '#include "./widget.h"\nint main() {}\n',
+        ["widget.h"]) is None
+    # the plain case still inserts (the unchanged behavior)
+    out = apply_include_rows(
+        '#include "other.h"\nint main() {}\n', ["widget.h"])
+    assert out is not None and '#include "widget.h"' in out
+
+
+def test_the_normalization_edges_are_decisions():
+    """S30-123b: THE TWO EDGES, pinned as decisions — the leading
+    slash strips (an absolute include and its relative text
+    compare equal: the accepted side effect; a shadowing pair
+    would be pathological and the failure direction is a skipped
+    redundant insert); the '..' segment does NOT resolve
+    ('x/../y.h' is NOT 'y.h' — resolving it would recreate the
+    suffix-style false-equal across different roots; the
+    conservative compare keeps the INCLUDE-default)."""
+    from capybase.member_lookup import _norm_include_path as n
+    assert n("/usr/x.h") == n("usr/x.h")
+    assert n("x/../y.h") != n("y.h")
+    assert n("a//b.h") == n("a/b.h")
+
+
+def test_the_include_form_derivation(tmp_path):
+    """S30-124: THE FORM-DERIVATION (the corpus-measured note,
+    built) — the repo's own include lines are the convention's
+    evidence: the SHORTEST observed text referencing the header
+    wins (the corpus distribution: repo-relative is the
+    convention for only 7% of include lines); the verbatim site
+    path when no evidence; a wrong suffix match is impossible to
+    confuse with suppression — the derived text only ever feeds
+    an insert the reparse verifies."""
+    from capybase.member_lookup import observed_include_form
+    repo = tmp_path / "ws"
+    (repo / "src" / "util").mkdir(parents=True)
+    (repo / "src" / "util" / "widget.h").write_text(
+        "class W {};\n")
+    # the repo's convention: an include-root form and a LONGER
+    # form both observed -> the SHORTEST wins
+    (repo / "a.cc").write_text(
+        '#include "util/widget.h"\nint x;\n')
+    (repo / "b.cc").write_text(
+        '#include "src/util/widget.h"\nint y;\n')
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c")
+    assert observed_include_form(
+        repo, "src/util/widget.h") == "util/widget.h"
+    # no evidence -> the verbatim site path (the reparse resolves)
+    (repo / "lonely.h").write_text("int l;\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c2")
+    assert observed_include_form(repo, "lonely.h") == "lonely.h"
+    # a DIFFERENT header sharing the basename is not evidence
+    (repo / "other").mkdir()
+    (repo / "other" / "widget.h").write_text("int w;\n")
+    (repo / "c.cc").write_text('#include "other/widget.h"\n')
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c3")
+    # 'other/widget.h' does not reference src/util/widget.h (the
+    # endswith rule fails) -> the earlier evidence still wins
+    assert observed_include_form(
+        repo, "src/util/widget.h") == "util/widget.h"
+
+
+def test_the_derivation_resolution_guard(tmp_path):
+    """S30-124b: THE RESOLUTION GUARD — a derived form is
+    admitted only when it resolves to THE SAME header under the
+    verifier's include model (-I repo_root, then the file's dir).
+    The unguarded failure was a DEADLOCK, not a mis-text: a
+    shadowing include line referencing a DIFFERENT same-suffix
+    file would fail the reparse, the error would stand, and the
+    rung would re-derive the same wrong form on every re-fire —
+    effective suppression, with the always-resolving verbatim
+    form never getting its chance."""
+    from capybase.member_lookup import (
+        include_form_resolves, observed_include_form)
+    # a repo where 'util/widget.h' observed in the worktree
+    # references a DIFFERENT file than src/util/widget.h
+    repo = tmp_path / "ws"
+    (repo / "src" / "util").mkdir(parents=True)
+    (repo / "src" / "util" / "widget.h").write_text("class W {};\n")
+    (repo / "third_party" / "util").mkdir(parents=True)
+    (repo / "third_party" / "util" / "widget.h").write_text(
+        "class OTHER {};\n")
+    # the includer sits under third_party/ — ITS 'util/widget.h'
+    # resolves to the OTHER file
+    (repo / "third_party" / "a.cc").write_text(
+        '#include "util/widget.h"\n')
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c")
+    # the derivation still OBSERVES the form (evidence exists)...
+    assert observed_include_form(
+        repo, "src/util/widget.h") == "util/widget.h"
+    # ...but the GUARD rejects it for an includer where that form
+    # resolves to the other file
+    assert not include_form_resolves(
+        repo, "third_party/a.cc", "util/widget.h",
+        "src/util/widget.h")
+    # and admits it for an includer where it resolves correctly
+    # (repo_root first in the -I order: util/widget.h does not
+    # exist at the root, then the file's own dir — src/ resolves
+    # it to the right header)
+    assert include_form_resolves(
+        repo, "src/main.cc", "util/widget.h", "src/util/widget.h")
+    # the exact-form identity always resolves
+    assert include_form_resolves(
+        repo, "anywhere.cc", "src/util/widget.h",
+        "src/util/widget.h")
+
+
+def test_the_cross_file_rung_guards_the_derived_form(tmp_path):
+    """S30-124b at the RUNG level — the derived include TEXT is
+    admitted only when it resolves to the same header under the
+    verifier's include model: a shadowing observed form (an
+    includer whose 'util/widget.h' is a DIFFERENT file) falls
+    back to the verbatim site path; an includer where the form
+    resolves correctly gets the convention form."""
+    from capybase.verification import _try_cross_file_includes
+    repo = _repo(tmp_path)
+    (repo / "src" / "util").mkdir(parents=True, exist_ok=True)
+    (repo / "src" / "util" / "widget.h").write_text(
+        "class GetParseResult {\npublic:\n    int run();\n};\n")
+    (repo / "third_party" / "util").mkdir(parents=True,
+                                          exist_ok=True)
+    (repo / "third_party" / "util" / "widget.h").write_text(
+        "class OTHER {};\n")
+    # the observed form references the OTHER file
+    (repo / "third_party" / "inc.cc").write_text(
+        '#include "util/widget.h"\n')
+    (repo / "third_party" / "app.cc").write_text(
+        '#include "other.h"\nauto q = GetParseResult();\n')
+    (repo / "src" / "app2.cc").write_text(
+        '#include "other.h"\nauto q = GetParseResult();\n')
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c")
+    whole = '#include "other.h"\nauto q = GetParseResult();\n'
+    err = "error: 'GetParseResult' was not declared in this scope"
+    # the shadowed includer: VERBATIM (the guard rejected the form)
+    out = _try_cross_file_includes(
+        whole, err, repo, "third_party/app.cc")
+    assert out is not None
+    assert '#include "src/util/widget.h"' in out
+    assert '"util/widget.h"' not in out
+    # the resolving includer: the CONVENTION form (derived)
+    out2 = _try_cross_file_includes(
+        whole, err, repo, "src/app2.cc")
+    assert out2 is not None
+    assert '#include "util/widget.h"' in out2
+    assert '"src/util/widget.h"' not in out2

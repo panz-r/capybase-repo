@@ -322,6 +322,97 @@ _INCLUDE_LINE = re.compile(
     r"^\s*#\s*include\s+[\"<]([^\">]+)[\">]")
 
 
+def _norm_include_path(p: str) -> str:
+    """S30-123: THE EXACT-MATCH BOUNDARY'S SAFE CORE — normalize
+    an include's inner path for COMPARISON only ('.' segments and
+    repeated slashes collapse). NEVER suffix matching: a shared
+    suffix can be a DIFFERENT header, and suppressing a needed
+    include is the wrong direction — the INCLUDE-default (a
+    redundant but compiling insert) is the safe one."""
+    return "/".join(
+        seg for seg in p.split("/") if seg not in (".", ""))
+
+
+def _included_paths(text: str) -> set:
+    """The normalized inner paths of every include line in the
+    text (both bracket forms — the S30-123 comparison key)."""
+    return {
+        _norm_include_path(m.group(1))
+        for ln in (text or "").splitlines()
+        if (m := _INCLUDE_LINE.match(ln))
+    }
+
+
+def include_form_resolves(repo_root, conflict_path: str,
+                          form: str, header: str) -> bool:
+    """S30-124b: THE DERIVATION'S RESOLUTION GUARD — the derived
+    form is admitted only when it resolves to THE SAME header
+    under the verifier's own include model (the reparse's -I
+    order: repo_root first, then the conflict file's directory).
+    Without the guard, a shadowing name (a same-suffix include
+    referencing a DIFFERENT file) would mis-text the insert, fail
+    the reparse, and DEADLOCK the fire loop — the S30-124 claim
+    that a mis-text 'never suppresses' was wrong under the loop
+    dynamics: the rung re-derives the same wrong form on every
+    re-fire, and the verbatim form (which always resolves via -I
+    repo_root) never gets its chance."""
+    from pathlib import Path as _P, PurePosixPath as _PP
+    root = _P(repo_root)
+    try:
+        target = (root / header).resolve()
+    except OSError:
+        return False
+    fd = _PP(conflict_path).parent if conflict_path \
+        else _PP(".")
+    for base in (_PP("."), fd):        # the reparse's -I order
+        try:
+            if (root / _P(str(base)) / form).resolve() == target:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def observed_include_form(repo, header: str) -> str:
+    """S30-124: THE FORM-DERIVATION (the corpus-measured note,
+    built): the repo's own include lines ARE the convention's
+    evidence — the measured distribution over 712 C-family corpus
+    cases says the repo-relative form (the verbatim site path) is
+    the convention for only 7% of include lines (file-relative
+    33%, include-root 58%). The SHORTEST include-path text
+    observed to reference `header` wins (header == x or header
+    endswith '/'+x — the suffix rule is SAFE HERE unlike the
+    ALREADY-check: a wrong match can only mis-TEXT an insert the
+    reparse then verifies, never suppress a repair). The verbatim
+    site path when no evidence (the reparse's -I repo_root always
+    resolves it). One bounded grep per header (the basename —
+    include-shaped lines only)."""
+    from pathlib import PurePosixPath as _PP
+    base = _PP(header).name
+    if not base:
+        return header
+    # WORKTREE EVIDENCE ONLY — the live harness's materialized
+    # repos ARE checked out (the rung's production context). A
+    # HEAD-tree grep fallback was probed and REFUSED: on the big
+    # corpora it ran minutes per header (unusable at ladder
+    # time); the verbatim fallback covers the no-worktree case
+    # (the reparse's -I repo_root always resolves it).
+    g = _git(repo, "grep", "-h", "-F", base)
+    if g.returncode != 0 or not g.stdout:
+        return header
+    best = ""
+    for ln in g.stdout.decode(
+            "utf-8", "surrogateescape").splitlines():
+        m = _INCLUDE_LINE.match(ln.strip())
+        if not m:
+            continue
+        x = m.group(1)
+        if header == x or header.endswith("/" + x):
+            if not best or len(x) < len(best):
+                best = x
+    return best or header
+
+
 @dataclass(frozen=True)
 class PlanRow:
     """One located site's planned action (read-only evidence:
@@ -363,12 +454,12 @@ def cross_file_plan(location: MemberLocation,
     v1 (carrying an implementation's declaration is the
     member-inject arm's territory, slice 4). USE sites are not
     planned (a use does not make the member available)."""
-    included = set()
+    included = set()      # normalized inner paths (S30-123)
     for text in sides:
         for ln in (text or "").splitlines():
             m = _INCLUDE_LINE.match(ln)
             if m:
-                included.add(m.group(1))
+                included.add(_norm_include_path(m.group(1)))
     plan = CrossFilePlan()
     for site in location.definitions:
         if site.path.endswith((".py", ".rs")):
@@ -384,7 +475,12 @@ def cross_file_plan(location: MemberLocation,
                 role=site.role, line=site.line))
             continue
         header = site.path
-        if header in included:
+        # S30-123: the comparison over NORMALIZED paths (both
+        # bracket forms — the regex captures either; '.' and
+        # repeated-slash variants equal). Exact-by-normalization
+        # only: the suffix temptation is REFUSED (a shared suffix
+        # can be a different header).
+        if _norm_include_path(header) in included:
             plan.rows.append(PlanRow(
                 path=site.path, action=ACTION_ALREADY,
                 header=header, role=site.role, line=site.line))
@@ -406,11 +502,17 @@ def apply_include_rows(whole: str, headers: list) -> "str | None":
     one line per header, the exact '#include "path"' form.
     None when nothing to insert (every header present, or no
     headers). The ladder's law: one deterministic transform,
-    re-verified by the caller's parse."""
+    re-verified by the caller's parse. S30-123: the dedup keys on
+    the NORMALIZED inner path over BOTH bracket forms — an
+    existing '#include <h>' (or an 'a/./b.h' variant) suppresses
+    the 'a/b.h' insert; exact-by-normalization, never suffix."""
+    have = _included_paths(whole)
     missing = []
     for h in headers:
         line = f'#include "{h}"'
-        if line not in whole and h not in missing:
+        if (line not in whole
+                and _norm_include_path(h) not in have
+                and h not in missing):
             missing.append(h)
     if not missing:
         return None
