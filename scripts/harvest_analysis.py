@@ -866,6 +866,91 @@ def render_report(a: dict) -> str:
     return "\n".join(L) + "\n"
 
 
+def fold_s30_paired(pa, s29_rows, s30_rows, corpus_dir) -> dict:
+    """S30-131: THE S30-SIDE PAIRED FOLD (the analysis tooling's
+    last half): the fresh run's rows joined against the s29
+    baseline over the intersection — FINGERPRINT-VERIFIED (each
+    row's case_fingerprint must equal the corpus manifest's for
+    its id; a row stamped with a DIFFERENT corpus manifest is
+    named and excluded, never mixed), the VERDICT-SHIFT TABLE
+    (s29 -> s30 over the intersection), the mean similarity
+    delta, and the FIRST-EXPOSURE stratum's s30 outcomes counted
+    separately (the contract's law: never folded into the paired
+    numbers)."""
+    from corpus_manifest import build_corpus_manifest
+    v2_fps = {c["id"]: c["fingerprint"]
+              for c in build_corpus_manifest(corpus_dir)["cases"]}
+    first_exposure = set(pa.get("first_exposure_ids") or ())
+    stamp_mismatch = []
+    fingerprint_mismatch = []
+    unverified = []       # S30-131b: NO fingerprint at all (the
+    #                     # pre-S30-127 row shape) — cannot be
+    #                     # verified, named and excluded, never
+    #                     # silently folded on trust
+    not_in_corpus = []    # S30-131b: the row's case no longer
+    #                     # exists in the CURRENT corpus (it ran
+    #                     # a v2.x that later moved) — no
+    #                     # denominator holds it
+    s30 = {}
+    for row in s30_rows or []:
+        cid = row.get("case_id") or row.get("id")
+        if not cid:
+            continue
+        row_stamp = row.get("corpus_manifest") or ""
+        if row_stamp and pa.get("corpus_manifest") \
+                and row_stamp != pa["corpus_manifest"]:
+            stamp_mismatch.append(cid)
+            continue
+        fp = row.get("case_fingerprint") or ""
+        want = v2_fps.get(cid)
+        if want is None:
+            not_in_corpus.append(cid)
+            continue
+        if not fp:
+            unverified.append(cid)
+            continue
+        if fp != want:
+            fingerprint_mismatch.append(cid)
+            continue
+        s30[cid] = row
+    s29 = {r.get("case_id") or r.get("id"): r
+           for r in s29_rows or []
+           if (r.get("case_id") or r.get("id"))}
+    shifts = {}
+    sim_deltas = []
+    for cid, row30 in s30.items():
+        if cid in first_exposure:
+            continue          # the separate stratum, never folded
+        row29 = s29.get(cid)
+        if row29 is None:
+            continue          # no s29 baseline: not a paired row
+        v29 = row29.get("verdict") or "MISSING"
+        v30 = row30.get("verdict") or "MISSING"
+        key = f"{v29}->{v30}"
+        shifts[key] = shifts.get(key, 0) + 1
+        m29 = row29.get("matches_oracle")
+        m30 = row30.get("matches_oracle")
+        if isinstance(m29, (int, float)) \
+                and isinstance(m30, (int, float)):
+            sim_deltas.append(float(m30) - float(m29))
+    return {
+        "mode": "s30_paired_fold",
+        "s30_rows": len(s30_rows or []),
+        "verified": len(s30),
+        "stamp_mismatch": sorted(set(stamp_mismatch)),
+        "fingerprint_mismatch": sorted(set(fingerprint_mismatch)),
+        "unverified": sorted(set(unverified)),
+        "not_in_corpus": sorted(set(not_in_corpus)),
+        "paired_rows": sum(shifts.values()),
+        "verdict_shifts": dict(sorted(shifts.items())),
+        "mean_similarity_delta": (
+            round(sum(sim_deltas) / len(sim_deltas), 4)
+            if sim_deltas else None),
+        "first_exposure_s30": sum(
+            1 for cid in s30 if cid in first_exposure),
+    }
+
+
 def fold_paired_intersection(s29_rows, corpus_dir) -> dict:
     """S30-9's THE PAIRED-INTERSECTION MODE (S30-125, built ahead
     of the harvest): the s29 run's case set vs the CURRENT v2
@@ -983,6 +1068,30 @@ def render_paired_intersection(pa: dict) -> str:
             f" (+{len(pa['s29_only_ids']) - 12} more)"
         lines.append(
             f"  s29-only cases: {shown}{more}")
+    fold = pa.get("s30_fold")
+    if fold:
+        lines += [
+            "",
+            "THE S30 PAIRED FOLD (fingerprint-verified; every"
+            " fold failure named):",
+            f"  rows {fold['s30_rows']} -> verified"
+            f" {fold['verified']}, paired"
+            f" {fold['paired_rows']}, first-exposure"
+            f" {fold['first_exposure_s30']}",
+        ]
+        for k in ("stamp_mismatch", "fingerprint_mismatch",
+                  "unverified", "not_in_corpus"):
+            if fold[k]:
+                lines.append(
+                    f"  {k}: {len(fold[k])}"
+                    f" ({', '.join(fold[k][:6])})")
+        if fold["verdict_shifts"]:
+            for shift, n in fold["verdict_shifts"].items():
+                lines.append(f"  shift {shift:28} {n:5}")
+        if fold["mean_similarity_delta"] is not None:
+            lines.append(
+                "  mean similarity delta:"
+                f" {fold['mean_similarity_delta']:+.4f}")
     return "\n".join(lines) + "\n"
 
 
@@ -1011,6 +1120,12 @@ def main() -> int:
                     / "extracted-testdata" / "realworld",
                     help="the v2 corpus dir (stable-ID json "
                          "stems)")
+    ap.add_argument("--s30-results", type=Path, default=None,
+                    help="S30-131: the fresh run's results json —"
+                         " the fingerprint-verified paired fold "
+                         "against the s29 baseline (verdict "
+                         "shifts over the intersection; the "
+                         "first-exposure stratum separate)")
     ap.add_argument("--v2-manifest", type=Path, default=None,
                     help="S30-126: the corpus manifest — verifies "
                          "the on-disk corpus against it (drift is "
@@ -1038,6 +1153,11 @@ def main() -> int:
             stamp = _stamp(saved)
         pa = fold_paired_intersection(rows, args.corpus_dir)
         pa["corpus_manifest"] = stamp
+        if args.s30_results is not None:
+            s30_rows = json.loads(
+                args.s30_results.read_text())
+            pa["s30_fold"] = fold_s30_paired(
+                pa, rows, s30_rows, args.corpus_dir)
         if args.json:
             args.json.write_text(json.dumps(
                 pa, sort_keys=True, separators=(",", ":"),
