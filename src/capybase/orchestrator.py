@@ -14702,26 +14702,30 @@ class Orchestrator:
             # instructions. The sibling block filters unsealable
             # sites at composition; the VIEW cannot be filtered
             # (it IS the ask's evidence) — an unsealable view is
-            # the NAMED REFUSAL, never a broken wrap
+            # the NAMED REFUSAL, never a broken wrap. S30-120b:
+            # the DELIMITER-ONLY layer by design — markers do not
+            # unseal, and the view's evidence can legitimately
+            # carry conflict-shaped text (over-refusing on
+            # markers would kill live generations)
             from capybase.model_probes import (
-                _UNTRUSTED_BEGIN,
-                _UNTRUSTED_END,
+                UNTRUSTED_BEGIN,
+                UNTRUSTED_END,
+                embeds_wrap_delimiter,
             )
-            if _UNTRUSTED_BEGIN in str(package["view"]) \
-                    or _UNTRUSTED_END in str(package["view"]):
+            if embeds_wrap_delimiter(str(package["view"])):
                 self._series_recovery_decline(
                     "the view carries the untrusted-region "
                     "delimiters — the wrap cannot be sealed; the "
                     "generation refuses")
                 return None
             prompt = (f"{package['ask']}\n\n"
-                      f"{_UNTRUSTED_BEGIN}\n"
+                      f"{UNTRUSTED_BEGIN}\n"
                       f"{package['view']}\n"
-                      f"{_UNTRUSTED_END}")
+                      f"{UNTRUSTED_END}")
             sib = package.get("sibling_block") or ""
             if sib:
-                prompt += (f"\n\n{_UNTRUSTED_BEGIN}\n{sib}\n"
-                           f"{_UNTRUSTED_END}")
+                prompt += (f"\n\n{UNTRUSTED_BEGIN}\n{sib}\n"
+                           f"{UNTRUSTED_END}")
             resp = self.resolution_engine.raw_complete(
                 prompt, json_mode=False, temperature=0.2)
             text = (getattr(resp, "text", "") or "")

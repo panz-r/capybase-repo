@@ -63,6 +63,28 @@ _UNTRUSTED_BEGIN = UNTRUSTED_BEGIN     # the private names the
 _UNTRUSTED_END = UNTRUSTED_END         # earlier seams imported
 
 
+def embeds_wrap_delimiter(text: str) -> bool:
+    """S30-120b: THE SEAL-INTEGRITY CHECK — text embedding a WRAP
+    DELIMITER would close (or spuriously open) a sealed region.
+    Deliberately marker-blind: a conflict marker inside a sealed
+    region does NOT unseal anything (the generation view's refusal
+    checks this layer — its evidence can legitimately carry
+    conflict-shaped text; refusing on markers would over-refuse)."""
+    return bool(text) and (
+        UNTRUSTED_END in text or UNTRUSTED_BEGIN in text)
+
+
+def embeds_wrap_control(text: str) -> bool:
+    """S30-120: THE ONE UNSEALABLE PREDICATE — the data-hygiene
+    law for sealed CONTENT: a wrap delimiter (unseals) or a
+    conflict marker (poisons the sealed data's legibility — the
+    S30-98b sibling-block law). Every seam's redaction/refusal
+    checks THIS one source (previously three drifting copies: the
+    sibling block's _unsealable, the splice preview belt, and the
+    block-capture belt)."""
+    return embeds_wrap_delimiter(text) or "<<<<<<<" in text
+
+
 def build_proposal_prompt(surface: ChangedSurface, *,
                           max_proposals: int = 8) -> str:
     """The model's task, as a pure function of the surface:

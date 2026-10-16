@@ -1934,18 +1934,35 @@ def build_block_capture_prompt(unit: ConflictUnit, context: ContextBundle) -> st
         return "\n".join(shown)
     keeper_window = _summarize(keeper_lines)
 
+    # S30-120: THE BLOCK-CAPTURE BELT (the P2 sweep, surface a):
+    # the signatures, the keeper window, and the deleting commit's
+    # subject are REPO-DERIVED — each block rides inside the
+    # untrusted-source wrap (the P72 doctrine), with the per-line
+    # redaction law (a line embedding a wrap delimiter or
+    # conflict marker redacts to the named placeholder — the
+    # decision contract around them is tool text).
+    from capybase.model_probes import (
+        UNTRUSTED_BEGIN, UNTRUSTED_END, embeds_wrap_control)
+
+    def _belt(text: str) -> str:
+        return "\n".join(
+            "(line redacted: embeds a control marker)"
+            if embeds_wrap_control(ln) else ln
+            for ln in text.split("\n"))
+
     sig_block = ""
     if sigs:
-        sig_list = "\n".join(f"  - {s}" for s in sigs[:40])
+        sig_list = _belt("\n".join(f"  - {s}" for s in sigs[:40]))
         sig_block = (
             f"Entities in the KEPT block ({len(sigs)} total — these are what the "
-            f"block IS; judge keep-vs-delete from them):\n{sig_list}\n\n"
+            f"block IS; judge keep-vs-delete from them):\n"
+            f"{UNTRUSTED_BEGIN}\n{sig_list}\n{UNTRUSTED_END}\n\n"
         )
     commit_block = ""
     if deleting_commit:
         commit_block = (
-            f"The DELETING commit (why the block was removed): "
-            f"`{deleting_commit}`\n\n"
+            f"The DELETING commit (why the block was removed):\n"
+            f"{UNTRUSTED_BEGIN}\n{_belt(deleting_commit)}\n{UNTRUSTED_END}\n\n"
         )
 
     # S28-143: the churn context. When one side's involvement dwarfs the
@@ -1981,9 +1998,11 @@ to merge line-by-line — choose one of the three options below.
 
 {commit_block}{churn_block}{sig_block}Window into the KEPT block ({keeper_label}, {keeper_n} lines — first/last
 non-blank lines; capybase has the full text):
+{UNTRUSTED_BEGIN}
 ```
-{keeper_window}
+{_belt(keeper_window)}
 ```
+{UNTRUSTED_END}
 
 Decide ONE:
 - "accept_deletion" — the deletion should stand. Use this when the removed code

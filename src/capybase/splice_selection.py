@@ -84,11 +84,25 @@ def decompose_chunks(
     return chunks
 
 
+def _redact_preview(first: str) -> str:
+    """S30-119b: THE PER-LINE BELT — a preview embedding a wrap
+    delimiter (or a conflict marker, the sibling block's law)
+    would close its sealed section early; the preview is DATA,
+    redacted to the named placeholder. The chunk still
+    participates in the splice: its ID is tool-minted, and the
+    tool inserts the block verbatim — the preview is only a
+    hint. The predicate is THE ONE source (S30-120)."""
+    from capybase.model_probes import embeds_wrap_control
+    if embeds_wrap_control(first):
+        return "(preview redacted: embeds a control marker)"
+    return first
+
+
 def render_chunk_list(chunks: list[dict[str, Any]]) -> str:
     """Compact identities for the prompt: id, line count, first line verbatim."""
     lines: list[str] = []
     for c in chunks:
-        first = c["lines"][0].strip()
+        first = _redact_preview(c["lines"][0].strip())
         if len(first) > 90:
             first = first[:87] + "..."
         extra = f" (+{len(c['lines']) - 1} more lines)" if len(c["lines"]) > 1 else ""
@@ -102,13 +116,22 @@ def build_splice_prompt(
     chunks: list[dict[str, Any]],
 ) -> str:
     """The ordered-splice prompt: block identities + the strict answer
-    contract. The model never regenerates block content — it orders it."""
+    contract. The model never regenerates block content — it orders it.
+    S30-119b: the block previews are REPO-DERIVED first lines — each
+    section rides inside the untrusted-source wrap (the P72 doctrine),
+    with the per-line redaction belt at the render."""
+    from capybase.model_probes import (
+        UNTRUSTED_BEGIN, UNTRUSTED_END)
     ids = ", ".join(c["id"] for c in chunks)
     return (
         "This merge conflict is ADDITIVE: both sides contribute code blocks "
         "and the open question is their correct ORDER relative to each other.\n\n"
-        f"{current_label} blocks:\n{render_chunk_list([c for c in chunks if c['side'] == 'current'])}\n\n"
-        f"{replayed_label} blocks:\n{render_chunk_list([c for c in chunks if c['side'] == 'replayed'])}\n\n"
+        f"{current_label} blocks:\n{UNTRUSTED_BEGIN}\n"
+        f"{render_chunk_list([c for c in chunks if c['side'] == 'current'])}\n"
+        f"{UNTRUSTED_END}\n\n"
+        f"{replayed_label} blocks:\n{UNTRUSTED_BEGIN}\n"
+        f"{render_chunk_list([c for c in chunks if c['side'] == 'replayed'])}\n"
+        f"{UNTRUSTED_END}\n\n"
         "Decide the order the blocks should appear in the merged result. "
         "Reason in 1-3 sentences, then answer with ONLY a JSON object:\n"
         '{"order": ["A1", "R1", "A2", "R2"], "glue": [{"after": "A1", "lines": ["short line"]}]}'

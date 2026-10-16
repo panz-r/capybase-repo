@@ -203,9 +203,12 @@ SIBLING_TEXT_MAX = 400
 
 def _unsealable(text: str) -> bool:
     """True when the text could break a wrapped region: a
-    conflict marker or an embedded P72 delimiter."""
-    return ("<<<<<<<" in text or _WRAP_BEGIN in text
-            or _WRAP_END in text)
+    conflict marker or an embedded P72 delimiter. Delegates to
+    THE ONE predicate (S30-120 — the seams' three copies
+    consolidated; the law lives in model_probes beside the
+    delimiters)."""
+    from capybase.model_probes import embeds_wrap_control
+    return embeds_wrap_control(text)
 
 
 def sibling_evidence_block(evidence) -> "tuple[str, dict]":
