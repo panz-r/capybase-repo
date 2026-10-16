@@ -2882,18 +2882,27 @@ def _missing_symbol_decl_guard(failures) -> str:
     could land. The pipeline owns declarations; the model owns the merge.
     """
     import re as _re
+    from capybase.verification import RUST_NOT_FOUND_SYM
     syms: list[str] = []
     for f in failures:
         msg = getattr(f, "message", "") or ""
         for pat in (
             r"[\'\"](\w+)[\'\"] was not declared",
             r"[\'\"](\w+)[\'\"] undeclared",
-            r"cannot find (\w+) in this scope",
             r"undeclared identifier [\'\"](\w+)[\'\"]",
         ):
             for m in _re.finditer(pat, msg):
                 if m.group(1) not in syms:
                     syms.append(m.group(1))
+        # S30-118: the rust shapes from THE ONE shared source. The
+        # old string pattern (`cannot find (\w+) in this scope`)
+        # never matched a real rendering — rust QUOTES the symbol
+        # (`cannot find type `X` in this scope`), and even a bare
+        # match would have captured the KIND word, not the symbol.
+        # The guard was silently empty for every rust failure.
+        for m in RUST_NOT_FOUND_SYM.finditer(msg):
+            if m.group(1) not in syms:
+                syms.append(m.group(1))
     if not syms:
         return ""
     return (

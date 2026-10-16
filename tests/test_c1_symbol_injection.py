@@ -178,3 +178,34 @@ def test_composite_rust_missing_use():
     out = inject_symbol_declaration(merged, decls[0], "rust")
     assert out is not None
     assert "use crate::extra::item;" in out.splitlines()
+
+
+def test_missing_symbols_rust_not_found_rides_the_shared_source():
+    """S30-118b: THE DRIFT GUARD — every not-found shape the ONE
+    shared source (RUST_NOT_FOUND_SYM) matches, this table also
+    matches with the SAME symbol (the table legitimately adds the
+    macro alternative — C1 can act on macros via use lines). The
+    compound constructor form and both quote eras included: the
+    old entry was backtick-only and missed the compound entirely
+    (C1 silent on every constructor miss)."""
+    from capybase.verification import (
+        RUST_NOT_FOUND_SYM, parse_missing_symbols)
+    corpus = [
+        "cannot find type `Cfg` in this scope",
+        "cannot find value `V` in this scope",
+        "cannot find function, tuple struct or tuple variant "
+        "`UInt64` in this scope",
+        "error[E0412]: cannot find type 'Old' in this scope",
+        "cannot find value \u2018curly\u2019 in this scope",
+    ]
+    for msg in corpus:
+        m = RUST_NOT_FOUND_SYM.search(msg)
+        assert m, msg
+        assert parse_missing_symbols(msg, "rust") == [m.group(1)], msg
+    # this consumer's own vocabulary: the macro alternative
+    assert parse_missing_symbols(
+        "cannot find macro `cfg_not_io` in this scope", "rust") == [
+        "cfg_not_io"]
+    # the language gate unchanged (a rust shape never parses as C)
+    assert parse_missing_symbols(
+        "cannot find value `x` in this scope", "c") == []

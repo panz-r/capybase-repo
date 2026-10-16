@@ -2509,8 +2509,16 @@ _MISSING_SYMBOL_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     # incompatible pointer type" → the correct call exists in replayed)
     ("c", re.compile(
         r"passing argument \d+ of '([A-Za-z_]\w*)' from incompatible")),
+    # S30-118b: the NOT-FOUND phrase mirrors THE ONE shared source
+    # (RUST_NOT_FOUND_SYM, at the use rung) — both quote eras and
+    # the compound constructor form (the S30-115b probe) — plus
+    # THIS consumer's own MACRO alternative (C1 can act on macros
+    # via use lines; the rung's vocabulary deliberately excludes
+    # them). A drift-guard pin ties the two together.
     ("rust", re.compile(
-        r"cannot find (?:value|type|macro) `([A-Za-z_]\w*)`")),
+        r"cannot find (?:type|value|macro|function"
+        r"(?:, tuple struct or tuple variant)?)"
+        r" [\x60'\u2018]([A-Za-z_]\w*)[\x60'\u2019] in this scope")),
     ("rust", re.compile(r"unresolved import `([A-Za-z_][\w:]*)`")),
     ("rust", re.compile(r"prefix `([A-Za-z_]\w*)` is unknown")),
     ("rust", re.compile(
@@ -3940,16 +3948,20 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
 
 
 
-# S30-115: the use rung's FIRE-SITE filter. The cargo delta strings are
-# BARE messages (no "error[E0xxx]:" prefix — _is_rust_resolution_error
-# cannot see them), so mirror the rung's not-found shapes to decide
-# which new errors may drive it. Admission-only: the rung's own
-# extraction stays the source of truth (if these ever drift, the rung
-# just declines — fail closed). S30-115b: PROBED shapes — backticked
-# symbols + the compound constructor enumeration (both quote eras).
-_RUST_NOT_FOUND_SYM = re.compile(
+# S30-118: THE ONE RUST NOT-FOUND SHAPE SOURCE — public and
+# capturing (group 1 = the symbol), probed against live rustc 1.92
+# (backticked symbols, the compound constructor enumeration; the
+# straight-quote era accepted too). Consumers: the use rung's
+# extraction, the cargo fire-site's admission filter, the
+# cluster-repair M3 remedy, and the resolution-engine declaration
+# guard — one source, no drift (the house law).
+RUST_NOT_FOUND_SYM = re.compile(
     r"cannot find (?:type|value|function"
-    r"(?:, tuple struct or tuple variant)?) [`‘]\w+[`’] in this scope")
+    r"(?:, tuple struct or tuple variant)?)"
+    r" [\x60'\u2018](\w+)[\x60'\u2019] in this scope")
+
+# S30-115: the fire-site filter — the shared source above (admission
+# only; the rung's extraction stays the truth via the same regex).
 
 
 def _try_cross_file_use(whole: str, error_msg: str,
@@ -3970,22 +3982,14 @@ def _try_cross_file_use(whole: str, error_msg: str,
         return None
     if not str(path).endswith(".rs"):
         return None
-    import re as _ru
-    # S30-115b: the shapes are PROBED against live rustc (1.92), not
-    # scripted — modern rustc renders symbols in BACKTICKS and the
+    # S30-115b/S30-118: the PROBED live shapes via the ONE shared
+    # source (modern rustc renders symbols in BACKTICKS and the
     # constructor-call miss as a compound enumeration; the S30-114
-    # straight-quote forms never matched a real message (the rung was
-    # dead until the fire-site exposed it). Both quote eras accepted.
-    sym = ""
-    for shape in (
-            r"cannot find type [`'](\w+)[`'] in this scope",
-            r"cannot find value [`'](\w+)[`'] in this scope",
-            r"cannot find function(?:, tuple struct or tuple variant)?"
-            r" [`'](\w+)[`'] in this scope"):
-        m = _ru.search(shape, error_msg or "")
-        if m:
-            sym = m.group(1)
-            break
+    # straight-quote forms never matched a real message — the rung
+    # was dead until the fire-site exposed it). Both quote eras
+    # accepted; a message carries at most one such phrase.
+    m = RUST_NOT_FOUND_SYM.search(error_msg or "")
+    sym = m.group(1) if m else ""
     if not sym:
         return None
     from capybase.member_lookup import (
@@ -8428,7 +8432,7 @@ class VerificationEngine:
         if new_errors:
             rung_msgs = [
                 m for m in dict.fromkeys(new_errors)
-                if _RUST_NOT_FOUND_SYM.search(m)
+                if RUST_NOT_FOUND_SYM.search(m)
             ][:3]
             candidate = whole
             for rmsg in rung_msgs:

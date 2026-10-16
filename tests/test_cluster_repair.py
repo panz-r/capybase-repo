@@ -538,3 +538,39 @@ def test_verify_rejects_obligation_erasure():
                      mech="typed_FREEFORM"))
     assert repair_erases_edits(plan.operations[0], [edit]) == \
         ["manager.py:2-2"]
+
+
+def test_m3_declaration_injection_rust_live_shape():
+    """S30-118: the M3 remedy hears LIVE rust renderings — the old
+    _UNDECLARED_RE covered value/function but not `type` nor the
+    compound constructor form, so a rust not-found diagnostic never
+    entered the remedy (a missed repair opportunity, never a wrong
+    action). The ONE shared shape source (RUST_NOT_FOUND_SYM) now
+    extracts the symbol; the injectable rust declaration is the
+    target side's use line (the v1 complete-lines-only doctrine)."""
+    t_caller = ("use config::Cfg;\n"
+                "\n"
+                "fn main() {\n"
+                "    let c: Cfg = make();\n"
+                "}\n")
+    c_caller = ("fn main() {\n"          # the use line was lost
+                "    let c: Cfg = make();\n"
+                "}\n")
+    texts = {"caller.rs": c_caller}
+    targets = {"caller.rs": t_caller}
+    diag = Diagnostic(tool="rustc",
+                      message="error[E0412]: cannot find type `Cfg` "
+                              "in this scope", symbol="Cfg",
+                      path="caller.rs", line=2)
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller.rs:Cfg", candidate_texts=texts)
+    apps = attempt_cluster_repairs(
+        cluster, graph=g, candidate_texts=texts, target_texts=targets,
+        diagnostics=[diag])
+    inj = [a for a in apps if a.mechanism == MECH_INJECTION]
+    assert inj, "the rust not-found shape must enter the remedy"
+    assert "use config::Cfg;" in inj[0].new_text
+    assert inj[0].new_text.index("use config::Cfg;") < \
+        inj[0].new_text.index("fn main")

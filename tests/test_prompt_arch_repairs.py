@@ -299,3 +299,43 @@ def test_retry_schedule_standard_leaves_policy():
         cfg, _resolved_with_schedule(RetrySchedule.STANDARD))
     assert cfg2.policy.max_retries_per_unit == 5
     assert "prompt.retry_schedule" not in overridden
+
+
+def test_declaration_guard_names_rust_symbols():
+    """S30-118: the guard's rust extraction — the old string pattern
+    never matched a real rendering (rust QUOTES the symbol; a bare
+    match would have captured the KIND word, not the symbol), so
+    the guard was silently empty for every rust failure and the
+    model could guess the declaration the pipeline injects. The
+    ONE shared shape source (RUST_NOT_FOUND_SYM) now feeds it: the
+    live backticked renderings, the compound constructor form, the
+    straight-quote era, and the C shapes unchanged."""
+    from types import SimpleNamespace as NS
+    from capybase.resolution_engine import _missing_symbol_decl_guard
+
+    def _syms(msg):
+        out = _missing_symbol_decl_guard([NS(message=msg)])
+        assert out.startswith("\n### declaration guard"), out
+        return out.split("for: ")[1].split(".")[0]
+
+    assert _syms(
+        "error[E0412]: cannot find type `Cfg` in this scope") == "Cfg"
+    assert _syms(
+        "error[E0425]: cannot find value `MISSING_VAL` in this "
+        "scope") == "MISSING_VAL"
+    assert _syms(
+        "error[E0425]: cannot find function, tuple struct or tuple "
+        "variant `UInt64` in this scope") == "UInt64"
+    assert _syms(
+        "error[E0412]: cannot find type 'OldEra' in this scope"
+    ) == "OldEra"
+    # the C shapes unchanged, and the dedup across shapes
+    assert _syms("'rusage' undeclared (first use)") == "rusage"
+    both = _missing_symbol_decl_guard([
+        NS(message="error[E0412]: cannot find type `Cfg` in this scope"),
+        NS(message="error[E0425]: cannot find value `Other` in this scope"),
+    ])
+    assert "Cfg" in both and "Other" in both
+    # a non-symbol failure still guards nothing (no false names)
+    assert _missing_symbol_decl_guard(
+        [NS(message="error: expected `;`, found `}`")]) == ""

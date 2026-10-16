@@ -362,8 +362,18 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
         # the old ambiguity fall-through, preserved
 
     # --- M3: declaration injection (undeclared identifier) -------------
-    m = _UNDECLARED_RE.search(diag.message or "")
+    _msg = diag.message or ""
+    m = _UNDECLARED_RE.search(_msg)
     missing = (m.group("q") or m.group("b") or m.group("c")) if m else None
+    if missing is None:
+        # S30-118: the LIVE rust renderings (backticked type/value,
+        # the compound constructor form — the S30-115b probe) from
+        # THE ONE shared shape source: no drift with the use rung
+        # and the declaration guard. A missed shape was a missed
+        # repair opportunity; it never produced a wrong action.
+        from capybase.verification import RUST_NOT_FOUND_SYM
+        rm = RUST_NOT_FOUND_SYM.search(_msg)
+        missing = rm.group(1) if rm else None
     if missing:
         from capybase.verification import find_symbol_declaration_lines
 
