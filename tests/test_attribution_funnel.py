@@ -426,6 +426,11 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "series_prefetch",  # S30-105: the advisory's first ACTING
         # consumer — the caches-warm discipline over the remaining
         # series' object closure (every outcome named)
+        "series_admission",  # S30-112: the M13-15 admission
+        # gate's composition — the counterexample's series
+        # constraints over the trajectory (violations ELIMINATE
+        # from the speculative search, never flip the local
+        # verdict)
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

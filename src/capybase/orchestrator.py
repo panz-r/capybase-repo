@@ -14466,6 +14466,47 @@ class Orchestrator:
         _pos = {c.sha: i for i, c in enumerate(plan.commits)}
         origin_position = _pos.get(out.steps[0][0], -1) \
             if out.steps else -1
+        # S30-112: THE ADMISSION GATE'S COMPOSITION (M13-15, the
+        # registered seat): the counterexample's series
+        # constraints checked over the trajectory's touched files
+        # — violations ELIMINATE the alternative from THIS
+        # speculative search (the named decline + the bookmark
+        # deleted, the leave-no-trace law); the local verdict is
+        # the probe's own and NEVER flipped. No cx (a stored
+        # alternative, not a generated one): the gate skips, the
+        # adoption event carries no_counterexample
+        cx = getattr(self, "_last_series_counterexample", None)
+        admission = None
+        if cx is not None:
+            from capybase.backward_feed import (
+                admission_over_trajectory,
+            )
+            traj_files = set()
+            for sha, _valid in out.steps:
+                i = _pos.get(sha)
+                if i is not None:
+                    traj_files.update(plan.commits[i].files)
+            admission = admission_over_trajectory(
+                cx, traj_files, local_verdict=True)
+            self.journal.emit(
+                "series_admission",
+                {"counterexample_id": cx.counterexample_id,
+                 "decision": admission.decision,
+                 "violations": len(admission.violations),
+                 "trajectory_paths": len(traj_files)},
+                step_index=self.step)
+            if admission.eliminated:
+                try:
+                    self.git._run_raw(["update-ref", "-d",
+                                       out.ref])
+                except Exception:  # noqa: BLE001 — best-effort
+                    pass
+                self._series_recovery_decline(
+                    "the alternative ELIMINATED from the "
+                    "speculative search — a series constraint "
+                    "found no mappable evolution path in the "
+                    "trajectory")
+                return
         adoption = SeriesAdoption(
             snapshot, spec_journal, switch=_switch,
             cleanup=_cleanup)
@@ -14548,7 +14589,10 @@ class Orchestrator:
                  "invalidated": result.invalidated,
                  "store_reset": store_reset,
                  "resumed": resumed,
-                 "budget_reservation": reservation},
+                 "budget_reservation": reservation,
+                 "admission": admission.decision
+                 if admission is not None else
+                 "no_counterexample"},
                 step_index=self.step)
             return
         # ALL-FAIL: the report (the untouched snapshot verbatim +
@@ -14626,6 +14670,9 @@ class Orchestrator:
                 implicated_regions=[path] if path else [],
                 fingerprints={"origin_tree":
                               point.accepted_tree_oid}))
+            # S30-112: the cx stashed for the admission gate's
+            # composition at the adoption seat
+            self._last_series_counterexample = cx
             package = model_task_package(
                 cx, fabric,
                 sibling_evidence=getattr(

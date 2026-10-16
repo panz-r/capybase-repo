@@ -1053,3 +1053,213 @@ def test_the_alternates_resolution_both_layouts(tmp_path):
     # empty reads []
     info.write_text("")
     assert Orchestrator._alternates_sources(tgt) == []
+
+
+def test_the_prefetch_promisor_e2e(tmp_path):
+    """THE S30-105b REGISTERED NOTE, CLOSED: the PREFETCHED path
+    end-to-end with a REAL promisor source — a --filter=blob:none
+    --no-local file:// clone (blobs absent until the lazy fetch),
+    a target borrowing through ALTERNATES, and the source's blob
+    deleted: the local closure fails, the warm attempt's check IN
+    THE SOURCE fires the promisor's own lazy fetch from the file
+    origin, and the recheck reads 'prefetched' (the S30-80 law:
+    the borrowing repo's reads never fetch)."""
+    import os
+    import shutil
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+
+    def ocommit(text, msg):
+        (origin / "a.py").write_text(text)
+        _git(origin, "add", "-A")
+        _git(origin, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+
+    ocommit("l1\nl2\nl3\nl4\nl5\n", "base")
+    _git(origin, "branch", "upstream")
+    _git(origin, "checkout", "-q", "-b", "topic")
+    ocommit("l1X\nl2\nl3\nl4\nl5\n", "t1")
+    ocommit("l1X\nl2Y\nl3\nl4\nl5\n", "t2")
+    ocommit("l1X\nl2Y\nl3\nl4Z\nl5\n", "t3")
+    _git(origin, "checkout", "-q", "upstream")
+    ocommit("l1\nL2\nl3\nl4\nl5\n", "u1")
+    t2 = _git(origin, "rev-parse",
+              "topic^").stdout.strip()
+    t3 = _git(origin, "rev-parse", "topic").stdout.strip()
+    # the real promisor clone: file:// honors --filter ONLY with
+    # uploadpack.allowFilter on the origin (the fixture's own
+    # first draft silently got a COMPLETE clone — 'filtering not
+    # recognized by server, ignoring' — and everything after
+    # read warm for the wrong reason)
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    promisor = tmp_path / "promisor"
+    r = subprocess.run(
+        ["git", "clone", "-q", "--filter=blob:none", "--no-local",
+         f"file://{origin}", str(promisor)],
+        capture_output=True, text=True)
+    if r.returncode != 0 or "filtering not recognized" in r.stderr:
+        import pytest
+        pytest.skip("partial clone unsupported: "
+                    f"{r.stderr.strip()[:80]}")
+    marker = subprocess.run(
+        ["git", "-C", str(promisor), "config", "--get",
+         "remote.origin.promisor"],
+        capture_output=True, text=True).stdout.strip()
+    assert marker == "true"      # a TRUE promisor (the marker is
+    #                            # the config in git 2.53, not
+    #                            # the info file)
+    # the borrowing target: alternates -> the promisor's store
+    target = tmp_path / "target"
+    target.mkdir()
+    _git(target, "init", "-q", "-b", "main")
+    info = target / ".git" / "objects" / "info"
+    (info / "alternates").write_text(
+        f"{promisor / '.git' / 'objects'}\n")
+    for ref, sha in (("topic", t3), ("upstream",
+                                     _git(origin, "rev-parse",
+                                          "upstream").stdout.strip())):
+        _git(target, "update-ref", f"refs/heads/{ref}", sha)
+    # the suffix blob (t3's a.py) is ABSENT by construction in
+    # the blob:none promisor (rev-parse resolves through the TREE
+    # without reading it) — the lazy fetch must materialize it
+    blob = _git(promisor, "rev-parse", f"{t3}:a.py").stdout.strip()
+    # the drive: the advisory armed, a stub plan, the ACTING seat
+    from types import SimpleNamespace
+    from capybase.scheduler_advisory import (
+        SchedulerAdvisory, RESERVE_OPTIONAL,
+    )
+    orch = _orch(target)
+    orch._scheduler_advisory = SchedulerAdvisory(
+        budget_reservation=RESERVE_OPTIONAL,
+        prefetch_remaining=True, remaining=1)
+    orch._maybe_execute_prefetch(
+        SimpleNamespace(commits=[None, None, SimpleNamespace(sha=t2),
+                                 SimpleNamespace(sha=t3)]),
+        position=1)
+    pf = _events(orch, "series_prefetch")
+    assert len(pf) == 1
+    # THE FIND (the fixture's own): modern git PROPAGATES promisor
+    # semantics through ALTERNATES — the local batch-check itself
+    # fired the lazy fetch (status 'warm', the blob arrived); on
+    # gits without the propagation the explicit warm attempt
+    # reads 'prefetched'. THE DISCIPLINE is what the pin holds:
+    # the cache WARMED (the blob present in the source) and the
+    # outcome named either way.
+    assert pf[0]["status"] in ("warm", "prefetched"), pf[0]
+    assert pf[0]["missing"] == 0
+    # the lazy fetch FIRED: the blob is now READABLE in the
+    # borrowing target (the fetched object lands in whichever
+    # store's check triggered the fetch — path checks lie for
+    # packed objects; cat-file -e is the presence truth)
+    r = subprocess.run(
+        ["git", "-C", str(target), "cat-file", "-e", blob],
+        capture_output=True)
+    assert r.returncode == 0
+
+
+# --- S30-112: the admission gate's composition ---
+
+def _arm_generation_adoption(orch, t1, fingerprint):
+    from capybase.choice_points import ChoicePointStore
+    from capybase.comparator import (
+        ResolutionCandidate,
+        rank_candidates,
+    )
+    store = ChoicePointStore()
+    ranking = rank_candidates([
+        ResolutionCandidate(identity="picked",
+                            current_verdict="VALID"),
+        ResolutionCandidate(identity="alt", current_verdict="VALID")])
+    store.retain_from_ranking(
+        t1, "pre:abc", ranking, {"picked": "p", "alt": "a"},
+        plan_fingerprint=fingerprint)
+    orch.journal.series_choice_points = store
+    orch.journal.emit("stop_decision", {
+        "stop": True, "reason": "mechanisms_exhausted",
+        "detail": "x"}, step_index=orch.step)
+
+
+class _AdoptEngine:
+    config = type("C", (), {"max_tokens": 512})()
+
+    def raw_complete(self, prompt, **kw):
+        return type("R", (), {
+            "text": "L1T\nsp\ng(x)\nL2\ng(x)\nl3\ng(x)\n"
+                    "l4\ng(x)\n"})()
+
+
+def test_the_admission_gate_admits_the_generated_adoption(
+        tmp_path):
+    """S30-112, the ADMITTED shape: the generated alternative's
+    cx carries the conflicted path (a.py) as its implicated
+    region; the trajectory demonstrably touches a.py (t2's
+    replay) — the constraint maintained, the gate ADMITS, the
+    adoption event carries the decision."""
+    repo, t1 = _sweep_repo(tmp_path)
+    orch = _orch(repo)
+    orch.config.future.enable_speculative_probe = True
+    orch.config.future.enable_on_demand_generation = True
+    orch.config.future.enable_escalation_snapshot = True
+    orch._freeze_escalation_snapshot(_result())
+    _arm_generation_adoption(orch, t1, "wf-portfolio@a.py")
+    orch.resolution_engine = _AdoptEngine()
+    orch._series_recovery_consider(_result())
+    adm = _events(orch, "series_admission")
+    assert len(adm) == 1
+    assert adm[0]["decision"] == "admitted"
+    assert adm[0]["violations"] == 0
+    ad = _events(orch, "series_adoption")
+    assert ad and ad[0]["outcome"] == "adopted"
+    assert ad[0]["admission"] == "admitted"
+
+
+def test_the_admission_gate_eliminated_wiring(tmp_path,
+                                              monkeypatch):
+    """S30-112, the ELIMINATED WIRING: the gate's own law is
+    pinned purely (test_backward_feed_m13); this pins the SEAT —
+    an eliminated verdict (stubbed: the fingerprint path cannot
+    decouple the cx's region from the probe's realization path —
+    the buffer that fixes the conflict also implicates it, the
+    in-round find) declines the adoption NAMEDLY, deletes the
+    kept bookmark (the leave-no-trace law), and never flips the
+    local verdict."""
+    import capybase.backward_feed as bf
+    repo, t1 = _sweep_repo(tmp_path)
+    orch = _orch(repo)
+    orch.config.future.enable_speculative_probe = True
+    orch.config.future.enable_on_demand_generation = True
+    orch.config.future.enable_escalation_snapshot = True
+    orch._freeze_escalation_snapshot(_result())
+    _arm_generation_adoption(orch, t1, "wf-portfolio@a.py")
+    orch.resolution_engine = _AdoptEngine()
+
+    from capybase.backward_feed import (
+        ELIMINATED,
+        SpeculativeAdmission,
+    )
+
+    def _eliminated(cx, touched, texts=None, local_verdict=True):
+        return SpeculativeAdmission(
+            locally_valid=True, eliminated=True,
+            decision=ELIMINATED,
+            violations=[object()],
+            note="stubbed — the wiring pin")
+    monkeypatch.setattr(bf, "admission_over_trajectory",
+                        _eliminated)
+    orch._series_recovery_consider(_result())
+    adm = _events(orch, "series_admission")
+    assert len(adm) == 1
+    assert adm[0]["decision"].startswith("eliminated")
+    assert adm[0]["violations"] == 1
+    assert _events(orch, "series_adoption") == []
+    dec = _events(orch, "series_recovery_declined")
+    assert any("ELIMINATED" in d["reason"]
+               and "mappable evolution path" in d["reason"]
+               for d in dec)
+    # the leave-no-trace law: no speculative bookmark left
+    r = subprocess.run(
+        ["git", "-C", str(repo), "for-each-ref",
+         "refs/capybase/speculation"],
+        capture_output=True, text=True)
+    assert not r.stdout.strip()

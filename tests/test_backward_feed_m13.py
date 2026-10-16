@@ -233,3 +233,48 @@ def test_admission_gates_the_explicit_replay(tmp_path):
     # the eliminated candidate: no replay is even constructed
     assert eliminated.decision == ELIMINATED
     assert eliminated.locally_valid is True   # never flipped
+
+
+def test_admission_over_trajectory_the_composition():
+    """S30-112: THE ADMISSION GATE COMPOSED — the counterexample's
+    constraints over a trajectory's evidence: a PATH region
+    maintained by the touched files; a SYMBOL failing CLOSED
+    without text evidence; a symbol maintained with texts; the
+    ELIMINATED verdict on a violation; the ADMITTED verdict
+    clean; and the local verdict never flipped (the law)."""
+    from capybase.backward_feed import (
+        ADMITTED,
+        ELIMINATED,
+        admission_over_trajectory,
+    )
+    from capybase.series_counterexample import SeriesCounterexample
+
+    def cx(regions, symbols):
+        return SeriesCounterexample(
+            originating_commit="abcd1234", failure_family="esc",
+            witness="w", implicated_regions=regions,
+            implicated_symbols=symbols).finalize()
+
+    # the path region maintained by the touched files
+    c1 = cx(["src/a.py"], [])
+    a = admission_over_trajectory(c1, {"src/a.py", "other.rs"})
+    assert a.decision == ADMITTED
+    # the path region NOT touched -> eliminated
+    b = admission_over_trajectory(c1, {"other.rs"})
+    assert b.decision == ELIMINATED and b.locally_valid is True
+    assert len(b.violations) == 1
+    # a symbol fails CLOSED without texts
+    c2 = cx([], ["mappable_sym"])
+    d = admission_over_trajectory(c2, {"src/a.py"})
+    assert d.decision == ELIMINATED
+    # ...and is maintained with text evidence
+    e = admission_over_trajectory(
+        c2, {"src/a.py"}, texts={"src/a.py": "uses mappable_sym()"})
+    assert e.decision == ADMITTED
+    # ...word-boundary honesty (a substring is not a mention)
+    f = admission_over_trajectory(
+        c2, {"src/a.py"}, texts={"src/a.py": "mappable_symX"})
+    assert f.decision == ELIMINATED
+    # the local verdict outranks (the law's seat, unchanged)
+    from capybase.backward_feed import admit_candidate
+    assert admit_candidate(False, []).locally_valid is False

@@ -253,3 +253,39 @@ def sibling_evidence_block(evidence) -> "tuple[str, dict]":
     if not parts:
         return "", counts
     return "\n\n".join([_SIBLING_HEADER, *parts]), counts
+
+
+def admission_over_trajectory(counterexample, touched_files,
+                               texts=None,
+                               local_verdict: bool = True
+                               ) -> SpeculativeAdmission:
+    """M13-15's ADMISSION GATE, COMPOSED (S30-112 — the registered
+    composition): the counterexample's constraints checked over a
+    speculative TRAJECTORY's evidence, then admit_candidate —
+    the law's seat. THE MAINTAINS MAP's evidence classes: a
+    PATH-like region entity is maintained iff the trajectory
+    demonstrably touched that path (touched_files — the plan's
+    file lists, the same evidence class the dependency map
+    uses); a SYMBOL entity needs TEXT evidence (its name
+    word-matching in a touched file's text) and FAILS CLOSED
+    without it (texts None — an absent map entry is NOT
+    maintained, never a silent pass). The local verdict is the
+    CALLER's (the probe's own structural precondition) — the
+    gate never flips it."""
+    import re as _re
+    constraints = derive_constraints(counterexample)
+    maintains: dict = {}
+    for c in constraints:
+        entity = c.entity
+        looks_path = ("/" in entity or entity.endswith(
+            (".py", ".rs", ".c", ".h", ".hpp", ".cpp")))
+        if looks_path:
+            maintains[entity] = entity in touched_files
+        elif texts:
+            pat = _re.compile(rf"\b{_re.escape(entity)}\b")
+            maintains[entity] = any(
+                pat.search(t) for t in texts.values())
+        # texts None + symbol entity: absent from the map — the
+        # fail-closed default in violated_constraints
+    violations = violated_constraints(constraints, maintains)
+    return admit_candidate(local_verdict, violations)
