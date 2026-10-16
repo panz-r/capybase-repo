@@ -42,13 +42,12 @@ def _events(orch):
     return [(e.event_type, e.payload) for e in orch.journal.read_events()]
 
 
-def _orchestrator(repo, engine, *, stop=True):
+def _orchestrator(repo, engine):
     from capybase.orchestrator import Orchestrator
 
     _cfg = _self_consistency_config(repo)
     _cfg.future.enable_empty_fast_fail = False
     _cfg.policy.max_retries_per_unit = 3
-    _cfg.future.enable_same_signature_stop = stop
     return Orchestrator(
         _cfg, repo=str(repo), resolution_engine=engine,
         out=lambda *_a, **_k: None,
@@ -71,13 +70,4 @@ def test_stop_ends_loop_after_repeated_signature(conflicted_repo):
     assert not result.escalated, result.reason
 
 
-def test_flag_off_runs_to_budget(conflicted_repo):
-    repo = conflicted_repo["repo"]
-    engine = _CountingEngine([_cand(_BROKEN, cid="broken")])
-    orch = _orchestrator(repo, engine, stop=False)
-    orch.run()
-    events = _events(orch)
-    assert not [p for e, p in events if e == "same_signature_stop"]
-    # Without the stop the loop burns its remaining budget on the same
-    # defect (initial draw + the repair rounds).
-    assert engine.draws > 2
+

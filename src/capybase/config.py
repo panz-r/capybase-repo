@@ -1010,17 +1010,6 @@ class FutureConfig(BaseModel):
     # buffer is required); the calibrated band and the fast path keep
     # their bars. Flip decision rides the 7-case targeted rerun.
     enable_floor_relaxed_band: bool = False
-    # Same-signature repetition stop (S28-140, the nlohmann-json-0038
-    # class): when the whole-file validation fails with the IDENTICAL
-    # hard-failure signature for N consecutive repair rounds
-    # (cegis_convergence_threshold, floor 2) AND at least one of those
-    # rounds drew a model candidate, the loop is producing zero new
-    # information — stop retrying and fall to the exhaustion endgame
-    # (wholesale floor, F1 arms, drift rescue) immediately. A
-    # deterministic-only repeated window does NOT stop the loop: the
-    # model re-resolve it precedes has not been given its chance yet.
-    # Journaled as same_signature_stop.
-    enable_same_signature_stop: bool = True
     # No-clear-progress stop (S28-158, the REPAIR_FAILURE class — 21
     # harvest rows, 13 at sim >= 0.89, php-0148 at 0.998): N model-drawn
     # repair rounds that only REDUCE (or leave UNCHANGED) the failure set

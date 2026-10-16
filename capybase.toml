@@ -413,12 +413,6 @@ splice_max_glue_lines = 3
 # partitioned after the whole-side repair rung. Default ON — it only fires
 # on an already-failing validation.
 enable_side_takeover_rescue = true
-# Same-signature repetition stop (S28-140): identical whole-file hard-failure
-# signatures across N consecutive repair rounds (with a model-drawn candidate
-# in the window) mean the loop is thrashing — stop retrying and fall to the
-# exhaustion endgame (wholesale floor, F1 arms, drift rescue) immediately
-# (nlohmann-json-0038: three candidates rejected with the same "stray '@'").
-enable_same_signature_stop = true
 # No-clear-progress stop (S28-158): N model-drawn repair rounds that only
 # reduce (or leave unchanged) the failure set without ever clearing it end
 # the loop into the exhaustion endgame — the whack-a-mole tail (21

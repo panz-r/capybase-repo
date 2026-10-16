@@ -17130,9 +17130,10 @@ class Orchestrator:
                         2,
                         getattr(self.config.policy,
                                 "cegis_convergence_threshold", 2) or 2)
-                    if (getattr(self.config.future,
-                                "enable_same_signature_stop", True)
-                            and len(_ss_sigs) >= _ss_t
+                    # S30-135: THE FLAG LAW's first removal — the
+                    # mechanism is proven (S28-264's live evidence)
+                    # and was never off in any real path; always on
+                    if (len(_ss_sigs) >= _ss_t
                             and len(set(_ss_sigs[-_ss_t:])) == 1
                             and any(_ss_round_model[-_ss_t:])):
                         # S28-264 trial catch (redis-0032 INFRA_LOST): a
