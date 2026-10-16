@@ -1267,3 +1267,229 @@ def test_the_admission_gate_eliminated_wiring(tmp_path,
          "refs/capybase/speculation"],
         capture_output=True, text=True)
     assert not r.stdout.strip()
+
+
+def test_the_cross_restart_namespace_sweep(tmp_path):
+    """S30-121: THE CROSS-RESTART NAMESPACE SWEEP (the registered
+    note, built) — a resumed session reuses its sid while the
+    journal's mint counter restarts at zero: pre-crash orphans
+    under refs/capybase/spec/<sid>/ are deleted at journal
+    construction (nothing reads them post-restart; the invariant
+    'every ref under my sid is MY mint' re-established), ANOTHER
+    session's namespace is untouched (the boundary), a clean
+    namespace counts zero, and the first mint after the sweep
+    takes the reclaimed name with no collision."""
+    import subprocess as _sp
+    repo, _t1 = _sweep_repo(tmp_path)
+    orch = _orch(repo)
+    sid = orch.session_id
+    # pre-crash orphans under THIS sid + another session's ref
+    mine = [f"refs/capybase/spec/{sid}/{i:04d}" for i in (0, 1, 2)]
+    other = "refs/capybase/spec/someone-else/0000"
+    for ref in (*mine, other):
+        _sp.run(["git", "-C", str(repo), "update-ref", ref,
+                 "HEAD"], capture_output=True, check=True)
+    # S30-121b: THE WORKTREE HALF — an orphaned REGISTERED worktree
+    # at the minted name's path (a crash mid-speculation) + another
+    # session's live worktree (the boundary)
+    wt_root = orch.paths.root / "spec-worktrees"
+    wt_root.mkdir(parents=True, exist_ok=True)
+    orphan_wt = wt_root / "0000"
+    _sp.run(["git", "-C", str(repo), "worktree", "add", "--detach",
+             str(orphan_wt), mine[0]], capture_output=True, check=True)
+    other_wt = tmp_path / "other-session-wt"
+    _sp.run(["git", "-C", str(repo), "worktree", "add", "--detach",
+             str(other_wt), other], capture_output=True, check=True)
+    j = orch._speculation_journal()
+    r = _sp.run(["git", "-C", str(repo), "for-each-ref",
+                 "--format=%(refname)", "refs/capybase/spec"],
+                capture_output=True, text=True)
+    live = r.stdout.split()
+    assert live == [other]              # mine swept; the boundary held
+    assert not orphan_wt.exists()       # the worktree half reclaimed
+    wl = _sp.run(["git", "-C", str(repo), "worktree", "list",
+                  "--porcelain"], capture_output=True, text=True)
+    assert str(orphan_wt) not in wl.stdout
+    assert str(other_wt) in wl.stdout   # the worktree boundary held
+    ev = _events(orch, "spec_refs_swept")
+    assert ev and ev[-1]["swept"] == 3
+    assert ev[-1]["worktrees"] == 1
+    # the first mint after the sweep reclaims the name — no
+    # collision with anything (the namespace is empty)
+    first = j.next_ref()
+    assert first == mine[0]
+    _sp.run(["git", "-C", str(repo), "update-ref", first, "HEAD"],
+            capture_output=True, check=True)
+    # a CLEAN namespace counts zero (the second journal build is
+    # suppressed — the lazy once-per-session law; rebuild direct)
+    orch2 = _orch(repo)
+    _sp.run(["git", "-C", str(repo), "update-ref", "-d", first],
+            capture_output=True, check=True)
+    orch2._speculation_journal()
+    ev2 = _events(orch2, "spec_refs_swept")
+    assert ev2 and ev2[-1]["swept"] == 0
+
+
+def test_the_resume_mechanics_kill_window_reconciles(tmp_path):
+    """S30-122: THE KILL WINDOW CLOSED — a crash inside the
+    adopted branch's resume mechanics leaves the branch short of
+    the journaled tip (the abort restored ORIG_HEAD and the
+    re-apply never ran); the NEXT construction over the same
+    session (the resume) completes the mechanics idempotently:
+    the branch re-applied to the FULL journaled tip (the recovery
+    key), the worktree checked out, the reconciled event naming
+    the state. A clean state re-runs harmlessly (state=clean); a
+    session with no adoption event skips (no event)."""
+    import subprocess as _sp
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _sp.run(["git", "-C", str(repo), "init", "-q", "-b", "main"],
+            capture_output=True, check=True)
+    (repo / "f.txt").write_text("one\n")
+    _sp.run(["git", "-C", str(repo), "add", "-A"], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "-c", "user.email=t@t",
+             "-c", "user.name=t", "commit", "-qm", "o"],
+            check=True, capture_output=True)
+    old = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                  capture_output=True, text=True).stdout.strip()
+    _sp.run(["git", "-C", str(repo), "checkout", "-q", "-b",
+             "witness"], check=True, capture_output=True)
+    (repo / "f.txt").write_text("two\n")
+    _sp.run(["git", "-C", str(repo), "add", "-A"], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "-c", "user.email=t@t",
+             "-c", "user.name=t", "commit", "-qm", "t"],
+            check=True, capture_output=True)
+    tip = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                  capture_output=True, text=True).stdout.strip()
+    # the journal that survived the crash: the adoption event with
+    # the FULL tip as the recovery key
+    orch = _orch(repo)
+    orch.journal.emit(
+        "series_adoption",
+        {"outcome": "adopted", "branch": "refs/heads/witness",
+         "tip": tip}, step_index=1)
+    # THE CRASH WINDOW: the abort restored the old tip and the
+    # re-apply never ran
+    _sp.run(["git", "-C", str(repo), "update-ref",
+             "refs/heads/witness", old], check=True,
+            capture_output=True)
+    # THE RESUME: a fresh construction over the same session
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_snapshots = False
+    orch2 = Orchestrator(cfg, repo=str(repo),
+                         session_id=orch.session_id,
+                         resolution_engine=None)
+    now = _sp.run(
+        ["git", "-C", str(repo), "rev-parse", "refs/heads/witness"],
+        capture_output=True, text=True).stdout.strip()
+    assert now == tip                     # the switch re-applied
+    head = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                   capture_output=True, text=True).stdout.strip()
+    assert head == tip                    # the worktree landed
+    ev = _events(orch2, "series_adoption_reconciled")
+    assert ev and ev[-1]["state"] == "completed"
+    # a CLEAN state re-runs harmlessly
+    orch3 = Orchestrator(cfg, repo=str(repo),
+                         session_id=orch.session_id,
+                         resolution_engine=None)
+    ev3 = _events(orch3, "series_adoption_reconciled")
+    assert ev3 and ev3[-1]["state"] == "clean"
+    # a FRESH session (no adoption event) skips entirely
+    orch4 = _orch(repo)
+    assert _events(orch4, "series_adoption_reconciled") == []
+    # S30-122b: THE FORWARD-ONLY GUARD — post-adoption work on the
+    # branch is NEVER clobbered: a commit beyond the adopted tip
+    # reads advanced and the branch is untouched. (The
+    # reconciliation's checkout uses the full ref path verbatim —
+    # the live mechanics' own shape — which DETACHES; attach to
+    # the branch before committing, as a resumed session's
+    # git-first flow would.)
+    _sp.run(["git", "-C", str(repo), "checkout", "-q", "witness"],
+            check=True, capture_output=True)
+    (repo / "f.txt").write_text("three\n")
+    _sp.run(["git", "-C", str(repo), "add", "-A"], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "-c", "user.email=t@t",
+             "-c", "user.name=t", "commit", "-qm", "post"],
+            check=True, capture_output=True)
+    advanced = _sp.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True, text=True).stdout.strip()
+    orch5 = Orchestrator(cfg, repo=str(repo),
+                         session_id=orch.session_id,
+                         resolution_engine=None)
+    still = _sp.run(
+        ["git", "-C", str(repo), "rev-parse", "refs/heads/witness"],
+        capture_output=True, text=True).stdout.strip()
+    assert still == advanced               # NOT reset to the tip
+    ev5 = _events(orch5, "series_adoption_reconciled")
+    assert ev5 and ev5[-1]["state"] == "advanced"
+
+
+def test_the_reconciliation_names_mechanics_failure_and_selfheals(
+        tmp_path):
+    """S30-122b: THE ALWAYS-NAMED OUTCOME — a dirty worktree that
+    blocks the final checkout still gets its event (the switch
+    has LANDED; only the checkout failed) and the NEXT
+    construction re-enters as clean and completes: the
+    reconciliation is self-healing across restarts, never a
+    silent swallow."""
+    import subprocess as _sp
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _sp.run(["git", "-C", str(repo), "init", "-q", "-b", "main"],
+            capture_output=True, check=True)
+    (repo / "f.txt").write_text("one\n")
+    _sp.run(["git", "-C", str(repo), "add", "-A"], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "-c", "user.email=t@t",
+             "-c", "user.name=t", "commit", "-qm", "o"],
+            check=True, capture_output=True)
+    old = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                  capture_output=True, text=True).stdout.strip()
+    _sp.run(["git", "-C", str(repo), "checkout", "-q", "-b",
+             "witness"], check=True, capture_output=True)
+    (repo / "f.txt").write_text("two\n")
+    _sp.run(["git", "-C", str(repo), "add", "-A"], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "-c", "user.email=t@t",
+             "-c", "user.name=t", "commit", "-qm", "t"],
+            check=True, capture_output=True)
+    tip = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                  capture_output=True, text=True).stdout.strip()
+    orch = _orch(repo)
+    orch.journal.emit(
+        "series_adoption",
+        {"outcome": "adopted", "branch": "refs/heads/witness",
+         "tip": tip}, step_index=1)
+    # the crash window + a worktree dirtied against the checkout
+    _sp.run(["git", "-C", str(repo), "update-ref",
+             "refs/heads/witness", old], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "checkout", "-q", "-f",
+             old], check=True, capture_output=True)
+    (repo / "f.txt").write_text("dirty\n")
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_snapshots = False
+    from capybase.orchestrator import Orchestrator
+    orch2 = Orchestrator(cfg, repo=str(repo),
+                         session_id=orch.session_id,
+                         resolution_engine=None)
+    ev = _events(orch2, "series_adoption_reconciled")
+    assert ev and ev[-1]["state"].startswith("mechanics_failed")
+    now = _sp.run(
+        ["git", "-C", str(repo), "rev-parse", "refs/heads/witness"],
+        capture_output=True, text=True).stdout.strip()
+    assert now == tip                     # the switch LANDED anyway
+    # the next restart (worktree cleaned) completes as clean
+    _sp.run(["git", "-C", str(repo), "checkout", "-q", "-f",
+             "witness"], check=True, capture_output=True)
+    orch3 = Orchestrator(cfg, repo=str(repo),
+                         session_id=orch.session_id,
+                         resolution_engine=None)
+    ev3 = _events(orch3, "series_adoption_reconciled")
+    assert ev3 and ev3[-1]["state"] == "clean"

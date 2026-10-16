@@ -431,6 +431,10 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # constraints over the trajectory (violations ELIMINATE
         # from the speculative search, never flip the local
         # verdict)
+        "spec_refs_swept",  # S30-121: the cross-restart namespace
+        # sweep — the session reclaims its refs/capybase/spec/
+        # <sid>/ namespace at journal construction (pre-crash
+        # orphans deleted; every outcome counted, never blocks)
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

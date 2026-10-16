@@ -514,7 +514,10 @@ def test_the_adoption_seat_adopts_atomically(tmp_path):
     assert orch.journal.series_choice_points.points() == ()
     # the branch MOVED to the adopted trajectory (not the old tip)
     new_tip = _git(repo, "rev-parse", "topic").stdout.strip()
-    assert new_tip != old_tip and new_tip[:16] == a["tip"]
+    # S30-122: the FULL tip rides the event — the recovery key
+    # for the kill-window reconciliation (the exact oid, not a
+    # display prefix)
+    assert new_tip != old_tip and new_tip == a["tip"]
     # the pause is GONE and the worktree is on the adopted line
     import subprocess as _sp2
     assert _sp2.run(["git", "-C", str(repo), "rev-parse",

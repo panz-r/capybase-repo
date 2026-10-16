@@ -6561,6 +6561,19 @@ class Orchestrator:
         except Exception:  # noqa: BLE001 — visibility is advisory
             pass
         self.journal = Journal(self.paths)
+        # S30-122: THE RESUME-MECHANICS KILL WINDOW, closed at the
+        # construction seam — a crash anywhere inside the adopted
+        # branch's resume mechanics (abort -> re-apply -> checkout)
+        # leaves either a live rebase whose later abort would
+        # CLOBBER the adopted switch, or an aborted-but-not-
+        # reapplied branch. The journaled adoption is the AUTHORITY
+        # (the full tip rides the event as the recovery key); the
+        # reconciliation completes the mechanics idempotently.
+        # Best-effort — never blocks construction.
+        try:
+            self._reconcile_adopted_branch()
+        except Exception:  # noqa: BLE001
+            pass
         # Cross-session operational log (vs the per-session journal, which is
         # the authoritative audit of THIS run). Logging is configured by the CLI
         # via logging_setup.configure_logging; if a test constructs an
@@ -14338,6 +14351,64 @@ class Orchestrator:
 
             j = BridgedSpeculationJournal(
                 self.session_id, _sink)
+            # S30-121: THE CROSS-RESTART NAMESPACE SWEEP (the
+            # registered note, built): a RESUMED session reuses
+            # its sid while the journal's in-memory mint counter
+            # restarts at zero — pre-crash orphan refs under
+            # refs/capybase/spec/<sid>/ would either be silently
+            # OVERWRITTEN by later mints (the same name minted
+            # again) or survive forever at never-reminted names,
+            # breaking the leave-no-trace audits. NOTHING reads
+            # those refs post-restart (the escalation snapshot
+            # re-freezes in memory), so the session OWNS its
+            # namespace: construction sweeps it clean,
+            # re-establishing the invariant that every ref under
+            # the sid is THIS journal's mint. S30-121b: THE
+            # WORKTREE HALF — the orphaned CHECKOUT and its git
+            # registration under <session>/spec-worktrees/NNNN
+            # (a crash mid-speculation): a re-mint of the same
+            # NNNN would hit 'worktree add: already exists' and
+            # REFUSE the speculation. Per-op best-effort (never
+            # blocks the session); every outcome counted.
+            try:
+                _ns = f"refs/capybase/spec/{self.session_id}"
+                _names = self.git._run_raw(
+                    ["for-each-ref", "--format=%(refname)", _ns]
+                ).decode("utf-8", "replace").split()
+                _swept = 0
+                _wts = 0
+                _wt_root = self.paths.root / "spec-worktrees"
+                for _name in _names:
+                    try:
+                        self.git._run_raw(
+                            ["update-ref", "-d", _name])
+                        _swept += 1
+                    except Exception:  # noqa: BLE001
+                        pass
+                    _wt = _wt_root / _name.rsplit("/", 1)[-1]
+                    if _wt.exists():
+                        try:
+                            self.git._run_raw(
+                                ["worktree", "remove", "--force",
+                                 str(_wt)])
+                            _wts += 1
+                        except Exception:  # noqa: BLE001
+                            import shutil as _sh
+                            _sh.rmtree(_wt, ignore_errors=True)
+                            if not _wt.exists():
+                                _wts += 1
+                self.journal.emit(
+                    "spec_refs_swept",
+                    {"swept": _swept, "worktrees": _wts},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001 — best-effort
+                try:
+                    self.journal.emit(
+                        "spec_refs_swept",
+                        {"status": "listing_failed"},
+                        step_index=self.step)
+                except Exception:  # noqa: BLE001
+                    pass
             self._spec_journal = j
         return j
 
@@ -14401,6 +14472,78 @@ class Orchestrator:
             return name if name.startswith("refs/heads/") else ""
         except Exception:  # noqa: BLE001 — fail-closed
             return ""
+
+    def _reconcile_adopted_branch(self) -> None:
+        """S30-122: THE RESUME-MECHANICS KILL WINDOW'S
+        RECONCILIATION — the last series_adoption event is the
+        AUTHORITY; when it says adopted, the resume mechanics
+        (abort -> re-apply -> checkout, the S30-88 load-bearing
+        order) complete IDEMPOTENTLY whatever the crash left: a
+        LIVE rebase (its bare abort restores ORIG_HEAD and would
+        clobber the switch — the re-apply right after is the
+        guard), an aborted-but-not-reapplied branch (the re-apply
+        the crash ate), or a fully-resumed state (the sequence
+        re-runs harmlessly). Fresh sessions (no adoption event)
+        skip. Best-effort at the construction seam."""
+        last = None
+        for ev in self.journal.read_events():
+            if ev.event_type == "series_adoption":
+                last = ev
+        if last is None \
+                or (last.payload or {}).get("outcome") != "adopted":
+            return
+        branch = (last.payload or {}).get("branch") or ""
+        tip = (last.payload or {}).get("tip") or ""
+        if not branch or not tip:
+            return
+        try:
+            current = self.git._run_raw(
+                ["rev-parse", branch]).decode(
+                "utf-8", "replace").strip()
+        except Exception:  # noqa: BLE001 — unreadable → complete
+            current = ""
+        # S30-122b: THE FORWARD-ONLY GUARD — the session may have
+        # legitimately ADVANCED the branch past the adopted tip
+        # (post-adoption commits); re-applying the journaled tip
+        # would CLOBBER that work. Reconcile only when the branch
+        # is AT or BEHIND the tip (the crash windows); name the
+        # advanced/diverged shapes and touch nothing. Fail
+        # direction: an unreadable ancestry answer reads
+        # not-ancestor — the mechanics skip, never clobber.
+        def _is_anc(a: str, b: str) -> bool:
+            try:
+                self.git._run_raw(
+                    ["merge-base", "--is-ancestor", a, b])
+                return True
+            except Exception:  # noqa: BLE001
+                return False
+
+        if current and current != tip \
+                and not _is_anc(current, tip):
+            state = ("advanced" if _is_anc(tip, current)
+                     else "diverged")
+            self.journal.emit(
+                "series_adoption_reconciled",
+                {"state": state, "branch": branch},
+                step_index=0)
+            return
+        state = "clean" if current == tip else "completed"
+        try:
+            try:
+                self.git._run_raw(["rebase", "--abort"])
+            except Exception:  # noqa: BLE001 — no rebase live
+                pass
+            self.git._run_raw(["update-ref", branch, tip])
+            self.git._run_raw(["checkout", "-q", branch])
+        except Exception as exc:  # noqa: BLE001 — named; the
+            #                          next construction retries
+            #                          (the switch already landed,
+            #                          so it re-enters as clean)
+            state = f"mechanics_failed: {str(exc)[:80]}"
+        self.journal.emit(
+            "series_adoption_reconciled",
+            {"state": state, "branch": branch},
+            step_index=0)
 
     def _maybe_adopt_counterfactual(self, out, plan, position
                                     ) -> None:
@@ -14597,7 +14740,7 @@ class Orchestrator:
                 "series_adoption",
                 {"outcome": result.outcome,
                  "branch": branch_ref,
-                 "tip": out.trajectory_tip[:16],
+                 "tip": out.trajectory_tip,
                  "invalidated": result.invalidated,
                  "store_reset": store_reset,
                  "resumed": resumed,
