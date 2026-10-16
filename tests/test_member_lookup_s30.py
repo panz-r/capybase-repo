@@ -345,3 +345,260 @@ def test_the_worktree_lookup_mode(tmp_path):
     loc3 = locate_member(repo, "", "Q")
     assert loc3.anywhere is False      # the worktree truth
     assert locate_member(repo, sha, "Q").anywhere  # the rev truth
+
+
+# --- the rust module-path resolver (S30-113) ---
+
+def _rust_repo(tmp_path):
+    repo = tmp_path / "ws"
+    crate = repo / "polars-core"
+    (crate / "src" / "datatypes").mkdir(parents=True)
+    (crate / "Cargo.toml").write_text(
+        '[package]\nname = "polars-core"\nversion = "0.1.0"\n')
+    (crate / "src" / "lib.rs").write_text(
+        "pub mod datatypes;\npub mod frame;\n")
+    (crate / "src" / "datatypes" / "mod.rs").write_text(
+        "pub mod dtype;\n")
+    (crate / "src" / "datatypes" / "dtype.rs").write_text(
+        "pub enum UInt64 { X }\n")
+    (crate / "src" / "frame.rs").write_text("pub struct F;\n")
+    other = repo / "polars-lazy"
+    (other / "src").mkdir(parents=True)
+    (other / "Cargo.toml").write_text(
+        '[package]\nname = "polars-lazy"\n')
+    (other / "src" / "lib.rs").write_text("pub fn f() {}\n")
+    (crate / "src" / "orphan").mkdir()
+    (crate / "src" / "orphan" / "lost.rs").write_text(
+        "pub enum Q {}\n")
+    return repo
+
+
+def test_the_rust_use_resolver():
+    """S30-113: the module-path resolver — DERIVED BY CONVENTION
+    and VERIFIED (every module component's mod declaration checked
+    in its parent — the never-invent law; the S30-111 finding
+    killed reuse-verbatim, this synthesizes from STRUCTURE and
+    refuses when the layout does not check out). Same crate ->
+    crate::; a different crate -> the NORMALIZED name (dashes ->
+    underscores, rust's extern-crate rule); the unverified chain
+    and the non-identifier symbol refuse."""
+    from capybase.member_lookup import resolve_use_line
+    repo = _rust_repo(tmp_path := __import__("pathlib").Path(
+        __import__("tempfile").mkdtemp(prefix="s30-113-")))
+    # the same-crate nested module
+    assert resolve_use_line(
+        repo, "polars-core/src/datatypes/dtype.rs",
+        "polars-core/src/frame.rs", "UInt64") == \
+        "use crate::datatypes::dtype::UInt64;"
+    # the cross-crate shape: the dash normalized
+    assert resolve_use_line(
+        repo, "polars-core/src/datatypes/dtype.rs",
+        "polars-lazy/src/lib.rs", "UInt64") == \
+        "use polars_core::datatypes::dtype::UInt64;"
+    # the declared root module
+    assert resolve_use_line(
+        repo, "polars-core/src/frame.rs",
+        "polars-core/src/lib.rs", "F") == \
+        "use crate::frame::F;"
+    # THE VERIFICATION REFUSAL: orphan/lost.rs has no mod
+    # declaration chain — refused, never invented
+    assert resolve_use_line(
+        repo, "polars-core/src/orphan/lost.rs",
+        "polars-core/src/lib.rs", "Q") is None
+    # the non-identifier symbol refused
+    assert resolve_use_line(
+        repo, "polars-core/src/frame.rs",
+        "polars-core/src/lib.rs", "x;y") is None
+    # THE mod.rs DEF FORM: a definition at src/m/mod.rs is the
+    # module m itself (the S30-113b review's missing shape)
+    (repo / "polars-core/src/m").mkdir(exist_ok=True)
+    (repo / "polars-core/src/m/mod.rs").write_text(
+        "pub struct Inner;\n")
+    (repo / "polars-core/src/lib.rs").write_text(
+        "pub mod datatypes;\npub mod frame;\npub mod m;\n")
+    assert resolve_use_line(
+        repo, "polars-core/src/m/mod.rs",
+        "polars-core/src/lib.rs", "Inner") == \
+        "use crate::m::Inner;"
+    # the NON-SRC layouts refused (outside the convention)
+    (repo / "polars-core/build.rs").write_text("fn main() {}\n")
+    (repo / "polars-core/tests").mkdir(exist_ok=True)
+    (repo / "polars-core/tests/t.rs").write_text("use c::*;\n")
+    assert resolve_use_line(
+        repo, "polars-core/build.rs",
+        "polars-core/src/lib.rs", "main") is None
+    assert resolve_use_line(
+        repo, "polars-core/tests/t.rs",
+        "polars-core/src/lib.rs", "t") is None
+    import shutil; shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+# --- S30-114: the acting use edit + the rust rung ---
+
+def test_the_use_placement_law():
+    """apply_use_line: after the LAST existing use; when none,
+    after the leading META region (inner docs //!, attributes
+    #![...], comments — never before them); deduplicated."""
+    from capybase.member_lookup import apply_use_line
+    w = "//! doc\n#![allow(x)]\n\npub struct A;\nuse b::c;\n"
+    out = apply_use_line(w, "use d::e;")
+    assert out == ("//! doc\n#![allow(x)]\n\npub struct A;\n"
+                   "use b::c;\nuse d::e;\n")
+    w2 = "//! doc\n#![allow(x)]\n\npub struct A;\n"
+    assert apply_use_line(w2, "use d::e;") == \
+        "//! doc\n#![allow(x)]\n\nuse d::e;\npub struct A;\n"
+    assert apply_use_line("pub struct A;\n", "use d::e;") == \
+        "use d::e;\npub struct A;\n"
+    assert apply_use_line(w, "use b::c;") is None  # dedup
+    # THE S30-114b REVIEW'S FIX: an OUTER attribute belongs to
+    # the first item — the use goes BEFORE the whole item, never
+    # between #[derive(Debug)] and its struct (the orphaned
+    # attribute was broken output)
+    assert apply_use_line(
+        "#[derive(Debug)]\nstruct A;\n", "use b::e;") == \
+        "use b::e;\n#[derive(Debug)]\nstruct A;\n"
+
+
+def test_the_rust_use_rung_fires_and_declines(tmp_path):
+    """THE RESOLVER'S CONSUMER: a rustc not-found diagnostic
+    names the symbol; the lookup finds the .rs definition; the
+    resolver derives-and-verifies the use line; the insertion
+    applies. Declines NAMED: a non-rust path, no diagnostic, no
+    repo, the invented class, the resolver's layout refusal."""
+    from capybase.verification import _try_cross_file_use
+    repo = _rust_repo(tmp_path)
+    # the lookup greps git — the fixture must be a committed repo
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c")
+    # a caller file in the same crate missing the import
+    (repo / "polars-core/src/caller.rs").write_text(
+        "pub fn go() -> Option<UInt64> { None }\n")
+    (repo / "polars-core/src/lib.rs").write_text(
+        "pub mod datatypes;\npub mod frame;\npub mod caller;\n")
+    err = ("error[E0412]: cannot find type 'UInt64' in this "
+           "scope")
+    out = _try_cross_file_use(
+        "pub fn go() -> Option<UInt64> { None }\n",
+        err, repo, "polars-core/src/caller.rs")
+    assert out is not None
+    assert "use crate::datatypes::dtype::UInt64;" in out
+    # the DECLINES
+    body = "pub fn go() -> Option<UInt64> { None }\n"
+    assert _try_cross_file_use(body, err, repo,
+                               "main.cpp") is None   # non-rust
+    assert _try_cross_file_use(body, "unrelated", repo,
+                               "polars-core/src/caller.rs") is None
+    assert _try_cross_file_use(body, err, None,
+                               "polars-core/src/caller.rs") is None
+    invented = "error: cannot find type 'NoSuchThing' in this scope"
+    assert _try_cross_file_use(body, invented, repo,
+                               "polars-core/src/caller.rs") is None
+    # the resolver's layout refusal: the orphan chain
+    (repo / "polars-core/src/orphan").mkdir(exist_ok=True)
+    (repo / "polars-core/src/orphan/lost.rs").write_text(
+        "pub enum Q {}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c2")
+    err_q = "error: cannot find type 'Q' in this scope"
+    assert _try_cross_file_use(body, err_q, repo,
+                               "polars-core/src/caller.rs") is None
+
+
+def test_the_variant_aware_path():
+    """S30-116: THE VARIANT-AWARE RESOLVER PATH — a variant-shaped
+    definition needs its ENUM in the use line (`use ...::Enum::Sym;`;
+    the bare form dies E0432 — the S30-115b probe). The container by
+    a bounded backward scan: all variant kinds, the NEAREST enum (two
+    enums in one file), the non-variant exclusions, the bound, the
+    unreadable file, and the rung's enum-qualified emission."""
+    from capybase.member_lookup import variant_enum_name
+    from capybase.verification import _try_cross_file_use
+    repo = _rust_repo(tmp_path := __import__("pathlib").Path(
+        __import__("tempfile").mkdtemp(prefix="s30-116-")))
+    # the lookup greps git — the fixture must be a committed repo
+    _git(repo, "init", "-q", "-b", "main")
+    crate = repo / "polars-core"
+    (crate / "src/datatypes/dtype.rs").write_text(
+        "pub enum DataType {\n"
+        "    UInt64(u64),\n"
+        "    Plain,\n"
+        "    Ref { x: u8 },\n"
+        "    Multi(\n"
+        "        u64,\n"
+        "    ),\n"
+        "}\n\n"
+        "pub enum Other {\n"
+        "    V1,\n"
+        "}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c9")
+    p = "polars-core/src/datatypes/dtype.rs"
+    assert variant_enum_name(repo, p, "UInt64") == "DataType"
+    assert variant_enum_name(repo, p, "Plain") == "DataType"
+    assert variant_enum_name(repo, p, "Ref") == "DataType"
+    assert variant_enum_name(repo, p, "Multi") == "DataType"
+    # the NEAREST backward enum — V1 belongs to Other, not DataType
+    assert variant_enum_name(repo, p, "V1") == "Other"
+    # the NON-VARIANT exclusions: the enum itself, an absent symbol
+    assert variant_enum_name(repo, p, "DataType") is None
+    assert variant_enum_name(repo, p, "Missing") is None
+    # the BOUND: a variant 210 filler lines below its enum refuses;
+    # 150 lines still finds it
+    (crate / "src/far.rs").write_text(
+        "pub enum Top {\n" + "    // filler\n" * 210 + "    V,\n}\n")
+    (crate / "src/near.rs").write_text(
+        "pub enum Top {\n" + "    // filler\n" * 150 + "    V,\n}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c10")
+    assert variant_enum_name(
+        repo, "polars-core/src/far.rs", "V") is None
+    assert variant_enum_name(
+        repo, "polars-core/src/near.rs", "V") == "Top"
+    # the unreadable file
+    assert variant_enum_name(
+        repo, "polars-core/src/nope.rs", "V") is None
+    # THE RUNG'S EMISSION — enum-qualified (the straight-quote era
+    # message keeps the era-compat coverage; the backticked live
+    # rendering is pinned by the real-cargo E2E)
+    body = "pub fn go() { let _x = UInt64(1); }\n"
+    err = ("error[E0425]: cannot find function 'UInt64' in this "
+           "scope")
+    out = _try_cross_file_use(body, err, repo,
+                              "polars-core/src/frame.rs")
+    assert out is not None
+    assert "use crate::datatypes::dtype::DataType::UInt64;" in out
+    # and the NON-variant symbol still emits the plain form
+    err_enum = "error[E0412]: cannot find type 'F' in this scope"
+    out2 = _try_cross_file_use(
+        "pub fn g() -> F { todo!() }\n", err_enum, repo,
+        "polars-core/src/lib.rs")
+    assert out2 is not None
+    assert "use crate::frame::F;" in out2
+    # S30-116b: THE CLASSIFIER GAP — unit and struct variants are
+    # DEFINITIONS too (the probe: locate_member previously admitted
+    # only the tuple form, so these never reached the variant seat)
+    from capybase.member_lookup import locate_member
+    for sym in ("Plain", "Ref"):
+        loc = locate_member(
+            repo, "", sym,
+            conflict_path="polars-core/src/lib.rs", max_files=20)
+        defs = [x for x in loc.sites if x.role == "definition"]
+        assert defs and defs[0].path.endswith("dtype.rs"), (
+            f"{sym} must classify as a definition")
+    err_unit = "error: cannot find value 'Plain' in this scope"
+    out3 = _try_cross_file_use(
+        "pub fn go() { let _ = Plain; }\n", err_unit, repo,
+        "polars-core/src/frame.rs")
+    assert out3 is not None
+    assert "use crate::datatypes::dtype::DataType::Plain;" in out3
+    err_struct = "error: cannot find type 'Ref' in this scope"
+    out4 = _try_cross_file_use(
+        "pub fn go() -> Ref { todo!() }\n", err_struct, repo,
+        "polars-core/src/frame.rs")
+    assert out4 is not None
+    assert "use crate::datatypes::dtype::DataType::Ref;" in out4

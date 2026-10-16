@@ -3940,6 +3940,92 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
 
 
 
+# S30-115: the use rung's FIRE-SITE filter. The cargo delta strings are
+# BARE messages (no "error[E0xxx]:" prefix — _is_rust_resolution_error
+# cannot see them), so mirror the rung's not-found shapes to decide
+# which new errors may drive it. Admission-only: the rung's own
+# extraction stays the source of truth (if these ever drift, the rung
+# just declines — fail closed). S30-115b: PROBED shapes — backticked
+# symbols + the compound constructor enumeration (both quote eras).
+_RUST_NOT_FOUND_SYM = re.compile(
+    r"cannot find (?:type|value|function"
+    r"(?:, tuple struct or tuple variant)?) [`‘]\w+[`’] in this scope")
+
+
+def _try_cross_file_use(whole: str, error_msg: str,
+                        repo_root, path: str) -> "str | None":
+    """M12-7 slice 5 (S30-114): THE RUST USE RUNG — the module-ref
+    arm's consumer (the resolver's seat): a rustc not-found
+    diagnostic names the symbol; the repo-wide lookup locates the
+    definition (rust-aware shapes already: fn/enum/type/def);
+    the module-path resolver DERIVES-BY-CONVENTION-AND-VERIFIES
+    the use line; apply_use_line inserts it under the rust
+    placement law. ONE SYMBOL PER FIRE. NO standalone reparse
+    (unlike the C rungs — a single module file cannot resolve
+    crate-relative uses standalone; the OUTER cargo gate is the
+    verification). None on any refusal (no diagnostic, no repo,
+    no definition, the resolver refused the layout, the line
+    already present, or a non-rust conflict path)."""
+    if not repo_root:
+        return None
+    if not str(path).endswith(".rs"):
+        return None
+    import re as _ru
+    # S30-115b: the shapes are PROBED against live rustc (1.92), not
+    # scripted — modern rustc renders symbols in BACKTICKS and the
+    # constructor-call miss as a compound enumeration; the S30-114
+    # straight-quote forms never matched a real message (the rung was
+    # dead until the fire-site exposed it). Both quote eras accepted.
+    sym = ""
+    for shape in (
+            r"cannot find type [`'](\w+)[`'] in this scope",
+            r"cannot find value [`'](\w+)[`'] in this scope",
+            r"cannot find function(?:, tuple struct or tuple variant)?"
+            r" [`'](\w+)[`'] in this scope"):
+        m = _ru.search(shape, error_msg or "")
+        if m:
+            sym = m.group(1)
+            break
+    if not sym:
+        return None
+    from capybase.member_lookup import (
+        ROLE_DEFINITION,
+        apply_use_line,
+        locate_member,
+        resolve_use_line,
+        variant_enum_name,
+    )
+    try:
+        loc = locate_member(repo_root, "", sym,
+                            conflict_path=path, max_files=20)
+        rs_defs = [s for s in loc.definitions
+                   if s.path.endswith(".rs")]
+        if not rs_defs:
+            return None
+        for site in rs_defs:
+            use_line = resolve_use_line(
+                repo_root, site.path, path, sym)
+            if use_line is None:
+                continue
+            # S30-116: THE VARIANT-AWARE PATH — a variant-shaped
+            # definition needs its ENUM in the path (`use
+            # ...::Enum::Sym;`; the bare form dies E0432 — the
+            # S30-115b probe). A wrong enum guess cannot escape:
+            # the fire-site's clean-re-gate adoption is the
+            # verifier.
+            venum = variant_enum_name(repo_root, site.path, sym)
+            if venum is not None:
+                head, sep, _ = use_line.rpartition(f"::{sym};")
+                if sep:
+                    use_line = f"{head}::{venum}::{sym};"
+            out = apply_use_line(whole, use_line)
+            if out is not None:
+                return out
+        return None
+    except Exception:  # noqa: BLE001 — the rung declines
+        return None
+
+
 def _try_cross_file_includes(whole: str, error_msg: str,
                              repo_root, path: str) -> "str | None":
     """M12-7 slice 4 (S30-110): THE MULTI-FILE INCLUDE RUNG — the
@@ -7145,15 +7231,22 @@ class VerificationEngine:
             # which false-positives on ``crate::`` paths (E0433) and triggers a
             # phantom repair loop on a correct merge.
             used_cargo = False
+            cargo_repaired = None
             in_cargo = (
                 _has_cargo_manifest(repo_root)
                 or nearest_cargo_manifest_dir(repo_root, path) is not None
             )
             if in_cargo and _resolve(self.config.cargo_path):
-                used_cargo = self._run_cargo_syntax_check(
+                used_cargo, cargo_repaired = self._run_cargo_syntax_check(
                     path, original, whole, repo_root, hard, features
                 )
             if used_cargo:
+                if cargo_repaired is not None:
+                    # S30-115: the use rung's validated repair rides
+                    # out as the file's text (R1's law — the caller
+                    # writes what was actually validated; resolved_text
+                    # carries it via coherence_repair_applied).
+                    whole = cargo_repaired
                 syntax_checked = features.get("syntax_checked", False)
                 syntax_ok = features.get("syntax_passed", True)
             else:
@@ -8253,10 +8346,12 @@ class VerificationEngine:
         *messages* between baseline and the resolved file.
 
         Records into the ``syntax_*`` features (this IS the default syntax check
-        for Rust in a cargo project) and returns True when cargo actually ran
-        (so the caller knows not to also run standalone rustc). Returns False
-        when cargo was absent or the check didn't run — the caller then falls
-        back to standalone rustc for loose files.
+        for Rust in a cargo project) and returns ``(True, repaired_text)``
+        when cargo actually ran — ``repaired_text`` carries the use rung's
+        validated repair when its re-gate went clean (else None), so the
+        caller can propagate it as the file's validated text. Returns
+        ``(False, None)`` when cargo was absent or the check didn't run —
+        the caller then falls back to standalone rustc for loose files.
         """
         try:
             from capybase.adapters import lsp as lsp_mod
@@ -8292,7 +8387,7 @@ class VerificationEngine:
             features["syntax_checked"] = False
             features.pop("syntax_passed", None)
             features["syntax_outcome"] = "unknown"
-            return False
+            return False, None
         features["syntax_checked"] = True
         # New errors = after errors absent from the baseline, via the shared
         # no-worse-than-before delta. Pass the Diagnostics (not just
@@ -8311,16 +8406,63 @@ class VerificationEngine:
             list(baseline.errors),
             list(after.errors),
         )
-        syntax_ok = len(new_errors) == 0
+        # M12-7 slice 6 (S30-115): THE USE RUNG'S FIRE-SITE — the rust
+        # arm reaches the cross-file rung at last (the C arm's ladder
+        # seat is is_c_family-only; until now _try_cross_file_use had
+        # no caller). A NEW not-found diagnostic names a symbol whose
+        # ``use`` line the merge dropped; the rung locates the
+        # definition, derives-and-verifies the use line, and inserts
+        # it. THE OUTER CARGO GATE IS THE VERIFIER — the C rungs'
+        # standalone reparse cannot work for one module file
+        # (crate-relative paths don't resolve standalone), so the
+        # repair is adopted ONLY when the re-run delta goes clean (the
+        # C-ladder discipline: a repair that still fails is not
+        # adopted — the original errors stand). Bounded to ≤3 DISTINCT
+        # not-found messages per fire, with fixes ACCUMULATING between
+        # fires: a merge that dropped a use GROUP needs every member
+        # before any re-gate can go clean (one symbol alone would
+        # leave the other's error — an unadoptable loop). A mis-derived
+        # line simply keeps the delta dirty — it never escapes
+        # (adoption is all-or-nothing on the clean re-gate).
+        repaired_text = None
+        if new_errors:
+            rung_msgs = [
+                m for m in dict.fromkeys(new_errors)
+                if _RUST_NOT_FOUND_SYM.search(m)
+            ][:3]
+            candidate = whole
+            for rmsg in rung_msgs:
+                fixed = _try_cross_file_use(
+                    candidate, rmsg, repo_root, path)
+                if fixed is None:
+                    continue    # the rung declined this symbol
+                candidate = fixed
+                after2 = runner.check(
+                    candidate, path=path, repo_root=repo_root)
+                if not after2.checked:
+                    break       # undecidable re-gate: never adopt on it
+                if not compute_diagnostic_delta(
+                        list(baseline.errors), list(after2.errors)):
+                    repaired_text = candidate
+                    break
+        if repaired_text is not None:
+            syntax_ok = True
+            features["cross_file_use_added"] = True
+            features["coherence_repair_applied"] = True
+        else:
+            syntax_ok = len(new_errors) == 0
         features["syntax_passed"] = syntax_ok
         features["syntax_tool"] = "cargo"
-        features["syntax_new_error_count"] = len(new_errors)
-        _append_diagnostic_failure(
-            new_errors, hard, self.config,
-            validator="syntax", message_prefix="cargo check", tool="cargo",
-            extra_detail={"source": "whole_file_build"},
-        )
-        return True
+        features["syntax_new_error_count"] = (
+            0 if repaired_text is not None else len(new_errors))
+        if repaired_text is None:
+            _append_diagnostic_failure(
+                new_errors, hard, self.config,
+                validator="syntax", message_prefix="cargo check",
+                tool="cargo",
+                extra_detail={"source": "whole_file_build"},
+            )
+        return True, repaired_text
 
     def _run_cargo_manifest_check(
         self,

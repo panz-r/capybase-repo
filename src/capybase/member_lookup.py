@@ -84,6 +84,27 @@ _DEF_SHAPES = (
 )
 
 
+def _variant_shape(stripped: str, symbol: str) -> bool:
+    """S30-116b: THE SHARED VARIANT BODY-ITEM SHAPE — one source
+    for the site classifier and variant_enum_name (no drift): a
+    line-start bare `Sym` opening a tuple variant (`Sym(u64),` or
+    a multi-line `Sym(` opener), a struct variant (`Sym { x },` /
+    `Sym {`), or a unit variant (`Sym,`). The bare-no-comma last
+    item is deliberately NOT admitted (a lone line-start symbol is
+    ambiguous with expression statements in other languages —
+    conservative). In C the same shape is the multi-line ENUMERATOR
+    declaration (`RED,` under `enum color {`) — also a definition."""
+    if not stripped.startswith(symbol):
+        return False
+    rest = stripped[len(symbol):].lstrip()
+    if not rest:
+        return False
+    tail = rest.rstrip()
+    if rest[:1] in ("(", "{"):
+        return tail.endswith((",", "(", "{", "}"))
+    return tail == ","
+
+
 def _field_decl(line: str, sym_esc: str) -> bool:
     """The member-FIELD declaration shape: SYM; preceded by a
     type word (duckdb's `bool use_heap_based_parser;`), not by a
@@ -235,7 +256,12 @@ def locate_member(repo, sha: str, symbol: str,
     def_shapes = [re.compile(s.format(sym=re.escape(symbol)))
                   for s in _DEF_SHAPES]
     for f in others[:max_files]:
-        g = _git(repo, "grep", "-E", "-n", pat,
+        # -h suppresses the path/rev prefix — the entry is
+        # 'lineno:text' in BOTH modes (the S30-114 live find: the
+        # worktree entry lacks the rev prefix, the 4-part parse
+        # left 'path:lineno:' on the line and the empty-before
+        # shapes — the enum variant — never fired)
+        g = _git(repo, "grep", "-E", "-h", "-n", pat,
                  *([sha] if sha else []), "--", f)
         if g.returncode != 0 or not g.stdout:
             continue
@@ -247,8 +273,7 @@ def locate_member(repo, sha: str, symbol: str,
         # else the first matching line
         lines = g.stdout.decode(
             "utf-8", "surrogateescape").splitlines()
-        texts = [ln.split(":", 3)[-1]
-                 if ln.count(":") >= 3 else ln
+        texts = [ln.split(":", 1)[1] if ":" in ln else ln
                  for ln in lines[:_LINES_PER_FILE]]
         sym_esc = re.escape(symbol)
         role = ROLE_USE
@@ -257,7 +282,8 @@ def locate_member(repo, sha: str, symbol: str,
             if any(p.search(text) for p in def_shapes) \
                     or _declarator(text, sym_esc) \
                     or _field_decl(text, sym_esc) \
-                    or _out_of_line(text, sym_esc):
+                    or _out_of_line(text, sym_esc) \
+                    or _variant_shape(text.strip(), symbol):
                 role = ROLE_DEFINITION
                 kept = text
                 break
@@ -397,4 +423,219 @@ def apply_include_rows(whole: str, headers: list) -> "str | None":
     if last_inc < 0:
         return "\n".join(inserts) + "\n" + whole
     out = lines[:last_inc + 1] + inserts + lines[last_inc + 1:]
+    return "\n".join(out)
+
+
+# --- the rust module-path resolver (S30-113: the module-ref
+# --- arm's first slice — derive by convention, VERIFIED) ---
+
+_MOD_DECL = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;",
+    re.M)      # re.M: declarations live on ANY line —
+    #           # ^ anchored at the string start matched only
+    #           # the FIRST declaration (the S30-113 pin catch)
+
+
+def _nearest_cargo(repo, path: str):
+    """The nearest Cargo.toml walking up from a repo-relative
+    path: (crate_root, crate_name) with the name normalized
+    (dashes -> underscores, rust's extern-crate rule), or None.
+    Reading the WORKTREE (the resolver's live mode)."""
+    from pathlib import Path as _P
+    cur = (_P(repo) / path).parent
+    for _ in range(24):            # a bounded walk
+        manifest = cur / "Cargo.toml"
+        if manifest.is_file():
+            try:
+                text = manifest.read_text(encoding="utf-8",
+                                          errors="replace")
+            except OSError:
+                return None
+            m = re.search(r"^\s*name\s*=\s*\"([^\"]+)\"",
+                          text, re.M)
+            if not m:
+                return None
+            return (cur, m.group(1).replace("-", "_"))
+        if cur == _P(repo):
+            break
+        cur = cur.parent
+    return None
+
+
+def _module_path(crate_root, def_path: str):
+    """The module path by the STANDARD layout convention: the
+    file relative to the crate's src/, `mod.rs` naming its
+    directory, a plain `x.rs` the module `x`, lib.rs/main.rs the
+    crate root. None for a non-src layout (build.rs, tests/,
+    examples/ — outside the convention, refused)."""
+    from pathlib import PurePosixPath as _PP
+    try:
+        rel = _PP(def_path).relative_to(_PP(str(crate_root)))
+    except ValueError:
+        return None
+    parts = list(rel.parts)
+    if len(parts) < 2 or parts[0] != "src":
+        return None
+    fname = parts[-1]
+    dirs = parts[1:-1]
+    if fname in ("lib.rs", "main.rs", "mod.rs"):
+        return dirs
+    stem = fname[:-3] if fname.endswith(".rs") else None
+    if stem is None or not stem.isidentifier():
+        return None
+    return dirs + [stem]
+
+
+def _mod_declared(parent_file, comp: str) -> bool:
+    """True when the parent module's file declares `mod comp;`
+    (pub and plain, the visibility-agnostic check)."""
+    try:
+        text = parent_file.read_text(encoding="utf-8",
+                                     errors="replace")
+    except OSError:
+        return False
+    return any(m.group(1) == comp
+               for m in _MOD_DECL.finditer(text))
+
+
+def _chain_verified(crate_root, mod_path: list) -> bool:
+    """The never-invent VERIFICATION: every module component
+    must be declared in its parent module's file — the first in
+    src/lib.rs (or the src/<mod>.rs root variant), each next in
+    the parent directory's mod.rs or the parent's .rs file."""
+    from pathlib import Path as _P
+    src = _P(crate_root) / "src"
+    prefix: list = []
+    for comp in mod_path:
+        if prefix:
+            candidates = [
+                src.joinpath(*prefix) / "mod.rs",
+                src.joinpath(*prefix).with_suffix(".rs")
+                if len(prefix) == 1 else None]
+            candidates = [c for c in candidates if c is not None]
+        else:
+            candidates = [src / "lib.rs"]
+        if not any(_mod_declared(c, comp) for c in candidates):
+            return False
+        prefix.append(comp)
+    return True
+
+
+VARIANT_ENUM_SCAN_MAX = 200
+_ENUM_DECL = re.compile(r"(?:pub\s+)?enum\s+([A-Za-z_]\w*)")
+
+
+def variant_enum_name(repo, def_path: str, symbol: str) -> "str | None":
+    """S30-116: THE VARIANT-AWARE PATH — the enum container of a
+    VARIANT definition (the resolver's kind-blindness closed at the
+    derivation seat): when `symbol`'s definition line in def_path is
+    VARIANT-shaped (a line-start `Sym(`, `Sym {`, or `Sym,` body
+    item — never the enum itself, an fn, or an impl), the use line
+    must be ENUM-QUALIFIED (`use ...::Enum::Sym;` — rust admits a
+    variant import only through its enum; the S30-115b probe showed
+    the bare form dies E0432 at the fire-site and never adopts).
+    The container comes from a BOUNDED backward scan from the
+    variant line for the nearest `enum NAME` declaration. None on
+    every refusal (not variant-shaped, no enclosing enum within the
+    bound, the file unreadable) — and a WRONG nearest-enum guess
+    cannot escape: the emitted line dies at the cargo re-gate (the
+    fire-site's all-or-nothing adoption is the verifier)."""
+    from pathlib import Path as _P
+    try:
+        text = (_P(repo) / def_path).read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = text.split("\n")
+    # the FIRST variant-shaped definition line for the symbol (the
+    # SHARED shape predicate — the same one the site classifier
+    # uses; S30-116b: the classifier previously admitted only the
+    # tuple form, so unit/struct variants never reached this seat)
+    at = -1
+    for i, ln in enumerate(lines):
+        if _variant_shape(ln.strip(), symbol):
+            at = i
+            break
+    if at < 0:
+        return None
+    lo = max(0, at - VARIANT_ENUM_SCAN_MAX)
+    for j in range(at - 1, lo - 1, -1):
+        m = _ENUM_DECL.search(lines[j])
+        if m:
+            return m.group(1)
+    return None
+
+
+def resolve_use_line(repo, def_path: str, conflict_path: str,
+                     symbol: str) -> "str | None":
+    """The rust module-path resolver (the module-ref arm's slice
+    1): the use line that makes `symbol` (defined at def_path)
+    visible in the conflict file — DERIVED BY CONVENTION and
+    VERIFIED: every module component of the def file's path must
+    have its `mod` declaration in the parent module's file (the
+    never-invent law — the S30-111 finding killed reuse-verbatim;
+    this resolver synthesizes from STRUCTURE and refuses when the
+    layout does not check out). Same crate -> `crate::...`; a
+    different crate -> the crate's normalized name. None on any
+    refusal (no manifest, a non-src layout, an unverifiable mod
+    chain, a non-identifier symbol)."""
+    from pathlib import Path as _P
+    if not re.fullmatch(r"[A-Za-z_]\w*", symbol):
+        return None
+    def_crate = _nearest_cargo(repo, def_path)
+    if def_crate is None:
+        return None
+    crate_root, crate_name = def_crate
+    # the ABSOLUTE file path (the repo-relative def_path joined
+    # to the repo — the module path computes against the crate
+    # root's absolute form)
+    mod_path = _module_path(crate_root,
+                            str(_P(repo) / def_path))
+    if mod_path is None:
+        return None
+    # THE NEVER-INVENT VERIFICATION: the convention's chain must
+    # check out against the real mod declarations, else refuse
+    if not _chain_verified(crate_root, mod_path):
+        return None
+    conf_crate = _nearest_cargo(repo, conflict_path) \
+        if conflict_path else None
+    prefix = "crate" if (conf_crate
+                         and conf_crate[0] == crate_root) \
+        else crate_name
+    return "use " + "::".join([prefix, *mod_path, symbol]) + ";"
+
+
+def apply_use_line(whole: str, use_line: str) -> "str | None":
+    """S30-114: THE ACTING USE EDIT — insert a resolved use line
+    into the merged buffer under the rust placement law: after
+    the LAST existing `use` item (the import block's end); when
+    none, after the file's LEADING meta region (inner doc
+    comments `//!`, attributes `#![...]`, and ordinary comments —
+    never before them, they must head the file), i.e. before the
+    first real item line. Deduplicated (an identical use line is
+    never re-added). None when nothing to insert."""
+    if not use_line or use_line in whole:
+        return None
+    lines = whole.split("\n")
+    last_use = -1
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("use ") and ln.rstrip().endswith(";"):
+            last_use = i
+    if last_use >= 0:
+        out = lines[:last_use + 1] + [use_line] + lines[last_use + 1:]
+        return "\n".join(out)
+    # no existing uses: after the leading meta region — INNER
+    # attributes (#![...]) and comments only; an OUTER attribute
+    # (#[...]) belongs to the FIRST ITEM and BREAKS the scan
+    # (the S30-114b review: inserting between #[derive(Debug)]
+    # and its struct orphans the attribute — broken output)
+    insert_at = 0
+    for i, ln in enumerate(lines):
+        stripped = ln.lstrip()
+        if (stripped.startswith("//!") or stripped.startswith("//")
+                or stripped.startswith("#![") or not stripped):
+            insert_at = i + 1
+            continue
+        break
+    out = lines[:insert_at] + [use_line] + lines[insert_at:]
     return "\n".join(out)

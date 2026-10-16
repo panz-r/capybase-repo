@@ -23,6 +23,8 @@ from capybase.verification import (
 
 RUSTC = shutil.which("rustc")
 skip_no_rustc = pytest.mark.skipif(RUSTC is None, reason="rustc not installed")
+CARGO = shutil.which("cargo")
+skip_no_cargo = pytest.mark.skipif(CARGO is None, reason="cargo not installed")
 
 
 # ---------------------------------------------------------------------------
@@ -394,7 +396,7 @@ def test_unchecked_baseline_abstains_never_fails():
     with patch.object(lsp_mod, "RustAnalyzerRunner", return_value=fake):
         hard = []
         features: dict = {}
-        ran = eng._run_cargo_syntax_check(
+        ran, _repaired = eng._run_cargo_syntax_check(
             "f.rs", "<<<<<<<\na\n=======\nb\n>>>>>>>\n", "fn a() {}\n",
             "/tmp/r", hard, features)
     assert ran is False                      # abstained — cargo "didn't run"
@@ -445,4 +447,269 @@ def test_preexisting_errors_in_baseline_are_not_new():
             "/tmp/r", hard, features)
     assert features["syntax_checked"] is True
     assert features["syntax_passed"] is True
+    assert hard == []
+
+
+# ---------------------------------------------------------------------------
+# S30-115: the use rung's FIRE-SITE — _run_cargo_syntax_check composes
+# _try_cross_file_use (its first caller ever; the C arm's ladder seat is
+# is_c_family-only). The cargo gate is the verifier: adoption ONLY on a
+# clean re-run delta; a still-dirty or undecidable re-gate adopts nothing
+# and the original errors stand.
+# ---------------------------------------------------------------------------
+
+def _fire_repo(tmp_path):
+    """A committed polars-layout crate with a caller module: the
+    definition chain (lib.rs -> datatypes/mod.rs -> dtype.rs) the
+    resolver verifies against. The lookup greps git — committed."""
+    repo = tmp_path / "ws"
+    crate = repo / "polars-core"
+    (crate / "src" / "datatypes").mkdir(parents=True)
+    (crate / "Cargo.toml").write_text(
+        '[package]\nname = "polars-core"\nversion = "0.1.0"\n')
+    (crate / "src" / "lib.rs").write_text(
+        "pub mod caller;\npub mod datatypes;\n")
+    (crate / "src" / "datatypes" / "mod.rs").write_text(
+        "pub mod dtype;\n")
+    (crate / "src" / "datatypes" / "dtype.rs").write_text(
+        "pub enum UInt64 { X }\n")
+    (crate / "src" / "caller.rs").write_text("pub fn go() {}\n")
+    import subprocess
+    for a in (["init", "-q", "-b", "main"], ["add", "-A"],
+              ["-c", "user.email=t@t", "-c", "user.name=t",
+               "commit", "-qm", "c"]):
+        subprocess.run(["git", "-C", str(repo), *a],
+                       capture_output=True, check=True)
+    return repo
+
+
+# S30-115b: the PROBED live rendering (rustc 1.92 backticks) — the
+# scripted straight-quote era forms are pinned at the rung level in
+# test_member_lookup_s30.py; both are accepted.
+_MISSING = "cannot find type `UInt64` in this scope"
+
+
+def test_use_rung_fire_site_adopts_on_clean_recheck(tmp_path):
+    """The full composition: the delta's new not-found error drives the
+    rung; the resolver's use line is inserted; the CLEAN re-gate adopts
+    (features + no hard failure + the repaired text rides out)."""
+    from unittest.mock import patch
+    import capybase.adapters.lsp as lsp_mod
+    repo = _fire_repo(tmp_path)
+    eng = _syntax_engine()
+    fake = _SeqRunner([
+        _diags(True),                    # baseline: clean
+        _diags(True, [_MISSING]),        # after: the dropped use line
+        _diags(True),                    # re-gate on the repaired text
+    ])
+    body = "pub fn go() -> Option<UInt64> { None }\n"
+    with patch.object(lsp_mod, "RustAnalyzerRunner", return_value=fake):
+        hard = []
+        features: dict = {}
+        ran, repaired = eng._run_cargo_syntax_check(
+            "polars-core/src/caller.rs", "<<<<<<<\n", body,
+            str(repo), hard, features)
+    assert ran is True
+    assert repaired is not None
+    assert "use crate::datatypes::dtype::UInt64;" in repaired
+    assert features["syntax_passed"] is True
+    assert features["syntax_new_error_count"] == 0
+    assert features["cross_file_use_added"] is True
+    assert features["coherence_repair_applied"] is True
+    assert hard == []                    # the failure never lands
+
+
+def test_use_rung_fire_site_declines_when_recheck_still_dirty(tmp_path):
+    """A repair that still fails is NOT adopted (the C-ladder
+    discipline): the original error stands as the hard failure."""
+    from unittest.mock import patch
+    import capybase.adapters.lsp as lsp_mod
+    repo = _fire_repo(tmp_path)
+    eng = _syntax_engine()
+    fake = _SeqRunner([
+        _diags(True),                    # baseline: clean
+        _diags(True, [_MISSING]),        # after
+        _diags(True, [_MISSING]),        # re-gate: STILL dirty
+    ])
+    body = "pub fn go() -> Option<UInt64> { None }\n"
+    with patch.object(lsp_mod, "RustAnalyzerRunner", return_value=fake):
+        hard = []
+        features: dict = {}
+        ran, repaired = eng._run_cargo_syntax_check(
+            "polars-core/src/caller.rs", "<<<<<<<\n", body,
+            str(repo), hard, features)
+    assert (ran, repaired) == (True, None)
+    assert features["syntax_passed"] is False
+    assert "cross_file_use_added" not in features
+    assert hard and "UInt64" in hard[0].message
+
+
+def test_use_rung_fire_site_never_adopts_on_unchecked_recheck(tmp_path):
+    """An undecidable re-gate (timeout/absent) adopts nothing — UNKNOWN
+    is not pass, and never the basis for a repair adoption."""
+    from unittest.mock import patch
+    import capybase.adapters.lsp as lsp_mod
+    repo = _fire_repo(tmp_path)
+    eng = _syntax_engine()
+    fake = _SeqRunner([
+        _diags(True),                    # baseline: clean
+        _diags(True, [_MISSING]),        # after
+        _diags(False),                   # re-gate: unchecked
+    ])
+    body = "pub fn go() -> Option<UInt64> { None }\n"
+    with patch.object(lsp_mod, "RustAnalyzerRunner", return_value=fake):
+        hard = []
+        features: dict = {}
+        ran, repaired = eng._run_cargo_syntax_check(
+            "polars-core/src/caller.rs", "<<<<<<<\n", body,
+            str(repo), hard, features)
+    assert (ran, repaired) == (True, None)
+    assert features["syntax_passed"] is False
+    assert hard                          # the original error stands
+
+
+def test_use_rung_fire_site_ignores_non_not_found_errors(tmp_path):
+    """Only not-found-shaped delta strings may drive the rung — a
+    method error (or any other new error) never fires it. The REAL
+    repo is deliberate: if the filter wrongly admitted the message,
+    the rung WOULD fire here (the repo makes it producible) and the
+    third runner call would exhaust the script — failing loudly."""
+    from unittest.mock import patch
+    import capybase.adapters.lsp as lsp_mod
+    repo = _fire_repo(tmp_path)
+    eng = _syntax_engine()
+    fake = _SeqRunner([
+        _diags(True),
+        _diags(True, ["no method named `remove` found"]),
+    ])
+    with patch.object(lsp_mod, "RustAnalyzerRunner", return_value=fake):
+        hard = []
+        features: dict = {}
+        ran, repaired = eng._run_cargo_syntax_check(
+            "polars-core/src/caller.rs",
+            "<<<<<<<\na\n=======\nb\n>>>>>>>\n", "fn a() {}\n",
+            str(repo), hard, features)
+    assert (ran, repaired) == (True, None)
+    assert features["syntax_passed"] is False
+    assert "cross_file_use_added" not in features
+
+
+def test_verify_file_propagates_use_rung_repair(tmp_path):
+    """The caller-level law (R1): the validated repair rides out as the
+    file's resolved_text — the orchestrator writes what was actually
+    checked. The resolution introduces a cross-module reference without
+    its use line (both conflict sides are reference-free, so the
+    blanked baseline is clean and the error is genuinely NEW)."""
+    from unittest.mock import patch
+    import capybase.adapters.lsp as lsp_mod
+    from capybase.adapters.lsp import Diagnostic, Diagnostics
+
+    repo = _fire_repo(tmp_path)
+
+    class _TolerantRunner:
+        """Deterministic by CONTENT: any checked source that references
+        UInt64 without the resolved use line carries the not-found
+        error; everything else is clean."""
+        def check(self, source, *, path, repo_root):
+            missing = ("UInt64" in source
+                       and "use crate::datatypes::dtype::UInt64;"
+                       not in source)
+            return Diagnostics(
+                checked=True, tool="cargo",
+                diagnostics=(
+                    [Diagnostic(severity="error", message=_MISSING,
+                                line=1, column=1, code="E0412",
+                                source="cargo")] if missing else []))
+
+    original = (
+        "pub fn go() {\n"
+        "<<<<<<< HEAD\n"
+        "    let _x = 1u32;\n"
+        "=======\n"
+        "    let _x = 2u32;\n"
+        ">>>>>>> other\n"
+        "}\n"
+    )
+    resolution = "    let _y: Option<UInt64> = None;\n"
+    span = _span_of_markers(original)
+    eng = VerificationEngine.default(ValidationConfig())
+    with patch.object(lsp_mod, "RustAnalyzerRunner",
+                      return_value=_TolerantRunner()), \
+         patch.object(eng, "_run_lsp_diagnostics"), \
+         patch.object(eng, "_run_clippy_check"), \
+         patch.object(eng, "_run_shadow_tests"):
+        res = eng.verify_file(
+            "polars-core/src/caller.rs", "rust", original,
+            [(span, resolution)], repo_root=str(repo),
+        )
+    assert res.passed, (
+        f"the repaired merge should pass; got: "
+        f"{[f.message for f in res.hard_failures]}")
+    assert res.features["cross_file_use_added"] is True
+    assert res.features["syntax_passed"] is True
+    assert res.resolved_text is not None
+    assert "use crate::datatypes::dtype::UInt64;" in res.resolved_text
+
+
+@skip_no_cargo
+def test_use_rung_real_cargo_adopts_correct_repair(tmp_path):
+    """REAL-CARGO E2E (no fakes): the merge drops the enum's import;
+    rustc's live backticked not-found error drives the rung; the
+    resolver's use line lands; the real cargo re-gate goes clean; the
+    repair is ADOPTED. This is the composition exactly as it runs in
+    production — the S30-115b finding was that the scripted shapes
+    never matched this live rendering."""
+    repo = _fire_repo(tmp_path)
+    eng = _syntax_engine()
+    hard = []
+    features: dict = {}
+    ran, repaired = eng._run_cargo_syntax_check(
+        "polars-core/src/caller.rs",
+        "<<<<<<< HEAD\npub fn go() {}\n=======\n"
+        "pub fn go() -> u64 { 1 }\n>>>>>>> other\n",
+        "pub fn go() -> Option<UInt64> { None }\n",
+        str(repo), hard, features)
+    assert ran is True
+    assert repaired is not None
+    assert "use crate::datatypes::dtype::UInt64;" in repaired
+    assert features["syntax_passed"] is True
+    assert features["cross_file_use_added"] is True
+    assert features["coherence_repair_applied"] is True
+    assert hard == []
+
+
+@skip_no_cargo
+def test_use_rung_real_cargo_variant_repairs_enumerated(tmp_path):
+    """REAL-CARGO E2E (S30-116): the variant-aware path — a BARE
+    variant reference now derives the ENUM-QUALIFIED import (`use
+    ...::DataType::UInt64;` — rust admits a variant import only
+    through its enum); the real cargo re-gate goes clean and the
+    repair is ADOPTED. Before S30-116 the kind-blind resolver
+    emitted the bare form (E0432, never adopted — the S30-115b
+    fail-closed pin; the fix turns that decline into a repair)."""
+    repo = _fire_repo(tmp_path)
+    # the enum with a tuple variant, not a bare enum
+    (repo / "polars-core/src/datatypes/dtype.rs").write_text(
+        "pub enum DataType {\n    UInt64(u64),\n}\n")
+    import subprocess
+    subprocess.run(["git", "-C", str(repo), "add", "-A"],
+                   capture_output=True, check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.email=t@t",
+         "-c", "user.name=t", "commit", "-qm", "variant"],
+        capture_output=True, check=True)
+    eng = _syntax_engine()
+    hard = []
+    features: dict = {}
+    ran, repaired = eng._run_cargo_syntax_check(
+        "polars-core/src/caller.rs",
+        "<<<<<<< HEAD\npub fn go() {}\n=======\n"
+        "pub fn go() -> u8 { 1 }\n>>>>>>> other\n",
+        "pub fn go() { let _x = UInt64(1); }\n",
+        str(repo), hard, features)
+    assert ran is True
+    assert repaired is not None            # the enum-qualified repair lands
+    assert "use crate::datatypes::dtype::DataType::UInt64;" in repaired
+    assert features["syntax_passed"] is True
+    assert features["cross_file_use_added"] is True
     assert hard == []
