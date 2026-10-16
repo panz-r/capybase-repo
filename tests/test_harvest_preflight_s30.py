@@ -1,0 +1,149 @@
+"""S30-128: THE HARVEST PREFLIGHT — M11-8's launch conditions
+in one place, zero model calls: the /tmp headroom (space AND
+inodes — the observed failure class was 100% inodes), the corpus
+manifest (fail-fast, the stamp), the SANCTIONED provider
+resolution (never an endpoint probe), the toolchain record (the
+S30-9 pinning), the out path. Any failure = the named refusal.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]
+                       / "scripts"))
+
+import pytest  # noqa: E402
+
+# provider-AGNOSTIC on purpose (the endpoint guard's law: a
+# machine-derived provider name is a host name — never tracked;
+# the pin takes whatever real provider exists, skips otherwise)
+_REAL_PROVIDERS = sorted(
+    (Path.home() / ".config" / "capybase" / "providers").glob(
+        "*.json")) if (Path.home() / ".config" / "capybase"
+                       / "providers").is_dir() else []
+
+from harvest_preflight import (  # noqa: E402
+    check_corpus,
+    check_out_writable,
+    check_provider,
+    check_tmp_inodes,
+    check_tmp_space,
+    check_toolchain,
+)
+
+
+def test_the_tmp_checks_are_threshold_honest():
+    # the REAL /tmp with a zero floor passes; an impossible floor
+    # fails — the check reads the live value, never a guess
+    zero = check_tmp_space(min_gb=0)
+    assert zero["pass"] and zero["free_gb"] >= 0
+    assert not check_tmp_space(min_gb=1e9)["pass"]
+    inv = check_tmp_inodes(min_free=0)
+    assert inv["pass"] and inv["free"] >= 0
+    assert not check_tmp_inodes(min_free=10**12)["pass"]
+
+
+def test_the_corpus_check(tmp_path):
+    d = tmp_path / "corpus"
+    d.mkdir()
+    (d / "axum-history-0001.json").write_text("{}")
+    ok = check_corpus(d)
+    assert ok["pass"] and ok["stamp"].startswith("v2@")
+    assert ok["total"] == 1
+    (d / "axum-history-0002.json").write_text("{bad")
+    bad = check_corpus(d)
+    assert not bad["pass"]
+    assert "axum-history-0002.json" in bad["error"]
+
+
+def test_the_provider_check_refuses_named():
+    # a nonexistent provider: the NAMED refusal with the
+    # concrete error (the sanctioned resolution path — the
+    # resolution error IS the check's output)
+    bad = check_provider("no-such-provider")
+    assert not bad["pass"]
+    assert "no-such-provider" in bad["error"] \
+        or bad["provider"] == "no-such-provider"
+
+
+def test_the_toolchain_and_out_checks(tmp_path):
+    tc = check_toolchain()
+    assert tc["pass"] and "git" in tc["versions"]
+    out = tmp_path / "sub" / "results.json"
+    assert check_out_writable(out)["pass"]
+
+
+@pytest.mark.skipif(not _REAL_PROVIDERS,
+                    reason="no provider config on this machine")
+def test_the_cli_refusal_and_pass(tmp_path):
+    import subprocess
+    script = str(Path(__file__).resolve().parents[1]
+                 / "scripts" / "harvest_preflight.py")
+    # a bad provider refuses (exit 1) — the named check list
+    r = subprocess.run(
+        [sys.executable, script, "--provider", "no-such",
+         "--corpus-dir", str(tmp_path), "--out",
+         str(tmp_path / "r.json")],
+        capture_output=True, text=True)
+    assert r.returncode == 1
+    assert "PREFLIGHT REFUSED" in r.stdout
+    # a clean setup passes and writes the snapshot. The provider
+    # check runs against a HERMETIC config root (the REAL
+    # provider + its profile copied in): the ambient resolution
+    # is env-dependent — the pytest sandbox overrides HOME,
+    # correctly — and a pin must not depend on ~/.config
+    import json as _json
+    import shutil as _sh
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    (corpus / "axum-history-0001.json").write_text("{}")
+    cfg = tmp_path / "cfgroot"
+    (cfg / "providers").mkdir(parents=True)
+    real_cfg = Path.home() / ".config" / "capybase"
+    prov_path = _REAL_PROVIDERS[0]
+    prov_name = prov_path.stem
+    _sh.copy(prov_path,
+             cfg / "providers" / prov_path.name)
+    prov = _json.loads(prov_path.read_text())
+    _sh.copy(
+        real_cfg / f"model_profile.{prov['profile']}.json",
+        cfg / f"model_profile.{prov['profile']}.json")
+    snap = tmp_path / "snap.json"
+    r2 = subprocess.run(
+        [sys.executable, script, "--provider", prov_name,
+         "--config-dir", str(cfg),
+         "--corpus-dir", str(corpus), "--out",
+         str(tmp_path / "r.json"), "--json", str(snap)],
+        capture_output=True, text=True)
+    assert r2.returncode == 0, r2.stdout
+    assert "PREFLIGHT PASS" in r2.stdout
+    snap_data = _json.loads(snap.read_text())
+    checks = {c["check"]: c for c in snap_data["preflight"]}
+    assert checks["provider"]["provider"] == prov_name
+    assert checks["provider"]["profile_loaded"] is True
+
+
+def test_the_corpus_check_names_os_errors(tmp_path):
+    """S30-128b: an UNREADABLE case file (OSError, not a parse
+    error) is the named refusal too — the preflight never
+    crashes on the environment it is checking (the fingerprint
+    read was unwrapped before)."""
+    import os
+    d = tmp_path / "corpus2"
+    d.mkdir()
+    f = d / "axum-history-0001.json"
+    f.write_text("{}")
+    os.chmod(f, 0o000)
+    try:
+        if os.access(f, os.R_OK):
+            import pytest
+            pytest.skip("running as root — chmod 0 is readable")
+        r = check_corpus(d)
+        assert not r["pass"]
+        assert ("axum-history" in r["error"]
+                or "PermissionError" in r["error"]
+                or "OSError" in r["error"])
+    finally:
+        os.chmod(f, 0o644)

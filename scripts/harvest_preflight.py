@@ -1,0 +1,177 @@
+"""S30-128: THE HARVEST PREFLIGHT — the launch conditions the
+ledger keeps citing, checked in ONE place before M11-8 runs (the
+user's call): the /tmp headroom (the AGENTS law: >=10G space,
+and the observed failure class was 100% INODES), the corpus
+manifest (fail-fast, the stamp reported), the PROVIDER
+RESOLUTION (the sanctioned check — never an ad-hoc endpoint
+probe), the toolchain versions (the S30-9 config pinning's
+record), and the out path's writability. Zero model calls.
+
+Usage:
+  python scripts/harvest_preflight.py --provider <name>
+      [--corpus-dir DIR] [--out /tmp/capybase-live/...json]
+      [--json snapshot.json]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1] / "src"))
+
+TMP_MIN_FREE_GB = 10          # the AGENTS law
+TMP_MIN_FREE_INODES = 100_000  # the observed failure class
+
+
+def check_tmp_space(min_gb: float = TMP_MIN_FREE_GB) -> dict:
+    free = shutil.disk_usage("/tmp").free
+    gb = free / (1 << 30)
+    return {"check": "tmp_space",
+            "free_gb": round(gb, 1), "min_gb": min_gb,
+            "pass": gb >= min_gb}
+
+
+def check_tmp_inodes(
+        min_free: int = TMP_MIN_FREE_INODES) -> dict:
+    r = subprocess.run(["df", "-i", "/tmp"],
+                       capture_output=True, text=True,
+                       timeout=15)
+    try:
+        free = int(r.stdout.splitlines()[1].split()[3])
+    except (IndexError, ValueError):
+        return {"check": "tmp_inodes", "pass": False,
+                "error": "df -i unreadable"}
+    return {"check": "tmp_inodes", "free": free,
+            "min_free": min_free, "pass": free >= min_free}
+
+
+def check_corpus(corpus_dir) -> dict:
+    from corpus_manifest import (
+        build_corpus_manifest, manifest_stamp)
+    try:
+        m = build_corpus_manifest(corpus_dir, "v2")
+    except (ValueError, OSError) as exc:
+        # S30-128b: OSError too — an unreadable case file is the
+        # NAMED refusal, never a traceback crash of the preflight
+        # itself (the corrupt-guard wraps the PARSE read; the
+        # fingerprint read was unwrapped)
+        return {"check": "corpus_manifest", "pass": False,
+                "error": f"{type(exc).__name__}: "
+                         f"{str(exc)[:180]}"}
+    return {"check": "corpus_manifest", "pass": True,
+            "stamp": manifest_stamp(m), "total": m["total"]}
+
+
+def check_provider(provider: str, config_dir=None) -> dict:
+    """The SANCTIONED resolution check (resolve_provider: host,
+    model, the REQUIRED calibration profile) — never an endpoint
+    probe (the AGENTS law; the sprint-18 false diagnosis).
+    config_dir: an explicit config root (the ambient resolution
+    by default; tests sandbox it)."""
+    from capybase.provider_config import resolve_provider
+    try:
+        rp = resolve_provider(provider=provider,
+                              config_dir=config_dir)
+    except Exception as exc:  # noqa: BLE001 — the named refusal
+        return {"check": "provider", "pass": False,
+                "provider": provider,
+                "error": f"{type(exc).__name__}: "
+                         f"{str(exc)[:180]}"}
+    return {"check": "provider", "pass": True,
+            "provider": provider,
+            "model": rp.config.model,
+            "profile": rp.config.profile,
+            "profile_loaded": rp.profile is not None}
+
+
+def check_toolchain() -> dict:
+    versions = {}
+    for tool in ("git", "gcc", "g++", "cargo", "rustc",
+                 "ccache"):
+        r = subprocess.run([tool, "--version"],
+                           capture_output=True, text=True,
+                           timeout=15)
+        versions[tool] = (r.stdout.splitlines()[0].strip()
+                          if r.returncode == 0 and r.stdout
+                          else "absent")
+    return {"check": "toolchain", "pass": True,
+            "versions": versions}
+
+
+def check_out_writable(out_path) -> dict:
+    p = Path(out_path)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        probe = p.parent / ".preflight-probe"
+        probe.write_text("x")
+        probe.unlink()
+        return {"check": "out_writable", "pass": True,
+                "out": str(p)}
+    except OSError as exc:
+        return {"check": "out_writable", "pass": False,
+                "out": str(p), "error": str(exc)[:150]}
+
+
+def run_preflight(provider: str, corpus_dir, out_path,
+                  config_dir=None) -> list:
+    return [
+        check_tmp_space(),
+        check_tmp_inodes(),
+        check_corpus(corpus_dir),
+        check_provider(provider, config_dir=config_dir),
+        check_toolchain(),
+        check_out_writable(out_path),
+    ]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="the harvest preflight (M11-8's launch "
+                    "conditions; zero model calls)")
+    ap.add_argument("--provider", required=True,
+                    help="the provider config name (the "
+                         "sanctioned resolution check)")
+    ap.add_argument(
+        "--corpus-dir", type=Path,
+        default=Path(__file__).resolve().parents[1]
+        / "extracted-testdata" / "realworld")
+    ap.add_argument("--out",
+                    default="/tmp/capybase-live/"
+                            "realworld-results.json")
+    ap.add_argument("--json", type=Path, default=None,
+                    help="write the snapshot (the run record)")
+    ap.add_argument("--config-dir", type=Path, default=None,
+                    help="an explicit provider config root (the "
+                         "ambient resolution by default)")
+    args = ap.parse_args()
+    checks = run_preflight(
+        args.provider, args.corpus_dir, args.out,
+        config_dir=args.config_dir)
+    failed = [c for c in checks if not c["pass"]]
+    for c in checks:
+        line = "PASS" if c["pass"] else "FAIL"
+        detail = {k: v for k, v in c.items()
+                  if k not in ("check", "pass")}
+        sys.stdout.write(
+            f"[{line}] {c['check']:16} {detail}\n")
+    if args.json:
+        args.json.write_text(json.dumps(
+            {"preflight": checks}, indent=1) + "\n")
+    if failed:
+        sys.stdout.write(
+            f"\nPREFLIGHT REFUSED: {len(failed)} check(s) "
+            f"failed: {[c['check'] for c in failed]}\n")
+        return 1
+    sys.stdout.write("\nPREFLIGHT PASS — the launch conditions "
+                     "hold\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
