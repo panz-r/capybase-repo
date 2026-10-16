@@ -415,6 +415,17 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "series_counterfactual",  # S30-86: the probe's seat — the
         # outcome + the REAL charge + the upgraded attribution
         # level (acts in scratch only)
+        "series_sibling_evidence",  # S30-97: the M14-5 slice-1
+        # sibling-evidence stage — the stopped item's own diff
+        # mined + conflict-local correlated (COUNTS ONLY; the text
+        # rides the stash, never the event)
+        "series_scheduler_advisory",  # S30-102: the M14-4
+        # consumption half — the scheduler's preparation
+        # disciplines over the registered metadata (PURE
+        # advisory: never a gate, never a rank)
+        "series_prefetch",  # S30-105: the advisory's first ACTING
+        # consumer — the caches-warm discipline over the remaining
+        # series' object closure (every outcome named)
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

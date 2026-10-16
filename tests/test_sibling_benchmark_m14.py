@@ -104,3 +104,84 @@ def test_the_corpus_harvest_stamps_the_manifest():
     # two identical cases share ids -> 2 unique total, 4 dropped
     assert out3["manifest"]["unique_rows"] == 2
     assert out3["manifest"]["duplicate_rows_dropped"] == 4
+
+
+# --- M14-6's acceptance-gate half (S30-103): the negative
+# --- generalization fixtures ---
+
+def test_every_negative_fixture_passes_its_own_gate():
+    """The fixtures are SELF-VERIFYING: each hand-authored
+    negative passes its per-class gate — the adaptation rows make
+    the naive proposal PROVABLY wrong, the coincidental row stays
+    at the mechanical floor, the poisoned rows are filtered at
+    the ask's door."""
+    from capybase.sibling_benchmark import (
+        all_negative_fixtures,
+        check_negative_fixture,
+    )
+    fixtures = all_negative_fixtures()
+    assert len(fixtures) == 6
+    for fix in fixtures:
+        ok, why = check_negative_fixture(fix)
+        assert ok, (fix.fixture_id, why)
+    # the gate BITES (the S30-103b review): a fixture whose
+    # site-before MISMATCHES (S0 != T0) breaks the four-way shape
+    # — refused, never a silent pass
+    from capybase.sibling_benchmark import (
+        NEG_ADAPTATION,
+        NegativeFixture,
+    )
+    broken = NegativeFixture(
+        fixture_id="neg-broken", negative_class=NEG_ADAPTATION,
+        s0="    a()\n", s1="    b()\n",
+        t0="    DIFFERENT()\n", t1="    c()\n")
+    ok, why = check_negative_fixture(broken)
+    assert ok is False and "S0 == T0" in why
+
+
+def test_the_naive_proposal_is_provably_wrong_on_adaptations():
+    """THE GATE'S POINT: the naive baseline (propose the
+    sibling-observed S1 verbatim) is WRONG on every adaptation
+    row — the deletion negative (proposing the empty VALUE would
+    delete a live call), the adaptation negative (missing
+    mode=EVOLVED), the reorder negative (the site gained an
+    argument instead)."""
+    from capybase.sibling_benchmark import (
+        NEG_ADAPTATION,
+        all_negative_fixtures,
+        naive_sibling_proposal,
+    )
+    adaptations = [f for f in all_negative_fixtures()
+                   if f.negative_class == NEG_ADAPTATION]
+    assert len(adaptations) == 3
+    for fix in adaptations:
+        assert naive_sibling_proposal(fix) != fix.t1, fix.fixture_id
+    # the sharpest row pinned by id: the deletion
+    by_id = {f.fixture_id: f for f in adaptations}
+    deletion = by_id["neg-adapt-002"]
+    assert deletion.s1 == ""               # the empty VALUE
+    assert deletion.t1 == "    log(x, level=DEBUG)\n"
+
+
+def test_the_mechanical_floor_never_upgrades():
+    """The coincidental negative: the trailing-comma brace sweep
+    mines at >= 3 repeats (valid EXAMPLE rows) while ONE identity
+    keeps the tier at reuse_only — never a generalized schema
+    over structural mechanics (the S30-94 quality fact, now a
+    gated fixture)."""
+    from capybase.sibling_benchmark import (
+        NEG_COINCIDENTAL,
+        all_negative_fixtures,
+    )
+    from capybase.sibling_evidence import (
+        TIER_REUSE_ONLY,
+        mine_repeated_sites,
+        support_tier,
+    )
+    fix = next(f for f in all_negative_fixtures()
+               if f.negative_class == NEG_COINCIDENTAL)
+    rep = mine_repeated_sites(fix.fixture_id, fix.before,
+                              fix.after)
+    assert rep.sites and rep.sites[0].repeats >= 3
+    assert rep.independent == 1
+    assert support_tier(rep.independent) == TIER_REUSE_ONLY

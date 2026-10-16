@@ -69,18 +69,31 @@ def _git(repo, *args):
         env=plumbing_env())
 
 
-def _blob_bytes(repo, rev, path):
-    """A path's blob BYTES at a commit — b'' when the path is
-    absent (a deleted path IS the empty content; a show failure is
-    not an error — the S30-78b law) and never a decode: a BINARY
-    conflict blob crashes no comparison (the S30-80 scan's find —
-    a text=True read died on byte 0xab); byte-exact equality is
-    the contract."""
+def read_blob(repo, rev, path):
+    """A path's blob BYTES at a commit, or None when the read
+    fails (the object unreadable OR the path absent — the CALLER
+    disambiguates; S30-96b: the runtime sibling mining must never
+    read a failed after-side as a fabricated whole-file delete).
+    Never a decode: a BINARY blob crashes nothing."""
     r = subprocess.run(
         ["git", "-C", str(repo), "show", f"{rev}:{path}"],
         capture_output=True, check=False,
         env=plumbing_env())
-    return r.stdout if r.returncode == 0 else b""
+    return r.stdout if r.returncode == 0 else None
+
+
+def blob_bytes(repo, rev, path):
+    """A path's blob BYTES at a commit — b'' when the read fails
+    in ANY way (a deleted path IS the empty content; a show
+    failure is not an error — the S30-78b law) and never a
+    decode: a BINARY conflict blob crashes no comparison (the
+    S30-80 scan's find — a text=True read died on byte 0xab);
+    byte-exact equality is the contract. PUBLIC since S30-96: the
+    runtime sibling mining reads commit blobs through the same
+    law — but through read_blob where the absent/failed
+    DISTINCTION carries evidence."""
+    raw = read_blob(repo, rev, path)
+    return raw if raw is not None else b""
 
 
 def _case_bytes(text: str) -> bytes:
@@ -212,7 +225,7 @@ def verify_anchor(source_repo, merge_sha: str,
     rep_b = _case_bytes(replayed_text)
     sides = {}
     for parent in parents:
-        content = _blob_bytes(source_repo, parent, case_path)
+        content = blob_bytes(source_repo, parent, case_path)
         if content == cur_b:
             sides["upstream"] = parent
         elif content == rep_b:
@@ -284,8 +297,8 @@ def materialize_series_context(source_repo, merge_sha: str,
     # this gate the stopped conflict would carry a DIFFERENT base
     # text than the case's — resolvable git output that is not THE
     # case, and an oracle that scores the wrong triple.
-    if _blob_bytes(source_repo, f"{check.topic_sha}^",
-                   conflict_path) != _blob_bytes(
+    if blob_bytes(source_repo, f"{check.topic_sha}^",
+                   conflict_path) != blob_bytes(
             source_repo, check.base_sha, conflict_path):
         return MaterializationResult(
             mode=LEGACY_FLATTENED,

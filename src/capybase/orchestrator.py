@@ -14523,6 +14523,23 @@ class Orchestrator:
                 store_reset = True
             except Exception:  # noqa: BLE001 — best-effort, named
                 store_reset = False
+            # S30-105: THE RESERVE RIDES THE ADOPTION (the
+            # advisory's second acting consumer): the scheduler's
+            # optional-budget reservation, consumed at the one
+            # seat that STARTS a future (adopting the speculative
+            # trajectory) — the label on the event (metadata: the
+            # current resolution's budget is never reduced), the
+            # structured marker stashed for the harness's budget
+            # pool
+            adv = getattr(self, "_scheduler_advisory", None)
+            from capybase.scheduler_advisory import RESERVE_NONE
+            reservation = adv.budget_reservation \
+                if adv is not None else RESERVE_NONE
+            remaining_at_adoption = adv.remaining \
+                if adv is not None else 0
+            self._series_budget_reserve = {
+                "reservation": reservation,
+                "remaining": remaining_at_adoption}
             self.journal.emit(
                 "series_adoption",
                 {"outcome": result.outcome,
@@ -14530,7 +14547,8 @@ class Orchestrator:
                  "tip": out.trajectory_tip[:16],
                  "invalidated": result.invalidated,
                  "store_reset": store_reset,
-                 "resumed": resumed},
+                 "resumed": resumed,
+                 "budget_reservation": reservation},
                 step_index=self.step)
             return
         # ALL-FAIL: the report (the untouched snapshot verbatim +
@@ -14608,19 +14626,43 @@ class Orchestrator:
                 implicated_regions=[path] if path else [],
                 fingerprints={"origin_tree":
                               point.accepted_tree_oid}))
-            package = model_task_package(cx, fabric)
+            package = model_task_package(
+                cx, fabric,
+                sibling_evidence=getattr(
+                    self, "_series_sibling_evidence", None))
             # THE UNTRUSTED DOCTRINE (P72, at the generation's
             # door): the view carries diagnostics DERIVED FROM
             # REPO CONTENT — wrapped in the untrusted-source
-            # delimiters, never bare in the prompt
+            # delimiters, never bare in the prompt. The SIBLING
+            # BLOCK (S30-98, M14-5 slice 2) is repo-derived data
+            # under the same doctrine — its own wrapped section,
+            # only when the recovery loop stashed sibling sites.
+            # THE SEAL CHECK (the S30-98b escape find): content
+            # EMBEDDING a delimiter would close its wrapped
+            # region early — everything after reads as trusted
+            # instructions. The sibling block filters unsealable
+            # sites at composition; the VIEW cannot be filtered
+            # (it IS the ask's evidence) — an unsealable view is
+            # the NAMED REFUSAL, never a broken wrap
             from capybase.model_probes import (
                 _UNTRUSTED_BEGIN,
                 _UNTRUSTED_END,
             )
+            if _UNTRUSTED_BEGIN in str(package["view"]) \
+                    or _UNTRUSTED_END in str(package["view"]):
+                self._series_recovery_decline(
+                    "the view carries the untrusted-region "
+                    "delimiters — the wrap cannot be sealed; the "
+                    "generation refuses")
+                return None
             prompt = (f"{package['ask']}\n\n"
                       f"{_UNTRUSTED_BEGIN}\n"
                       f"{package['view']}\n"
                       f"{_UNTRUSTED_END}")
+            sib = package.get("sibling_block") or ""
+            if sib:
+                prompt += (f"\n\n{_UNTRUSTED_BEGIN}\n{sib}\n"
+                           f"{_UNTRUSTED_END}")
             resp = self.resolution_engine.raw_complete(
                 prompt, json_mode=False, temperature=0.2)
             text = (getattr(resp, "text", "") or "")
@@ -14652,7 +14694,17 @@ class Orchestrator:
                 {"counterexample_id": package["counterexample_id"],
                  "failing_edit": package["failing_edit"],
                  "dependency_path": package["dependency_path"],
-                 "generated_chars": len(text)},
+                 "generated_chars": len(text),
+                 # the sibling material's HONEST COUNTS (the block
+                 # text never rides an event)
+                 "sibling_sites": package["sibling_counts"]["included"],
+                 "sibling_conflict_local":
+                     package["sibling_counts"]["conflict_local"],
+                 "sibling_filtered":
+                     package["sibling_counts"]["filtered"],
+                 "sibling_dropped":
+                     package["sibling_counts"]["dropped"],
+                 "sibling_block_chars": len(sib)},
                 step_index=self.step)
             return alt
         except Exception as exc:  # noqa: BLE001 — never blocks
@@ -14756,6 +14808,329 @@ class Orchestrator:
         the path's own last @ — the S30-86b find)."""
         return fingerprint.split("@", 1)[-1] if "@" in fingerprint \
             else ""
+
+    def _maybe_mine_sibling_evidence(self, plan, position, st
+                                     ) -> None:
+        """S30-97/S30-99: THE M14-5 COMPOSITION — the recovery
+        loop's SIBLING-EVIDENCE stage: the replayed TRAJECTORY's
+        full commit diffs mined (the clean prefix PLUS the stopped
+        item — S30-99's live 5-case trial measured the stopped
+        item's OWN diff at ZERO sites while S30-96's census put
+        the series-wide fuel at 654 rows/77 merges: the fuel lives
+        in the PREFIX commits), each site correlated to the
+        conflict by the THEIRS sides of the stopped worktree's
+        marker hunks (a site whose realization the conflict
+        REJECTED vs one that applied elsewhere). COUNTS ONLY on
+        the event (text never rides an event); the full material
+        is stashed on the orchestrator for the on-demand
+        generation seam. NEVER BLOCKS the recovery stages — a
+        failure is the observable series_recovery_error, the
+        loop continues."""
+        from capybase.sibling_runtime import (
+            P_BINARY,
+            P_OVERSIZED,
+            P_READ_FAILED,
+            TRAJECTORY_MINING_MAX,
+            mine_series,
+            theirs_sides,
+        )
+        try:
+            commit = plan.commits[position]
+            # THE TRAJECTORY BOUND (the S30-99b wall-time law): an
+            # unbounded prefix would spend unbounded wall-time at
+            # the escalation tail — the NEAREST TRAJECTORY_MINING_MAX
+            # commits mine (the relevant siblings), the truncation
+            # COUNTED on the event, never silent
+            total = position + 1
+            lo = max(0, total - TRAJECTORY_MINING_MAX)
+            series_census, trajectory = mine_series(
+                self.git.repo,
+                [c.sha for c in plan.commits[lo:total]])
+            unmerged = sorted({p for (p, _s, _m, _b) in st.stages})
+            theirs_by_path = {
+                path: theirs_sides(self.git.repo, path)
+                for path in unmerged}
+            # the conflict-local correlation — PER PATH, PER SIDE
+            # (the S30-97b review: the flattened all-paths list
+            # matched a site's realization against ANOTHER path's
+            # theirs text — a cross-path FALSE conflict-local,
+            # probe-confirmed — and could span two hunks'
+            # boundary). A site's realization (s1) found
+            # CONTIGUOUSLY within ONE side of its OWN path is an
+            # instance the conflict rejected; each occurrence
+            # absorbs ONE instance (the ordinal law — repeated
+            # instances never double-count one rejection)
+            conflict_local = 0
+            other_sites = 0
+            stopped_sites = 0
+            site_rows = []
+            fam_rows = []
+            sites_rows = site_identities = 0
+            families = family_sites = family_independent = 0
+            counts = {"binary_paths": 0, "oversized_paths": 0,
+                      "read_failed_paths": 0, "mined_paths": 0}
+            column = {P_BINARY: "binary_paths",
+                      P_OVERSIZED: "oversized_paths",
+                      P_READ_FAILED: "read_failed_paths"}
+            commits_mined = 0
+            for mining in trajectory:
+                if mining.status != "mined":
+                    continue   # merge-shaped/error'd — counted
+                    #          # below via the series census (the
+                    #          # S30-99b find: the discarded census
+                    #          # silently dropped these)
+                commits_mined += 1
+                for pm in mining.paths:
+                    col = column.get(pm.status)
+                    if col is not None:
+                        counts[col] += 1
+                        continue
+                    counts["mined_paths"] += 1
+                    report = pm.site_report
+                    if report is not None \
+                            and not report.ambiguous \
+                            and report.sites:
+                        sites_rows += sum(s.repeats
+                                          for s in report.sites)
+                        site_identities += report.independent
+                        if mining.commit == commit.sha:
+                            stopped_sites += sum(
+                                s.repeats for s in report.sites)
+                    for f in pm.families:
+                        families += 1
+                        family_sites += len(f.sites)
+                        family_independent += f.independent
+                        fam_rows.append({
+                            "commit": mining.commit,
+                            "path": pm.path,
+                            "callee_before": f.callee_before,
+                            "callee_after": f.callee_after,
+                            "args_transform": f.args_transform,
+                            "template_s0": f.template_s0,
+                            "template_s1": f.template_s1,
+                            "sites": len(f.sites),
+                            "independent": f.independent})
+                    if report is None:
+                        continue
+                    sides = theirs_by_path.get(pm.path, [])
+                    for site in report.sites:
+                        s1_lines = site.s1.splitlines(
+                            keepends=True)
+                        hits = 0
+                        if s1_lines:
+                            n = len(s1_lines)
+                            for side in sides:
+                                hits += sum(
+                                    1 for i in
+                                    range(len(side) - n + 1)
+                                    if side[i:i + n] == s1_lines)
+                        local = min(site.repeats, hits)
+                        conflict_local += local
+                        other_sites += site.repeats - local
+                        site_rows.append({
+                            "commit": mining.commit,
+                            "path": pm.path, "s0": site.s0,
+                            "s1": site.s1,
+                            "repeats": site.repeats,
+                            "conflict_local": local})
+            self._series_sibling_evidence = {
+                "commit": commit.sha, "position": position,
+                "sites": site_rows, "families": fam_rows}
+            # M14-3 (S30-101): THE TYPED REPAIR-PLAN VIEW over the
+            # stash — the consumer's artifact (the tier over
+            # IDENTITIES, the mappable subset); and the M14-4
+            # REGISTRATION HALF: the tier metadata rides the SAME
+            # event (the S30-89 forecast pattern — PURE METADATA
+            # for the scheduler, never a gate, never a rank)
+            from capybase.sibling_evidence import (
+                TIER_ABSTAIN,
+                SiblingRepairPlan,
+            )
+            plan_typed = SiblingRepairPlan.from_stash(
+                self._series_sibling_evidence)
+            self._series_sibling_plan = plan_typed
+            tier_summary = plan_typed.summary() \
+                if plan_typed is not None else {
+                    "support_tier": TIER_ABSTAIN,
+                    "site_identities": 0,
+                    "mappable_sites": 0,
+                    "family_tiers": {}}
+            self.journal.emit(
+                "series_sibling_evidence",
+                {"stopped_item": commit.sha,
+                 "series_position": position,
+                 "trajectory_commits": commits_mined,
+                 "trajectory_total": total,
+                 "trajectory_truncated": lo,
+                 "trajectory_merge_shaped": series_census.merge_shaped,
+                 "trajectory_errors": series_census.errors,
+                 "unmerged_paths": len(unmerged),
+                 **counts,
+                 "sites": sites_rows,
+                 "stopped_item_sites": stopped_sites,
+                 "site_identities": site_identities,
+                 "conflict_local_sites": conflict_local,
+                 "other_sites": other_sites,
+                 "families": families,
+                 "family_sites": family_sites,
+                 "family_independent": family_independent,
+                 "support_tier": tier_summary["support_tier"],
+                 "mappable_sites": tier_summary["mappable_sites"],
+                 "family_tiers": tier_summary["family_tiers"],
+                 "stashed": True},
+                step_index=self.step)
+        except Exception as exc:  # noqa: BLE001 — never blocks
+            try:
+                self.journal.emit(
+                    "series_recovery_error",
+                    {"error": f"sibling evidence: "
+                              f"{type(exc).__name__}: "
+                              f"{str(exc)[:140]}"},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _maybe_execute_prefetch(self, plan, position) -> None:
+        """S30-105: THE PREFETCH EXECUTION — the advisory's first
+        ACTING consumer (the caches-warm discipline): ensure the
+        REMAINING series' object closure is locally reachable,
+        warming it through the promisor's own batched lazy fetch
+        when the source seam exists. Bounded to the NEAREST
+        TRAJECTORY_MINING_MAX remaining commits (the same
+        nearest-N discipline as the mining bound); every outcome
+        NAMED on the event (warm | prefetched | unavailable —
+        unavailable covers both a counted miss and an enumeration
+        that DIED on a missing object, in which case the missing
+        count reads 0 with the status carrying the truth); NEVER
+        BLOCKS the recovery stages."""
+        import subprocess as _sp
+        from pathlib import Path as _Path
+        from capybase.lookahead import plumbing_env
+        from capybase.sibling_runtime import TRAJECTORY_MINING_MAX
+        adv = getattr(self, "_scheduler_advisory", None)
+        if adv is None or not adv.prefetch_remaining:
+            return              # the discipline is off (the
+            #                   # advisory already says why)
+        try:
+            suffix = [
+                c.sha for c in
+                plan.commits[position + 1:
+                             position + 1 + TRAJECTORY_MINING_MAX]]
+            if not suffix:
+                return
+            def _closure(repo):
+                """The suffix's object closure as (objects,
+                missing), or None when the enumeration itself
+                fails — NB: `rev-list --objects` DIES (rc 128,
+                'fatal: missing blob object') on a reachable
+                missing blob (the S30-105 pin's find), so None
+                ALSO means 'objects missing'."""
+                rl = _sp.run(
+                    ["git", "-C", str(repo), "rev-list",
+                     "--objects", "--no-walk=unsorted", *suffix],
+                    capture_output=True, text=True, check=False,
+                    env=plumbing_env())
+                if rl.returncode != 0:
+                    return None
+                shas = [ln.split()[0]
+                        for ln in rl.stdout.splitlines()
+                        if ln.strip()]
+                batch = _sp.run(
+                    ["git", "-C", str(repo),
+                     "cat-file", "--batch-check"],
+                    input="\n".join(dict.fromkeys(shas)),
+                    capture_output=True, text=True, check=False,
+                    env=plumbing_env())
+                if batch.returncode != 0:
+                    return None
+                return {"objects": len(set(shas)),
+                        "missing": batch.stdout.count(" missing")}
+            status = "unavailable"
+            objects = missing = 0
+            first = _closure(self.git.repo)
+            if first is not None and first["missing"] == 0:
+                status = "warm"         # nothing to do (the
+                #                       # common case on complete
+                #                       # clones)
+            else:
+                # the warm attempt: the repo borrows objects
+                # through ALTERNATES — the source's promisor
+                # lazy-fetch is the seam (the S30-80 law: a
+                # batch-check in the borrowing repo never
+                # fetches; and the source's own enumeration is
+                # what fires the fetch)
+                for alt in self._alternates_sources(
+                        self.git.repo):
+                    if _closure(alt) is None:
+                        continue
+                    recheck = _closure(self.git.repo)
+                    if recheck is not None \
+                            and recheck["missing"] == 0:
+                        status = "prefetched"
+                        first = recheck
+                        break
+            if first is not None:
+                objects, missing = (first["objects"],
+                                    first["missing"])
+            self.journal.emit(
+                "series_prefetch",
+                {"status": status,
+                 "commits": len(suffix),
+                 "objects": objects,
+                 "missing": missing},
+                step_index=self.step)
+        except Exception as exc:  # noqa: BLE001 — never blocks
+            try:
+                self.journal.emit(
+                    "series_recovery_error",
+                    {"error": f"prefetch: {type(exc).__name__}: "
+                              f"{str(exc)[:140]}"},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001
+                pass
+
+    @staticmethod
+    def _alternates_sources(repo) -> list:
+        """The ALTERNATE object stores' repo roots (the borrowing
+        repo's seam to its sources — the promisor lazy-fetch
+        happens THERE, not here). [] when no alternates resolve.
+        The S30-105b review's find: an alternates line points at
+        an OBJECTS DIRECTORY — the repo root is its PARENT (the
+        first draft's grandparent never resolved a source, making
+        the prefetched path unreachable). RELATIVE lines resolve
+        against the borrowing repo's objects dir (git's rule)."""
+        from pathlib import Path as _Path
+        out = []
+        for info in (_Path(repo) / ".git" / "objects" / "info"
+                     / "alternates",
+                     _Path(repo) / "objects" / "info"
+                     / "alternates"):
+            try:
+                lines = [ln.strip()
+                         for ln in info.read_text().splitlines()
+                         if ln.strip()]
+            except OSError:
+                continue
+            objects_root = info.parent.parent   # the borrowing
+            #                               # repo's objects dir
+            for objects_dir in lines:
+                p = _Path(objects_dir)
+                if not p.is_absolute():
+                    p = (objects_root / p).resolve()
+                # the line must BE an object store (both layouts:
+                # a worktree repo's store lives at ROOT/.git/
+                # objects, a bare repo's at ROOT/objects — the
+                # S30-105b probe's find: demanding the bare
+                # layout rejected every worktree source)
+                if p.name != "objects" or not p.is_dir():
+                    continue
+                root = p.parent
+                if root.name == ".git":
+                    root = root.parent       # the worktree
+                    #                       # layout's repo root
+                out.append(str(root))
+            break
+        return out
 
     def _maybe_run_counterfactual(self, plan, position, st,
                                   upstream, base, sel) -> None:
@@ -14968,6 +15343,12 @@ class Orchestrator:
                     dmap=_dmap, lookahead=_ev, remaining=_remaining)
                 if _dry_run_skipped:
                     _fc.unknown_reasons.append(_dry_run_skipped)
+                # S30-102: the label stashed for the scheduler's
+                # advisory seat (the consumption half of the
+                # registration); a failed forecast block leaves no
+                # stash and the advisory reads UNKNOWN (the honest
+                # default, never a silent LOW)
+                self._series_forecast_label = _fc.label
                 self.journal.emit(
                     "series_forecast",
                     {"label": _fc.label, "basis": _fc.basis,
@@ -14992,6 +15373,62 @@ class Orchestrator:
                         step_index=self.step)
                 except Exception:  # noqa: BLE001
                     pass
+            # S30-97: THE M14-5 COMPOSITION, SLICE 1 — the
+            # recovery loop's SIBLING EVIDENCE (the same
+            # transformation the stopped commit performs at its
+            # other sites — the exact-pair fuel S30-96 proved
+            # plentiful). OBSERVABLE, NEVER-BLOCKING, counts only
+            # on the event; the full material is stashed for the
+            # on-demand generation seam (slice 2). Runs BEFORE the
+            # choice-points gate: it is independent evidence and
+            # lands even when the loop declines.
+            self._maybe_mine_sibling_evidence(plan, position, st)
+            # S30-102: THE SCHEDULER'S ADVISORY (the M14-4
+            # consumption half) — the registered metadata (the
+            # forecast label; the sibling tier) becomes the
+            # scheduler's preparation disciplines, journaled as
+            # PURE METADATA: never a gate, never a rank, never a
+            # waived validation
+            try:
+                from capybase.forecast import UNKNOWN as _UNK
+                from capybase.scheduler_advisory import (
+                    scheduler_advisory,
+                )
+                from capybase.sibling_evidence import TIER_ABSTAIN
+                _tier = getattr(self, "_series_sibling_plan",
+                                None)
+                _adv = scheduler_advisory(
+                    forecast_label=getattr(
+                        self, "_series_forecast_label", _UNK),
+                    sibling_tier=_tier.support_tier_label
+                    if _tier is not None else "",
+                    remaining=len(plan.commits) - 1 - position)
+                self._scheduler_advisory = _adv
+                self.journal.emit(
+                    "series_scheduler_advisory",
+                    {"forecast_label": _adv.forecast_label,
+                     "sibling_tier": _adv.sibling_tier
+                     or TIER_ABSTAIN,
+                     "remaining": _adv.remaining,
+                     "budget_reservation":
+                         _adv.budget_reservation,
+                     "prefetch_remaining":
+                         _adv.prefetch_remaining,
+                     "front_load": _adv.front_load},
+                    step_index=self.step)
+            except Exception as exc:  # noqa: BLE001 — metadata
+                try:
+                    self.journal.emit(
+                        "series_recovery_error",
+                        {"error": f"scheduler advisory: "
+                                  f"{type(exc).__name__}: "
+                                  f"{str(exc)[:140]}"},
+                        step_index=self.step)
+                except Exception:  # noqa: BLE001
+                    pass
+            # S30-105: THE PREFETCH EXECUTION (the advisory's
+            # first ACTING consumer — the caches-warm discipline)
+            self._maybe_execute_prefetch(plan, position)
             store = getattr(self.journal, "series_choice_points",
                             None)
             points = list(store.points()) if store is not None else []

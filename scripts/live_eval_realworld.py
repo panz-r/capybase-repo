@@ -1811,6 +1811,11 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # S30-86: the counterfactual probe's seat armed (a within-
     # horizon origin's stored alternative realized in the fork).
     cfg.future.enable_speculative_probe = True
+    # S30-99: the M13-15 on-demand generation armed (the M14-5
+    # slice-2 composition's live surface — the sibling evidence
+    # block rides the ask; the engine's cost rides the existing
+    # EF+ budget seam)
+    cfg.future.enable_on_demand_generation = True
     # Output token cap proportional to conflict size: a 3-line conflict doesn't
     # need 8K tokens of generation headroom (the model would hallucinate
     # boilerplate, wasting time on the slow endpoint). Cap at 16× the conflict's
