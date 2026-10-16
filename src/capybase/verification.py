@@ -3940,6 +3940,56 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
 
 
 
+def _try_cross_file_includes(whole: str, error_msg: str,
+                             repo_root, path: str) -> "str | None":
+    """M12-7 slice 4 (S30-110): THE MULTI-FILE INCLUDE RUNG — the
+    13-case territory the S30-106b census measured: the member is
+    in NO side (the inject rung declined) but IS in the repo.
+    ERROR-DRIVEN (the not-declared diagnostic names the symbol —
+    the closed gcc/clang shapes) and REPO-SOURCED (locate_member
+    over the WORKTREE — the built prefix is checked out; the
+    conflict file's own hits excluded as the premise): the
+    cross-file plan's INCLUDE rows applied as include inserts
+    (apply_include_rows). ONE SYMBOL PER FIRE — the ladder's law:
+    the re-gate's next error drives the next rung. None when any
+    precondition fails (no diagnostic, no repo, no located
+    definition, nothing to insert)."""
+    if not repo_root:
+        return None
+    import re as _rx
+    sym = ""
+    for shape in (
+            r"'(\w+)' was not declared in this scope",
+            r"use of undeclared identifier '(\w+)'",
+            r"'(\w+)' does not name a type",
+            r"unknown type name '(\w+)'"):
+        m = _rx.search(shape, error_msg or "")
+        if m:
+            sym = m.group(1)
+            break
+    if not sym:
+        return None
+    from capybase.member_lookup import (
+        ACTION_INCLUDE,
+        ROLE_DEFINITION,
+        apply_include_rows,
+        cross_file_plan,
+        locate_member,
+    )
+    try:
+        loc = locate_member(repo_root, "", sym,
+                            conflict_path=path, max_files=20)
+        if not loc.definitions:
+            return None
+        plan = cross_file_plan(loc, whole)
+        headers = [r.header for r in plan.rows
+                   if r.role == ROLE_DEFINITION
+                   and r.action == ACTION_INCLUDE]
+        return apply_include_rows(whole, headers)
+    except Exception:  # noqa: BLE001 — the rung declines
+        return None
+
+
 def _try_adapt_member_receiver(whole: str, error_msg: str, sides):
     """M12-7 (S30-51): the receiver-adaptation rung — the 0126/0130
     class resolved by the answer key: the build error names
@@ -7869,6 +7919,18 @@ class VerificationEngine:
                         if _mem is not None and _ladder_reparse(_mem):
                             _ladder_clear(
                                 _mem, "cross_tu_member_injected")
+                    if not syntax_ok:
+                        # M12-7 slice 4 (S30-110): THE MULTI-FILE
+                        # INCLUDE RUNG — the member in NO side but
+                        # IN THE REPO (the 13-case census
+                        # territory): the located definition
+                        # headers inserted, re-verified.
+                        _xfile = _try_cross_file_includes(
+                            whole, msg or "", repo_root, path)
+                        if _xfile is not None \
+                                and _ladder_reparse(_xfile):
+                            _ladder_clear(
+                                _xfile, "cross_file_includes_added")
                     if not syntax_ok:
                         # M12-7 (S30-51): THE RECEIVER-ADAPTATION RUNG —
                         # the 0126/0130 class: the member is declared
