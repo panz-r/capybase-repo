@@ -278,3 +278,95 @@ def test_admission_over_trajectory_the_composition():
     # the local verdict outranks (the law's seat, unchanged)
     from capybase.backward_feed import admit_candidate
     assert admit_candidate(False, []).locally_valid is False
+
+
+def test_admission_rename_aware_maintains():
+    """S30-117: THE RENAME-AWARE MAINTAINS MAP — a path constraint
+    is maintained through any of the entity's recorded rename
+    identities: the direct link (old named, new touched), the
+    TRANSITIVE chain (a->b->c), the BACKWARD direction (a new name
+    constrained, an early trajectory step touching the pre-rename
+    name), the cycle guard, and NO false rescue (a rename to an
+    untouched name maintains nothing)."""
+    from capybase.backward_feed import (
+        ADMITTED,
+        ELIMINATED,
+        admission_over_trajectory,
+    )
+    from capybase.series_counterexample import SeriesCounterexample
+
+    cx = SeriesCounterexample(
+        originating_commit="abcd1234", failure_family="esc",
+        witness="w", implicated_regions=["src/old.py"],
+        implicated_symbols=[]).finalize()
+    # the direct link: the trajectory touched only the NEW name
+    a = admission_over_trajectory(
+        cx, {"src/new.py"}, renames={"src/old.py": "src/new.py"})
+    assert a.decision == ADMITTED
+    # WITHOUT the links: the conservative elimination stands (the
+    # pre-S30-117 behavior, the contrast pin)
+    b = admission_over_trajectory(cx, {"src/new.py"})
+    assert b.decision == ELIMINATED
+    # the TRANSITIVE chain across commits (a->b, then b->c)
+    c = admission_over_trajectory(
+        cx, {"src/c.py"},
+        renames={"src/a.py": "src/b.py", "src/b.py": "src/c.py"})
+    assert c.decision == ELIMINATED       # old.py is not in this chain
+    cx2 = SeriesCounterexample(
+        originating_commit="abcd1234", failure_family="esc",
+        witness="w", implicated_regions=["src/a.py"],
+        implicated_symbols=[]).finalize()
+    d = admission_over_trajectory(
+        cx2, {"src/c.py"},
+        renames={"src/a.py": "src/b.py", "src/b.py": "src/c.py"})
+    assert d.decision == ADMITTED
+    # the BACKWARD direction: the constraint names the CURRENT
+    # name, an early trajectory step touched the pre-rename name
+    # (S30-117b: the previous form of this pin constrained and
+    # touched the SAME name — trivially maintained, the reverse
+    # walk never exercised; this is the effective shape)
+    cx_new = SeriesCounterexample(
+        originating_commit="abcd1234", failure_family="esc",
+        witness="w", implicated_regions=["src/new.py"],
+        implicated_symbols=[]).finalize()
+    e = admission_over_trajectory(
+        cx_new, {"src/old.py"}, renames={"src/old.py": "src/new.py"})
+    assert e.decision == ADMITTED
+    e0 = admission_over_trajectory(cx_new, {"src/old.py"})
+    assert e0.decision == ELIMINATED
+    # NO false rescue: a rename to an untouched name maintains
+    # nothing (the link is evidence, not a pass)
+    f = admission_over_trajectory(
+        cx, {"other.rs"}, renames={"src/old.py": "src/new.py"})
+    assert f.decision == ELIMINATED
+    # the cycle guard terminates (a pathological self-looping map)
+    admission_over_trajectory(
+        cx, {"x.py"}, renames={"x.py": "y.py", "y.py": "x.py"})
+
+
+def test_series_rename_links_the_composition():
+    """S30-117b: THE GATE'S EVIDENCE COMPOSER — the plan's rename
+    links composed over EVERY commit (the identity evolution is a
+    series fact: a rename recorded in a commit OUTSIDE the
+    trajectory still composes — the constraint's origin can
+    predate the renaming step); later links win on a repeated old
+    name (a pathological double-rename of one old path); an empty
+    plan composes empty."""
+    from types import SimpleNamespace as NS
+    from capybase.backward_feed import series_rename_links
+    plan = NS(commits=[
+        NS(renames={"a.py": "b.py"}),
+        NS(renames={}),                       # a rename-less commit
+        NS(renames={"b.py": "c.py"}),         # NOT in any trajectory
+    ])
+    assert series_rename_links(plan) == {
+        "a.py": "b.py", "b.py": "c.py"}
+    # the repeated-old-name overwrite (last wins — pathological,
+    # evidence-only; the walk can never invent a pass)
+    plan2 = NS(commits=[
+        NS(renames={"a.py": "b.py"}),
+        NS(renames={"a.py": "z.py"}),
+    ])
+    assert series_rename_links(plan2) == {"a.py": "z.py"}
+    assert series_rename_links(NS(commits=[])) == {}
+    assert series_rename_links(NS()) == {}    # a plan without commits

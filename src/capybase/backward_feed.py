@@ -255,9 +255,26 @@ def sibling_evidence_block(evidence) -> "tuple[str, dict]":
     return "\n\n".join([_SIBLING_HEADER, *parts]), counts
 
 
+def series_rename_links(plan) -> dict:
+    """S30-117: THE GATE'S RENAME-EVIDENCE COMPOSER — the plan's
+    recorded identity links (old -> new) composed over EVERY
+    commit, not the trajectory's steps alone: the file-identity
+    evolution is a SERIES fact (a constraint may name a
+    pre-rename path regardless of which step renamed it, and the
+    counterexample's origin can predate the renaming commit).
+    The same immutable evidence class as the plan's file lists.
+    An over-inclusive link is harmless — a linked name absent
+    from touched_files maintains nothing."""
+    links: dict = {}
+    for cf in getattr(plan, "commits", ()) or ():
+        links.update(getattr(cf, "renames", {}) or {})
+    return links
+
+
 def admission_over_trajectory(counterexample, touched_files,
                                texts=None,
-                               local_verdict: bool = True
+                               local_verdict: bool = True,
+                               renames: "dict[str, str] | None" = None,
                                ) -> SpeculativeAdmission:
     """M13-15's ADMISSION GATE, COMPOSED (S30-112 — the registered
     composition): the counterexample's constraints checked over a
@@ -266,13 +283,40 @@ def admission_over_trajectory(counterexample, touched_files,
     PATH-like region entity is maintained iff the trajectory
     demonstrably touched that path (touched_files — the plan's
     file lists, the same evidence class the dependency map
-    uses); a SYMBOL entity needs TEXT evidence (its name
-    word-matching in a touched file's text) and FAILS CLOSED
-    without it (texts None — an absent map entry is NOT
-    maintained, never a silent pass). The local verdict is the
-    CALLER's (the probe's own structural precondition) — the
-    gate never flips it."""
+    uses) — RENAME-AWARE since S30-117: an entity is also
+    maintained through any of its recorded rename identities
+    (the plan's old->new links, walked BOTH directions and
+    transitively — a constraint may name a pre-rename path
+    while the trajectory touched only its current name, or an
+    early trajectory step touched a pre-rename name); a SYMBOL
+    entity needs TEXT evidence (its name word-matching in a
+    touched file's text) and FAILS CLOSED without it (texts
+    None — an absent map entry is NOT maintained, never a
+    silent pass). The local verdict is the CALLER's (the
+    probe's own structural precondition) — the gate never
+    flips it."""
     import re as _re
+
+    def _identities(entity: str) -> set:
+        """The entity's known file identities: itself plus every
+        name linked through the recorded rename chain — forward
+        (old -> new) and backward. A bounded, cycle-guarded walk
+        (S30-117; the links are the plan's immutable facts, the
+        same evidence class as the file lists)."""
+        names = {entity}
+        if not renames:
+            return names
+        rev = {v: k for k, v in renames.items()}
+        for links in (renames, rev):
+            cur = entity
+            for _ in range(8):
+                nxt = links.get(cur)
+                if not nxt or nxt in names:
+                    break
+                names.add(nxt)
+                cur = nxt
+        return names
+
     constraints = derive_constraints(counterexample)
     maintains: dict = {}
     for c in constraints:
@@ -280,7 +324,8 @@ def admission_over_trajectory(counterexample, touched_files,
         looks_path = ("/" in entity or entity.endswith(
             (".py", ".rs", ".c", ".h", ".hpp", ".cpp")))
         if looks_path:
-            maintains[entity] = entity in touched_files
+            maintains[entity] = any(
+                n in touched_files for n in _identities(entity))
         elif texts:
             pat = _re.compile(rf"\b{_re.escape(entity)}\b")
             maintains[entity] = any(

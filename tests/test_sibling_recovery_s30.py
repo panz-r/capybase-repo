@@ -1209,6 +1209,9 @@ def test_the_admission_gate_admits_the_generated_adoption(
     assert len(adm) == 1
     assert adm[0]["decision"] == "admitted"
     assert adm[0]["violations"] == 0
+    # S30-117: the rename links ride the event (none recorded in
+    # this fixture — the count is the auditable presence)
+    assert adm[0]["rename_links"] == 0
     ad = _events(orch, "series_adoption")
     assert ad and ad[0]["outcome"] == "adopted"
     assert ad[0]["admission"] == "admitted"
@@ -1239,7 +1242,8 @@ def test_the_admission_gate_eliminated_wiring(tmp_path,
         SpeculativeAdmission,
     )
 
-    def _eliminated(cx, touched, texts=None, local_verdict=True):
+    def _eliminated(cx, touched, texts=None, local_verdict=True,
+                    renames=None):
         return SpeculativeAdmission(
             locally_valid=True, eliminated=True,
             decision=ELIMINATED,

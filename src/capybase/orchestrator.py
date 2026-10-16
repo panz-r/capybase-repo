@@ -14480,20 +14480,32 @@ class Orchestrator:
         if cx is not None:
             from capybase.backward_feed import (
                 admission_over_trajectory,
+                series_rename_links,
             )
             traj_files = set()
             for sha, _valid in out.steps:
                 i = _pos.get(sha)
                 if i is not None:
                     traj_files.update(plan.commits[i].files)
+            # S30-117: THE RENAME-AWARE MAINTAINS MAP — the plan's
+            # composed identity links (series_rename_links: every
+            # commit's rename facts — the file-identity evolution
+            # is a SERIES fact, not the trajectory's: a constraint
+            # may name a pre-rename path while the trajectory
+            # touched only its current name). The same immutable
+            # evidence class as the file lists; walked both
+            # directions in the gate, bounded and cycle-guarded.
+            series_renames = series_rename_links(plan)
             admission = admission_over_trajectory(
-                cx, traj_files, local_verdict=True)
+                cx, traj_files, local_verdict=True,
+                renames=series_renames or None)
             self.journal.emit(
                 "series_admission",
                 {"counterexample_id": cx.counterexample_id,
                  "decision": admission.decision,
                  "violations": len(admission.violations),
-                 "trajectory_paths": len(traj_files)},
+                 "trajectory_paths": len(traj_files),
+                 "rename_links": len(series_renames)},
                 step_index=self.step)
             if admission.eliminated:
                 try:
