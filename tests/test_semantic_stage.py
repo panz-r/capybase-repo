@@ -95,10 +95,18 @@ def _events(report) -> list:
 
 
 def _count_objects(repo: Path) -> str:
-    return subprocess.run(
+    out = subprocess.run(
         ["git", "-C", str(repo), "count-objects", "-v"],
         capture_output=True, text=True,
         check=True).stdout
+    # S30-130b: the size line is filesystem-block quantization
+    # (tmpfs pages vs zfs blocks — the basetemp relocation exposed
+    # it); the ZERO-GROWTH claim is about OBJECTS, so normalize
+    # the byte-size fields out of the comparison
+    return "\n".join(
+        ln for ln in out.splitlines()
+        if not ln.startswith(("size:", "size-pack:",
+                              "garbage-size:")))
 
 
 def test_the_shadow_pass_on_a_live_flow(tmp_path):

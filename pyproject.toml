@@ -63,7 +63,15 @@ capybase = ["policy_snapshot_shipped.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+# S30-130b: pytest's fixture scratch relocated OFF the /tmp
+# tmpfs — one full gate costs ~130k inodes there (the S30-130
+# finding: the session's own accumulated fixtures were the
+# consumer behind the preflight's 56k-inode refusal; /tmp hit
+# 100% twice in earlier sprints). /var/tmp is the root zfs
+# dataset (2.0e9 free inodes). The pytest-N numbered-session
+# semantics are unchanged (concurrent sessions behave exactly as
+# under the default parent).
+addopts = "-ra --basetemp=/var/tmp/capybase-pytest"
 
 # NOTE: runtime configuration (model, policy, tests, validation, journal, future)
 # lives in capybase.toml, not here. pyproject.toml is packaging metadata only.
