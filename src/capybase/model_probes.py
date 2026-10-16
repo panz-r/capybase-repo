@@ -78,6 +78,25 @@ def build_proposal_prompt(surface: ChangedSurface, *,
             f"{max_proposals!r}")
     surface_json = json.dumps(surface.to_dict(),
                               sort_keys=True, indent=1)
+    # S30-119: THE EMBEDDED-DELIMITER BELT (the S30-98b law's last
+    # un-belted wrap seam): json.dumps passes '<' through raw, so a
+    # repo-derived surface value embedding the END delimiter would
+    # close the untrusted region early — everything after it reads
+    # as trusted instructions. Every '<' in SERIALIZED JSON sits
+    # inside a string literal (JSON structure has none), so
+    # replacing it with its \u003c escape removes both delimiters'
+    # raw forms from the wire while the JSON still decodes to the
+    # identical value.
+    surface_json = surface_json.replace("<", "\\u003c")
+    # S30-119: the entity rides OUTSIDE the wrap (the trusted
+    # region) and is repo-derived — only a single-line, short,
+    # delimiter- and quote-free label is interpolated verbatim;
+    # anything else degrades to the generic phrase (never raw
+    # multi-line text in the trusted region)
+    _ent = surface.entity
+    _label = (_ent if _ent and len(_ent) <= 80
+              and not any(c in _ent for c in "\n\r<\"'") else None)
+    _entity_phrase = f" {_label!r}" if _label else ""
     return "\n".join([
         "You are proposing test inputs for a behavioral "
         "comparison. Four versions of a code base exist",
@@ -94,8 +113,8 @@ def build_proposal_prompt(surface: ChangedSurface, *,
         _UNTRUSTED_END,
         "",
         f"Propose up to {max_proposals} input values most "
-        "likely to DISTINGUISH the versions of the entity "
-        f"{surface.entity!r} — boundary shapes, edge cases, "
+        "likely to DISTINGUISH the versions of the entity"
+        f"{_entity_phrase} — boundary shapes, edge cases, "
         "values the changed",
         "regions would treat differently. Respond with "
         "STRICT JSON only, no prose, no code fences:",
