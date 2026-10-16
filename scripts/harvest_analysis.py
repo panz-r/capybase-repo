@@ -866,10 +866,130 @@ def render_report(a: dict) -> str:
     return "\n".join(L) + "\n"
 
 
+def fold_paired_intersection(s29_rows, corpus_dir) -> dict:
+    """S30-9's THE PAIRED-INTERSECTION MODE (S30-125, built ahead
+    of the harvest): the s29 run's case set vs the CURRENT v2
+    corpus over STABLE IDS — the three named denominators (the
+    s29 run | the intersection | the v2 total), every v2 case's
+    STRATUM (paired | first_exposure — the v2-only cases are a
+    SEPARATE first-exposure stratum, never folded into the paired
+    verdicts), the paired stratum's s29 BASELINE joined (verdict
+    and similarity distributions — the numbers the eventual s30
+    results compare against on the same keys), and the s29-only
+    cases named (the corpus evolved between snapshots — they
+    leave every denominator, never silently)."""
+    s29 = {}
+    duplicates = 0
+    for row in s29_rows or []:
+        cid = row.get("case_id") or row.get("id")
+        if cid:
+            if cid in s29:
+                duplicates += 1    # the LAST row wins; counted,
+                #                   # never silent (S30-125b)
+            s29[cid] = row
+    # the case-shape guard (S30-125b): only <dataset>-<digits>
+    # stems count — a stray index/manifest json in the corpus dir
+    # must never inflate the v2 denominator
+    import re as _re
+    v2 = sorted(
+        p.stem for p in Path(corpus_dir).glob("*.json")
+        if _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*-\d+", p.stem))
+    inter = sorted(set(s29) & set(v2))
+    s29_only = sorted(set(s29) - set(v2))
+    first_exposure = sorted(set(v2) - set(s29))
+
+    def _ds(cid: str) -> str:
+        return cid.rsplit("-", 1)[0]
+
+    def _per_ds(ids):
+        out = {}
+        for cid in ids:
+            out[_ds(cid)] = out.get(_ds(cid), 0) + 1
+        return dict(sorted(out.items()))
+
+    verdicts = {}
+    sims = []
+    for cid in inter:
+        row = s29[cid]
+        v = row.get("verdict") or "MISSING"
+        verdicts[v] = verdicts.get(v, 0) + 1
+        mo = row.get("matches_oracle")
+        if isinstance(mo, (int, float)):
+            sims.append(float(mo))
+    return {
+        "mode": "paired_intersection",
+        "denominators": {
+            "s29_run": len(s29),
+            "intersection": len(inter),
+            "v2_total": len(v2),
+            "s29_only": len(s29_only),
+            "s29_duplicate_rows": duplicates,
+        },
+        "strata_counts": {
+            "paired": len(inter),
+            "first_exposure": len(first_exposure),
+        },
+        "strata_per_dataset": {
+            "paired": _per_ds(inter),
+            "first_exposure": _per_ds(first_exposure),
+        },
+        "paired_baseline": {
+            "n": len(inter),
+            "verdicts": dict(sorted(verdicts.items())),
+            "mean_matches_oracle": (
+                round(sum(sims) / len(sims), 4) if sims else None),
+        },
+        "s29_only_ids": s29_only,
+        "first_exposure_ids": first_exposure,
+    }
+
+
+def render_paired_intersection(pa: dict) -> str:
+    d = pa["denominators"]
+    lines = [
+        "THE PAIRED-INTERSECTION MODE (S30-9's measurement "
+        "contract, S30-125)",
+    ]
+    if pa.get("corpus_manifest"):
+        lines.append(
+            f"  corpus manifest  {pa['corpus_manifest']}"
+            "   (verified against the corpus — no drift)")
+    lines += [
+        f"  s29-run        {d['s29_run']:6}",
+        f"  intersection   {d['intersection']:6}"
+        "   (the PAIRED stratum — the only comparable rows)",
+        f"  v2-total       {d['v2_total']:6}"
+        "   (the next harvest's denominator)",
+        f"  s29-only       {d['s29_only']:6}"
+        "   (left the corpus — named below, never silently)",
+        "",
+        "THE FIRST-EXPOSURE STRATUM (v2-only — never folded into"
+        " the paired verdicts):",
+    ]
+    for ds, n in pa["strata_per_dataset"][
+            "first_exposure"].items():
+        lines.append(f"  {ds:28} {n:5}")
+    b = pa["paired_baseline"]
+    lines += [
+        "",
+        f"THE PAIRED BASELINE (s29 over the intersection, n="
+        f"{b['n']}):",
+        f"  verdicts: {b['verdicts']}",
+        f"  mean matches_oracle: {b['mean_matches_oracle']}",
+    ]
+    if pa["s29_only_ids"]:
+        shown = ", ".join(pa["s29_only_ids"][:12])
+        more = "" if len(pa["s29_only_ids"]) <= 12 else \
+            f" (+{len(pa['s29_only_ids']) - 12} more)"
+        lines.append(
+            f"  s29-only cases: {shown}{more}")
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="the s29-closeout harvest analysis fold")
-    ap.add_argument("root", type=Path,
+    ap.add_argument("root", type=Path, nargs="?", default=None,
                     help="the harvest root (flights/, results.json, "
                          "v2-snapshot.json)")
     ap.add_argument("--json", type=Path, default=None,
@@ -878,7 +998,55 @@ def main() -> int:
                     help="the snapshot for the correctly-keyed "
                          "replay check (default: the root's "
                          "v2-snapshot.json)")
+    ap.add_argument("--paired-intersection", type=Path,
+                    default=None,
+                    help="S30-9's measurement contract: an s29 "
+                         "results manifest; computes the three "
+                         "denominators (s29-run | intersection | "
+                         "v2-total) and the strata over the "
+                         "current v2 corpus instead of the "
+                         "closeout fold")
+    ap.add_argument("--corpus-dir", type=Path,
+                    default=Path(__file__).resolve().parents[1]
+                    / "extracted-testdata" / "realworld",
+                    help="the v2 corpus dir (stable-ID json "
+                         "stems)")
+    ap.add_argument("--v2-manifest", type=Path, default=None,
+                    help="S30-126: the corpus manifest — verifies "
+                         "the on-disk corpus against it (drift is "
+                         "a NAMED refusal) and carries the STAMP "
+                         "on the report")
     args = ap.parse_args()
+    if args.paired_intersection is not None:
+        rows = json.loads(
+            args.paired_intersection.read_text())
+        stamp = ""
+        if args.v2_manifest is not None:
+            from corpus_manifest import (
+                manifest_stamp as _stamp,
+                verify_corpus_manifest as _verify,
+            )
+            saved = json.loads(
+                args.v2_manifest.read_text())
+            drift = _verify(saved, args.corpus_dir)
+            if drift:
+                sys.stderr.write(
+                    f"corpus DRIFT vs the manifest "
+                    f"({len(drift)}):\n  "
+                    + "\n  ".join(drift[:20]) + "\n")
+                return 1
+            stamp = _stamp(saved)
+        pa = fold_paired_intersection(rows, args.corpus_dir)
+        pa["corpus_manifest"] = stamp
+        if args.json:
+            args.json.write_text(json.dumps(
+                pa, sort_keys=True, separators=(",", ":"),
+                allow_nan=False) + "\n")
+        sys.stdout.write(render_paired_intersection(pa))
+        return 0
+    if args.root is None:
+        ap.error("either a harvest root or "
+                 "--paired-intersection is required")
     keyed = None
     if args.snapshot is not None:
         keyed = (json.loads(args.snapshot.read_text()),

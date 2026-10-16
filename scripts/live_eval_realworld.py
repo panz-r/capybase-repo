@@ -103,6 +103,37 @@ from capybase.verification import (  # noqa: E402
 
 TESTDATA = Path(__file__).resolve().parent.parent / "extracted-testdata" / "realworld"
 
+# S30-127: THE CORPUS STAMP's module state (set once at startup
+# by init_corpus_stamping; empty until then)
+_CORPUS_STAMP = ""
+_CASE_FINGERPRINTS: dict = {}
+
+
+def init_corpus_stamping(corpus_dir=None) -> str:
+    """S30-127: build the corpus manifest at RUN START and hold
+    the stamp + per-case fingerprints. FAIL-FAST: a corrupt case
+    file is the NAMED REFUSAL here (corpus_manifest's law), not
+    a discovery at analysis time after a 30-hour run. Returns
+    the stamp."""
+    global _CORPUS_STAMP, _CASE_FINGERPRINTS
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from corpus_manifest import (
+        build_corpus_manifest, manifest_stamp)
+    m = build_corpus_manifest(
+        corpus_dir or TESTDATA, "v2")
+    _CORPUS_STAMP = manifest_stamp(m)
+    _CASE_FINGERPRINTS = {
+        c["id"]: c["fingerprint"] for c in m["cases"]}
+    return _CORPUS_STAMP
+
+
+def _stamp_row(res) -> None:
+    """S30-127: stamp one results row (the manifest + the case's
+    content fingerprint) at every construction site."""
+    res.corpus_manifest = _CORPUS_STAMP
+    res.case_fingerprint = _CASE_FINGERPRINTS.get(res.id, "")
+    return res
+
 #: Minimum oracle similarity for PASS. Configurable via env var for
 #: autonomous operation (where a compiling merge that preserves both
 #: sides' intent is a success even below 0.95). Default 0.90.
@@ -556,6 +587,14 @@ class CaseResult:
     id: str
     language: str
     dataset: str
+    # S30-127: THE CORPUS STAMP (S30-9's contract) — every row
+    # carries the corpus manifest stamp and its case's content
+    # fingerprint (the paired-intersection join verifies case
+    # identity by fingerprint, closing the id-stability trust
+    # boundary). Defaults "" — rows from a pre-stamp run (resume)
+    # carry no stamp, visibly.
+    corpus_manifest: str = ""
+    case_fingerprint: str = ""
     escalated: bool = False
     # S28-161: None = the check never ran (exception paths, harness
     # crashes). The verdict chain MUST distinguish that from a failed
@@ -3791,7 +3830,8 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     (the pre-D3 behavior, for non-timeout callers).
     ``crate_source``: when provided, the full crate tree at merge_sha is
     extracted into the temp repo so cargo check can run."""
-    res = CaseResult(id=case.id, language=case.language, dataset=case.dataset)
+    res = _stamp_row(CaseResult(
+        id=case.id, language=case.language, dataset=case.dataset))
     res.conflict_region_count = case.marker_original.count("<<<<<<<")
     t0 = time.time()
     # Sprint-20 S20.2: a case already classified toolchain-era by an
@@ -4554,6 +4594,14 @@ def main():
     if flights_dir is not None:
         flights_dir.mkdir(parents=True, exist_ok=True)
 
+    # S30-127: FAIL-FAST the corpus — a corrupt case refuses at
+    # startup (the named error), never discovered post-run
+    try:
+        _stamp = init_corpus_stamping()
+        print(f"corpus manifest {_stamp} (verified at startup)")
+    except ValueError as exc:
+        print(f"!! CORPUS REFUSED: {exc}", file=sys.stderr)
+        return 2
     dropped: list[str] = []
     cases = load_cases(limit=args.limit, lang=args.lang, case_ids=args.case,
                        dropped_ids=dropped)
@@ -4733,11 +4781,11 @@ def main():
                     _res.model_involved = _counting.calls > 0
                     _holder.append(_res)
                 except Exception as exc:
-                    _res = CaseResult(
+                    _res = _stamp_row(CaseResult(
                         id=case.id, language=case.language, dataset=case.dataset,
                         escalated=True,
                         conflict_region_count=case.marker_original.count("<<<<<<<"),
-                        reason=f"harness error: {type(exc).__name__}: {str(exc)[:250]}")
+                        reason=f"harness error: {type(exc).__name__}: {str(exc)[:250]}"))
                     _res.model_involved = _counting.calls > 0
                     _holder.append(_res)
 
@@ -4775,11 +4823,11 @@ def main():
                         f"case timeout after {args.case_timeout}s "
                         "(engine accepted; post-resolution scoring exceeded "
                         "the wall)")
-                _trow = CaseResult(
+                _trow = _stamp_row(CaseResult(
                     id=case.id, language=case.language, dataset=case.dataset,
                     escalated=True,
                     conflict_region_count=case.marker_original.count("<<<<<<<"),
-                    reason=_timeout_reason)
+                    reason=_timeout_reason))
                 # S28-169: the timeout path returned a fresh result with
                 # elapsed=0.0 — 8 s28 TIMEOUT_CAPABILITY rows carry no wall
                 # time, blinding the throughput analysis to exactly the
