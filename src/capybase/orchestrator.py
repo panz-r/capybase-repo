@@ -5947,6 +5947,56 @@ def _boundary_suffix_overlap_len(
     return 0
 
 
+def _boundary_windowed_overlap_len(
+    context_lines: list[str], candidate_lines: list[str]
+) -> int:
+    """The largest k for which the FIRST k candidate lines equal ANY
+    contiguous k-line sub-run of the context window (after conservative
+    normalization).
+
+    S30-170: generalizes :func:`_boundary_overlap_len` beyond flush-adjacency.
+    The strict probe requires the echoed head to abut the span edge (the k
+    context lines ENDING at the edge); cython-0054's echo skipped the flush
+    lines — comments sat directly above the span — so the adjacent probe
+    returned 0 while a real echo sat one line further out. Here the head may
+    match any contiguous sub-run of the K-line window; flush-adjacency is the
+    ``j == len(context) - k`` special case. Longest k wins; first-found j on
+    ties. Still conservative per-line: rstrip-only normalization means an
+    indentation or token difference never matches.
+    """
+    n = min(len(context_lines), len(candidate_lines))
+    for k in range(n, 0, -1):
+        cand_slice = [_normalize_line_for_overlap(l) for l in candidate_lines[:k]]
+        for j in range(len(context_lines) - k + 1):
+            ctx_slice = [
+                _normalize_line_for_overlap(l) for l in context_lines[j:j + k]
+            ]
+            if ctx_slice == cand_slice:
+                return k
+    return 0
+
+
+def _boundary_windowed_suffix_overlap_len(
+    candidate_lines: list[str], context_lines: list[str]
+) -> int:
+    """The largest k for which the LAST k candidate lines equal ANY
+    contiguous k-line sub-run of the context window.
+
+    The right-boundary mirror of :func:`_boundary_windowed_overlap_len`
+    (windowed counterpart to :func:`_boundary_suffix_overlap_len`; empty
+    context lines are skipped for the same spurious-``""`` reason).
+    """
+    ctx = [l for l in context_lines if l.strip()] if context_lines else []
+    n = min(len(ctx), len(candidate_lines))
+    for k in range(n, 0, -1):
+        cand_slice = [_normalize_line_for_overlap(l) for l in candidate_lines[-k:]]
+        for j in range(len(ctx) - k + 1):
+            ctx_slice = [_normalize_line_for_overlap(l) for l in ctx[j:j + k]]
+            if ctx_slice == cand_slice:
+                return k
+    return 0
+
+
 def _overlap_is_actionable(overlap_lines: list[str]) -> bool:
     """Whether a detected overlap is strong enough to authorize a strip.
 
@@ -6196,7 +6246,7 @@ def _strip_boundary_echo(
     diagnostics dict carries ``variant`` / ``left_overlap`` / ``right_overlap``
     for causal-attribution journaling.
 
-    Shared by both call sites:
+    Shared by three call sites:
       - the whole-file repair loop (``_try_boundary_echo_strip``), which runs
         after a candidate passes per-unit validation but fails whole-file
         composition;
@@ -6204,7 +6254,17 @@ def _strip_boundary_echo(
         which runs BEFORE per-unit syntax validation so a wrapping echo that
         would cause a parse failure is caught before escalation (closing the
         reachability gap where such echoes previously spun until the retry
-        budget exhausted and escalated).
+        budget exhausted and escalated);
+      - the unit-gate rescue (``_try_unit_gate_echo_rescue``), which runs
+        AFTER a failed verify for ANY language (S30-170: the closure above is
+        rust/toml-gated, so python echo failures had no deterministic arm) —
+        the trim is a hypothesis the unit verify judges, accepted only on
+        pass.
+
+    S30-170: matching is WINDOWED — the echoed head/tail may equal any
+    contiguous sub-run of the K-line context window, not just the flush
+    lines (cython-0054's echo skipped the flush lines: comments sat directly
+    above the span). Flush-adjacency is the j=len(context)-k special case.
     """
     from capybase.verification import _brace_imbalance_line
     from capybase.adapters.parsers import splice_resolution
@@ -6218,8 +6278,11 @@ def _strip_boundary_echo(
     context_before = orig_lines[max(0, start - K):start] if start > 0 else []
     context_after = orig_lines[end + 1:end + 1 + K] if end + 1 < len(orig_lines) else []
 
-    left_k = _boundary_overlap_len(context_before, resolved_lines)
-    right_k = _boundary_suffix_overlap_len(resolved_lines, context_after) if context_after else 0
+    left_k = _boundary_windowed_overlap_len(context_before, resolved_lines)
+    right_k = (
+        _boundary_windowed_suffix_overlap_len(resolved_lines, context_after)
+        if context_after else 0
+    )
 
     left_actionable = left_k > 0 and _overlap_is_actionable(resolved_lines[:left_k])
     right_actionable = right_k > 0 and _overlap_is_actionable(resolved_lines[-right_k:])
@@ -23131,6 +23194,66 @@ class Orchestrator:
         except Exception:  # noqa: BLE001 — fallback is best-effort
             return None
 
+    def _try_unit_gate_echo_rescue(
+        self, unit: ConflictUnit, cand: CandidateResolution, validation,
+    ):
+        """S30-170: one deterministic echo-trim + re-verify at the unit gate.
+
+        A FAILED candidate whose head/tail echoes file context around the
+        marker span (windowed matching — cython-0054's echo skipped the flush
+        lines, comments sat directly above the span, leaving the worktree's
+        ``if needs_gc:`` block comments-only and every attempt dying at the
+        same IndentationError) gets one deterministic trim and a fresh unit
+        verify; accepted ONLY on pass. A re-fail keeps the original failure
+        honestly (the strip event is still journaled — the honest attempt).
+
+        Safety posture:
+          - failure-gated: a PASSING candidate is never touched;
+          - idempotent with the rust/toml pre-verify arm in
+            `_apply_deterministic_closure`: if the closure already stripped,
+            the matcher finds no echo left and this no-ops;
+          - cheap: a pure-text trim always, ONE extra verify only when an
+            echo-shaped trim is proposed (most failed candidates have no
+            echo → zero extra verifies).
+
+        Returns the accepted ``(cand, validation)`` on pass, else ``None``.
+        """
+        if validation.passed or unit.marker_span is None:
+            return None
+        if not cand.resolved_text:
+            return None
+        try:
+            echo = _strip_boundary_echo(
+                cand.resolved_text, unit.original_worktree_text,
+                unit.marker_span, unit.language,
+            )
+            if echo is None:
+                return None
+            echo_text, diag = echo
+            trial = cand.model_copy(update={
+                "resolved_text": echo_text,
+                "provenance": (cand.provenance or "plain_llm")
+                + "+boundary_echo_strip",
+            })
+            trial_val = self.verification.verify(unit, trial)
+            self._journal_validation(unit, trial, trial_val)
+            self.journal.emit(
+                "boundary_echo_strip",
+                {"candidate_id": cand.candidate_id,
+                 "unit_id": unit.unit_id,
+                 "variant": diag["variant"],
+                 "left_overlap": diag["left_overlap"],
+                 "right_overlap": diag["right_overlap"],
+                 "stage": "unit_gate_rescue",
+                 "rescue_passed": trial_val.passed},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id,
+            )
+            if trial_val.passed:
+                return trial, trial_val
+        except Exception:  # noqa: BLE001 — rescue is best-effort
+            pass
+        return None
+
     def _apply_deterministic_closure(
         self, unit: ConflictUnit, cand: CandidateResolution,
     ) -> CandidateResolution:
@@ -25877,6 +26000,17 @@ class Orchestrator:
             if not hasattr(outcome, "_attempt_hf_counts"):
                 outcome._attempt_hf_counts = []
             outcome._attempt_hf_counts.append(len(validation.hard_failures))
+            # S30-170: the unit-gate echo rescue — BEFORE P6b (the echo
+            # class is the cheaper, more specific hypothesis; the delimiter
+            # repair stays for what remains). Model-derived text only
+            # reaches this leg (structural/portfolio/SBCR candidates are
+            # deterministic and cannot echo); on accept, P6b's own
+            # `not validation.passed` gate skips naturally.
+            _echo_rescue = self._try_unit_gate_echo_rescue(
+                unit, cand, validation)
+            if _echo_rescue is not None:
+                cand, validation = _echo_rescue
+                outcome.validation = validation
             # P6b (s24 cycle-H): splice-level delimiter repair. The
             # candidate-level P6 check can't see context imbalances — a
             # candidate whose first line closes something opened BEFORE the

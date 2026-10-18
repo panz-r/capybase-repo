@@ -13,6 +13,8 @@ sees both hunks and their boundary instead of just one unit's ±5 lines.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from capybase.conflict_model import ConflictSide, ConflictUnit, CandidateResolution
 from capybase.orchestrator import (
     _resolved_buffer,
@@ -771,4 +773,295 @@ def test_boundary_echo_strip_keeps_marker_span_not_whole_file():
     assert u.unit_kind != "whole_file", (
         f"unit_kind must not be whole_file; got {u.unit_kind}"
     )
+
+
+# ---------------------------------------------------------------------------
+# S30-170: windowed sub-run matching (cython-0054's echo skipped the flush
+# lines — comments sat directly above the span, so the flush-adjacent probe
+# returned 0 while a real echo sat one line further out)
+# ---------------------------------------------------------------------------
+
+
+def test_windowed_matcher_finds_sub_run_echo_the_adjacent_probe_misses():
+    """The cython-0054 shape. The context window above the span ends with two
+    comment lines (flush-adjacent); the model echoed the `else:` / `if
+    needs_gc:` pair one line FURTHER OUT. The adjacent probe requires the
+    echo to end flush at the span edge — it returns 0. The windowed matcher
+    finds the 2-line sub-run at j=1."""
+    from capybase.orchestrator import (
+        _boundary_overlap_len, _boundary_windowed_overlap_len,
+        _strip_boundary_echo,
+    )
+    worktree = (
+        "    total = 0\n"                    # line 0
+        "    else:\n"                        # line 1 — the echoed pair, NOT flush
+        "        if needs_gc:\n"             # line 2 — (comments sit below)
+        "        # gc note one\n"            # line 3 — flush-adjacent lines
+        "        # gc note two\n"            # line 4
+        "<<<<<<< HEAD\n"                     # line 5 — span start
+        "    old_body()\n"                   # line 6
+        "=======\n"                          # line 7
+        "    new_body()\n"                   # line 8
+        ">>>>>>> feat\n"                     # line 9 — span end
+        "    return total\n"                 # line 10 — context after
+    )
+    context = worktree.split("\n")[0:5]
+    # The model's fragment: the echoed pair prefixed the real content.
+    resolved = (
+        "    else:\n"
+        "        if needs_gc:\n"
+        "    new_body()\n"
+    )
+    cand_lines = resolved.split("\n")
+    # The flush-adjacent probe misses (the echo does not abut the span edge):
+    assert _boundary_overlap_len(context, cand_lines) == 0
+    # The windowed matcher finds the 2-line sub-run (longest k, any j):
+    assert _boundary_windowed_overlap_len(context, cand_lines) == 2
+    # And the strip core now acts on it:
+    result = _strip_boundary_echo(resolved, worktree, (5, 9), "python")
+    assert result is not None, "the windowed matcher must catch the sub-run echo"
+    text, diag = result
+    assert not text.startswith("    else:")
+    assert "new_body()" in text  # the real content survives
+    assert diag["variant"] == "left"
+    assert diag["left_overlap"] == 2
+
+
+def test_windowed_matcher_agrees_with_adjacent_on_flush_echo():
+    """Flush-adjacency is the j=len(context)-k special case: when the echo
+    abuts the span edge, the windowed matcher returns the SAME k."""
+    from capybase.orchestrator import (
+        _boundary_overlap_len, _boundary_windowed_overlap_len,
+    )
+    context = ["mod a;", "fn foo() {"]
+    cand = ["fn foo() {", "    inner();", "}"]
+    assert _boundary_overlap_len(context, cand) == 1
+    assert _boundary_windowed_overlap_len(context, cand) == 1
+
+
+def test_windowed_matcher_declines_head_matching_nothing_in_window():
+    """A candidate whose head matches NO contiguous sub-run of the context
+    window declines — windowed does not weaken the exact-equality bar."""
+    from capybase.orchestrator import _strip_boundary_echo
+    worktree = (
+        "fn outer() {\n"
+        "<<<<<<< HEAD\n    old();\n=======\n    new();\n>>>>>>> feat\n"
+        "    other();\n}\n"
+    )
+    # Head shares vocabulary with the context but no exact line equality.
+    resolved = "    brand_new_thing();\n    new();"
+    assert _strip_boundary_echo(resolved, worktree, (1, 5), "rust") is None
+
+
+def test_windowed_matcher_right_side_sub_run_mirror():
+    """The right-boundary mirror: the candidate TAIL echoes a sub-run of the
+    after-context that does not start flush at the span's next line."""
+    from capybase.orchestrator import (
+        _boundary_suffix_overlap_len, _boundary_windowed_suffix_overlap_len,
+        _strip_boundary_echo,
+    )
+    worktree = (
+        "def run():\n"                      # line 0
+        "<<<<<<< HEAD\n"                    # line 1
+        "    old = 1\n"                     # line 2
+        "=======\n"                         # line 3
+        "    new = 2\n"                     # line 4
+        ">>>>>>> feat\n"                    # line 5
+        "    prepare()\n"                   # line 6 — flush line after span
+        "    # teardown note\n"             # line 7 — echoed sub-run starts here
+        "    return None\n"                 # line 8
+        "\n"                                # line 9
+    )
+    ctx_after = worktree.split("\n")[6:11]
+    # No trailing newline: a trailing "" after the echoed tail would mask it
+    # (candidate-side conservatism, same as the flush probe).
+    resolved = (
+        "    new = 2\n"
+        "    # teardown note\n"
+        "    return None"
+    )
+    cand_lines = resolved.split("\n")
+    # The flush probe requires the tail to equal ctx[:k] — it misses.
+    assert _boundary_suffix_overlap_len(cand_lines, ctx_after) == 0
+    assert _boundary_windowed_suffix_overlap_len(cand_lines, ctx_after) == 2
+    result = _strip_boundary_echo(resolved, worktree, (1, 5), "python")
+    assert result is not None
+    text, diag = result
+    assert not text.rstrip("\n").endswith("return None")
+    assert "new = 2" in text
+    assert diag["variant"] == "right"
+    assert diag["right_overlap"] == 2
+
+
+def test_windowed_matcher_declines_when_strip_empties_candidate():
+    """Safety decline under the windowed matcher: a candidate that is ONLY
+    the echoed sub-run strips to empty — declined (an empty result remains
+    a failure)."""
+    from capybase.orchestrator import _strip_boundary_echo
+    worktree = (
+        "    total = 0\n"
+        "    else:\n"
+        "        if needs_gc:\n"
+        "        # gc note\n"
+        "<<<<<<< HEAD\n    old()\n=======\n    new()\n>>>>>>> feat\n"
+        "    return total\n"
+    )
+    # The candidate is exactly the echoed pair (plus its indentation) —
+    # stripping the left overlap empties it.
+    resolved = "    else:\n        if needs_gc:"
+    assert _strip_boundary_echo(resolved, worktree, (4, 8), "python") is None
+
+
+def test_windowed_matcher_declines_on_brace_imbalanced_strip():
+    """Safety decline under the windowed matcher: when the trimmed candidate
+    spliced into the file is brace-unbalanced, the strip is declined."""
+    from capybase.orchestrator import _strip_boundary_echo
+    # The echoed `if kept {` sits one line out (a comment is flush-adjacent);
+    # stripping it removes an opener whose closer stays in the candidate.
+    worktree = (
+        "fn work() {\n"
+        "    if kept {\n"
+        "    // flush comment\n"
+        "<<<<<<< HEAD\n    old();\n=======\n    new();\n>>>>>>> feat\n"
+        "}\n"
+    )
+    resolved = (
+        "    if kept {\n"
+        "        new();\n"
+        "    }\n"
+        "}\n"
+    )
+    assert _strip_boundary_echo(resolved, worktree, (3, 7), "rust") is None
+
+
+# ---------------------------------------------------------------------------
+# S30-170: the unit-gate echo rescue (failure-gated, one trim + re-verify,
+# accepted only on pass)
+# ---------------------------------------------------------------------------
+
+
+def _rescue_orch(verify_fn):
+    from capybase.orchestrator import Orchestrator
+    events = []
+    orch = object.__new__(Orchestrator)
+    orch.journal = SimpleNamespace(
+        emit=lambda event, payload=None, **kw: events.append((event, payload)))
+    orch.step = 0
+    orch.verification = SimpleNamespace(verify=verify_fn)
+    orch._journal_validation = lambda *a, **k: None
+    return orch, events
+
+
+def _echo_fixture():
+    """The 0054-shaped unit + candidate: the raw text carries the sub-run
+    echo; the stripped text is clean."""
+    worktree = (
+        "    total = 0\n"
+        "    else:\n"
+        "        if needs_gc:\n"
+        "        # gc note one\n"
+        "        # gc note two\n"
+        "<<<<<<< HEAD\n    old_body()\n=======\n    new_body()\n"
+        ">>>>>>> feat\n"
+        "    return total\n"
+    )
+    unit = _unit(worktree=worktree, marker_span=(5, 9), uid="u:54",
+                 language="python")
+    raw = _cand("u:54", "    else:\n        if needs_gc:\n    new_body()\n")
+    return unit, raw
+
+
+def test_unit_gate_echo_rescue_accepts_on_pass():
+    """(f) A failing raw candidate whose stripped variant passes the unit
+    verify is ACCEPTED — the accepted text is the stripped one, carrying the
+    +boundary_echo_strip provenance and the journaled rescue event."""
+    calls = []
+
+    def verify(unit, cand):
+        calls.append(cand.resolved_text)
+        # The echo is what fails the unit (the 0054 IndentationError shape);
+        # the stripped text passes.
+        return SimpleNamespace(passed=not cand.resolved_text.startswith(
+            "    else:"), hard_failures=[])
+
+    orch, events = _rescue_orch(verify)
+    unit, raw = _echo_fixture()
+    result = orch._try_unit_gate_echo_rescue(
+        unit, raw, SimpleNamespace(passed=False, hard_failures=[]))
+    assert result is not None
+    cand, val = result
+    assert val.passed
+    assert not cand.resolved_text.startswith("    else:")
+    assert cand.provenance.endswith("+boundary_echo_strip")
+    assert cand.candidate_id == raw.candidate_id
+    strips = [p for e, p in events if e == "boundary_echo_strip"]
+    assert len(strips) == 1
+    assert strips[0]["stage"] == "unit_gate_rescue"
+    assert strips[0]["variant"] == "left"
+    assert strips[0]["left_overlap"] == 2
+    assert strips[0]["rescue_passed"] is True
+    # The rescue verified exactly ONE trial candidate — the stripped text
+    # (the raw failure was already established by the caller; a passing
+    # candidate costs zero extra verifies).
+    assert calls == ["    new_body()\n"]
+
+
+def test_unit_gate_echo_rescue_honest_decline_on_re_fail():
+    """(g) When the stripped variant ALSO fails, nothing is accepted — the
+    original failure stands — but the strip event is still journaled with
+    rescue_passed=False (the honest attempt)."""
+    def verify(unit, cand):
+        return SimpleNamespace(passed=False, hard_failures=[])
+
+    orch, events = _rescue_orch(verify)
+    unit, raw = _echo_fixture()
+    result = orch._try_unit_gate_echo_rescue(
+        unit, raw, SimpleNamespace(passed=False, hard_failures=[]))
+    assert result is None
+    strips = [p for e, p in events if e == "boundary_echo_strip"]
+    assert len(strips) == 1
+    assert strips[0]["stage"] == "unit_gate_rescue"
+    assert strips[0]["rescue_passed"] is False
+
+
+def test_unit_gate_echo_rescue_never_touches_passing_candidate():
+    """(h) Failure-gated: a PASSING candidate is never touched — no strip
+    proposal, no extra verify, no event."""
+    calls = []
+
+    def verify(unit, cand):
+        calls.append(cand.resolved_text)
+        return SimpleNamespace(passed=True, hard_failures=[])
+
+    orch, events = _rescue_orch(verify)
+    unit, raw = _echo_fixture()
+    result = orch._try_unit_gate_echo_rescue(
+        unit, raw, SimpleNamespace(passed=True, hard_failures=[]))
+    assert result is None
+    assert calls == []  # zero extra verifies
+    assert not [e for e, _ in events if e == "boundary_echo_strip"]
+
+
+def test_unit_gate_echo_rescue_no_echo_no_verify():
+    """A failing candidate with NO echo in the window costs nothing: the
+    matcher declines before any verify runs."""
+    calls = []
+
+    def verify(unit, cand):
+        calls.append(cand.resolved_text)
+        return SimpleNamespace(passed=False, hard_failures=[])
+
+    orch, events = _rescue_orch(verify)
+    worktree = (
+        "fn outer() {\n"
+        "<<<<<<< HEAD\n    old();\n=======\n    new();\n>>>>>>> feat\n"
+        "    other();\n}\n"
+    )
+    unit = _unit(worktree=worktree, marker_span=(1, 5), uid="u:clean")
+    raw = _cand("u:clean", "    brand_new_thing();\n    new();")
+    result = orch._try_unit_gate_echo_rescue(
+        unit, raw, SimpleNamespace(passed=False, hard_failures=[]))
+    assert result is None
+    assert calls == []
+    assert not [e for e, _ in events if e == "boundary_echo_strip"]
 
