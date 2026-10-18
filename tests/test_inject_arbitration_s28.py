@@ -58,6 +58,3 @@ def test_no_absent_symbol_message_is_neutral():
     assert not _failures_shape_is_type_only([])
 
 
-def test_wiring_flag_exists():
-    from capybase.config import Config
-    assert Config().future.enable_inject_arbitration is True  # S28-368 promoted

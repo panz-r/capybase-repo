@@ -39,7 +39,7 @@ SEAM_OPENER = 'def f():\n    """opening prose of a cut docstring\n'
 STILL_DEFECT = "def f(x):\n    return [g(x))  # oops\n"
 
 
-def _orch(tmp_path, name, *, flag=True):
+def _orch(tmp_path, name):
     repo = Path(tempfile.mkdtemp(prefix=f"{name}-")) / "r"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -49,7 +49,6 @@ def _orch(tmp_path, name, *, flag=True):
         "commit", "-qm", "b")
     cfg = Config()
     cfg.model.model = "fake"
-    cfg.future.enable_model_typed_plan = flag
     # the fake validations are SimpleNamespaces; the journal's
     # store_validation path expects the full VerificationResult shape
     cfg.journal.store_validations = False
@@ -125,19 +124,6 @@ def _run(orch, cand, *, validation_failures=None):
 def _events(orch, kind):
     return [e.payload for e in orch.journal.read_events()
             if e.event_type == kind]
-
-
-def test_flag_off_returns_none_without_journal(tmp_path):
-    orch = _orch(tmp_path, "tp-flag-off", flag=False)
-    orch.resolution_engine = _Engine(results=[_cand(CLEAN, "c2")])
-    orch.verification = _Ver(passed=True)
-    got, _, _ = _run(orch, _cand(OWN_DEFECT))
-    assert got is None
-    assert orch.journal.read_events() == [] or not [
-        e for e in orch.journal.read_events()
-        if e.event_type.startswith("typed_plan_")]
-
-
 def test_probe_innocent_candidates_are_not_the_rungs_territory(tmp_path):
     """Clean text AND seam-shaped fragments (probe-parsable under
     prepend(q)) both decline BEFORE engagement — the stall's cause is

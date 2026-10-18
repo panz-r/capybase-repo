@@ -738,7 +738,9 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
     assert len(loads) == 1
     assert loads[0]["source"] == "shipped"
     assert loads[0]["loaded"] is True
-    assert loads[0]["artifact_version"] == 1
+    # S30-137: the eval-trained baseline_v2 is the default
+    assert loads[0]["artifact_version"] == 2
+    assert loads[0]["artifact_name"] == "policy_baseline_v2"
     assert loads[0]["sha"] and loads[0]["artifact_name"]
     assert any(e["event_type"] == "routing_v1_shadow"
                for e in evs)
@@ -871,7 +873,6 @@ def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
                       ("empty-side", _empty_side_repo)):
         repo = mk(tmp_path, f"{label}-inelig")
         cfg = _config(tmp_path)
-        cfg.future.enable_empty_side_rule = False
         cfg.features.combination_search = False
         cfg.policy_v1_snapshot = str(snap_path)
         r = _drive(repo, cfg)
@@ -880,9 +881,13 @@ def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
                if e["event_type"] == "routing_v1_shadow"]
         assert v1s, label
         for p in v1s:
-            assert p["eligible"] == ["docs_union",
+            # S30-139: empty_side_fragment's rollout flag removed —
+            # the mechanism is unconditionally eligible now
+            assert p["eligible"] == ["empty_side_fragment",
+                                     "docs_union",
                                      "list_union"], label
-            assert p["v1_choice"] in ("docs_union",
+            assert p["v1_choice"] in ("empty_side_fragment",
+                                      "docs_union",
                                       "list_union"), label
 
 

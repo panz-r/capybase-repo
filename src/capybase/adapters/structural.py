@@ -757,7 +757,29 @@ def unattributed_entities(
     # unmatched resolved entity is unattributed.
     sides = list(base_ents) + list(cur_ents) + list(rep_ents)
     matches = match_entities(res_ents, sides, embedder=embedder, lang=language)
-    return [m.source for m in matches if m.kind == MATCH_UNMATCHED]
+    # S30-146: THE HUNK-CUT PRE-FILTER (tikv-0019: the risk engine
+    # vetoed a VALIDATION-PASSING correct merge because the current
+    # side's `fn fmt` was cut mid-body by the conflict-hunk boundary
+    # — tree-sitter's error recovery drops the unterminated function
+    # from the side's entity list, so the model's COMPLETED copy of
+    # the same function parsed as hallucinated). The docstring's
+    # contract was always NAME-level ("appears in none of
+    # base/current/replayed"); this restores it at SIGNATURE
+    # precision: an unmatched entity whose signature line occurs in
+    # any side's raw text is attributed (a side's cut fragment still
+    # carries the declaration line even when its body no longer
+    # parses). A genuinely hallucinated helper whose signature
+    # appears in no side stays flagged.
+    out = []
+    side_texts = (base, current, replayed)
+    for m in matches:
+        if m.kind != MATCH_UNMATCHED:
+            continue
+        sig = (m.source.body or "").split("\n", 1)[0].strip()
+        if sig and any(sig in t for t in side_texts):
+            continue  # the declaration line IS in a side — attributed
+        out.append(m.source)
+    return out
 
 
 def sibling_signatures(

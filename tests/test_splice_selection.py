@@ -185,9 +185,7 @@ def _config(repo, client):
     cfg.validation.enable_per_unit_syntax_check = False
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_source_portfolio = False
-    cfg.future.enable_ordered_splice = True
     engine = ResolutionEngine(cfg.model, client=client)
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
                         out=lambda *_a, **_k: None)

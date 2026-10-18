@@ -293,13 +293,6 @@ def test_both_compile_unparseable_declines():
     _declined(orch, "adjudication_declined")
 
 
-def test_flag_disabled_skips_everything():
-    orch, args = _orch(_ScriptedEngine([]), _PassVer(), enabled=False)
-    assert orch._try_whole_side_repair_rung(
-        *args[:5], wall_deadline=args[5]) is None
-    assert orch.journal.events == []  # not even a probe
-    assert orch.verification.calls == []
-
 
 def test_wall_deadline_margin_declines():
     orch, args = _orch(_ScriptedEngine([]), _PassVer(),

@@ -155,22 +155,6 @@ def test_mismatch_closer_silent_decline_now_journaled(tmp_path):
     assert substrate[0][1].resolved_text == broken
 
 
-def test_beam_flag_default_off_rungs_default_on():
-    """The S30-12 finding, pinned: the beam ROUTE flag is default-off
-    (armed by the harness since S30-12) while its deterministic rungs
-    were ALWAYS reachable (default-on) — sklearn-0005's paren mismatch
-    went unrepaired in s29 because the route was missing, not the
-    rungs. If these defaults change, this pin is the tripwire that
-    makes the posture change visible."""
-    cfg = Config()
-    assert cfg.future.enable_terminal_beam is False
-    assert cfg.future.enable_tree_absent_deletion is True
-    assert cfg.future.enable_hunk_substitution is True
-
-
-# ---------------------------------------------------------------------------
-# S30-17: the multi-unit fall-through (the lineage round)
-# ---------------------------------------------------------------------------
 
 class _StubVerification:
     """verify_file scripted per call: the round-1 gate rejects with the

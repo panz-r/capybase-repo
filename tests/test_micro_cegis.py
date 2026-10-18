@@ -185,12 +185,6 @@ def test_micro_cegis_declines_when_re_gate_still_fails(tmp_path):
     assert any(e[0] == "micro_cegis_declined" for e in orch.journal.events)
 
 
-def test_micro_cegis_disabled_flag(tmp_path):
-    orch, result, _, _ = _micro_orch(tmp_path, flag=False, gate_results=[])
-    orch._last_attributed_merge_errors = [_ERR]
-    assert orch._try_micro_cegis(result) is False
-    assert not any(e[0] == "micro_cegis_started" for e in orch.journal.events)
-
 
 def test_micro_cegis_no_errors_no_op(tmp_path):
     orch, result, _, _ = _micro_orch(tmp_path, gate_results=[])

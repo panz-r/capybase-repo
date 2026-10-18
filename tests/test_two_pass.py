@@ -763,9 +763,7 @@ def test_orchestrator_two_pass_runs_with_single_sample(repo):
     # off so the call accounting covers only the code-resolution pass.
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_source_portfolio = False
-    cfg.future.enable_comment_reconciliation = False
     engine = ResolutionEngine(cfg.model, client=client)
     orch = Orchestrator(
         cfg, repo=str(repo), resolution_engine=engine,

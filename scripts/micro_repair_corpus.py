@@ -249,10 +249,6 @@ def _replay_orch():
              "commit", "-qm", "b"], cwd=repo, check=True)
     cfg = Config()
     cfg.model.model = "fake"
-    # the replay HARNESS arms the typed-plan flag once (a test
-    # context — the S30-27b fix: the per-replay mutation leaked into
-    # the singleton's shared config)
-    cfg.future.enable_model_typed_plan = True
     _REPLAY_ORCH = Orchestrator(cfg, repo=str(repo),
                                 resolution_engine=None)
     import atexit

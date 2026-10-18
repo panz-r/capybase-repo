@@ -852,6 +852,44 @@ def _engine_session_completed(flights_dir, case_id, live_root=None) -> bool:
     return False
 
 
+def _post_accept_activity(journal_paths) -> str:
+    """S30-154a: what is the engine DOING after its last acceptance?
+
+    "scoring" — only deterministic work (builds/tests) follows the
+    last candidate_accepted: the S28-137 grace's premise holds and
+    the extension buys deterministic scoring. "repair" — MODEL
+    activity follows the accept (duckdb-0063: a 61-call causal-
+    repair spin; the grace bought 600 more seconds of it on the
+    false deterministic premise). Best-effort: unreadable journals
+    read "scoring" (the historical behavior).
+    """
+    _model_markers = (
+        "candidate_generated", "causal_repair_model_rung",
+        "comment_model_call",
+    )
+    for jp in journal_paths:
+        try:
+            events = [json.loads(line)
+                      for line in jp.read_text().splitlines()
+                      if line.strip()]
+        except (OSError, json.JSONDecodeError):
+            continue
+        last_accept = max(
+            (i for i, e in enumerate(events)
+             if e.get("event_type") == "candidate_accepted"),
+            default=-1)
+        if last_accept < 0:
+            continue
+        for e in events[last_accept + 1:]:
+            et = e.get("event_type")
+            if et in _model_markers:
+                return "repair"
+            if et == "cost_recorded" and (
+                    (e.get("payload") or {}).get("model_calls") or 0) > 0:
+                return "repair"
+    return "scoring"
+
+
 def _classify_terminal_reason(
     reason: str, *, elapsed_s: float | None = None,
     budget_s: float | None = None,
@@ -921,7 +959,9 @@ def _classify_terminal_reason(
     # in post-resolution scoring (cold c/oracle builds), not in the CEGIS
     # loop. A completed resolution mislabeled as a capability timeout
     # overstated regressions (duckdb-0062/0106 vs s28).
-    if "post-resolution scoring exceeded the wall" in r and _timeout_evident:
+    if (("post-resolution scoring exceeded the wall" in r
+           or "post-resolution repair exceeded the wall" in r)
+          and _timeout_evident):
         return "TIMEOUT_AFTER_ACCEPT"
     if "case timeout" in r:
         return "TIMEOUT_CASE"
@@ -1436,7 +1476,11 @@ def _post_conflict_tail(case: Case, repo: Path,
             # chain on php-src exceeds 300s). Cost only on prepares that
             # currently die and poison the case's gate to "true".
             try:
-                _prepare_timeout = 600 if "autoreconf" in prepare else 420
+                # S30-140: buildconf prepares join the autotools
+                # budget (php's bootstrap+configure chain).
+                _prepare_timeout = (
+                    600 if ("autoreconf" in prepare
+                           or "buildconf" in prepare) else 420)
                 proc = _run_shell_tree(prepare, cwd=str(repo),
                                        timeout=_prepare_timeout)
                 prepare_ok = proc.returncode == 0
@@ -1783,58 +1827,12 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         cfg.model.enable_self_consistency = True
         cfg.model.samples = int(_sc_n)
         cfg.model.samples_complex = int(_sc_n)
-    # Near-miss seeding A/B arm (S28-128): the treatment run flips the
-    # default-off mechanism on without code edits; the journal's
-    # near_miss_stashed/near_miss_used pair makes the arms exactly
-    # attributable.
-    if os.environ.get("CAPYBASE_NEAR_MISS_SEEDING", "").strip().lower() in (
-            "1", "true", "yes"):
-        cfg.future.enable_near_miss_seeding = True
     # Common-span factoring A/B arm (S28-136): the treatment run flips the
     # default-off mechanism on without code edits; llm_skipped_oversized
     # events disappearing (conversions) is the headline metric.
     if os.environ.get("CAPYBASE_COMMON_SPAN_FACTORING", "").strip().lower() in (
             "1", "true", "yes"):
         cfg.future.enable_common_span_factoring = True
-    # Commit-intent context A/B arm (S28-138 Fix B): the treatment run flips
-    # the default-off mechanism on without code edits; prompt-byte deltas and
-    # sim movement on multi-hunk cases are the metrics.
-    if os.environ.get("CAPYBASE_COMMIT_INTENT_CONTEXT", "").strip().lower() in (
-            "1", "true", "yes"):
-        cfg.future.enable_commit_intent_context = True
-    # Ordered-splice A/B arm (S28-139): the treatment run flips the
-    # default-off mechanism on without code edits; conversions of
-    # ambiguity-band SBCR declines into validated splices are the headline.
-    if os.environ.get("CAPYBASE_ORDERED_SPLICE", "").strip().lower() in (
-            "1", "true", "yes"):
-        cfg.future.enable_ordered_splice = True
-    # M12-1 (S30-12): THE TERMINAL BEAM ARMED — the deterministic,
-    # zero-model, gate-guarded rescue at the terminal escalation exit
-    # (the mismatch closer, indblock, expected-token/rename, hunk
-    # substitution, side-picks). The s29 funnel finding: the last-mile
-    # five ALL died at the per-unit terminal exit with the two-arm
-    # ladder declining (pystring not_string_failure / boundary_glue
-    # no_compiling_variant) while the beam — complete since S29-117,
-    # its rungs default-ON — was never ARMED (no beam event in any s29
-    # journal; whole_file_repair ROUNDS: 0 on this population). The
-    # flag was the missing ROUTE, not the rungs. Offline replay on the
-    # five's real failing buffers converts 2/5 (cython-0054,
-    # sklearn-0028 via side-pick, gate-verified).
-    cfg.future.enable_terminal_beam = True
-    # M12-1 (S30-21): the model typed-plan rung armed for the live
-    # harness (the last-mile contract's model leg).
-    cfg.future.enable_model_typed_plan = True
-    # M12-5b: the scaffold floor armed for the live harness — the
-    # accepted buffer must preserve the file's undisputed scaffold
-    # (the sqlite-0103/php-0148 class: empty/alien buffers that
-    # "compiled" through per-file gates, s29).
-    cfg.future.enable_scaffold_floor = True
-    # S30-42: the side-choice adjudication armed for the live harness.
-    cfg.future.enable_side_choice_adjudication = True
-    # M12-4 step 2: the minimal-change shadow armed for the live harness.
-    cfg.future.enable_minimal_change_shadow = True
-    # M12-6: the decomposed resolve armed for the live harness.
-    cfg.future.enable_decomposed_resolve = True
     # S30-72: the M13-9 choice-point retention armed for the live
     # harness (the first orchestrator adoption seat of the series
     # machinery).
@@ -1940,17 +1938,7 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         if _target:
             cfg.validation.cc_build_target_template = _target
     cfg.features.structural_resolution = True
-    # Sprint-23 mechanisms: F1 is always-on (smart conditions in the
-    # orchestrator); R3 best-of-N is config-gated (default False,
-    # enabled here for the specimen/full runs)
-    cfg.future.enable_best_of_n = True
     cfg.features.combination_search = True
-    # Sprint-21 S21.5 cohort validation: the member-split composition is
-    # OFF by default; the env gate flips it for the validation run (the
-    # pre-registered acceptance: 15-case oversized cohort, majority-of-3,
-    # prompts under the 8K window, sqlite entity-splitting must-hold).
-    if os.environ.get("CAPYBASE_ENABLE_MEMBER_SPLIT", "") == "1":
-        cfg.future.enable_class_member_splitting = True
     # Sprint-21 few-shot A/B: golden-path experiment gate. Enables the
     # POLICY (user directive, 2026-08-28): the memory path is RELEVANT
     # IN ACTUAL USE but DISABLED IN EVAL RUNS. In production the store
@@ -2112,6 +2100,20 @@ def _c_builds(repo: Path, case: Case, timeout_s: float = 300) -> bool | None:
     # via resolve_c_build), which matches whatever prepare actually ran. Falls
     # back to the static per-dataset default.
     cmd = _DETECTED_BUILD_CMD.get(case.id) or C_BUILD_COMMANDS.get(case.dataset, "")
+    # S30-163b: THE GATE-THE-RESOLVER-FACED DOCTRINE, implemented. The
+    # session's in-loop gate is the TARGETED per-file build
+    # (_C_BUILD_TARGETS -> cc_build_target_template -> the orchestrator's
+    # _resolve_per_file_build); every harness-side build must measure the
+    # same thing. The old full-tree-first shape let sandbox-era noise
+    # (jemalloc on redis) decide oracle probes and compiles for content
+    # that compiled clean on the gate the resolver actually faced
+    # (redis-0032: the oracle's TU passes the targeted gate, rc=0, while
+    # the full build failed — the GU rescue misfed). Datasets without a
+    # target template keep the full command.
+    _target_template = _C_BUILD_TARGETS.get(case.dataset, "")
+    if _target_template:
+        from pathlib import PurePosixPath as _PP_t
+        cmd = _target_template.format(stem=_PP_t(case.path).stem)
     if not cmd or cmd == "true":
         return None
     # S28-191(3): this case's tree build already burned the 300s cap
@@ -3017,25 +3019,15 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
                     include_paths=_oracle_include_roots(repo, case),
                 )
                 return bool(_ok)
-            # D10 (s27): the resolver's IN-SESSION gate is the TARGETED
-            # per-file build for sqlite/redis, not the full tree build.
-            # The oracle passing the full gate while failing the targeted
-            # one means the resolver faced a gate the human resolution
-            # ALSO fails (sqlite-0108/0111: pristine sides pass full make
-            # rc=0 yet fail make select.lo on era-stale generated headers
-            # — every variant unverifiable in-session; a sim-1.0 merge
-            # rejected by a sandbox artifact). That shape is
-            # GATE_UNAVAILABLE, so probe the gate the doctrine names: the
-            # SAME one.
-            _target = _C_BUILD_TARGETS.get(case.dataset, "")
-            if _target:
-                from pathlib import PurePosixPath as _PP
-                _stem = _PP(case.path).stem
-                _tp = _run_shell_tree(
-                    _target.format(stem=_stem),
-                    cwd=str(repo), timeout=120)
-                if _tp.returncode != 0:
-                    return False
+            # S30-163b: the D10 doctrine now holds by construction — the
+            # decisive gate above IS the gate the resolver faced (the
+            # targeted per-file build for _C_BUILD_TARGETS datasets via
+            # _c_builds' narrowing; the full build only for template-less
+            # datasets, matching their sessions). The old second targeted
+            # step here ran only AFTER a full-build pass and could never
+            # rescue a full-tree False (redis-0032: the oracle's TU
+            # compiles clean while jemalloc-era noise failed the full
+            # build — the GU rescue misfed on a content defect).
             return True
         if case.language == "rust" and crate_source is not None:
             from capybase.adapters import lsp as lsp_mod
@@ -3562,6 +3554,16 @@ def _verdict_chain(r: "CaseResult") -> str:
                         "resolution; the oracle probe is undecidable "
                         "(S28-265)")
             return "GATE_UNAVAILABLE"
+        if (getattr(r, "terminal_reason", "") == "TIMEOUT_AFTER_ACCEPT"
+                and (r.marker_free is None or r.compiles is None)):
+            # S30-153 (trial round seven, duckdb-0063): the ENGINE
+            # ACCEPTED; the post-resolution scoring builds blew the
+            # wall, so the checks never ran — "unverified must never
+            # read as the worst verdict" (S28-161). Not a resolver
+            # outcome: the resolver finished its job and the row
+            # records the environment's scoring budget, not a
+            # failure to merge.
+            return "UNVERIFIED"
         if getattr(r, "compile_evidence_missing", False):
             # S28-170(1): the environment could not judge the merge (the
             # gate build timed out and the engine proposed FOR REVIEW on
@@ -3813,11 +3815,68 @@ def _preserve_final_buffer(orch, case, repo: Path, res) -> str:
     return content
 
 
+def _touch_session_written(repo: Path, case: Case,
+                           session_events) -> None:
+    """S30-156b: freshen the scoring build against stale object files.
+
+    The session's failed pre-continue build compiles the tree WITHOUT
+    writing source files, leaving ``.o`` artifacts NEWER than the
+    resolved buffer; the runner's C build then short-circuits ("nothing
+    to do") and records compiles=True for a buffer the compiler
+    rejects — and the S28-253 fresh-gate flip trusts that flag. Touch
+    every source file the session actually wrote (the case's own paths
+    plus the file_written / file_removed / micro_cegis_patch journal
+    paths, existence-filtered) so the build recompiles them: compiles
+    reflects the shipped buffer again. The _invalidate_pycache
+    doctrine (orchestrator.py): mtime is cache state, not evidence.
+    """
+    paths = {case.path}
+    if getattr(case, "conflict_path", None):
+        paths.add(case.conflict_path)
+    for ev in session_events:
+        if getattr(ev, "event_type", None) not in (
+                "file_written", "file_removed", "micro_cegis_patch"):
+            continue
+        p = (getattr(ev, "payload", None) or {}).get("path")
+        if p:
+            paths.add(p)
+    for rel in paths:
+        f = repo / rel
+        try:
+            if f.is_file():
+                os.utime(f, None)
+        except OSError:
+            pass  # racing cleanup — the build's own stat is authoritative
+
+
 # S28-140 part 1: opt-in via --oracle-calibrate (measurement-semantics
 # change; the targeted rerun measures it before any default flip).
 _ORACLE_CALIBRATE = False
 # S28-162: the relaxed floor band A/B (default off; --relaxed-floor).
 _RELAXED_FLOOR = False
+
+
+def _setup_failure_reason(exc: Exception) -> str:
+    """S30-143: the setup-failure row reason, with ENOSPC self-diagnosis.
+
+    "No space left on device" on tmpfs is usually INODES not bytes
+    (the clickhouse class: an 89k-file tree + its git objects
+    transiently exceed a heavily-used tmpfs), and a truncated
+    git-add error names neither resource. The doctrine (the
+    clickhouse-0003 SETUP_FAILED precedent): infrastructure failures
+    are diagnosable from the row alone — so the reason carries the
+    scratch filesystem's free bytes AND free inodes plus the
+    relocation lever (CAPYBASE_WORKTREE_DIR).
+    """
+    reason = f"setup failed: {type(exc).__name__}: {str(exc)[:100]}"
+    if "No space left on device" in str(exc):
+        fs = os.statvfs(os.environ.get("CAPYBASE_WORKTREE_DIR", "/tmp"))
+        reason += (
+            f" [ENOSPC: scratch "
+            f"{fs.f_bavail * fs.f_frsize // (1 << 30)}G bytes free, "
+            f"{fs.f_ffree} inodes free — big-tree corpora: relocate "
+            "with CAPYBASE_WORKTREE_DIR]")
+    return reason
 
 
 def run_case(case: Case, client: OpenAICompatibleClient, *,
@@ -3880,7 +3939,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         except Exception as exc:
             res.elapsed = time.time() - t0
             res.materialization = _MATERIALIZATION_DIAG.get(case.id)
-            res.reason = f"setup failed: {type(exc).__name__}: {str(exc)[:100]}"
+            res.reason = _setup_failure_reason(exc)
             res.escalated = True
             return res
         # Sprint-20 S20.2: toolchain-era preflight — one probe triple per
@@ -4120,6 +4179,13 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # C post-hoc compile check must run WHILE the repo tree is on disk (the
         # finally below removes it). python/rust checks operate on the content
         # string alone, so they run after cleanup; the C build needs the tree.
+        # S30-156b: touch the session-written sources FIRST — the failed
+        # pre-continue build left stale-newer objects that would turn the
+        # scoring build into a 0.6s "nothing to do" false pass.
+        try:
+            _touch_session_written(repo, case, _session_events)
+        except Exception:  # noqa: BLE001 — freshness is best-effort
+            pass
         c_builds_result: bool | None = None
         if case.language in ("c", "cpp", "c++") and content:
             # S28-192(c): a timed-out runner build RAISES (the memo is
@@ -4134,6 +4200,12 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 "pass" if c_builds_result is True
                 else "fail" if c_builds_result is False
                 else _harness_builds[-1].get("outcome", "na"))
+            # S30-163b: record WHICH gate ran — the harvest compares the
+            # targeted per-file gate (the resolver's) against the old
+            # full-tree measure.
+            _harness_builds[-1]["gate"] = (
+                "targeted" if _C_BUILD_TARGETS.get(case.dataset)
+                else "full")
             if c_builds_result is False and case.id in _LAST_C_BUILD_DIAG:
                 _harness_builds[-1]["diag"] = _LAST_C_BUILD_DIAG[case.id]
         # WS1c oracle-build-check — only for cases heading to a non-clean
@@ -4798,8 +4870,22 @@ def main():
             # thread tries to access .rebase-agent/sessions/ or run git, and
             # crashes with GitError/FileNotFoundError because the directory is
             # gone. Defer cleanup to the end of the run for timed-out cases.
-            if _th.is_alive() and _engine_session_completed(
-                    flights_dir, case.id, live_root=_td):
+            _live_journals = sorted(
+                Path(_td).glob(
+                    "*/.rebase-agent/sessions/*/journal.jsonl"),
+                key=lambda pth: pth.stat().st_mtime)
+            _post_accept = (
+                _post_accept_activity(_live_journals)
+                if (_th.is_alive()
+                    and _engine_session_completed(
+                        flights_dir, case.id, live_root=_td))
+                else None)
+            # S30-154a: the S28-137 grace buys DETERMINISTIC scoring
+            # time only — post-accept MODEL activity (a repair spin:
+            # duckdb-0063's 61 causal-repair calls) is unbounded by
+            # the grace's premise and gets no extension; the reason
+            # names it honestly instead.
+            if _post_accept == "scoring":
                 # S28-137: the engine has ACCEPTED a candidate — the thread is
                 # in post-resolution work (its own build probes/tests, then the
                 # scoring builds; cold cmake runs ~300s each), which is
@@ -4819,10 +4905,17 @@ def main():
                 _timeout_reason = "case timeout after " \
                     f"{args.case_timeout}s (endless CEGIS retries)"
                 if _engine_session_completed(flights_dir, case.id, live_root=_td):
-                    _timeout_reason = (
-                        f"case timeout after {args.case_timeout}s "
-                        "(engine accepted; post-resolution scoring exceeded "
-                        "the wall)")
+                    if _post_accept == "repair":
+                        _timeout_reason = (
+                            f"case timeout after {args.case_timeout}s "
+                            "(engine accepted; post-resolution REPAIR "
+                            "exceeded the wall — model activity after "
+                            "the last accept)")
+                    else:
+                        _timeout_reason = (
+                            f"case timeout after {args.case_timeout}s "
+                            "(engine accepted; post-resolution scoring exceeded "
+                            "the wall)")
                 _trow = _stamp_row(CaseResult(
                     id=case.id, language=case.language, dataset=case.dataset,
                     escalated=True,
@@ -5015,6 +5108,38 @@ def main():
     _excluded = ("SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST")
     real_conflicts = [
         r for r in results if r.terminal_reason not in _excluded]
+
+def _verdict_fold(rows):
+    """S30-142: the per-group verdict partition for the summary tables.
+
+    Columns PARTITION by VERDICT — the escalated FLAG must not double-
+    count a row that already landed in a verdict column (the 50-case
+    trial's negative DIVERGE residuals: a PASS row carrying escalated=
+    True from the S28-253 fresh-gate read, and UNVERIFIED /
+    GATE_UNAVAILABLE environmental rows that keep the flag for the
+    terminal-reason census). Returns per-key dicts of the five named
+    counts plus the honest residual (ORACLE_DIVERGENT, UNVERIFIED, and
+    anything unlisted) so the columns always sum to the group size.
+    """
+    def _one(sub):
+        return {
+            "pass": sum(1 for r in sub if r.verdict == "PASS"),
+            "work": sum(1 for r in sub if r.verdict == "WORKING"),
+            "near": sum(1 for r in sub if r.verdict == "NEAR_MATCH"),
+            "esc": sum(1 for r in sub if r.verdict == "ESCALATE"),
+            "gate": sum(1 for r in sub
+                        if r.verdict == "GATE_UNAVAILABLE"),
+            "other": sum(1 for r in sub if r.verdict not in (
+                "PASS", "WORKING", "NEAR_MATCH", "ESCALATE",
+                "GATE_UNAVAILABLE")),
+        }
+    by_lang = {lang: _one([r for r in rows if r.language == lang])
+               for lang in {r.language for r in rows}}
+    datasets = sorted({r.dataset for r in rows})
+    by_ds = {ds: _one([r for r in rows if r.dataset == ds])
+             for ds in datasets}
+    return by_lang, by_ds
+
     real_pass = sum(1 for r in real_conflicts if r.verdict == "PASS")
     real_work = sum(1 for r in real_conflicts if r.verdict == "WORKING")
     safe_skip_ct = sum(1 for r in results if r.terminal_reason == "SAFE_SKIP")
@@ -5044,28 +5169,23 @@ def main():
               f"{real_pass/len(real_conflicts)*100:.0f}%")
         print(f"real-conflict PASS+WORKING rate: {real_pass+real_work}/{len(real_conflicts)} = "
               f"{(real_pass+real_work)/len(real_conflicts)*100:.0f}%")
+    _folds = _verdict_fold(results)
     for lang in ("python", "rust", "c", "cpp"):
         sub = [r for r in results if r.language == lang]
         if not sub: continue
-        p = sum(1 for r in sub if r.verdict == "PASS")
-        wk = sum(1 for r in sub if r.verdict == "WORKING")
-        n = sum(1 for r in sub if r.verdict == "NEAR_MATCH")
-        e = sum(1 for r in sub if r.escalated)
-        g = sum(1 for r in sub if r.verdict == "GATE_UNAVAILABLE")
-        w = len(sub) - p - wk - n - e - g
-        print(f"  {lang}: {len(sub)} → PASS {p} / WORK {wk} / NEAR {n} / ESC {e} / GATE_UNAVAIL {g} / DIVERGE {w}")
+        f = _folds[0][lang]
+        print(f"  {lang}: {len(sub)} → PASS {f['pass']} / WORK {f['work']} / "
+              f"NEAR {f['near']} / ESC {f['esc']} / GATE_UNAVAIL {f['gate']} / "
+              f"OTHER {f['other']}")
     from collections import Counter
     dt = Counter(r.dataset for r in results)
-    dp = Counter(r.dataset for r in results if r.verdict == "PASS")
-    dw = Counter(r.dataset for r in results if r.verdict == "WORKING")
-    dn = Counter(r.dataset for r in results if r.verdict == "NEAR_MATCH")
-    de = Counter(r.dataset for r in results if r.escalated)
-    dg = Counter(r.dataset for r in results if r.verdict == "GATE_UNAVAILABLE")
     print("  by dataset:")
     for ds in sorted(dt):
         t = dt[ds]
-        w = t - dp[ds] - dw[ds] - dn[ds] - de[ds] - dg[ds]
-        print(f"    {ds:24s} {t:3d} → PASS {dp[ds]:3d} / WORK {dw[ds]:3d} / NEAR {dn[ds]:3d} / ESC {de[ds]:3d} / GATE_UNAVAIL {dg[ds]:3d} / DIVERGE {w:3d}")
+        f = _folds[1][ds]
+        print(f"    {ds:24s} {t:3d} → PASS {f['pass']:3d} / WORK {f['work']:3d} / "
+              f"NEAR {f['near']:3d} / ESC {f['esc']:3d} / GATE_UNAVAIL {f['gate']:3d} / "
+              f"OTHER {f['other']:3d}")
     # Terminal reason distribution for escalations
     from collections import Counter as _C
     tr = _C(r.terminal_reason for r in results if r.escalated)

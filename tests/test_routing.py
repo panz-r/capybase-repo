@@ -250,13 +250,11 @@ def test_samples_complex_sets_ceiling_and_draws_stay_lazy(multi_unit_conflicted_
     # sample allocation.)
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_source_portfolio = False
     # The comment-reconciliation pass + the verifier-model critic are always-on
     # by default and each make their own LLM calls after code resolution. This
     # test measures the CODE draw count, not comment reconciliation or critic
     # evaluation, so disable both to keep the call-count assertion precise.
-    cfg.future.enable_comment_reconciliation = False
     cfg.features.llm_critic = False
     repo = multi_unit_conflicted_repo["repo"]
     engine = ResolutionEngine(cfg.model, client=client)
@@ -317,9 +315,7 @@ def test_samples_ceiling_exhaustion_escalates(repo):
     cfg.validation.enable_per_unit_syntax_check = True
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_source_portfolio = False
-    cfg.future.enable_comment_reconciliation = False
     cfg.features.llm_critic = False
     engine = ResolutionEngine(cfg.model, client=client)
     orch = Orchestrator(
@@ -400,9 +396,7 @@ def test_samples_ceiling_honored_through_risk_engine(multi_unit_conflicted_repo)
     cfg.validation.enable_per_unit_syntax_check = True
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_source_portfolio = False
-    cfg.future.enable_comment_reconciliation = False
     cfg.features.llm_critic = False
     engine = ResolutionEngine(cfg.model, client=client)
     orch = Orchestrator(
@@ -499,9 +493,7 @@ def test_orchestrator_passes_samples_ceiling_to_risk(multi_unit_conflicted_repo)
     cfg.validation.enable_per_unit_syntax_check = True
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_source_portfolio = False
-    cfg.future.enable_comment_reconciliation = False
     cfg.features.llm_critic = False
     engine = ResolutionEngine(cfg.model, client=BrokenClient())
     orch = Orchestrator(
@@ -569,9 +561,7 @@ def test_samples_ceiling_runs_feedback_conditioned_retries(repo):
     cfg.validation.enable_per_unit_syntax_check = True
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_source_portfolio = False
-    cfg.future.enable_comment_reconciliation = False
     cfg.features.llm_critic = False
     engine = ResolutionEngine(cfg.model, client=client)
     orch = Orchestrator(

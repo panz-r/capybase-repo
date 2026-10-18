@@ -109,15 +109,6 @@ def test_lockfile_takes_current_side():
     assert gates[0][1]["n_units"] == 2
 
 
-def test_lockfile_takeover_declines_when_flag_off():
-    orch = _orch(flag=False)
-    out = orch._try_true_side_portfolio(
-        "Cargo.lock", "toml", _CUR_LOCK, _units(), phase1_fast_path=True)
-    # Falls through to the ordinary Phase-1 gates (churn-shape dependent);
-    # with these small fixtures nothing fires, and no lockfile event fires.
-    assert not [e for e in orch.journal.events
-                if e[0] == "lockfile_takeover_gate"]
-
 
 def test_lockfile_takeover_declines_when_verify_fails():
     orch = _orch(_FailVerification())

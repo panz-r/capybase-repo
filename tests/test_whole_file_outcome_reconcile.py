@@ -107,10 +107,10 @@ def test_classify_superseded_cegis_does_not_count():
 
 
 def test_reconcile_ignores_per_unit_paths():
-    """Convergence-seed-style pairs (original text_marker_block units) are
-    NOT whole-file — their accurate outcomes are untouched."""
+    """Deterministic per-unit pairs (original text_marker_block units)
+    are NOT whole-file — their accurate outcomes are untouched."""
     unit = _unit()
-    acc = _cand("conv", "deterministic_convergence_seed")
+    acc = _cand("conv", "deterministic_docs_union")
     outcome = UnitOutcome(unit=unit, accepted=acc)
     result = StepResult(step_index=0, outcomes=[outcome])
     n = reconcile_whole_file_outcomes(
@@ -166,19 +166,6 @@ def test_f4_side_pick_carries_full_splice_not_fragment():
         update={"resolved_text": "#ifndef X\n#  define X 1\n#endif"})
     out_frag = _resolved_buffer(FILE_TEXT, [(wf_unit, frag)])
     assert len(out_frag.splitlines()) == 3  # 118 bytes IS the file
-
-def test_is_whole_file_delete_multi_unit_delete_seed():
-    """s27-67b D1: the convergence seed's delete arm builds one pair PER
-    UNIT (all sharing the empty candidate) — the provenance check must
-    precede the len==1 gate or a multi-unit transient file writes an
-    empty file instead of git rm."""
-    from capybase.orchestrator import _is_whole_file_delete
-    seed_cand = _cand("seed", "deterministic_convergence_seed")
-    seed_cand = seed_cand.model_copy(update={"resolved_text": ""})
-    pairs = [(_unit(), seed_cand), (_unit(), seed_cand)]
-    assert _is_whole_file_delete(pairs) is True
-
-
 def test_is_whole_file_delete_nonseed_multi_unit_still_false():
     from capybase.orchestrator import _is_whole_file_delete
     cand = _cand("x", "plain_llm").model_copy(update={"resolved_text": ""})

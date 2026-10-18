@@ -243,28 +243,6 @@ def test_block_capture_declines_when_not_modify_delete(repo: Path):
         original_worktree_text="",
     )
     assert orch._try_block_capture(u) is None
-
-
-def test_block_capture_disabled_when_feature_off(repo: Path):
-    """[future] enable_block_capture = false → never engages."""
-    from capybase.orchestrator import Orchestrator
-    cfg = Config()
-    cfg.tests.required = False
-    cfg.future.enable_block_capture = False
-    orch = Orchestrator(
-        cfg, repo=str(repo),
-        resolution_engine=_engine_with(_FakeClient("accept_deletion")),
-        out=lambda *_a, **_k: None,
-    )
-    u = _large_modify_delete_unit()
-    assert orch._try_block_capture(u) is None
-
-
-# ---------------------------------------------------------------------------
-# S28-143: churn-asymmetry decline + churn context in the prompt
-# ---------------------------------------------------------------------------
-
-
 def test_prompt_carries_churn_context():
     """S28-143: the decision prompt shows both sides' churn vs base."""
     u = _large_modify_delete_unit()

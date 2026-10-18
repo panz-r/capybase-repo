@@ -134,7 +134,7 @@ ORIGINAL = (
     "    main()\n")
 
 
-def _orch(tmp_path, name, *, flag=True):
+def _orch(tmp_path, name):
     repo = Path(tempfile.mkdtemp(prefix=f"{name}-")) / "r"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -144,7 +144,6 @@ def _orch(tmp_path, name, *, flag=True):
         "commit", "-qm", "b")
     cfg = Config()
     cfg.model.model = "fake"
-    cfg.future.enable_scaffold_floor = flag
     cfg.journal.store_snapshots = False
     return Orchestrator(cfg, repo=str(repo), resolution_engine=None)
 
@@ -217,23 +216,6 @@ def test_the_floor_passes_a_legitimate_resolution(tmp_path):
     assert len(_events(orch, "semantic_assurance_floor")) == 0
     assert len(_events(orch, "file_written")) == 1
     assert (Path(orch.git.repo) / "m.py").read_text() == buffer
-
-
-def test_the_flag_off_default_keeps_the_legacy_posture(tmp_path):
-    orch = _orch(tmp_path, "sf-off", flag=False)
-    unit = _unit()
-    alien = "\n"
-    result = StepResult(step_index=1)
-    orch._write_and_stage(
-        "m.py", alien, result, accepted=_accepted(alien))
-    assert result.escalated is not True
-    assert _events(orch, "semantic_assurance_floor") == []
-    assert (Path(orch.git.repo) / "m.py").read_text() == alien
-
-
-# -- the eval-side WORKING guard ----------------------------------------
-
-
 def _row(**kw):
     r = _R.CaseResult(id="c1", language="c", dataset="d")
     r.escalated = False
@@ -294,3 +276,148 @@ def test_the_recovery_clear_never_touches_other_errors(tmp_path):
     orch._write_and_stage("m.py", good, result, accepted=_accepted(good))
     assert result.escalated is True  # the unrelated error stands
     assert result.reason == "some unrelated terminal error"
+
+
+# ---------------------------------------------------------------------------
+# S30-142 (the 50-case trial, axum-0017): the DELETION-RESPECT EXEMPTION.
+# A deletion_respect_swap/prune buffer is one-sided BY CONSTRUCTION and
+# honors the dropped side exactly (deletions pruned, deleted lines
+# resurrected, whole-file verified) — the floor's premise (a SILENT alien
+# buffer) doesn't apply, mirroring the side-collapse guard's EXTEND-95
+# rule. axum-0017's Cargo.lock swap (101 regions, share 0.7445 on a
+# mostly-conflicted lockfile's tiny scaffold) tripped the 0.90 bar and
+# discarded a legitimate resolution.
+# ---------------------------------------------------------------------------
+
+def _accepted_model(text, model_name):
+    return [(_unit(), CandidateResolution(
+        candidate_id="c1", unit_id="m.py:8-8", model_name=model_name,
+        prompt_version="v", resolved_text=text))]
+
+
+def test_deletion_respect_swap_exempt_from_the_floor(tmp_path):
+    orch = _orch(tmp_path, "sf-drs")
+    alien = "def totally_alien():\n    pass\n"  # share ~0.0
+    accepted = _accepted_model(alien, "deletion_respect_swap")
+    result = StepResult(step_index=1)
+    orch._write_and_stage("m.py", alien, result, accepted=accepted)
+    assert result.escalated is not True
+    assert _events(orch, "semantic_assurance_floor") == []
+    assert (Path(orch.git.repo) / "m.py").read_text() == alien
+
+
+def test_deletion_respect_prune_exempt_from_the_floor(tmp_path):
+    orch = _orch(tmp_path, "sf-drp")
+    alien = "def totally_alien():\n    pass\n"
+    accepted = _accepted_model(alien, "deletion_respect_prune")
+    result = StepResult(step_index=1)
+    orch._write_and_stage("m.py", alien, result, accepted=accepted)
+    assert result.escalated is not True
+    assert _events(orch, "semantic_assurance_floor") == []
+
+
+def test_mixed_accept_still_floors(tmp_path):
+    """The exemption is per-mechanism, not per-deterministic-class: a
+    mixed accept (one deletion-respect + one ordinary candidate) keeps
+    the floor — sqlite-0103's tree_absent_deletion class stays protected."""
+    orch = _orch(tmp_path, "sf-mix")
+    alien = "def totally_alien():\n    pass\n"
+    accepted = _accepted_model(alien, "deletion_respect_swap")
+    accepted += _accepted(alien)
+    result = StepResult(step_index=1)
+    orch._write_and_stage("m.py", alien, result, accepted=accepted)
+    assert result.escalated is True
+    assert "scaffold floor" in (result.reason or "")
+    # the trip restores the conflicted original, not the alien buffer
+    assert "<<<<<<<" in (Path(orch.git.repo) / "m.py").read_text()
+
+
+# ---------------------------------------------------------------------------
+# S30-142 (axum-0017, second half): the staging-completeness check must
+# not clobber an earlier escalation's root-cause reason.
+# ---------------------------------------------------------------------------
+
+def test_completeness_preserves_the_root_reason(tmp_path, monkeypatch):
+    orch = _orch(tmp_path, "sf-tail")
+    result = StepResult(step_index=1)
+    result.escalated = True
+    result.reason = "scaffold floor: the resolved buffer kept only 74% ..."
+    monkeypatch.setattr(
+        orch.git, "has_unmerged_paths", lambda: True)
+    got = orch._finalize_staging_completeness(result)
+    assert got is None
+    assert result.escalated is True
+    assert result.reason.startswith("scaffold floor")
+    residue = _events(orch, "staging_incomplete_after_escalation")
+    assert residue and residue[0]["root_reason"].startswith("scaffold floor")
+
+
+def test_completeness_sets_reason_when_none(tmp_path, monkeypatch):
+    """Without an earlier escalation the generic message stands (the
+    historical behavior for a genuinely unstaged path)."""
+    orch = _orch(tmp_path, "sf-tail2")
+    result = StepResult(step_index=1)
+    monkeypatch.setattr(
+        orch.git, "has_unmerged_paths", lambda: True)
+    orch._finalize_staging_completeness(result)
+    assert result.escalated is True
+    assert result.reason == "unmerged paths remain after staging"
+
+
+# ---------------------------------------------------------------------------
+# S30-144 (the second 15-case trial, duckdb-0032): THE ALIEN BAR for
+# designed one-side takes. The midband takeover fired its gates, the S30-42
+# both-rewrite adjudication ENDORSED the take — and the 0.90 floor vetoed
+# it at 0.7432, because the loser side's CLEAN-MERGED edits are part of
+# the floor's baseline by construction (any takeover on such a file scores
+# below 0.90). Designed takes (deterministic_source* provenance) now floor
+# at the ALIEN bar (0.20 — the founding gutted-buffer class); everything
+# else keeps 0.90.
+# ---------------------------------------------------------------------------
+
+def _accepted_prov(text, provenance):
+    return [(_unit(), CandidateResolution(
+        candidate_id="c1", unit_id="m.py:8-8", model_name="m",
+        prompt_version="v", resolved_text=text,
+        provenance=provenance))]
+
+
+def test_designed_take_below_090_no_longer_floors(tmp_path):
+    """The duckdb-0032 shape: an endorsed takeover buffer at share ~0.74
+    (the loser's clean edits in the baseline) stages cleanly."""
+    orch = _orch(tmp_path, "sf-take")
+    unit = _unit()
+    buffer = unit.original_worktree_text.replace(  # drops clean lines
+        "import os\n", "")
+    accepted = _accepted_prov(buffer, "deterministic_source_current_only")
+    result = StepResult(step_index=1)
+    orch._write_and_stage("m.py", buffer, result, accepted=accepted)
+    assert result.escalated is not True
+    assert _events(orch, "semantic_assurance_floor") == []
+    assert (Path(orch.git.repo) / "m.py").read_text() == buffer
+
+
+def test_designed_take_gutted_still_floors(tmp_path):
+    """The alien bar: a designed-take buffer that is NOT a resolution of
+    the file (share ~0.0) still trips — the floor's founding class."""
+    orch = _orch(tmp_path, "sf-take2")
+    alien = "def totally_alien():\n    pass\n"
+    accepted = _accepted_prov(alien, "deterministic_source_current_only")
+    result = StepResult(step_index=1)
+    orch._write_and_stage("m.py", alien, result, accepted=accepted)
+    assert result.escalated is True
+    assert "scaffold floor" in (result.reason or "")
+    assert "<<<<<<<" in (Path(orch.git.repo) / "m.py").read_text()
+
+
+def test_ordinary_candidate_bar_unchanged(tmp_path):
+    """A model candidate at the same 0.74-class share keeps the 0.90
+    floor — the exemption is for DESIGNED takes only."""
+    orch = _orch(tmp_path, "sf-ord")
+    unit = _unit()
+    buffer = unit.original_worktree_text.replace("import os\n", "")
+    accepted = _accepted(buffer)  # ordinary provenance
+    result = StepResult(step_index=1)
+    orch._write_and_stage("m.py", buffer, result, accepted=accepted)
+    assert result.escalated is True
+    assert "scaffold floor" in (result.reason or "")

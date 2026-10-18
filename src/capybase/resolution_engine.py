@@ -822,7 +822,7 @@ def _near_miss_stash(unit: ConflictUnit) -> dict | None:
     """The validation-rejected deterministic draft stashed on this unit.
 
     Written by the orchestrator's ``_stash_near_miss`` (structural/SBCR
-    failure branches, gated by ``[mechanisms] enable_near_miss_seeding``).
+    failure branches — always on since S30-139, the flag law).
     Plain strings only — the stash rides ``structural_metadata``, which
     must stay safe for any generic dict copy/serialization.
     """
@@ -1782,6 +1782,17 @@ def _resolve_prompt_parts(
         "note", "") if unit.structural_metadata else ""
     if era_ctx:
         era_ctx = f"{era_ctx}\n" if not era_ctx.endswith("\n\n") else era_ctx
+    # S30-165a: the FILE-ERA line — the auto-merged majority's evidence,
+    # rendered for EVERY file (the election note above needs >=2 unit
+    # votes; single-unit files — most files — got nothing, and 0127's
+    # model repaired a wrong-era buffer blind). Essential like era_ctx:
+    # short, advisory, and era coherence is exactly what the mixture
+    # class loses.
+    file_era_ctx = (unit.structural_metadata or {}).get(
+        "era_file_note", "") if unit.structural_metadata else ""
+    if file_era_ctx:
+        file_era_ctx = (f"{file_era_ctx}\n"
+                        if not file_era_ctx.endswith("\n\n") else file_era_ctx)
     # Shared Resolution Context: when this unit is an entity-split sub-unit, the
     # resolved text of upstream sibling sub-units (fed by the orchestrator).
     src_block = _sibling_resolutions_block(unit)
@@ -1813,7 +1824,7 @@ def _resolve_prompt_parts(
     # never-trimmed "essential" estimate with text the model never saw.
     # Removed; re-add BEHIND the hint block's render if ever wanted.
     sides_text = (
-        f"{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{_sides}"
+        f"{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{file_era_ctx}{_sides}"
     )
     anchor_t, siblings_t, deps_t, few_shot_t, primary_t, history_t, obls_t, intent_t, nm_t, trims, skeleton_block = _fit_to_budget(
         budget=budget,
@@ -1838,7 +1849,7 @@ def _resolve_prompt_parts(
     # The skeleton block (global entity names for oversized files) is prepended
     # so the model has global awareness before the local conflict.
     data_block = (
-        f"{skeleton_block}{func_ctx}{src_block}{obls_t}{anchor_t}{siblings_t}{deps_t}{history_t}{intent_t}{few_shot_t}{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}"
+        f"{skeleton_block}{func_ctx}{src_block}{obls_t}{anchor_t}{siblings_t}{deps_t}{history_t}{intent_t}{few_shot_t}{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{file_era_ctx}"
         f"{_sides}"
         f"{nm_t}"
         f"Surrounding file context:\n{primary_t}\n\n"
@@ -2352,6 +2363,11 @@ def retry_prompt_with_trims(
     # the duckdb loops retry fresh-gen, so the note rides here too.
     _seam_note = _seam_aware_note(unit, failures, seam_candidate_text)
     _side_note_r = _side_convention_note(unit, failures)
+    # S30-165a: the file-era line rides the fresh-gen retry too (the
+    # S28-237 carrier doctrine — the note the loop needs must ride every
+    # carrier the loop uses).
+    _file_era_r = (unit.structural_metadata or {}).get(
+        "era_file_note", "") if unit.structural_metadata else ""
     _anti_reroll_r = _anti_reroll_note(anti_reroll_repeats)
     prompt = f"""Your previous merge attempt was rejected. Fix it.
 
@@ -2361,6 +2377,7 @@ def retry_prompt_with_trims(
 {feedback}
 {_decl_guard}
 {_side_note_r}
+{_file_era_r}
 {_seam_note}
 {_anti_reroll_r}
 Address every failure above; do not repeat the mistake.
@@ -2435,12 +2452,30 @@ def build_recovery_prompt(
     # mention needs_human (the escape hatch the recovery retry must strip so the
     # model produces a merge instead of repeating the refusal). A genuine
     # inability surfaces as a wrong/empty merge the validators catch.
-    return f"""The previous merge attempt for this conflict reported it could not
-resolve safely. This is a RETRY with a fresh approach — work through it step by
-step. Most conflicts that seem impossible at first glance resolve once you
-identify each side's DISTINCT change and combine them. Do NOT report that you
-cannot merge; produce the best merge you can. If genuinely ambiguous, make the
-most conservative choice that preserves both sides' additions.
+    # S30-146: the retry header must match the ACTUAL prior failure —
+    # tikv-0019 sent "you reported you could not resolve safely" to a
+    # model whose previous responses were EMPTY or CUT OFF mid-JSON (a
+    # false premise that misdirects the retry; the right message for a
+    # transport-shaped failure is "re-emit the complete object").
+    _texts = "\n".join(_render_failure(f) for f in (failures or []))
+    _transport = ("empty resolution" in _texts) or ("truncated" in _texts)
+    if _transport:
+        _header = (
+            "Your previous response for this conflict was cut off before any\n"
+            "usable content arrived (empty or truncated output — likely a\n"
+            "transport interruption, not a merge judgment). This is a RETRY.\n"
+            "Re-emit the COMPLETE response: work through the merge, then output\n"
+            "the full ```json object as one block — nothing after it. Do not\n"
+            "summarize or explain outside the JSON.\n")
+    else:
+        _header = (
+            "The previous merge attempt for this conflict reported it could not\n"
+            "resolve safely. This is a RETRY with a fresh approach — work through it step by\n"
+            "step. Most conflicts that seem impossible at first glance resolve once you\n"
+            "identify each side's DISTINCT change and combine them. Do NOT report that you\n"
+            "cannot merge; produce the best merge you can. If genuinely ambiguous, make the\n"
+            "most conservative choice that preserves both sides's additions.\n")
+    return f"""{_header}
 
 {parts["data"]}
 ### context from the previous (failed) attempt
@@ -2985,6 +3020,11 @@ def build_repair_prompt(
     _decl_guard = _missing_symbol_decl_guard(failures)
     _side_note = _side_convention_note(unit, failures)
     _side_pref = _side_preference_note(unit)
+    # S30-165a: the file-era line rides the REPAIR prompt too — 0127's
+    # gap (the repair leg was exactly where the model had no era
+    # evidence for a wrong-era buffer).
+    _file_era_t = (unit.structural_metadata or {}).get(
+        "era_file_note", "") if unit.structural_metadata else ""
     _seam_note = _seam_aware_note(
         unit, failures, getattr(candidate, "resolved_text", None))
     cur_lines, _base_lines, rep_lines = _prompt_sides(unit)
@@ -3110,6 +3150,7 @@ YOUR PREVIOUS ATTEMPT (needs fixing):
 {_decl_guard}
 {_side_note}
 {_side_pref}
+{_file_era_t}
 {_seam_note}
 {_anti_reroll_note(anti_reroll_repeats)}
 HOW YOUR CODE IS TESTED: your snippet is spliced back into the full file and the

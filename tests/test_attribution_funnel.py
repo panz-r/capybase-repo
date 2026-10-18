@@ -385,6 +385,11 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # funnel stage
         "series_choice_point_declined",  # S30-72b: the observable
         # decline when the journal refuses the store attribute
+        "zero_resolution_file_round_declined",  # S30-161c: the round's
+        # observable decline — the honest escalation stands, no funnel
+        # stage (the escalation itself is the outcome)
+        "zero_resolution_file_round_rescued",  # S30-161c: the rescue
+        # surfaces through the ship gate and the case row, not a stage
         "routing_features",  # S30-74: the M13-8 post-candidate
         # feature telemetry at the accept funnel — phase-tagged
         "original_escalation_snapshot",  # S30-76: the recovery

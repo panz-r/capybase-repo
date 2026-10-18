@@ -42,8 +42,6 @@ class _CountingEngine(FakeConsensusEngine):
 def _orch(repo, engine, *, injection=True):
     from capybase.orchestrator import Orchestrator
     cfg = _self_consistency_config(repo)
-    cfg.future.enable_empty_fast_fail = False
-    cfg.future.enable_unit_variant_injection = injection
     cfg.policy.max_retries_per_unit = 3
     cfg.validation.enable_per_unit_syntax_check = True
     return Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
@@ -78,21 +76,6 @@ def test_injection_repairs_before_the_next_draw(conflicted_repo):
                if t == "candidate_accepted"]
     assert any(i and i.endswith(":detvar") for i in acc_ids), acc_ids
 
-
-def test_injection_flag_off_keeps_the_model_loop(conflicted_repo):
-    """With the injection pinned off (the band-test precedent's flag),
-    the loop redraws from the model as before."""
-    repo = conflicted_repo["repo"]
-    engine = _CountingEngine([
-        _cand("    return 'unterminated", cid="broken-1"),
-        _cand("    return 42\n", cid="model-fix"),
-    ])
-    orch = _orch(repo, engine, injection=False)
-    result = orch.run()
-    assert engine.draws == 2, "no injection — the model redraws"
-    assert not result.escalated, result.reason
-    assert not [e for e in orch.journal.read_events()
-                if e.event_type == "unit_variant_injected"]
 
 
 def test_freeze_declines_out_of_region_repairs():

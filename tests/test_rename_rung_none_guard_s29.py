@@ -86,7 +86,7 @@ def test_rung_declines_with_telemetry_when_no_member_named(monkeypatch):
     orch.step = 1
     orch.git = SimpleNamespace(repo="/tmp")
     orch.config = SimpleNamespace(
-        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
     )
 
@@ -128,7 +128,7 @@ def test_rung_declines_no_rename_hint_shape(monkeypatch):
     orch.step = 1
     orch.git = SimpleNamespace(repo="/tmp")
     orch.config = SimpleNamespace(
-        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
     )
 
@@ -170,7 +170,7 @@ def test_exptok_variant_loop_prev_line_tail_wins_end_to_end(monkeypatch):
     orch.step = 1
     orch.git = SimpleNamespace(repo="/tmp")
     orch.config = SimpleNamespace(
-        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
     )
 
@@ -224,7 +224,7 @@ def test_rename_apply_path_returns_candidate_end_to_end(monkeypatch):
     orch.step = 1
     orch.git = SimpleNamespace(repo="/tmp")
     orch.config = SimpleNamespace(
-        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
     )
     buf = "struct S { int abc; };\nint f(S s) { return s.abcd; }\n"
@@ -287,7 +287,7 @@ def test_exptok_walk_error_converges_in_round(monkeypatch):
     orch.step = 1
     orch.git = SimpleNamespace(repo="/tmp")
     orch.config = SimpleNamespace(
-        future=SimpleNamespace(enable_tree_absent_deletion=True),
+        future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
     )
     buf = ("struct A {\n\tint a;\n}\nstruct B {\n\tint b;\n}\n")

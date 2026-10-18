@@ -55,7 +55,7 @@ dependencies.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from capybase.conflict_model import ConflictUnit
@@ -332,6 +332,28 @@ def _classify_conflict_shape(unit: ConflictUnit) -> str:
 
 
 def resolve_structurally(unit: ConflictUnit) -> StructuralResolution:
+    """S30-161a wrapper: the refined-hunk width contract.
+
+    The rules below run on the diff3-refined hunk when the extractor
+    recorded one, but their output is spliced into the FULL worktree
+    marker_span. When the refinement stripped common ground (a narrower
+    hunk), ``_refine_with_diff3`` records the ``refined_placement`` frame
+    alongside the refined sides — and the rule text is re-embedded in
+    that frame here, or the splice drops the common lines (redis-0049's
+    assembly line loss). The pairing (narrower sides ⇒ placement) is
+    enforced at the recording site; refinement without placement means
+    the sides were not stripped, which is width-safe.
+    """
+    placement = (unit.structural_metadata or {}).get("refined_placement")
+    result = _resolve_structurally_core(unit)
+    if result.resolved and result.text is not None and placement:
+        out = placement["prefix"] + result.text.split("\n") + \
+            placement["suffix"]
+        result = replace(result, text="\n".join(out))
+    return result
+
+
+def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
     """Attempt the deterministic resolution rules in priority order.
 
     Returns the first that applies, else an unresolved result. The unit's sides

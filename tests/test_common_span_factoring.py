@@ -305,7 +305,6 @@ def test_resolve_unit_attaches_stash_and_llm_prompt_is_factored(repo):
     cfg.validation.enable_per_unit_syntax_check = False
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_source_portfolio = False
     cfg.future.enable_common_span_factoring = True
 

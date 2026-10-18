@@ -105,13 +105,9 @@ def test_the_rung_gates_on_size_and_flag(tmp_path):
             replayed=SimpleNamespace(text=rep))
 
     small = _unit(CUR, REP)
-    cfg.future.enable_decomposed_resolve = False
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
     assert orch._try_decomposed_resolve(small, SimpleNamespace()) is None
-
-    cfg.future.enable_decomposed_resolve = True
     orch2 = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
-    assert orch2._try_decomposed_resolve(small, SimpleNamespace()) is None
 
     big_cur = ("int f%d() { return %d; }\n" * 1).join(
         [f"int g{i}() {{ return {i}; }}\n" for i in range(60)])

@@ -59,7 +59,13 @@ C_BUILD_COMMANDS: dict[str, str] = {
     # redis-0049's oracle fails on 'undefined reference to log') and
     # gcc 15's -fno-common default (hashDictType multiple definitions in
     # redis.h). VERIFIED offline: redis-server/cli/benchmark all build.
-    "redis-history": "make -j4 CC='cc -std=gnu99 -fcommon -Wl,--no-as-needed' CFLAGS='-std=gnu99 -fcommon' MALLOC=libc FORCE_LIBC_MALLOC=yes",
+    # S30-149: -Wno-error=incompatible-pointer-types — redis-0048's class
+    # (t_set.c:116 passes long long* where the era header declares int64_t*=
+    # long* on LP64; era gcc warned, gcc 14+ errors BY DEFAULT). The sprint-26
+    # note recorded 0040/0047/0048 as era-honest oracle-dead; this demotion
+    # restores the era compiler's semantics — VERIFIED: the aaada3f tree
+    # builds rc=0 to a full redis-server with the flag, Error 1 without it.
+    "redis-history": "make -j4 CC='cc -std=gnu99 -fcommon -Wno-error=incompatible-pointer-types -Wl,--no-as-needed' CFLAGS='-std=gnu99 -fcommon' MALLOC=libc FORCE_LIBC_MALLOC=yes",
     # jsonc: the era repos build with -Werror; modern gcc emits warnings the era
     # compilers did not (unused-value etc), promoting clean-era code to build
     # failures — a false era-positive. Verified: -Wno-error builds the era clean.
@@ -307,7 +313,8 @@ def dataset_include_flags(dataset: str) -> str:
 
 def _c_build_pair(has_cmake: bool, has_autotools: bool, has_configure: bool,
                   has_makefile: bool, dataset: str,
-                  default_prepare: str) -> tuple[str, str]:
+                  default_prepare: str,
+                  has_era_buildconf: bool = False) -> tuple[str, str]:
     """The (prepare, build) decision, given a tree's build-system flags.
 
     C repos change build systems across their history (json-c moved from
@@ -347,6 +354,30 @@ def _c_build_pair(has_cmake: bool, has_autotools: bool, has_configure: bool,
         # scope the env prefix to autoreconf only (verified: without export,
         # configure omits -std from CFLAGS/BCC and lemon.c fails again).
         _env = f"export CFLAGS='{_cflags}'; " if _cflags else ""
+        # S30-140: THE ERA-LIBTOOL CLASS (the php-src shape). Trees
+        # that COMMIT their own build machinery (build/libtool.m4 +
+        # build/ltmain.sh pinned at the merge revision) ship their own
+        # bootstrap — ./buildconf regenerates configure from THOSE
+        # macros and never invokes host libtoolize, keeping both
+        # halves era-consistent. The generic autoreconf -fi below
+        # instead mixes host-2.5.4 ltmain with the era-pinned LT_INIT
+        # and every libtool invocation dies at build time ("libtool:
+        # Version mismatch error" — the s29 php six: six merge-
+        # attributed escalations that were environment). VERIFIED on
+        # the class: php 0056/0062/0127's merge trees buildconf +
+        # configure rc=0 and the conflicted files' .lo objects compile
+        # through the generated libtool, where the autoreconf prepare
+        # dies with Error 63 on the first object. --force is required:
+        # without it buildconf declines on release-shaped AC_INIT
+        # ("Configure files are missing").
+        if has_era_buildconf:
+            return (
+                f"{_env}./buildconf --force >/dev/null 2>&1; _cb_bc=$?; "
+                f"./configure >/dev/null 2>&1; _cb_cfg=$?; "
+                "printf 'buildconf_rc=%d configure_rc=%d\\n' "
+                "\"$_cb_bc\" \"$_cb_cfg\" >&2; "
+                "test 0 -eq \"$_cb_cfg\" || (exit \"$_cb_cfg\")",
+                f"make -j{_jobs}")
         # S30-4b: autoreconf's rc used to die inside this string — its
         # >/dev/null 2>&1 plus the `;` discarded it where even the
         # harness's prepare diagnostics couldn't see it (the libtool
@@ -404,8 +435,13 @@ def resolve_c_build(repo: Path, dataset: str,
     has_configure = ((repo / "configure").exists()
                      and bool((repo / "configure").stat().st_mode & 0o111))
     has_makefile = (repo / "Makefile").exists()
+    has_era_buildconf = (
+        (repo / "buildconf").exists()
+        and bool((repo / "buildconf").stat().st_mode & 0o111)
+        and (repo / "build" / "ltmain.sh").exists())
     return _c_build_pair(has_cmake, has_autotools, has_configure,
-                         has_makefile, dataset, default_prepare)
+                         has_makefile, dataset, default_prepare,
+                         has_era_buildconf=has_era_buildconf)
 
 
 def resolve_c_build_at_sha(clone: Path, sha: str, dataset: str,
@@ -431,9 +467,17 @@ def resolve_c_build_at_sha(clone: Path, sha: str, dataset: str,
         names.add(name)
         if meta.startswith("100755"):
             exec_names.add(name)
+    era_buildconf = "buildconf" in exec_names
+    if era_buildconf:
+        # the top-level scan skips subdirectories by design; the
+        # committed-machinery half of the class lives under build/
+        sub = _git(clone, "ls-tree", "--", sha, "build/ltmain.sh")
+        era_buildconf = (sub.returncode == 0
+                         and bool(sub.stdout.strip()))
     return _c_build_pair(
         "CMakeLists.txt" in names,
         "configure.ac" in names or "Makefile.am" in names,
         "configure" in exec_names,
         "Makefile" in names,
-        dataset, default_prepare)
+        dataset, default_prepare,
+        has_era_buildconf=era_buildconf)

@@ -44,7 +44,7 @@ def _mk_texts():
 BASE, CUR, REP = _mk_texts()
 
 
-def _orch(flag=True):
+def _orch():
     repo = Path(tempfile.mkdtemp(prefix="s30-42-")) / "r"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -54,7 +54,6 @@ def _orch(flag=True):
         "commit", "-qm", "b")
     cfg = Config()
     cfg.model.model = "fake"
-    cfg.future.enable_side_choice_adjudication = flag
     cfg.journal.store_validations = False
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
     orch._true_sides = lambda p: ({"current": CUR, "replayed": REP}, BASE)
@@ -165,27 +164,6 @@ def test_the_gate_skips_inert_side_shapes(monkeypatch):
                                       "confidence": 0.99})
     assert _gate(orch, CUR) is None
     assert orch.resolution_engine.calls == 0  # the exemption, untouched
-
-
-def test_the_flag_off_keeps_the_designed_exemption(monkeypatch):
-    orch = _orch(flag=False)
-    monkeypatch.setattr(
-        orch_mod, "_true_stage_sides", lambda git, path: orch._true_sides(path))
-    orch.resolution_engine = _Engine({"choice": "replayed",
-                                      "confidence": 0.99})
-    orch.verification = _Ver()
-    from types import SimpleNamespace as _NS
-    result = _NS(escalated=False, reason="")
-    got = orch._check_side_collapse(
-        "m.txt", "python", [_unit()], CUR, result,
-        accepted=_designed_accepted(_unit(), CUR))
-    assert got is False
-    assert orch.resolution_engine.calls == 0
-    kinds = [e.event_type for e in orch.journal.read_events()]
-    assert "side_collapse_designed" in kinds
-    assert "side_collapse_adjudicated" not in kinds
-
-
 def test_the_neither_binds_the_rescue():
     orch = _orch()
     orch._wsr_neither_paths = {"m.txt": orch.step}
@@ -412,9 +390,9 @@ def test_a_repair_that_still_fails_declines_honestly(monkeypatch):
     assert adjud[0]["outcome"] == "flip_declined_verify"
 
 
-def _orch_with_retention(monkeypatch, flag=True):
+def _orch_with_retention(monkeypatch):
     orch = _orch()
-    orch.config.future.enable_series_choice_points = flag
+    orch.config.future.enable_series_choice_points = True
     monkeypatch.setattr(
         orch_mod, "_true_stage_sides", lambda git, path: orch._true_sides(path))
     return orch
@@ -465,14 +443,3 @@ def test_endorsements_and_neithers_retain_nothing(monkeypatch):
     orch2.verification = _Ver()
     _gate(orch2, CUR)
     assert getattr(orch2.journal, "series_choice_points", None) is None
-
-
-def test_the_flag_off_disables_the_flip_retention(monkeypatch):
-    orch = _orch_with_retention(monkeypatch, flag=False)
-    orch.resolution_engine = _Engine(
-        {"choice": "replayed", "confidence": 0.9, "reason": "supersedes"})
-    orch.verification = _Ver()
-    got = _gate(orch, CUR)
-    assert isinstance(got, tuple) and got[0] == "flip"  # the flip
-    # itself is the S30-42 behavior — only the RETENTION is gated
-    assert getattr(orch.journal, "series_choice_points", None) is None

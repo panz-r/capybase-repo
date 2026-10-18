@@ -45,7 +45,6 @@ def _orch():
     cfg = Config()
     cfg.model.model = "fake"
     cfg.journal.store_validations = False
-    cfg.future.enable_decomposed_resolve = True  # the family flag
     return Orchestrator(cfg, repo=str(repo), resolution_engine=None)
 
 
@@ -118,16 +117,6 @@ def test_the_shape_gate_and_flag():
     # a small replayed side is not oversized
     small = _unit(rep="int r() { return 1; }\n")
     assert orch._try_delete_rewrite_adjudication(small, None) is None
-    # the family flag off -> None without any call
-    orch2 = _orch()
-    orch2.config.future.enable_decomposed_resolve = False
-    orch2.resolution_engine = _Engine(
-        {"choice": "keep_delete", "confidence": 0.99})
-    orch2.verification = _Ver()
-    assert orch2._try_delete_rewrite_adjudication(_unit(), None) is None
-    assert orch2.resolution_engine.calls if hasattr(
-        orch2.resolution_engine, "calls") else True
-
 
 def test_keep_replay_verifies_the_spliced_file_not_the_fragment():
     """S30-47b: the pre-gate's honest scope — a region fragment

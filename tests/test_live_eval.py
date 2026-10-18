@@ -439,3 +439,293 @@ def test_pass_still_requires_both_checks():
     mod, r = _row(escalated=False, marker_free=True, compiles=True,
                   matches_oracle=0.999)
     assert mod._verdict_chain(r) == "PASS"
+
+
+# ---------------------------------------------------------------------------
+# S30-142: the summary fold PARTITIONS by verdict — the escalated flag
+# must not double-count a row already in a verdict column (the 50-case
+# trial's negative DIVERGE residuals: php printed ESC 2 when only one
+# verdict-escalation existed, because a PASS row carried escalated=True
+# from the S28-253 fresh-gate read and environmental rows keep the flag
+# for the terminal-reason census).
+# ---------------------------------------------------------------------------
+
+def test_verdict_fold_partitions_by_verdict_not_flag():
+    fold = _load_harness()._verdict_fold
+    CR = _load_harness().CaseResult
+
+    def _row(**kw):
+        base = dict(id="x", dataset="php-history", language="c",
+                    verdict="PASS", terminal_reason="", escalated=False)
+        base.update(kw)
+        fields = CR.__dataclass_fields__
+        return CR(**{k: v for k, v in base.items() if k in fields})
+
+    rows = [
+        _row(id="p1"),                                   # plain PASS
+        _row(id="p2", escalated=True),                   # S28-253 fresh-gate read
+        _row(id="e1", verdict="ESCALATE", escalated=True),
+        _row(id="g1", verdict="GATE_UNAVAILABLE", escalated=True),
+        _row(id="u1", verdict="UNVERIFIED", escalated=True),
+        _row(id="d1", verdict="ORACLE_DIVERGENT"),
+        _row(id="w1", verdict="WORKING"),
+    ]
+    by_lang, by_ds = fold(rows)
+    f = by_ds["php-history"]
+    assert f == {"pass": 2, "work": 1, "near": 0, "esc": 1,
+                 "gate": 1, "other": 2}, f
+    # the invariant the trial broke: columns always sum to the group size
+    assert sum(f.values()) == len(rows)
+    # the escalated FLAG still exists for the terminal-reason census —
+    # it is just not a verdict column
+    assert sum(1 for r in rows if r.escalated) == 4
+
+
+def test_setup_failure_reason_names_enospc_resources(monkeypatch, tmp_path):
+    """S30-143: ENOSPC must self-diagnose — the clickhouse class (an
+    89k-file tree + git objects exhausting tmpfs INODES) read as a
+    truncated git-add error naming neither resource. The row reason now
+    carries the scratch fs's free bytes AND inodes plus the relocation
+    lever; non-ENOSPC failures keep the historical shape."""
+    h = _load_harness()
+    monkeypatch.setenv("CAPYBASE_WORKTREE_DIR", str(tmp_path))
+    r = h._setup_failure_reason(
+        RuntimeError("git ('add', '-A') failed: error: could not lock "
+                     "config file: No space left on device"))
+    assert "ENOSPC" in r and "bytes free" in r and "inodes free" in r
+    assert "CAPYBASE_WORKTREE_DIR" in r
+    assert "setup failed: RuntimeError" in r
+    # the historical shape for ordinary failures
+    r2 = h._setup_failure_reason(RuntimeError("git ('add', '-A') failed: error: x"))
+    assert r2.startswith("setup failed: RuntimeError:")
+    assert "ENOSPC" not in r2
+
+
+def test_timeout_after_accept_reads_unverified():
+    """S30-153 (duckdb-0063): the engine ACCEPTED and the scoring builds
+    blew the wall — the checks never ran, so the row must read UNVERIFIED
+    (the S28-161 doctrine: unverified never reads as the worst verdict),
+    not ESCALATE sim=0.0 in the capability denominator. The resolver is
+    done; the row records the environment's scoring budget."""
+    h = _load_harness()
+    CR = h.CaseResult
+    fields = CR.__dataclass_fields__
+    base = dict(id="x", dataset="duckdb-history", language="cpp",
+                verdict="", terminal_reason="TIMEOUT_AFTER_ACCEPT",
+                escalated=True, marker_free=None, compiles=None)
+    r = CR(**{k: v for k, v in base.items() if k in fields})
+    r.matches_oracle = 0.0
+    assert h._verdict_chain(r) == "UNVERIFIED"
+    # a timeout row whose checks DID run keeps the historical chain
+    r2 = CR(**{k: v for k, v in {**base, "marker_free": True,
+                                 "compiles": True}.items() if k in fields})
+    r2.matches_oracle = 0.5
+    assert h._verdict_chain(r2) == "ESCALATE"
+
+
+# ---------------------------------------------------------------------------
+# S30-154a: the grace discriminator — what is the engine DOING after its
+# last acceptance? duckdb-0063's grace bought 600 more seconds of a
+# 61-call causal-repair spin on the false "deterministic scoring" premise.
+# ---------------------------------------------------------------------------
+
+def _write_journal_events(path, events):
+    import json as _json
+    path.write_text("\n".join(_json.dumps(e) for e in events) + "\n")
+
+
+def test_post_accept_activity_distinguishes_repair_from_scoring(tmp_path):
+    h = _load_harness()
+    accept = {"event_type": "candidate_accepted", "payload": {}}
+    build = {"event_type": "tests_finished", "payload": {}}
+    model_cost = {"event_type": "cost_recorded",
+                  "payload": {"mechanism": "model", "model_calls": 1}}
+    rung = {"event_type": "causal_repair_model_rung",
+            "payload": {"rung": 3, "accepted": True}}
+
+    scoring = tmp_path / "scoring.jsonl"
+    _write_journal_events(scoring, [accept, build, build])
+    assert h._post_accept_activity([scoring]) == "scoring"
+
+    repair_cost = tmp_path / "repair_cost.jsonl"
+    _write_journal_events(repair_cost, [accept, build, model_cost])
+    assert h._post_accept_activity([repair_cost]) == "repair"
+
+    repair_rung = tmp_path / "repair_rung.jsonl"
+    _write_journal_events(repair_rung, [accept, rung])
+    assert h._post_accept_activity([repair_rung]) == "repair"
+
+    # model activity BEFORE the last accept does not count (the accept
+    # was the resolution's own model leg)
+    early = tmp_path / "early.jsonl"
+    _write_journal_events(early, [model_cost, accept, build])
+    assert h._post_accept_activity([early]) == "scoring"
+
+    # zero-cost records after the accept are deterministic telemetry
+    zero = tmp_path / "zero.jsonl"
+    _write_journal_events(zero, [accept,
+                          {"event_type": "cost_recorded",
+                           "payload": {"mechanism": "model",
+                                       "model_calls": 0}}])
+    assert h._post_accept_activity([zero]) == "scoring"
+
+
+def test_terminal_reason_matches_both_post_accept_flavors():
+    h = _load_harness()
+    assert h._classify_terminal_reason(
+        "case timeout after 1200s (engine accepted; post-resolution "
+        "scoring exceeded the wall)", elapsed_s=1300, budget_s=1200
+    ) == "TIMEOUT_AFTER_ACCEPT"
+    assert h._classify_terminal_reason(
+        "case timeout after 1200s (engine accepted; post-resolution "
+        "REPAIR exceeded the wall — model activity after the last "
+        "accept)", elapsed_s=1300, budget_s=1200
+    ) == "TIMEOUT_AFTER_ACCEPT"
+
+
+# ---------------------------------------------------------------------------
+# S30-156b: the scoring-build freshness touch
+# ---------------------------------------------------------------------------
+
+def test_touch_session_written_path_set_and_freshness(tmp_path):
+    """The touch covers the case's own paths plus every journaled
+    file-write path (existence-filtered), and it freshens a file whose
+    mtime was BACKDATED — the stale-newer-object inversion the runner
+    build would otherwise score as a false pass (duckdb-0143: the
+    session's failed pre-continue build left .o artifacts newer than
+    the resolved buffer, so the scoring build short-circuited)."""
+    import os
+    from types import SimpleNamespace
+    h = _load_harness()
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    main = repo / "src" / "f.cpp"
+    main.write_text("int a() { return 1; }\n")
+    conflict = repo / "src" / "f.cpp.conflict"
+    conflict.write_text("<<<<<<<\n")
+    written = repo / "src" / "written.cpp"
+    written.write_text("int b() { return 2; }\n")
+    case = SimpleNamespace(path="src/f.cpp",
+                           conflict_path="src/f.cpp.conflict")
+    events = [
+        SimpleNamespace(event_type="file_written",
+                        payload={"path": "src/written.cpp"}),
+        SimpleNamespace(event_type="file_removed",
+                        payload={"path": "src/gone.cpp"}),  # not on disk
+        SimpleNamespace(event_type="unrelated_event",
+                        payload={"path": "src/elsewhere.cpp"}),
+    ]
+    old = 1_000_000_000  # below any stale-object watermark
+    for f in (main, conflict, written):
+        os.utime(f, (old, old))
+    h._touch_session_written(repo, case, events)
+    now = os.stat(main).st_mtime
+    assert now > old  # the case's own path freshened
+    assert os.stat(conflict).st_mtime > old
+    assert os.stat(written).st_mtime > old  # the journaled write freshened
+    # idempotence: a second pass over the same (missing-path-including)
+    # set raises nothing and keeps freshening
+    h._touch_session_written(repo, case, events)
+    assert os.stat(main).st_mtime >= now
+
+
+# ---------------------------------------------------------------------------
+# S30-163b: the gate-the-resolver-faced doctrine implemented
+# ---------------------------------------------------------------------------
+
+def test_c_builds_targets_the_conflict_tu_for_template_datasets(tmp_path):
+    from types import SimpleNamespace
+    """redis-0032's fix: for datasets with a _C_BUILD_TARGETS entry the
+    decisive harness build is the TARGETED per-file gate (the one the
+    session's Phase-2 check ran), not the detected full-tree command."""
+    h = _load_harness()
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "Makefile").write_text(
+        "config.o: config.c\n\tcc -c -o config.o config.c\n")
+    good = "int main(void) { return 0; }\n"
+    (repo / "config.c").write_text(good)
+    h._DETECTED_BUILD_CMD["redis-history-9999"] = "make -j4 FULL=1"
+    h._C_BUILD_TIMED_OUT.discard("redis-history-9999")
+    case = SimpleNamespace(id="redis-history-9999", dataset="redis-history",
+                           path="config.c", language="c")
+    # the TU compiles: True via the TARGETED gate (the full command would
+    # also work here — the cmd capture below proves which ran)
+    cmds = []
+    real = h._run_shell_tree
+
+    def _cap(cmd, **kw):
+        cmds.append(cmd)
+        return real(cmd, **kw)
+
+    h._run_shell_tree = _cap
+    try:
+        assert h._c_builds(repo, case) is True
+        assert cmds == ["make config.o"]  # targeted, not the full command
+        # a TU the compiler rejects: False on the same targeted gate
+        # (drop the stale .o first — same-millisecond writes can read as
+        # up-to-date to make on coarse-granularity filesystems)
+        (repo / "config.o").unlink(missing_ok=True)
+        (repo / "config.c").write_text("int main(void) { return oops; }\n")
+        assert h._c_builds(repo, case) is False
+    finally:
+        h._run_shell_tree = real
+        h._DETECTED_BUILD_CMD.pop("redis-history-9999", None)
+
+
+def test_c_builds_keeps_the_full_command_without_a_template(tmp_path):
+    from types import SimpleNamespace
+    """Template-less datasets keep the detected full-tree command — the
+    narrowing is scoped to the datasets whose sessions ran targeted."""
+    h = _load_harness()
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "Makefile").write_text("all:\n\ttrue\n")
+    h._DETECTED_BUILD_CMD["duckdb-history-9999"] = "echo FULL_RAN"
+    h._C_BUILD_TIMED_OUT.discard("duckdb-history-9999")
+    case = SimpleNamespace(id="duckdb-history-9999", dataset="duckdb-history",
+                           path="src/f.cpp", language="cpp")
+    cmds = []
+    real = h._run_shell_tree
+    h._run_shell_tree = lambda cmd, **kw: (cmds.append(cmd), real(cmd, **kw))[1]
+    try:
+        h._c_builds(repo, case)
+        assert cmds == ["echo FULL_RAN"]
+    finally:
+        h._run_shell_tree = real
+        h._DETECTED_BUILD_CMD.pop("duckdb-history-9999", None)
+
+
+def test_oracle_probe_decisive_gate_is_the_targeted_build(tmp_path):
+    from types import SimpleNamespace
+    """The probe's decisive gate is now _c_builds itself (narrowed); the
+    old full-first/targeted-second inversion — a full-tree False
+    returning before the targeted gate ran — is gone. One build call
+    decides."""
+    h = _load_harness()
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "config.c").write_text("int oracle(void);\n")
+    case = SimpleNamespace(
+        id="redis-history-9998", dataset="redis-history",
+        path="config.c", language="c",
+        expected_resolved="int oracle(void) { return 1; }\n")
+    h._ORACLE_PROBE_CACHE.pop("redis-history-9998", None)
+    calls = []
+    real_c = h._c_builds
+    real_run = h._run_shell_tree
+
+    def _c(repo_, case_, timeout_s=300, **kw):
+        calls.append("_c_builds")
+        return real_c(repo_, case_, timeout_s=timeout_s, **kw)
+
+    h._c_builds = _c
+    h._run_shell_tree = lambda *a, **kw: (_ for _ in ()).throw(
+        AssertionError("no second build step may run"))
+    try:
+        assert h._oracle_builds(repo, case, None) is True
+        assert calls == ["_c_builds"]  # exactly one decisive build
+    finally:
+        h._c_builds = real_c
+        h._run_shell_tree = real_run
+        h._ORACLE_PROBE_CACHE.pop("redis-history-9998", None)

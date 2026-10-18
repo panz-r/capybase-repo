@@ -161,23 +161,6 @@ class _RecJournal:
         self.events.append((event, payload))
 
 
-def test_journal_class_member_candidate_emits_with_flag_state():
-    from capybase.orchestrator import Orchestrator
-
-    orch = object.__new__(Orchestrator)
-    orch.journal = _RecJournal()
-    orch.step = 1
-    orch.config = SimpleNamespace(future=SimpleNamespace(
-        enable_class_member_splitting=False))
-    u = _unit(_CLASS, "")
-    _stamp_class_member_candidate(u, _CLASS, "", "cpp",
-                                  "no_top_level_boundary")
-    orch._journal_class_member_candidate(u)
-    events = [p for e, p in orch.journal.events
-              if e == "class_member_split_candidate"]
-    assert events and events[0]["enabled"] is False
-    assert events[0]["current_member_points"] >= 4
-
 
 def test_journal_noop_without_stamp():
     from capybase.orchestrator import Orchestrator

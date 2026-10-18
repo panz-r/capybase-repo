@@ -57,7 +57,7 @@ def _unit():
         + ">>>>>>>\n")
 
 
-def _orch(flag=True):
+def _orch():
     repo = Path(tempfile.mkdtemp(prefix="mcs-")) / "r"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -67,7 +67,6 @@ def _orch(flag=True):
         "commit", "-qm", "b")
     cfg = Config()
     cfg.model.model = "fake"
-    cfg.future.enable_minimal_change_shadow = flag
     cfg.journal.store_snapshots = False
     return Orchestrator(cfg, repo=str(repo), resolution_engine=None)
 
@@ -88,16 +87,6 @@ def test_the_shadow_lands_at_the_accept_funnel(monkeypatch):
     assert len(evs) == 1
     assert evs[0]["source_reuse"] == 1.0
     assert evs[0]["reuse_current"] == 1.0
-    # flag off: the shadow is silent (the accept itself unchanged)
-    orch2 = _orch(flag=False)
-    monkeypatch.setattr(
-        orch_mod, "_true_stage_sides",
-        lambda git, path: ({"current": CUR, "replayed": REP}, "a\n"))
-    result2 = StepResult(step_index=1)
-    orch2._write_and_stage("m.txt", CUR, result2, accepted=accepted)
-    assert [e for e in orch2.journal.read_events()
-            if e.event_type == "minimal_change_shadow"] == []
-    assert (Path(orch2.git.repo) / "m.txt").read_text() == CUR
 
 
 def test_the_fold_aggregates_the_shadow(tmp_path):

@@ -138,3 +138,194 @@ def test_repaired_with_compiler_passes_when_verified(tmp_path):
     assert res.features.get("syntax_checked")
     assert res.passed, [f.message for f in res.hard_failures]
     assert res.resolved_text is not None
+
+
+# ---------------------------------------------------------------------------
+# S30-151a: THE REPAIR-DAMAGE REVERT — the R1 doctrine's missing half.
+# duckdb-0139: the delimiter/brace repairs mutate ``whole`` on balance
+# metrics alone; the mutated text failed the real syntax stage while the
+# PRE-REPAIR text compiled clean (the imbalance was heuristic-only — a
+# preprocessor-dead branch), and the damage rode resolved_text into the
+# shipped buffer. The revert adjudication: repair applied + stage ran +
+# stage failed + pre-repair compiles → undo the mutation (callers keep
+# their pre-repair buffer via resolved_text=None). Neither compiling
+# keeps the R1 fail-closed behavior exactly.
+# ---------------------------------------------------------------------------
+
+_C_DEAD_BRANCH_ORIG = (
+    "int f(int n) {\n"
+    "<<<<<<< H\n"
+    "    return n + 1;\n"
+    "=======\n"
+    "    return n + 2;\n"
+    ">>>>>>> b\n"
+    "#if 0\n"
+    "    {\n"
+    "#endif\n"
+    "}\n"
+)
+# The counter is preprocessor-blind: the dead-branch '{' reads as an
+# unclosed brace while gcc (branch excluded) compiles the file clean.
+_C_DEAD_BRANCH_SPLICED = _C_DEAD_BRANCH_ORIG.replace(
+    "<<<<<<< H\n    return n + 1;\n=======\n    return n + 2;\n>>>>>>> b\n",
+    "    return n + 1;\n",
+)
+
+
+def _verify_c_text(tmp_path, original, resolved):
+    eng = VerificationEngine.default(ValidationConfig())
+    return eng.verify_file(
+        "src/f.c", "c", original, [(_span(original), resolved)],
+        repo_root=str(tmp_path),
+    )
+
+
+def test_repair_damage_reverted_when_original_compiles(tmp_path):
+    """THE duckdb-0139 CLASS, end to end with the real counter and real
+    gcc: the splice's imbalance is heuristic-only (#if 0 hides the brace);
+    the repair's EOF append DAMAGES live code (a stray '}'); the revert
+    restores the compiling pre-repair splice."""
+    import shutil
+    if shutil.which("gcc") is None:
+        import pytest
+        pytest.skip("gcc not installed")
+    res = _verify_c_text(tmp_path, _C_DEAD_BRANCH_ORIG, "    return n + 1;\n")
+    assert res.features.get("coherence_repair_applied") or \
+        res.features.get("coherence_repair_reverted"), res.features
+    assert res.features.get("coherence_repair_reverted") is True, res.features
+    assert res.passed, [f.message for f in res.hard_failures]
+    # the caller keeps ITS buffer — no repaired text rides out
+    assert res.resolved_text is None
+    assert res.features.get("syntax_passed") is True
+    assert res.features.get("coherence_repair_applied") is None
+
+
+def test_repair_damage_not_reverted_when_original_also_fails(tmp_path):
+    """Neither text compiles (a live syntax error the append cannot fix):
+    today's behavior stands — the repaired text rides out and the R1
+    fail-closed note is present."""
+    import shutil
+    if shutil.which("gcc") is None:
+        import pytest
+        pytest.skip("gcc not installed")
+    orig = _C_DEAD_BRANCH_ORIG.replace("return n + 1;", "return n + ;")
+    res = _verify_c_text(tmp_path, orig, "    return n + ;\n")
+    if not res.features.get("coherence_repair_applied"):
+        import pytest
+        pytest.skip("rung did not fire on this buffer")
+    assert res.features.get("coherence_repair_reverted") is None
+    assert not res.passed
+    assert res.features.get("coherence_repair_unverified") is True
+    # the REPAIRED text is still the recorded product
+    assert res.resolved_text is not None
+    assert res.resolved_text.rstrip().endswith("}")
+
+
+def test_repair_damage_reverted_python(tmp_path, monkeypatch):
+    """The python contract: simulated counter-vs-interpreter divergence
+    (the stage reports errors on the repaired text only) → the pre-repair
+    text's clean compile reverts the damage."""
+    import capybase.verification as ver_mod
+    from capybase.verification import splice_all_resolutions
+    _resolved = "    x = {'k': 1,\n"
+    pre = splice_all_resolutions(_PY_ORIG, [(_span(_PY_ORIG), _resolved)])
+    real_errors = ver_mod._py_compile_errors
+
+    def _fake_errors(src):
+        # interpreter-clean for the PRE-repair splice, broken otherwise
+        if src == pre:
+            return []
+        errs = real_errors(src)
+        return errs or ["SyntaxError: fake damage"]
+    monkeypatch.setattr(ver_mod, "_py_compile_errors", _fake_errors)
+    eng = VerificationEngine.default(ValidationConfig())
+    res = eng.verify_file(
+        "pkg/mod.py", "python", _PY_ORIG,
+        [(_span(_PY_ORIG), _resolved)],
+        repo_root=str(tmp_path),
+    )
+    assert res.features.get("coherence_repair_reverted") is True, res.features
+    assert res.passed, [f.message for f in res.hard_failures]
+    assert res.resolved_text is None
+
+
+def test_repair_damage_reverted_rust_standalone(tmp_path, monkeypatch):
+    """The loose-.rs standalone-rustc contract: repaired text fails the
+    stage, pre-repair clean → revert."""
+    import capybase.verification as ver_mod
+    import capybase.adapters.lsp as lsp_mod
+    rs_orig = (
+        "fn main() {\n"
+        "<<<<<<< H\n"
+        "    let a = 1;\n"
+        "=======\n"
+        "    let a = 2;\n"
+        ">>>>>>> b\n"
+        "}\n"
+    )
+    from capybase.verification import splice_all_resolutions
+    _rs_resolved = "    let a = 1;\n    if a {\n"  # counter-unclosed
+    pre = splice_all_resolutions(rs_orig, [(_span(rs_orig), _rs_resolved)])
+
+    def _fake_compile_rust(source, **_kw):
+        return (True, "rustc ok") if source == pre else (False, "boom")
+    monkeypatch.setattr(ver_mod, "_compile_rust", _fake_compile_rust)
+    # rustc "present" (its output is faked), cargo absent → standalone arm
+    monkeypatch.setattr(
+        lsp_mod, "_resolve",
+        lambda name: "/usr/bin/rustc" if "rustc" in str(name) else None)
+    eng = VerificationEngine.default(ValidationConfig())
+    res = eng.verify_file(
+        "src/loose.rs", "rust", rs_orig,
+        [(_span(rs_orig), _rs_resolved)],
+        repo_root=str(tmp_path),
+    )
+    assert res.features.get("coherence_repair_reverted") is True, res.features
+    assert res.passed, [f.message for f in res.hard_failures]
+    assert res.resolved_text is None
+
+
+def test_cargo_path_not_reverted(tmp_path, monkeypatch):
+    """v1 exclusion: the cargo arm's damage state does NOT revert on
+    standalone-rustc evidence (its own repairs adopt only on a
+    compiler-verified recheck)."""
+    import capybase.verification as ver_mod
+    import capybase.adapters.lsp as lsp_mod
+    from capybase.verification import VerificationFailure
+    rs_orig = (
+        "use std::fmt;\n"
+        "<<<<<<< H\n"
+        "use std::fmt;\n"
+        "fn main() {}\n"
+        "=======\n"
+        "fn main() { let _ = 1; }\n"
+        ">>>>>>> b\n"
+    )
+    (tmp_path / "Cargo.toml").write_text(
+        "[package]\nname = 'x'\nversion = '0.1.0'\nedition = '2021'\n")
+
+    def _fake_cargo(self, path, original, whole, repo_root, hard, features):
+        features["syntax_checked"] = True
+        features["syntax_passed"] = False
+        features["syntax_tool"] = "cargo"
+        hard.append(VerificationFailure(
+            validator="syntax", severity="error",
+            message="cargo check: 1 error(s): fake damage",
+            detail={}))
+        return (True, None)
+
+    def _fake_compile_rust(source, **_kw):
+        return (True, "rustc ok")  # would revert if the exclusion failed
+    monkeypatch.setattr(
+        VerificationEngine, "_run_cargo_syntax_check", _fake_cargo)
+    monkeypatch.setattr(ver_mod, "_compile_rust", _fake_compile_rust)
+    monkeypatch.setattr(lsp_mod, "_resolve", lambda _name: "/usr/bin/rustc")
+    eng = VerificationEngine.default(ValidationConfig())
+    res = eng.verify_file(
+        "src/x.rs", "rust", rs_orig,
+        [(_span(rs_orig), "use std::fmt;\nfn main() {}\n")],
+        repo_root=str(tmp_path),
+    )
+    assert res.features.get("coherence_repair_reverted") is None, res.features
+    assert not res.passed
+    assert res.features.get("coherence_repair_unverified") is True

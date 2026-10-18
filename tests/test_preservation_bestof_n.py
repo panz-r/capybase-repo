@@ -232,16 +232,6 @@ def test_bestof_n_skipped_when_accepted():
     assert out.accepted is winner
 
 
-def test_bestof_n_flag_disabled():
-    orch = _stub_orch(enabled=False)
-    unit = _unit()
-    orch._step_preservation_stash = {
-        unit.unit_id: _stash(_cand(), SimpleNamespace(passed=True), [False])}
-    orch._resolve_unit_core = (
-        lambda u, *, seed_failures=None, seed_candidate=None,
-        wall_deadline=None, max_retries=None: _core_outcome(u))
-    assert orch._resolve_unit(unit).accepted is None
-
 
 def test_candidate_flag_defaults_false():
     c = _cand()

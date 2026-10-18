@@ -99,21 +99,6 @@ def test_f1_smart_conditions_are_type_safe():
     # _interactive_pending is checked via getattr (default False)
     assert getattr(orch, "_interactive_pending", False) is False
     assert getattr(orch, "_phase2_model_used", False) is False
-
-
-def test_r3_config_gate():
-    """R3's config gate reads enable_best_of_n from config.future."""
-    from types import SimpleNamespace
-    # Default: disabled
-    config_off = SimpleNamespace(
-        future=SimpleNamespace(enable_best_of_n=False))
-    assert not getattr(config_off.future, "enable_best_of_n", False)
-    # Explicitly enabled
-    config_on = SimpleNamespace(
-        future=SimpleNamespace(enable_best_of_n=True))
-    assert getattr(config_on.future, "enable_best_of_n", False)
-
-
 def test_prompt_instrumentation_outside_branches():
     """The prompt_composition event must not reference undefined vars.
 
@@ -167,8 +152,8 @@ def test_accept_r3_constructs_outcome_without_import_error():
     """s27-71 (fifth-pass B2): _accept_r3 imported UnitOutcome from
     conflict_model — where it does not exist (it is defined in
     orchestrator.py) — so the R3 accept path raised ImportError the first
-    time a diverse-temperature candidate won (R3 is harvest-enabled via
-    enable_best_of_n). Drive the real method with stub state."""
+    time a diverse-temperature candidate won. Drive the real method
+    with stub state."""
     from types import SimpleNamespace
 
     from capybase.orchestrator import Orchestrator

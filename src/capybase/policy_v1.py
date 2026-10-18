@@ -206,7 +206,18 @@ def train_snapshot(roots) -> "tuple[dict, dict]":
 #: path) loads a RAW snapshot; the shipped artifact carries an
 #: envelope whose identity the load event stamps (version, name,
 #: provenance, sha).
-SHIPPED_ARTIFACT_PATH = Path(__file__).parent / "policy_snapshot_shipped.json"
+#: S30-137: THE EVAL-TRAINED BASELINE — the CURRENT DEFAULT and
+#: the ONLY shipped artifact. The doctrine (the user's): users
+#: do not train policies; an eval trains one and it ships as
+#: the default. This is the m10 harvest's v2-trained snapshot
+#: (18,081 observations; strictly dominating the retired v1's
+#: 1,039 — same 13 mechanisms, order-only: it feeds the learned
+#: ROUTER and the shadow's alternative ranking, never a gate).
+#: The v1 shipped artifact is RETIRED (no fallback leg: the real
+#: fallback is the graceful degrade to the unlearned order,
+#: journaled — a missing/corrupt baseline degrades, never
+#: crashes; there is no reason to fall back to a WORSE prior).
+BASELINE_V2_PATH = Path(__file__).parent / "policy_baseline_v2.json"
 
 
 def load_shipped_snapshot():
@@ -222,7 +233,7 @@ def load_shipped_snapshot():
     (the degradation tier's world)."""
     import hashlib
     try:
-        raw = SHIPPED_ARTIFACT_PATH.read_bytes()
+        raw = BASELINE_V2_PATH.read_bytes()
         envelope = json.loads(raw)
         snap = envelope.get("snapshot")
         if not isinstance(snap, dict):

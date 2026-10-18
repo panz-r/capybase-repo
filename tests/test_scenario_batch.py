@@ -134,9 +134,9 @@ def test_journal_counters(tmp_path):
         {"event_type": "session_started"},
         {"event_type": "candidate_generated", "payload": {"n_candidates": 1}},
         {"event_type": "candidate_accepted",
-         "payload": {"via": "convergence_seed"}},
+         "payload": {"via": "seeded_path"}},
         {"event_type": "candidate_accepted",
-         "payload": {"via": "convergence_seed"}},
+         "payload": {"via": "seeded_path"}},
         {"event_type": "candidate_accepted", "payload": {"via": "structural"}},
         {"event_type": "candidate_generated", "payload": {}},
         {"event_type": "file_staged", "payload": {"path": "x"}},
@@ -149,7 +149,7 @@ def test_journal_counters(tmp_path):
     got = _harness._journal_counters(j)
     assert got["llm_calls"] == 2
     assert got["mechanism_accepts"] == {
-        "convergence_seed": 2, "structural": 1}
+        "seeded_path": 2, "structural": 1}
 
 
 def test_journal_counters_missing_file(tmp_path):

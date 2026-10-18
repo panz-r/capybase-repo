@@ -59,7 +59,7 @@ where = ["src"]
 # without this, a built wheel omits the JSON and the zero-env
 # default degrades on install (the editable install masks it)
 [tool.setuptools.package-data]
-capybase = ["policy_snapshot_shipped.json"]
+capybase = ["policy_baseline_v2.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

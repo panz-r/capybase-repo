@@ -127,11 +127,9 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     # table's own doctrine — seeds/unions pick by POLICY, not transplant)
     "deterministic_policy": SafetyClass.POLICY,
     "deterministic_near_one_sided": SafetyClass.POLICY,
-    "deterministic_convergence_seed": SafetyClass.POLICY,
     "deterministic_docs_union": SafetyClass.POLICY,
     "deterministic_list_union": SafetyClass.POLICY,
     "deterministic_empty_side": SafetyClass.POLICY,
-    "deterministic_def_site_race": SafetyClass.POLICY,
     "deterministic_deletion_respect_prune": SafetyClass.POLICY,
     "deterministic_source_current_only": SafetyClass.POLICY,
     "deterministic_source_replayed_only": SafetyClass.POLICY,

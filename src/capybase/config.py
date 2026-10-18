@@ -655,16 +655,6 @@ class FutureConfig(BaseModel):
     #: derives it from eval results). When set, acceptance reasons carry
     #: the class prior — informing review, never flipping a tier.
     calibration_priors_path: str = ""
-    # Search-based combination resolution (SBCR): AFTER the
-    # structural resolver declines and BEFORE the LLM, search order-preserving
-    # interleavings of the two sides for the best combination (mean similarity
-    # to both parents). ACTIVATION lives in [features] combination_search.
-    # Tuning: the sbcr_* knobs below.
-    # EXTEND-96: deterministic resolution when exactly one marker-block
-    # side is EMPTY (a deletion vs a modification/insertion) — the
-    # empty-side fragment rule (see orchestrator
-    # _try_empty_side_fragment).
-    enable_empty_side_rule: bool = True
     # EXTEND-08: deterministic docs-union for changelog-shaped
     # conflicts (both sides' entries additive; oracle = union in
     # 48/51 corpus cases). See capybase.docs_union.
@@ -674,18 +664,6 @@ class FutureConfig(BaseModel):
     # replayed additions, target dedups respected. See
     # capybase.list_union.
     enable_list_union: bool = True
-    # S27-54: deterministic convergence seed — on paths the scenario
-    # registered as CONVERGED (target tip == source tip content), the
-    # tips' content IS the final file (census: 1080/1080 oracle
-    # agreement). Registered by the scenario harness like the race
-    # seeds; dormant without evidence.
-    enable_convergence_seed: bool = False
-    # NOTE: wired but DORMANT — the unit-level shape gate is
-    # vacuous (any modify/modify conflict passes it); the true
-    # move-race evidence needs cross-file context (the def
-    # duplicated at a different path in the replayed tree),
-    # which belongs to the scenario-level consumer.
-    enable_def_site_race: bool = False
     # SBCR (combination-search) tuning. The fitness is character-level Gestalt
     # similarity, mean-aggregated over both parents (arXiv:2605.16646 §4.1).
     # These knobs make the research-tuned parameters configurable without code
@@ -708,26 +686,6 @@ class FutureConfig(BaseModel):
     # refined-block note). Falls back to the raw path per-unit whenever the
     # blocks aren't clean add/add or fall below the floor.
     sbcr_use_refined: bool = True
-    # Block-capture resolution (large modify/delete): when one side deleted a
-    # large block and the keeper side kept/modified it, the model can't reliably
-    # reproduce the block as an escaped JSON string (placeholder collapse +
-    # escaping corruption). Instead it makes a keep/accept_deletion/needs_human
-    # DECISION and capybase splices the chosen conflict side verbatim — the model
-    # never reproduces the text, so truncation and escaping errors are
-    # structurally impossible. Default ON; only engages on modify/delete conflicts
-    # whose kept block exceeds block_capture_min_lines, so small conflicts still
-    # use the full-LLM path.
-    enable_block_capture: bool = True
-    # Codegen-banner takeover (S28-147 engine half): extends the
-    # generated-file take's signature beyond the php arginfo BLOCK
-    # pattern to any codegen BANNER in the file's first 40 lines
-    # ("GENERATED", "@generated", "DO NOT EDIT", "automatically generated
-    # by"). Class census: 50/1,502 corpus cases; measured conversions
-    # php-0094/0033 (WORKING 0.69 -> churn-winner presence 1.000) and
-    # duckdb-0107 (ESCALATE 0.0 -> 0.998). Lockfile paths are excluded
-    # (their dedicated arm owns them). Side-take of the churn winner,
-    # validator-gated like every whole-file resolution.
-    enable_generated_banner_takeover: bool = True
     # Source-derived candidate portfolio: before calling the LLM, try a small
     # set of candidates assembled from exact source lines (current-only,
     # replayed-only, both concatenated). Research shows 87% of resolutions
@@ -771,16 +729,6 @@ class FutureConfig(BaseModel):
     # (e.g. a block of typedefs). Sub-regions smaller than this are merged into
     # the preceding sub-unit.
     entity_split_min_sub_lines: int = 8
-    # Deferred Comment Reconciliation: after the code-resolution pass produces
-    # test-passing code, a second CEGIS pass reconciles comments. Comments are
-    # classified (machine/legal/generated/doctest vs deferred-prose), deferred
-    # comments are masked from the code model (more context, less confusion),
-    # then reconciled in a structured pass that enforces executable-token
-    # equality (the comment pass can NEVER corrupt code). Skipped entirely when
-    # no deferred comments overlap the conflict region (zero overhead). Default
-    # ON (always-on integral part), but the skip-when-empty gate means files
-    # with no affected comments pay no cost.
-    enable_comment_reconciliation: bool = True
     # Common-span factoring (S28-136, default OFF pending the targeted
     # oversized-case pilot): when the three conflict sides share large
     # identical line runs, the prompt renders the sides as differing
@@ -789,25 +737,6 @@ class FutureConfig(BaseModel):
     # pipeline gates the reconstruction. Oversized units (sides alone
     # exceeding the window) get an LLM chance they otherwise never had.
     enable_common_span_factoring: bool = False
-    # Commit-intent context (S28-138 Fix B): surface the replaying commit's
-    # non-conflicting hunks for the conflict's file in the prompt — the
-    # commit's own diff is the cheapest evidence of what the edit was trying
-    # to accomplish (deterministic, zero model calls). Budget-trimmed between
-    # the structural anchor and the near-miss draft. Default ON after the
-    # 12-case A/B: verdict parity (10 PASS both arms), no regressions, sim
-    # 0.99→1.00 on protobuf-0057 (treatment), block present in 3/12 cases'
-    # prompts (the multi-hunk population it serves).
-    enable_commit_intent_context: bool = True
-    # Ordered splice selection (S28-139): for additive conflicts SBCR declined
-    # with fitness in the ambiguity band, the model returns a tiny
-    # selection/order answer over the sides' blocks and capybase materializes
-    # verbatim. Default ON after the A/B: verdict parity in both placements,
-    # a verdict conversion as a post-failure rescue (libuv-0056 ESCALATE 0.42
-    # -> NEAR_MATCH 0.84), the pre-LLM placement's one regression (libuv-0089)
-    # eliminated by generation-first ordering, zero protocol failures, and
-    # bounded downside (it only fires where the loop already failed and the
-    # alternative is escalation).
-    enable_ordered_splice: bool = True
     # Lower edge of the ambiguity band: below this the composition itself is
     # implausible (SBCR's decline is a capability signal, not an ordering
     # signal) — defer to normal generation.
@@ -816,70 +745,6 @@ class FutureConfig(BaseModel):
     splice_max_chunks: int = 16
     splice_max_glue_insertions: int = 4
     splice_max_glue_lines: int = 3
-    # Near-miss seeding (S28-128; default ON after the paired targeted A/B
-    # won: 12/13 slice cases identical-or-better, no attributable regression,
-    # seeded cases resolved in fewer LLM attempts with 27-51% less wall time
-    # — ledger S28-128 for the table): when the structural resolver or SBCR
-    # already produced a candidate and validation REJECTED it, the draft +
-    # its validator diagnostic seed the model's FIRST resolution instead of
-    # being discarded (CEGIS one stage earlier, zero extra model calls).
-    # EPHEMERAL: the seed drops out of prompts once the model has produced a
-    # usable candidate of its own; all-or-nothing under the token budget
-    # (below obligations in priority). Scope: the standard LLM resolution
-    # path only (repair/two-pass/shatter/block-capture prompts do not
-    # receive it).
-    enable_near_miss_seeding: bool = True
-    # Deterministic import-union editor (Rust): after the model produces a
-    # candidate, if change-accounting detects it copied one side verbatim and
-    # thereby dropped an additive ``use`` import leaf from the other side,
-    # insert the missing leaf mechanically — no second model call. This is the
-    # first Tier-A primitive of an obligation-driven structural merge layer:
-    # deterministic, idempotent, transactional, and conservative (AMBIGUOUS on
-    # any doubt). The existing cargo/rustc gauntlet remains the authoritative
-    # check AFTER the edit. Default ON (it is a strict no-op on every non-
-    # APPLIED path — no imports missing, or no compatible destination, or a
-    # safety precondition fails → the candidate is untouched and the normal
-    # preservation → repair flow proceeds unchanged). Flip off to force the
-    # model to handle every import merge itself.
-    enable_import_union: bool = True
-    # Deterministic deletion-application editor (Rust): when change-accounting
-    # detects the model copied a side that KEPT lines the other side intended to
-    # DELETE (a DROPPED_DELETION obligation), remove those lines mechanically.
-    # Tier-A primitive: deterministic, idempotent, transactional (brace-balance
-    # checked after removal). Symmetric to import-union. Default ON.
-    enable_deletion_union: bool = True
-    # Deterministic block-insertion editor (Rust): when change-accounting
-    # detects the model dropped a contiguous additive block (macro-gated code,
-    # re-exports, doc comments) from the other side, transplant the block
-    # verbatim at its correct position (determined by anchor lines). Tier-A
-    # primitive: deterministic, idempotent, transactional (brace-balance
-    # checked), conservative (AMBIGUOUS when anchors can't be uniquely located).
-    # Default ON.
-    enable_block_insertion: bool = True
-    # Deterministic manifest-union editor (TOML/Cargo.toml): unions feature
-    # arrays, workspace member arrays, and transplants new dependency entries.
-    # Tier-A primitive: deterministic, idempotent, transactional (bracket-balance
-    # checked), conservative. Version bumps are NOT unioned (exclusive choices).
-    # Default ON.
-    enable_manifest_union: bool = True
-    # Deterministic attribute/meta-list union (Rust): unions #[derive(...)]
-    # trait lists and #[allow(...)] / #[warn(...)] lint lists. Policy-driven:
-    # cfg/repr/serde are opaque, deny/forbid are never unioned. Tier-A for
-    # built-in derives, Tier-B risk_flags for external derives. Default ON.
-    enable_attribute_meta_union: bool = True
-    # Deterministic named-field union (Rust): inserts struct fields that the
-    # model dropped. Same field name → exclusive; tuple structs → AMBIGUOUS;
-    # repr(C)/repr(packed)/serde → Tier-B risk_flags. Default ON.
-    enable_named_field_union: bool = True
-    # Deterministic keyed-item union (Rust): inserts methods, functions,
-    # associated items into impl/mod/trait blocks. Same item name → exclusive;
-    # macro_rules! → refused. Default ON.
-    enable_keyed_item_union: bool = True
-    # Whole-file import deduplication linker (Phase 9): after per-unit
-    # resolution is spliced into the full file, remove duplicate `use`
-    # statements before whole-file cargo validation. The #1 cause of
-    # WHOLE_FILE_FAILED is duplicate imports at the file level. Default ON.
-    enable_file_linker: bool = True
     # True-side asymmetry takeover (protobuf-0073 class): when one side
     # rewrote the file wholesale (full-file churn ratio >= 0.90, dominant
     # churn) and the per-unit merge is >= 15% stale content absent from
@@ -889,40 +754,9 @@ class FutureConfig(BaseModel):
     # (stale 0.2918), zero false positives across the >= 0.90 band and
     # mid-band controls (worst good-merge stale 0.021 vs threshold 0.15).
     enable_true_side_asymmetry_takeover: bool = True
-    # Lockfile generated-file takeover (sprint-20 S20.5): a conflict whose
-    # file is Cargo.lock resolves to the CURRENT side's pristine stage file
-    # before the per-unit cascade — lockfiles are @generated regeneration
-    # artifacts (the meaningful merge happens in the manifest), and the
-    # real-world lockfile oracle IS the current side's regeneration in
-    # practice (measured on both corpus Cargo.lock cases: 21/21 current-only
-    # pins kept, 0/38 replayed-only, ~99.7% of divergent package keys take
-    # current's block; axum-0017 otherwise burns 103 LLM units for a WORKING
-    # at sim 0.625). Verified like every whole-file swap; a failed verify
-    # declines to the per-unit path. Name-scoped, not suffix-scoped — extend
-    # only with per-format oracle evidence.
-    enable_lockfile_takeover: bool = True
-    # Micro-CEGIS at the compiler-authority gate (sprint-20 S20.6): when the
-    # pre_continue build fails with errors positively attributed to merged
-    # files (the P4 override shape, protobuf-0065: buffer at sim 0.996 to the
-    # oracle), attempt a bounded micro-repair before escalating —
-    # deterministic duplicate deletion for 'redefinition of X' (provenance:
-    # the base-verbatim copy a parent side deleted) and a tiny LLM
-    # SEARCH/REPLACE patch for missing-symbol errors. Compiler-gated: every
-    # patch re-runs the same gate; no gate progress escalates exactly as
-    # before. One round, <=3 patches.
-    enable_micro_cegis: bool = True
-    # R3 (sprint-23): within-session best-of-N — on compile-gate failure,
-    # generate up to 2 additional diverse-temperature candidates and accept
-    # the first that passes all hard gates. Default False: the extra model
-    # calls are a cost-benefit decision per deployment (the eval enables it).
-    enable_best_of_n: bool = False
-    # Move-and-edit transposition (sprint-20 S20.8): one side moved a base
-    # block while the other edited it in place — a deterministic transpose
-    # of the editor's delta onto the moved block (compiler-gated) is the
-    # planned enable. JOURNAL-ONLY stage: the shape is detected and
-    # journaled (move_edit_candidate) on every unit; enabling waits for
-    # live distribution data (sprint-18 measure-first discipline).
-    enable_move_edit_transposition: bool = False
+    # Move-and-edit transposition (sprint-20 S20.8): the transposition
+    # arm was REJECTED (S30-139, the flag law); the journal-only shape
+    # measurement (move_edit_candidate on every unit) stays unconditional.
     # Mid-band subsumption takeover (jsonc-0004 class): one side's churn
     # dominates the other's >= 2.5x while the normalized asymmetry sits in
     # [0.55, 0.90) — below the wholesale band where taking the winner is
@@ -935,15 +769,6 @@ class FutureConfig(BaseModel):
     # proceeds unchanged. Offline validation on the 45 active-corpus
     # mid-band cases: zero false-superseded on the risky set.
     enable_midband_subsumption_takeover: bool = True
-    # Side-collapse guard (sea-orm-0027 class): when BOTH sides rewrote
-    # >= 25% of the file (churn ratio < 0.90 — outside the side-pick
-    # regimes) but the merged buffer is one side verbatim, the other
-    # side's entire rewrite was silently dropped. The rejection is
-    # LLM-gated (subsumption adjudication): escalate only when the dropped
-    # rewrite is adjudicated not-superseded. A superseded verdict, an
-    # unparseable/absent response, or no endpoint accepts the merge — the
-    # conservative direction, mirroring the takeover's own gating.
-    enable_side_collapse_guard: bool = True
     # Empty-response oversized floor (WS5): when a FRESH unit's first LLM
     # response is empty and its prompt is at/above this token estimate
     # (or >= 90% of a configured context window), skip the retries — the
@@ -966,42 +791,6 @@ class FutureConfig(BaseModel):
     # markers unresolved. Woven merges (sea-orm-0009) preserve the winner
     # and never floor.
     enable_wholesale_winner_floor: bool = True
-    # First-empty fast-fail (7b6ae57): on the model's FIRST empty response,
-    # skip the retry ladder and try the two verified single-side candidates.
-    # Disabled by the escalation-path unit tests so they still exercise
-    # their target mechanisms (no-progress guard, transient-failure
-    # escalation, whole-file repair) instead of being rescued here.
-    enable_empty_fast_fail: bool = True
-    # Whole-side repair rung (sprint-19 P1, the tokio-0109/0037 class):
-    # when the spliced buffer fails a whole-file COMPILE gate (cargo check,
-    # the Phase-2 build test, an attributed build failure), probe both
-    # pristine merge-index stage sides as whole-file candidates. Decision
-    # matrix: neither side verifies → decline (repair proceeds as before);
-    # exactly one verifies → take it only when the subsumption adjudication
-    # confirms the failing side's work is superseded (confidence >= 0.70);
-    # both verify → the repair adjudication must pick a side with
-    # confidence >= 0.70 ("neither" or a low-confidence answer declines —
-    # the woven class keeps its CEGIS repair). NEVER pre-emptive: churn
-    # numbers cannot separate one-side oracles from woven merges (79
-    # corpus counter-examples), so the rung only fires on an actual
-    # compile failure of the reconstruction. Every probe is journaled as
-    # whole_side_probe; the swap as whole_side_repair.
-    enable_whole_side_repair_rung: bool = True
-    # File-level drift rescue (S28-149, the libuv-0056 class): when the
-    # whole-file validation fails AFTER unit acceptances AND a repair
-    # round has also failed (drift persisting through the CEGIS repair —
-    # 0056: failed twice, the loop kept accepting units, final 0.85 with
-    # the correct side verbatim at a stage), re-evaluate the pristine
-    # stage sides AS THE FILE against the same validation; a side that
-    # file-validates is taken over the drifted assembly. Never fires on
-    # first failure — the repair loop owns that shape. The validator is
-    # the acceptance authority (no LLM adjudication — the wsr rung owns
-    # the compile-flavored, adjudication-gated shapes; this arm
-    # partition-skips when that rung already ran). When both sides
-    # validate, the churn winner breaks the tie (the wholesale-winner
-    # heuristic). Journaled as side_takeover_rescue /
-    # side_takeover_rescue_declined.
-    enable_side_takeover_rescue: bool = True
     # Relaxed floor band (S28-162, A/B flag, default OFF): widens the
     # wholesale-winner floor's bars (ratio 0.90 -> 0.81, shrinkage
     # dominance 0.30 -> 0.35) — the census found 30/136 non-PASS rows
@@ -1010,126 +799,7 @@ class FutureConfig(BaseModel):
     # buffer is required); the calibrated band and the fast path keep
     # their bars. Flip decision rides the 7-case targeted rerun.
     enable_floor_relaxed_band: bool = False
-    # No-clear-progress stop (S28-158, the REPAIR_FAILURE class — 21
-    # harvest rows, 13 at sim >= 0.89, php-0148 at 0.998): N model-drawn
-    # repair rounds that only REDUCE (or leave UNCHANGED) the failure set
-    # without ever CLEARING it end the loop into the exhaustion endgame —
-    # the whack-a-mole tail is not converging and the drift rescue can
-    # still land a validating side. CLEARED resets the counter;
-    # deterministic-only rounds never count (the model keeps its chance).
-    # Journaled as no_clear_progress_stop.
-    enable_no_clear_progress_stop: bool = True
     no_clear_stop_rounds: int = 3
-    # Single-flight builds (S28-168, the slow-duckdb-PASS class): a build
-    # command whose target content is already being built by this session
-    # ADOPTS the in-flight build's outcome instead of racing it. The
-    # harvest census showed the dominant cost of the 930-1086s PASS walls
-    # was a CONCURRENT double build at acceptance (two capped cmake
-    # processes starting within ~100ms) plus a third capped gate build
-    # after the SYNTAX_ONLY degrade. Sharing is one-shot, keyed on
-    # command+content, journaled (build_shared_inflight / probe
-    # shared=true), and fails open to the racing behavior on any anomaly.
-    enable_build_single_flight: bool = True
-    # Side-consistent repair feedback (S28-180, pilot-gated): when a
-    # repair round's failure names a symbol declared DIFFERENTLY in the
-    # two sides, attach both variants to the repair feedback so the model
-    # picks the convention the file already follows. Feedback-only — same
-    # repair rounds, zero new model requests (pinned by the pilot).
-    enable_side_consistent_feedback: bool = True
-    # S28-189/S28-204: seam-aware repair feedback (pilot-gated, default
-    # OFF) — the splice-seam context reveal (string-seam + scope-seam).
-    # Feedback-only: same repair rounds, zero new model requests.
-    enable_seam_aware_feedback: bool = True
-    # S28-247.2 (queue item 11): the anti-reroll line (pilot-gated,
-    # default OFF) — on a repair round whose failed candidate is
-    # byte-identical to an earlier attempt, the repair prompt carries an
-    # explicit change-the-approach instruction (trial15: 13 draws/~19%
-    # of prompts wasted on identical resubmissions). Feedback-only:
-    # same repair rounds, zero new model requests.
-    enable_anti_reroll_feedback: bool = True
-    # S28-239.1 (queue item 1): build-what-you-ship (pilot-gated,
-    # default OFF) — at the pre-escalation point for compile-gated
-    # files, ONE final gate probe on the SHIPPED buffer: a pass flips
-    # the stale compile-cited escalation to a fresh-gate row (fmt-0003:
-    # the shipped buffer compiled while the escalation cited an earlier
-    # buffer's error), a fail re-proves the escalation on fresh
-    # evidence. Zero new model requests (a warm build).
-    enable_ship_gate_final_probe: bool = True
-    # S28-233/243 (queue item 4): the terminal-path arms (pilot-gated,
-    # default OFF) — when a file's per-unit loop ends with an exhausted
-    # unit (the session's terminal escalation exit, upstream of Phase
-    # 2), the deterministic arms engage on the assembled buffer
-    # (accepted splices + the escalated unit's best attempt): the
-    # pystring closer first, re-validated on the whole file before
-    # acceptance. Zero new model requests. Fixture: 0052's trial15
-    # sessions (12 draws, zero arm events, Phase 2 never reached).
-    enable_terminal_path_arms: bool = True
-    # S29-117 (pilot-gated, default OFF): the terminal arms' companion —
-    # when the two terminal ARMS (pystring closer + boundary glue)
-    # decline, the per-unit-stall terminal exit routes the SAME
-    # substrate + failures into the FULL deterministic beam
-    # (_whole_file_repair, deterministic-only: the mismatch closer,
-    # indblock, the expected-token/rename family, the hunk
-    # substitution). The beam never starts on this population today
-    # (S28-233 CARRIER-2: whole_file_repair ROUNDS: 0 — cython-0054's
-    # journal); its conservative gate re-verify guards the rescue.
-    # Zero model requests. Fixture: cython-0054's session journal.
-    enable_terminal_beam: bool = False
-    # M12-1 (S30-16): the unit-level deterministic-variant injection —
-    # the syntax-family repairs (closer/string) feed the unit retry loop
-    # before the next model draw, frozen to the unit's region. Default
-    # ON (the deterministic-first law); tests documenting other paths
-    # pin it off.
-    enable_unit_variant_injection: bool = True
-    # M12-1 (S30-21): the MODEL TYPED-PLAN RUNG — at a unit's
-    # no-progress stall (the CEGIS signature repeated; shatter and the
-    # F1 pre-escalate takeover both declined), ONE focused re-ask whose
-    # synthesized CEGIS failure carries the candidate's OWN defect (the
-    # family, the named line, the fragment-parses contract). Admission
-    # through the own-text probe gate + the full verify. Costs ONE model
-    # call per stalled unit, latched once — default OFF, armed in the
-    # live harness (the last-mile contract's model leg).
-    enable_model_typed_plan: bool = False
-    # M12-5b: THE SCAFFOLD FLOOR — the accepted buffer must preserve
-    # the file's UNDISPUTED SCAFFOLD (the conflicted buffer's lines
-    # outside every hunk: bytes no side disputed). An empty or alien
-    # buffer "compiles" through a per-file gate yet is not a
-    # resolution of the file at all (sqlite-0103/php-0148: accepted
-    # empties, s29 — and the WORKING judge's deleted-line semantics
-    # counted the emptiness as deletion-respect). A STRUCTURAL reason
-    # only, never a similarity threshold; the floor trips at the
-    # acceptance write, journals semantic_assurance_floor, restores
-    # the conflicted original, and escalates. Default OFF, armed in
-    # the live harness.
-    enable_scaffold_floor: bool = False
-    # S30-42: THE SIDE-CHOICE ADJUDICATION — (a) a designed one-side
-    # take on a BOTH-REWRITE shape (churn_ratio below the asymmetry
-    # bar, both sides with real churn) gets ONE whole-side
-    # adjudication (the shared prompt: accept / flip / neither at
-    # >= 0.70; the flip substitutes and verifies the other pristine
-    # side); inert-side shapes keep the designed-take exemption (the
-    # 79-case woven band). (b) THE ABSTENTION-HANDOFF GUARD — a
-    # confident `neither` BINDS the exhaustion arms (no nearest_side
-    # substitution after the semantic layer said no side is right;
-    # duckdb-0094: a confidence-1.0 neither overridden by a
-    # zero-evidence heuristic). Default OFF, armed in the live
-    # harness.
-    enable_side_choice_adjudication: bool = False
-    # M12-4 step 2: THE MINIMAL-CHANGE SHADOW — the accepted buffer's
-    # scorer numbers (source_reuse / unsupported / token_grounding /
-    # the lean pair) journaled at the accept funnel for the OFFLINE
-    # tie-break evaluation only. Never a runtime ranking; never
-    # oracle-aware. Default OFF, armed in the live harness.
-    enable_minimal_change_shadow: bool = False
-    # M12-6 (S30-46): THE DECOMPOSED RESOLVE — an oversized unit
-    # (sides > 10K bytes, prompt over the window) splits at its
-    # interior entity-components (def-use closed, S30-45's measured
-    # granularity); each non-identical component gets ONE
-    # component-scoped merge call; the reassembly splices into the
-    # CURRENT frame (identical components and glue untouched;
-    # unresolved components residual). The whole-file verify remains
-    # the authority. Default OFF, armed in the live harness.
-    enable_decomposed_resolve: bool = False
     # S30-72: the M13-9 retention law's first orchestrator seat —
     # when the whole-file side-take portfolio holds >= 2 qualifying
     # candidates at the same acceptance level, the unused valid
@@ -1179,142 +849,13 @@ class FutureConfig(BaseModel):
     # the call's cost rides the existing EF+ budget seam. Default
     # OFF.
     enable_on_demand_generation: bool = False
-    # S28-203: the sides-check alignment on the model's validator doubt
-    # (pilot-gated, default OFF) — the doubt is tested against the
-    # pristine sides before an escalation shelves the candidate.
-    # S28-233: synthesize the whole-file beam's substrate from the
-    # wholesale-winner floor when every per-unit candidate was rejected
-    # (the arms are otherwise structurally unreachable — pilot6's 0052).
-    # S28-268: the tree-absent-member deletion rung (pilot-gated,
-    # default OFF) — when the whole-file repair failures name a member
-    # ABSENT from the entire tree (fixed-string git grep), the churn
-    # guard's premise inverts: taking the replayed side loses only
-    # content the tree cannot compile. Tries the replayed side-pick
-    # first, bypassing the churn guard. Zero new model requests.
-    enable_tree_absent_deletion: bool = True
-    # S28-311 (trial37 cost census; pilot-gated, default OFF): after 2
-    # byte-identical syntax-class failures on the same unit, decline
-    # further model draws for that unit — the deterministic arms own the
-    # class (scikit-0052 spent 12 draws/session on one unterminated
-    # string with zero verdict change).
-    enable_syntax_draw_throttle: bool = True
-    # S28-309/310 (pilot-gated, default OFF): the self-refuting-gate
-    # fallback — when a rust tree's file gate fails the merge but
-    # rust-analyzer passes the same text, the session gate has refuted
-    # itself (polars-0015: cargo check failed all four texts,
-    # rust-analyzer passed all four). Stamp, journal the delta, skip the
-    # repair budget. Zero model requests.
-    enable_ra_gate_fallback: bool = True
-    # S28-280 (pilot-gated, default OFF): the judge-unavailable stamp —
-    # when a file gate's failure names an UNDEFINED ALL-CAPS macro
-    # invocation (generated arginfo headers' class: the macro is not
-    # #define'd in the buffer), the gate cannot judge any resolution of
-    # this file (the oracle itself fails it — S28-293's population).
-    # Skip the repair budget AND the deterministic rungs for the file;
-    # the harness doors classify the row.
-    enable_judge_unavailable_stamp: bool = True
 
-    # Defer-to-ladder (S28-337/339, pilot-gated): the SECOND header-cap
-    # hit (recovery already spent) carries a defer marker on the
-    # escalation; run()'s per-unit loop routes it into the file-level
-    # deterministic ladder (the rungs + the side-consistency repair —
-    # ZERO model requests) before the escalation stands. 0069's class:
-    # the cap exits the unit before the ladder whose deterministic arm
-    # converts it. Budget constraint honored: deterministic-only, the
-    # gate is the rescue authority.
-    enable_defer_to_ladder: bool = True
 
-    # Era-preference arm (S28-312b/316, pilot-gated): the file's
-    # already-resolved units vote which side's vocabulary their candidate
-    # matches (distinctive token sets); the running election (UNIT
-    # plurality — never token mass, the S28-316 correction) rides a
-    # pre-draw era-consistency note into later units' prompts. Advisory
-    # only; the normal gates judge the result. Fixture: 0056 (the
-    # era-MIXED file whose 16 draws bought the mixture).
-    enable_era_preference: bool = True
 
-    # Hunk-level substitution rung (S28-275(b), pilot-gated): at a gate
-    # failure naming a line in the conflict file, swap the candidate's
-    # base-aligned region at that line for the OTHER side's aligned
-    # region — local surgery where the whole-file side-pick structurally
-    # cannot reach (the other side's own era errors fail its full splice;
-    # 0127's two-edit gap). Both directions tried, each gated; accept
-    # only on pass. Zero model requests.
-    enable_hunk_substitution: bool = True
 
-    # Session gate-pass cache (S28-358, pilot-gated): stash buffers that
-    # PASSED the file gate this session; when a later candidate fails
-    # the gate, re-validate the stash (the same gate, seconds) and
-    # prefer it. The t44 duckdb-0001 anatomy: byte-identical candidates
-    # passed in one repeat and failed in the other; the failure cascade
-    # ended with the side-takeover rescue replacing the near-oracle
-    # content. The stash is a GATE fact only — never a preservation
-    # heuristic (S28-341). Zero model requests.
-    enable_gate_pass_cache: bool = True
 
-    # D1 (S28-365, pilot-gated): the defer-to-ladder's deterministic pass
-    # returning None earns exactly ONE model re-resolve round (attribution
-    # + model + sidefix) within the CARRIED wall deadline — no fresh caps
-    # (S28-343). 0069's Technologies.hpp: no deterministic rung fits; the
-    # t36 converter for its class was the chat arm.
-    enable_defer_model_resolve: bool = True
 
-    # D3 (S28-365, pilot-gated): the starved-census arbitration — when the
-    # round's FIRST absent-symbol message is the type shape ("does not
-    # name a type"), the symbol-injection declines and the tree-absent
-    # deletion rung gets the round (a type the tree erased cannot be
-    # declared back). The histogram: 38 events, three symbols, each
-    # exactly one shape; zero rename hints.
-    enable_inject_arbitration: bool = True
 
-    # Declaration restoration (S28-197, pilot-gated — the corrected
-    # S28-178): when a whole-file failure names an UNDECLARED symbol,
-    # insert the pristine side's DECLARING LINE before the symbol's
-    # first use (the dry-run proved the tokenizer family's declarations
-    # exist verbatim in the sides; the corpus shows use-site
-    # line_replace whack-a-moles 34/34 instead). Under the flag the
-    # declaration search runs BEFORE line_replace and line_replace is
-    # skipped for the not-declared class. Transitive by the
-    # validate-after-each loop; compile-gated.
-    enable_declaration_restoration: bool = True
-    # Identical-block dedup (S28-206, pilot-gated): a splice ECHO
-    # duplicates a whole block byte-identically (fmt-0003's TEST(...) at
-    # lines 299 AND 304 — a cross-era fixed point) and the compiler
-    # reports redefinition. Fires only on redefinition/duplicate-class
-    # failures with a non-adjacent byte-identical >=3-line block; the
-    # later copy is removed; the whole-file gate revalidates.
-    enable_identical_block_dedup: bool = True
-    # Repair-edit delimiter guard (S28-183, census-gated): a whole-file
-    # repair round that UNBALANCES a previously-balanced ()/{} pair is
-    # declined (the duckdb-0093 shape — a one-char ';' defect became a
-    # paren loss via the repair's reflow; the pre-repair state was
-    # strictly closer). repair_delimiter_loss is journaled
-    # unconditionally either way; the flag gates only the decline.
-    enable_repair_delimiter_guard: bool = False
-    # Best-of-N preservation recovery (sprint-19 P2): when the
-    # preservation heuristic rejects an otherwise-validation-passing
-    # candidate and EVERY heuristic-forced retry then validates strictly
-    # worse (hard failures — syntax errors, empty output), restore the
-    # rejected candidate instead of escalating. The restored candidate is
-    # tagged flagged_by_preservation_heuristic so the file-level
-    # side-collapse guard and post-hoc analysis can see the unit's
-    # acceptance went against the unit-level heuristic's judgment. It is
-    # a RECOVERY mechanism, not a policy change: the heuristic still
-    # fires, retries still run, and an equal-or-better retry is used (the
-    # rescue never preempts a real acceptance).
-    enable_preservation_bestof_n: bool = True
-    # Class-with-methods splitting (sprint-19 P5): the v3 entity splitter
-    # sees a C++ class as ONE top-level entity, so an oversized region
-    # dominated by a single class yields one giant fragment and the unit
-    # escalates as oversized (protobuf-0055: 16.3K-token prompt vs an 8K
-    # window before any candidate exists). Member-function boundaries
-    # inside the class body are measurable (depth-2 entities, access-
-    # specifier aware); this flag is JOURNAL-ONLY until the corpus
-    # calibration confirms the split is splice-safe and brings such
-    # regions under the window — the measurement stamps
-    # class_member_split_candidate metadata and journals it at the
-    # oversized-skip sites.
-    enable_class_member_splitting: bool = True
     # Phase 4 comment jury (design §5). An untrusted semantic sensor that
     # evaluates comment claims produced by the comment pass. Three operating
     # modes:
@@ -1388,10 +929,6 @@ class FutureConfig(BaseModel):
 # of truth for the loader diagnostics, the v1 migration, and
 # `capybase config explain`.
 FUTURE_EXPERIMENTAL_FIELDS = frozenset({
-    "enable_convergence_seed",
-    "enable_def_site_race",
-    "enable_move_edit_transposition",
-    "enable_best_of_n",
     "jury_mode",
     "enable_jury_code_reopen",
     "jury_comment_cegis_budget",

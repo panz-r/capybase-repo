@@ -1,5 +1,5 @@
 """S28-184(1) + S28-182(a)/183 — flight-recorder round preservation and
-the guarded whole-file repair boundary.
+the observed whole-file repair boundary.
 
 S28-184(1): repair rounds reuse attempt indices and used to overwrite
 their predecessors — the duckdb-0093 paren (recorded response had it,
@@ -57,7 +57,7 @@ def test_third_distinct_round_gets_r2(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# S28-182(a)/183: the guarded repair boundary
+# S28-182(a)/183: the observed repair boundary
 # ---------------------------------------------------------------------------
 
 class _RecJournal:
@@ -73,13 +73,11 @@ _OTHER = "int g() {\n    return 2;\n}\n"
 _UNBALANCED = "int f() {\n    return 1;\n"  # the closer `}` lost
 
 
-def _orch(*, guard: bool):
+def _orch():
     import capybase.orchestrator as orch_mod
     orch = orch_mod.Orchestrator.__new__(orch_mod.Orchestrator)
     orch.journal = _RecJournal()
     orch.step = 0
-    orch.config = SimpleNamespace(future=SimpleNamespace(
-        enable_repair_delimiter_guard=guard))
     return orch
 
 
@@ -101,31 +99,15 @@ def buffer_sequence(monkeypatch):
 
     monkeypatch.setattr(orch_mod, "_resolved_buffer", fake)
     return _wire
-
-
-def test_delimiter_loss_declines_when_guard_on(buffer_sequence):
+def test_delimiter_loss_journaled_and_kept(buffer_sequence):
     import capybase.orchestrator as orch_mod
-    orch = _orch(guard=True)
-    det = "repaired"
-    orch._whole_file_repair = lambda *a, **k: det
-    buffer_sequence(_BALANCED, _UNBALANCED)  # balanced -> closer lost
-    out = orch._guarded_whole_file_repair("f.cpp", None, "orig", [])
-    assert out is None  # declined: the pre-repair state was closer
-    events = [e for e, _ in orch.journal.events]
-    assert "repair_edit_shape" in events
-    loss = [p for e, p in orch.journal.events
-            if e == "repair_delimiter_loss"]
-    assert loss and "{} balance 0->1" in loss[0]["loss"][0]
-
-
-def test_delimiter_loss_journaled_but_kept_when_guard_off(buffer_sequence):
-    import capybase.orchestrator as orch_mod
-    orch = _orch(guard=False)
+    orch = _orch()
     det = "repaired"
     orch._whole_file_repair = lambda *a, **k: det
     buffer_sequence(_BALANCED, _UNBALANCED)
     out = orch._guarded_whole_file_repair("f.cpp", None, "orig", [])
-    assert out == det  # journal-only when the flag is off
+    assert out == det  # observation-only since S30-139 (the decline
+    # arm was rejected — the flag law)
     events = [e for e, _ in orch.journal.events]
     assert "repair_delimiter_loss" in events
     shape = [p for e, p in orch.journal.events
@@ -135,7 +117,7 @@ def test_delimiter_loss_journaled_but_kept_when_guard_off(buffer_sequence):
 
 def test_balanced_to_balanced_passes_with_shape(buffer_sequence):
     import capybase.orchestrator as orch_mod
-    orch = _orch(guard=True)
+    orch = _orch()
     det = "repaired"
     orch._whole_file_repair = lambda *a, **k: det
     buffer_sequence(_OTHER, _OTHER)
@@ -147,7 +129,7 @@ def test_balanced_to_balanced_passes_with_shape(buffer_sequence):
 
 
 def test_unrepair_declines_silently():
-    orch = _orch(guard=True)
+    orch = _orch()
     orch._whole_file_repair = lambda *a, **k: None
     out = orch._guarded_whole_file_repair("f.cpp", None, "orig", [])
     assert out is None

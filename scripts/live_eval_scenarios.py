@@ -43,11 +43,15 @@ _SUBDIR = {"tikv": "tikv", "polars": "polars", "cython": "cython",
            "scikit-learn": "scikit-learn", "php": "php-src", "libuv": "libuv",
            "duckdb": "duckdb", "prusaslicer": "prusaslicer"}
 
-# Generator-output basename pattern (S27-57/60): the single source of
-# truth moved to capybase.seeds in s27-78 (the native registrar uses the
-# same object); this alias keeps smoke()/tests pinning the production
-# regex. Census: every corpus match (12 paths) is oracle-equal-or-inert.
-from capybase.seeds import _GEN_OUTPUT  # noqa: E402 — src path set above
+# Generator-output basename pattern (S27-57/60; s27-78's seeds module was
+# deleted with its mechanism in S30-139 — the flag law — so the pattern
+# lives here again, its only remaining consumer). Census: every corpus
+# match (12 paths) is oracle-equal-or-inert.
+_GEN_OUTPUT = re.compile(
+    r"(compiled_grammar|inlined_grammar|\.pb\.cc|\.pb\.h|"
+    r"\.generated\.|\.tab\.c|\.yy\.c|"
+    r"transform_generated_|_generated\.|generated_)",
+    re.IGNORECASE)
 
 
 def _is_partial(clone: Path) -> bool:
@@ -281,134 +285,6 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
         # was budget, not resolver). Base 600s + 240s/step, capped at 2h.
         n_steps = max(1, len(sc.get("conflict_steps", [])))
         cfg.policy.max_wall_time_per_file_seconds = min(600 + 240 * n_steps, 7200)
-        # Race seeds (S27-26): pre-compute the cross-file move evidence
-        # the per-unit cascade cannot see — for each conflict path, is the
-        # replayed block's content present in the SOURCE TIP's tree (the
-        # moved def's new home)? Registered on the orchestrator; the
-        # dormant def_site_race mechanism activates only on these paths.
-        from capybase.def_site_race import resolve_def_site_race as _dsr
-        race_paths: dict[str, dict] = {}
-        for stepinfo in sc.get("conflict_steps", []):
-            sp = stepinfo["path"]
-            if sp in race_paths:
-                continue
-            try:
-                rr = _dsr(stepinfo["marker_text"])
-            except ValueError:
-                continue
-            if not rr.resolved:
-                continue
-            ps = subprocess.run(
-                ["git", "-C", str(clone), "show",
-                 f'{sc["source_tip_oid"]}:{sp}'],
-                capture_output=True, timeout=30)
-            if ps.returncode != 0:
-                continue
-            src_lines = {l.strip() for l in
-                         ps.stdout.decode("utf-8", "replace").splitlines()
-                         if l.strip()}
-            cand_lines = {l.strip() for l in rr.text.splitlines()
-                          if l.strip()}
-            if cand_lines and cand_lines <= src_lines:
-                race_paths[sp] = {"content": rr.content,
-                                  "source_tip": sc["source_tip_oid"]}
-        orch = Orchestrator(cfg, repo=str(wt), resolution_engine=engine,
-                            out=lambda *a, **k: None)
-        print(f"  session={orch.session_id} journal={orch.paths.journal}",
-              flush=True)
-        if race_paths:
-            orch._race_step_paths = race_paths
-            # activate the dormant mechanism — the evidence gate now does
-            # the real filtering (per-unit mode stays protected).
-            cfg.future.enable_def_site_race = True
-        # Convergence seeds (S27-54): paths where the TARGET TIP and SOURCE
-        # TIP carry the same blob — the replay's conflict on them is
-        # transient churn over a decided final state. Census: 1080/1080
-        # such conflicts have the oracle == the tips' content (the duckdb
-        # family carries ~60 per scenario). Registered like the race seeds;
-        # the mechanism writes the converged content as the whole file,
-        # validated through the standard gates.
-        conv_seeds: dict[str, str] = {}
-        # Generator-output seeds (S27-57): for GENERATOR-OUTPUT
-        # paths (the strict pattern — compiled/inlined grammar, pb.cc/h,
-        # .generated, parser tables; NOT lockfiles, which package managers
-        # merge substantively — the mixed 20/79 census included those), the
-        # human policy is 30/30 take-the-source-side verbatim (the duckdb
-        # grammar family; compiled_grammar.cpp blocked 0004/0005/0007/0010
-        # as model refusals). The seed is the SOURCE TIP's blob — computed
-        # from tips alone, census-validated, no oracle access.
-        # (Pattern hoisted to module scope s27-71 — see _GEN_OUTPUT.)
-        # Seed candidates = every path the replay can touch (the source
-        # range's diff), not just the miner's conflict_steps — EMERGENT
-        # conflicts (compiled_grammar.cpp blocked four duckdb runs yet
-        # appears in no conflict_steps list; its conflict arises from
-        # earlier resolutions, not a replayed commit's own diff) would
-        # otherwise be invisible to the seeding.
-        try:
-            # The LOG-UNION of per-commit touches (not the net diff — a
-            # file changed AND reverted inside the range nets to zero and
-            # vanishes from `diff --name-only`, yet its replay still
-            # conflicts; compiled_grammar.cpp is exactly this shape).
-            _touched_r = subprocess.run(
-                ["git", "-C", str(clone), "log", "--format=", "--name-only",
-                 f'{sc["merge_base_oid"]}..{sc["source_tip_oid"]}'],
-                capture_output=True, timeout=180)
-            _seed_paths = sorted(
-                {st["path"] for st in sc.get("conflict_steps", [])}
-                | ({l.strip() for l
-                    in _touched_r.stdout.decode("utf-8", "replace").splitlines()
-                    if l.strip()}
-                   if _touched_r.returncode == 0 else set()))
-        except Exception:  # noqa: BLE001 — fall back to the listed conflicts
-            _seed_paths = sorted(
-                {st["path"] for st in sc.get("conflict_steps", [])})
-        try:
-            for sp in _seed_paths:
-                if sp in conv_seeds:
-                    continue
-                r_t = subprocess.run(
-                    ["git", "-C", str(clone), "rev-parse",
-                     f'{sc["target_tip_oid"]}:{sp}'],
-                    capture_output=True, timeout=30)
-                r_s = subprocess.run(
-                    ["git", "-C", str(clone), "rev-parse",
-                     f'{sc["source_tip_oid"]}:{sp}'],
-                    capture_output=True, timeout=30)
-                if r_t.returncode != 0 and r_s.returncode != 0:
-                    # TRANSIENT FILE: absent at both tips — born and deleted
-                    # inside the replay window. The final state is deletion
-                    # (census: 499/499 oracle agreement). Empty string is the
-                    # delete-seed.
-                    conv_seeds[sp] = ""
-                    continue
-                if (r_t.returncode != 0 or r_s.returncode != 0
-                        or r_t.stdout.strip() != r_s.stdout.strip()):
-                    # Generator-output exception: when the sides disagree,
-                    # the regenerated (source) version wins — 30/30 census.
-                    if (r_s.returncode == 0
-                            and _GEN_OUTPUT.search(sp.rsplit("/", 1)[-1])):
-                        r_c = subprocess.run(
-                            ["git", "-C", str(clone), "show",
-                             f'{sc["source_tip_oid"]}:{sp}'],
-                            capture_output=True, timeout=30)
-                        if r_c.returncode == 0:
-                            conv_seeds[sp] = r_c.stdout.decode(
-                                "utf-8", "replace")
-                    continue
-                try:
-                    r_c = subprocess.run(
-                        ["git", "-C", str(clone), "show",
-                         f'{sc["target_tip_oid"]}:{sp}'],
-                        capture_output=True, timeout=30)
-                except subprocess.TimeoutExpired:
-                    continue  # one slow read must not discard other seeds
-                if r_c.returncode == 0:
-                    conv_seeds[sp] = r_c.stdout.decode("utf-8", "replace")
-        except Exception:  # noqa: BLE001 — seeds are best-effort
-            pass
-        if conv_seeds:
-            orch._convergence_seeds = conv_seeds
-            cfg.future.enable_convergence_seed = True
         step = orch.run()
         row["escalated"] = bool(getattr(step, "escalated", False))
         row["reason"] = (step.reason or "")[:200]

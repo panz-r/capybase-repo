@@ -33,6 +33,23 @@ SCOPE_EXPLOSION_LIMIT = 12
 #: two to three, never beyond (capability without agent-loop drift).
 MAX_CONDITIONAL_ROUNDS = 3
 
+#: S30-154a: THE PROBLEM-PACE BOUNDS — the causal ladder's per-problem
+#: loop is bank-bounded and count-bounded (duckdb-0063: ~62 single-root
+#: problems each spent one model call banking an accepted operation, and
+#: build_repair_plan then declined the WHOLE plan because it exceeded
+#: MAX_PLAN_OPERATIONS=6 — the plan was doomed from the 7th banked app,
+#: yet ~55 more calls followed). BANK_MULTIPLIER: process at most
+#: 2x the plan capacity per round (six bankable plus decline headroom);
+#: the remainder re-clusters next round (the pacing doctrine — bounded
+#: rounds x bounded problems replaces unbounded spend).
+PROBLEM_BANK_MULTIPLIER = 2
+
+#: S30-154a: the invocation wall ceiling — "don't start work we cannot
+#: finish" (the true_side_portfolio doctrine). The machinery's own
+#: contract is "~2 rounds"; the observed spin ran 33 minutes. Checked
+#: before each new round and before each problem's model path.
+CAUSAL_REPAIR_WALL_CEILING_S = 300.0
+
 #: Loop decisions.
 CONTINUE = "continue"      # progress observed; another round is earned
 STALL = "stall"            # no lexicographic progress; escalate

@@ -116,8 +116,13 @@ class ConflictUnit(BaseModel):
         sees a minimal conflict window. Returns ``(current, base, replayed)``
         or None when no refinement is recorded (the raw sides are the truth).
 
-        Advisory only: splicing uses ``marker_span`` /
-        ``original_worktree_text`` and is unaffected.
+        S30-161a: a refined hunk NARROWER than the worktree marker block is
+        recorded together with ``refined_placement`` (the common-ground frame
+        it was stripped to) — any resolution built from these sides MUST be
+        re-embedded in that frame before splicing into the full
+        ``marker_span``, or the stripped common lines drop (redis-0049's
+        assembly line loss). ``resolve_structurally`` enforces this; other
+        consumers must too.
         """
         refined = self.structural_metadata.get("diff3_refined")
         if not refined:

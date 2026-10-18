@@ -281,7 +281,7 @@ def test_produced_provenances_explicitly_classified():
     # spot-check the doctrine: repairs are D3, policy mechanisms D2
     from capybase.langs import SafetyClass
     assert safety_class_for("deterministic_gcc_fixit") == SafetyClass.HEURISTIC
-    assert safety_class_for("deterministic_convergence_seed") == SafetyClass.POLICY
+    assert safety_class_for("deterministic_docs_union") == SafetyClass.POLICY
 
 
 def test_safety_class_handles_pipeline_stage_suffixes():
@@ -295,4 +295,4 @@ def test_safety_class_handles_pipeline_stage_suffixes():
     assert safety_class_for(
         "plain_llm+intent_coverage") is None
     assert safety_class_for(
-        "deterministic_convergence_seed+prefix_dedup") == SafetyClass.POLICY
+        "deterministic_docs_union+prefix_dedup") == SafetyClass.POLICY

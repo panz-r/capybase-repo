@@ -48,13 +48,15 @@ def _base_cfg(repo: Path) -> Config:
     cfg.tests.required = False
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
-    # The comment-reconciliation pass is always-on by default and legitimately
-    # makes LLM calls after a code resolution (even a reused one). Several tests
+    # The comment-reconciliation pass is ALWAYS-ON since S30-139 (the
+    # flag law — its rollout flag removed) and legitimately makes LLM
+    # calls after a code resolution (even a reused one). Several tests
     # in this module assert exact LLM call counts for the CODE path
-    # (e.g. zero calls after exact_history_reuse, or a precise sample count);
-    # those counts are about code resolution, not comment reconciliation, so
-    # disable the comment pass to keep the assertions meaningful.
-    cfg.future.enable_comment_reconciliation = False
+    # (e.g. zero calls after exact_history_reuse, or a precise sample
+    # count); those counts are about code resolution, not comment
+    # reconciliation — zero RETRIES silences the pass through its own
+    # config knob (not a flag).
+    cfg.policy.comment_reconciliation_retries = 0
     return cfg
 
 
@@ -466,8 +468,13 @@ def test_exact_reuse_record_then_replay_loop(repo: Path):
     assert reuse_events, (
         "expected the identical-shape conflict to be reused via exact_history_reuse"
     )
-    assert client2.calls == 0, (
-        f"expected zero LLM calls when reuse hit; got {client2.calls}"
+    # S30-139 (the flag law): the comment pass is ALWAYS-ON — a
+    # reused buffer with a live comment gets exactly its ONE
+    # reconciliation call; ZERO CODE-resolution calls remain the
+    # assertion's subject.
+    assert client2.calls == 1, (
+        f"expected only the comment pass call when reuse hit; "
+        f"got {client2.calls}"
     )
 
 

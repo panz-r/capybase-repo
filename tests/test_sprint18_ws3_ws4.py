@@ -269,23 +269,6 @@ def test_collapse_guard_accepts_without_endpoint(tmp_path: Path):
     assert not res.escalated
 
 
-def test_collapse_guard_disabled_by_flag(tmp_path: Path):
-    import json as _json
-    repo = tmp_path / "r"
-    repo.mkdir()
-    _collapse_repo(repo)
-    orch = _collapse_orch(
-        repo, _json.dumps({"verdict": "keep", "confidence": 0.9}))
-    orch.config.future.enable_side_collapse_guard = False
-    unit = _collapse_unit(repo)
-    res = _StepResult()
-    assert not orch._check_side_collapse("app.py", "python", [unit],
-                                         COLLAPSE_REP, res)
-
-
-# ---------------------------------------------------------------------------
-# Sprint 18 WS5: oversized empty fast-fail (skip dead retries)
-# ---------------------------------------------------------------------------
 
 def test_first_empty_oversized_prompt_skips_retries(tmp_path: Path):
     """A >= 6K-token prompt whose first LLM response is EMPTY goes straight
@@ -944,3 +927,101 @@ def test_collapse_guard_still_fires_for_model_candidates(tmp_path: Path):
         "app.py", "python", [unit], COLLAPSE_REP, _StepResult(),
         accepted=[(unit, cand)])
     assert fired
+
+
+# ---------------------------------------------------------------------------
+# S30-163a: the build adjudication — a floor never breaks a passing buffer
+# ---------------------------------------------------------------------------
+
+def test_swap_reverts_when_it_breaks_a_passing_build(tmp_path: Path):
+    """redis-0032's doctrine: the swapped text FAILS the session's
+    targeted build while the pre-swap buffer PASSED it → the swap
+    declines (the caller re-stages the pre-swap buffer) and the revert
+    is journaled."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    verdicts = {CUR: False, REP: True}  # swapped=cur fails, pre-swap passes
+    orch._swap_build_verdict = lambda path, text: verdicts.get(text)
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
+    assert out is None
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "deletion_respect_swap_reverted" in kinds
+    assert "deletion_respect_swap" not in kinds  # the swap never landed
+
+
+def test_swap_stands_when_both_fail_the_build(tmp_path: Path):
+    """Both texts fail the targeted build (the unfixable-remainder shape):
+    the floor's deletion-respect judgment stands and the both-fail fact is
+    journaled for the census — the verdict chain reads the content state
+    honestly."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    orch._swap_build_verdict = lambda path, text: False
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
+    assert out is not None
+    assert out[0][1].resolved_text == CUR
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "deletion_respect_swap_both_fail" in kinds
+    assert "deletion_respect_swap_reverted" not in kinds
+
+
+def test_swap_accepts_when_the_swapped_text_builds(tmp_path: Path):
+    """The swapped text passes the targeted build → accept exactly as
+    before (no adjudication events)."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    orch._swap_build_verdict = lambda path, text: True
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
+    assert out is not None and out[0][1].resolved_text == CUR
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "deletion_respect_swap_reverted" not in kinds
+    assert "deletion_respect_swap_both_fail" not in kinds
+
+
+def test_prune_reverts_when_it_breaks_a_passing_build(tmp_path: Path):
+    """The prune arm carries the same adjudication: pruned text fails the
+    targeted build, pre-swap passes → decline + journal."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _mirror_repo(repo)
+    orch = _orch(repo)
+    unit = _mirror_unit(repo)
+
+    def _verdict(path, text):
+        # the pruned text carries no dead_ lines — make IT fail while the
+        # resurrection-carrying pre-swap buffer passes
+        return "dead_0" in text
+
+    orch._swap_build_verdict = _verdict
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], M_REP)
+    assert out is None
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "deletion_respect_swap_reverted" in kinds
+    # the prune computation's own event may precede the revert (it fires
+    # at prune time); the REVERT is the outcome signal
+
+
+def test_no_targeted_gate_leaves_the_swap_unchanged(tmp_path: Path):
+    """No build gate (None) — python fixtures have no cc_build_target
+    template — the swap keeps its verify-only behavior (today's path,
+    pinned end-to-end by the original tests above)."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    called = []
+    real = Orchestrator._swap_build_verdict
+    orch._swap_build_verdict = (
+        lambda path, text: (called.append(text), None)[1])
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
+    assert out is not None  # None verdict → accept as before

@@ -129,20 +129,6 @@ def test_declaration_mode_fires_under_flag(monkeypatch):
     assert kinds == ["declaration_local"]
 
 
-def test_flag_off_keeps_legacy_path(monkeypatch):
-    import capybase.orchestrator as orch_mod
-    orch = _orch(flag=False, sides=SIDES)
-    monkeypatch.setattr(
-        orch_mod, "_resolved_buffer",
-        lambda original, accepted: "int main(){\n  tokenizer.TokenizeInput();\n}\n")
-    out = orch._try_symbol_injection_repair(
-        "src/p.cpp", "orig", _accepted(), _failures(), 0)
-    kinds = [p.get("kind") for e, p in orch.journal.events
-             if e == "symbol_inject_applied"]
-    assert "declaration_local" not in kinds
-    if out is not None:
-        assert out[0][1].prompt_version != "deterministic_local_declaration"
-
 
 def test_not_declared_class_skips_line_replace_under_flag(monkeypatch):
     """Under the flag a not-declared failure never takes the use-site

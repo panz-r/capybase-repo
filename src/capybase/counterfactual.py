@@ -47,8 +47,8 @@ safety boundary.
 COVERAGE (v2, recorded not silent — the S29-375 mechanical
 sweep of EVERY candidate_accepted site): the shadow fires at
 the _record_resolution_attempt accept seam (docs/list union,
-empty_side, generated_file_side, def_site_race,
-convergence_seed, the model family) AND at every direct
+empty_side, generated_file_side, the model family) AND at
+every direct
 cascade emitter, each wired with a one-line call plus a
 witness pin: sbcr (S29-374), structural_resolve,
 test_gated_side, ordered_splice, block_capture, and manual

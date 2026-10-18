@@ -36,7 +36,6 @@ def test_v1_file_migrates_and_diagnoses(tmp_path):
 enable_rag = false
 enable_structural_resolver = false
 enable_combination_search = false
-enable_import_union = false
 [memory]
 enabled = true
 [structural]
@@ -51,7 +50,6 @@ enable_verifier_model = false
     assert cfg.features.structural_context is True
     assert cfg.features.llm_critic is False
     # the non-gate future key survives the migration
-    assert cfg.future.enable_import_union is False
     joined = "\n".join(cfg.load_diagnostics)
     for fragment in ("structural_resolution", "combination_search",
                      "features.rag", "structural_context", "llm_critic"):
@@ -92,12 +90,10 @@ schema_version = {SCHEMA_VERSION}
 [features]
 rag = false
 [mechanisms]
-enable_import_union = false
 [experimental]
 jury_mode = "shadow"
 """)
     assert cfg.features.rag is False
-    assert cfg.future.enable_import_union is False
     assert cfg.future.jury_mode == "shadow"
     assert cfg.loaded_schema_version == 2
     assert cfg.load_diagnostics == []
@@ -108,13 +104,15 @@ def test_v2_file_ignores_v1_keys_with_a_hint(tmp_path):
 schema_version = 2
 [future]
 enable_rag = true
-enable_import_union = false
+enable_docs_union = true
 [memory]
 enabled = false
 """)
     # deprecated keys are NOT honored in a v2 file
     assert cfg.features.rag is True  # default, not the [future] v1 key
-    assert cfg.future.enable_import_union is False  # valid v2 key, wrong
+    assert cfg.future.enable_docs_union is True  # a kept v2 key; the
+    #                                   # removed rollout flags no longer
+    #                                   # exist to be asserted on
     # section name — applied with a deprecation notice
     joined = "\n".join(cfg.load_diagnostics)
     assert "future.enable_rag" in joined and "features.rag" in joined
@@ -187,8 +185,6 @@ def test_partition_covers_every_future_field():
 
 def test_experimental_holds_exactly_the_dormant_and_jury_fields():
     assert FUTURE_EXPERIMENTAL_FIELDS == {
-        "enable_convergence_seed", "enable_def_site_race",
-        "enable_move_edit_transposition", "enable_best_of_n",
         "jury_mode", "enable_jury_code_reopen", "jury_comment_cegis_budget",
         "jury_eligible_languages", "jury_human_review_blocks",
         "jury_config_version", "jury_prompt_version",

@@ -334,8 +334,8 @@ min_balance_for_sbcr_accept = 0.15
 # Deterministic structural pre-resolution (survey §6.4 layer 1): BEFORE the
 # LLM, attempt a model-free resolution (identical sides / one-sided change /
 # disjoint line edits). Safe-by-construction + validated — a guess that fails
-# validation falls through to the model (seeded with the rejected draft when
-# [mechanisms] enable_near_miss_seeding is on), so it only cuts LLM load,
+# validation falls through to the model (seeded with the rejected draft —
+# always on since S30-139, the flag law), so it only cuts LLM load,
 # never a worse merge. Default ON.
 structural_resolution = true
 # Search-based combination resolution (survey §4.1 SBCR): AFTER the structural
@@ -362,22 +362,6 @@ llm_critic = true
 # research-tuned tuning. Dormant/planned seams + the jury canary live in
 # [experimental] below.
 [mechanisms]
-# Deterministic import-union editor (Rust): AFTER the model produces a
-# candidate, if change-accounting detects it copied one side and dropped an
-# additive ``use`` import leaf, insert the missing leaf mechanically — no
-# second model call. Tier-A primitive: deterministic, idempotent,
-# transactional, conservative (AMBIGUOUS on doubt). Strict no-op when no
-# import is missing or a safety precondition fails; cargo/rustc remains
-# authoritative after the edit. Default ON.
-enable_import_union = true
-# Near-miss seeding (default ON — the paired targeted A/B won: 12/13
-# slice cases identical-or-better, no attributable regression, seeded
-# cases resolved in fewer LLM attempts): on the standard LLM resolution
-# path, a rejected structural/SBCR draft seeds the first model attempt
-# together with its validation failure — the seed is ephemeral (gone once
-# the model has produced a usable candidate) and all-or-nothing under the
-# token budget.
-enable_near_miss_seeding = true
 # Common-span factoring (S28-136, default OFF pending the oversized-case
 # pilot): when the three conflict sides share large identical line runs,
 # the prompt renders the sides as differing segments + ordered @An
@@ -387,43 +371,11 @@ enable_near_miss_seeding = true
 # unfactored retries. Flip to true after the pilot (the conversion of
 # oversized escalations into resolutions is the headline metric).
 enable_common_span_factoring = false
-# Commit-intent context (S28-138 Fix B): show the replaying commit's
-# non-conflicting hunks for the conflict's file — the commit's own diff is the
-# cheapest evidence of what the edit was trying to accomplish (deterministic,
-# zero model calls). Budget-trimmed between the structural anchor and the
-# near-miss draft. Default ON after the 12-case A/B (verdict parity, block
-# present in 3/12 cases' prompts, sim 0.99->1.00 on protobuf-0057).
-enable_commit_intent_context = true
-# Ordered splice selection (S28-139): for additive conflicts SBCR declined
-# with fitness in the ambiguity band [splice_fitness_low, sbcr_floor), the
-# model returns a tiny selection/order answer over the sides' blocks and
-# capybase materializes verbatim (byte-identical copied code, tens of tokens
-# per attempt). Runs as a POST-failure rescue: only after the LLM loop ended
-# without an accepted candidate. Protocol violations latch the unit.
-enable_ordered_splice = true
 splice_fitness_low = 0.40         # below: composition implausible, generate
 splice_max_chunks = 16            # more blocks = too fragmented to order
 splice_max_glue_insertions = 4
 splice_max_glue_lines = 3
-# File-level drift rescue (S28-149): when the whole-file validation fails
-# AFTER unit acceptances, the pristine stage sides are re-evaluated AS THE
-# FILE against the same validation; a side that file-validates is taken over
-# the drifted assembly (libuv-0056: current == oracle verbatim, final file
-# still scored 0.85). Validator-authority acceptance, no LLM adjudication;
-# partitioned after the whole-side repair rung. Default ON — it only fires
-# on an already-failing validation.
-enable_side_takeover_rescue = true
-# No-clear-progress stop (S28-158): N model-drawn repair rounds that only
-# reduce (or leave unchanged) the failure set without ever clearing it end
-# the loop into the exhaustion endgame — the whack-a-mole tail (21
-# REPAIR_FAILURE harvest rows, 13 at sim >= 0.89) is not converging.
-enable_no_clear_progress_stop = true
 no_clear_stop_rounds = 3
-# Single-flight builds (S28-168): an identical build already in flight
-# from this session is ADOPTED, not raced — the slow duckdb PASS walls
-# were two concurrent capped cmake runs (plus a third after the
-# syntax-only degrade). Fails open to the racing behavior on anomalies.
-enable_build_single_flight = true
 # Churn-asymmetry decline for block capture (S28-143): when the deleting
 # side's churn exceeds this multiple of the keeper's (scikit-learn-0002:
 # 747 vs 42 lines), the deletion is a wholesale rewrite — capture declines

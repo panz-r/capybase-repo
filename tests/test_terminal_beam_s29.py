@@ -58,8 +58,7 @@ def _orch():
     orch.step = 1
     orch.git = SimpleNamespace(repo="/tmp")
     orch.config = SimpleNamespace(
-        future=SimpleNamespace(enable_terminal_beam=True,
-                               enable_tree_absent_deletion=True),
+        future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
     )
     return orch

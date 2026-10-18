@@ -162,24 +162,6 @@ def test_ladder_error_never_breaks_the_escalation():
     assert "defer_to_ladder_error" in kinds
 
 
-def test_wiring_marker_and_flag_exist():
-    assert UnitOutcome.__dataclass_fields__["deferred_to_ladder"].default \
-        is False  # the marker is not the flag
-    from capybase.config import Config
-    assert Config().future.enable_defer_to_ladder is True  # S28-368 promoted
-
-
-# ---------------------------------------------------------------------------
-# S28-365 D1: the bounded model round after a deterministic None
-# ---------------------------------------------------------------------------
-
-def test_d1_flag_off_keeps_the_ladder_none_decline():
-    orch = _orch(ladder_result=None)
-    out = orch._defer_escalated_units_to_ladder(
-        "inc/header.h", [_accepted_pair()], [_outcome()])
-    assert out is None
-    kinds = [e for e, _ in orch.journal.events]
-    assert "defer_to_ladder_model_round" not in kinds
 
 
 def test_d1_deterministic_none_earns_one_model_round():
@@ -226,6 +208,3 @@ def test_d1_model_round_none_declines_visibly():
     assert "defer_to_ladder_declined" in kinds
 
 
-def test_d1_flag_and_env_gate_exist():
-    from capybase.config import Config
-    assert Config().future.enable_defer_model_resolve is True  # S28-368 promoted

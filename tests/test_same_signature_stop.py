@@ -46,7 +46,6 @@ def _orchestrator(repo, engine):
     from capybase.orchestrator import Orchestrator
 
     _cfg = _self_consistency_config(repo)
-    _cfg.future.enable_empty_fast_fail = False
     _cfg.policy.max_retries_per_unit = 3
     return Orchestrator(
         _cfg, repo=str(repo), resolution_engine=engine,

@@ -130,11 +130,11 @@ def test_the_once_per_state_law():
         calls["n"] += 1
         return None
 
-    first = orch._cascade_mechanism("def_site_race", mech,
+    first = orch._cascade_mechanism("probe_mechanism", mech,
                                     orch.unit)
     assert first is None and calls["n"] == 1
     # identical state -> suppressed, fn NOT called
-    second = orch._cascade_mechanism("def_site_race", mech,
+    second = orch._cascade_mechanism("probe_mechanism", mech,
                                      orch.unit)
     assert second is None and calls["n"] == 1
     # M10-3: the suppression rides the CONSIDERED vocabulary
@@ -144,7 +144,7 @@ def test_the_once_per_state_law():
     assert len(suppressed) == 1
     assert suppressed[0]["eligibility"] == \
         ALREADY_ATTEMPTED_SAME_STATE
-    assert suppressed[0]["mechanism"] == "def_site_race"
+    assert suppressed[0]["mechanism"] == "probe_mechanism"
     assert suppressed[0]["state_key"]
     # no attempt event for the suppression (never invoked)
     attempts = orch.journal.of("mechanism_attempt")
@@ -159,7 +159,7 @@ def test_the_once_per_state_law():
     orch._active_step_result.outcomes.append(
         SimpleNamespace(unit=SimpleNamespace(unit_id="u2"),
                         accepted=object(), superseded=False))
-    orch._cascade_mechanism("def_site_race", mech, orch.unit)
+    orch._cascade_mechanism("probe_mechanism", mech, orch.unit)
     assert calls["n"] == 3
     assert len(orch.journal.of("mechanism_attempt")) == 3
 
@@ -268,13 +268,13 @@ def test_an_exception_journals_error_and_falls_through():
     def boom(unit):
         raise RuntimeError("mechanism bug")
 
-    result = orch._cascade_mechanism("def_site_race", boom,
+    result = orch._cascade_mechanism("probe_mechanism", boom,
                                      orch.unit)
     assert result is None            # the containment: a decline
     attempts = orch.journal.of("mechanism_attempt")
     assert len(attempts) == 1
     assert attempts[0]["outcome"] == "error"
-    assert attempts[0]["mechanism"] == "def_site_race"
+    assert attempts[0]["mechanism"] == "probe_mechanism"
     # the S28-86 containment event still fires (unchanged)
     errs = [e for e, _, _ in orch.journal.events
             if e == "cascade_mechanism_error"]
@@ -448,7 +448,7 @@ def test_the_complete_considered_invoked_sequence():
     assert orch._phase_gate("list_union", None) is True
     orch._cascade_mechanism("list_union", mech, orch.unit)
     # 2. blocked phase -> never attempted
-    assert orch._phase_gate("def_site_race", ["f"]) is False
+    assert orch._phase_gate("probe_mechanism", ["f"]) is False
     # 3. same-state revisit -> suppressed
     orch._cascade_mechanism("list_union", mech, orch.unit)
     assert calls["n"] == 1          # ONLY the eligible one ran
@@ -461,7 +461,7 @@ def test_the_complete_considered_invoked_sequence():
     assert seq == [
         ("mechanism_considered", "list_union", ELIGIBLE),
         ("mechanism_attempt", "list_union", None),
-        ("mechanism_considered", "def_site_race",
+        ("mechanism_considered", "probe_mechanism",
          REASON_WRONG_PHASE),
         ("mechanism_considered", "list_union",
          ALREADY_ATTEMPTED_SAME_STATE),

@@ -41,6 +41,16 @@ from capybase.conflict_model import (
 from capybase.context_builder import ContextBuilder
 from capybase.escalation import write_review_bundle
 from capybase.git_backend import GitBackend, GitError, GitResult
+import time as _cr_time
+
+# S30-154a: the causal ladder's problem-pace bounds (duckdb-0063's
+# 61-call spin: every problem banked a plan the builder was guaranteed
+# to decline). Module-level bindings so tests can monkeypatch them.
+from capybase.cluster_repair import MAX_PLAN_OPERATIONS as _MAX_PLAN_OPERATIONS
+from capybase.repair_loop import (
+    CAUSAL_REPAIR_WALL_CEILING_S as _CAUSAL_REPAIR_WALL_CEILING_S,
+    PROBLEM_BANK_MULTIPLIER as _PROBLEM_BANK_MULTIPLIER,
+)
 from capybase.journal import Journal
 from capybase.policy import Policy
 from capybase.policy_strictness import StrictnessPolicy
@@ -294,6 +304,83 @@ def _era_vote(unit, candidate) -> str | None:
     return "current" if hit_c > hit_r else "replayed"
 
 
+def _is_pure_side_take(unit, candidate) -> bool:
+    """S30-161b: True when the accepted text IS one of the unit's sides
+    verbatim (modulo surrounding whitespace). Recombinant splices
+    (token_disjoint weaves, closure-edited texts) carry both sides' tokens
+    in accidental proportion — their _era_vote is token mass, not intent,
+    and polluted the election (redis-0049: a 6-0 ratchet fed by weaves)."""
+    text = (getattr(candidate, "resolved_text", "") or "").strip()
+    if not text:
+        return False
+    for side in (getattr(unit, "current", None), getattr(unit, "replayed", None)):
+        side_text = (getattr(side, "text", "") or "").strip()
+        if side_text and text == side_text:
+            return True
+    return False
+
+
+def _churn_near_tie(cur_churn: float, rep_churn: float) -> bool:
+    """S30-161b: the shared near-tie test (the factor _whole_side_heuristic
+    has always used for whole-side adjudication — 0.35 relative asymmetry).
+    A wholesale near-tie is exactly where list order silently decided the
+    side (redis-0049: 11115 vs 11109)."""
+    mx = max(cur_churn, rep_churn)
+    return mx == 0 or abs(cur_churn - rep_churn) / mx < 0.35
+
+
+def _file_era_evidence(git_backend, path: str, units: list,
+                       ) -> dict | None:
+    """S30-161b: which side's API era the file's AUTO-MERGED majority
+    carries, plus the file-level churn pair.
+
+    The non-conflict regions of the worktree are git's own resolution —
+    the file's decisive coherence evidence (redis-0049: 24 dbDelete calls
+    and the renamed definition in the auto-merged majority while the
+    near-tie side-picks took current's deleteKey). Distinctive-token
+    matching is _era_vote's, pointed at the whole-file sides vs the
+    auto-merged region. Returns {"vote", "cur_hits", "rep_hits",
+    "cur_churn", "rep_churn"} or None (no stages, no signal, or a tie)."""
+    try:
+        from capybase.merge_intent import side_churn
+        sides, base_text = _true_stage_sides(git_backend, path)
+    except Exception:  # noqa: BLE001 — the signal is advisory
+        return None
+    cur_w = sides.get("current") or ""
+    rep_w = sides.get("replayed") or ""
+    if not cur_w or not rep_w:
+        return None
+
+    def _toks(t: str) -> set:
+        return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", t or ""))
+
+    cur_only, rep_only = _toks(cur_w) - _toks(rep_w), _toks(rep_w) - _toks(cur_w)
+    if not cur_only or not rep_only:
+        return None
+    # the auto-merged region: the canonical worktree text minus unit spans
+    original = units[0].original_worktree_text if units else ""
+    if not original:
+        return None
+    span_idx: set[int] = set()
+    for u in units:
+        span = getattr(u, "marker_span", None)
+        if span is not None:
+            span_idx.update(range(span[0], span[1] + 1))
+    auto = set()
+    for i, ln in enumerate(original.split("\n")):
+        if i not in span_idx:
+            auto |= set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", ln))
+    hit_c, hit_r = len(auto & cur_only), len(auto & rep_only)
+    if hit_c == hit_r:
+        return None
+    return {
+        "vote": "current" if hit_c > hit_r else "replayed",
+        "cur_hits": hit_c, "rep_hits": hit_r,
+        "cur_churn": side_churn(base_text, cur_w),
+        "rep_churn": side_churn(base_text, rep_w),
+    }
+
+
 def _era_election(votes: list) -> str | None:
     """S28-316's critical resolution: elect by UNIT PLURALITY of the
     side-preference votes — never token mass (an election by mass picked
@@ -321,6 +408,31 @@ def _era_consistency_note(votes: list, side: str) -> str:
         f"{c}-{r}). Resolve this unit in the SAME era — the rest of the "
         f"file already uses that side's API style — unless this unit's "
         f"own content clearly requires otherwise.\n\n"
+    )
+
+
+def _file_era_note(evd: dict) -> str:
+    """S30-165a: the file-era line — the AUTO-MERGED majority's evidence.
+
+    The election note needs >=2 unit votes; single-unit files (most
+    files) got NOTHING, and duckdb-0127's model was asked to repair a
+    wrong-era buffer blind while the correct file-era vote (replayed,
+    3-0) sat journaled and unconsumed. This line renders in EVERY prompt
+    for ANY file when the vote exists. Advisory by design — the counts
+    ride along so the model can weigh them (the vote can be wrong:
+    redis-0032's vocabulary bias)."""
+    side = evd.get("vote")
+    label = ("CURRENT_UPSTREAM_SIDE" if side == "current"
+             else "REPLAYED_COMMIT_SIDE")
+    c, r = int(evd.get("cur_hits", 0)), int(evd.get("rep_hits", 0))
+    hits = (f"{c} vs {r} current-vs-replayed" if side == "current"
+            else f"{r} vs {c} replayed-vs-current")
+    return (
+        f"FILE ERA: the regions git already auto-merged in this file use "
+        f"the {label}'s API era ({hits} distinctive-token hits). "
+        f"Resolve this unit in the SAME era — the rest of the "
+        f"file already calls that side's API — unless this unit's own "
+        f"content clearly requires otherwise.\n\n"
     )
 
 
@@ -1207,14 +1319,6 @@ def _is_whole_file_delete(
     Any non-whole-file unit, or a non-empty whole-file resolution (keep_block),
     returns False so the normal write+add path runs.
     """
-    # s27-66 review + s27-67: the convergence seed's delete arm carries the
-    # ORIGINAL text_marker_block units — one pair PER UNIT — with an empty
-    # resolved text. A multi-unit transient file must be git rm'd too, so
-    # the provenance check precedes the len gate (all pairs share one
-    # candidate).
-    if accepted and accepted[0][1].provenance == (
-            "deterministic_convergence_seed"):
-        return not accepted[0][1].resolved_text.strip()
     if len(accepted) != 1:
         return False
     unit, cand = accepted[0]
@@ -4877,8 +4981,17 @@ def _try_duplicate_eradication_repair(
             kind = _pm.group(1)
             name = _pm.group(2)
             break
-        m = _re_dup.search(r"redefinition of\s+'([^']+)'", msg) or _re_dup.search(
-            r"redefinition of\s+([A-Za-z_][\w:]*)", msg)
+        # S30-156a: gcc 15 quotes names with Unicode curly quotes
+        # ('class duckdb::KeywordMatcher' — duckdb-0143's diagnostic);
+        # the ASCII-only pattern declined with no_name_in_diagnostic
+        # and the duplicate-specific rung never engaged.
+        m = (_re_dup.search(
+             r"redefinition of\s+['\u2018\u201c]([^'\u2019\u201d]+)['\u2019\u201d]",
+             msg)
+             or _re_dup.search(
+                 r"redefinition of\s+'([^']+)'", msg)
+             or _re_dup.search(
+                 r"redefinition of\s+([A-Za-z_][\w:]*)", msg))
         if m:
             quoted = m.group(1).split("(")[0].strip()
             toks = [t for t in quoted.split() if t] or [quoted]
@@ -4899,6 +5012,20 @@ def _try_duplicate_eradication_repair(
             return _decl("assembly_unparseable")
     else:
         regions = _dup_eradication_regions(lines, name)
+        # S30-156a (the 0143 re-run's completion): gcc reports the
+        # QUALIFIED name (‘class duckdb::KeywordMatcher’) while the
+        # buffer defines the class UNQUALIFIED inside its namespace —
+        # the qualified search found zero regions (region_count_0 on
+        # the re-run's snapshots, which carry `class KeywordMatcher`
+        # at exactly the cited lines). Retry with the unqualified
+        # tail; every downstream rail (exactly-two regions, the
+        # verbatim-in-original victim rule, the survivor re-check,
+        # brace balance) applies unchanged to the tail's regions.
+        if len(regions) != 2 and "::" in name:
+            regions = _dup_eradication_regions(
+                lines, name.split("::")[-1])
+            if len(regions) == 2:
+                name = name.split("::")[-1]
     if len(regions) != 2:
         return _decl(f"region_count_{len(regions)}")
 
@@ -5023,6 +5150,29 @@ def _find_lcs_insertion_point(
     return (error_line - 1) if error_line else None
 
 
+def _is_modification_duplicate(line: str, base_lines: set[str],
+                              cand_lines: set[str]) -> bool:
+    """True if `line` is a modified version of a base line that the
+    candidate already has a DIFFERENT modified version of."""
+    import re as _re_md
+    # Extract the assignment target: "B = 200" → "B", "int x = 1;" → "x"
+    # Try simple pattern: IDENT = ... (variable assignment)
+    m = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', line)
+    if not m:
+        return False  # not an assignment — can't be a modification duplicate
+    var_name = m.group(1)
+    # Check if base has a line assigning to the same variable
+    for bl in base_lines:
+        bm = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', bl)
+        if bm and bm.group(1) == var_name:
+            # Base has this variable. Check if candidate already has it.
+            for cl in cand_lines:
+                cm = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', cl)
+                if cm and cm.group(1) == var_name:
+                    return True  # candidate already has a version → don't restore
+    return False
+
+
 def _try_restore_common_lines(
     candidate_text: str,
     base_text: str,
@@ -5073,27 +5223,6 @@ def _try_restore_common_lines(
     # duplicate definitions (e.g., candidate has "B = 200", don't restore
     # "B = 20" — they're different versions of the same base line "B = 2").
     _structural_skip = {"{", "}", "};", ")", "(", "};", "}; "}
-
-    def _is_modification_duplicate(line: str, base_lines: set[str], cand_lines: set[str]) -> bool:
-        """True if `line` is a modified version of a base line that the
-        candidate already has a DIFFERENT modified version of."""
-        import re as _re_md
-        # Extract the assignment target: "B = 200" → "B", "int x = 1;" → "x"
-        # Try simple pattern: IDENT = ... (variable assignment)
-        m = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', line)
-        if not m:
-            return False  # not an assignment — can't be a modification duplicate
-        var_name = m.group(1)
-        # Check if base has a line assigning to the same variable
-        for bl in base_lines:
-            bm = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', bl)
-            if bm and bm.group(1) == var_name:
-                # Base has this variable. Check if candidate already has it.
-                for cl in cand_lines:
-                    cm = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', cl)
-                    if cm and cm.group(1) == var_name:
-                        return True  # candidate already has a version → don't restore
-        return False
 
     missing_cur_specific = [
         l for l in cur_specific
@@ -5211,6 +5340,7 @@ def _try_side_consistency_repair(
     original: str,
     accepted: list[tuple[ConflictUnit, CandidateResolution]],
     fault_idx: int,
+    file_sides: tuple[dict, str] | None = None,
 ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
     """Repair model candidates by restoring dropped common lines and deleting
     invented lines, using the merge itself as a structural prior.
@@ -5274,6 +5404,25 @@ def _try_side_consistency_repair(
     base_lines = set((unit.base.text or "").split("\n"))
     cur_lines = set((unit.current.text or "").split("\n"))
     rep_lines = set((unit.replayed.text or "").split("\n"))
+    # S30-156a: THE FILE-LEVEL SIDES. The fragments are the conflict
+    # block's three texts — on a whole-file buffer nearly every line
+    # reads as "novel" and the delete action removed arbitrary
+    # legitimate lines (duckdb-0143: a random statement at r0:55;
+    # 0139: a function-signature head, directly causing the follow-on
+    # uninitialized-reference error). When the caller supplies the
+    # pristine FILE sides (from _true_stage_sides) they take
+    # precedence whenever they cover strictly more lines than the
+    # fragments — "novel" then means INVENTED, not merely outside
+    # the fragment.
+    if file_sides is not None:
+        _fs, _fb = file_sides
+        _fb_lines = set((_fb or "").split("\n"))
+        _fc_lines = set((_fs.get("current") or "").split("\n"))
+        _fr_lines = set((_fs.get("replayed") or "").split("\n"))
+        if len(_fb_lines | _fc_lines | _fr_lines) > \
+                len(base_lines | cur_lines | rep_lines):
+            base_lines, cur_lines, rep_lines = (
+                _fb_lines, _fc_lines, _fr_lines)
     all_side_lines = base_lines | cur_lines | rep_lines
     # Lines common to both sides (agreed edits).
     common_lines = cur_lines & rep_lines
@@ -5297,6 +5446,13 @@ def _try_side_consistency_repair(
                 spliced_lines, line, base_text_lines, error_line
             )
             if best_pos is not None and 0 <= best_pos <= len(spliced_lines):
+                # S30-156a: never restore a line whose twin (whitespace-
+                # insensitive) or whose modified variant already sits in
+                # the buffer — the restore would duplicate it.
+                _stripped = {l.strip() for l in spliced_lines}
+                if line.strip() in _stripped or _is_modification_duplicate(
+                        line, base_lines, _stripped):
+                    continue
                 trial = list(spliced_lines)
                 trial.insert(best_pos, line)
                 candidate_text = "\n".join(trial)
@@ -6635,8 +6791,7 @@ class Orchestrator:
             slice_search_globs=config.structural.slice_search_globs,
             slice_repo_root=str(self.git.repo),
             repair_retriever=repair_retriever,
-            commit_intent_enabled=getattr(
-                config.future, "enable_commit_intent_context", False),
+            commit_intent_enabled=True,
         )
         # Semantic entity matching : install a shared
         # embeddings client on the structural adapter so match_entities can run
@@ -6808,20 +6963,20 @@ class Orchestrator:
         # stops guessing which API convention the file follows.
         from capybase.resolution_engine import set_side_consistent_feedback
         set_side_consistent_feedback(
-            getattr(config.future, "enable_side_consistent_feedback", False))
+            True)
         # S28-189/S28-204: the seam-aware repair feedback (pilot-gated,
         # default OFF) — the splice-seam context reveal (string-seam +
         # scope-seam). Same rounds, zero new model requests.
         from capybase.resolution_engine import set_seam_aware_feedback
         set_seam_aware_feedback(
-            getattr(config.future, "enable_seam_aware_feedback", False))
+            True)
         # S28-247.2 (queue item 11): the anti-reroll line (pilot-gated,
         # default OFF) — the repair prompt's change-the-approach
         # instruction on byte-identical resubmissions. Same rounds, zero
         # new model requests.
         from capybase.resolution_engine import set_anti_reroll_feedback
         set_anti_reroll_feedback(
-            getattr(config.future, "enable_anti_reroll_feedback", False))
+            True)
         self.verification = VerificationEngine.default(_val_cfg)
         # M10-1: the validation-call counter — one wrap on the
         # engine's verify; every mechanism_attempt's
@@ -6848,8 +7003,7 @@ class Orchestrator:
 
         self.verification.build_state = BuildStateTracker(
             event_sink=_build_event_sink,
-            single_flight=getattr(
-                self.config.future, "enable_build_single_flight", True))
+            single_flight=True)
         # Verifier-model critic: when enabled (the default —
         # opt-out), register an LLM judge that checks the resolution preserves
         # both sides' semantic intent — the failure mode the syntactic
@@ -7597,9 +7751,7 @@ class Orchestrator:
         self.journal.emit(
             "class_member_split_candidate",
             {**cand,
-             "enabled": bool(getattr(
-                 self.config.future, "enable_class_member_splitting",
-                 False))},
+             "enabled": bool(True)},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
 
@@ -8355,9 +8507,52 @@ class Orchestrator:
 
         # Each candidate is validated. The first that passes is accepted.
         # Provenance strings are literals (registered in provenance.py).
+        # S30-161b/165b: THE ERA-ORDERED SIDE-TAKES. current-first list
+        # order decided redis-0049's wholesale near-tie silently (file
+        # churn 11115 vs 11109) and duckdb-0127's non-tie outright (churn
+        # 4 vs 21 — the side that changed LEAST, the era-incoherent take)
+        # while the file's auto-merged majority already spoke the other
+        # era's API. Whenever the file-era vote exists it orders the
+        # side-takes — on any churn (the user's S30-165b scope); the
+        # near-tie fact rides as telemetry. The guards are unchanged and
+        # load-bearing: every candidate still validates, and the file
+        # gate + repair ladder + ship gate stay the authorities. The
+        # harvest reads decided_by + the hits to measure the vote's
+        # ordering accuracy (redis-0032's vocabulary-biased vote is the
+        # known counterexample — it said current where the legacy order
+        # also chose current, so it changes outcomes only when it says
+        # replayed).
+        _first, _second = "current", "replayed"
+        _decided_by = "order"
+        _near_tie = False
+        _fev = (getattr(self, "_step_file_era", {}) or {}).get(unit.path)
+        if _fev:
+            _near_tie = _churn_near_tie(_fev["cur_churn"], _fev["rep_churn"])
+            if _fev.get("vote") in ("current", "replayed"):
+                _first = _fev["vote"]
+                _second = "replayed" if _first == "current" else "current"
+                _decided_by = "file_era_tie" if _near_tie else "file_era"
+            self.journal.emit(
+                "portfolio_side_order",
+                {"unit_id": unit.unit_id,
+                 "cur_churn": round(_fev["cur_churn"], 1),
+                 "rep_churn": round(_fev["rep_churn"], 1),
+                 "cur_hits": _fev.get("cur_hits"),
+                 "rep_hits": _fev.get("rep_hits"),
+                 "near_tie": _near_tie,
+                 "decided_by": _decided_by, "side_first": _first},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+        _first_id = f"{_first}_only"
+        _second_id = f"{_second}_only"
+        _first_text = cur if _first == "current" else rep
+        _second_text = rep if _first == "current" else cur
         candidates_to_try: list[tuple[str, str, str]] = [
-            ("current_only", cur, "deterministic_source_current_only"),
-            ("replayed_only", rep, "deterministic_source_replayed_only"),
+            (_first_id, _first_text,
+             "deterministic_source_current_only" if _first == "current"
+             else "deterministic_source_replayed_only"),
+            (_second_id, _second_text,
+             "deterministic_source_replayed_only" if _first == "current"
+             else "deterministic_source_current_only"),
             ("current_then_replayed", cur.rstrip() + "\n" + rep, "deterministic_source_cur_rep"),
             ("replayed_then_current", rep.rstrip() + "\n" + cur, "deterministic_source_rep_cur"),
         ]
@@ -8708,120 +8903,6 @@ class Orchestrator:
         )
         return outcome
 
-    def _register_native_convergence_seeds(self) -> None:
-        """Compute the seeds family from THIS rebase's two final states
-        (s27-78): rebase-merge/orig-head is the source tip, onto is the
-        target tip — the same two oids the harness mines. Best-effort
-        armor: any failure leaves the dict empty and the cascade runs.
-        Harness runs pre-register the dict; the registrar then skips
-        (harness precedence, free parity check)."""
-        if getattr(self, "_convergence_seeds", None) is not None:
-            return
-        from capybase.seeds import compute_convergence_seeds
-        plan = self._history_plan
-        if plan is not None:
-            # reuse the plan the lazy build just walked — a second
-            # replayed_commit_sequence would redo the per-commit patch-id
-            # walk on every production run
-            paths = {p for c in plan.source_commits
-                     for p in (c.touched_files or ())}
-            seeds = compute_convergence_seeds(
-                self.git, target_tip=plan.target_tip_oid,
-                source_tip=plan.source_tip_oid,
-                merge_base=plan.target_base_oid, paths=paths)
-        else:
-            orig_head = self.git.rebase_orig_head_oid()
-            onto = self.git.rebase_onto_oid()
-            if not orig_head or not onto:
-                return  # apply-backend or exotic rebase — graceful dormancy
-            seeds = compute_convergence_seeds(
-                self.git, target_tip=onto, source_tip=orig_head)
-        self._convergence_seeds = seeds or {}
-        if seeds:
-            self.journal.emit(
-                "native_convergence_seeds", {"paths": len(seeds)},
-                step_index=self.step)
-
-    def _try_convergence_seed(
-        self, path: str, units: list, result: "StepResult",
-    ) -> "tuple[list, str] | None":
-        """Deterministic convergence seed (S27-54): the scenario registered
-        this path as CONVERGED — the target tip and source tip carry the
-        SAME content for it, so the replay's conflict is transient churn
-        over a file whose final state is already decided. The tips' content
-        IS the resolution (corpus census: 1080/1080 conflicts on converged
-        paths have the oracle == the converged content — the strongest
-        policy signal of the sprint; the duckdb family alone carries ~60
-        per scenario, and duckdb-0018 ESCALATED on exactly such a file the
-        model refused). Writes the seed as the whole file, validates via
-        verify_file (markers + syntax gates as always), and returns the
-        accepted pairs + buffer; None declines and the per-unit cascade
-        runs unchanged.
-        """
-        seed = (getattr(self, "_convergence_seeds", None) or {}).get(path)
-        if seed is None:
-            return None
-        language = units[0].language if units else None
-        original = units[0].original_worktree_text if units else seed
-        # "" = DELETE-SEED: the file is absent at both tips (transient —
-        # born and deleted inside the replay window; census 499/499 oracle
-        # agreement). Nothing to validate content-wise — the file goes away,
-        # no markers can leak — so no verify_file; _write_and_stage's
-        # whole-file-delete path does the git rm.
-        val = None
-        if seed.strip():
-            val = self.verification.verify_file(
-                path, language, original, [], repo_root=str(self.git.repo),
-                whole_text=seed)
-            self.journal.emit(
-                "convergence_seed",
-                {"path": path, "passed": val.passed,
-                 "hard_failures": [str(f.message)[:80]
-                                   for f in val.hard_failures[:2]]},
-                step_index=self.step, path=path,
-            )
-            if not val.passed:
-                return None  # the seed itself fails a gate — fall through
-        cand = CandidateResolution(
-            candidate_id=f"{path}:convergence_seed",
-            unit_id=units[0].unit_id,
-            model_name="convergence_seed",
-            prompt_version="convergence_seed.v1",
-            resolved_text=seed,
-            explanation=("file absent at both tips (transient) — "
-                         "converged deletion"
-                         if not seed.strip() else
-                         "target and source tips carry identical content "
-                         "for this path — the converged final state"),
-            provenance="deterministic_convergence_seed",
-        )
-        accepted = [(u, cand) for u in units]
-        if val is None:
-            # Deletion seed: a synthetic passing result (nothing to
-            # validate — the file is removed wholesale).
-            from capybase.conflict_model import VerificationResult
-            val = VerificationResult(
-                candidate_id=cand.candidate_id, unit_id=cand.unit_id,
-                passed=True, features={"convergence_seed": "deletion"})
-        for u, c in accepted:
-            outcome = UnitOutcome(unit=u, validation=val, attempts=[c])
-            outcome.accepted = c
-            result.outcomes.append(outcome)
-            self._record_resolution_attempt(
-                outcome, mechanism="convergence_seed",
-                candidate=c, validation=val,
-                decision="accept",
-                reason=("converged deletion (transient file)"
-                        if not seed.strip() else "converged tips content"),
-            )
-        self.journal.emit(
-            "candidate_accepted",
-            {"candidate_id": cand.candidate_id, "via": "convergence_seed",
-             "n_units": len(units)},
-            step_index=self.step, path=path,
-        )
-        return accepted, seed
-
     def _try_docs_union(self, unit: ConflictUnit) -> UnitOutcome | None:
         """Deterministic docs-union for changelog-shaped conflicts (S27-08).
 
@@ -9062,9 +9143,7 @@ class Orchestrator:
         signature = None
         if any(_has_complete_block(x) for x in (original, cur, rep)):
             signature = "arginfo_blocks"
-        elif (_is_lockfile_path(path) or not getattr(
-                self.config.future, "enable_generated_banner_takeover",
-                True)):
+        elif (_is_lockfile_path(path) or not True):
             # Lockfiles keep their dedicated arm; the banner extension is
             # independently switchable.
             signature = None
@@ -9181,81 +9260,6 @@ class Orchestrator:
             "candidate_accepted",
             {"candidate_id": cand.candidate_id, "via": "generated_file_side",
              "side": winner},
-            step_index=self.step, path=unit.path, unit_id=unit.unit_id,
-        )
-        return outcome
-
-    def _try_def_site_race(self, unit: ConflictUnit) -> UnitOutcome | None:
-        """Shape-gated def-site-race CANDIDATE GENERATOR (S27-24).
-
-        Fires only when the conflict carries the move-race shape: the
-        replayed block's content is the def the replay branch MOVED
-        verbatim (content lives in the source side's file state), and the
-        target genuinely modified the base-location copy. Per the S27-22
-        census (833 records) the moved location wins 59% outright and the
-        40% union band requires KEEPING the replayed copy — so the
-        replayed-verbatim content is a strong seed, but at 60% >=0.90
-        file-level it is NOT auto-resolve: the candidate runs the full
-        validation pipeline like every pre-LLM mechanism, and failure
-        falls through to the LLM.
-        """
-        from capybase.def_site_race import resolve_def_site_race
-        marker_text = unit.original_worktree_text
-        try:
-            r = resolve_def_site_race(marker_text)
-        except ValueError:
-            return None  # malformed/nested markers — not our shape
-        if not r.resolved:
-            return None
-        # SHAPE GATE (S27-25's lesson: the stage-based gate is VACUOUS —
-        # every modify/modify conflict passes it because the replayed block
-        # is trivially in stage-3's file and ours always differs from base).
-        # The registered evidence is the harness's same-path tip-survival
-        # check (see def_site_race.py's corrected contract note, s27-71) —
-        # weaker than the census's cross-file band; validation + the
-        # multi-touch filtering carry the selectivity. No evidence ->
-        # the mechanism declines (dormant in single-file mode, by design).
-        race_paths = getattr(self, "_race_step_paths", None) or {}
-        evidence = race_paths.get(unit.path)
-        if evidence is None:
-            return None  # no scenario-provided race evidence for this path
-        cand = CandidateResolution(
-            candidate_id=f"{unit.unit_id}:def_site_race",
-            unit_id=unit.unit_id,
-            model_name="def_site_race",
-            prompt_version="def_site_race.v1",
-            resolved_text=r.text,
-            explanation=("def-site race: replayed side moved the def "
-                         "verbatim (S27-22 census policy: moved location "
-                         "wins; replayed copy kept)"),
-            provenance="deterministic_def_site_race",
-        )
-        validation = self.verification.verify(unit, cand)
-        self.journal.emit(
-            "def_site_race_proposed",
-            {"candidate_id": cand.candidate_id,
-             "content": r.content, "passed": validation.passed},
-            step_index=self.step, path=unit.path, unit_id=unit.unit_id,
-        )
-        if not validation.passed:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="def_site_race",
-                candidate=cand, validation=validation,
-                decision="skip", reason="failed validation")
-            return None
-        if self._strictness_blocks_pre_llm(unit, cand, validation,
-                                           "def_site_race"):
-            return None
-        outcome = UnitOutcome(unit=unit, validation=validation,
-                              attempts=[cand])
-        outcome.accepted = cand
-        self._record_resolution_attempt(
-            UnitOutcome(unit=unit), mechanism="def_site_race",
-            candidate=cand, validation=validation,
-            decision="accept", reason="move-race census policy")
-        self.journal.emit(
-            "candidate_accepted",
-            {"candidate_id": cand.candidate_id, "via": "def_site_race"},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
         return outcome
@@ -9798,8 +9802,9 @@ class Orchestrator:
         block, so truncation and escaping errors are structurally impossible.
 
         Runs AFTER structural + combination search decline and BEFORE the LLM
-        loop, only on a FRESH resolve. Gated by ``[future] enable_block_capture``
-        and a minimum block size (``block_capture_min_lines``): the full-LLM path
+        loop, only on a FRESH resolve. Always on (S30-139, the flag law —
+        the flag retired after the harvest proved it) and bounded by a minimum
+        block size (``block_capture_min_lines``): the full-LLM path
         is fine for small blocks, so this only engages where reproduction is the
         problem. Like the other pre-LLM layers, the spliced candidate still runs
         the full validation pipeline; an invalid splice (e.g. keep_block on a
@@ -9814,7 +9819,7 @@ class Orchestrator:
 
         # Self-gate: the caller (_resolve_unit) already checks the flag, but
         # _try_block_capture must be correct when called directly too.
-        if not self.config.future.enable_block_capture:
+        if not True:
             return None
         # Gate 1: must be a modify/delete with a known deleting side.
         md = unit.structural_metadata.get("merge_direction") or {}
@@ -13531,29 +13536,27 @@ class Orchestrator:
             # within the CARRIED wall deadline — no fresh caps (S28-343).
             # 0069's anatomy: Technologies.hpp has no deterministic rung;
             # the t36 converter for its class was the chat arm.
-            if getattr(getattr(self.config, "future", None),
-                       "enable_defer_model_resolve", False):
-                self.journal.emit(
-                    "defer_to_ladder_model_round",
-                    {"path": path},
-                    step_index=self.step, path=path)
+            self.journal.emit(
+                "defer_to_ladder_model_round",
+                {"path": path},
+                step_index=self.step, path=path)
+            try:
+                _det = self._whole_file_repair(
+                    path, _substrate, _original, _failures,
+                    deterministic_only=False,
+                    wall_deadline=wall_deadline,
+                )
+            except Exception as _m_exc:  # noqa: BLE001 — best-effort
                 try:
-                    _det = self._whole_file_repair(
-                        path, _substrate, _original, _failures,
-                        deterministic_only=False,
-                        wall_deadline=wall_deadline,
-                    )
-                except Exception as _m_exc:  # noqa: BLE001 — best-effort
-                    try:
-                        self.journal.emit(
-                            "defer_to_ladder_error",
-                            {"path": path,
-                             "error": (f"{type(_m_exc).__name__}: "
-                                       f"{_m_exc}")[:200]},
-                            step_index=self.step, path=path)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    return None
+                    self.journal.emit(
+                        "defer_to_ladder_error",
+                        {"path": path,
+                         "error": (f"{type(_m_exc).__name__}: "
+                                   f"{_m_exc}")[:200]},
+                        step_index=self.step, path=path)
+                except Exception:  # noqa: BLE001
+                    pass
+                return None
             if not _det:
                 # S28-352 (the trial42 catch): the ladder-None decline was
                 # silent — the engaged event had no outcome between it and
@@ -13802,9 +13805,7 @@ class Orchestrator:
         pass (the skeleton-aware stack, S30-18's excuse included).
         Latched once per unit; one model call; returns the resolved
         outcome or None (the stall's escalation stands)."""
-        if not getattr(
-                getattr(self.config, "future", None),
-                "enable_model_typed_plan", False):
+        if not True:
             return None
         if getattr(outcome, "_typed_plan_tried", False):
             return None
@@ -15750,18 +15751,6 @@ class Orchestrator:
         if self._history_plan is None:
             self._lazy_build_history_from_rebase_state()
 
-        # Seeds family, orchestrator-native (s27-78): compute the census-
-        # backed convergence/transient/generator seeds from THIS rebase's
-        # two final states. Gated on the same dormancy flag as the
-        # mechanism; a pre-registered dict (the eval harness) wins.
-        if getattr(self.config.future, "enable_convergence_seed", False):
-            try:
-                self._register_native_convergence_seeds()
-            except Exception:  # noqa: BLE001 — seeds are advisory armor
-                self.journal.emit(
-                    "native_seeds_failed", {"phase": "register"},
-                    step_index=self.step)
-
         # Loop over rebase stops until clean or escalated.
         last: StepResult | None = None
         _stuck_continues = 0
@@ -16113,6 +16102,74 @@ class Orchestrator:
 
     # ------------------------------------------------------------------ step core
 
+    def _stash_file_era_note(self, path: str, unit) -> None:
+        """S30-165a: stash the file-era advisory line onto the unit.
+
+        Reads the step's file-era evidence (``_step_file_era[path]``,
+        journaled as ``era_file_vote`` before any unit resolves) and
+        renders it into ``unit.structural_metadata["era_file_note"]`` —
+        the engine renders the line in the resolve, repair, and retry
+        prompts. Idempotent (the first stash wins); a no-op when no vote
+        exists for the path."""
+        if "era_file_note" in unit.structural_metadata:
+            return
+        evd = (getattr(self, "_step_file_era", None) or {}).get(path)
+        if evd and evd.get("vote") in ("current", "replayed"):
+            unit.structural_metadata["era_file_note"] = _file_era_note(evd)
+
+    def _try_zero_resolution_round(
+        self, path, accepted, original, file_validation, wall_deadline,
+    ):
+        """S30-161c: the zero-resolution file round — ONE model-armed
+        whole-file repair before the escalation stands, when the model was
+        never asked to resolve this file (every unit deterministic, no
+        whole-file model leg — the defer-to-ladder precedent's file-level
+        twin; adjudication legs don't count, they don't resolve).
+
+        Latched once per path. Returns the replacement accepted list on a
+        rescue (the caller re-splices and the ship gate re-judges — the
+        gate stays the authority), None on decline or ineligibility.
+        """
+        if not accepted:
+            return None
+        if any("llm" in (getattr(c, "provenance", "") or "")
+               for _u, c in accepted):
+            return None  # a model-resolved unit exists — not zero-resolution
+        if path in getattr(self, "_wf_model_resolved", set()):
+            return None  # the repair already ran its model leg
+        latch = getattr(self, "_zero_resolution_round_used", None) or {}
+        if path in latch:
+            return None
+        latch[path] = True
+        self._zero_resolution_round_used = latch
+        self.journal.emit(
+            "zero_resolution_file_round", {"path": path, "engaged": True},
+            step_index=self.step, path=path)
+        try:
+            outcome = self._whole_file_repair(
+                path, accepted, original,
+                (file_validation.hard_failures
+                 if file_validation is not None else []),
+                deterministic_only=False, wall_deadline=wall_deadline)
+        except Exception:  # noqa: BLE001 — the round must never break the
+            # honest escalation
+            outcome = None
+        if outcome is None:
+            self.journal.emit(
+                "zero_resolution_file_round_declined", {"path": path},
+                step_index=self.step, path=path)
+            return None
+        self.journal.emit(
+            "zero_resolution_file_round_rescued", {"path": path},
+            step_index=self.step, path=path)
+        try:
+            self._write_worktree_only(
+                path, _resolved_buffer(original, outcome),
+                accepted=outcome)
+        except Exception:  # noqa: BLE001 — the ship gate reads whole_text
+            pass
+        return outcome
+
     def _resolve_step(self) -> StepResult:
         # M10-1: reset the per-step observability stashes (the
         # unit loop re-initializes them at the first file; the
@@ -16296,28 +16353,6 @@ class Orchestrator:
             # max_retries kwarg, so without this it would get the full config
             # budget, undermining the throughput fix).
             self._file_max_retries = _file_max_retries
-            # Convergence seed (S27-54): on paths the scenario registered as
-            # CONVERGED (target tip == source tip — transient replay churn
-            # over a decided final state), the tips' content IS the answer;
-            # skip per-unit resolution entirely for the file.
-            if units and getattr(
-                    self.config.future, "enable_convergence_seed", False):
-                _conv = self._try_convergence_seed(path, units, result)
-                if _conv is not None:
-                    _acc_conv, _buf_conv = _conv
-                    self._write_and_stage(
-                        path, _buf_conv, result, accepted=_acc_conv)
-                    # The seeded file is WRITTEN AND STAGED whole — skip the
-                    # Phase-1 splice tail and Phase-2 validation (the seed
-                    # already ran verify_file). Record the maps so other
-                    # phases' bookkeeping stays complete.
-                    resolved_files[path] = _buf_conv
-                    accepted_by_path[path] = _acc_conv
-                    originals[path] = units[0].original_worktree_text
-                    self._step_seeded_files = {
-                        *(getattr(self, "_step_seeded_files", set())),
-                        path}
-                    continue
             # File-level lint transform detection: scan ALL units for repeated
             # known-safe lint substitutions (NULL→nullptr, and→&&, etc.). When
             # the aggregate count is high (≥5), promote the transforms to a
@@ -16343,10 +16378,9 @@ class Orchestrator:
             # per-unit texts can't see it). One side moved a base block
             # while the other edited it in place; today's
             # _try_move_transplant takes the mover's text and drops the
-            # editor's delta. Journal the shape so the enabling decision
-            # (deterministic transposition of the editor delta onto the
-            # moved block, compiler-gated) rests on live distribution.
-            # Pure measurement — no behavioral change.
+            # editor's delta. The transposition arm was REJECTED (S30-139,
+            # the flag law); this journal-only shape measurement stays
+            # unconditional. Pure measurement — no behavioral change.
             if units:
                 try:
                     from capybase.structural_resolver import (
@@ -16364,10 +16398,7 @@ class Orchestrator:
                         unit.structural_metadata["move_edit_candidate"] = _me
                     self.journal.emit(
                         "move_edit_candidate",
-                        {"candidates": _me["candidates"],
-                         "enabled": bool(getattr(
-                             self.config.future,
-                             "enable_move_edit_transposition", False))},
+                        {"candidates": _me["candidates"]},
                         step_index=self.step, path=path)
             # Phase-1 whole-file fast path (wholesale-rewrite files): when
             # the full-file context says one side rewrote the file, take
@@ -16431,9 +16462,31 @@ class Orchestrator:
                      else "whole_file_unit"},
                     step_index=self.step, path=path)
             # Sprint-22 P2: track how many units in this file have failed
-            # (not accepted) so the retry-relaxation can check "is this
-            # the ONLY failing unit?" before granting an extra retry.
+            # (not accepted) so the retry-relaxation can check "is this the
+            # ONLY failing unit?" before granting an extra retry.
             self._file_failing_unit_count = 0
+            # S30-161b: the file-era evidence, computed ONCE per path before
+            # any unit resolves — the auto-merged majority's API era plus
+            # the file-level churn pair. The source portfolio's near-tie
+            # consult reads it (the cache lives one step; advisory only).
+            try:
+                _fe = getattr(self, "_step_file_era", None)
+                if _fe is None:
+                    _fe = self._step_file_era = {}
+                if path not in _fe and units:
+                    _evd = _file_era_evidence(self.git, path, units)
+                    if _evd is not None:
+                        _fe[path] = _evd
+                        self.journal.emit(
+                            "era_file_vote",
+                            {"path": path, "vote": _evd["vote"],
+                             "cur_hits": _evd["cur_hits"],
+                             "rep_hits": _evd["rep_hits"],
+                             "cur_churn": round(_evd["cur_churn"], 1),
+                             "rep_churn": round(_evd["rep_churn"], 1)},
+                            step_index=self.step, path=path)
+            except Exception:  # noqa: BLE001 — S28-372: advisory telemetry
+                pass
             for unit in units:
                 # M10-1: the step stashes the bracket reads (set
                 # once — the first file's loop initializes them)
@@ -16464,30 +16517,39 @@ class Orchestrator:
                 # prompt (the engine renders the era-consistency line).
                 # Advisory only — the model may override, and the normal
                 # gates judge the result (the re-gate is inherent).
-                if getattr(getattr(self.config, "future", None),
-                           "enable_era_preference", False):
-                    try:
-                        _era_votes = getattr(self, "_step_era_votes", {}).get(
-                            path, [])
-                        _era_el = _era_election(_era_votes)
-                    except Exception:  # noqa: BLE001 — S28-372: the era arm
-                        # is telemetry; it must never kill the case loop
-                        # (the harvest's 1,496-case stakes).
-                        _era_votes, _era_el = [], None
-                    if _era_el is not None:
-                        unit.structural_metadata["era_election"] = {
-                            "side": _era_el,
-                            "votes": list(_era_votes),
-                            "note": _era_consistency_note(_era_votes, _era_el),
-                        }
-                        self.journal.emit(
-                            "era_election_engaged",
-                            {"path": path, "unit_id": unit.unit_id,
-                             "side": _era_el,
-                             "votes_current": _era_votes.count("current"),
-                             "votes_replayed": _era_votes.count("replayed")},
-                            step_index=self.step, path=path,
-                            unit_id=unit.unit_id)
+                try:
+                    _era_votes = getattr(self, "_step_era_votes", {}).get(
+                        path, [])
+                    _era_el = _era_election(_era_votes)
+                except Exception:  # noqa: BLE001 — S28-372: the era arm
+                    # is telemetry; it must never kill the case loop
+                    # (the harvest's 1,496-case stakes).
+                    _era_votes, _era_el = [], None
+                if _era_el is not None:
+                    unit.structural_metadata["era_election"] = {
+                        "side": _era_el,
+                        "votes": list(_era_votes),
+                        "note": _era_consistency_note(_era_votes, _era_el),
+                    }
+                    self.journal.emit(
+                        "era_election_engaged",
+                        {"path": path, "unit_id": unit.unit_id,
+                         "side": _era_el,
+                         "votes_current": _era_votes.count("current"),
+                         "votes_replayed": _era_votes.count("replayed")},
+                        step_index=self.step, path=path,
+                        unit_id=unit.unit_id)
+                # S30-165a: the file-era line — rendered for EVERY unit's
+                # prompts (the election above needs >=2 unit votes;
+                # single-unit files got nothing, and 0127's model repaired
+                # a wrong-era buffer blind while the correct vote sat
+                # journaled). The stash persists on the unit objects into
+                # the whole-file repair leg (the whole_file_sides
+                # precedent), so the repair prompt carries it too.
+                try:
+                    self._stash_file_era_note(path, unit)
+                except Exception:  # noqa: BLE001 — S28-372: advisory
+                    pass
                 outcome = self._resolve_unit(
                     unit, wall_deadline=_file_wall_deadline,
                     max_retries=_file_max_retries,
@@ -16505,25 +16567,28 @@ class Orchestrator:
                     # file), but every unit gets its resolution attempted.
                     continue
                 # S28-312b/316: record the accepted candidate's era vote for
-                # the file's running election.
-                if getattr(getattr(self.config, "future", None),
-                           "enable_era_preference", False):
-                    try:
-                        _ev = _era_vote(unit, outcome.accepted)
-                    except Exception:  # noqa: BLE001 — S28-372: telemetry
-                        _ev = None
-                    if _ev:
-                        _votes = getattr(self, "_step_era_votes", None)
-                        if _votes is None:
-                            _votes = self._step_era_votes = {}
-                        _votes.setdefault(path, []).append(_ev)
-                        self.journal.emit(
-                            "era_vote_recorded",
-                            {"path": path, "unit_id": unit.unit_id,
-                             "vote": _ev,
-                             "candidate_id": outcome.accepted.candidate_id},
-                            step_index=self.step, path=path,
-                            unit_id=unit.unit_id)
+                # the file's running election. S30-161b: only PURE side
+                # takes vote — recombinant splices carry both sides' tokens
+                # in accidental proportion (token mass, not intent), and
+                # their votes ratcheted redis-0049's election 6-0 current.
+                try:
+                    _ev = (_era_vote(unit, outcome.accepted)
+                           if _is_pure_side_take(unit, outcome.accepted)
+                           else None)
+                except Exception:  # noqa: BLE001 — S28-372: telemetry
+                    _ev = None
+                if _ev:
+                    _votes = getattr(self, "_step_era_votes", None)
+                    if _votes is None:
+                        _votes = self._step_era_votes = {}
+                    _votes.setdefault(path, []).append(_ev)
+                    self.journal.emit(
+                        "era_vote_recorded",
+                        {"path": path, "unit_id": unit.unit_id,
+                         "vote": _ev,
+                         "candidate_id": outcome.accepted.candidate_id},
+                        step_index=self.step, path=path,
+                        unit_id=unit.unit_id)
                 # Feed this resolution forward to later siblings in the same group.
                 if _parent:
                     _sibling_resolved.setdefault(_parent, []).append(
@@ -16605,60 +16670,55 @@ class Orchestrator:
                 # of the file and the seam is invisible to it). The
                 # pystring closer first; the output re-validated on the
                 # whole file before it may rescue. Zero model requests.
-                if getattr(
-                        getattr(self.config, "future", None),
-                        "enable_terminal_path_arms", False):
-                    def _best_attempt(_o):
-                        for _c in reversed(_o.attempts or []):
-                            if (getattr(_c, "resolved_text", "") or "").strip():
-                                return _c
-                        return None
-                    _substrate = list(accepted) + [
-                        (_esc.unit, _ba) for _esc in escalated_units
-                        if (_ba := _best_attempt(_esc)) is not None]
-                    _esc_failures = []
-                    for _esc in escalated_units:
-                        _esc_failures.extend(
-                            getattr(getattr(_esc, "validation", None),
-                                    "hard_failures", None) or [])
-                    _det = self._terminal_path_arms(
+                def _best_attempt(_o):
+                    for _c in reversed(_o.attempts or []):
+                        if (getattr(_c, "resolved_text", "") or "").strip():
+                            return _c
+                    return None
+                _substrate = list(accepted) + [
+                    (_esc.unit, _ba) for _esc in escalated_units
+                    if (_ba := _best_attempt(_esc)) is not None]
+                _esc_failures = []
+                for _esc in escalated_units:
+                    _esc_failures.extend(
+                        getattr(getattr(_esc, "validation", None),
+                                "hard_failures", None) or [])
+                _det = self._terminal_path_arms(
+                    path, _substrate, _esc_failures)
+                if _det is not None:
+                    accepted = _det
+                    accepted_by_path[path] = accepted
+                    escalated_units = []
+                    self.journal.emit(
+                        "terminal_path_rescued",
+                        {"path": path},
+                        step_index=result.step_index, path=path,
+                    )
+                elif True:
+                    # S29-117: THE TERMINAL BEAM — the arms carry two
+                    # rungs; the full deterministic beam (the mismatch
+                    # closer, indblock, the expected-token/rename
+                    # family, the hunk substitution) lives in
+                    # _whole_file_repair's deterministic section,
+                    # which never starts on this population
+                    # (S28-233 CARRIER-2: whole_file_repair ROUNDS: 0
+                    # — cython-0054's journal: 3 candidates drawn,
+                    # all rejected per-unit, escalation). Route the
+                    # SAME substrate + failures into the beam;
+                    # deterministic_only=True — zero model requests,
+                    # and the beam's conservative gate re-verify
+                    # guards the rescue exactly like the arms'.
+                    _beam = self._terminal_beam_rescue(
                         path, _substrate, _esc_failures)
-                    if _det is not None:
-                        accepted = _det
+                    if _beam is not None:
+                        accepted = _beam
                         accepted_by_path[path] = accepted
                         escalated_units = []
                         self.journal.emit(
-                            "terminal_path_rescued",
+                            "terminal_beam_rescued",
                             {"path": path},
                             step_index=result.step_index, path=path,
                         )
-                    elif getattr(
-                            getattr(self.config, "future", None),
-                            "enable_terminal_beam", False):
-                        # S29-117: THE TERMINAL BEAM — the arms carry two
-                        # rungs; the full deterministic beam (the mismatch
-                        # closer, indblock, the expected-token/rename
-                        # family, the hunk substitution) lives in
-                        # _whole_file_repair's deterministic section,
-                        # which never starts on this population
-                        # (S28-233 CARRIER-2: whole_file_repair ROUNDS: 0
-                        # — cython-0054's journal: 3 candidates drawn,
-                        # all rejected per-unit, escalation). Route the
-                        # SAME substrate + failures into the beam;
-                        # deterministic_only=True — zero model requests,
-                        # and the beam's conservative gate re-verify
-                        # guards the rescue exactly like the arms'.
-                        _beam = self._terminal_beam_rescue(
-                            path, _substrate, _esc_failures)
-                        if _beam is not None:
-                            accepted = _beam
-                            accepted_by_path[path] = accepted
-                            escalated_units = []
-                            self.journal.emit(
-                                "terminal_beam_rescued",
-                                {"path": path},
-                                step_index=result.step_index, path=path,
-                            )
                 # Wholesale winner floor — escalation rescue (clap-0004
                 # class): a wholesale-rewrite file whose cascade gave up
                 # still has its correct whole-file answer in the merge index
@@ -16682,20 +16742,18 @@ class Orchestrator:
                 # rescue clears the escalation and flows to the normal
                 # splice + Phase-2 validation below (the terminal-arms
                 # rescue's exact flow).
-                if getattr(getattr(self.config, "future", None),
-                           "enable_defer_to_ladder", False):
-                    try:
-                        _deferred_acc = self._defer_escalated_units_to_ladder(
-                            path, accepted, escalated_units,
-                            wall_deadline=_file_wall_deadline)
-                    except Exception:  # noqa: BLE001 — S28-372: the defer is
-                        # best-effort; the escalation must stand no matter
-                        # what the rescue plumbing does
-                        _deferred_acc = None
-                    if _deferred_acc is not None:
-                        accepted = _deferred_acc
-                        accepted_by_path[path] = accepted
-                        escalated_units = []
+                try:
+                    _deferred_acc = self._defer_escalated_units_to_ladder(
+                        path, accepted, escalated_units,
+                        wall_deadline=_file_wall_deadline)
+                except Exception:  # noqa: BLE001 — S28-372: the defer is
+                    # best-effort; the escalation must stand no matter
+                    # what the rescue plumbing does
+                    _deferred_acc = None
+                if _deferred_acc is not None:
+                    accepted = _deferred_acc
+                    accepted_by_path[path] = accepted
+                    escalated_units = []
             if escalated_units:
                 escalated_unit = escalated_units[0]
                 result.escalated = True
@@ -16883,8 +16941,7 @@ class Orchestrator:
                 # S28-239.1 (queue item 1): build-what-you-ship (pilot-gated,
                 # default OFF) — the pre-escalation final gate probe on the
                 # shipped buffer.
-                _ship_gate_enabled = getattr(
-                    self.config.future, "enable_ship_gate_final_probe", False)
+                _ship_gate_enabled = True
                 # Causal attribution: track the failure signature across whole-
                 # file repair iterations so each repair mechanism's EFFECT can
                 # be recorded — did it actually change the failure shape, or
@@ -16957,27 +17014,26 @@ class Orchestrator:
                     # resolution adds an import that already exists elsewhere
                     # in the file. The #1 cause of WHOLE_FILE_FAILED.
                     pre_dedup_buffer = buffer  # unconditional — referenced below
-                    if getattr(self.config.future, "enable_file_linker", True):
-                        try:
-                            from capybase.file_linker import deduplicate_imports
-                            deduped, dedup_count = deduplicate_imports(buffer, language)
-                            if dedup_count > 0:
-                                # The deduped buffer is the text that will be
-                                # written to disk (the loop writes `buffer` on
-                                # success). Validate THAT text, not a re-splice
-                                # of the un-deduped spans — otherwise verify_file
-                                # discards the dedup and fails on the same
-                                # duplicates it just removed (the dedup-then-
-                                # fail-on-same-duplicates bug). Pass whole_text so
-                                # verify_file bypasses its internal splice.
-                                buffer = deduped
-                                self.journal.emit(
-                                    "file_linker_dedup",
-                                    {"duplicates_removed": dedup_count},
-                                    step_index=self.step, path=path,
-                                )
-                        except Exception:  # noqa: BLE001
-                            pass
+                    try:
+                        from capybase.file_linker import deduplicate_imports
+                        deduped, dedup_count = deduplicate_imports(buffer, language)
+                        if dedup_count > 0:
+                            # The deduped buffer is the text that will be
+                            # written to disk (the loop writes `buffer` on
+                            # success). Validate THAT text, not a re-splice
+                            # of the un-deduped spans — otherwise verify_file
+                            # discards the dedup and fails on the same
+                            # duplicates it just removed (the dedup-then-
+                            # fail-on-same-duplicates bug). Pass whole_text so
+                            # verify_file bypasses its internal splice.
+                            buffer = deduped
+                            self.journal.emit(
+                                "file_linker_dedup",
+                                {"duplicates_removed": dedup_count},
+                                step_index=self.step, path=path,
+                            )
+                    except Exception:  # noqa: BLE001
+                        pass
                     # When the file_linker dedup ran, validate the deduped
                     # buffer directly (whole_text); otherwise re-splice from
                     # the per-unit resolutions as before. The pristine sides
@@ -17038,6 +17094,9 @@ class Orchestrator:
                             "coherence_repair_applied": bool(
                                 file_validation.features.get(
                                     "coherence_repair_applied")),
+                            "coherence_repair_reverted": bool(
+                                file_validation.features.get(
+                                    "coherence_repair_reverted")),
                             **({"gate_buffer_sha": _gate_buf_key}
                                if _gate_buf_key else {}),
                         },
@@ -17069,20 +17128,18 @@ class Orchestrator:
                         # verify_file once this session. The stash is a
                         # GATE fact only (never a preservation heuristic,
                         # S28-341); 3 entries per path, newest last.
-                        if getattr(getattr(self.config, "future", None),
-                                   "enable_gate_pass_cache", False):
-                            try:
-                                _gpc_sha = hashlib.sha1(
-                                    buffer.encode("utf-8")).hexdigest()[:16]
-                                _gpc = getattr(self, "_gate_pass_cache", None)
-                                if _gpc is None:
-                                    _gpc = self._gate_pass_cache = {}
-                                _lst = _gpc.setdefault(path, [])
-                                if _gpc_sha not in {s for s, _ in _lst}:
-                                    _lst.append((_gpc_sha, buffer))
-                                    del _lst[:-3]
-                            except Exception:  # noqa: BLE001 — stash is best-effort
-                                pass
+                        try:
+                            _gpc_sha = hashlib.sha1(
+                                buffer.encode("utf-8")).hexdigest()[:16]
+                            _gpc = getattr(self, "_gate_pass_cache", None)
+                            if _gpc is None:
+                                _gpc = self._gate_pass_cache = {}
+                            _lst = _gpc.setdefault(path, [])
+                            if _gpc_sha not in {s for s, _ in _lst}:
+                                _lst.append((_gpc_sha, buffer))
+                                del _lst[:-3]
+                        except Exception:  # noqa: BLE001 — stash is best-effort
+                            pass
                     # Causal attribution: record whether the previous repair
                     # mechanism changed the failure shape. NOT_ENGAGED = first
                     # iteration (no prior mechanism); CLEARED = the prior repair
@@ -17172,8 +17229,7 @@ class Orchestrator:
                     _no_clear_n = max(
                         2, getattr(self.config.future,
                                    "no_clear_stop_rounds", 3) or 3)
-                    if (getattr(self.config.future,
-                                "enable_no_clear_progress_stop", True)
+                    if (True
                             and _ss_no_clear >= _no_clear_n):
                         self.journal.emit(
                             "no_clear_progress_stop",
@@ -17464,8 +17520,7 @@ class Orchestrator:
                     # authority; the t44 duckdb-0001 cascade is the
                     # fixture). A decline leaves the repair path untouched.
                     if (not file_validation.passed
-                            and getattr(getattr(self.config, "future", None),
-                                        "enable_gate_pass_cache", False)
+                            and True
                             and getattr(self, "_gate_pass_cache", {})
                             .get(path)):
                         try:
@@ -17778,9 +17833,7 @@ class Orchestrator:
                     # ALL-CAPS macro invocation means the gate cannot judge
                     # ANY resolution of this file (the oracle fails it too);
                     # skip the repair budget and the rungs entirely.
-                    if (getattr(
-                            getattr(self.config, "future", None),
-                            "enable_judge_unavailable_stamp", False)
+                    if (True
                             and not getattr(self, "_ju_stamped", set())
                             .intersection({path})):
                         try:
@@ -17831,9 +17884,7 @@ class Orchestrator:
                     # all four texts, rust-analyzer passed all four) —
                     # keep the buffer, skip the repair draws, let the
                     # escalation carry the stamp for the harness doors.
-                    if (getattr(
-                            getattr(self.config, "future", None),
-                            "enable_ra_gate_fallback", False)
+                    if (True
                             and language == "rust"
                             and path not in getattr(self, "_ra_refuted", set())
                             and accepted):
@@ -18416,59 +18467,58 @@ class Orchestrator:
                                         # which may have declined (redis-0014's
                                         # runs) — the verify below IS the
                                         # evidence (one 2-5s targeted build).
-                                        if True:
-                                            _ot = (_sides_f1 or {}).get(
-                                                _other, "")
-                                            if _ot.strip():
-                                                self._write_worktree_only(
-                                                    path, _ot, accepted=None)
-                                                _ov = self.verification.verify_file(
-                                                    path, language, original, [],
-                                                    repo_root=str(self.git.repo),
-                                                    whole_text=_ot,
-                                                    pristine_side_texts=[_ot])
-                                                if _ov.passed:
-                                                    _ou = units[0].model_copy(
-                                                        update={
-                                                            "unit_id": f"{path}:f1_t2fb",
-                                                            "unit_kind": "whole_file",
-                                                            "marker_span": None})
-                                                    _oc = CandidateResolution(
-                                                        candidate_id=(
-                                                            f"{path}:f1_t2fb:{_other}"),
-                                                        unit_id=_ou.unit_id,
-                                                        model_name="deterministic",
-                                                        resolved_text=_ot,
-                                                        prompt_version=(
-                                                            "llm_subsumption_adjudication_fallback"),
-                                                        provenance="deterministic_structural",
-                                                        self_reported_confidence=0.0,
-                                                        explanation=(
-                                                            f"F1 tier-2 fallback: "
-                                                            f"the adjudicated side "
-                                                            f"{_f2_side} failed its "
-                                                            f"build; {_other} "
-                                                            f"verified"),
-                                                    )
-                                                    self.journal.emit(
-                                                        "f1_tier2_fallback_side",
-                                                        {"chosen": _f2_side,
-                                                         "landed": _other,
-                                                         "path": path},
-                                                        step_index=self.step,
-                                                        path=path)
-                                                    accepted = [(_ou, _oc)]
-                                                    # s27-72: map update (see tier-1)
-                                                    accepted_by_path[path] = accepted
-                                                    buffer = _ot
-                                                    file_validation = None
-                                                    if not hasattr(self, "_takeover_landed_paths"):
-                                                        self._takeover_landed_paths = {}
-                                                    self._takeover_landed_paths[path] = _other
-                                                    self._write_and_stage(
-                                                        path, buffer, result,
-                                                        accepted=accepted)
-                                                    continue
+                                        _ot = (_sides_f1 or {}).get(
+                                            _other, "")
+                                        if _ot.strip():
+                                            self._write_worktree_only(
+                                                path, _ot, accepted=None)
+                                            _ov = self.verification.verify_file(
+                                                path, language, original, [],
+                                                repo_root=str(self.git.repo),
+                                                whole_text=_ot,
+                                                pristine_side_texts=[_ot])
+                                            if _ov.passed:
+                                                _ou = units[0].model_copy(
+                                                    update={
+                                                        "unit_id": f"{path}:f1_t2fb",
+                                                        "unit_kind": "whole_file",
+                                                        "marker_span": None})
+                                                _oc = CandidateResolution(
+                                                    candidate_id=(
+                                                        f"{path}:f1_t2fb:{_other}"),
+                                                    unit_id=_ou.unit_id,
+                                                    model_name="deterministic",
+                                                    resolved_text=_ot,
+                                                    prompt_version=(
+                                                        "llm_subsumption_adjudication_fallback"),
+                                                    provenance="deterministic_structural",
+                                                    self_reported_confidence=0.0,
+                                                    explanation=(
+                                                        f"F1 tier-2 fallback: "
+                                                        f"the adjudicated side "
+                                                        f"{_f2_side} failed its "
+                                                        f"build; {_other} "
+                                                        f"verified"),
+                                                )
+                                                self.journal.emit(
+                                                    "f1_tier2_fallback_side",
+                                                    {"chosen": _f2_side,
+                                                     "landed": _other,
+                                                     "path": path},
+                                                    step_index=self.step,
+                                                    path=path)
+                                                accepted = [(_ou, _oc)]
+                                                # s27-72: map update (see tier-1)
+                                                accepted_by_path[path] = accepted
+                                                buffer = _ot
+                                                file_validation = None
+                                                if not hasattr(self, "_takeover_landed_paths"):
+                                                    self._takeover_landed_paths = {}
+                                                self._takeover_landed_paths[path] = _other
+                                                self._write_and_stage(
+                                                    path, buffer, result,
+                                                    accepted=accepted)
+                                                continue
                                     except Exception:  # noqa: BLE001 — fallback is best-effort
                                         pass
                                 if _f2_text.strip() and _f2_ok:
@@ -18575,6 +18625,26 @@ class Orchestrator:
                                     self._write_and_stage(
                                         path, buffer, result, accepted=accepted)
                                     continue
+                        # S30-161c: THE ZERO-RESOLUTION FILE ROUND — the
+                        # defer-to-ladder precedent's file-level twin. When
+                        # EVERY unit resolved deterministically and the
+                        # whole-file repair never ran its model leg (the
+                        # session may still have billed adjudication legs —
+                        # redis-0049: tier-2 ballot calls, zero resolution
+                        # asks), grant exactly ONE whole-file repair round
+                        # with the model arm enabled, under the CARRIED wall
+                        # deadline (no fresh budget, S28-343); a rescue flows
+                        # into the ship gate below (the gate stays the
+                        # authority), a decline leaves the honest escalation.
+                        _zm = self._try_zero_resolution_round(
+                            path, accepted, original, file_validation,
+                            _file_wall_deadline)
+                        if _zm is not None:
+                            accepted = _zm
+                            buffer = _resolved_buffer(original, accepted)
+                            spans_and_texts = [
+                                (u.marker_span, c.resolved_text)
+                                for u, c in accepted]
                         if file_validation is None:
                             result.escalated = True
                             result.reason = (
@@ -18670,23 +18740,22 @@ class Orchestrator:
             # code corruption. Skipped entirely when no deferred comments overlap
             # the conflict region (zero overhead). Gated by
             # config.future.enable_comment_reconciliation (default True).
-            if self.config.future.enable_comment_reconciliation:
-                pre_comment_buffer = buffer
-                buffer = self._reconcile_comments(
-                    path, buffer, accepted, originals[path], units, language,
-                ) or buffer                # §11 post-comment verify_file gate: defense-in-depth. The
-                # executable-token invariant in apply_comment_plan makes
-                # comment-induced failures unlikely, but it's blind to
-                # comment-INTERNAL structure (a malformed doc-comment code
-                # fence, a docstring that breaks doctests). Re-run Phase-B
-                # validation on the comment buffer; revert to the frozen
-                # pre-comment buffer on failure so code is NEVER corrupted by
-                # the comment pass. Skipped when the pass was a no-op.
-                if buffer != pre_comment_buffer:
-                    buffer = self._verify_post_comment(
-                        path, language, buffer, pre_comment_buffer,
-                        originals[path], accepted,
-                    )
+            pre_comment_buffer = buffer
+            buffer = self._reconcile_comments(
+                path, buffer, accepted, originals[path], units, language,
+            ) or buffer                # §11 post-comment verify_file gate: defense-in-depth. The
+            # executable-token invariant in apply_comment_plan makes
+            # comment-induced failures unlikely, but it's blind to
+            # comment-INTERNAL structure (a malformed doc-comment code
+            # fence, a docstring that breaks doctests). Re-run Phase-B
+            # validation on the comment buffer; revert to the frozen
+            # pre-comment buffer on failure so code is NEVER corrupted by
+            # the comment pass. Skipped when the pass was a no-op.
+            if buffer != pre_comment_buffer:
+                buffer = self._verify_post_comment(
+                    path, language, buffer, pre_comment_buffer,
+                    originals[path], accepted,
+                )
             # Stage the validated file (it was already written to the worktree
             # in Phase 1; re-write in case the CEGIS loop changed it, then stage).
             # Wholesale winner floor — degenerate-output guard: every fast-path
@@ -18753,16 +18822,7 @@ class Orchestrator:
                     path=path,
                 )
             self._write_and_stage(path, buffer, result, accepted=accepted)
-        # After staging: assert no unmerged paths remain for our files.
-        if self.git.has_unmerged_paths():
-            result.escalated = True
-            result.reason = "unmerged paths remain after staging"
-            self._reconcile_and_record(result)
-            write_review_bundle(
-                self.paths, reason=result.reason, step_index=result.step_index
-            )
-        else:
-            self._reconcile_and_record(result)
+        self._finalize_staging_completeness(result)
         # Dump conflict bundles for NEAR_MATCH debugging: when any unit was
         # resolved via an LLM candidate (not a deterministic rule), the result
         # may be just below the sim threshold. Having the runtime inputs lets us
@@ -18880,16 +18940,14 @@ class Orchestrator:
     def _guarded_whole_file_repair(
         self, path: str, accepted, original: str, failures: list, **kwargs
     ):
-        """S28-182(a)/183: the whole-file repair boundary, observed and
-        guarded. Journals `repair_edit_shape` (what the repair DID —
-        lines removed/added; deletion-repairs and adaptation-repairs were
-        indistinguishable before) on every round, and — when
-        `enable_repair_delimiter_guard` is on — DECLINES rounds that
-        unbalance a previously-balanced delimiter pair (the duckdb-0093
-        shape: a one-char `;` defect became a paren loss via the repair's
-        reflow; the pre-repair state was strictly closer). The decline
-        returns None so the caller's existing fallback/exit path runs on
-        the pre-repair state."""
+        """S28-182(a)/183: the whole-file repair boundary, observed.
+        Journals `repair_edit_shape` (what the repair DID — lines
+        removed/added; deletion-repairs and adaptation-repairs were
+        indistinguishable before) and `repair_delimiter_loss` (the
+        duckdb-0093 shape: a repair that unbalances a previously-balanced
+        delimiter pair) on every round. The S30-139 flag-law rejection
+        removed the decline arm — the pre-repair state was not reliably
+        closer — so both events are observation-only."""
         from collections import Counter as _C
         try:
             pre = _resolved_buffer(original, accepted)
@@ -18928,10 +18986,6 @@ class Orchestrator:
                 {"path": path, "loss": loss},
                 step_index=self.step, path=path,
             )
-            if getattr(
-                    getattr(self.config, "future", None),
-                    "enable_repair_delimiter_guard", False):
-                return None  # decline: the pre-repair state was closer
         return det
 
     def _reconcile_comments(
@@ -20008,7 +20062,7 @@ class Orchestrator:
         # when the causal layer is off or produced nothing.
         errors = (list(getattr(self, "_last_gate_new_diagnostics", None) or [])
                   or list(getattr(self, "_last_attributed_merge_errors", []) or []))
-        enabled = bool(getattr(self.config.future, "enable_micro_cegis", True))
+        enabled = bool(True)
         if not errors or not enabled:
             return False
         self.journal.emit(
@@ -20280,9 +20334,7 @@ class Orchestrator:
         # for the not-declared class entirely (the P4a precedent: it is
         # already skipped for implicit declarations — a use-site
         # replacement cannot fix a missing declaration).
-        _decl_mode = bool(getattr(
-            getattr(self.config, "future", None),
-            "enable_declaration_restoration", False))
+        _decl_mode = bool(True)
         _use_in_sides = False  # set by the v3.4 declaration block below
         _not_declared = any(sig in msgs for sig in (
             "was not declared", "undeclared identifier",
@@ -20789,33 +20841,31 @@ class Orchestrator:
             # TEST(...) at 299 AND 304, a cross-era fixed point) and the
             # compiler reports redefinition. Removing the later copy is a
             # pure reduction; the whole-file gate revalidates.
-            if getattr(getattr(self.config, "future", None),
-                       "enable_identical_block_dedup", False):
-                if f"blockdedup:{_sig}" not in _tried:
-                    det, _dd_diag = _try_identical_block_dedup(
-                        failures, original, accepted)
-                    if det is not None:
-                        unit_new, cand_new = det[0]
-                        self.journal.emit(
-                            "candidate_validated",
-                            {
-                                "candidate_id": cand_new.candidate_id,
-                                "passed": True,
-                                "whole_file_repair_for": unit_new.unit_id,
-                                "deterministic_block_dedup": True,
-                            },
-                            step_index=self.step,
-                            path=path,
-                            unit_id=unit_new.unit_id,
-                        )
-                        return det
-                    _tried.add(f"blockdedup:{_sig}")
-                    if _dd_diag not in ("not_redefinition",):
-                        self.journal.emit(
-                            "block_dedup_skipped",
-                            {"reason": _dd_diag},
-                            step_index=self.step, path=path,
-                        )
+            if f"blockdedup:{_sig}" not in _tried:
+                det, _dd_diag = _try_identical_block_dedup(
+                    failures, original, accepted)
+                if det is not None:
+                    unit_new, cand_new = det[0]
+                    self.journal.emit(
+                        "candidate_validated",
+                        {
+                            "candidate_id": cand_new.candidate_id,
+                            "passed": True,
+                            "whole_file_repair_for": unit_new.unit_id,
+                            "deterministic_block_dedup": True,
+                        },
+                        step_index=self.step,
+                        path=path,
+                        unit_id=unit_new.unit_id,
+                    )
+                    return det
+                _tried.add(f"blockdedup:{_sig}")
+                if _dd_diag not in ("not_redefinition",):
+                    self.journal.emit(
+                        "block_dedup_skipped",
+                        {"reason": _dd_diag},
+                        step_index=self.step, path=path,
+                    )
             # C1 (sprint-22): deterministic symbol injection at the file
             # gate — before fault attribution, because the missing symbol's
             # declaration lives OUTSIDE the conflict units (the attributed
@@ -20834,9 +20884,7 @@ class Orchestrator:
                 # one shape, so the failure text alone routes the order.
                 # The injection declines (visibly) and the deletion rung
                 # gets the round; both re-validate unchanged.
-                if (getattr(
-                        getattr(self.config, "future", None),
-                        "enable_inject_arbitration", False)
+                if (True
                         and _failures_shape_is_type_only(failures)):
                     self.journal.emit(
                         "inject_arbitration_declined",
@@ -21009,9 +21057,7 @@ class Orchestrator:
             # compile. Try the replayed side-pick FIRST, bypassing the
             # churn guard. Flag-gated (default OFF); zero model requests.
             if (language in ("c", "cpp", "c++")
-                    and getattr(
-                        getattr(self.config, "future", None),
-                        "enable_tree_absent_deletion", False)
+                    and True
                     and f"treeabsent:{_sig}" not in _tried):
                 # S28-275(a): the era cascade ROTATES which error surfaces
                 # first, so the current round's list alone sees one shape
@@ -21107,9 +21153,7 @@ class Orchestrator:
             # oracle's own field — the dry run proved the fixture
             # oracle-exact.)
             if (language in ("c", "cpp", "c++")
-                    and getattr(
-                        getattr(self.config, "future", None),
-                        "enable_tree_absent_deletion", False)
+                    and True
                     and f"rename:{_sig}" not in _tried):
                 _tried.add(f"rename:{_sig}")
                 try:
@@ -21248,9 +21292,7 @@ class Orchestrator:
             # matcher.hpp:328). Parse, splice, re-gate conservatively
             # (accept only on pass). Zero model requests.
             if (language in ("c", "cpp", "c++")
-                    and getattr(
-                        getattr(self.config, "future", None),
-                        "enable_tree_absent_deletion", False)
+                    and True
                     and f"exptok:{_sig}" not in _tried):
                 _tried.add(f"exptok:{_sig}")
                 try:
@@ -21377,9 +21419,7 @@ class Orchestrator:
             # own era errors (0127) — this is LOCAL surgery. Both
             # directions tried, each gated; accept only on pass. Zero
             # model requests.
-            if (getattr(
-                    getattr(self.config, "future", None),
-                    "enable_hunk_substitution", False)
+            if (True
                     and f"hunksub:{_sig}" not in _tried):
                 _tried.add(f"hunksub:{_sig}")
                 try:
@@ -21511,9 +21551,7 @@ class Orchestrator:
             # deeper-indented block, splice it after line N. Accept only on
             # pass. Zero model requests.
             if (language == "python"
-                    and getattr(
-                        getattr(self.config, "future", None),
-                        "enable_tree_absent_deletion", False)
+                    and True
                     and f"indblock:{_sig}" not in _tried):
                 _tried.add(f"indblock:{_sig}")
                 try:
@@ -21641,9 +21679,7 @@ class Orchestrator:
             # pass. Composes with the indblock rung through the beam
             # (each round re-gates; the S28-346 constraint).
             if (language == "python"
-                    and getattr(
-                        getattr(self.config, "future", None),
-                        "enable_tree_absent_deletion", False)
+                    and True
                     and f"parenclose:{_sig}" not in _tried):
                 _tried.add(f"parenclose:{_sig}")
                 try:
@@ -21742,9 +21778,7 @@ class Orchestrator:
             # route from the per-unit terminal exit into this section)
             # was never armed, NOT because of any flag.
             if (language == "python"
-                    and getattr(
-                        getattr(self.config, "future", None),
-                        "enable_tree_absent_deletion", False)
+                    and True
                     and f"mismatchclose:{_sig}" not in _tried):
                 _tried.add(f"mismatchclose:{_sig}")
                 try:
@@ -22055,9 +22089,7 @@ class Orchestrator:
                     except Exception:  # noqa: BLE001
                         pass
             if (language == "python"
-                    and getattr(
-                        getattr(self.config, "future", None),
-                        "enable_tree_absent_deletion", False)
+                    and True
                     and f"tripquote:{_sig}" not in _tried):
                 _tried.add(f"tripquote:{_sig}")
                 try:
@@ -22570,50 +22602,49 @@ class Orchestrator:
             # file_linker didn't catch on the first pass because the error
             # messages guide a more targeted second dedup attempt). Mirrors how
             # _try_deterministic_brace_repair works for braces above.
-            if getattr(self.config.future, "enable_file_linker", True):
-                try:
-                    from capybase.file_linker import deduplicate_imports
-                    spliced = _resolved_buffer(original, accepted)
-                    # Check if any failure message mentions duplicate/import
-                    has_import_error = any(
-                        "import" in (getattr(f, "message", "") or "").lower()
-                        or "defined more than once" in (getattr(f, "message", "") or "").lower()
-                        or "module_stmt" in (getattr(f, "detail", {}) or {}).get("message", "").lower()
-                        for f in failures
-                    )
-                    if has_import_error:
-                        _lang = accepted[fault_idx][0].language if 0 <= fault_idx < len(accepted) else None
-                        deduped, dedup_count = deduplicate_imports(spliced, _lang)
-                        if dedup_count > 0:
-                            # The dedup produced a complete, correct file. Represent
-                            # it as a whole-file unit carrying the deduped buffer —
-                            # the same pattern as _try_deterministic_brace_repair.
-                            # Back-projection onto individual units' resolved_text is
-                            # fragile (the duplicate import often lives in the
-                            # original text adjacent to the span, not inside it), and
-                            # a whole-file unit is the honest representation:
-                            # _resolved_buffer returns its resolved_text verbatim and
-                            # verify_file's _has_whole_file_span guard handles the
-                            # None span. Pre-fix this branch only fired for whole-file
-                            # units (marker_span is None) and silently discarded the
-                            # dedup for the common marker-block case.
-                            unit_f, cand_f = accepted[fault_idx]
-                            wf_unit = unit_f.model_copy(
-                                update={"marker_span": None, "unit_kind": "whole_file"})
-                            new_cand = cand_f.model_copy(
-                                update={"resolved_text": deduped,
-                                        "provenance": (cand_f.provenance or "plain_llm") + "+file_linker"})
-                            result = [(wf_unit, new_cand)]
-                            self.journal.emit(
-                                "file_linker_repair",
-                                {"duplicates_removed": dedup_count,
-                                 "candidate_id": new_cand.candidate_id},
-                                step_index=self.step, path=path,
-                                unit_id=unit_f.unit_id,
-                            )
-                            return result
-                except Exception:  # noqa: BLE001
-                    pass
+            try:
+                from capybase.file_linker import deduplicate_imports
+                spliced = _resolved_buffer(original, accepted)
+                # Check if any failure message mentions duplicate/import
+                has_import_error = any(
+                    "import" in (getattr(f, "message", "") or "").lower()
+                    or "defined more than once" in (getattr(f, "message", "") or "").lower()
+                    or "module_stmt" in (getattr(f, "detail", {}) or {}).get("message", "").lower()
+                    for f in failures
+                )
+                if has_import_error:
+                    _lang = accepted[fault_idx][0].language if 0 <= fault_idx < len(accepted) else None
+                    deduped, dedup_count = deduplicate_imports(spliced, _lang)
+                    if dedup_count > 0:
+                        # The dedup produced a complete, correct file. Represent
+                        # it as a whole-file unit carrying the deduped buffer —
+                        # the same pattern as _try_deterministic_brace_repair.
+                        # Back-projection onto individual units' resolved_text is
+                        # fragile (the duplicate import often lives in the
+                        # original text adjacent to the span, not inside it), and
+                        # a whole-file unit is the honest representation:
+                        # _resolved_buffer returns its resolved_text verbatim and
+                        # verify_file's _has_whole_file_span guard handles the
+                        # None span. Pre-fix this branch only fired for whole-file
+                        # units (marker_span is None) and silently discarded the
+                        # dedup for the common marker-block case.
+                        unit_f, cand_f = accepted[fault_idx]
+                        wf_unit = unit_f.model_copy(
+                            update={"marker_span": None, "unit_kind": "whole_file"})
+                        new_cand = cand_f.model_copy(
+                            update={"resolved_text": deduped,
+                                    "provenance": (cand_f.provenance or "plain_llm") + "+file_linker"})
+                        result = [(wf_unit, new_cand)]
+                        self.journal.emit(
+                            "file_linker_repair",
+                            {"duplicates_removed": dedup_count,
+                             "candidate_id": new_cand.candidate_id},
+                            step_index=self.step, path=path,
+                            unit_id=unit_f.unit_id,
+                        )
+                        return result
+            except Exception:  # noqa: BLE001
+                pass
             # gcc fix-it hints: apply the compiler's own structured repair
             # suggestions (-fdiagnostics-parseable-fixits). Subsumes the regex-
             # based cc repair below — gcc covers more error types with surgical
@@ -22696,16 +22727,44 @@ class Orchestrator:
             # Side-consistency repair: restore common lines the model dropped, delete
             # invented lines. Uses the merge itself as a structural prior — every
             # inserted line comes from base/current/replayed (provenance-backed).
+            # S30-156a: the pristine FILE sides for the rung's line
+            # sets (the fragments alone made whole-file buffers read as
+            # all-novel). Best-effort: absent stages fall back to the
+            # fragment sets inside the rung.
+            _sc_sides = None
+            try:
+                _sc_sides = _true_stage_sides(self.git, path)
+            except Exception:  # noqa: BLE001 — best-effort
+                _sc_sides = None
             det = _try_side_consistency_repair(
                 failures, original, accepted, fault_idx,
+                file_sides=_sc_sides,
             )
             if det is not None:
                 unit_new, cand_new = det[0]
+                # S30-156a: THE REAL GATE. The hardcoded passed:true
+                # shipped two garbage repairs (0143: a random statement
+                # deleted beside an untouched duplicate; 0139: a
+                # signature head deleted) — the rung's output now
+                # verifies like its siblings (the alternation-collapse
+                # precedent): adopt only when the spliced repair passes
+                # verify_file, and journal the TRUE verdict either way.
+                _sc_spans = [(u.marker_span, c.resolved_text)
+                             for u, c in accepted]
+                _sc_spans[fault_idx] = (unit_new.marker_span,
+                                        cand_new.resolved_text)
+                try:
+                    _sc_val = self.verification.verify_file(
+                        path, language, original, _sc_spans,
+                        repo_root=str(self.git.repo))
+                except Exception:  # noqa: BLE001 — a broken gate declines
+                    _sc_val = None
+                _sc_passed = bool(_sc_val is not None and _sc_val.passed)
                 self.journal.emit(
                     "candidate_validated",
                     {
                         "candidate_id": cand_new.candidate_id,
-                        "passed": True,
+                        "passed": _sc_passed,
                         "whole_file_repair_for": unit_new.unit_id,
                         "deterministic_side_consistency_repair": True,
                     },
@@ -22713,7 +22772,8 @@ class Orchestrator:
                     path=path,
                     unit_id=unit_new.unit_id,
                 )
-                return det
+                if _sc_passed:
+                    return det
             # Side-consensus repair: when both sides agree on a structural property
             # (brace delta, trailing semicolons, macro continuations) but the
             # candidate disagrees, the consensus is a high-confidence repair signal.
@@ -22742,6 +22802,13 @@ class Orchestrator:
         # of the deterministic repairs fired → no deterministic fix available.
         if deterministic_only or _skip_model_re_resolve:
             return None
+        # S30-161c: this path is about to ask the model to RESOLVE — the
+        # zero-resolution file round's predicate reads it (a file whose
+        # repair already ran the model leg is not zero-resolution).
+        try:
+            self._wf_model_resolved.add(path)
+        except AttributeError:
+            self._wf_model_resolved = {path}
         unit, _old_cand = accepted[fault_idx]
         # Enriched feedback: build a splice-context snippet (the resolved file
         # ±5 lines around the error) so PROMPT_REPAIR shows the model the actual
@@ -23234,32 +23301,26 @@ class Orchestrator:
             # 6. block_insertion (residual additive blocks)
             # 7. manifest_union  (TOML-only, after block_insertion)
 
-            if getattr(self.config.future, "enable_import_union", True):
-                from capybase.import_union import propose_import_union
-                _run_primitive(propose_import_union, "import_union")
-
-            if getattr(self.config.future, "enable_deletion_union", True):
-                from capybase.deletion_union import propose_deletion_application
-                _run_primitive(propose_deletion_application, "deletion_union")
-
-            if lang == "rust" and getattr(self.config.future, "enable_attribute_meta_union", True):
+            from capybase.import_union import propose_import_union
+            _run_primitive(propose_import_union, "import_union")
+            from capybase.deletion_union import propose_deletion_application
+            _run_primitive(propose_deletion_application, "deletion_union")
+            if lang == "rust" and True:
                 from capybase.attribute_meta_union import propose_attribute_meta_union
                 _run_primitive(propose_attribute_meta_union, "attribute_meta_union")
 
-            if lang == "rust" and getattr(self.config.future, "enable_named_field_union", True):
+            if lang == "rust" and True:
                 from capybase.named_field_union import propose_named_field_union
                 _run_primitive(propose_named_field_union, "named_field_union", needs_other=True)
 
-            if lang == "rust" and getattr(self.config.future, "enable_keyed_item_union", True):
+            if lang == "rust" and True:
                 from capybase.keyed_item_union import propose_keyed_item_union
                 _run_primitive(propose_keyed_item_union, "keyed_item_union", needs_other=True)
 
-            if getattr(self.config.future, "enable_block_insertion", True):
-                from capybase.block_insertion import propose_block_insertion
-                _run_primitive(propose_block_insertion, "block_insertion",
-                               needs_other=True, base_text=base_text)
-
-            if lang == "toml" and getattr(self.config.future, "enable_manifest_union", True):
+            from capybase.block_insertion import propose_block_insertion
+            _run_primitive(propose_block_insertion, "block_insertion",
+                           needs_other=True, base_text=base_text)
+            if lang == "toml" and True:
                 from capybase.manifest_union import propose_manifest_union
                 _run_primitive(propose_manifest_union, "manifest_union",
                                needs_other=True, base_text=base_text)
@@ -23294,7 +23355,7 @@ class Orchestrator:
         text) ride the current frame — the whole-file repair loop
         owns that residual."""
         futs = getattr(self.config, "future", None)
-        if not getattr(futs, "enable_decomposed_resolve", False):
+        if not True:
             return None
         cur = (getattr(unit.current, "text", "") or "")
         rep = (getattr(unit.replayed, "text", "") or "")
@@ -23438,7 +23499,7 @@ class Orchestrator:
         escalation stands. The whole-file gate remains the
         authority."""
         futs = getattr(self.config, "future", None)
-        if not getattr(futs, "enable_decomposed_resolve", False):
+        if not True:
             return None  # the oversized-rescue family's flag
         cur = (getattr(unit.current, "text", "") or "")
         rep = (getattr(unit.replayed, "text", "") or "")
@@ -23839,16 +23900,14 @@ class Orchestrator:
         # splice when the stage ran pre-LLM); the splice converts the
         # generation-failure class (libuv-0056 0.42→0.85, duckdb-0046
         # 0.85→0.92 in the same A/B).
-        if outcome.accepted is None and getattr(
-                self.config.future, "enable_ordered_splice", False):
+        if outcome.accepted is None:
             rescue = self._try_ordered_splice(unit)
             if rescue is not None and rescue.accepted is not None:
                 return rescue
         if outcome.accepted is not None:
             self._maybe_journal_mutual_wholesale(unit, outcome.accepted)
             return outcome
-        if not getattr(self.config.future, "enable_preservation_bestof_n",
-                       True):
+        if not True:
             return outcome
         stash = getattr(self, "_step_preservation_stash", {}).get(
             unit.unit_id)
@@ -23892,7 +23951,8 @@ class Orchestrator:
         """Accept an R3 best-of-N winning candidate."""
         # s27-71: UnitOutcome is defined in THIS module (line ~69); the old
         # import from conflict_model raised ImportError on the accept path —
-        # latent since sprint-23 (R3 is harvest-only: enable_best_of_n).
+        # latent since sprint-23 (best-of-N was flag-gated then; always-on
+        # since S30-139, the flag law).
         outcome = UnitOutcome(unit=unit)
         outcome.accepted = candidate
         outcome.attempts = [candidate]
@@ -23920,7 +23980,7 @@ class Orchestrator:
 
         Returns a passing CandidateResolution, or None (caller proceeds
         to the normal retry loop)."""
-        if not getattr(self.config.future, "enable_best_of_n", False):
+        if not True:
             return None
         # Only on compile-gate failures (not parse/marker — different class)
         _is_compile = any(
@@ -24626,7 +24686,7 @@ class Orchestrator:
         feats = self.config.features
         table = {
             "empty_side_fragment": (
-                getattr(futs, "enable_empty_side_rule", False),
+                True,
                 self._try_empty_side_fragment),
             "docs_union": (
                 getattr(futs, "enable_docs_union", True),
@@ -25008,7 +25068,7 @@ class Orchestrator:
         # discriminated by the empty side's FILE-level kind. Resolves the
         # zenodo-0027 class (mid-expression deletion fragments) without an
         # LLM call; failure falls through, as everywhere in this cascade.
-        if self._phase_gate("empty_side_fragment", failures) and self.config.future.enable_empty_side_rule:
+        if self._phase_gate("empty_side_fragment", failures):
             early = self._cascade_mechanism(
                 "empty_side_fragment", self._try_empty_side_fragment, unit)
             if early is not None:
@@ -25035,15 +25095,6 @@ class Orchestrator:
                 "list_union", self._try_list_union, unit)
             if early is not None:
                 return early  # accepted via the list-union rule
-
-        # Def-site race (S27-24): the move-race shape's strong seed.
-        # Shape-gated candidate generator; validated, never bypasses.
-        if self._phase_gate("def_site_race", failures) and getattr(
-                self.config.future, "enable_def_site_race", False):
-            early = self._cascade_mechanism(
-                "def_site_race", self._try_def_site_race, unit)
-            if early is not None:
-                return early  # accepted via the def-site-race policy
 
         # Search-based combination resolution (SBCR): AFTER the
         # structural resolver declines and BEFORE the LLM. Searches order-
@@ -25100,7 +25151,7 @@ class Orchestrator:
         # escaping corruption). Instead it makes a keep/accept_deletion/needs_human
         # decision and capybase splices the chosen side verbatim. AFTER the other
         # pre-LLM layers decline and BEFORE the LLM loop, on a FRESH resolve only.
-        if self._phase_gate("block_capture", failures) and self.config.future.enable_block_capture:
+        if self._phase_gate("block_capture", failures):
             early = self._cascade_mechanism(
                 "block_capture", self._try_block_capture, unit)
             if early is not None:
@@ -26364,15 +26415,13 @@ class Orchestrator:
                     # defer marker on the outcome; run()'s per-unit loop
                     # routes it into the ladder (zero model requests) before
                     # accepting the escalation. The verdict is unchanged.
-                    if getattr(self.config.future,
-                               "enable_defer_to_ladder", False):
-                        outcome.deferred_to_ladder = True
-                        self.journal.emit(
-                            "header_cap_deferred_to_ladder",
-                            {"path": unit.path,
-                             "unit_id": getattr(unit, "unit_id", "")},
-                            step_index=self.step, path=unit.path,
-                            unit_id=unit.unit_id)
+                    outcome.deferred_to_ladder = True
+                    self.journal.emit(
+                        "header_cap_deferred_to_ladder",
+                        {"path": unit.path,
+                         "unit_id": getattr(unit, "unit_id", "")},
+                        step_index=self.step, path=unit.path,
+                        unit_id=unit.unit_id)
                     self._record_resolution_attempt(
                         outcome, mechanism="llm",
                         decision="escalate", reason=outcome.reason,
@@ -26657,8 +26706,6 @@ class Orchestrator:
                 )
                 _ef = (
                     self._empty_fast_fail_recovery(unit, cand)
-                    if getattr(self.config.future, "enable_empty_fast_fail", True)
-                    else None
                 )
                 if _ef is not None:
                     return _ef
@@ -26691,9 +26738,7 @@ class Orchestrator:
             # draws/session on one unterminated string, UNVERIFIED either
             # way) — decline instead of drawing. The deterministic arms
             # own the class.
-            if (getattr(
-                    getattr(self.config, "future", None),
-                    "enable_syntax_draw_throttle", False)
+            if (True
                     and validation is not None and not validation.passed
                     and decision.action == "retry"
                     and validation.hard_failures
@@ -26740,8 +26785,7 @@ class Orchestrator:
             # already stashed).
             if (decision.action == "retry"
                     and unit.language == "python"
-                    and getattr(getattr(self.config, "future", None),
-                                "enable_unit_variant_injection", True)
+                    and True
                     and validation is not None and not validation.passed
                     and validation.hard_failures
                     # S30-16b: a STALE pending entry (its unit's loop broke
@@ -27719,8 +27763,8 @@ class Orchestrator:
     ) -> None:
         """Stash a validation-REJECTED deterministic draft for the LLM.
 
-        Near-miss seeding (S28-128, [mechanisms] enable_near_miss_seeding —
-        default OFF pending the paired evaluation): when the structural
+        Near-miss seeding (S28-128; always on since S30-139, the flag law):
+        when the structural
         resolver or SBCR already PRODUCED a candidate and validation
         rejected it, the draft + its diagnostic seed the model's FIRST
         resolution instead of being discarded — CEGIS starting one stage
@@ -27737,7 +27781,7 @@ class Orchestrator:
         exists because SBCR loses on imbalanced conflicts; seeding a
         known-worse merge would anchor the model).
         """
-        if not getattr(self.config.future, "enable_near_miss_seeding", False):
+        if not True:
             return
         text = cand.resolved_text or ""
         if not text.strip():
@@ -28007,14 +28051,6 @@ class Orchestrator:
             # s27-73: precedes the seed skip — the observation's contract is
             # every-outcome-unconditional.
             self._record_conflict_observation(unit, accepted is None)
-            # s27-72 (sixth pass): convergence-seed candidates carry the
-            # WHOLE FILE as resolved_text on per-unit marker-region units —
-            # recording them teaches exact_reuse to splice a whole stale
-            # file into a marker region (region/file inversion; the seed
-            # re-derives from tips every run, so memory adds nothing).
-            if accepted is not None and (
-                    accepted.provenance == "deterministic_convergence_seed"):
-                continue
             if accepted is not None:
                 resolved = accepted.resolved_text
                 outcome_label = "accepted"
@@ -28097,6 +28133,33 @@ class Orchestrator:
             except Exception:  # noqa: BLE001 - memory is best-effort
                 pass
 
+    def _finalize_staging_completeness(self, result) -> None:
+        """After staging: assert no unmerged paths remain for our files.
+
+        S30-142: an earlier escalation (e.g. the scaffold floor's
+        restore-the-original trip) already NAMED its root cause and
+        legitimately left the index unmerged — the completeness check
+        adds its escalation without clobbering that reason (axum-0017
+        read as the generic staging message while the journal held the
+        floor's specific one; the residue is journaled instead).
+        """
+        if self.git.has_unmerged_paths():
+            result.escalated = True
+            if not result.reason:
+                result.reason = "unmerged paths remain after staging"
+            else:
+                self.journal.emit(
+                    "staging_incomplete_after_escalation",
+                    {"path_scope": "session",
+                     "root_reason": result.reason},
+                    step_index=self.step)
+            self._reconcile_and_record(result)
+            write_review_bundle(
+                self.paths, reason=result.reason, step_index=result.step_index
+            )
+        else:
+            self._reconcile_and_record(result)
+
     def _write_and_stage(
         self,
         path: str,
@@ -28138,16 +28201,45 @@ class Orchestrator:
         # replayed take is the lowest legitimate witness (0.9458);
         # the alien class sits at ~0.0 (10x separation). Whole-file
         # conflicts have no scaffold to judge (None — vacuous).
-        if (accepted
-                and getattr(getattr(self.config, "future", None),
-                            "enable_scaffold_floor", False)):
+        # S30-142/S30-144: THE TWO-BAR RULE. (1) FULL EXEMPTION for
+        # deletion_respect_swap/prune buffers (mirrors the side-
+        # collapse guard's EXTEND-95 rule, found on axum-0017): one-
+        # sided BY CONSTRUCTION, honoring the dropped side exactly,
+        # verified whole-file — the floor's premise (a SILENT alien
+        # buffer) doesn't apply. (2) THE ALIEN BAR (0.20) for
+        # designed one-side takes (deterministic_source* provenance:
+        # the takeover portfolio, wholesale/fast-path takes, the
+        # stage family — found on duckdb-0032: the midband takeover
+        # fired its gates, the S30-42 both-rewrite adjudication
+        # ENDORSED the take, and the floor then vetoed it at 0.7432
+        # because the loser side's CLEAN-MERGED edits are part of
+        # the floor's baseline by construction — any takeover on
+        # such a file scores below 0.90, so the 0.90 bar structurally
+        # overrides the adjudication with a rule blind to it). The
+        # alien bar keeps the floor's founding class (gutted
+        # buffers, ~0.0 share) protected for these takes too.
+        # (3) The 0.90 bar stands unchanged for every other
+        # candidate — sqlite-0103's tree_absent class and all
+        # model candidates keep the full floor.
+        _all_drs = bool(accepted) and all(
+            getattr(c, "model_name", "") in (
+                "deletion_respect_swap", "deletion_respect_prune")
+            for _u, c in accepted)
+        _designed_take = bool(accepted) and all(
+            str(getattr(c, "provenance", "") or "").startswith(
+                "deterministic_source")
+            for _u, c in accepted)
+        _floor_bar = (
+            None if _all_drs
+            else 0.20 if _designed_take else 0.90)
+        if accepted and _floor_bar is not None:
             try:
                 from capybase.merge_intent import scaffold_presence
                 _share = scaffold_presence(
                     accepted[0][0].original_worktree_text, buffer)
             except Exception:  # noqa: BLE001 — the floor never blocks on infra
                 _share = None
-            if _share is not None and _share < 0.90:
+            if _share is not None and _share < _floor_bar:
                 _trips = getattr(self, "_scaffold_floor_trips", None)
                 if _trips is None:
                     _trips = set()
@@ -28194,25 +28286,23 @@ class Orchestrator:
         # journaled for the offline tie-break evaluation ONLY. Never a
         # runtime ranking (the accept decision above is already made),
         # never oracle-aware; best-effort on the stage sides.
-        if getattr(getattr(self.config, "future", None),
-                   "enable_minimal_change_shadow", False):
-            try:
-                _mc_ts = _true_stage_sides(self.git, path)
-                if _mc_ts:
-                    _mc_sides, _mc_base = _mc_ts
-                    from capybase.merge_intent import (
-                        minimal_change_score as _mcs,
-                    )
-                    _mc = _mcs(buffer,
-                               _mc_sides.get("current", ""),
-                               _mc_sides.get("replayed", ""))
-                    if _mc["source_reuse"] is not None:
-                        self.journal.emit(
-                            "minimal_change_shadow",
-                            {"path": path, **_mc},
-                            step_index=self.step, path=path)
-            except Exception:  # noqa: BLE001 — the shadow never blocks
-                pass
+        try:
+            _mc_ts = _true_stage_sides(self.git, path)
+            if _mc_ts:
+                _mc_sides, _mc_base = _mc_ts
+                from capybase.merge_intent import (
+                    minimal_change_score as _mcs,
+                )
+                _mc = _mcs(buffer,
+                           _mc_sides.get("current", ""),
+                           _mc_sides.get("replayed", ""))
+                if _mc["source_reuse"] is not None:
+                    self.journal.emit(
+                        "minimal_change_shadow",
+                        {"path": path, **_mc},
+                        step_index=self.step, path=path)
+        except Exception:  # noqa: BLE001 — the shadow never blocks
+            pass
         # S30-74: THE ROUTING-FEATURES SEAT (M13-8's adoption) — the
         # post-candidate feature set journaled PHASE-TAGGED for
         # offline routing learning: projected_residual_count, the
@@ -28534,6 +28624,73 @@ class Orchestrator:
         )
         return [(unit, cand)]
 
+    def _swap_build_verdict(self, path: str, text: str) -> bool | None:
+        """S30-163a: the targeted per-file build's verdict on one text.
+
+        The SAME authority the session's Phase-2 build check used
+        (``cc_build_target_template`` via ``_resolve_per_file_build``),
+        run against a candidate whole-file text: write worktree-only,
+        build, restore the probe state. None when no targeted gate exists
+        (no template, non-C) or the probe errors — the caller then keeps
+        its verify-only behavior. A gate-inapplicable result (no rule /
+        no build system — ``_run_raw_test``'s N/A) reads True: the build
+        cannot discriminate there and must not veto the floor.
+        """
+        try:
+            cmd = self._resolve_per_file_build(path)
+        except Exception:  # noqa: BLE001
+            return None
+        if not cmd:
+            return None
+        saved = None
+        try:
+            saved = self.git.read_worktree_file(path)
+        except Exception:  # noqa: BLE001
+            saved = None
+        try:
+            self.git.write_worktree_file(path, text.encode("utf-8"))
+            ok, _out = self._run_raw_test(cmd)
+            return bool(ok)
+        except Exception:  # noqa: BLE001 — the adjudication is advisory
+            return None
+        finally:
+            if saved is not None:
+                try:
+                    self.git.write_worktree_file(path, saved)
+                except Exception:  # noqa: BLE001 — best-effort restore
+                    pass
+
+    def _deletion_respect_build_adjudication(
+        self, path: str, pre_swap: str, swapped: str) -> bool:
+        """S30-163a: may the floor's output stand?
+
+        The swap's output must face the SAME targeted per-file build the
+        session used — verify_file alone tolerates c-family semantic
+        errors (redis-0032: the swap replaced the model's era-coherent
+        merge with current's whole side carrying six unbuildable API
+        refs, and only the pre-continue build caught it). A floor never
+        breaks a passing buffer: swapped fails while the pre-swap buffer
+        passes → REVERT (False, journaled); both fail → the floor's
+        deletion-respect judgment stands (True, journaled — the verdict
+        chain reads the content failure honestly); no gate or swapped
+        passes → True, no journal.
+        """
+        swapped_ok = self._swap_build_verdict(path, swapped)
+        if swapped_ok is not False:
+            return True
+        pre_ok = self._swap_build_verdict(path, pre_swap)
+        if pre_ok is True:
+            self.journal.emit(
+                "deletion_respect_swap_reverted",
+                {"path": path, "reason": "swap_broke_passing_build"},
+                step_index=self.step, path=path)
+            return False
+        self.journal.emit(
+            "deletion_respect_swap_both_fail",
+            {"path": path, "pre_swap_builds": pre_ok},
+            step_index=self.step, path=path)
+        return True
+
     def _try_deletion_respect_swap(
         self,
         path: str,
@@ -28637,6 +28794,13 @@ class Orchestrator:
         if _rt is not None:
             cur = _rt
             self._write_worktree_only(path, cur, accepted=None)
+        # S30-163a: THE BUILD ADJUDICATION — the swap's final text must
+        # pass the session's targeted build, or at least not break a
+        # buffer that passed it (the redis-0032 doctrine: a floor never
+        # breaks a passing buffer).
+        if not self._deletion_respect_build_adjudication(
+                path, buffer, cur):
+            return None
         from capybase.conflict_model import (
             CandidateResolution as _DRS_CR,
             ConflictSide as _DRS_CS,
@@ -28820,6 +28984,11 @@ class Orchestrator:
         if _rt is not None:
             pruned = _rt
             self._write_worktree_only(path, pruned, accepted=None)
+        # S30-163a: the same build adjudication as the swap arm — a floor
+        # never breaks a buffer that passed the session's targeted build.
+        if not self._deletion_respect_build_adjudication(
+                path, buffer, pruned):
+            return None
         unit, cand = self._deletion_respect_candidate(
             path, units, base_text, sides.get("current", "") or "", rep,
             pruned,
@@ -29033,7 +29202,7 @@ class Orchestrator:
         Returns True when the step should escalate (reason set, bundle
         written); False to continue staging.
         """
-        if not getattr(self.config.future, "enable_side_collapse_guard", True):
+        if not True:
             return False
         # EXTEND-95: a deletion-respect PRUNE buffer is one-sided BY
         # CONSTRUCTION and honors the dropped side exactly (its deletions
@@ -29072,21 +29241,19 @@ class Orchestrator:
             # class (S30-41: per-unit compile validation cannot see
             # intent; 0012/0046 reproduced their s29 wrong sims to
             # four decimals) is exactly this shape.
-            if getattr(getattr(self.config, "future", None),
-                       "enable_side_choice_adjudication", False):
-                # the latch: ONE adjudication per path per session —
-                # repair-loop re-entry must not re-bill a verdict the
-                # unchanged sides cannot change (S30-42b).
-                _latched = getattr(self, "_side_choice_adjudicated", None)
-                if _latched is None:
-                    _latched = set()
-                    self._side_choice_adjudicated = _latched
-                if path not in _latched:
-                    _latched.add(path)
-                    _flip = self._both_rewrite_take_gate(
-                        path, language, buffer, _acc)
-                    if _flip is not None:
-                        return _flip
+            # the latch: ONE adjudication per path per session —
+            # repair-loop re-entry must not re-bill a verdict the
+            # unchanged sides cannot change (S30-42b).
+            _latched = getattr(self, "_side_choice_adjudicated", None)
+            if _latched is None:
+                _latched = set()
+                self._side_choice_adjudicated = _latched
+            if path not in _latched:
+                _latched.add(path)
+                _flip = self._both_rewrite_take_gate(
+                    path, language, buffer, _acc)
+                if _flip is not None:
+                    return _flip
             self.journal.emit(
                 "side_collapse_designed",
                 {"accepted": len(_acc),
@@ -29246,8 +29413,7 @@ class Orchestrator:
                     trigger = "extreme_asymmetry"
                     asym_winner = ctx_p3["asymmetry_side"]
         if (phase1_fast_path and _is_lockfile_path(path)
-                and bool(getattr(self.config.future,
-                                 "enable_lockfile_takeover", True))):
+                and bool(True)):
             # Sprint-20 S20.5 — lockfile generated-file takeover. Cargo.lock
             # is a @generated regeneration artifact: the meaningful merge
             # happens in the manifest, and the real-world lockfile oracle is
@@ -29625,8 +29791,7 @@ class Orchestrator:
         ``_try_true_side_portfolio``, or None when the rung declines (the
         caller proceeds with its repair loop unchanged).
         """
-        if not getattr(self.config.future, "enable_whole_side_repair_rung",
-                       True):
+        if not True:
             return None
         if wall_deadline is not None:
             import time as _wsr_time
@@ -29754,9 +29919,7 @@ class Orchestrator:
                 # rescue declines for this path, so a proximity
                 # heuristic can never override a semantic verdict.
                 if (_choice == "neither" and _conf >= 0.70
-                        and getattr(getattr(self.config, "future", None),
-                                    "enable_side_choice_adjudication",
-                                    False)):
+                       ):
                     # keyed by path -> STEP: a later step's re-conflict
                     # of the same path is NEW content — a stale neither
                     # must not bind it (S30-42b).
@@ -29863,8 +30026,7 @@ class Orchestrator:
         ``_try_true_side_portfolio``, or None when the rescue declines
         (the caller's repair loop proceeds unchanged).
         """
-        if not getattr(self.config.future, "enable_side_takeover_rescue",
-                       True):
+        if not True:
             return None
         if wall_deadline is not None:
             import time as _str_time
@@ -29886,8 +30048,7 @@ class Orchestrator:
         _neither_paths = getattr(self, "_wsr_neither_paths", None)
         if (_neither_paths
                 and _neither_paths.get(path) == self.step
-                and getattr(getattr(self.config, "future", None),
-                            "enable_side_choice_adjudication", False)):
+               ):
             self.journal.emit(
                 "side_takeover_rescue_declined",
                 {"reason": "adjudicated_neither"},
@@ -30784,6 +30945,9 @@ class Orchestrator:
         if not roots or not cmd:
             return False
         state = LoopState()
+        # S30-154a: the invocation wall anchor — the ceiling check
+        # below reads this ("~2 rounds", never half an hour).
+        _cr_t0 = _cr_time.monotonic()
         # P75 Gate B instrumentation — the funnel's inline events
         try:
             from capybase.causal_validation import build_families
@@ -30881,7 +31045,48 @@ class Orchestrator:
                 for problem in problems:
                     problem_keys += problem.keys
                     problem_evidence += problem.evidence
-                for problem in problems:
+                _n_problems = len(problems)
+                _max_problems = _MAX_PLAN_OPERATIONS * _PROBLEM_BANK_MULTIPLIER
+                for _pi, problem in enumerate(problems):
+                    # S30-154a: THE PROBLEM-PACE BOUNDS. duckdb-0063's
+                    # spin: ~62 single-root problems each spent one model
+                    # call banking an accepted operation, and the plan
+                    # builder then declined the WHOLE plan (op count > 6)
+                    # — doomed from the 7th banked app, ~55 more calls
+                    # followed. Banking beyond the plan capacity is
+                    # guaranteed-discarded work; a decline-only stream is
+                    # bounded by the problem count; the wall ceiling is
+                    # the doctrine's backstop. Skipped problems re-cluster
+                    # next round (the pacing doctrine).
+                    if len(applications) >= _MAX_PLAN_OPERATIONS:
+                        self.journal.emit(
+                            "causal_repair_bank_full",
+                            {"round": state.rounds + 1,
+                             "banked": len(applications),
+                             "problems_total": _n_problems,
+                             "problems_processed": _pi},
+                            step_index=self.step)
+                        break
+                    if _pi >= _max_problems:
+                        self.journal.emit(
+                            "causal_repair_problem_cap",
+                            {"round": state.rounds + 1,
+                             "problems_total": _n_problems,
+                             "problems_processed": _pi,
+                             "cap": _max_problems},
+                            step_index=self.step)
+                        break
+                    if (_cr_time.monotonic() - _cr_t0) \
+                            >= _CAUSAL_REPAIR_WALL_CEILING_S:
+                        self.journal.emit(
+                            "causal_repair_wall_stop",
+                            {"elapsed_s": round(
+                                _cr_time.monotonic() - _cr_t0, 1),
+                             "rounds": state.rounds,
+                             "problems_processed": _pi,
+                             "banked": len(applications)},
+                            step_index=self.step)
+                        return False
                     if len(problem.keys) > 1:
                         self.journal.emit(
                             "causal_repair_coalesced",

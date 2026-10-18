@@ -335,8 +335,7 @@ class ConflictExtractor:
                 u,
                 min_region_lines=fut.entity_split_min_lines if fut else 40,
                 min_sub_lines=fut.entity_split_min_sub_lines if fut else 8,
-                member_split=(
-                    fut.enable_class_member_splitting if fut else False),
+                member_split=True,
             )
             # Statement-level splitting: when entity splitting still leaves
             # oversized sub-units (>80 non-blank lines inside a function body),
@@ -2011,6 +2010,65 @@ def _match_blocks_to_units(
     return aligned
 
 
+def _refined_placement(block, unit) -> dict | None:
+    """The common-ground frame a refined hunk sits in, per S30-161a.
+
+    Aligns the refined current/replayed hunks inside the worktree block's
+    two marker sides. When each refined hunk occupies ONE contiguous region
+    of its side, the stripped flanks are the common ground merge-file proved
+    identical across the three-way — the lines a refined-width resolution
+    must carry to fill the full marker_span. Merge-ort's block alignment
+    can be ASYMMETRIC (one side's block copy includes the common lines, the
+    other's starts below them — redis-0049's unit 7), so the wider frame
+    wins; when neither frame contains the other the placement is ambiguous
+    and the refinement must be declined (None).
+    """
+
+    def _frame(refined: str, side: str):
+        def _lines(t: str) -> list:
+            out = t.split("\n")
+            if out and out[-1] == "":
+                out = out[:-1]  # a trailing newline is not a line
+            return out
+
+        r = _lines(refined)
+        s = _lines(side)
+        if r == s:
+            # no stripping on this side — the empty frame (the asymmetric
+            # block shape: one side's copy includes the common lines, the
+            # other's is exactly the refined hunk)
+            return [], []
+        if not r:
+            return None
+        # the refined hunk must be a CONTIGUOUS SLICE of the side (a diff
+        # hunk is contiguous by construction); repeated-line sides make
+        # sequence alignment split spurious extra runs, so search by exact
+        # slice containment — first occurrence wins
+        n = len(r)
+        for j in range(len(s) - n + 1):
+            if s[j:j + n] == r:
+                return s[:j], s[j + n:]
+        return None
+
+    cur_frame = _frame(block.ours, unit.current.text or "")
+    rep_frame = _frame(block.theirs, unit.replayed.text or "")
+    if cur_frame is None or rep_frame is None:
+        return None
+
+    def _contains(outer, inner) -> bool:
+        import collections
+        return not (collections.Counter(inner) - collections.Counter(outer))
+
+    (cp, cs), (rp, rs) = cur_frame, rep_frame
+    if _contains(cp, rp) and _contains(cs, rs):
+        frame = (cp, cs)
+    elif _contains(rp, cp) and _contains(rs, cs):
+        frame = (rp, rs)
+    else:
+        return None
+    return {"prefix": frame[0], "suffix": frame[1]}
+
+
 def _refine_with_diff3(
     units: list[ConflictUnit],
     base_text: str,
@@ -2128,7 +2186,30 @@ def _refine_with_diff3(
         # Only record if diff3 produced a tighter view (shorter sides).
         cur_lines = block.ours.count("\n") + 1 if block.ours else 0
         wt_lines = unit.current.text.count("\n") + 1 if unit.current.text else 0
-        if cur_lines < wt_lines or block.base != unit.base.text:
+        rep_lines = block.theirs.count("\n") + 1 if block.theirs else 0
+        wt_rep_lines = (unit.replayed.text.count("\n") + 1
+                        if unit.replayed.text else 0)
+        sides_stripped = cur_lines < wt_lines or rep_lines < wt_rep_lines
+        if sides_stripped:
+            # S30-161a: a NARROWER refined hunk must carry its placement
+            # within the worktree marker block. The lines the refinement
+            # stripped are common ground (merge-file proved them identical
+            # across the three-way); a refined-width resolution spliced
+            # into the full marker_span drops them (redis-0049: the
+            # loop-header trio before one block and the decrRefCount pair
+            # beside another — the assembly's out-of-span-looking line
+            # loss). No single contiguous placement → the refinement is
+            # unsafe for this unit; keep the raw marker sides instead.
+            placement = _refined_placement(block, unit)
+            if placement is None:
+                continue
+            unit.structural_metadata["diff3_refined"] = {
+                "current": block.ours,
+                "base": block.base,
+                "replayed": block.theirs,
+            }
+            unit.structural_metadata["refined_placement"] = placement
+        elif block.base != unit.base.text:
             unit.structural_metadata["diff3_refined"] = {
                 "current": block.ours,
                 "base": block.base,

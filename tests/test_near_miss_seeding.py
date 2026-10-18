@@ -227,7 +227,7 @@ def test_obligations_outlive_the_near_miss_in_trim_order():
 # ---------------------------------------------------------------------------
 
 
-def _seeded_run(repo, monkeypatch, *, flag: bool):
+def _seeded_run(repo, monkeypatch):
     """Drive a real conflict where the structural candidate is REJECTED by a
     monkeypatched validator, so the unit falls through to the LLM seeded."""
     from capybase.orchestrator import Orchestrator
@@ -267,10 +267,8 @@ def _seeded_run(repo, monkeypatch, *, flag: bool):
     cfg.tests.required = False
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
-    cfg.future.enable_near_miss_seeding = flag
     # Keep the fall-through focused: SBCR declines this modification-shaped
-    # conflict anyway; block capture/portfolio off for determinism.
-    cfg.future.enable_block_capture = False
+    # conflict anyway; portfolio off for determinism.
     cfg.future.enable_source_portfolio = False
     client = PromptCaptureClient()
     engine = ResolutionEngine(cfg.model, client=client)
@@ -302,7 +300,7 @@ def _seeded_run(repo, monkeypatch, *, flag: bool):
 
 
 def test_flag_on_stashes_and_uses_and_seeds_first_prompt(repo, monkeypatch):
-    result, client, events = _seeded_run(repo, monkeypatch, flag=True)
+    result, client, events = _seeded_run(repo, monkeypatch)
     assert not result.escalated, result.reason
     assert "near_miss_stashed" in events
     assert events["near_miss_stashed"][0]["mechanism"] == "structural"
@@ -313,16 +311,6 @@ def test_flag_on_stashes_and_uses_and_seeds_first_prompt(repo, monkeypatch):
     assert any(_NM_MARKER in p for p in client.prompts), (
         "the model must have SEEN the rejected draft + diagnostic")
     assert any("normalize() now requires mode" in p for p in client.prompts)
-
-
-def test_flag_off_is_byte_identical_behavior(repo, monkeypatch):
-    result, client, events = _seeded_run(repo, monkeypatch, flag=False)
-    assert not result.escalated, result.reason
-    assert "near_miss_stashed" not in events
-    assert "near_miss_used" not in events
-    assert not any(_NM_MARKER in p for p in client.prompts)
-
-
 def test_deterministic_accept_never_uses_seed(repo, monkeypatch):
     """With the real validator (the structural candidate PASSES), the unit
     never reaches the LLM: no stash, no use event, zero model calls — even
@@ -352,7 +340,6 @@ def test_deterministic_accept_never_uses_seed(repo, monkeypatch):
     cfg.tests.required = False
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
-    cfg.future.enable_near_miss_seeding = True
     engine = ResolutionEngine(cfg.model, client=NoCallClient())
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
                         out=lambda *_a, **_k: None)
@@ -373,7 +360,6 @@ def test_last_cascade_rung_wins(repo):
     from capybase.verification import VerificationResult
 
     cfg = Config()
-    cfg.future.enable_near_miss_seeding = True
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None,
                         out=lambda *_a, **_k: None)
     unit = _unit(False)
@@ -502,10 +488,8 @@ def test_two_pass_self_consistency_batch_preserved(conflicted_repo):
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
     cfg.future.enable_source_portfolio = False
-    cfg.future.enable_block_capture = False
     cfg.future.enable_docs_union = False
     cfg.future.enable_list_union = False
-    cfg.future.enable_empty_side_rule = False
     engine = RecordingTwoPassEngine()
     orch = Orchestrator(
         cfg, repo=str(conflicted_repo["repo"]), resolution_engine=engine,

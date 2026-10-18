@@ -1,0 +1,844 @@
+{
+ "artifact_name": "policy_baseline_v2",
+ "artifact_version": 2,
+ "provenance": "trained during the m10 harvest evaluation over the pre-harvest flights (18081 observations; 13 mechanisms); the eval-trained baseline that ships as the default \u2014 users do not train policies",
+ "snapshot": {
+  "global": {
+   "n": 18081,
+   "p90_wall_ms": 48.0,
+   "solve_rate": 0.128463
+  },
+  "mechanisms": {
+   "block_capture": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 348,
+      "solve_rate": 0.005714
+     },
+     "cc": {
+      "backoff": null,
+      "n": 110,
+      "solve_rate": 0.053571
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 221,
+      "solve_rate": 0.022422
+     },
+     "h": {
+      "backoff": null,
+      "n": 24,
+      "solve_rate": 0.038462
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.02439
+     },
+     "md": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.011516
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.011516
+     },
+     "py": {
+      "backoff": null,
+      "n": 173,
+      "solve_rate": 0.005714
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 15,
+      "solve_rate": 0.058824
+     },
+     "rs": {
+      "backoff": null,
+      "n": 105,
+      "solve_rate": 0.018692
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.011516
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 1040,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.00096,
+    "solve_rate": 0.011516,
+    "unique_rate": 0.010557
+   },
+   "combination_search": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 422,
+      "solve_rate": 0.139151
+     },
+     "cc": {
+      "backoff": null,
+      "n": 119,
+      "solve_rate": 0.07438
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 313,
+      "solve_rate": 0.266667
+     },
+     "h": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.444444
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 90,
+      "solve_rate": 0.467391
+     },
+     "md": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.183246
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.183246
+     },
+     "py": {
+      "backoff": null,
+      "n": 189,
+      "solve_rate": 0.052356
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 23,
+      "solve_rate": 0.24
+     },
+     "rs": {
+      "backoff": null,
+      "n": 131,
+      "solve_rate": 0.157895
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.183246
+     }
+    },
+    "median_wall_ms": 2,
+    "n": 1335,
+    "p90_wall_ms": 103.0,
+    "progress_rate": 0.000748,
+    "solve_rate": 0.183246,
+    "unique_rate": 0.170531
+   },
+   "docs_union": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 349,
+      "solve_rate": 0.002849
+     },
+     "cc": {
+      "backoff": null,
+      "n": 111,
+      "solve_rate": 0.00885
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 221,
+      "solve_rate": 0.004484
+     },
+     "h": {
+      "backoff": null,
+      "n": 24,
+      "solve_rate": 0.038462
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.02439
+     },
+     "md": {
+      "backoff": null,
+      "n": 30,
+      "solve_rate": 0.8125
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.024231
+     },
+     "py": {
+      "backoff": null,
+      "n": 173,
+      "solve_rate": 0.005714
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 15,
+      "solve_rate": 0.058824
+     },
+     "rs": {
+      "backoff": null,
+      "n": 105,
+      "solve_rate": 0.009346
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.024231
+     }
+    },
+    "median_wall_ms": 0,
+    "n": 1071,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.000932,
+    "solve_rate": 0.024231,
+    "unique_rate": 0.024231
+   },
+   "empty_side_fragment": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 427,
+      "solve_rate": 0.011655
+     },
+     "cc": {
+      "backoff": null,
+      "n": 148,
+      "solve_rate": 0.053333
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 287,
+      "solve_rate": 0.020761
+     },
+     "h": {
+      "backoff": null,
+      "n": 26,
+      "solve_rate": 0.035714
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 74,
+      "solve_rate": 0.039474
+     },
+     "md": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.019501
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.019501
+     },
+     "py": {
+      "backoff": null,
+      "n": 179,
+      "solve_rate": 0.022099
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 15,
+      "solve_rate": 0.058824
+     },
+     "rs": {
+      "backoff": null,
+      "n": 117,
+      "solve_rate": 0.033613
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.019501
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 1280,
+    "p90_wall_ms": 27.0,
+    "progress_rate": 0.00078,
+    "solve_rate": 0.019501,
+    "unique_rate": 0.00078
+   },
+   "exact_reuse": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 629,
+      "solve_rate": 0.001585
+     },
+     "cc": {
+      "backoff": null,
+      "n": 167,
+      "solve_rate": 0.005917
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 393,
+      "solve_rate": 0.002532
+     },
+     "h": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.02439
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 188,
+      "solve_rate": 0.005263
+     },
+     "md": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.022222
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 4,
+      "solve_rate": 0.000525
+     },
+     "py": {
+      "backoff": null,
+      "n": 236,
+      "solve_rate": 0.004202
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 21,
+      "solve_rate": 0.043478
+     },
+     "rs": {
+      "backoff": null,
+      "n": 180,
+      "solve_rate": 0.005495
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.000525
+     }
+    },
+    "median_wall_ms": 0,
+    "n": 1903,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.000525,
+    "solve_rate": 0.000525,
+    "unique_rate": 0.000525
+   },
+   "generated_file_side": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 629,
+      "solve_rate": 0.001585
+     },
+     "cc": {
+      "backoff": null,
+      "n": 167,
+      "solve_rate": 0.005917
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 393,
+      "solve_rate": 0.002532
+     },
+     "h": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.02439
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 188,
+      "solve_rate": 0.005263
+     },
+     "md": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.022222
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 4,
+      "solve_rate": 0.000525
+     },
+     "py": {
+      "backoff": null,
+      "n": 236,
+      "solve_rate": 0.004202
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 21,
+      "solve_rate": 0.043478
+     },
+     "rs": {
+      "backoff": null,
+      "n": 180,
+      "solve_rate": 0.005495
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.000525
+     }
+    },
+    "median_wall_ms": 0,
+    "n": 1903,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.000525,
+    "solve_rate": 0.000525,
+    "unique_rate": 0.000525
+   },
+   "list_union": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 349,
+      "solve_rate": 0.002849
+     },
+     "cc": {
+      "backoff": null,
+      "n": 111,
+      "solve_rate": 0.00885
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 221,
+      "solve_rate": 0.004484
+     },
+     "h": {
+      "backoff": null,
+      "n": 24,
+      "solve_rate": 0.038462
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.02439
+     },
+     "md": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.000958
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.000958
+     },
+     "py": {
+      "backoff": null,
+      "n": 173,
+      "solve_rate": 0.005714
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 15,
+      "solve_rate": 0.058824
+     },
+     "rs": {
+      "backoff": null,
+      "n": 105,
+      "solve_rate": 0.009346
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.000958
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 1042,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.000958,
+    "solve_rate": 0.000958,
+    "unique_rate": 0.000958
+   },
+   "llm": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 158,
+      "solve_rate": 0.9875
+     },
+     "cc": {
+      "backoff": null,
+      "n": 24,
+      "solve_rate": 0.961538
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 72,
+      "solve_rate": 0.972973
+     },
+     "h": {
+      "backoff": null,
+      "n": 16,
+      "solve_rate": 0.944444
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 24,
+      "solve_rate": 0.807692
+     },
+     "py": {
+      "backoff": null,
+      "n": 44,
+      "solve_rate": 0.717391
+     },
+     "pyx": {
+      "backoff": "mechanism",
+      "n": 4,
+      "solve_rate": 0.948509
+     },
+     "rs": {
+      "backoff": null,
+      "n": 25,
+      "solve_rate": 0.962963
+     }
+    },
+    "median_wall_ms": 31410,
+    "n": 367,
+    "p90_wall_ms": 89747.0,
+    "progress_rate": 0.00271,
+    "solve_rate": 0.948509,
+    "unique_rate": 0.758808
+   },
+   "source_candidate_portfolio": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 347,
+      "solve_rate": 0.581662
+     },
+     "cc": {
+      "backoff": null,
+      "n": 105,
+      "solve_rate": 0.747664
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 217,
+      "solve_rate": 0.56621
+     },
+     "h": {
+      "backoff": null,
+      "n": 24,
+      "solve_rate": 0.846154
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.463415
+     },
+     "md": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.585839
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.585839
+     },
+     "py": {
+      "backoff": null,
+      "n": 173,
+      "solve_rate": 0.52
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 15,
+      "solve_rate": 0.529412
+     },
+     "rs": {
+      "backoff": null,
+      "n": 104,
+      "solve_rate": 0.54717
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.585839
+     }
+    },
+    "median_wall_ms": 15,
+    "n": 1029,
+    "p90_wall_ms": 465.0,
+    "progress_rate": 0.00097,
+    "solve_rate": 0.585839,
+    "unique_rate": 0.00097
+   },
+   "step_pattern_reuse": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 634,
+      "solve_rate": 0.009434
+     },
+     "cc": {
+      "backoff": null,
+      "n": 168,
+      "solve_rate": 0.011765
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 393,
+      "solve_rate": 0.002532
+     },
+     "h": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.02439
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 327,
+      "solve_rate": 0.425532
+     },
+     "md": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.022222
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 4,
+      "solve_rate": 0.076177
+     },
+     "py": {
+      "backoff": null,
+      "n": 238,
+      "solve_rate": 0.0125
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 21,
+      "solve_rate": 0.043478
+     },
+     "rs": {
+      "backoff": null,
+      "n": 189,
+      "solve_rate": 0.052356
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.076177
+     }
+    },
+    "median_wall_ms": 0,
+    "n": 2059,
+    "p90_wall_ms": 2.0,
+    "progress_rate": 0.000485,
+    "solve_rate": 0.076177,
+    "unique_rate": 0.000485
+   },
+   "step_shape_reuse": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 640,
+      "solve_rate": 0.010903
+     },
+     "cc": {
+      "backoff": null,
+      "n": 189,
+      "solve_rate": 0.115183
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 393,
+      "solve_rate": 0.002532
+     },
+     "h": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.02439
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 339,
+      "solve_rate": 0.038123
+     },
+     "md": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.022222
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 4,
+      "solve_rate": 0.024159
+     },
+     "py": {
+      "backoff": null,
+      "n": 240,
+      "solve_rate": 0.012397
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 21,
+      "solve_rate": 0.043478
+     },
+     "rs": {
+      "backoff": null,
+      "n": 197,
+      "solve_rate": 0.045226
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 4,
+      "solve_rate": 0.024159
+     }
+    },
+    "median_wall_ms": 0,
+    "n": 2109,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.000474,
+    "solve_rate": 0.024159,
+    "unique_rate": 0.000474
+   },
+   "structural_resolve": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 629,
+      "solve_rate": 0.445325
+     },
+     "cc": {
+      "backoff": null,
+      "n": 167,
+      "solve_rate": 0.337278
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 393,
+      "solve_rate": 0.435443
+     },
+     "h": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.390244
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 188,
+      "solve_rate": 0.789474
+     },
+     "md": {
+      "backoff": null,
+      "n": 43,
+      "solve_rate": 0.955556
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 4,
+      "solve_rate": 0.451969
+     },
+     "py": {
+      "backoff": null,
+      "n": 236,
+      "solve_rate": 0.268908
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 21,
+      "solve_rate": 0.304348
+     },
+     "rs": {
+      "backoff": null,
+      "n": 180,
+      "solve_rate": 0.417582
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.451969
+     }
+    },
+    "median_wall_ms": 38,
+    "n": 1903,
+    "p90_wall_ms": 699.0,
+    "progress_rate": 0.000525,
+    "solve_rate": 0.451969,
+    "unique_rate": 0.386877
+   },
+   "test_gated_side": {
+    "contexts": {
+     "c": {
+      "backoff": null,
+      "n": 348,
+      "solve_rate": 0.002857
+     },
+     "cc": {
+      "backoff": null,
+      "n": 110,
+      "solve_rate": 0.008929
+     },
+     "cpp": {
+      "backoff": null,
+      "n": 221,
+      "solve_rate": 0.004484
+     },
+     "h": {
+      "backoff": null,
+      "n": 24,
+      "solve_rate": 0.038462
+     },
+     "hpp": {
+      "backoff": null,
+      "n": 39,
+      "solve_rate": 0.02439
+     },
+     "md": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.00096
+     },
+     "pxd": {
+      "backoff": "mechanism",
+      "n": 3,
+      "solve_rate": 0.00096
+     },
+     "py": {
+      "backoff": null,
+      "n": 173,
+      "solve_rate": 0.005714
+     },
+     "pyx": {
+      "backoff": null,
+      "n": 15,
+      "solve_rate": 0.058824
+     },
+     "rs": {
+      "backoff": null,
+      "n": 105,
+      "solve_rate": 0.009346
+     },
+     "stderr": {
+      "backoff": "mechanism",
+      "n": 1,
+      "solve_rate": 0.00096
+     }
+    },
+    "median_wall_ms": 0.0,
+    "n": 1040,
+    "p90_wall_ms": 0.0,
+    "progress_rate": 0.00096,
+    "solve_rate": 0.00096,
+    "unique_rate": 0.00096
+   }
+  }
+ }
+}

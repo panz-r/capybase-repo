@@ -289,9 +289,6 @@ class NonEmptyResolutionValidator:
             or prov == "deterministic_structural"
             or pv.startswith("structural.")
             or prov == "deterministic_empty_side"
-            # s27-55: the convergence seed's delete arm (transient file,
-            # absent at both tips — census 499/499 oracle agreement).
-            or prov == "deterministic_convergence_seed"
         )
         if is_empty and is_deliberate_deletion:
             return VerificationCheckResult(
@@ -6991,6 +6988,17 @@ class VerificationEngine:
         else:
             whole = splice_all_resolutions(original, resolutions)
 
+        # S30-151a: THE PRE-REPAIR SNAPSHOT. The coherence repairs below
+        # mutate ``whole`` in place on their own balance metrics, never
+        # compiler-verified; when a mutation DAMAGES a compiling buffer
+        # (duckdb-0139: the delimiter repair removed a line to fix a "()"
+        # imbalance, leaving a reference uninitialized at 90:91) the damage
+        # rides the syntax stage's failure and the repaired text out via
+        # resolved_text. This snapshot anchors every mutation site for the
+        # revert adjudication at the R1 guard — one copy, taken before any
+        # repair can touch the buffer.
+        _pre_repair_whole = whole
+
         # Whole-file marker check — now meaningful: no sibling blocks remain.
         leaked = contains_markers(whole)
         features["whole_file_markers_remaining"] = int(leaked)
@@ -8278,6 +8286,106 @@ class VerificationEngine:
         # against the RESOLVED merge, not the on-disk baseline (see
         # _run_shadow_tests).
         self._run_shadow_tests(path, whole, repo_root, hard, features)
+
+        # S30-151a: THE REPAIR-DAMAGE REVERT — the R1 doctrine's missing
+        # half. When a coherence repair was applied AND the real syntax
+        # stage ran and FAILED on the repaired text, the pre-repair text
+        # gets ONE cheap re-check with the language's own syntax tool:
+        # if it compiles clean, the repair DAMAGED a good buffer (its
+        # balance metrics are heuristics — preprocessor-conditional
+        # delimiters legitimately "unbalance"; compilation is the ground
+        # truth — the F2/F2b history, axum-0019 and duckdb-0139) and the
+        # mutation is undone. Clearing coherence_repair_applied returns
+        # resolved_text=None, so every write-what-was-validated caller
+        # keeps the pre-repair buffer it already holds. Neither text
+        # compiling keeps today's behavior exactly (the R1 note below).
+        # The cargo arm is excluded in v1: its own repairs adopt only on
+        # a compiler-verified recheck (S30-115), and standalone-rustc
+        # evidence cannot adjudicate crate-path cargo failures.
+        if (features.get("coherence_repair_applied")
+                and features.get("syntax_checked")
+                and not features.get("syntax_passed")
+                and features.get("syntax_tool") != "cargo"):
+            _pre_ok = False
+            try:
+                if language == "python":
+                    _pre_ok = not _py_compile_errors(_pre_repair_whole)
+                    _revert_tool = "py_compile"
+                elif language == "rust":
+                    from capybase.adapters.lsp import _resolve as _resolve_rs
+                    _rustc = _resolve_rs(self.config.rustc_path)
+                    if _rustc is not None:
+                        _edition = (self.config.rust_edition
+                                    or _infer_rust_edition(repo_root, path))
+                        _pre_ok, _ = _compile_rust(
+                            _pre_repair_whole, rustc_path=_rustc,
+                            edition=_edition)
+                    _revert_tool = "rustc"
+                elif is_c_family(language):
+                    from capybase.adapters.lsp import _resolve as _resolve_cc
+                    _cpp_lang = is_cpp(language)
+                    _cc = _resolve_cc(
+                        self.config.cxx_path if _cpp_lang
+                        else self.config.cc_path)
+                    if _cc is not None:
+                        _inc = []
+                        if repo_root:
+                            _inc.append(str(repo_root))
+                            _fd = (Path(repo_root) / path).parent
+                            if str(_fd) != str(repo_root):
+                                _inc.append(str(_fd))
+                        try:
+                            _pre_ok, _pmsg = _compile_ccs(
+                                _pre_repair_whole, cc_path=_cc,
+                                std=(self.config.cpp_std if _cpp_lang
+                                     else self.config.c_std),
+                                suffix=".cpp" if _cpp_lang else ".c",
+                                include_paths=_inc or None)
+                        except FileNotFoundError:
+                            _pre_ok, _pmsg = False, ""
+                        if not _pre_ok and _pmsg:
+                            # The same tolerances the standalone branch
+                            # applies (:8153-8199): the cheap re-check runs
+                            # out of translation-unit context, so missing-
+                            # header/semantic artifacts, -Werror promotions,
+                            # and pre-existing-first-error shapes are NOT
+                            # disqualifying — only a NEW parse-level defect
+                            # in the pre-repair text blocks the revert.
+                            if _CCS_SEMANTIC_RE.search(_pmsg):
+                                _pre_ok = True
+                            elif _is_cc_werror_warning(_pmsg):
+                                _pre_ok = True
+                            elif original:
+                                try:
+                                    _bok, _bmsg = _compile_ccs(
+                                        original, cc_path=_cc, std=(
+                                            self.config.cpp_std if _cpp_lang
+                                            else self.config.c_std),
+                                        suffix=(".cpp" if _cpp_lang else ".c"),
+                                        include_paths=_inc or None)
+                                    if (not _bok and _first_error_line(_bmsg)
+                                            == _first_error_line(_pmsg)
+                                            and _first_error_line(_pmsg)):
+                                        _pre_ok = True
+                                except Exception:  # noqa: BLE001
+                                    pass
+                    _revert_tool = "gcc"
+            except Exception:  # noqa: BLE001 — the revert never blocks on infra
+                _pre_ok = False
+            if _pre_ok:
+                whole = _pre_repair_whole
+                # every check below the snapshot ran on the repaired text;
+                # only the markers gate (pre-mutation) stays valid
+                hard = [f for f in hard
+                        if f.validator == "whole_file_markers"]
+                features["coherence_repair_reverted"] = True
+                features.pop("coherence_repair_applied", None)
+                features["syntax_checked"] = True
+                features["syntax_passed"] = True
+                features["syntax_tool"] = _revert_tool
+                features["syntax_scope"] = "file"
+                features["syntax_revert_evidence"] = (
+                    "pre-repair text clean under the language's syntax tool")
 
         # R1 (s22) fail-closed guard: a candidate that needed a deterministic
         # repair rung is PROVISIONAL. The syntax/compile stage above ran on

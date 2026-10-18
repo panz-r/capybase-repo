@@ -916,3 +916,194 @@ def test_p67_denial_reasons_name_each_failed_condition():
     # no lineage: the named reason is the absence of the anchor
     assert st.third_round_denial_reasons(_k(), _k(), None, 0) == \
         ["no lineage"]
+
+
+# ---------------------------------------------------------------------------
+# S30-154a: THE PROBLEM-PACE BOUNDS. duckdb-0063's spin: ~62 single-root
+# problems each spent one model call banking an accepted operation, and
+# build_repair_plan then declined the WHOLE plan (op count > 6) — doomed
+# from the 7th banked app, ~55 more calls followed. The problems loop is
+# now bank-bounded (MAX_PLAN_OPERATIONS), count-bounded (2x capacity),
+# and wall-bounded (CAUSAL_REPAIR_WALL_CEILING_S).
+# ---------------------------------------------------------------------------
+
+class _SpinOrch:
+    """A minimal orchestrator shell driving _try_causal_repair with the
+    cluster machinery faked at the module level (the method imports its
+    helpers function-locally, so module-attr monkeypatching applies)."""
+
+    def __init__(self, real_orch, n_problems, model_apps=1):
+        self._real = real_orch
+        self.n_problems = n_problems
+        self.model_calls = 0
+        self.model_apps = model_apps
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def _spin_journal_events(orch):
+    return [json.loads(ln) for ln in
+            orch.paths.journal.read_text(encoding="utf-8").splitlines()]
+
+
+def test_bank_full_bounds_the_spin(tmp_path, monkeypatch):
+    """20 single-root problems whose model repairs each bank one op:
+    the loop stops at the plan capacity (6 banked), journals
+    causal_repair_bank_full with the truncation counts, and the plan
+    builder sees at most the bankable set — never 20 model calls for a
+    plan guaranteed to decline."""
+    import capybase.cluster_repair as cr_mod
+    import capybase.coalesce as co_mod
+    import capybase.repair_graph as rg_mod
+    import capybase.orchestrator as orch_mod
+    from types import SimpleNamespace as NS
+
+    repo = _golden_repo(tmp_path, "spinbank")
+    cfg = _config(repo, GATE)
+    real = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+
+    def fake_coalesce(keys, diagnostics, clusters):
+        return [
+            NS(keys=(k,), evidence=(f"e{i}",),
+               diagnostics=[d],
+               cluster=NS(file_paths={f"f{i}.py"}, edits=[1], symbols=[]))
+            for i, (k, d) in enumerate(zip(keys, diagnostics))
+        ]
+
+    def fake_graph(*_a, **_k):
+        return NS(nodes={}, edges=[], expanded_tier=99,
+                   ensure_include_tier=lambda: None)
+
+    def fake_attempt(*_a, **_k):
+        return []  # determinism declines — the model path is the spender
+
+    apps_banked = []
+
+    def fake_model_repair(self, cluster, graph, roots, cand, target):
+        apps_banked.append(1)
+        return [NS(file=next(iter(cluster.file_paths)),
+                   mechanism="typed_UPDATE_CALL", evidence=["e"],
+                   new_text="x = 1\n", rewrites=[], changed_lines=[1])]
+    monkeypatch.setattr(co_mod, "coalesce_roots", fake_coalesce)
+    monkeypatch.setattr(rg_mod, "build_repair_graph", fake_graph)
+    monkeypatch.setattr(rg_mod, "extract_repair_cluster",
+                        lambda *a, **k: NS(file_paths={"f.py"}, edits=[1],
+                                           symbols=[]))
+    monkeypatch.setattr(cr_mod, "attempt_cluster_repairs", fake_attempt)
+    monkeypatch.setattr(orch_mod.Orchestrator, "_causal_model_repair",
+                        fake_model_repair)
+    # delta plumbing: 20 root diagnostics, a gate command, and the
+    # downstream plan builder declining (the E4 shape — with the caps
+    # it now declines SIX banked ops, not twenty)
+    real._last_causal_delta = NS(
+        root_new_diagnostics=[
+            NS(path=f"f{i}.py", symbol=f"sym{i}", severity="error",
+               message=f"err {i}") for i in range(20)])
+    real._last_gate_cmd = "true"
+    monkeypatch.setattr(cr_mod, "build_repair_plan",
+                        lambda *_a, **_k: None)
+
+    result = NS(units_by_path={})
+    got = orch_mod.Orchestrator._try_causal_repair(real, result)
+    assert got is False  # the honest decline (plan builder said no)
+    assert len(apps_banked) == 6, len(apps_banked)  # the capacity, not 20
+    events = _spin_journal_events(real)
+    bank = [e for e in events if e["event_type"] == "causal_repair_bank_full"]
+    assert bank, "the truncation must be journaled"
+    assert bank[0]["payload"]["problems_total"] == 20
+    assert bank[0]["payload"]["banked"] == 6
+    assert bank[0]["payload"]["problems_processed"] == 6
+
+
+def test_problem_cap_bounds_a_decline_stream(tmp_path, monkeypatch):
+    """A pure decline stream banks nothing — the problem-count bound
+    (2x plan capacity) is what stops it."""
+    import capybase.cluster_repair as cr_mod
+    import capybase.coalesce as co_mod
+    import capybase.repair_graph as rg_mod
+    import capybase.orchestrator as orch_mod
+    from types import SimpleNamespace as NS
+
+    repo = _golden_repo(tmp_path, "spindecl")
+    cfg = _config(repo, GATE)
+    real = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    asks = []
+
+    def fake_coalesce(keys, diagnostics, clusters):
+        return [
+            NS(keys=(k,), evidence=(),
+               diagnostics=[d],
+               cluster=NS(file_paths={f"f{i}.py"}, edits=[1], symbols=[]))
+            for i, (k, d) in enumerate(zip(keys, diagnostics))
+        ]
+
+    monkeypatch.setattr(co_mod, "coalesce_roots", fake_coalesce)
+    monkeypatch.setattr(rg_mod, "build_repair_graph",
+                        lambda *_a, **_k: NS(
+                            nodes={}, edges=[], expanded_tier=99,
+                            ensure_include_tier=lambda: None))
+    monkeypatch.setattr(rg_mod, "extract_repair_cluster", lambda *a, **k: NS(file_paths={"f.py"}, edits=[], symbols=[]))
+    monkeypatch.setattr(cr_mod, "attempt_cluster_repairs", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        orch_mod.Orchestrator, "_causal_model_repair",
+        lambda self, *a, **k: asks.append(1) or [])
+    real._last_causal_delta = NS(
+        root_new_diagnostics=[
+            NS(path=f"f{i}.py", symbol=f"s{i}", severity="error",
+               message="e") for i in range(30)])
+    real._last_gate_cmd = "true"
+
+    result = NS(units_by_path={})
+    got = orch_mod.Orchestrator._try_causal_repair(real, result)
+    assert got is False
+    assert len(asks) == 12, len(asks)  # the problem cap, not 30
+    events = _spin_journal_events(real)
+    cap = [e for e in events if e["event_type"] == "causal_repair_problem_cap"]
+    assert cap and cap[0]["payload"]["problems_total"] == 30
+    assert cap[0]["payload"]["problems_processed"] == 12
+
+
+def test_wall_ceiling_stops_the_ladder(tmp_path, monkeypatch):
+    """The invocation wall ceiling: with the binding at ~0 the first
+    problem check fires causal_repair_wall_stop and the invocation
+    returns promptly (the 33-minute spin class, backstopped)."""
+    import capybase.cluster_repair as cr_mod
+    import capybase.coalesce as co_mod
+    import capybase.repair_graph as rg_mod
+    import capybase.orchestrator as orch_mod
+    from types import SimpleNamespace as NS
+
+    repo = _golden_repo(tmp_path, "spinwall")
+    cfg = _config(repo, GATE)
+    real = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    monkeypatch.setattr(orch_mod, "_CAUSAL_REPAIR_WALL_CEILING_S", 0.0)
+    monkeypatch.setattr(
+        co_mod, "coalesce_roots",
+        lambda keys, diagnostics, clusters: [
+            NS(keys=(k,), evidence=(), diagnostics=[d],
+               cluster=NS(file_paths={"f.py"}, edits=[1], symbols=[]))
+            for k, d in zip(keys, diagnostics)])
+    monkeypatch.setattr(rg_mod, "build_repair_graph",
+                        lambda *_a, **_k: NS(
+                            nodes={}, edges=[], expanded_tier=99,
+                            ensure_include_tier=lambda: None))
+    monkeypatch.setattr(rg_mod, "extract_repair_cluster",
+                        lambda *a, **k: NS(file_paths={"f.py"}, edits=[1],
+                                           symbols=[]))
+    real._last_causal_delta = NS(
+        root_new_diagnostics=[NS(path="f.py", symbol="s",
+                                 severity="error", message="e")])
+    real._last_gate_cmd = "true"
+    calls = []
+    monkeypatch.setattr(
+        orch_mod.Orchestrator, "_causal_model_repair",
+        lambda self, *a, **k: calls.append(1) or [])
+
+    result = NS(units_by_path={})
+    got = orch_mod.Orchestrator._try_causal_repair(real, result)
+    assert got is False
+    assert calls == []  # stopped BEFORE the model path
+    events = _spin_journal_events(real)
+    stop = [e for e in events if e["event_type"] == "causal_repair_wall_stop"]
+    assert stop and stop[0]["payload"]["elapsed_s"] == 0.0

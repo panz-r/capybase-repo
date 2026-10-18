@@ -194,11 +194,6 @@ def test_rescue_coherence_repair_side_declined():
     assert swap[0]["via"] == "single_validating_side"
 
 
-def test_rescue_flag_off_declines_without_events():
-    orch = _orch(_PassVer(ok_texts={_CUR}), enabled=False)
-    assert orch._try_side_takeover_rescue(*_args(orch)) is None
-    assert orch.journal.events == []
-
 
 def test_rescue_no_stage_sides_declines():
     orch = _orch(_PassVer(ok_texts={_CUR}), stages={})

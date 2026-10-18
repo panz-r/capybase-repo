@@ -131,3 +131,98 @@ def test_prompt_byte_identical_without_the_stash():
     p2 = build_resolve_prompt(u2, ContextBundle(primary_text="x\n"))
     assert "ERA CONSISTENCY" in p2
     assert "ERA CONSISTENCY" not in p1
+
+
+# ---------------------------------------------------------------------------
+# S30-165a: the FILE-ERA line — every prompt, any file (the single-unit gap)
+# ---------------------------------------------------------------------------
+
+def _fev(vote="replayed", c=0, r=3):
+    return {"vote": vote, "cur_hits": c, "rep_hits": r,
+            "cur_churn": 4, "rep_churn": 21}
+
+
+def test_file_era_note_names_the_side_and_the_counts():
+    from capybase.orchestrator import _file_era_note
+    note = _file_era_note(_fev())
+    assert "FILE ERA" in note
+    assert "REPLAYED_COMMIT_SIDE" in note
+    assert "3 vs 0" in note          # the evidence counts ride along
+    cur_note = _file_era_note(_fev(vote="current", c=51, r=2))
+    assert "CURRENT_UPSTREAM_SIDE" in cur_note
+    assert "51 vs 2" in cur_note
+
+
+def test_file_era_note_renders_in_the_resolve_prompt_single_unit():
+    """The duckdb-0127 shape: NO era_election (single unit, no votes) —
+    the file-era line is the only era guidance, and it renders."""
+    u = _unit_era()
+    from capybase.orchestrator import _file_era_note
+    u.structural_metadata["era_file_note"] = _file_era_note(_fev())
+    from capybase.resolution_engine import build_resolve_prompt
+    build = build_resolve_prompt(
+        u, ContextBundle(primary_text="void init(void);\n"))
+    assert "FILE ERA" in build
+    assert "ERA CONSISTENCY" not in build   # no election — no double note
+
+
+def test_file_era_note_renders_in_the_repair_prompt():
+    """THE 0127 GAP: build_repair_prompt never rendered era context — the
+    repair leg was where the model had no evidence for a wrong-era
+    buffer."""
+    from capybase.conflict_model import VerificationFailure
+    from capybase.orchestrator import _file_era_note
+    from capybase.resolution_engine import build_repair_prompt
+    u = _unit_era()
+    u.structural_metadata["era_file_note"] = _file_era_note(_fev())
+    cand = SimpleNamespace(
+        resolved_text="QUEUE q; QUEUE_init(&q);\n", candidate_id="u1:x")
+    fails = [VerificationFailure(validator="c_build", severity="error",
+                                 message="no matching function")]
+    rep = build_repair_prompt(
+        u, ContextBundle(primary_text="void init(void);\n"),
+        cand, fails, attempt=0)
+    assert "FILE ERA" in rep
+    assert "REPLAYED_COMMIT_SIDE" in rep
+
+
+def test_file_era_note_renders_in_the_retry_prompt():
+    from capybase.conflict_model import VerificationFailure
+    from capybase.orchestrator import _file_era_note
+    from capybase.resolution_engine import retry_prompt_with_trims
+    u = _unit_era()
+    u.structural_metadata["era_file_note"] = _file_era_note(_fev())
+    fails = [VerificationFailure(validator="c_build", severity="error",
+                                 message="no matching function")]
+    prompt, _trims = retry_prompt_with_trims(
+        u, ContextBundle(primary_text="void init(void);\n"), fails)
+    assert "FILE ERA" in prompt
+
+
+def test_prompts_byte_identical_without_the_file_era_stash():
+    from capybase.resolution_engine import build_resolve_prompt
+    p1 = build_resolve_prompt(_unit_era(), ContextBundle(primary_text="x\n"))
+    u2 = _unit_era()
+    from capybase.orchestrator import _file_era_note
+    u2.structural_metadata["era_file_note"] = _file_era_note(_fev())
+    p2 = build_resolve_prompt(u2, ContextBundle(primary_text="x\n"))
+    assert "FILE ERA" in p2
+    assert "FILE ERA" not in p1
+
+
+def test_stash_file_era_note_from_the_step_evidence():
+    from capybase.orchestrator import Orchestrator, _file_era_note
+    orch = object.__new__(Orchestrator)
+    orch._step_file_era = {"src/queue.c": _fev()}
+    u = _unit_era()
+    orch._stash_file_era_note("src/queue.c", u)
+    assert u.structural_metadata["era_file_note"] == \
+        _file_era_note(_fev())
+    # idempotent: the first stash wins
+    u.structural_metadata["era_file_note"] = "FIRST"
+    orch._stash_file_era_note("src/queue.c", u)
+    assert u.structural_metadata["era_file_note"] == "FIRST"
+    # no vote for the path -> no stash
+    u3 = _unit_era()
+    orch._stash_file_era_note("other.c", u3)
+    assert "era_file_note" not in u3.structural_metadata

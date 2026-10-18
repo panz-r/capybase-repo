@@ -170,6 +170,12 @@ def test_the_shadow_carries_the_provenance(tmp_path):
     # doctrine skip (the SKIP shape is pinned by the fold tests'
     # synthetic rows and the live runs' portfolio-enabled posture)
     assert s["tier"] == "learned"
-    assert s["dispatched"] == "docs_union"
-    assert s["v1_choice"] == "docs_union"
+    # S30-137: the shipped default is the eval-trained
+    # baseline_v2 — its rank-first on this fixture is
+    # combination_search (the retired v1's docs_union was the
+    # old pin). The LAW is the provenance shape (the dispatched
+    # choice IS the artifact's own v1_choice); the concrete name
+    # is pinned beside it for the current artifact.
+    assert s["dispatched"] == s["v1_choice"]
+    assert s["dispatched"] == "combination_search"
     assert s["doctrine_skipped"] is None

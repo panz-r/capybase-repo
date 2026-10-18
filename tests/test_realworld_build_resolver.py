@@ -99,3 +99,129 @@ def test_ready_makefile_prefers_verified_map(tmp_path: Path):
 def test_empty_tree_honest_decline(tmp_path: Path):
     tree = _make_tree(tmp_path)
     assert resolve_c_build(tree, "x-history", "") == ("", "true")
+
+
+# ---------------------------------------------------------------------------
+# S30-140: the era-libtool class — trees that commit their own build
+# machinery (build/libtool.m4 + build/ltmain.sh, the php-src shape) get
+# their OWN bootstrap (./buildconf), never host libtoolize. The generic
+# autoreconf -fi mixes host ltmain with era-pinned LT_INIT macros and
+# every libtool invocation dies at build time ("libtool: Version
+# mismatch error" — the s29 php six, six merge-attributed escalations
+# that were environment).
+# ---------------------------------------------------------------------------
+
+def _make_tree_with_buildconf(td: Path, *, ltmain: bool = True,
+                              executable: bool = True) -> Path:
+    tree = _make_tree(td, configure_ac=True)
+    bc = tree / "buildconf"
+    bc.write_text("#!/bin/sh\n")
+    mode = bc.stat().st_mode
+    bc.chmod(mode | stat_mod.S_IXUSR if executable else mode & ~0o111)
+    if ltmain:
+        (tree / "build").mkdir()
+        (tree / "build" / "ltmain.sh").write_text("VERSION=1.5.26\n")
+    return tree
+
+
+def test_era_buildconf_class_uses_the_trees_own_bootstrap(tmp_path: Path):
+    """The php shape: executable buildconf + committed build/ltmain.sh →
+    ./buildconf --force + ./configure with the S30-4b per-part rc
+    discipline (both rcs on stderr, configure's rc propagating) — and
+    host libtoolize (autoreconf) NEVER runs."""
+    tree = _make_tree_with_buildconf(tmp_path)
+    prepare, build = resolve_c_build(tree, "php-history", "")
+    assert "./buildconf --force" in prepare
+    assert "autoreconf" not in prepare
+    assert "buildconf_rc=%d configure_rc=%d" in prepare
+    assert '(exit "$_cb_cfg")' in prepare  # configure's rc propagates
+    assert build.startswith("make -j")
+
+
+def test_era_buildconf_requires_committed_ltmain(tmp_path: Path):
+    """A buildconf WITHOUT committed build/ltmain.sh is not the class —
+    the generic autoreconf path runs (the machinery half is the point:
+    era-consistent halves need an era-pinned half to keep)."""
+    tree = _make_tree_with_buildconf(tmp_path, ltmain=False)
+    prepare, _ = resolve_c_build(tree, "x-history", "")
+    assert "autoreconf" in prepare
+    assert "buildconf" not in prepare
+
+
+def test_era_buildconf_requires_executable_bit(tmp_path: Path):
+    """A non-executable buildconf (mode 0o644) is not a usable bootstrap —
+    same rule as the pre-configured branch's configure check."""
+    tree = _make_tree_with_buildconf(tmp_path, executable=False)
+    prepare, _ = resolve_c_build(tree, "x-history", "")
+    assert "autoreconf" in prepare
+    assert "buildconf" not in prepare
+
+
+def test_sha_probe_agrees_on_the_era_buildconf_class(tmp_path: Path):
+    """Both probes must classify the php shape identically — the sha
+    probe reads the committed build/ltmain.sh through the object store
+    (its top-level scan skips subdirectories by design)."""
+    import os as _os
+    tree = _make_tree_with_buildconf(tmp_path)
+    env = {**_os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tree)],
+                   check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True,
+                   capture_output=True)
+    subprocess.run(["git", "-C", str(tree), "commit", "-q", "-m", "t"],
+                   check=True, capture_output=True, env=env)
+    sha = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"],
+                         capture_output=True, text=True, check=True
+                         ).stdout.strip()
+    dir_pair = resolve_c_build(tree, "php-history", "")
+    sha_pair = resolve_c_build_at_sha(tree, sha, "php-history", "")
+    assert dir_pair == sha_pair, (dir_pair, sha_pair)
+    assert "./buildconf --force" in sha_pair[0]
+
+
+# ---------------------------------------------------------------------------
+# S30-146 (tikv-0019's forensic round): the hunk-cut pre-filter. A side's
+# entity cut mid-body by the conflict-hunk boundary parses to NOTHING
+# (tree-sitter drops the unterminated function), so the model's COMPLETED
+# copy of the same function read as hallucinated — the risk engine vetoed
+# a validation-passing correct merge on it. The docstring's contract was
+# always NAME-level; restored at SIGNATURE precision.
+# ---------------------------------------------------------------------------
+
+def test_hunk_cut_side_entity_is_attributed():
+    from capybase.adapters import structural
+    cur_frag = (
+        "    }\n}\n\nimpl Debug for TableEngine {\n"
+        "    fn fmt(&self, f: &mut Formatter) -> fmt::Result {\n"
+        "        write!(f, \"Table\")\n")  # cut mid-body by the hunk
+    rep_frag = ""
+    resolved = (
+        "impl Debug for TableEngine {\n"
+        "    fn fmt(&self, f: &mut Formatter) -> fmt::Result {\n"
+        "        write!(f, \"Table\")\n    }\n}\n")
+    un = structural.unattributed_entities("", cur_frag, rep_frag,
+                                          resolved, "rust")
+    assert un == [], [(e.kind, e.name) for e in (un or [])]
+
+
+def test_genuinely_hallucinated_entity_still_flags():
+    from capybase.adapters import structural
+    cur_frag = "fn existing(x: i32) -> i32 {\n    x\n}\n"
+    halluc = "fn totally_new_helper(x: i32) -> i32 {\n    x + 1\n}\n"
+    un = structural.unattributed_entities("", cur_frag, "", halluc, "rust")
+    assert [(e.kind, e.name) for e in un] == [("function",
+                                               "totally_new_helper")]
+
+
+def test_redis_era_stack_demotes_pointer_type_promotions():
+    """S30-149 (redis-0048): the era CC wrapper must carry the
+    incompatible-pointer-types demotion — era gcc warned on long long* vs
+    int64_t*(=long*) mismatches, gcc 14+ errors by default, and the
+    sprint-26 'era-honest oracle-dead' trio (0040/0047/0048) was this flag
+    short of buildable. VERIFIED on the aaada3f tree: rc=0 with it,
+    Error 1 without."""
+    from corpus._realworld_build import C_BUILD_COMMANDS
+    redis = C_BUILD_COMMANDS["redis-history"]
+    assert "-Wno-error=incompatible-pointer-types" in redis
+    assert "-std=gnu99" in redis and "-fcommon" in redis  # the prior stack stands
