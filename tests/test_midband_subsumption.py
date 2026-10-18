@@ -521,3 +521,73 @@ def test_portfolio_brace_check_skips_markdown():
     out = orch._try_true_side_portfolio(
         "CHANGELOG.md", "markdown", md_cur, units, phase1_fast_path=True)
     assert out is not None and out[1] == md_cur
+
+
+# ---------------------------------------------------------------------------
+# S30-168: the third door — a confident pre-take NEITHER binds the takeover
+# ---------------------------------------------------------------------------
+
+class _ThenNeitherEngine(_FakeEngine):
+    """3 superseded samples for the subsumption draw, then the whole-side
+    pick's answer (S30-168's extra call)."""
+
+    def __init__(self, whole_side):
+        super().__init__([
+            '{"verdict": "superseded", "confidence": 0.95, "reason": "cosmetic"}',
+            '{"verdict": "superseded", "confidence": 0.95, "reason": "cosmetic"}',
+            '{"verdict": "superseded", "confidence": 0.95, "reason": "cosmetic"}',
+            whole_side,
+        ])
+
+
+def test_confident_neither_declines_the_take():
+    """cython-0110's shape: the subsumption says superseded (the takeover
+    would fire) but the whole-side question answers NEITHER at 0.9 — the
+    correct merge weaves. The third door: decline the pristine take, the
+    per-unit cascade runs, and the fact is journaled."""
+    orch = _wiring_orchestrator(_ThenNeitherEngine(
+        '{"choice": "neither", "confidence": 0.9, "reason": '
+        '"the replayed commit is a new test case that should be '
+        'integrated into the suite"}'))
+    out = orch._try_true_side_portfolio(
+        "f.c", "c", _CUR, _units(), phase1_fast_path=True)
+    assert out is None  # declined — the cascade runs
+    neither = [e for e in orch.journal.events
+               if e[0] == "midband_subsumption_neither"]
+    assert neither and neither[0][1]["confidence"] == 0.9
+    assert "integrated into the suite" in neither[0][1]["reason"]
+    assert not [e for e in orch.journal.events
+                if e[0] == "true_side_portfolio"]  # no take landed
+
+
+def test_whole_side_pick_agreeing_proceeds_with_the_take():
+    """A current/replayed pick (or an agreeing verdict) does not bind —
+    the take proceeds exactly as before."""
+    orch = _wiring_orchestrator(_ThenNeitherEngine(
+        '{"choice": "current", "confidence": 0.9, "reason": "verbatim"}'))
+    out = orch._try_true_side_portfolio(
+        "f.c", "c", _CUR, _units(), phase1_fast_path=True)
+    assert out is not None and out[1] == _CUR
+    assert not [e for e in orch.journal.events
+                if e[0] == "midband_subsumption_neither"]
+
+
+def test_low_confidence_neither_proceeds_with_the_take():
+    """Below the 0.70 floor the neither is advisory noise — the take
+    proceeds (the conservative direction)."""
+    orch = _wiring_orchestrator(_ThenNeitherEngine(
+        '{"choice": "neither", "confidence": 0.5, "reason": "unclear"}'))
+    out = orch._try_true_side_portfolio(
+        "f.c", "c", _CUR, _units(), phase1_fast_path=True)
+    assert out is not None
+    assert not [e for e in orch.journal.events
+                if e[0] == "midband_subsumption_neither"]
+
+
+def test_unparseable_whole_side_pick_proceeds_with_the_take():
+    """Garbage from the whole-side call parses to None — conservative
+    proceed (the subsumption verdict stands alone)."""
+    orch = _wiring_orchestrator(_ThenNeitherEngine("not json"))
+    out = orch._try_true_side_portfolio(
+        "f.c", "c", _CUR, _units(), phase1_fast_path=True)
+    assert out is not None

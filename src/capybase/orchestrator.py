@@ -29496,6 +29496,36 @@ class Orchestrator:
                 )
                 if not mb_fires:
                     return None
+                # S30-168: THE THIRD DOOR. The subsumption adjudication
+                # (keep/superseded) has no "neither" in its vocabulary —
+                # it can only confirm the winner's rewrite covers the
+                # loser. The whole-side adjudication (current/replayed/
+                # NEITHER) is the missing question: cython-0110's take
+                # proceeded on a superseded verdict while the same model,
+                # asked the whole-side question post-take, answered
+                # "neither, integrate the new test into the suite" at 0.9
+                # confidence — unactionable telemetry (kept_neither). A
+                # confident pre-take NEITHER binds the takeover (the
+                # S30-42(b) _wsr_neither_paths precedent's missing
+                # sibling): decline the pristine take; the per-unit
+                # cascade runs and the model merges with the weave
+                # vocabulary. Any other verdict (a side pick, low
+                # confidence, unparseable) proceeds unchanged.
+                _ws_adj = self._adjudicate_whole_side_pick(
+                    path, language, base_text, sides)
+                if (_ws_adj is not None
+                        and _ws_adj.get("choice") == "neither"
+                        and float(_ws_adj.get("confidence", 0.0))
+                        >= ADJUDICATION_CONFIDENCE_FLOOR):
+                    self.journal.emit(
+                        "midband_subsumption_neither",
+                        {"path": path,
+                         "winner": mb["winner"],
+                         "choice": _ws_adj.get("choice"),
+                         "confidence": _ws_adj.get("confidence"),
+                         "reason": _ws_adj.get("reason", "")[:200]},
+                        step_index=self.step, path=path)
+                    return None
                 trigger = "midband_subsumption"
                 asym_winner = mb["winner"]
             else:
