@@ -267,6 +267,10 @@ C_PREPARE_COMMANDS: dict[str, str] = {
     # warnings. VERIFIED offline: rc=0, zero errors, full 38/38 recovery.
     "nlohmann-json-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DJSON_BuildTests=OFF -DCMAKE_CXX_FLAGS='-DSIGSTKSZ=32768 -std=c++11 -fpermissive -Wno-error'",
     "clickhouse-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+    # S30-174: duckdb is a UNITY build (sources compile inside
+    # build/**/ub_*.cpp TUs) — the export is what lets the per-unit
+    # real-semantics gate resolve a source to its unity TU at all.
+    "duckdb-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
     "protobuf-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -Dprotobuf_BUILD_TESTS=OFF",
 }
 

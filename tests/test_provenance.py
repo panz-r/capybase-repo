@@ -76,6 +76,7 @@ def test_provenance_values_match_spec():
         "deterministic_wholesale_floor_replayed",
             "deterministic_side_flip_adjudicated",
             "model_decomposed",
+            "model_context_merge",
             "deterministic_delete_adjudicated",
             "deterministic_replay_adjudicated",
         "deterministic_source_cur_rep",

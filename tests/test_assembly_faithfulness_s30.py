@@ -324,3 +324,205 @@ def test_zero_resolution_round_skips_when_the_model_already_resolved(
     assert out2 is None and calls2 == []
     assert not [e for e, _ in orch2.journal.events
                 if e.startswith("zero_resolution")]
+
+
+# ---------------------------------------------------------------------------
+# S30-175b: THE CONTEXT-MERGE LEG (one file-scope model merge when the
+# failure is context-owned — every parseable error line outside every
+# unit's composed range)
+# ---------------------------------------------------------------------------
+
+
+class _CmResp:
+    def __init__(self, text):
+        self.text = text
+
+
+def _cm_orch(tmp_path, *, merged_text, verify_passes):
+    orch = object.__new__(Orchestrator)
+    orch.journal = _RecJournal()
+    orch.step = 1
+    orch._context_owned_failure = {"f.c"}
+    calls = {"raw": [], "verify": []}
+
+    def _raw_complete(prompt, json_mode=False, max_tokens=None):
+        calls["raw"].append(prompt)
+        return _CmResp(merged_text)
+
+    def _verify_file(path, language, original, resolutions, **kw):
+        calls["verify"].append(kw.get("whole_text"))
+        return SimpleNamespace(passed=verify_passes, hard_failures=[])
+
+    orch.resolution_engine = SimpleNamespace(
+        raw_complete=_raw_complete,
+        config=SimpleNamespace(max_tokens=1024))
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    orch._micro_stage_sides = lambda path: (
+        {"current": "int a;\nint cur();\n",
+         "replayed": "int a;\nint rep();\n"}, "int a;\n")
+    orch.git = SimpleNamespace(repo=str(tmp_path))
+    return orch, calls
+
+
+def test_context_merge_lands_on_build_pass(tmp_path):
+    """A context-owned failure: ONE file-scope model merge whose output
+    passes the full verify_file lands as a whole-file unit with
+    model_context_merge provenance; the pipeline event + applied event
+    journal the engagement."""
+    merged = "int a;\nint cur();\nint rep();"  # stripped like the leg does
+    orch, calls = _cm_orch(tmp_path, merged_text=merged, verify_passes=True)
+    fv = SimpleNamespace(
+        passed=False,
+        hard_failures=[SimpleNamespace(message="f.c:9:1: error: boom")])
+    out = orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "buffer", fv)
+    assert out is not None
+    [(u, c)], buf = out
+    assert buf == merged
+    assert c.provenance == "model_context_merge"
+    assert u.marker_span is None and u.unit_kind == "whole_file"
+    assert calls["raw"] and calls["verify"] == [merged]
+    kinds = [e for e, _ in orch.journal.events]
+    assert "pipeline_mechanism" in kinds
+    assert "context_merge_applied" in kinds
+
+
+def test_context_merge_declines_honestly_on_build_fail(tmp_path):
+    orch, calls = _cm_orch(
+        tmp_path, merged_text="int broken(;\n", verify_passes=False)
+    fv = SimpleNamespace(passed=False, hard_failures=[])
+    out = orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "buffer", fv)
+    assert out is None
+    kinds = [e for e, _ in orch.journal.events]
+    assert "context_merge_declined" in kinds
+    assert "context_merge_applied" not in kinds
+    assert len(calls["raw"]) == 1  # ONE call, then honest decline
+
+
+def test_context_merge_is_latched_once_per_path(tmp_path):
+    merged = "int a;\n"
+    orch, calls = _cm_orch(tmp_path, merged_text=merged, verify_passes=True)
+    fv = SimpleNamespace(passed=False, hard_failures=[])
+    assert orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "b", fv) is not None
+    # Second engagement for the same path: never re-fires.
+    calls["raw"].clear()
+    assert orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "b", fv) is None
+    assert calls["raw"] == []
+
+
+def test_context_merge_requires_the_context_owned_latch(tmp_path):
+    merged = "int a;\n"
+    orch, calls = _cm_orch(tmp_path, merged_text=merged, verify_passes=True)
+    orch._context_owned_failure = set()  # not latched
+    fv = SimpleNamespace(passed=False, hard_failures=[])
+    assert orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "b", fv) is None
+    assert calls["raw"] == []
+    # The unlatched decline does NOT consume the one shot.
+    orch._context_owned_failure = {"f.c"}
+    assert orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "b", fv) is not None
+
+
+def test_context_merge_declines_marker_bearing_response(tmp_path):
+    orch, calls = _cm_orch(
+        tmp_path, merged_text="int a;\n<<<<<<< H\n", verify_passes=True)
+    fv = SimpleNamespace(passed=False, hard_failures=[])
+    assert orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "b", fv) is None
+    kinds = [e for e, _ in orch.journal.events]
+    assert "context_merge_declined" in kinds
+    assert calls["verify"] == []  # never verified a marker-bearing text
+
+
+def test_context_merge_prompt_carries_sides_buffer_and_directive():
+    from capybase.orchestrator import _context_merge_prompt
+    p = _context_merge_prompt(
+        "f.c", "c", "int a;\n",
+        {"current": "int a;\nint cur();\n",
+         "replayed": "int a;\nint rep();\n"},
+        "int a;\nSPliced BUFFER\n",
+        [SimpleNamespace(message="f.c:9:1: error: boom")])
+    assert "int cur();" in p and "int rep();" in p     # both whole sides
+    assert "SPliced BUFFER" in p                        # the composed buffer
+    assert "boom" in p                                  # the real failures
+    assert "OUTSIDE the conflict markers" in p          # the directive
+    assert "COMPLETE correctly merged file" in p        # output contract
+
+
+# ---------------------------------------------------------------------------
+# S30-175b: the scaffold floor exempts (and journals) model_context_merge
+# ---------------------------------------------------------------------------
+
+_FLOOR_WT = "\n".join(f"line{i}" for i in range(20)) + "\n"
+
+
+def _floor_unit():
+    u = _unit()
+    return u.model_copy(update={
+        "path": "f.c", "unit_kind": "whole_file", "marker_span": None,
+        "original_worktree_text": _FLOOR_WT,
+    })
+
+
+def _floor_orch(tmp_path, monkeypatch):
+    import tempfile
+    import capybase.orchestrator as orch_mod
+    from capybase.config import Config
+    from capybase.orchestrator import StepResult
+    from tests.conftest import git
+    repo = tmp_path / f"r{_floor_orch._n}"
+    _floor_orch._n += 1
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "k.txt").write_text("x\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-qm", "b")
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_snapshots = False
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    # monkeypatch (NOT bare assignment): the module function serves every
+    # other test in the suite — a bare assignment poisoned them (85 fails).
+    monkeypatch.setattr(
+        orch_mod, "_true_stage_sides",
+        lambda g, path: (
+            {"current": _FLOOR_WT, "replayed": _FLOOR_WT}, _FLOOR_WT))
+    return orch, StepResult(step_index=1)
+
+
+_floor_orch._n = 0
+
+
+def test_scaffold_floor_exempts_and_journals_context_merge(tmp_path, monkeypatch):
+    """A build-passed model_context_merge buffer that keeps well under the
+    0.90 scaffold bar sails through the floor — with the exemption
+    JOURNALED (auditable, never silent) — while the same buffer under a
+    plain model provenance still trips the floor."""
+    from capybase.conflict_model import CandidateResolution
+    low_share = "int merged;\nint only_a_few_lines;\n"
+    orch, result = _floor_orch(tmp_path, monkeypatch)
+    accepted = [(_floor_unit(), CandidateResolution(
+        candidate_id="cm", unit_id="f.c:context_merge",
+        model_name="context_merge", prompt_version="v",
+        resolved_text=low_share,
+        provenance="model_context_merge"))]
+    orch._write_and_stage("f.c", low_share, result, accepted=accepted)
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "scaffold_floor_exempt" in kinds
+    assert "semantic_assurance_floor" not in kinds
+    assert not result.escalated
+    # The contrast: identical buffer, plain provenance — the floor trips.
+    orch2, result2 = _floor_orch(tmp_path, monkeypatch)
+    accepted2 = [(_floor_unit(), CandidateResolution(
+        candidate_id="cm2", unit_id="f.c:1:0",
+        model_name="m", prompt_version="v",
+        resolved_text=low_share, provenance="plain_llm"))]
+    orch2._write_and_stage("f.c", low_share, result2, accepted=accepted2)
+    kinds2 = [e.event_type for e in orch2.journal.read_events()]
+    assert "semantic_assurance_floor" in kinds2
+    assert result2.escalated

@@ -1293,7 +1293,9 @@ def _resolved_buffer(
     when any unit is whole-file we take the (single) accepted resolution's
     text verbatim.
     """
-    from capybase.adapters.parsers import splice_all_resolutions
+    from capybase.adapters.parsers import (
+        splice_all_resolutions, splice_all_resolutions_with_ranges,
+    )
 
     if any(unit.marker_span is None for unit, _ in accepted):
         # Find the whole-file unit's resolution — it may not be at index 0
@@ -3146,6 +3148,57 @@ predates and cannot subsume.
 {_json_decision_footer('{"choice": "current" or "replayed", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
 
 
+def _loser_absent_lines(
+    winner_text: str, loser_text: str, base_text: str,
+    max_lines: int = 8,
+) -> list[str]:
+    """S30-175a: the loser's ADDED-vs-base lines that appear NOWHERE in the
+    winner's file — deterministic delta-containment evidence.
+
+    prusaslicer-0036: two 0.95+ adjudications took the replayed rewrite
+    because a completeness-framed question ("which side provides more")
+    always picks the bigger side; the loser's orthogonal init_paths refactor
+    was invisible unless the model noticed it unaided in a clipped diff.
+    This makes the delta explicit: the loser's unified-diff additions,
+    non-blank, whose stripped form is absent from the winner's text —
+    longest (most distinctive) first. Empty when the winner contains them
+    all (genuinely subsumed).
+    """
+    import difflib as _difflib
+
+    diff = _difflib.unified_diff(
+        base_text.splitlines(), loser_text.splitlines(), lineterm="", n=0)
+    winner_set = {l.strip() for l in (winner_text or "").splitlines()}
+    absent: list[tuple[int, str]] = []
+    order = 0
+    for ln in diff:
+        if ln.startswith("+") and not ln.startswith("+++"):
+            content = ln[1:].strip()
+            if content and content not in winner_set:
+                absent.append((order, ln[1:].rstrip()))
+                order += 1
+    absent.sort(key=lambda t: (-len(t[1].strip()), t[0]))
+    return [text for _order, text in absent[:max_lines]]
+
+
+def _delta_evidence_block(
+    loser_label: str, winner_label: str, absent_lines: list[str],
+) -> str:
+    """The rendered delta-containment evidence for the whole-side
+    adjudication prompts. Empty (prompt byte-identical to legacy) when the
+    winner contains all the loser's additions."""
+    if not absent_lines:
+        return ""
+    shown = "\n".join(f"  + {l.strip()[:100]}" for l in absent_lines[:8])
+    return (
+        f"### Deterministic evidence — {loser_label} ADDED "
+        f"{len(absent_lines)} line(s) vs BASE that appear NOWHERE in "
+        f"{winner_label}'s file:\n{shown}\n"
+        f"If these lines are functional (not cosmetic or dead code), "
+        f"{winner_label} does NOT provide them — they must survive the "
+        f"merge.\n\n")
+
+
 def _subsumption_adjudication_prompt(
     path: str,
     language: str | None,
@@ -3196,7 +3249,7 @@ def _subsumption_adjudication_prompt(
 {_clip_diff(loser_text)}
 ```
 
-A region-level merge that weaves the smaller side's changes into the rewrite compiles and passes tests. Decide which result is correct:
+{_delta_evidence_block(lose_label, win_label, _loser_absent_lines(winner_text, loser_text, base_text))}A region-level merge that weaves the smaller side's changes into the rewrite compiles and passes tests. Decide which result is correct:
 
 keep        — the smaller side's changes add functionality or fixes that the rewrite does not provide; they must survive the merge.
 superseded  — the rewrite already provides the same behavior, deleted the code the smaller side touched, or the smaller side's edits are cosmetic on regions the rewrite reformatted; the correct result is the rewriting side's file verbatim.
@@ -3331,7 +3384,7 @@ REPLAYED — the commit being replayed on top of current. Its changes vs BASE:
 {_clip_side_diff(base_text, sides.get("replayed", ""))}
 ```
 
-{_side_failure_block(side_failures)}
+{_delta_evidence_block("REPLAYED", "CURRENT", _loser_absent_lines(sides.get("current", ""), sides.get("replayed", ""), base_text))}{_delta_evidence_block("CURRENT", "REPLAYED", _loser_absent_lines(sides.get("replayed", ""), sides.get("current", ""), base_text))}{_side_failure_block(side_failures)}
 Decide the correct outcome:
 
 current     — the correct merge is CURRENT's file verbatim; REPLAYED's changes are superseded (already provided, cosmetic, or touching deleted code).
@@ -3339,6 +3392,66 @@ replayed    — the correct merge is REPLAYED's file verbatim; CURRENT's changes
 neither     — the correct merge must weave BOTH sides' changes; the compile failure should be repaired in the woven merge instead of substituting a whole side.
 
 {_json_decision_footer('{"choice": "current" or "replayed" or "neither", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
+
+
+def _context_merge_prompt(
+    path: str,
+    language: str | None,
+    base_text: str,
+    sides: dict[str, str],
+    composed_buffer: str,
+    failures: list,
+    max_file_lines: int = 1200,
+) -> str:
+    """S30-175b: the file-scope merge prompt for CONTEXT-OWNED failures.
+
+    The conflict markers delimit the contested region, but git AUTO-MERGED
+    the replayed commit's other hunks into the surrounding context — those
+    lines sit outside every marker span, no unit-scoped resolution may
+    touch them, and they may themselves be wrong for this merge (duckdb-
+    0099: the replayed commit's pointer-API body auto-merged below the
+    span while current changed the header signature; the correct merge
+    keeps current's signature AND reverts the auto-merged body to current's
+    API — an edit OUTSIDE the span no unit candidate could make). This
+    prompt shows both whole sides, the current composed buffer, and the
+    real build failures, and asks for the COMPLETE merged file with edits
+    allowed anywhere. ONE call; the caller compile-gates the result.
+    """
+    lang = (language or "").strip()
+
+    def _clip_file(text: str) -> str:
+        lines = (text or "").splitlines()
+        if len(lines) <= max_file_lines:
+            return "\n".join(lines)
+        return ("\n".join(lines[:max_file_lines])
+                + f"\n... ({len(lines) - max_file_lines} more lines truncated)")
+
+    fail_lines = "\n".join(
+        f"  - {str(getattr(f, 'message', f))[:160]}"
+        for f in (failures or [])[:5]) or "  - (none recorded)"
+    return f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.
+
+The conflict markers were already resolved into the buffer below, but it FAILS to build: the git auto-merge placed some of the replayed commit's changes into the surrounding context (outside the markers), and those auto-merged lines are themselves wrong for the correct merge — they must be adjusted or reverted, possibly to the current side's version of the same code.
+
+CURRENT — upstream, the branch being rebased onto (complete file):
+```{lang}
+{_clip_file(sides.get('current', ''))}
+```
+
+REPLAYED — the commit being replayed on top of current (complete file):
+```{lang}
+{_clip_file(sides.get('replayed', ''))}
+```
+
+The current merged buffer (markers resolved, but it does NOT build):
+```{lang}
+{_clip_file(composed_buffer)}
+```
+
+The build failures:
+{fail_lines}
+
+Produce the COMPLETE correctly merged file: weave BOTH sides' changes, and where an auto-merged line outside the old conflict region breaks the build, fix it (take the correct side's version of that line or adapt it). Preserve every undisputed line. Output ONLY the complete file contents, no commentary."""
 
 
 def _classify_build_error_lines(
@@ -3662,8 +3775,70 @@ def _try_majority_side_rescue(
     return rescued if rescued else None
 
 
+def _parse_failure_line(f) -> int | None:
+    """The 1-based line a failure points at, or None when unparseable.
+
+    Structured detail first (the splice-coherence gate's brace/pp line, the
+    duplicate-definition rows), then the two message regexes (Python
+    ``line N``; gcc/clang ``file:line:col: error:``). Shared by whole-file
+    fault attribution and the S30-173 out-of-span detector so the two can
+    never disagree about what a failure points at."""
+    detail = getattr(f, "detail", {}) or {}
+    if isinstance(detail.get("brace_imbalance_line"), int):
+        return detail["brace_imbalance_line"]
+    if isinstance(detail.get("preprocessor_imbalance_line"), int):
+        return detail["preprocessor_imbalance_line"]
+    if isinstance(detail.get("lines"), list) and detail["lines"]:
+        try:
+            return int(detail["lines"][0])
+        except (TypeError, ValueError):
+            pass
+    import re
+
+    msg = getattr(f, "message", "") or ""
+    m = re.search(r"line\s+(\d+)", msg)
+    if m:
+        try:
+            return int(m.group(1))
+        except ValueError:
+            pass
+    m = re.search(r":(\d+):\d+:\s*(?:error|fatal error):", msg)
+    if m:
+        try:
+            return int(m.group(1))
+        except ValueError:
+            pass
+    return None
+
+
+def _failure_lines_out_of_span(
+    failures: list,
+    composed_ranges: list[tuple[int, int]],
+) -> tuple[bool, list[int]]:
+    """Whether every PARSEABLE failure line falls outside every unit's
+    composed range (S30-173's context-owned-failure detector).
+
+    Returns ``(out_of_span, lines)``: True only when at least one line
+    parsed AND none landed inside any range — a failure with no parseable
+    line is not evidence of anything (callers keep the legacy path for it).
+    """
+    lines: list[int] = []
+    for f in failures:
+        ln = _parse_failure_line(f)
+        if ln is not None:
+            lines.append(ln)
+    if not lines:
+        return False, []
+    for ln in lines:
+        for start, end in composed_ranges:
+            if start + 1 <= ln <= end + 1:
+                return False, lines
+    return True, lines
+
+
 def _attribute_whole_file_failure(
-    failures: list, units: list[ConflictUnit]
+    failures: list, units: list[ConflictUnit],
+    composed_ranges: list[tuple[int, int, int]] | None = None,
 ) -> int:
     """Pick the index of the unit most likely at fault for a whole-file failure.
 
@@ -3673,45 +3848,35 @@ def _attribute_whole_file_failure(
     imbalance line; the syntax check records new-error lines) FIRST — this is
     precise. Falls back to regex-parsing the message string ("line N") for older
     failure shapes (Python SyntaxErrors). When no line is available or no span
-    contains it, the LAST unit is chosen — a heuristic that juxtaposition errors
-    tend to surface where splices meet.
+    contains it, returns -1 (the caller decides; legacy mode maps it back to
+    the last unit).
+
+    S30-173: when ``composed_ranges`` is provided (each unit's occupied range
+    in the COMPOSED buffer, from ``splice_all_resolutions_with_ranges``),
+    containment is tested against THOSE instead of ``u.marker_span``. The
+    error line arrives in composed coordinates; a splice that shrinks a block
+    shifts surrounding context into the old span's coordinate range, making a
+    context-owned failure look unit-owned (duckdb-0099: error at composed line
+    23 — outside the 2-line merge's range [19,20] but inside the marker span
+    [19,24] — sent the repair loop re-asking a unit that could never fix it).
     """
     if not units:
         return 0
-    import re
 
     for f in failures:
-        line: int | None = None
-        # Prefer the structured line in detail (precise — set by the splice-
-        # coherence gate and the syntax check's diagnostic delta).
-        detail = getattr(f, "detail", {}) or {}
-        if isinstance(detail.get("brace_imbalance_line"), int):
-            line = detail["brace_imbalance_line"]
-        elif isinstance(detail.get("preprocessor_imbalance_line"), int):
-            line = detail["preprocessor_imbalance_line"]
-        elif isinstance(detail.get("lines"), list) and detail["lines"]:
-            line = detail["lines"][0]
-        # Fall back to regex on the message (Python SyntaxError "line N").
-        if line is None:
-            msg = getattr(f, "message", "") or ""
-            m = re.search(r"line\s+(\d+)", msg)
-            if m:
-                try:
-                    line = int(m.group(1))
-                except ValueError:
-                    pass
-        # Also parse gcc/clang error format: "file:line:col: error:"
-        if line is None:
-            msg = getattr(f, "message", "") or ""
-            m = re.search(r":(\d+):\d+:\s*(?:error|fatal error):", msg)
-            if m:
-                try:
-                    line = int(m.group(1))
-                except ValueError:
-                    pass
+        line = _parse_failure_line(f)
         if line is None:
             continue
-        # marker_span is 0-based [start, end]; the error line is 1-based.
+        # Containment: composed ranges when the caller provided them (the
+        # error line's true coordinate space), else the marker spans. Both
+        # are 0-based inclusive [start, end]; the error line is 1-based.
+        # composed_ranges is indexed like ``units`` (both derive from the
+        # accepted list order at the single call site).
+        if composed_ranges is not None:
+            for i, (start, end) in enumerate(composed_ranges):
+                if start + 1 <= line <= end + 1:
+                    return i
+            continue
         for i, u in enumerate(units):
             if u.marker_span is None:
                 continue
@@ -3790,18 +3955,24 @@ def _splice_context_snippet(
             ((i, u) for i, (u, _) in enumerate(accepted) if u.marker_span is not None),
             key=lambda t: t[1].marker_span[0],
         )
-        # Build the post-splice line ranges by simulating the splice shift.
+        # Post-splice line ranges via the shared splice-with-ranges helper
+        # (S30-173's one source of truth for composed-coordinate ranges).
         splice_ranges: list[tuple[int, int, int]] = []  # (orig_idx, spliced_start, spliced_end)
-        shift = 0
-        for orig_i, u in indexed:
-            s, e = u.marker_span
-            cand = accepted[orig_i][1]
-            txt_lines = len(cand.resolved_text.split("\n")) if cand.resolved_text else 0
-            block_orig = e - s + 1
-            sp_start = s + shift
-            sp_end = sp_start + txt_lines - 1
-            splice_ranges.append((orig_i, sp_start, sp_end))
-            shift += txt_lines - block_orig
+        try:
+            from capybase.adapters.parsers import (
+                splice_all_resolutions_with_ranges as _splice_ranges_fn,
+            )
+            _rng_text, _rng_entries = _splice_ranges_fn(
+                original,
+                [(u.marker_span, accepted[orig_i][1].resolved_text or "")
+                 for orig_i, u in indexed],
+            )
+            splice_ranges = [
+                (orig_i, rng[0], rng[1])
+                for (orig_i, _u), (_span, rng) in zip(indexed, _rng_entries)
+            ]
+        except Exception:  # noqa: BLE001 — widening is best-effort
+            splice_ranges = []
         # Find the unit whose spliced range contains the error line (1-based),
         # and the adjacent unit (the one whose range ends just before or starts
         # just after). Widen to span both.
@@ -16180,6 +16351,129 @@ class Orchestrator:
         if evd and evd.get("vote") in ("current", "replayed"):
             unit.structural_metadata["era_file_note"] = _file_era_note(evd)
 
+    def _try_context_merge(
+        self, path, language, original, units, accepted, buffer,
+        file_validation, wall_deadline=None,
+    ):
+        """S30-175b: THE CONTEXT-MERGE LEG — ONE file-scope model merge
+        when the failure is CONTEXT-OWNED.
+
+        Eligibility: the S30-173 latch (`_context_owned_failure` — every
+        parseable failure line fell outside every unit's composed range:
+        the auto-merged context itself is wrong for this merge, and no
+        span-confined resolution can fix it; duckdb-0099 burned five model
+        draws on a unit that provably could not own the fix). Called at
+        the post-repair-exhaustion seam after the deterministic doors.
+
+        ONE ``raw_complete`` call (no self-consistency — a single
+        gate-judged hypothesis, the S30-151a doctrine); the merged file
+        must be marker-free and PASS ``verify_file`` (the full real gate)
+        to land, as a whole-file unit with provenance
+        ``model_context_merge`` (the scaffold floor exempts that class —
+        a build-passed model merge is judged by the build, not the
+        wholesale-take floor). Latched once per path per session.
+
+        Returns ``(accepted, buffer)`` on a landing (the caller writes +
+        stages), None on decline (journaled either way).
+        """
+        tried = getattr(self, "_context_merge_tried", None)
+        if tried is None:
+            tried = set()
+            self._context_merge_tried = tried
+        if path in tried:
+            return None
+        if path not in getattr(self, "_context_owned_failure", set()):
+            return None
+        tried.add(path)
+        # The deadline check the house pattern requires around exhaustion-
+        # tail model calls: an unbounded raw_complete past the file's wall
+        # would let the last door eat the case budget.
+        if wall_deadline is not None:
+            import time as _cm_time
+            if _cm_time.monotonic() >= wall_deadline:
+                self.journal.emit(
+                    "context_merge_declined",
+                    {"path": path, "reason": "wall deadline exhausted"})
+                return None
+        self.journal.emit(
+            "pipeline_mechanism",
+            {"stage": "post_repair_exhaustion", "mechanism": "context_merge",
+             "status": "engaged", "path": path},
+            step_index=self.step, path=path,
+        )
+        try:
+            sides, base_text = self._micro_stage_sides(path)
+            if not sides or not (sides.get("current", "").strip()
+                                 and sides.get("replayed", "").strip()):
+                self.journal.emit(
+                    "context_merge_declined",
+                    {"path": path, "reason": "sides unavailable"})
+                return None
+            failures = (
+                file_validation.hard_failures
+                if file_validation is not None and file_validation.hard_failures
+                else getattr(self, "_context_owned_failures", {}).get(
+                    path, []))
+            prompt = _context_merge_prompt(
+                path, language, base_text or "", sides, buffer or "",
+                failures)
+            resp = self.resolution_engine.raw_complete(
+                prompt, json_mode=False,
+                max_tokens=max(
+                    4096, self.resolution_engine.config.max_tokens))
+            merged = (resp.text if hasattr(resp, "text") else str(resp)
+                      ).strip()
+            if (not merged
+                    or any(m in merged for m in (
+                        "<<<<<<<", "=======", ">>>>>>>"))):
+                self.journal.emit(
+                    "context_merge_declined",
+                    {"path": path,
+                     "reason": "empty or marker-bearing response"})
+                return None
+            check = self.verification.verify_file(
+                path, language,
+                original or (units[0].original_worktree_text
+                             if units else "") or "",
+                [], repo_root=str(self.git.repo), whole_text=merged)
+            if not check.passed:
+                self.journal.emit(
+                    "context_merge_declined",
+                    {"path": path, "reason": "build failed",
+                     "hard_failures": [
+                         str(f.message)[:120]
+                         for f in check.hard_failures[:3]]})
+                return None
+            unit = units[0].model_copy(update={
+                "unit_id": f"{path}:context_merge",
+                "unit_kind": "whole_file",
+                "marker_span": None,
+            })
+            cand = CandidateResolution(
+                candidate_id=f"{path}:context_merge",
+                unit_id=unit.unit_id,
+                model_name="context_merge",
+                resolved_text=merged,
+                prompt_version="context_merge_v1",
+                provenance="model_context_merge",
+                self_reported_confidence=0.0,
+                explanation=(
+                    "S30-175b context merge: the failure was context-owned "
+                    "(outside every unit span); one file-scope model merge, "
+                    "build-verified"),
+            )
+            self.journal.emit(
+                "context_merge_applied",
+                {"path": path, "bytes": len(merged)},
+                step_index=self.step, path=path,
+            )
+            return [(unit, cand)], merged
+        except Exception as exc:  # noqa: BLE001 — the leg never breaks escalation
+            self.journal.emit(
+                "context_merge_declined",
+                {"path": path, "reason": f"error: {exc}"[:160]})
+            return None
+
     def _try_zero_resolution_round(
         self, path, accepted, original, file_validation, wall_deadline,
     ):
@@ -18688,6 +18982,34 @@ class Orchestrator:
                                     self._write_and_stage(
                                         path, buffer, result, accepted=accepted)
                                     continue
+                        # S30-175b: THE CONTEXT-MERGE LEG — after every
+                        # deterministic door (tier-1, compile-clean, the
+                        # rescue, the tier-2 ballot, churn fallback) has
+                        # declined, and only when the S30-173 latch says
+                        # the failure is CONTEXT-OWNED (the auto-merged
+                        # context itself is wrong; no span-confined
+                        # resolution can fix it): ONE file-scope model
+                        # merge, build-verified, landed like a takeover.
+                        _cm = None
+                        try:
+                            _cm = self._try_context_merge(
+                                path, language, original, units, accepted,
+                                buffer, file_validation,
+                                wall_deadline=_file_wall_deadline)
+                        except Exception:  # noqa: BLE001 — last door, never breaks
+                            _cm = None
+                        if _cm is not None:
+                            _cm_accepted, _cm_buffer = _cm
+                            accepted = _cm_accepted
+                            accepted_by_path[path] = accepted
+                            buffer = _cm_buffer
+                            if not hasattr(self, "_takeover_landed_paths"):
+                                self._takeover_landed_paths = {}
+                            self._takeover_landed_paths[path] = (
+                                "context_merge")
+                            self._write_and_stage(
+                                path, buffer, result, accepted=accepted)
+                            continue
                         # S30-161c: THE ZERO-RESOLUTION FILE ROUND — the
                         # defer-to-ladder precedent's file-level twin. When
                         # EVERY unit resolved deterministically and the
@@ -20742,13 +21064,60 @@ class Orchestrator:
         Execution-driven whole-file CEGIS: the file-level failures
         (cross-unit syntax errors, etc.) are fed back to the unit whose
         resolution most plausibly caused them. Attribution is by error-line
-        containment in the unit's marker_span (parsed from the failure message
-        when possible); if no unit's span contains the line, the LAST unit is
-        re-resolved (a heuristic — juxtaposition errors tend to surface where
-        the splices meet). Returns the updated accepted list, or None if the
-        attributed unit could not be re-resolved (it escalated).
+        containment — in COMPOSED coordinates when available (S30-173: the
+        ranges `splice_all_resolutions_with_ranges` computes; a splice that
+        shrinks a block shifts context into the old span's coordinate range),
+        else the marker spans. When no unit contains the line, -1 returns
+        and the caller decides (tiered mode skips the model re-resolve;
+        legacy mode falls back to the last unit). Returns the updated
+        accepted list, or None if the attributed unit could not be
+        re-resolved (it escalated).
         """
-        fault_idx = _attribute_whole_file_failure(failures, [u for u, _ in accepted])
+        fault_idx = _attribute_whole_file_failure(
+            failures, [u for u, _ in accepted])
+        # S30-173: re-attribute in COMPOSED coordinates — the error line's
+        # true space. A splice that shrinks a block shifts the surrounding
+        # context into the old span's coordinate range, making a context-
+        # owned failure look unit-owned (duckdb-0099: the failing context
+        # line landed INSIDE the old marker span but OUTSIDE the 2-line
+        # merge's composed range — the repair loop then re-asked a unit that
+        # could never fix it). Also latches the context-owned fact for the
+        # post-repair-exhaustion context-merge leg (S30-175b).
+        _composed_ranges: list[tuple[int, int]] | None = None
+        try:
+            from capybase.adapters.parsers import (
+                splice_all_resolutions_with_ranges,
+            )
+            if all(u.marker_span is not None for u, _ in accepted):
+                _cr_text, _cr_entries = splice_all_resolutions_with_ranges(
+                    original,
+                    [(u.marker_span, c.resolved_text or "")
+                     for u, c in accepted],
+                )
+                _composed_ranges = [r for _span, r in _cr_entries]
+                fault_idx = _attribute_whole_file_failure(
+                    failures, [u for u, _ in accepted], _composed_ranges)
+        except Exception:  # noqa: BLE001 — bad spans keep legacy attribution
+            _composed_ranges = None
+        _context_owned = False
+        _oos_lines: list[int] = []
+        if _composed_ranges:
+            _context_owned, _oos_lines = _failure_lines_out_of_span(
+                failures, _composed_ranges)
+            if _context_owned:
+                if not hasattr(self, "_context_owned_failure"):
+                    self._context_owned_failure: set[str] = set()
+                self._context_owned_failure.add(path)
+                if not hasattr(self, "_context_owned_failures"):
+                    self._context_owned_failures: dict[str, list] = {}
+                self._context_owned_failures[path] = list(failures)
+                self.journal.emit(
+                    "context_failure_detected",
+                    {"path": path,
+                     "error_lines": _oos_lines[:5],
+                     "unit_composed_ranges": _composed_ranges[:6]},
+                    step_index=self.step, path=path,
+                )
 
         # S27-extend-21 (the dead-rung fix): the deterministic rungs below
         # reference ``units`` and ``language`` — NEITHER was defined in this
@@ -21027,7 +21396,7 @@ class Orchestrator:
             if (not _is_pp_failure and not _is_build_test
                     and not _is_undeclared
                     and not deterministic_only and _tiered_active
-                    and len(accepted) > 1):
+                    and (len(accepted) > 1 or _context_owned)):
                 # S27-extend-21 (F4 wiring): this skip used to `return None`
                 # immediately — shadowing the side-pick/storage-class/other
                 # deterministic rungs below for exactly the class they can
@@ -21035,9 +21404,23 @@ class Orchestrator:
                 # wholesale splice resolves). The comment's contract ("the
                 # deterministic beam still runs") now holds: gate the MODEL
                 # re-resolve instead of the whole beam.
+                # S30-173: the composed-coordinate cause also fires on
+                # SINGLE-unit files — the old len>1 bar let a context-owned
+                # failure on a one-unit file re-ask the only unit forever.
+                # The pp/build-test/undeclared exemptions above stay
+                # authoritative (D5/D5b: those classes the unit CAN fix).
                 self.journal.emit(
                     "whole_file_repair_skipped",
-                    {"reason": "fault attribution: error outside all unit spans (tiered mode) — model re-resolve only; deterministic rungs still run"},
+                    {"reason": (
+                        "fault attribution: error outside all unit spans "
+                        "(composed coordinates, context-owned) — model "
+                        "re-resolve only; deterministic rungs still run"
+                        if _context_owned else
+                        "fault attribution: error outside all unit spans "
+                        "(tiered mode) — model re-resolve only; "
+                        "deterministic rungs still run"),
+                     "error_lines": (_oos_lines[:5] if _context_owned
+                                     else None)},
                     step_index=self.step, path=path,
                 )
                 _skip_model_re_resolve = True
@@ -28359,21 +28742,65 @@ class Orchestrator:
             getattr(c, "model_name", "") in (
                 "deletion_respect_swap", "deletion_respect_prune")
             for _u, c in accepted)
+        # S30-175b: FULL EXEMPTION for the context-merge landing — a
+        # model_context_merge candidate is a build-PASSED model merge whose
+        # PURPOSE is adjusting auto-merged lines outside the markers (the
+        # floor's baseline includes exactly those lines, so the floor
+        # structurally cannot judge it; the build + both-sides prompts are
+        # the authority). Journaled — an exemption must never be silent.
+        _context_merge = bool(accepted) and all(
+            str(getattr(c, "provenance", "") or "") == "model_context_merge"
+            for _u, c in accepted)
         _designed_take = bool(accepted) and all(
             str(getattr(c, "provenance", "") or "").startswith(
                 "deterministic_source")
             for _u, c in accepted)
         _floor_bar = (
-            None if _all_drs
+            None if _all_drs or _context_merge
             else 0.20 if _designed_take else 0.90)
-        if accepted and _floor_bar is not None:
+        if accepted and (_floor_bar is not None or _context_merge):
             try:
                 from capybase.merge_intent import scaffold_presence
                 _share = scaffold_presence(
                     accepted[0][0].original_worktree_text, buffer)
             except Exception:  # noqa: BLE001 — the floor never blocks on infra
                 _share = None
-            if _share is not None and _share < _floor_bar:
+            if _context_merge:
+                self.journal.emit(
+                    "scaffold_floor_exempt",
+                    {"check": "scaffold_floor",
+                     "provenance": "model_context_merge",
+                     "share": (round(_share, 4)
+                               if _share is not None else None),
+                     "path": path},
+                    step_index=self.step, path=path)
+            elif _share is not None and _share < _floor_bar:
+                # S30-175b: THE FLOORED-TAKEOVER SEAM — when the refused
+                # buffer is a whole-side take and the failure was
+                # CONTEXT-OWNED, the context-merge leg gets its one shot
+                # HERE: the takeover's landing `continue`s past the
+                # exhaustion seat, so a floored take (duckdb-0099 re-run:
+                # the current side compiled, the floor refused it, the
+                # escalation stood with the leg never consulted) is this
+                # branch's to serve. A build-passed model merge re-stages
+                # (the exemption above now applies); a decline keeps this
+                # honest escalation untouched.
+                if path in getattr(self, "_context_owned_failure", set()):
+                    _cm = None
+                    try:
+                        _cm = self._try_context_merge(
+                            path,
+                            getattr(accepted[0][0], "language", None),
+                            (accepted[0][0].original_worktree_text or ""),
+                            [accepted[0][0]], accepted, buffer, None)
+                    except Exception:  # noqa: BLE001 — never break the floor
+                        _cm = None
+                    if _cm is not None:
+                        _cm_accepted, _cm_buffer = _cm
+                        self._write_and_stage(
+                            path, _cm_buffer, result,
+                            accepted=_cm_accepted)
+                        return
                 _trips = getattr(self, "_scaffold_floor_trips", None)
                 if _trips is None:
                     _trips = set()

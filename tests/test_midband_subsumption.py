@@ -591,3 +591,53 @@ def test_unparseable_whole_side_pick_proceeds_with_the_take():
     out = orch._try_true_side_portfolio(
         "f.c", "c", _CUR, _units(), phase1_fast_path=True)
     assert out is not None
+
+
+# ---------------------------------------------------------------------------
+# S30-175a: delta-containment evidence (prusaslicer-0036 — the loser's
+# orthogonal additions were invisible to a completeness-framed question)
+# ---------------------------------------------------------------------------
+
+
+def test_loser_absent_lines_finds_the_0036_shape():
+    from capybase.orchestrator import _loser_absent_lines
+    base = "int main() {\n    setup();\n    return 0;\n}\n"
+    winner = (
+        "int main() {\n    log_init();\n    platform_detect();\n"
+        "    setup();\n    return 0;\n}\n")           # the rewrite
+    loser = (
+        "int main() {\n    setup();\n    init_paths();\n"
+        "    return 0;\n}\n")                          # the orthogonal refactor
+    absent = _loser_absent_lines(winner, loser, base)
+    assert absent == ["    init_paths();"]
+
+
+def test_loser_absent_lines_empty_when_subsumed():
+    from capybase.orchestrator import _loser_absent_lines
+    base = "int a;\n"
+    winner = "int a;\nint b;\n"
+    loser = "int a;\nint b;\n"  # loser's additions all present in winner
+    assert _loser_absent_lines(winner, loser, base) == []
+    # Blank additions never count as evidence.
+    assert _loser_absent_lines("x\n", "x\n\n\n", "x\n") == []
+
+
+def test_subsumption_prompt_renders_delta_evidence_when_present():
+    base = "int a;\nint b;\n"
+    winner = "int a;\nint b2;\n"                      # rewrite
+    loser = "int a;\nint b;\nint init_paths();\n"     # adds an absent line
+    p = _subsumption_adjudication_prompt(
+        "f.c", "c", base, "current", winner, loser)
+    assert "ADDED 1 line(s) vs BASE that appear NOWHERE" in p
+    assert "+ int init_paths();" in p
+    assert "must survive the merge" in p
+
+
+def test_subsumption_prompt_byte_identical_when_subsumed():
+    base = "int a;\n"
+    winner = "int a;\nint b;\n"
+    loser = "int a;\nint b;\n"
+    p = _subsumption_adjudication_prompt(
+        "f.c", "c", base, "current", winner, loser)
+    assert "NOWHERE in" not in p
+    assert "Deterministic evidence" not in p

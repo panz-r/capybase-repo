@@ -19,7 +19,7 @@ import re
 import os
 import shutil
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import ast
 from typing import Iterator, Protocol, runtime_checkable
@@ -4578,6 +4578,9 @@ class _StandaloneSyntaxValidator:
                 ctx.candidate.resolved_text,
             )
             spliced = _blank_markers(spliced, ctx.unit.language)
+        # S30-174: expose the spliced text to subclass stage-2 hooks (the
+        # per-unit real-TU semantics check needs exactly this buffer).
+        self._last_spliced = spliced
         if self._check_braces and not _braces_balanced(spliced, ctx.unit.language):
             return VerificationCheckResult(
                 name=self.name, passed=True,
@@ -4959,7 +4962,62 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
         self._strict_semantic = (
             getattr(ctx.candidate, "model_name", "") == "source_portfolio"
         )
-        return super().verify(ctx)
+        result = super().verify(ctx)
+        # S30-174 STAGE 2 — real-TU semantics, run only when stage 1 (the
+        # cheap no-includes -fsyntax-only) RAN and did not hard-fail: the
+        # ~15ms pass cannot see the cross-line API class (duckdb-0099: two
+        # candidates "passed" in 13-21ms — missing project headers all hit
+        # the defer list — that fail the real TU with
+        # ``no match for 'operator='``). When compile_commands offers a
+        # route (the file's own entry, or the unity TU that includes it),
+        # an error attributed to the candidate's own file FAILS the unit
+        # candidate with the real gcc message (so unit retries see it);
+        # no route / other-path errors / include-resolution death keep the
+        # stage-1 verdict byte-identically.
+        repo_root = getattr(ctx, "repo_root", "") or getattr(
+            ctx.config, "repo_root", "") or ""
+        # The excuse doctrine outranks stage 2: an EXCUSED failure (every
+        # error line the blanked baseline already had — sqlite-0039's lemon
+        # templates, tikv's era syntax) is the file's pre-existing shape,
+        # not the candidate's; re-litigating it with real semantics would
+        # hard-fail every candidate on such files (the errors ARE in our
+        # file's pristine region).
+        if (repo_root
+                and result.features.get(self._feature_key) is True
+                and getattr(result, "passed", True)
+                and not result.features.get(
+                    "syntax_excused_preexisting")):
+            spliced = getattr(self, "_last_spliced", "")
+            try:
+                stage2 = _real_semantics_check(
+                    repo_root, self._unit_path, spliced,
+                    ctx.unit.language)
+            except Exception:  # noqa: BLE001 — never crash the unit gate
+                stage2 = None
+            if stage2 is not None:
+                route, failed, message = stage2
+                if failed:
+                    return VerificationCheckResult(
+                        name=self.name,
+                        passed=False,
+                        severity="error",
+                        message=(
+                            f"real-TU semantics ({route}): {message}"),
+                        detail={"diagnostic": message,
+                                "ccs_real_semantics": route},
+                        features={
+                            **result.features,
+                            "ccs_real_semantics": route,
+                            "ccs_real_error": True,
+                        },
+                    )
+                return replace(
+                    result, features={
+                        **result.features,
+                        "ccs_real_semantics": route,
+                        "ccs_real_error": False,
+                    })
+        return result
 
     def _ccs_compile_flags(self, cfg: object) -> tuple[str, str, float]:
         """(std, suffix, timeout) the unit compiles under — shared by the
@@ -4982,13 +5040,13 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
 
     def _compile(self, spliced: str, tool: str, cfg: object) -> tuple[bool, str]:
         std, suffix, timeout = self._ccs_compile_flags(cfg)
-        # Include paths: the per-unit Phase A gate doesn't have access to the
-        # repo root (only Phase B verify_file does). Headers compile without
-        # include paths — the semantic-error filter defers "unknown type name"
-        # as non-resolution errors. Only genuine parse errors surface as hard
-        # failures, which is the primary goal. Include-path resolution for
-        # headers is a future improvement (requires threading repo_root
-        # through VerificationContext).
+        # Stage 1 is deliberately include-less (fast, parse-level): headers
+        # compile without project include paths and every semantic pattern
+        # hits the _is_resolution_error defer list. The REAL semantics live
+        # in stage 2 (verify's _real_semantics_check) — repo_root IS
+        # available per-unit via VerificationContext (S30-174 corrected the
+        # stale claim that it wasn't); when compile_commands offers a route,
+        # stage 2 sees the cross-line API class this pass cannot.
         return _compile_ccs(
             spliced, cc_path=tool, std=std, suffix=suffix,
             timeout=timeout,
@@ -6321,6 +6379,97 @@ def _cc_include_resolution_failure(stderr: str) -> bool:
     )
 
 
+def _cc_run_adapted(
+    cmd: str, directory: str, source_text: str, suffix: str,
+    repo_root: str, *, timeout: int = 30, tmp_dir: str | None = None,
+):
+    """Run a compile_commands entry's command against REPLACEMENT source
+    text: the entry's source argument becomes a tmp file holding
+    ``source_text``, ``-o`` products are dropped, ``-fsyntax-only`` is
+    appended, relative include flags are absolutized against the entry's
+    ``directory``, and the run uses that directory as cwd.
+
+    ``tmp_dir`` places the replacement file in a SIBLING directory of the
+    original source (the unity route: a substituted TU's OTHER relative
+    ``#include "../../../../src/..."`` lines only resolve from the TU's own
+    directory — a /tmp placement kills them as include-resolution failures).
+
+    Returns ``(returncode, stderr, tmp_path)`` or None when the command
+    could not be adapted. The tmp file is removed on exit (the path is
+    returned so callers can attribute diagnostics to OUR replacement file
+    — errors from OTHER paths are not the candidate's). Shared by the
+    whole-file fast path (``_try_compile_commands``) and the per-unit
+    real-semantics stage (S30-174) so the two never drift on flag
+    adaptation.
+    """
+    import shlex as _shlex_cc
+    import subprocess as _sp_cc
+    import tempfile as _tf_cc
+    try:
+        parts = _shlex_cc.split(cmd)
+        if not parts:
+            return None
+        with _tf_cc.NamedTemporaryFile(
+                suffix=suffix, delete=False, mode="w",
+                dir=tmp_dir) as tmp:
+            tmp.write(source_text)
+            tmp_path = tmp.name
+        try:
+            # Build new command: compiler + flags (minus old source) + -fsyntax-only + tmp
+            old_source = None
+            for p in parts[1:]:
+                if p.endswith((".c", ".cpp", ".cc", ".cxx", ".C", ".mm")):
+                    old_source = p
+                    break
+            flags = [p for p in parts[1:] if p != old_source]
+            # Replace -o output.o with nothing (syntax-only doesn't produce
+            # output). S30-174 fix: the -o ARGUMENT is dropped outright —
+            # the pair-handling below used to absolutize-and-KEEP it (the
+            # -I <rel> branch's shape), re-adding the .o as a bare input;
+            # with -fsyntax-only that dies as "linker input file not found"
+            # (duckdb's relative -o pairs) and false-fails clean candidates.
+            clean_flags = []
+            drop_next = False
+            skip_next = False
+            abs_dir = Path(directory).resolve()
+            for f in flags:
+                if drop_next:
+                    drop_next = False
+                    continue
+                if skip_next:
+                    skip_next = False
+                    # -I <rel> / -isystem <rel> (separate-argument form):
+                    # absolutize against the entry directory.
+                    clean_flags.append(_cc_abs_path(f, abs_dir))
+                    continue
+                if f == "-o":
+                    drop_next = True
+                    continue
+                if f.startswith("-o"):
+                    continue
+                if f == "-I" or f == "-isystem":
+                    clean_flags.append(f)
+                    skip_next = True
+                    continue
+                if f.startswith("-I") and len(f) > 2 and not os.path.isabs(f[2:]):
+                    clean_flags.append("-I" + str(_cc_abs_path(f[2:], abs_dir)))
+                    continue
+                if f.startswith("-isystem") and len(f) > 8 and not os.path.isabs(f[8:]):
+                    clean_flags.append("-isystem" + str(_cc_abs_path(f[8:], abs_dir)))
+                    continue
+                clean_flags.append(f)
+            new_cmd = [parts[0]] + clean_flags + ["-fsyntax-only", tmp_path]
+            proc = _sp_cc.run(
+                new_cmd, capture_output=True, text=True, timeout=timeout,
+                cwd=directory if Path(directory).is_dir() else str(repo_root),
+            )
+            return proc.returncode, (proc.stderr or ""), tmp_path
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _try_compile_commands(
     repo_root: str, path: str, source_text: str, language: str | None,
 ) -> tuple[bool, str] | None:
@@ -6346,72 +6495,20 @@ def _try_compile_commands(
     if not entry:
         return None
     cmd, directory = entry
-    import shlex as _shlex_cc
-    import subprocess as _sp_cc
-    import tempfile as _tf_cc
-    try:
-        parts = _shlex_cc.split(cmd)
-        if not parts:
-            return None
-        # The compiler is the first token; flags follow. Find the source file
-        # in the arguments and replace it with our temp file.
-        suffix = ".cpp" if is_cpp(language) else ".c"
-        with _tf_cc.NamedTemporaryFile(suffix=suffix, delete=False, mode="w") as tmp:
-            tmp.write(source_text)
-            tmp_path = tmp.name
-        try:
-            # Build new command: compiler + flags (minus old source) + -fsyntax-only + tmp
-            old_source = None
-            for p in parts[1:]:
-                if p.endswith((".c", ".cpp", ".cc", ".cxx", ".C", ".mm")):
-                    old_source = p
-                    break
-            flags = [p for p in parts[1:] if p != old_source]
-            # Replace -o output.o with nothing (syntax-only doesn't produce output)
-            clean_flags = []
-            skip_next = False
-            abs_dir = Path(directory).resolve()
-            for f in flags:
-                if skip_next:
-                    skip_next = False
-                    # -I <rel> / -isystem <rel> (separate-argument form):
-                    # absolutize against the entry directory.
-                    clean_flags.append(_cc_abs_path(f, abs_dir))
-                    continue
-                if f == "-o":
-                    skip_next = True
-                    continue
-                if f.startswith("-o"):
-                    continue
-                if f == "-I" or f == "-isystem":
-                    clean_flags.append(f)
-                    skip_next = True
-                    continue
-                if f.startswith("-I") and len(f) > 2 and not os.path.isabs(f[2:]):
-                    clean_flags.append("-I" + str(_cc_abs_path(f[2:], abs_dir)))
-                    continue
-                if f.startswith("-isystem") and len(f) > 8 and not os.path.isabs(f[8:]):
-                    clean_flags.append("-isystem" + str(_cc_abs_path(f[8:], abs_dir)))
-                    continue
-                clean_flags.append(f)
-            new_cmd = [parts[0]] + clean_flags + ["-fsyntax-only", tmp_path]
-            proc = _sp_cc.run(
-                new_cmd, capture_output=True, text=True, timeout=30,
-                cwd=directory if Path(directory).is_dir() else str(repo_root),
-            )
-            if proc.returncode == 0:
-                return True, "compile_commands.json: syntax OK"
-            err = (proc.stderr or "").strip()
-            if _cc_include_resolution_failure(err):
-                # The adapted flags couldn't resolve includes — the check
-                # mis-ran. Fall through to the build branch rather than
-                # reporting a false syntax failure.
-                return None
-            return False, err.split("\n")[0] if err else "compile_commands.json: failed"
-        finally:
-            Path(tmp_path).unlink(missing_ok=True)
-    except Exception:  # noqa: BLE001
+    suffix = ".cpp" if is_cpp(language) else ".c"
+    ran = _cc_run_adapted(cmd, directory, source_text, suffix, repo_root)
+    if ran is None:
         return None
+    rc, stderr, _tmp_path = ran
+    if rc == 0:
+        return True, "compile_commands.json: syntax OK"
+    err = stderr.strip()
+    if _cc_include_resolution_failure(err):
+        # The adapted flags couldn't resolve includes — the check
+        # mis-ran. Fall through to the build branch rather than
+        # reporting a false syntax failure.
+        return None
+    return False, err.split("\n")[0] if err else "compile_commands.json: failed"
 
 
 def _cc_abs_path(p: str, base: Path) -> str:
@@ -6419,6 +6516,226 @@ def _cc_abs_path(p: str, base: Path) -> str:
     if os.path.isabs(p) or p.startswith("-"):
         return p
     return str((base / p).resolve())
+
+
+_UNITY_MAP_CACHE: dict[str, dict[str, tuple[str, str, str, str]]] = {}
+_CC_REAL_CACHE: dict[tuple[str, str, str], tuple[bool, str]] = {}
+
+
+def _load_unity_map(repo_root: str) -> dict[str, tuple[str, str, str, str]]:
+    """Map source files that have NO compile_commands entry of their own to
+    the generated UNITY TU that includes them (S30-174).
+
+    Unity builds (duckdb's ``ub_duckdb_*.cpp``) compile many sources inside
+    one TU; the source never appears as a compile_commands ``file``. For
+    each generated TU under the build dir, read it and index every
+    ``#include "...<source>"`` line by its repo-relative resolved target:
+    ``rel_source -> (command, directory, include_line, tu_abs_path)``. A
+    source claimed by two different TUs is dropped (ambiguous — never
+    guess). Lookup is by EXACT path (basename fuzziness collides across
+    dirs — duckdb has two matcher.cpp).
+
+    Cached per repo_root. Empty dict when nothing mapped (no compile db,
+    no unity TUs, or read errors — all fall back to the legacy defer).
+    """
+    if repo_root in _UNITY_MAP_CACHE:
+        return _UNITY_MAP_CACHE[repo_root]
+    mapping: dict[str, tuple[str, str, str, str]] = {}
+    ambiguous: set[str] = set()
+    try:
+        import json as _json_unity
+        root = Path(repo_root).resolve()
+        cc_path = None
+        for cand in (root / "compile_commands.json",
+                     root / "build" / "compile_commands.json"):
+            if cand.exists():
+                cc_path = cand
+                break
+        if cc_path is None:
+            _UNITY_MAP_CACHE[repo_root] = {}
+            return {}
+        entries = _json_unity.loads(cc_path.read_text(encoding="utf-8"))
+        for entry in entries:
+            f = entry.get("file", "") or ""
+            cmd = entry.get("command") or entry.get("arguments")
+            if isinstance(cmd, list):
+                cmd = " ".join(cmd)
+            if not f or not cmd:
+                continue
+            # Only generated TUs under the build dir unity-include sources.
+            f_path = Path(f)
+            f_abs = f_path if f_path.is_absolute() else (root / f_path)
+            try:
+                f_abs = f_abs.resolve()
+                rel_tu = str(f_abs.relative_to(root))
+            except (ValueError, OSError):
+                continue
+            if not rel_tu.startswith("build/"):
+                continue
+            if f_abs.suffix not in (".cpp", ".cxx", ".cc", ".C"):
+                continue
+            try:
+                tu_text = f_abs.read_text(
+                    encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            directory = entry.get("directory", "") or str(repo_root)
+            for line in tu_text.split("\n"):
+                stripped = line.strip()
+                if not (stripped.startswith("#include") and '"' in stripped):
+                    continue
+                target = stripped.split('"')[1]
+                if not target.endswith((".c", ".cpp", ".cc", ".cxx", ".C")):
+                    continue  # unity includes SOURCES, not headers
+                inc_abs = Path(target) if os.path.isabs(target) else (
+                    f_abs.parent / target)
+                try:
+                    rel_src = str(
+                        inc_abs.resolve().relative_to(root))
+                except (ValueError, OSError):
+                    continue
+                if rel_src == rel_tu:
+                    continue
+                if rel_src in mapping and mapping[rel_src][0] != cmd:
+                    ambiguous.add(rel_src)  # two TUs claim it — decline
+                    continue
+                mapping[rel_src] = (cmd, directory, line, str(f_abs))
+        for k in ambiguous:
+            mapping.pop(k, None)
+    except Exception:  # noqa: BLE001
+        mapping = {}
+    _UNITY_MAP_CACHE[repo_root] = mapping
+    return mapping
+
+
+def _unity_tu_substitute(tu_text: str, include_line: str,
+                         candidate_text: str) -> str | None:
+    """The unity TU with ``include_line``'s ``#include "...src"`` replaced by
+    the candidate text INLINED — a TU that compiles the candidate under the
+    TU's exact flags. None when the line appears zero times."""
+    if include_line not in tu_text:
+        return None
+    return tu_text.replace(include_line, candidate_text, 1)
+
+
+def _cc_own_file_verdict(rc: int, stderr: str,
+                         tmp_path: str | None = None) -> tuple[bool, str] | None:
+    """(failed, first_own_error) from an adapted run — failed only when a
+    diagnostic is attributed to our replacement file (the candidate's
+    own semantics). ``tmp_path`` (the replacement file's actual location —
+    /tmp for the direct route, the TU's build dir for the unity route)
+    is used when provided; otherwise the /tmp heuristic recovers it from
+    the diagnostics. Errors in other paths (headers, sibling code) and
+    include-resolution death are not the candidate's fault → None."""
+    if rc == 0:
+        return (False, "")
+    err = (stderr or "").strip()
+    if _cc_include_resolution_failure(err):
+        return None  # check unavailable
+    own = None
+    for line in err.split("\n"):
+        m = re.match(r"^(\S+):(\d+):\d+:\s*(?:fatal )?error:", line)
+        if not m:
+            continue
+        f = m.group(1)
+        if tmp_path is not None:
+            if os.path.abspath(f) == os.path.abspath(tmp_path):
+                own = line
+                break
+            continue
+        if f.startswith(os.sep) and "tmp" in f.split(os.sep)[:3]:
+            own = line
+            break
+    if own is None:
+        return None
+    message = own.split("error:", 1)[-1].strip() or own.strip()
+    return (True, message)
+
+
+def _real_semantics_check(
+    repo_root: str, path: str, spliced_text: str, language: str | None,
+) -> tuple[str, bool, str] | None:
+    """S30-174: real-TU semantics for a per-unit C/C++ candidate.
+
+    Stage 2 of the unit gate, run after the cheap standalone pass: the
+    ~15ms no-includes ``-fsyntax-only`` cannot see the cross-line API class
+    (duckdb-0099: two candidates "passed" in 13-21ms that fail the real TU
+    with ``no match for 'operator='``).
+
+    Routes: ``direct`` (the file's own compile_commands entry) or ``unity``
+    (a generated unity TU includes it — the TU's command runs on a tmp
+    copy with the include line inlined to the candidate text). Lookups are
+    by exact repo-relative path (basename fuzziness collides across dirs).
+
+    Returns ``(route, failed, error_message)`` or None (no route available
+    — the caller keeps its legacy verdict byte-identically). ``failed`` is
+    True ONLY when an error is attributed to our replacement file.
+    """
+    if not repo_root or not spliced_text:
+        return None
+    cc = _load_compile_commands(repo_root)
+    if not cc:
+        return None
+    import hashlib as _hash_cc
+    text_hash = _hash_cc.sha256(
+        spliced_text.encode("utf-8")).hexdigest()[:16]
+    suffix = ".cpp" if is_cpp(language) else ".c"
+    # Route 1: the file's own entry.
+    entry = cc.get(path)
+    if entry is not None:
+        cmd, directory = entry
+        key = ("direct", path, text_hash)
+        if key in _CC_REAL_CACHE:
+            cached = _CC_REAL_CACHE[key]
+            return ("direct", cached[0], cached[1])
+        ran = _cc_run_adapted(cmd, directory, spliced_text, suffix, repo_root)
+        if ran is None:
+            return None
+        verdict = _cc_own_file_verdict(ran[0], ran[1], ran[2])
+        if verdict is None:
+            return None
+        _CC_REAL_CACHE[key] = verdict
+        return ("direct", verdict[0], verdict[1])
+    # Route 2: a unity TU includes the file.
+    unity = _load_unity_map(repo_root)
+    hit = unity.get(path)
+    if hit is None:
+        return None
+    cmd, directory, include_line, tu_path = hit
+    key = ("unity", path, text_hash)
+    if key in _CC_REAL_CACHE:
+        cached = _CC_REAL_CACHE[key]
+        return ("unity", cached[0], cached[1])
+    try:
+        tu_text = Path(tu_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    substituted = _unity_tu_substitute(tu_text, include_line, spliced_text)
+    if substituted is None:
+        return None
+    # The substituted TU is placed IN the real TU's directory: its other
+    # relative #include lines only resolve from there (a /tmp placement
+    # dies on the first sibling include — include-resolution failure).
+    ran = _cc_run_adapted(
+        cmd, directory, substituted, ".cpp", repo_root, timeout=60,
+        tmp_dir=str(Path(tu_path).parent))
+    if ran is None:
+        return None
+    rc, stderr, tmp_tu = ran
+    err = (stderr or "").strip()
+    if rc != 0 and _cc_include_resolution_failure(err):
+        return None  # check unavailable — keep the legacy verdict
+    # Only errors attributed to OUR tmp TU count: the substituted candidate
+    # text is inlined in it, while sibling #includes' diagnostics point at
+    # THEIR paths — a pre-existing sibling error is not the candidate's.
+    verdict = _cc_own_file_verdict(rc, stderr, tmp_tu)
+    if verdict is None:
+        # rc != 0 but nothing attributed to our TU (sibling pre-existing
+        # error) — not the candidate's; record the not-failed verdict.
+        _CC_REAL_CACHE[key] = (False, "")
+        return ("unity", False, "")
+    _CC_REAL_CACHE[key] = verdict
+    return ("unity", verdict[0], verdict[1])
 
 
 _CC_ERROR_LINE_RE = re.compile(r":(\d+):\d+:\s*(?:error|warning):")

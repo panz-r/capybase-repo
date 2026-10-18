@@ -1065,3 +1065,103 @@ def test_unit_gate_echo_rescue_no_echo_no_verify():
     assert calls == []
     assert not [e for e, _ in events if e == "boundary_echo_strip"]
 
+
+
+# ---------------------------------------------------------------------------
+# S30-173: composed-coordinate out-of-span attribution (duckdb-0099 — a
+# splice that shrinks a block shifts context into the old span's range,
+# making a context-owned failure look unit-owned)
+# ---------------------------------------------------------------------------
+
+
+class _Fail:
+    def __init__(self, message="", detail=None, validator="syntax"):
+        self.message = message
+        self.detail = detail or {}
+        self.validator = validator
+
+
+class _SpanUnit:
+    def __init__(self, marker_span):
+        self.marker_span = marker_span
+
+
+def test_splice_with_ranges_multi_unit_shift_arithmetic():
+    """The composed ranges: each resolution's occupied lines in the OUTPUT
+    text, in the caller's order — the shift arithmetic the snippet used to
+    duplicate."""
+    from capybase.adapters.parsers import splice_all_resolutions_with_ranges
+    original = (
+        "a\n" "M1\n" "M2\n" "M3\n" "b\n" "c\n" "N1\n" "N2\n" "d\n"
+    )
+    # Block 1 (lines 1-3) shrinks 3->1; block 2 (lines 6-7) grows 2->3.
+    text, entries = splice_all_resolutions_with_ranges(
+        original, [((6, 7), "x\ny\nz"), ((1, 3), "one")])
+    assert text == "a\none\nb\nc\nx\ny\nz\nd\n"
+    # Caller order preserved: entry[0] is the (6,7) resolution, whose
+    # composed range shifted UP by the 2-line shrink above it.
+    assert entries[0][0] == (6, 7)
+    assert entries[0][1] == (4, 6)   # 6 - 2 shift -> 4, three lines
+    assert entries[1][0] == (1, 3)
+    assert entries[1][1] == (1, 1)   # unchanged, first block
+
+
+def test_splice_with_ranges_empty_resolution_occupies_nothing():
+    from capybase.adapters.parsers import splice_all_resolutions_with_ranges
+    text, entries = splice_all_resolutions_with_ranges(
+        "a\nM1\nM2\nb\n", [((1, 2), "")])
+    assert text == "a\n\nb\n"  # one empty line where the block was
+    assert entries[0][1] == (1, 0)  # inverted range: contains nothing
+
+
+def test_parse_failure_line_precedence():
+    from capybase.orchestrator import _parse_failure_line
+    # Structured detail wins over message regexes.
+    assert _parse_failure_line(_Fail("line 9", detail={"brace_imbalance_line": 4})) == 4
+    # Python "line N" shape before the gcc shape.
+    assert _parse_failure_line(_Fail("SyntaxError on line 12")) == 12
+    # gcc file:line:col shape.
+    gcc = "src/x.cpp:23:65: error: no match for \u2018operator=\u2019"
+    assert _parse_failure_line(_Fail(gcc)) == 23
+    assert _parse_failure_line(_Fail("unhelpful message")) is None
+
+
+def test_failure_lines_out_of_span_detector():
+    from capybase.orchestrator import _failure_lines_out_of_span
+    gcc = "src/x.cpp:23:65: error: no match for \u2018operator=\u2019"
+    # All parseable lines outside every range -> context-owned.
+    oos, lines = _failure_lines_out_of_span([_Fail(gcc)], [(19, 20)])
+    assert oos is True and lines == [23]
+    # One line inside -> not context-owned.
+    oos, _ = _failure_lines_out_of_span(
+        [_Fail(gcc), _Fail("line 20")], [(19, 20)])
+    assert oos is False
+    # No parseable line -> not evidence (legacy path).
+    oos, lines = _failure_lines_out_of_span([_Fail("mystery")], [(19, 20)])
+    assert oos is False and lines == []
+
+
+def test_attribution_prefers_composed_coordinates_the_0099_shape():
+    """duckdb-0099: a 6-line marker block replaced by a 2-line merge moves
+    the failing context line (composed 23) INSIDE the old marker span
+    [19,24] but OUTSIDE the composed range [19,20]. Marker-coordinate
+    attribution blames the unit; composed attribution exonerates it."""
+    from capybase.adapters.parsers import splice_all_resolutions_with_ranges
+    original = "\n".join(
+        ["ctx"] * 19                       # lines 0-18
+        + ["<<<<<<< A", "cur", "=======", "rep1", "rep2", ">>>>>>> B"]  # 19-24
+        + ["after1", "result = f();", "after3"])  # 25-27
+    merge = "MatcherResult sig() {\n\tdecl;"
+    _, entries = splice_all_resolutions_with_ranges(original, [((19, 24), merge)])
+    assert entries[0][1] == (19, 20)
+    unit = _SpanUnit((19, 24))
+    gcc = "matcher.cpp:23:65: error: no match for \u2018operator=\u2019"
+    # The mixup: marker coordinates blame the unit...
+    assert _attribute_whole_file_failure([_Fail(gcc)], [unit]) == 0
+    # ...composed coordinates exonerate it (context-owned).
+    assert _attribute_whole_file_failure(
+        [_Fail(gcc)], [unit], [entries[0][1]]) == -1
+    # And an error INSIDE the merge still attributes under composed coords.
+    inside = "matcher.cpp:20:2: error: bad"
+    assert _attribute_whole_file_failure(
+        [_Fail(inside)], [unit], [entries[0][1]]) == 0

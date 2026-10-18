@@ -275,7 +275,10 @@ def test_produced_provenances_explicitly_classified():
     unmapped = sorted(
         p for p in concrete
         if p not in _PROVENANCE_SAFETY
-        and p not in ("manual", "plain_llm", "plain_llm_mixed"))
+        and p not in ("manual", "plain_llm", "plain_llm_mixed",
+                      # S30-175b: a build-verified MODEL merge — evidence-
+                      # graded like plain_llm, not class-graded.
+                      "model_context_merge"))
     assert unmapped == [], (
         f"provenances riding the unlisted-deterministic default: {unmapped}")
     # spot-check the doctrine: repairs are D3, policy mechanisms D2

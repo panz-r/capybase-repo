@@ -341,6 +341,68 @@ def splice_all_resolutions(
     return "\n".join(out)
 
 
+def splice_all_resolutions_with_ranges(
+    original: str,
+    spans_and_texts: list[tuple[tuple[int, int], str]],
+) -> tuple[str, list[tuple[tuple[int, int], tuple[int, int, int]]]]:
+    """``splice_all_resolutions`` + each resolution's occupied line range in
+    the COMPOSED buffer.
+
+    Returns ``(composed_text, entries)`` where ``entries[i]`` is
+    ``(marker_span, composed_span)`` for ``spans_and_texts[i]`` — both
+    inclusive 0-based. The composed span is where that resolution's text
+    lives in the returned text: the coordinate space build diagnostics
+    arrive in. S30-173: failure attribution must test error lines against
+    THESE ranges, not the marker spans — a splice that shrinks a block
+    shifts the surrounding context into the old span's coordinate range,
+    making a context-owned failure look unit-owned (duckdb-0099: a 6-line
+    block replaced by a 2-line merge moved the failing context line to
+    composed line 22, inside the marker span [19,24] but outside the
+    composed range [19,20]).
+
+    An empty resolution occupies zero lines (an inverted ``composed_span``
+    that contains nothing). Validation and ordering semantics are exactly
+    ``splice_all_resolutions``'s.
+    """
+    if not spans_and_texts:
+        return original, []
+    lines = original.split("\n")
+    n = len(lines)
+    spans: list[tuple[int, int, str]] = []
+    for (start, end), text in spans_and_texts:
+        if start < 0 or end >= n or start > end:
+            raise ValueError(
+                f"marker_span ({start}, {end}) out of range for {n} lines"
+            )
+        spans.append((start, end, text))
+    spans.sort(key=lambda t: t[0])
+    prev_end: int | None = None
+    for start, end, _ in spans:
+        if prev_end is not None and start <= prev_end:
+            raise ValueError(
+                f"overlapping spans: ({start},{end}) overlaps a span ending at {prev_end}"
+            )
+        prev_end = end
+    out: list[str] = []
+    composed_by_span: dict[tuple[int, int], tuple[int, int, int]] = {}
+    cursor = 0  # next raw line index to copy (inclusive)
+    pos = 0  # next composed line index (inclusive)
+    for start, end, text in spans:
+        out.extend(lines[cursor:start])
+        pos += start - cursor
+        text_lines = len(text.split("\n")) if text else 0
+        composed_by_span[(start, end)] = (pos, pos + text_lines - 1)
+        out.append(text)
+        pos += text_lines
+        cursor = end + 1
+    out.extend(lines[cursor:])
+    entries = [
+        (tuple(span), composed_by_span[tuple(span)])
+        for span, _ in spans_and_texts
+    ]
+    return "\n".join(out), entries
+
+
 # ---------------------------------------------------------------------------
 # LLM response parsing
 # ---------------------------------------------------------------------------

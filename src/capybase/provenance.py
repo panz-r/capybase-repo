@@ -54,6 +54,7 @@ ResolutionProvenance = Literal[
     "exact_history_reuse",
     "history_augmented_llm",
     "plain_llm",
+    "model_context_merge",
     "manual",
 ]
 
@@ -97,6 +98,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "deterministic_wholesale_floor_replayed",
     "deterministic_side_flip_adjudicated",
     "model_decomposed",
+    "model_context_merge",
     "deterministic_delete_adjudicated",
     "deterministic_replay_adjudicated",
     "deterministic_source_cur_rep",
@@ -158,6 +160,7 @@ PROVENANCE_LABELS: dict[str, str] = {
     "deterministic_wholesale_floor_replayed": "wholesale winner floor (replayed side)",
     "deterministic_side_flip_adjudicated": "S30-42 both-rewrite adjudication flip (the other pristine side, whole-file verified)",
     "model_decomposed": "M12-6 decomposed resolve (entity-component merges reassembled on the current frame)",
+    "model_context_merge": "S30-175b context merge (one file-scope model merge for a context-owned failure, build-verified)",
     "deterministic_delete_adjudicated": "S30-47 delete-vs-rewrite adjudication (the deletion stands)",
     "deterministic_replay_adjudicated": "S30-47 delete-vs-rewrite adjudication (the replayed rewrite stands, verify-gated)",
     "deterministic_source_cur_rep": "source portfolio (current + replayed)",

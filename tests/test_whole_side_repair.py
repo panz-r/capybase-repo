@@ -325,3 +325,29 @@ def test_probe_journals_duration_and_failures():
     probes = [p for e, p in orch.journal.events if e == "whole_side_probe"]
     assert all("duration_s" in p for p in probes)
     assert probes[0]["hard_failures"] == ["error[E0308]: mismatched types"]
+
+
+# ---------------------------------------------------------------------------
+# S30-175a: the both-sides prompt carries delta evidence in BOTH directions
+# ---------------------------------------------------------------------------
+
+
+def test_both_prompt_renders_both_directions_of_delta_evidence():
+    base = "int a;\nint b;\n"
+    sides = {
+        "current": "int a;\nint b;\nint cur_only();\n",
+        "replayed": "int a;\nint b2;\nint rep_only();\n",
+    }
+    p = _whole_side_repair_prompt_both("f.c", "c", base, sides)
+    assert "REPLAYED ADDED 2 line(s) vs BASE that appear NOWHERE in CURRENT" in p
+    assert "+ int rep_only();" in p
+    assert "+ int b2;" in p  # the rewrite's changed line is absent from current too
+    assert "CURRENT ADDED 1 line(s) vs BASE that appear NOWHERE in REPLAYED" in p
+    assert "+ int cur_only();" in p
+
+
+def test_both_prompt_no_evidence_block_when_mutually_contained():
+    base = "int a;\n"
+    sides = {"current": "int a;\nint b;\n", "replayed": "int a;\nint b;\n"}
+    p = _whole_side_repair_prompt_both("f.c", "c", base, sides)
+    assert "Deterministic evidence" not in p

@@ -140,3 +140,159 @@ def test_candidate_carries_telemetry():
         resolved_text="x", finish_reason="length", llm_latency_ms=98.6)
     assert c.finish_reason == "length"
     assert c.llm_latency_ms == 98.6
+
+
+# ---------------------------------------------------------------------------
+# S30-174: the unity-TU map + the per-unit real-semantics routes
+# ---------------------------------------------------------------------------
+
+
+def _reset_cc_caches(monkeypatch):
+    from capybase import verification as V
+    monkeypatch.setattr(V, "_COMPILE_COMMANDS_CACHE", {})
+    monkeypatch.setattr(V, "_UNITY_MAP_CACHE", {})
+    monkeypatch.setattr(V, "_CC_REAL_CACHE", {})
+
+
+def test_unity_map_resolves_sources_included_by_generated_tus(
+        tmp_path, monkeypatch):
+    """duckdb's shape: src files never appear as compile_commands entries —
+    they compile inside build/**/ub_*.cpp TUs. The map resolves each TU's
+    quoted source #includes (relative to the TU's dir) to repo-relative
+    paths, keyed EXACTLY (no basename fuzziness — duckdb has two
+    matcher.cpp)."""
+    _reset_cc_caches(monkeypatch)
+    (tmp_path / "build" / "parser").mkdir(parents=True)
+    (tmp_path / "src" / "parser" / "peg").mkdir(parents=True)
+    (tmp_path / "src" / "parser" / "peg" / "matcher.cpp").write_text("x\n")
+    tu = tmp_path / "build" / "parser" / "ub_peg.cpp"
+    tu.write_text(
+        '#include "../../src/parser/peg/matcher.cpp"\n', encoding="utf-8")
+    _write_cc(tmp_path, [
+        {"file": "build/parser/ub_peg.cpp",
+         "command": "g++ -std=c++17 -c build/parser/ub_peg.cpp",
+         "directory": str(tmp_path)},
+    ], name="build/compile_commands.json")
+    from capybase import verification as V
+    unity = V._load_unity_map(str(tmp_path))
+    hit = unity.get("src/parser/peg/matcher.cpp")
+    assert hit is not None
+    assert hit[0].startswith("g++")
+    assert hit[2] == '#include "../../src/parser/peg/matcher.cpp"'
+    assert hit[3] == str(tu)
+    # Non-TU entries (a source with its own entry) never join the map.
+    assert "build/parser/ub_peg.cpp" not in unity
+
+
+def test_unity_map_declines_sources_claimed_by_two_tus(tmp_path, monkeypatch):
+    _reset_cc_caches(monkeypatch)
+    (tmp_path / "build").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.cpp").write_text("x\n")
+    for tu_name, inc in (("ub_one.cpp", '../src/a.cpp'), ("ub_two.cpp", '../src/a.cpp')):
+        (tmp_path / "build" / tu_name).write_text(
+            f'#include "{inc}"\n', encoding="utf-8")
+    _write_cc(tmp_path, [
+        {"file": f"build/{n}", "command": f"g++ -D{n} -c build/{n}",
+         "directory": str(tmp_path)}
+        for n in ("ub_one.cpp", "ub_two.cpp")
+    ], name="build/compile_commands.json")
+    from capybase import verification as V
+    unity = V._load_unity_map(str(tmp_path))
+    assert "src/a.cpp" not in unity  # ambiguous — declined, never guessed
+
+
+def test_unity_tu_substitute_replaces_the_include_line():
+    from capybase.verification import _unity_tu_substitute
+    tu = "// clang-format off\n#include \"../src/a.cpp\"\n// clang-format on\n"
+    out = _unity_tu_substitute(tu, '#include "../src/a.cpp"', "int x;")
+    assert out == "// clang-format off\nint x;\n// clang-format on\n"
+    assert _unity_tu_substitute(tu, '#include "nope.cpp"', "int x;") is None
+
+
+def test_cc_own_file_verdict_attribution():
+    from capybase.verification import _cc_own_file_verdict
+    assert _cc_own_file_verdict(0, "") == (False, "")
+    # Include-resolution death is unavailability, not a verdict.
+    assert _cc_own_file_verdict(
+        1, "foo.h: No such file or directory\nfatal error: ended here") is None
+    own = "/tmp/tmpabc.cpp:23:65: error: no match for \u2018operator=\u2019"
+    assert _cc_own_file_verdict(1, own) == (
+        True, "no match for \u2018operator=\u2019")
+    # An error in another path only — not the candidate's fault.
+    assert _cc_own_file_verdict(
+        1, "/repo/include/answer.h:4:1: error: bad header") is None
+
+
+def test_real_semantics_unity_route_catches_cross_line_type_error(
+        tmp_path, monkeypatch):
+    """The 0099 class end-to-end at the route level: the candidate passes
+    stage-1's include-less parse (its #include defers) but fails the real
+    TU with a type error only real semantics can see."""
+    _reset_cc_caches(monkeypatch)
+    (tmp_path / "include").mkdir()
+    (tmp_path / "include" / "answer.h").write_text(
+        "#pragma once\nstruct Answer { int v; };\n", encoding="utf-8")
+    (tmp_path / "build").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.cpp").write_text("int anchor;\n")
+    (tmp_path / "build" / "ub_x.cpp").write_text(
+        '#include "../src/x.cpp"\n', encoding="utf-8")
+    _write_cc(tmp_path, [
+        {"file": "build/ub_x.cpp",
+         "command": "g++ -std=c++17 -I../include -c build/ub_x.cpp",
+         "directory": str(tmp_path / "build")},
+    ], name="build/compile_commands.json")
+    from capybase import verification as V
+    bad = '#include "answer.h"\nint f() { Answer a; return a.nope; }\n'
+    out = V._real_semantics_check(str(tmp_path), "src/x.cpp", bad, "cpp")
+    assert out is not None
+    route, failed, message = out
+    assert route == "unity" and failed is True
+    assert "nope" in message or "no member" in message
+    good = '#include "answer.h"\nint f() { Answer a; return a.v; }\n'
+    route, failed, _ = V._real_semantics_check(
+        str(tmp_path), "src/x.cpp", good, "cpp")
+    assert route == "unity" and failed is False
+    # No route for an unknown file → None (legacy verdict kept).
+    assert V._real_semantics_check(
+        str(tmp_path), "src/other.cpp", good, "cpp") is None
+
+
+def test_real_semantics_direct_route_prefers_exact_path(
+        tmp_path, monkeypatch):
+    _reset_cc_caches(monkeypatch)
+    (tmp_path / "src").mkdir()
+    _write_cc(tmp_path, [
+        {"file": "src/main.cc",
+         "command": "g++ -std=c++17 -c src/main.cc",
+         "directory": str(tmp_path)},
+    ])
+    from capybase import verification as V
+    route, failed, message = V._real_semantics_check(
+        str(tmp_path), "src/main.cc", "int f() { return oops; }\n", "cpp")
+    assert route == "direct" and failed is True
+    assert "oops" in message or "declared" in message
+    route, failed, _ = V._real_semantics_check(
+        str(tmp_path), "src/main.cc", "int f() { return 1; }\n", "cpp")
+    assert route == "direct" and failed is False
+
+
+def test_try_compile_commands_drops_relative_o_pairs(tmp_path, monkeypatch):
+    """S30-174 fix (found on duckdb's real db): cmake's relative
+    ``-o CMakeFiles/.../x.cpp.o`` pairs must be dropped outright — the
+    old pair-handling re-added the .o as a bare input and -fsyntax-only
+    died with ``linker input file not found`` (a false fail on clean
+    candidates)."""
+    from capybase import verification as V
+    _reset_cc_caches(monkeypatch)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "build").mkdir()
+    _write_cc(tmp_path, [
+        {"file": "src/x.cpp",
+         "command": "g++ -std=c++17 -o CMakeFiles/d.dir/x.cpp.o -c src/x.cpp",
+         "directory": str(tmp_path)},
+    ], name="build/compile_commands.json")
+    res = V._try_compile_commands(
+        str(tmp_path), "src/x.cpp", "int f() { return 1; }\n", "cpp")
+    assert res is not None and res[0] is True

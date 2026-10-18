@@ -8,6 +8,7 @@ the wiring / graceful-degrade tests run unconditionally via monkeypatch.
 
 from __future__ import annotations
 
+import json
 import shutil
 
 import pytest
@@ -1043,3 +1044,169 @@ def test_whole_file_unit_valid_tu_passes():
     )
     result = _verify(CcsSyntaxValidator(), unit, cand)
     assert result.passed
+
+
+# ---------------------------------------------------------------------------
+# S30-174 stage 2: real-TU semantics wired into the per-unit gate
+# ---------------------------------------------------------------------------
+
+
+def _reset_cc_caches(monkeypatch):
+    from capybase import verification as V
+    monkeypatch.setattr(V, "_COMPILE_COMMANDS_CACHE", {})
+    monkeypatch.setattr(V, "_UNITY_MAP_CACHE", {})
+    monkeypatch.setattr(V, "_CC_REAL_CACHE", {})
+
+
+_CPP_WORKTREE = (
+    '#include "answer.h"\n'
+    "<<<<<<< H\n"
+    "X\n"
+    "=======\n"
+    "Y\n"
+    ">>>>>>> b\n"
+)
+_CPP_SPAN = (1, 5)
+
+
+def _cpp_unit(path="src/x.cpp"):
+    return ConflictUnit(
+        session_id="s", step_index=0, path=path, language="cpp",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="X"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="Y"),
+        original_worktree_text=_CPP_WORKTREE, marker_span=_CPP_SPAN,
+    )
+
+
+def _repo_with_unity(tmp_path):
+    """A repo whose src/x.cpp compiles only inside a generated unity TU
+    (the duckdb shape), with the header the TU's -I resolves."""
+    (tmp_path / "include").mkdir()
+    (tmp_path / "include" / "answer.h").write_text(
+        "#pragma once\nstruct Answer { int v; };\n", encoding="utf-8")
+    (tmp_path / "build").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.cpp").write_text("int anchor;\n", encoding="utf-8")
+    (tmp_path / "build" / "ub_x.cpp").write_text(
+        '#include "../src/x.cpp"\n', encoding="utf-8")
+    (tmp_path / "build" / "compile_commands.json").write_text(json.dumps([
+        {"file": "build/ub_x.cpp",
+         "command": f"g++ -std=c++17 -I{tmp_path / 'include'} -c build/ub_x.cpp",
+         "directory": str(tmp_path)}]), encoding="utf-8")
+    return str(tmp_path)
+
+
+def _verify_repo(validator, unit, candidate, repo_root):
+    ctx = VerificationContext(
+        unit=unit, candidate=candidate, config=ValidationConfig(),
+        repo_root=repo_root)
+    return validator.verify(ctx)
+
+
+@skip_no_gxx
+def test_stage2_unity_catches_cross_line_type_error(tmp_path, monkeypatch):
+    """duckdb-0099's class: stage 1 defers (the #include dies without
+    project paths — every semantic pattern hits the defer list) while the
+    candidate genuinely fails the real TU. Stage 2 fails the unit candidate
+    with the real gcc message so unit retries see it."""
+    _reset_cc_caches(monkeypatch)
+    repo = _repo_with_unity(tmp_path)
+    bad = "Answer f() { Answer a; return a.nope; }\n"
+    res = _verify_repo(CcsSyntaxValidator(), _cpp_unit(), _candidate(bad), repo)
+    assert res.passed is False
+    assert "real-TU semantics (unity)" in res.message
+    assert "nope" in res.message or "member" in res.message
+    assert res.features["ccs_real_semantics"] == "unity"
+    assert res.features["ccs_real_error"] is True
+
+
+@skip_no_gxx
+def test_stage2_unity_pass_keeps_the_defer_envelope(tmp_path, monkeypatch):
+    _reset_cc_caches(monkeypatch)
+    repo = _repo_with_unity(tmp_path)
+    good = "Answer f() { Answer a; return a; }\n"
+    res = _verify_repo(CcsSyntaxValidator(), _cpp_unit(), _candidate(good), repo)
+    assert res.passed is True
+    assert res.features["ccs_real_semantics"] == "unity"
+    assert res.features["ccs_real_error"] is False
+    # Stage 1's envelope survives (the check RAN and deferred/passed).
+    assert res.features["ccs_syntax_checked"] is True
+
+
+@skip_no_gxx
+def test_stage2_no_route_keeps_legacy_verdict_byte_identical(
+        tmp_path, monkeypatch):
+    _reset_cc_caches(monkeypatch)
+    empty_repo = tmp_path / "empty"
+    empty_repo.mkdir()
+    good = "Answer f() { Answer a; return a; }\n"
+    res = _verify_repo(
+        CcsSyntaxValidator(), _cpp_unit(), _candidate(good), str(empty_repo))
+    assert res.passed is True  # stage-1 defer
+    assert "ccs_real_semantics" not in res.features
+    assert "deferring to whole-file check" in res.message
+
+
+@skip_no_gcc
+def test_stage2_skipped_when_stage1_hard_fails(tmp_path, monkeypatch):
+    """A genuine parse error fails stage 1 outright — stage 2 never runs
+    (no real-semantics compile spent on a candidate already rejected). The
+    self-contained C worktree has no includes to defer on, so the parse
+    error is stage 1's own hard failure."""
+    _reset_cc_caches(monkeypatch)
+    repo = _repo_with_unity(tmp_path)
+    u = _unit(worktree=_C_WORKTREE, language="c", marker_span=_C_SPAN)
+    res = _verify_repo(
+        CcsSyntaxValidator(), u, _candidate("    return (n + 1;\n"), repo)
+    assert res.passed is False, res.message
+    assert "ccs_real_semantics" not in res.features
+
+
+@skip_no_gxx
+def test_stage2_never_relitigates_an_excused_failure(
+        tmp_path, monkeypatch):
+    """The excuse doctrine outranks stage 2: when stage-1's failure is
+    EXCUSED (the blanked baseline fails identically — the pristine
+    region's pre-existing shape), stage 2 must not run — real semantics
+    would hard-fail the same pre-existing error (it IS in our file) and
+    override the excuse on every candidate of such files."""
+    _reset_cc_caches(monkeypatch)
+    (tmp_path / "include").mkdir()
+    (tmp_path / "include" / "answer.h").write_text(
+        "#pragma once\nstruct Answer { int v; };\n", encoding="utf-8")
+    (tmp_path / "build").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.cpp").write_text("int anchor;\n", encoding="utf-8")
+    (tmp_path / "build" / "ub_x.cpp").write_text(
+        '#include "../src/x.cpp"\n', encoding="utf-8")
+    (tmp_path / "build" / "compile_commands.json").write_text(json.dumps([
+        {"file": "build/ub_x.cpp",
+         "command": f"g++ -std=c++17 -I{tmp_path / 'include'} -c build/ub_x.cpp",
+         "directory": str(tmp_path)}]), encoding="utf-8")
+    from capybase import verification as V
+    calls = []
+    orig = V._real_semantics_check
+    monkeypatch.setattr(
+        V, "_real_semantics_check",
+        lambda *a, **k: calls.append(a) or orig(*a, **k))
+    # The pristine region is parse-broken BEFORE the span; the candidate
+    # is clean — stage 1 fails and the baseline excuses it.
+    worktree = (
+        "int broken(;\n"
+        "<<<<<<< H\n"
+        "X\n"
+        "=======\n"
+        "Y\n"
+        ">>>>>>> b\n"
+    )
+    u = _cpp_unit()
+    u = u.model_copy(update={
+        "original_worktree_text": worktree, "marker_span": (1, 5)})
+    res = _verify_repo(
+        CcsSyntaxValidator(), u,
+        _candidate("int f() { return 1; }\n"), str(tmp_path))
+    assert res.features.get("syntax_excused_preexisting"), res.message
+    assert calls == []  # stage 2 never consulted
+    assert "ccs_real_semantics" not in res.features
