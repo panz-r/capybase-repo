@@ -749,6 +749,145 @@ def build_markers(base: str, current: str, replayed: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# S30-177: gitattribute-aware extraction. The miner's merge-file runs in a
+# BARE temp dir (attribute-blind) while the eval harness materializes via a
+# real `git rebase` inside the tree extracted at merge_sha — which carries
+# the era's .gitattributes. A project's own merge policy (clickhouse's
+# SettingsChangesHistory.cpp merge=union) can resolve the rebase cleanly BY
+# DESIGN, and the case then SAFE_SKIPs forever (12 such corpus cases; three
+# trial firings before the class was found). The gates below reject those
+# at EXTRACTION time.
+# ---------------------------------------------------------------------------
+
+#: The built-in merge drivers that auto-resolve without markers. Custom
+#: driver names are INERT under the harness's hermetic env
+#: (GIT_CONFIG_GLOBAL=/dev/null; `git archive` exports trees without repo
+#: config), and — verified empirically on git 2.53 — ``merge=ours`` does
+#: NOT auto-resolve a cherry-pick/rebase (only a true merge), so only
+#: ``union`` can make the harness's rebase clean. Anything else is the
+#: reproduction gate's call.
+_AUTO_RESOLVING_DRIVERS = ("union",)
+
+_ERA_ATTRS_CACHE: dict[tuple[str, str], dict[str, str]] = {}
+
+
+def era_attributes(root: Path, merge_sha: str) -> dict[str, str]:
+    """Every ``.gitattributes`` file in the tree at ``merge_sha``, keyed by
+    its repo-relative path. Era-correct by construction: the harness's
+    materialization extracts the tree AT the merge, so the attributes that
+    govern the rebase are THIS tree's, not HEAD's (an attribute added after
+    the merge must not reject the older case — and vice versa). Cached per
+    (clone, sha) so one merge's files share a single ls-tree.
+    """
+    key = (str(root), merge_sha)
+    if key in _ERA_ATTRS_CACHE:
+        return _ERA_ATTRS_CACHE[key]
+    attrs: dict[str, str] = {}
+    r = _git(root, "ls-tree", "-r", "--name-only", merge_sha)
+    if r.returncode == 0:
+        for line in r.stdout.splitlines():
+            if line.endswith(".gitattributes"):
+                s = _git(root, "show", f"{merge_sha}:{line}")
+                if s.returncode == 0:
+                    attrs[line] = s.stdout
+    _ERA_ATTRS_CACHE[key] = attrs
+    return attrs
+
+
+def merge_driver_for(era_attributes: dict[str, str],
+                     conflict_path: str) -> str | None:
+    """The auto-resolving merge driver (``union``/``ours``) the era's
+    .gitattributes declare for ``conflict_path``, or None. Patterns are
+    matched relative to each .gitattributes' own directory (git's rule);
+    fnmatch semantics (git's glob). Pure — pinned directly."""
+    import fnmatch as _fnm
+    import posixpath as _pp
+
+    for ga_path, text in era_attributes.items():
+        base_dir = _pp.dirname(ga_path)
+        if base_dir:
+            if not conflict_path.startswith(base_dir + "/"):
+                continue
+            target = conflict_path[len(base_dir) + 1:]
+        else:
+            target = conflict_path
+        for line in text.splitlines():
+            line = line.strip()
+            if "merge=" not in line or line.startswith("#") or not line:
+                continue
+            pattern = line.split()[0]
+            rest = line[len(pattern):]
+            if "merge=" not in rest:
+                continue
+            driver = rest.split("merge=")[1].split()[0]
+            if driver in _AUTO_RESOLVING_DRIVERS and _fnm.fnmatch(
+                    target, pattern):
+                return driver
+    return None
+
+
+def materializes_as_conflict(
+    base: str, current: str, replayed: str, conflict_path: str,
+    era_attributes: dict[str, str],
+) -> bool:
+    """S30-177's authoritative gate: reproduce the harness's materialization
+    — three commits over the case file at its REAL path, inside a tree
+    carrying the era's ``.gitattributes`` files, then a real ``git rebase``
+    — and require it to leave conflict markers in the file.
+
+    Catches the union/ours driver class, the could-not-apply/no-markers
+    shape (the S29-130 class), and any ``text``/``eol`` normalization
+    divergence between merge-file and the attributed rebase — everything
+    that makes a mined conflict un-presentable by the harness.
+    """
+    with tempfile.TemporaryDirectory(prefix="matconf-") as td:
+        repo = Path(td) / "r"
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "main")
+        # _git's env nukes global/system config; repo-local identity works.
+        _git(repo, "config", "user.email", "mine@example.com")
+        _git(repo, "config", "user.name", "miner")
+        for ga_path, text in era_attributes.items():
+            p = repo / ga_path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        target = repo / conflict_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(base, encoding="utf-8")
+
+        def _step(*args: str) -> bool:
+            return _git(repo, *args).returncode == 0
+
+        # FAILOPEN on synth-infra trouble: a commit that didn't take makes
+        # the rebase's verdict garbage, and a garbage FALSE would silently
+        # drop a case from the corpus. Admit on infra failure — the
+        # runtime SAFE_SKIP remains the honest net for anything real.
+        if not (_step("add", "-A") and _step("commit", "-q", "-m", "base")
+                and _step("checkout", "-q", "-b", "current")):
+            print("  [materializes] synth infra failure (base); admitting")
+            return True
+        target.write_text(current, encoding="utf-8")
+        if not (_step("add", "-A") and _step("commit", "-q", "-m", "current")
+                and _step("checkout", "-q", "main")
+                and _step("checkout", "-q", "-b", "replayed")):
+            print("  [materializes] synth infra failure (current); admitting")
+            return True
+        target.write_text(replayed, encoding="utf-8")
+        if not (_step("add", "-A") and _step("commit", "-q", "-m", "replayed")
+                and _step("checkout", "-q", "replayed")):
+            print("  [materializes] synth infra failure (replayed); admitting")
+            return True
+        r = _git(repo, "rebase", "current")
+        if r.returncode == 0:
+            return False  # resolved cleanly — the harness has nothing to do
+        try:
+            return "<<<<<<<" in target.read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+
+
+# ---------------------------------------------------------------------------
 # Process one dataset -> Rust JSON cases + language histogram.
 # ---------------------------------------------------------------------------
 
@@ -786,6 +925,17 @@ def _parses_as_py3(source: str) -> bool:
         return False
 
 
+def _content_hash(base: str, current: str, replayed: str, merged: str) -> str:
+    """The corpus's content identity — the miner's own duplicate-rejection
+    hash. Shared by admit_case's dedup and S30-177's ID preservation so the
+    two can never disagree about what "the same case" means."""
+    import hashlib as _hl
+    return _hl.sha1(
+        ("\x00".join((base, current, replayed, merged))).encode(
+            "utf-8", "replace")
+    ).hexdigest()
+
+
 def admit_case(
     conflict_path: str,
     base: str,
@@ -795,12 +945,18 @@ def admit_case(
     marker_original: str | None,
     language: str,
     seen_hashes: set[str],
+    merge_driver: str | None = None,
 ) -> tuple[bool, str | None]:
     """Corpus admission check for one mined conflict tuple (s27 integration).
 
     Returns ``(admit, reject_reason)``. Rejects, in order:
     - ``non_source``: the real conflict path's extension is outside
       :data:`_SOURCE_EXTS` (binary/localization/generated artifacts).
+    - ``merge_driver`` (S30-177): the era's .gitattributes declare an
+      auto-resolving driver (``merge=union``/``ours``) for the conflict
+      path — the harness's rebase materialization resolves the file BY
+      THE PROJECT'S DESIGN and the case can never be presented as a
+      conflict (clickhouse's SettingsChangesHistory.cpp; 12 corpus cases).
     - ``binary``: a NUL byte in any of the four texts.
     - ``clean_merge``: ``marker_original`` is None (regenerated markers
       merge cleanly — no conflict to resolve; previously silent).
@@ -820,16 +976,15 @@ def admit_case(
     fp = Path(conflict_path or "")
     if fp.suffix.lower() not in _SOURCE_EXTS:
         return False, "non_source"
+    if merge_driver is not None:
+        return False, "merge_driver"
     if any("\x00" in t for t in (base, current, replayed, merged)):
         return False, "binary"
     if marker_original is None:
         return False, "clean_merge"
     if not marker_original.strip():
         return False, "empty_markers"
-    h = _hl.sha1(
-        ("\x00".join((base, current, replayed, merged))).encode(
-            "utf-8", "replace")
-    ).hexdigest()
+    h = _content_hash(base, current, replayed, merged)
     if h in seen_hashes:
         return False, "duplicate"
     if language == "python" and fp.suffix.lower() == ".py" \
@@ -880,11 +1035,20 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
             continue
         # Regenerate authentic markers from A/O/B first (admission needs them).
         marker_original = build_markers(ct.base, ct.current, ct.replayed)
+        # S30-177: the era's attributes + any auto-resolving merge driver
+        # declared for this path (git-history datasets only — archive
+        # tuples carry no merge provenance and no attribute context).
+        _era_attrs: dict[str, str] = {}
+        _driver = None
+        if ct.merge_sha:
+            _era_attrs = era_attributes(root, ct.merge_sha)
+            _driver = merge_driver_for(_era_attrs, ct.conflict_path)
         # Corpus admission (s27): non-source paths, binaries, empty/duplicate
-        # tuples, and language-era python oracles never enter the corpus.
+        # tuples, and language-era python oracles never enter the corpus;
+        # S30-177 adds the merge-driver class.
         ok, why = admit_case(
             ct.conflict_path, ct.base, ct.current, ct.replayed, ct.merged,
-            marker_original, lang, seen_hashes)
+            marker_original, lang, seen_hashes, merge_driver=_driver)
         if not ok:
             filtered[why] += 1
             continue
@@ -896,6 +1060,17 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
         # usable oracle.
         from capybase.adapters.parsers import contains_markers as _has_markers
         if _has_markers(ct.merged):
+            continue
+        # S30-177's authoritative gate, LAST and only for genuinely-admitted
+        # candidates (a ~50-100ms synth per case): the harness's own
+        # materialization — attributed rebase, era-correct — must actually
+        # leave conflict markers. Rejects the union/ours class the driver
+        # check names explicitly, plus could-not-apply/no-markers shapes and
+        # text/eol normalization divergences merge-file cannot see.
+        if ct.merge_sha and not materializes_as_conflict(
+                ct.base, ct.current, ct.replayed, ct.conflict_path,
+                _era_attrs):
+            filtered["rebase_unmaterializable"] += 1
             continue
         ext = _LANG_EXT.get(lang, "txt")
         idx = len(cases) + 1
@@ -928,7 +1103,7 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
     if filtered:
         print("  [filtered] corpus admission rejects:")
         for why, count in filtered.most_common():
-            print(f"    {why:16s} {count:6d}")
+            print(f"    {why:24s} {count:6d}")
 
     if not cases:
         label = language or "any language"
@@ -957,6 +1132,135 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
+
+def snapshot_case_ids(out_path: Path) -> int:
+    """S30-177: write ``{content_hash: [case_id, ...]}`` for every case
+    currently in the corpus. Take this BEFORE a re-mine;
+    ``--preserve-ids`` consumes it after, so surviving cases keep their ids
+    and removals leave gaps instead of renumbering (sequential ids are
+    emission-order — a removal shifts every later id and silently corrupts
+    id-keyed trial history). The value is a LIST: the corpus legitimately
+    carries cross-dataset content twins (the dedup gate is per-dataset);
+    a single-id map would silently drop the earlier-sorted twin's mapping
+    on a full re-mine."""
+    mapping: dict[str, list[str]] = {}
+    for f in sorted(TESTDATA.glob("*.json")):
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            mapping.setdefault(_content_hash(
+                d["base"], d["current"], d["replayed"],
+                d["expected_resolved"]), []).append(d["id"])
+        except Exception:  # noqa: BLE001 — strays (index.json etc.) skip
+            continue
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(mapping, indent=1), encoding="utf-8")
+    print(f"==> snapshot: {sum(len(v) for v in mapping.values())} case id(s)"
+          f" -> {out_path}")
+    return len(mapping)
+
+
+def preserve_case_ids(dataset_id: str, snapshot_path: Path,
+                      *, allow_new: bool = False) -> int:
+    """Remap the just-written ``{dataset_id}-*.json`` cases onto their old
+    ids via the content-hash snapshot. Preserved files are renamed (id
+    field + filename).
+
+    Default (a gate-TIGHTENING re-mine): a file whose content has no
+    snapshot match is REMOVED — the re-mined dataset is exactly the
+    snapshot's members minus whatever the new gates rejected (S30-177:
+    only the 12 merge=union cases leave; nothing may silently join).
+    ``allow_new=True`` (a future corpus-EXPANDING re-mine) instead keeps
+    unmatched files, bumping any whose sequential id collides with a
+    preserved old id to the next free id (two-pass via temp names, so no
+    window exists where two files claim one id). Returns the preserved
+    count."""
+    try:
+        snapshot: dict[str, list[str]] = json.loads(
+            snapshot_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"  [preserve-ids] snapshot unreadable ({exc}); ids unchanged")
+        return 0
+    prefix = f"{dataset_id}-"
+    files = sorted(TESTDATA.glob(f"{prefix}*.json"))
+    by_hash: dict[str, Path] = {}
+    for f in files:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        by_hash[_content_hash(
+            d["base"], d["current"], d["replayed"],
+            d["expected_resolved"])] = f
+    # The old ids this re-mine's survivors claim. The snapshot values are
+    # id LISTS (cross-dataset twins share a hash): take the FIRST unused
+    # id of THIS dataset's prefix, consuming it so two twins can never
+    # claim one id.
+    used_snapshot_ids: set[str] = set()
+    claims: dict[str, Path] = {}
+    for h, f in by_hash.items():
+        olds = snapshot.get(h)
+        if not isinstance(olds, list):
+            continue
+        old = next((o for o in olds
+                    if o.startswith(prefix) and o not in used_snapshot_ids),
+                   None)
+        if old is not None:
+            used_snapshot_ids.add(old)
+            claims[old] = f
+    if not allow_new:
+        # Prune-to-snapshot: delete every just-written file whose content
+        # the snapshot does not carry — the tightening re-mine's exact set.
+        # (Fall through: the preserved files still take their old ids.)
+        unmatched = [f for h, f in by_hash.items() if h not in snapshot]
+        for f in unmatched:
+            f.unlink()
+        if unmatched or claims:
+            print(f"  [preserve-ids] {dataset_id}: pruning "
+                  f"{len(unmatched)} unmatched case(s); {len(claims)} "
+                  f"preserved")
+    files = sorted(TESTDATA.glob(f"{prefix}*.json"))
+    claimed_ids = set(claims)
+    # Pass 1: move EVERY just-written file to a temp name (free the space).
+    temps: list[tuple[Path, dict]] = []
+    for f in files:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        tmp = f.with_name(f.name + ".preserving")
+        f.rename(tmp)
+        temps.append((tmp, d))
+    # Pass 2: assign final ids — preserved files take their old id; a new
+    # case whose sequential id is claimed takes the next free id.
+    used = set(claimed_ids)
+    next_free = 1
+    preserved = 0
+    for tmp, d in temps:
+        h = _content_hash(d["base"], d["current"], d["replayed"],
+                          d["expected_resolved"])
+        olds = snapshot.get(h) if h in snapshot else None
+        final_id = (next((o for o in olds
+                          if o.startswith(prefix) and o in claimed_ids), None)
+                    if isinstance(olds, list) else None)
+        if final_id is None:
+            while True:
+                cand = f"{prefix}{next_free:04d}"
+                next_free += 1
+                if cand not in used:
+                    final_id = cand
+                    break
+        used.add(final_id)
+        d["id"] = final_id
+        if final_id in claimed_ids:
+            # The synthetic path field is index-derived (conflict_NNNN.ext);
+            # restore it to match the PRESERVED id or the file diverges
+            # from its pre-re-mine bytes for every renumbered survivor.
+            _ext = Path(d.get("path", "")).suffix or ".txt"
+            _num = final_id.rsplit("-", 1)[1]
+            d["path"] = f"conflict_{int(_num):04d}{_ext}"
+        tmp.with_name(f"{final_id}.json").write_text(
+            json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.unlink()
+        if final_id in claimed_ids:
+            preserved += 1
+    print(f"  [preserve-ids] {dataset_id}: {preserved} case(s) kept their "
+          f"old id; {len(temps) - preserved} took new ids")
+    return preserved
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -992,12 +1296,35 @@ def main(argv: list[str] | None = None) -> int:
         "--max-scenarios", type=int, default=40,
         help="cap rebase scenarios per repo when --rebase-scenarios is set (default 40).",
     )
+    ap.add_argument(
+        "--snapshot-ids", metavar="PATH",
+        help="write {content_hash: case_id} for EVERY case currently in the "
+             "corpus and exit — the pre-re-mine snapshot for --preserve-ids.",
+    )
+    ap.add_argument(
+        "--allow-new", action="store_true",
+        help="with --preserve-ids: keep cases the snapshot does not carry "
+             "(a corpus-EXPANDING re-mine) instead of pruning them (the "
+             "gate-tightening default).",
+    )
+    ap.add_argument(
+        "--preserve-ids", metavar="PATH",
+        help="after processing, remap each just-written case whose content "
+             "hash matches the snapshot (written by --snapshot-ids) back to "
+             "its OLD id — removals leave gaps instead of renumbering every "
+             "later case (S30-177: sequential ids would silently corrupt "
+             "id-keyed trial history).",
+    )
     args = ap.parse_args(argv)
 
     if args.list:
         print("Dataset registry:")
         for ds in DATASETS.values():
             print(f"  {ds.id:20s} {ds.license:10s} {ds.source_url}")
+        return 0
+
+    if args.snapshot_ids:
+        snapshot_case_ids(Path(args.snapshot_ids))
         return 0
 
     language = None if args.language == "all" else args.language
@@ -1008,6 +1335,10 @@ def main(argv: list[str] | None = None) -> int:
         fetch(ds)
         total_cases += process(ds, language=language, limit=args.limit)
         print()
+    if args.preserve_ids:
+        for ds in selected:
+            preserve_case_ids(ds.id, Path(args.preserve_ids),
+                              allow_new=args.allow_new)
     print(f"==> done. {total_cases} case(s) written to {TESTDATA}")
     if total_cases == 0:
         print("    (no test data generated; tests/test_realworld_conflicts.py will skip)")
