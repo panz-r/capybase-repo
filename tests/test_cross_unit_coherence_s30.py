@@ -14,7 +14,8 @@ from capybase.conflict_model import (
     ConflictSide, ConflictUnit, CandidateResolution,
 )
 from capybase.orchestrator import (
-    Orchestrator, _arity_pair_note, _cross_unit_arity_mismatches,
+    _ARITY_ERROR_RE, Orchestrator, _arity_pair_note,
+    _cross_unit_arity_mismatches,
     _scan_fn_definitions, _scan_free_calls,
 )
 from capybase.verification import VerificationFailure
@@ -309,3 +310,7 @@ def test_cross_unit_classifier_matches_arity_patterns():
     import capybase.orchestrator as om
     src = open(om.__file__).read()
     assert '"arguments were supplied"' in src
+    # S30-180b: the count-agnostic regex is the classifier's second
+    # source — covers taken-counts 1 and >=5 and the singular verb form
+    # the hardcoded substrings missed.
+    assert "or _ARITY_ERROR_RE.search(_wf_failures_text) is not None" in src

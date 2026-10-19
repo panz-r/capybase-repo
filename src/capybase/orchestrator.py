@@ -4043,7 +4043,7 @@ def _cross_unit_arity_mismatches(
 
 _ARITY_ERROR_RE = re.compile(
     r"takes\s+(\d+)\s+arguments?\s+but\s+(\d+)\s+"
-    r"(?:arguments?\s+were\s+supplied|supplied)")
+    r"(?:arguments?\s+w(?:as|ere)\s+supplied|supplied)")
 
 
 def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
@@ -4082,7 +4082,7 @@ def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
             def_block = "\n".join(lines[max(0, d_ln - 1):d_ln + 4])
             call_block = "\n".join(lines[max(0, c_ln - 2):c_ln + 2])
             return (
-                f"cross-unit arity mismatch on `{name}` (defined with "
+                f"arity mismatch on `{name}` (defined with "
                 f"{defs[name][0]} parameter(s), called with {args} "
                 f"argument(s)). The definition:\n{def_block}\n\n"
                 f"The call site:\n{call_block}\n\n"
@@ -18384,12 +18384,15 @@ class Orchestrator:
                             "undeclared identifier", "was not declared",
                             "duplicate",
                             # S30-180: the E0061 class — sea-orm-0019's
-                            # caller/signature split across units.
-                            "arguments were supplied", "takes 3 argument",
-                            "takes 2 argument", "takes 4 argument",
-                            "arguments to",
+                            # caller/signature split across units. The
+                            # regex (one source of truth with the pair
+                            # note) covers every taken-count and BOTH
+                            # verb forms — rustc's singular is
+                            # "1 argument WAS supplied" (observed on
+                            # this case's own cargo output).
+                            "arguments were supplied", "arguments to",
                         )
-                    )
+                    ) or _ARITY_ERROR_RE.search(_wf_failures_text) is not None
                     if wf_retries == 0 and _wf_is_cross_unit:
                         for _side, _cand_list in _whole_file_side_candidates(
                             units,
