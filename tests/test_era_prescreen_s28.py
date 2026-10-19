@@ -163,3 +163,119 @@ def test_v2_declines_when_the_oracle_calls_a_bare_name(tmp_path):
     screen = _M._era_header_screen(repo, case, _probe(_0113_SIG, _0113_SIG))
     assert screen["era_header_dead"] is False
     assert screen["oracle_repeats_invalid"] == []
+
+
+# ---------------------------------------------------------------------------
+# S30-186: THE ORACLE-COMPILE LEG — the spelling evidence alone never
+# kills; the probe's oracle leg must GENUINELY fail. (S30-185: all three
+# "era-death" GU rows across rounds 18-20 had oracles that compile rc=0
+# in their own trees; 14 memo kills, some on `insert`/`resize`.)
+# ---------------------------------------------------------------------------
+
+def _probe_with_oracle(oracle: dict, *, environmental=False) -> dict:
+    p = _probe(_0113_SIG, _0113_SIG)
+    p["probes"]["oracle"] = oracle
+    p["environmental"] = environmental
+    return p
+
+
+def test_oracle_leg_compiling_declines_the_kill(tmp_path):
+    """THE 0039 pin: full v2 drift evidence (the symbol name exists in
+    the tree, the sides' errors name it, the oracle calls it) — but the
+    oracle text COMPILES (probe rc=0). The screen declines; the case
+    runs."""
+    repo = _git_init(tmp_path, {
+        "include/peg.h": "struct Tokenizer { void TokenizeInput(); };\n",
+        "src/other.cpp": "int main() { return 0; }\n",
+    })
+    case = _case(tmp_path, expected_resolved=(
+        "if (!compiled_grammar->GetTokenizer().TokenizeInput(b)) {\n"))
+    screen = _M._era_header_screen(
+        repo, case,
+        _probe_with_oracle({"rc": 0, "sig": [], "dep_errors": False}))
+    assert screen["era_header_dead"] is False
+    assert screen["oracle_repeats_invalid"] == ["GetTokenizer"]  # diagnostic
+    assert screen["oracle_probe_rc"] == 0
+
+
+def test_oracle_leg_failing_fires_the_kill(tmp_path):
+    repo = _git_init(tmp_path, {
+        "include/peg.h": "struct Tokenizer { void TokenizeInput(); };\n",
+        "src/other.cpp": "int main() { return 0; }\n",
+    })
+    case = _case(tmp_path, expected_resolved=(
+        "if (!compiled_grammar->GetTokenizer().TokenizeInput(b)) {\n"))
+    screen = _M._era_header_screen(
+        repo, case,
+        _probe_with_oracle({"rc": 2, "sig": ["error: no member named "
+                                             "'GetTokenizer'"],
+                            "dep_errors": False}))
+    assert screen["era_header_dead"] is True
+    assert screen["oracle_probe_rc"] == 2
+
+
+def test_oracle_leg_unknown_abstains(tmp_path):
+    """rc=None (timeout/exception leg) or an exception-shaped leg is an
+    ABSTENTION, never a kill — fail-open."""
+    repo = _git_init(tmp_path, {
+        "include/peg.h": "struct Tokenizer { void TokenizeInput(); };\n",
+        "src/other.cpp": "int main() { return 0; }\n",
+    })
+    case = _case(tmp_path, expected_resolved=(
+        "if (!compiled_grammar->GetTokenizer().TokenizeInput(b)) {\n"))
+    for oracle in ({"rc": None, "sig": [], "dep_errors": False},
+                   {"rc": None, "sig": [], "dep_errors": False,
+                    "error": "timed out"}):
+        screen = _M._era_header_screen(
+            repo, case, _probe_with_oracle(oracle))
+        assert screen["era_header_dead"] is False
+
+
+def test_oracle_dep_errors_and_environmental_abstain(tmp_path):
+    repo = _git_init(tmp_path, {
+        "include/peg.h": "struct Tokenizer { void TokenizeInput(); };\n",
+        "src/other.cpp": "int main() { return 0; }\n",
+    })
+    case = _case(tmp_path, expected_resolved=(
+        "if (!compiled_grammar->GetTokenizer().TokenizeInput(b)) {\n"))
+    screen = _M._era_header_screen(
+        repo, case,
+        _probe_with_oracle({"rc": 101, "sig": ["error: failed to fetch"],
+                            "dep_errors": True}))
+    assert screen["era_header_dead"] is False
+    screen = _M._era_header_screen(
+        repo, case,
+        _probe_with_oracle({"rc": 101, "sig": [], "dep_errors": False},
+                           environmental=True))
+    assert screen["era_header_dead"] is False
+
+
+def test_v1_leg_also_requires_the_oracle_compile(tmp_path):
+    """duckdb-0128's shape: the tree lacks the symbol entirely and the
+    oracle's text references it — but the oracle file may DEFINE the
+    symbol itself (a tree grep cannot see that); only the compile
+    decides."""
+    repo = _git_init(tmp_path, {"src/other.cpp": "int main() { return 0; }\n"})
+    case = _case(tmp_path, expected_resolved=(
+        "Tokenizer GetTokenizer();\n"))
+    screen = _M._era_header_screen(
+        repo, case,
+        _probe_with_oracle({"rc": 0, "sig": [], "dep_errors": False}))
+    assert screen["era_header_dead"] is False
+    assert screen["oracle_uses_missing"] == ["GetTokenizer"]  # diagnostic
+
+
+def test_fingerprint_carries_the_semantics_component():
+    """The memo invalidation: the constant S30-186 component rides the
+    fingerprint, so every pre-fix entry (the 14 poisoned kills) stops
+    matching and re-judges."""
+    assert "s30-186-oracle-leg" in _M._ERA_FLAGS_FINGERPRINT
+
+
+def test_scoring_tail_memo_requires_the_oracle_leg():
+    """The S28-268 synthesized write gates on res.oracle_builds being
+    FALSE (pinned at the condition level — an escalated row whose
+    oracle BUILDS is an honest resolver failure and must never poison
+    the memo)."""
+    src = Path(_M.__file__).read_text()
+    assert "res.oracle_builds is False" in src

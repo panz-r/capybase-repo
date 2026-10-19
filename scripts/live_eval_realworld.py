@@ -2737,13 +2737,19 @@ _ERA_NO_MEMBER_RE = re.compile(r"no member named\s+[‘']?([A-Za-z_]\w*)")
 _ERA_NO_DECL_RE = re.compile(
     r"no declaration matches\s+[‘']?[\w:<> ]*?([A-Za-z_]\w*)\s*\(")
 _ERA_FLAGS_FINGERPRINT = "|".join(sorted(
-    name for name, env in (("ERA_PRESCREEN", "CAPYBASE_ERA_PRESCREEN"),
-                           ("SHIP_GATE_PROBE", "CAPYBASE_SHIP_GATE_PROBE"),
-                           ("TERMINAL_ARMS", "CAPYBASE_TERMINAL_ARMS"),
-                           ("TREE_ABSENT_DELETION",
-                            "CAPYBASE_TREE_ABSENT_DELETION"),
-                           ("ANTI_REROLL", "CAPYBASE_ANTI_REROLL"))
-    if os.environ.get(env, "") == "1"))
+    # S30-186: the constant semantics component — the screen now
+    # requires the ORACLE-COMPILE leg (the probe's oracle rc must
+    # genuinely fail). Every memo entry stored under the older
+    # spelling-only semantics (the 14 false kills, S30-185) stops
+    # matching and re-judges on next contact.
+    ["s30-186-oracle-leg"] +
+    [name for name, env in (("ERA_PRESCREEN", "CAPYBASE_ERA_PRESCREEN"),
+                            ("SHIP_GATE_PROBE", "CAPYBASE_SHIP_GATE_PROBE"),
+                            ("TERMINAL_ARMS", "CAPYBASE_TERMINAL_ARMS"),
+                            ("TREE_ABSENT_DELETION",
+                             "CAPYBASE_TREE_ABSENT_DELETION"),
+                            ("ANTI_REROLL", "CAPYBASE_ANTI_REROLL"))
+     if os.environ.get(env, "") == "1"]))
 
 
 def _era_spec_sha(case: "Case") -> str:
@@ -2791,17 +2797,31 @@ def _era_header_screen(repo: Path, case: "Case",
                        probe: dict) -> dict | None:
     """S28-243.2 (queue item 6): the era-header pre-screen.
 
-    The toolchain probe already built BOTH pristine sides and holds
-    their failures. Extract the symbols those conflict-TU errors name;
-    a symbol absent from the ENTIRE tree is era-lost — and if the
-    ORACLE's own text uses it, the human resolution cannot compile in
-    this tree either: the case's pass criterion is unachievable
-    in-place (the S28-144 GU doctrine, evaluated at setup instead of
-    after the model budget). Returns the screen dict or None when
-    nothing is decidable."""
+    The toolchain probe already built BOTH pristine sides AND the
+    oracle, and holds their failures. Extract the symbols the side
+    errors name; the API-drift evidence (a symbol the oracle's text
+    uses or calls) is a DIAGNOSTIC — the DECISION (S30-186) requires
+    the oracle leg to have GENUINELY failed to compile the oracle text
+    in this tree (rc not 0/None, not an exception leg, not dep errors,
+    not environmental). The spelling-only rule (S28-261 v2) was a
+    false-kill machine: it inferred oracle death from a side-probe
+    error naming X plus the oracle calling X( — but the side's error
+    proves invalidity in the SIDE'S broken context, never the oracle's
+    (S30-185: all three "era-death" GU rows across rounds 18-20 had
+    oracles that compile rc=0 in their own trees; 14 memo kills, some
+    on symbols as common as `insert`/`resize`). Returns the screen
+    dict or None when nothing is decidable."""
     if not probe or probe.get("toolchain_dead"):
         return None
     probes = probe.get("probes") or {}
+    # S30-186: THE ORACLE-COMPILE LEG (the user's conjunction — the
+    # drift evidence alone never kills; the oracle compile must fail).
+    _o = probes.get("oracle") or {}
+    oracle_failed = (
+        _o.get("rc") not in (0, None)
+        and not _o.get("dep_errors")
+        and "error" not in _o
+        and not probe.get("environmental"))
     symbols: list[str] = []
     oracle_repeats: list[str] = []
     _no_member = re.compile(r"no member named\s+[‘']?([A-Za-z_]\w*)")
@@ -2819,13 +2839,11 @@ def _era_header_screen(repo: Path, case: "Case",
                 continue
             if sym not in symbols:
                 symbols.append(sym)
-            # S28-261: the v2 discriminator — the compiler proved this
-            # use invalid on its type; when the ORACLE's own text
-            # repeats the same use spelling, the oracle cannot compile
-            # in this tree (the 0113 signature-level drift: the symbol
-            # NAME exists elsewhere, so the v1 name-grep alone
-            # declines). Census (trial15 cpp rows): fires on exactly
-            # the six era rows, declines the three fixable classes.
+            # S28-261: the v2 discriminator's DRIFT EVIDENCE — a
+            # side-probe error names the symbol and the oracle's text
+            # calls it. S30-186 demoted this to a diagnostic: the
+            # 0113/0137/0039 oracles all COMPILED (the census
+            # validated selectivity, never soundness).
             if (sym not in oracle_repeats
                     and re.search(rf"[.>\-]{{1,2}}{sym}\s*\(", oracle_text)):
                 oracle_repeats.append(sym)
@@ -2833,32 +2851,41 @@ def _era_header_screen(repo: Path, case: "Case",
                if not _tree_defines_symbol(repo, s)]
     oracle_uses = [s for s in missing
                    if s in oracle_text]
-    return {"era_header_dead": bool(oracle_uses or oracle_repeats),
+    return {"era_header_dead": bool((oracle_uses or oracle_repeats)
+                                    and oracle_failed),
             "missing_symbols": missing,
             "oracle_uses_missing": oracle_uses,
-            "oracle_repeats_invalid": oracle_repeats}
+            "oracle_repeats_invalid": oracle_repeats,
+            "oracle_probe_rc": _o.get("rc")}
 
 
 def _mark_era_header_dead(res: "CaseResult", screen: dict,
                           t0: float) -> "CaseResult":
     """S28-243.2's GU door: the case is era-mismatched at the conflict
     file BEFORE any model budget — an unpassable case is not a resolver
-    outcome (the toolchain-probe doctrine)."""
+    outcome (the toolchain-probe doctrine). S30-186: the door now
+    requires the ORACLE-COMPILE leg — the reason states the oracle's
+    actual probe rc so the evidence chain (compile, not spelling) is
+    what a future reader sees."""
     res.elapsed = time.time() - t0
     res.escalated = True
     res.era_header_dead = True
     _uses = screen.get("oracle_uses_missing") or []
     _repeats = screen.get("oracle_repeats_invalid") or []
+    _orc = screen.get("oracle_probe_rc")
+    _leg = ("the oracle text FAILS the same compile "
+            f"(probe rc={_orc})" if _orc is not None
+            else "the oracle leg did not compile cleanly")
     res.reason = (
         "era-header pre-screen: conflict-file APIs absent from the tree "
         f"({', '.join(_uses)}) — the oracle itself references them; "
-        f"invalid uses the oracle repeats ({', '.join(_repeats)}); no "
-        "in-file resolution can pass this gate (S28-243.2)"
+        f"invalid uses the oracle repeats ({', '.join(_repeats)}); "
+        f"{_leg}; no in-file resolution can pass this gate (S28-243.2, "
+        "S30-186)"
     ) if _uses else (
         "era-header pre-screen: the oracle repeats API uses the compiler "
-        f"proved invalid on the sides ({', '.join(_repeats)}) — the "
-        "oracle cannot compile in this tree; no in-file resolution can "
-        "pass this gate (S28-243.2)"
+        f"proved invalid on the sides ({', '.join(_repeats)}); {_leg}; "
+        "no in-file resolution can pass this gate (S28-243.2, S30-186)"
     )
     return res
 
@@ -4409,8 +4436,12 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     # S28-268: the era memo WRITE — when the terminal gate failure's
     # symbols are a subset of the probe's side symbols (the era errors
     # were known at setup), persist so run N+1 classifies without
-    # re-running the probe builds.
+    # re-running the probe builds. S30-186: the ORACLE-COMPILE LEG
+    # gates this synthesis too — an escalated row whose oracle BUILDS
+    # is an honest resolver failure and must never poison the memo
+    # (the same spelling-only unsoundness as the pre-screen).
     if (_ERA_PRESCREEN and res.escalated
+            and res.oracle_builds is False
             and isinstance(res.toolchain_probe, dict)
             and res.toolchain_probe.get("probes")):
         _probe_syms = _era_side_symbols(res.toolchain_probe)
