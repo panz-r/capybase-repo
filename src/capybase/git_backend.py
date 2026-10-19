@@ -626,6 +626,69 @@ class GitBackend:
         except Exception as exc:  # pragma: no cover - defensive
             raise GitError(f"could not read stage {stage} of {path!r}: {exc}") from exc
 
+    def snapshot_unmerged(self) -> dict[str, tuple[bytes, list[str]]] | None:
+        """S30-183: a byte-exact snapshot of the unmerged state — per
+        path, the conflicted worktree text as git materialized it PLUS
+        the raw ``ls-files -u`` stage records
+        (``<mode> <oid> <stage>\\t<path>``) that ``restore_unmerged``
+        replays through ``update-index --index-info``. None when
+        nothing is unmerged.
+
+        The snapshot MUST be taken before any restore-first checkout:
+        ``git checkout HEAD -- path`` collapses the index stages, and
+        while the stage blobs stay in the object db they are only
+        addressable again through these records."""
+        out = self._run_ok(["ls-files", "-u", "-z"], what="ls-files -u -z")
+        snap: dict[str, tuple[bytes, list[str]]] = {}
+        for record in out.split("\0"):
+            if not record.strip():
+                continue
+            path = record.partition("\t")[2]
+            if not path:
+                continue
+            try:
+                wt = Path(self.repo, path).read_bytes()
+            except OSError:
+                wt = b""
+            snap.setdefault(path, (wt, []))[1].append(record)
+        return snap or None
+
+    def restore_unmerged(
+        self, snap: dict[str, tuple[bytes, list[str]]],
+    ) -> bool:
+        """S30-183: replay a ``snapshot_unmerged`` — the marker texts
+        back to the worktree, the stage records back through
+        ``update-index --index-info`` — and verify the unmerged stages
+        round-tripped. False on any mismatch or git error (the caller
+        journals loudly and fails open)."""
+        try:
+            for path, (wt, _records) in snap.items():
+                Path(self.repo, path).write_bytes(wt)
+            # --force-remove first: a stage-0 entry left in the index
+            # coexists with the restored stages and makes every later
+            # `git add` a silent no-op against the unmerged entries
+            # (found live: the resolver staged its merge and the loop
+            # still saw the path unmerged)
+            for path in snap:
+                self._run_ok(["update-index", "--force-remove", path],
+                             what="update-index --force-remove")
+            payload = "\n".join(
+                rec for _wt, recs in snap.values() for rec in recs)
+            self._run_ok(
+                ["update-index", "--index-info"],
+                what="update-index --index-info",
+                input_bytes=payload.encode() + b"\n")
+            want: dict[str, dict[int, str]] = {}
+            for path, (_wt, recs) in snap.items():
+                for rec in recs:
+                    meta, _, _p = rec.partition("\t")
+                    _mode, oid, stage = meta.split()
+                    want.setdefault(path, {})[int(stage)] = oid
+            now = {u.path: dict(u.stages) for u in self.list_unmerged_paths()}
+            return now == want
+        except Exception:  # noqa: BLE001 — any plumbing failure is a False
+            return False
+
     def _run_raw(self, args: list[str]) -> bytes:
         """Run git, returning raw bytes; raises GitError on failure or timeout.
 

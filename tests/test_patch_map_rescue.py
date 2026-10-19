@@ -387,3 +387,197 @@ def test_multi_conflict_series_transports_every_link(tmp_path):
 def _journal_events(report) -> list[dict]:
     journal = Path(report.state_path).parent / "session" / "journal.jsonl"
     return [json.loads(line) for line in journal.read_text().splitlines()]
+
+
+# ---------------------------------------------------------------------------
+# S30-183: THE LANDING GATE — a landing that INTRODUCES build regressions
+# reverts itself and defers the stop to the resolver (duckdb-0124, S30-182:
+# an ungated transport once bypassed the cascade entirely). The bar is
+# introduced-regressions ONLY (the causal delta: baseline-at-HEAD vs the
+# landed worktree, by diagnostic family) — absence of a gate, infra
+# shapes, and no-new-regression landings all LAND (fail-open).
+# ---------------------------------------------------------------------------
+
+
+def _conflicted_repo_for_snapshot(tmp_path: Path, name: str):
+    """A stopped rebase with one unmerged path — the raw snapshot/
+    restore fixture (no orchestrator involvement)."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("a\nb\nc\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("a\nB2\nc\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("a\nX\nc\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main")
+    git(repo, "rebase", "main", "feat", check=False)
+    return repo
+
+
+def test_unmerged_snapshot_restore_round_trips(tmp_path):
+    """The GitBackend mechanics: destroy the unmerged state exactly the
+    way a landing does (restore-first checkout + write + add), then
+    restore — the stage records and the marker worktree text come back
+    BYTE-EXACT."""
+    from capybase.git_backend import GitBackend
+
+    repo = _conflicted_repo_for_snapshot(tmp_path, "snapround")
+    gb = GitBackend(repo)
+    snap = gb.snapshot_unmerged()
+    assert snap is not None and "f.py" in snap
+    want_records = sorted(gb._run_ok(["ls-files", "-u"]).splitlines())
+    marker_text = (repo / "f.py").read_bytes()
+    assert b"<<<<<<<" in marker_text  # the conflict as git materialized it
+    # destroy: the landing's restore-first + write + stage
+    gb._run_ok(["checkout", "HEAD", "--", "f.py"])
+    (repo / "f.py").write_text("transported postimage\n")
+    gb._run_ok(["add", "f.py"])
+    assert not gb.list_unmerged_paths()  # stages collapsed
+    # restore
+    assert gb.restore_unmerged(snap)
+    assert sorted(gb._run_ok(["ls-files", "-u"]).splitlines()) == want_records
+    assert (repo / "f.py").read_bytes() == marker_text
+    stages = gb.list_unmerged_paths()[0].stages
+    assert sorted(stages) == [1, 2, 3]
+
+
+def test_transport_reverts_on_introduced_regressions(tmp_path):
+    """THE revert: the gate fails ONLY on the landed tree (the HEAD
+    baseline passes) — an INTRODUCED regression. The landing reverts,
+    the resolver takes the stop (never bypassed), and no
+    patch_map_rescued is emitted."""
+    repo, head = _adjacent_conflict_repo(tmp_path, "revert")
+    cfg = _config(repo)
+    # the candidate-only gate: HEAD's tree (no C2) passes; the landed
+    # tree (C2 present) fails with a path-bearing error line.
+    cfg.tests.pre_continue = (
+        r"""sh -c 'grep -q C2 f.py && { echo "f.py:1:1: error: C2 present" >&2; exit 2; }; true'""")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    events = _journal_events(report)
+    types = [e.get("event_type") for e in events]
+    assert "patch_map_transport_reverted" in types
+    assert "patch_map_rescued" not in types
+    rev = next(e for e in events
+               if e.get("event_type") == "patch_map_transport_reverted")
+    assert rev["payload"]["restored"] is True
+    assert rev["payload"]["paths"] == ["f.py"]
+    # the routing inverted: the resolver took the stop (the gather and
+    # unit extraction ran AFTER the revert — the cascade was never
+    # bypassed). Model spend is NOT the claim: the deterministic
+    # test-gated side may resolve the unit without a model call.
+    gather = [e.get("seq") for e in events
+              if e.get("event_type") == "conflict_unit_extracted"]
+    rev_seq = rev.get("seq")
+    assert gather and rev_seq is not None
+    assert rev_seq < gather[0]
+    assert any(e.get("event_type") == "file_staged" for e in events)
+
+
+def test_transport_lands_on_no_new_regression(tmp_path):
+    """The semantics pin (the user's scope choice): a gate failing
+    IDENTICALLY on the baseline and the landed tree is NO_NEW_REGRESSION
+    — degraded evidence, the landing stands (the resolver could not win
+    a tree that was already broken the same way)."""
+    repo, head = _adjacent_conflict_repo(tmp_path, "nonew")
+    cfg = _config(repo)
+    cfg.tests.pre_continue = (
+        r"""sh -c 'echo "f.py:1:1: error: always broken" >&2; exit 2'""")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    events = _journal_events(report)
+    types = [e.get("event_type") for e in events]
+    assert "patch_map_rescued" in types
+    assert "patch_map_transport_reverted" not in types
+    rescued = next(e for e in events
+                   if e.get("event_type") == "patch_map_rescued")
+    assert rescued["payload"]["gate"] == "pass"
+    assert any(e.get("event_type") == "causal_gate_continue"
+               for e in events)  # the degraded-evidence record
+
+
+def test_transport_gate_field_records_the_pass(tmp_path):
+    """The auditability field: an ordinary passing gate lands with
+    gate=pass on the rescued event."""
+    repo, head = _adjacent_conflict_repo(tmp_path, "gatefield")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    rescued = next(e for e in _journal_events(report)
+                   if e.get("event_type") == "patch_map_rescued")
+    assert rescued["payload"]["gate"] == "pass"
+
+
+def test_transport_lands_when_gate_unavailable(tmp_path):
+    """Fail-open on ABSENCE: no pre_continue command configured (and
+    not required) — the landing stands, gate=unavailable."""
+    repo, head = _adjacent_conflict_repo(tmp_path, "nogate")
+    cfg = _config(repo)
+    cfg.tests.required = False
+    cfg.tests.pre_continue = None
+    client = CountingClient()
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    events = _journal_events(report)
+    types = [e.get("event_type") for e in events]
+    assert "patch_map_rescued" in types
+    assert "patch_map_transport_reverted" not in types
+    rescued = next(e for e in events
+                   if e.get("event_type") == "patch_map_rescued")
+    assert rescued["payload"]["gate"] == "unavailable"
+
+
+def test_transport_lands_on_infra_shaped_failure(tmp_path):
+    """Fail-open on INFRA: a command that cannot even run (unknown
+    verdict, no diagnostics) abstains — the landing stands."""
+    repo, head = _adjacent_conflict_repo(tmp_path, "infra")
+    cfg = _config(repo)
+    cfg.tests.pre_continue = "definitely-not-a-command-capybase-test"
+    client = CountingClient()
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    events = _journal_events(report)
+    types = [e.get("event_type") for e in events]
+    assert "patch_map_rescued" in types
+    assert "patch_map_transport_reverted" not in types
+
+
+def test_planner_landing_reverts_too(tmp_path, monkeypatch):
+    """The planner twin (the user's both-landings scope): with the
+    transport env-off, the replay planner's OWN landing goes through
+    the same gate — an introduced regression reverts it (its own
+    event family) and defers to the resolver."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    repo, head = _adjacent_conflict_repo(tmp_path, "planrev")
+    cfg = _config(repo)
+    cfg.tests.pre_continue = (
+        r"""sh -c 'grep -q C2 f.py && { echo "f.py:1:1: error: C2 present" >&2; exit 2; }; true'""")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=client))
+    events = _journal_events(report)
+    types = [e.get("event_type") for e in events]
+    assert "replay_plan_landing_reverted" in types
+    assert "replay_plan_rescued" not in types
+    assert "patch_map_rescued" not in types
+    # the resolver took the stop after the planner's revert
+    gather = [e.get("seq") for e in events
+              if e.get("event_type") == "conflict_unit_extracted"]
+    rev = next(e for e in events
+               if e.get("event_type") == "replay_plan_landing_reverted")
+    assert gather and rev.get("seq") < gather[0]

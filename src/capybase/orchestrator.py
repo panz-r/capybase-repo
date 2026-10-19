@@ -12432,6 +12432,12 @@ class Orchestrator:
         # restore-first clears the conflicted/staged state to
         # pristine HEAD (= T at this stop), the constructed content
         # lands, everything stages
+        # S30-183: the landing snapshot BEFORE restore-first (the
+        # checkout collapses the index stages), then the shared
+        # LANDING GATE judges the constructed tree before the
+        # add/continue commits it. An EMPTY construction (skip)
+        # writes nothing — the worktree equals HEAD, nothing to judge.
+        _snap = self.git.snapshot_unmerged()
         unmerged = [u.path for u in self.git.list_unmerged_paths()]
         for path in unmerged:
             self.git._run_ok(["checkout", "HEAD", "--", path],
@@ -12439,6 +12445,18 @@ class Orchestrator:
         for path, lines in new_texts.items():
             Path(self.git.repo, path).write_text(
                 "\n".join(lines), encoding="utf-8")
+        _gate, _gnote = "unavailable", "empty construction"
+        if new_texts:
+            _gate, _gnote = self._transport_landing_gate(
+                _snap, list(new_texts))
+        if _gate == "revert":
+            self._shadow_emit(
+                "replay_plan_landing_reverted",
+                {"commit": stopped, "plan_id": plan.plan_id,
+                 "paths": sorted(new_texts),
+                 "restored": _gnote != "restore_mismatch",
+                 "gate": "introduced_regressions"}, self.step)
+            return "fall_through"
         for path in sorted(set(unmerged) | set(new_texts)):
             self.git._run_ok(["add", path],
                              what=f"plan rescue stage {path}")
@@ -12459,6 +12477,7 @@ class Orchestrator:
                        "states": state_counts,
                        "paths": sorted(new_texts)}
         event = "replay_plan_skip" if skip else "replay_plan_rescued"
+        payload["gate"] = _gate
         # RP14: the landed/skipped plan rides as PENDING — the
         # example is appended only at the step's ACCEPTANCE (the
         # pre-continue gates passing), never at the landing itself
@@ -12714,6 +12733,111 @@ class Orchestrator:
             {"commit": view["stopped"], "hits": hits,
              "stale": stale}, self.step)
 
+    def _transport_landing_gate(
+        self, snap, written_paths,
+    ) -> tuple[str, str]:
+        """S30-183: THE LANDING GATE — one shared gate for the two
+        whole-commit landings (the patch-map transport and the replay
+        planner), judged BEFORE `git add` + `rebase --continue` commit
+        the landing.
+
+        duckdb-0124 (S30-182): the transport landed an incoherent tree
+        (a cross-file redefinition the textual eligibility could not
+        see), the step returned continued at the rescue site, and the
+        resolution cascade NEVER RAN — the causal-repair loop spent the
+        model budget patching diagnostics of a tree no model had made.
+        The bar here is INTRODUCED REGRESSIONS ONLY (the user's scope
+        choice): `_run_tests` with its default causal delta (detached
+        HEAD baseline vs the landed worktree, by diagnostic family) is
+        the judge — a landing that changed nothing in an era-dead tree
+        still lands (the resolver could not win that either); a landing
+        that made the tree WORSE reverts to the snapshot and defers to
+        the resolver. Absence of a gate, infra signatures, timeouts and
+        unknown verdicts all abstain to LAND (fail-open, never a gate
+        on availability).
+
+        Returns (verdict, note): verdict in {pass, unavailable, revert}
+        — the SEAT emits its family-prefixed event and falls through on
+        "revert". The revert itself happens here (shared mechanics):
+        restore_unmerged(snap) plus undo of any worktree writes on
+        paths that were never conflicted."""
+        cmd = getattr(self.config.tests, "pre_continue", None)
+        if not cmd or not str(cmd).strip():
+            return "unavailable", "no pre_continue command"
+        if snap is None:
+            return "unavailable", "no unmerged snapshot"
+        # launchability pre-check: a command whose argv0 cannot even
+        # launch (not on PATH / not an executable file) is an
+        # AVAILABILITY failure, not a judgment — the between-steps gate
+        # would fail this repo identically on every step, so reverting
+        # landings against it would burn every transport for nothing
+        # (found live: a not-found command reaches _run_tests as an
+        # unknown-verdict rc=-1 run whose causal path still lands on
+        # False).
+        import shutil as _coh_shutil
+        _argv0 = str(cmd).split(None, 1)[0]
+        _launchable = (
+            (_coh_shutil.which(_argv0) is not None)
+            if "/" not in _argv0
+            else (Path(_argv0).is_file()
+                  or Path(self.git.repo, _argv0).is_file()))
+        if not _launchable:
+            return "unavailable", f"command not launchable: {_argv0}"
+        # the synthetic result is proven-safe by production precedent:
+        # the between-steps gate already runs on the (units-less)
+        # rescue StepResult — attribution simply has nothing to map.
+        synth = StepResult(step_index=self.step)
+        # the gate's CANDIDATE_REGRESSION arm stashes a whole _last_*
+        # family for the repair loop; the synthetic run must not leak
+        # any of it into the next between-steps decision
+        _stash_keys = (
+            "_last_causal_delta", "_last_tests_compiler_indictment",
+            "_last_attributed_merge_errors", "_last_gate_cmd",
+            "_last_tests_no_new_regression", "_last_test_verdict")
+        _stash = {k: getattr(self, k, None) for k in _stash_keys}
+        try:
+            ok = self._run_tests("pre_continue", synth)
+            # judged-regression capture, INSIDE the try (the finally
+            # restores the pre-gate stash): the CANDIDATE_REGRESSION
+            # arm — and only it — sets both the delta and the
+            # indictment. A required gate's unknown-verdict escalation
+            # (the `false` shape) is policy, not judgment: reverting on
+            # it would burn every landing in a flaky-gated repo and
+            # escalate anyway at the between-steps gate.
+            _fresh_delta = getattr(self, "_last_causal_delta", None)
+            _fresh_indict = getattr(
+                self, "_last_tests_compiler_indictment", False)
+        finally:
+            for k, v in _stash.items():
+                setattr(self, k, v)
+        if ok:
+            return "pass", ""
+        if not (_fresh_delta is not None and _fresh_indict):
+            # not a JUDGED introduced regression — the between-steps
+            # gate owns this verdict's policy
+            return "abstained", "gate not ok but no judged regression"
+        restored = self.git.restore_unmerged(snap)
+        for p in written_paths or []:
+            if p in snap:
+                continue
+            # a landing write on a path that was never conflicted:
+            # tracked -> back to HEAD; brand-new -> remove
+            try:
+                self.git._run_ok(["checkout", "HEAD", "--", p],
+                                 what=f"landing revert {p}")
+            except Exception:  # noqa: BLE001 — best-effort undo
+                try:
+                    Path(self.git.repo, p).unlink()
+                except OSError:
+                    pass
+        if not restored:
+            self._shadow_emit(
+                "patch_map_error",
+                {"stage": "landing_revert_failed",
+                 "paths": sorted(snap)}, self.step)
+            return "revert", "restore_mismatch"
+        return "revert", ""
+
     def _patch_map_rescue(self) -> bool:
         """P10: attempt the strict whole-commit transport for the
         stopped commit. Returns True when the conflict was rescued
@@ -12722,6 +12846,17 @@ class Orchestrator:
         materialization violation, or failed continue emits
         patch_map_transport_skipped / patch_map_error and returns False
         (fail-open to the existing resolver).
+
+        S30-183 refines the fail-open contract: the landing is now
+        GATED on introduced regressions (the shared `_transport_
+        landing_gate`, judged BEFORE the add/continue commits it).
+        Absence of a gate and infra-shaped failures still land — the
+        transport never blocks on AVAILABILITY — but a landing the
+        gate judges WORSE than HEAD (by diagnostic family) emits
+        patch_map_transport_reverted, restores the conflict
+        byte-exactly, and returns False so the RESOLVER takes the stop
+        (duckdb-0124, S30-182: an ungated landing once bypassed the
+        cascade entirely).
 
         S29-204: a successful continue can stop at the NEXT conflicting
         commit (git commits the landed pick and keeps going, exiting
@@ -12831,6 +12966,10 @@ class Orchestrator:
         # restore IS the resolution — T already holds the postimage —
         # and the continue proceeds where a write-only path would have
         # failed with the conflict still live.
+        # S30-183: the landing snapshot goes BEFORE restore-first —
+        # `checkout HEAD -- path` collapses the index stages, and the
+        # landing gate's revert is only possible through these records.
+        _snap = self.git.snapshot_unmerged()
         unmerged = [u.path for u in self.git.list_unmerged_paths()]
         for path in unmerged:
             self.git._run_ok(["checkout", "HEAD", "--", path],
@@ -12838,6 +12977,20 @@ class Orchestrator:
 
         for path, text in results.items():
             Path(self.git.repo, path).write_text(text, encoding="utf-8")
+        # S30-183: THE LANDING GATE — judge the landed tree BEFORE the
+        # add/continue commits it. Introduced regressions (vs the HEAD
+        # baseline, by diagnostic family) revert the landing to the
+        # snapshot and defer this stop to the resolver; absence of a
+        # gate and infra-shaped failures land (fail-open).
+        _gate, _gnote = self._transport_landing_gate(
+            _snap, list(results))
+        if _gate == "revert":
+            self._shadow_emit(
+                "patch_map_transport_reverted",
+                {"commit": stopped, "paths": sorted(results),
+                 "restored": _gnote != "restore_mismatch",
+                 "gate": "introduced_regressions"}, self.step)
+            return "fall_through"
         for path in sorted(set(unmerged) | set(results)):
             self.git._run_ok(["add", path], what=f"rescue stage {path}")
         cont = self.git.continue_rebase()
@@ -12858,7 +13011,8 @@ class Orchestrator:
                     "patch_map_rescued",
                     {"commit": stopped,
                      "applies": sum(fp.applies for fp in plan.files),
-                     "satisfied": sum(fp.satisfied for fp in plan.files)},
+                     "satisfied": sum(fp.satisfied for fp in plan.files),
+                     "gate": _gate},
                     self.step)
                 return "advanced"
             self._shadow_emit("patch_map_transport_skipped",
@@ -12869,7 +13023,8 @@ class Orchestrator:
                           {"commit": stopped,
                            "applies": sum(fp.applies for fp in plan.files),
                            "satisfied": sum(fp.satisfied
-                                            for fp in plan.files)},
+                                            for fp in plan.files),
+                           "gate": _gate},
                           self.step)
         return "landed"
 
