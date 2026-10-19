@@ -3394,64 +3394,131 @@ neither     — the correct merge must weave BOTH sides' changes; the compile fa
 {_json_decision_footer('{"choice": "current" or "replayed" or "neither", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
 
 
+def _context_merge_regions(
+    buffer: str,
+    composed_ranges: list[tuple[int, int, int]],
+    failure_lines: list[int],
+    k: int,
+) -> list[tuple[int, int]]:
+    """S30-189: the merge regions in BUFFER line coordinates (0-based,
+    inclusive) — each unit's composed range and each failure line,
+    widened by k, overlapping regions merged, clamped to the file."""
+    n = len(buffer.splitlines())
+    spans = []
+    for _s, _e in composed_ranges or []:
+        spans.append((max(0, _s - k), min(n - 1, _e + k)))
+    for ln in failure_lines or []:
+        if ln is None or ln < 0:
+            continue
+        spans.append((max(0, ln - k - 1), min(n - 1, ln + k - 1)))
+    if not spans:
+        return [(0, max(0, n - 1))]
+    spans.sort()
+    merged = [spans[0]]
+    for s, e in spans[1:]:
+        if s <= merged[-1][1] + 2:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
 def _context_merge_prompt(
     path: str,
     language: str | None,
     base_text: str,
-    sides: dict[str, str],
     composed_buffer: str,
     failures: list,
-    max_file_lines: int = 1200,
-) -> str:
-    """S30-175b: the file-scope merge prompt for CONTEXT-OWNED failures.
+    composed_ranges: list[tuple[int, int, int]] | None = None,
+    budget: int = 0,
+    context_k: int = 25,
+) -> str | None:
+    """S30-189 (v2, on top of S30-175b): the file-scope merge prompt for
+    CONTEXT-OWNED failures, sized for token-capped endpoints.
 
-    The conflict markers delimit the contested region, but git AUTO-MERGED
-    the replayed commit's other hunks into the surrounding context — those
-    lines sit outside every marker span, no unit-scoped resolution may
-    touch them, and they may themselves be wrong for this merge (duckdb-
-    0099: the replayed commit's pointer-API body auto-merged below the
-    span while current changed the header signature; the correct merge
-    keeps current's signature AND reverts the auto-merged body to current's
-    API — an edit OUTSIDE the span no unit candidate could make). This
-    prompt shows both whole sides, the current composed buffer, and the
-    real build failures, and asks for the COMPLETE merged file with edits
-    allowed anywhere. ONE call; the caller compile-gates the result.
-    """
+    v1 rendered THREE full files — duckdb-0039's prompt was 145,581
+    chars (~18k tokens) against an 8,192-token endpoint: the one
+    mechanism for context-owned failures physically could not run (the
+    raw HTTP 400 was swallowed as "LLM request failed"). v2 renders the
+    buffer WINDOWED — every conflict region and failure line widened by
+    ``context_k`` lines, the untouched runs between elided with their
+    line ranges — plus per-region side HUNKS, and the output contract
+    is REGION REPLACEMENTS (JSON): the model returns replacement text
+    per region id and the caller splices; it never needs the elided
+    scaffold verbatim. Returns None when even the minimal windowing
+    cannot fit ``budget`` (the caller declines loudly)."""
     lang = (language or "").strip()
-
-    def _clip_file(text: str) -> str:
-        lines = (text or "").splitlines()
-        if len(lines) <= max_file_lines:
-            return "\n".join(lines)
-        return ("\n".join(lines[:max_file_lines])
-                + f"\n... ({len(lines) - max_file_lines} more lines truncated)")
+    from capybase.conflict_model import estimate_tokens as _est
 
     fail_lines = "\n".join(
         f"  - {str(getattr(f, 'message', f))[:160]}"
         for f in (failures or [])[:5]) or "  - (none recorded)"
-    return f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.
 
-The conflict markers were already resolved into the buffer below, but it FAILS to build: the git auto-merge placed some of the replayed commit's changes into the surrounding context (outside the markers), and those auto-merged lines are themselves wrong for the correct merge — they must be adjusted or reverted, possibly to the current side's version of the same code.
+    # failure lines in buffer coordinates (1-based from the diagnostics)
+    fl = []
+    for f in (failures or [])[:10]:
+        m = _parse_failure_line(str(getattr(f, "message", f)) or "")
+        if m:
+            fl.append(m)
+    regions = _context_merge_regions(
+        composed_buffer or "", composed_ranges or [], fl, context_k)
 
-CURRENT — upstream, the branch being rebased onto (complete file):
+    lines = (composed_buffer or "").splitlines()
+    blocks, region_ids = [], []
+    pos = 0
+    for i, (s, e) in enumerate(regions, start=1):
+        region_ids.append(i)
+        if s > pos:
+            blocks.append(
+                f"... [lines {pos + 1}-{s} elided — unchanged] ...")
+        blocks.append(f"----- region {i} (lines {s + 1}-{e + 1}) -----")
+        blocks.extend(lines[s:e + 1])
+        pos = e + 1
+    if pos < len(lines):
+        blocks.append(
+            f"... [lines {pos + 1}-{len(lines)} elided — unchanged] ...")
+    windowed = "\n".join(blocks)
+
+    # per-region side hunks: the ORIGINAL conflict blocks whose composed
+    # range overlaps the region (the sides' versions of exactly that code)
+    hunks = []
+    try:
+        from capybase.adapters.parsers import parse_marker_blocks
+        mo_blocks = parse_marker_blocks(base_text or "")
+        for i, b in enumerate(mo_blocks):
+            hunks.append(
+                f"-- original conflict block {i + 1} --\n"
+                f"BASE:\n{b.base_text or '(empty)'}\n"
+                f"CURRENT (upstream):\n{b.current_text}\n"
+                f"REPLAYED (the replayed commit):\n{b.replayed_text}")
+    except Exception:  # noqa: BLE001 — hunks are best-effort
+        pass
+    hunks_s = "\n\n".join(hunks[:6]) or "(no marker blocks recorded)"
+
+    prompt = f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.
+
+The merged buffer below FAILS to build: git's auto-merge placed some of the replayed commit's changes into the context (outside the old markers) and those lines are wrong for the correct merge. The buffer is shown WINDOWED: every region that may need edits is shown in full; runs marked "elided — unchanged" are verified-untouched scaffold you must NOT alter.
+
+The merged buffer (region-windowed):
 ```{lang}
-{_clip_file(sides.get('current', ''))}
+{windowed}
 ```
 
-REPLAYED — the commit being replayed on top of current (complete file):
-```{lang}
-{_clip_file(sides.get('replayed', ''))}
-```
-
-The current merged buffer (markers resolved, but it does NOT build):
-```{lang}
-{_clip_file(composed_buffer)}
-```
+The original conflict blocks (the two sides of each contested region):
+{hunks_s}
 
 The build failures:
 {fail_lines}
 
-Produce the COMPLETE correctly merged file: weave BOTH sides' changes, and where an auto-merged line outside the old conflict region breaks the build, fix it (take the correct side's version of that line or adapt it). Preserve every undisputed line. Output ONLY the complete file contents, no commentary."""
+For EACH region above, decide its final content: weave both sides' intent, and where an auto-merged line breaks the build, fix it (take the correct side's version or adapt). Do not change elided lines.
+
+Respond with ONLY a JSON object:
+{{"regions": [{{"id": <region number>, "replacement": "<the full final text of that region>"}}]}}
+
+Every shown region must appear exactly once; copy a region verbatim when it needs no edit."""
+    if budget and _est(prompt) > budget:
+        return None  # the caller declines loudly — never a swallowed 400
+    return prompt
 
 
 def _classify_build_error_lines(
@@ -7468,6 +7535,11 @@ class Orchestrator:
         set_anti_reroll_feedback(
             True)
         self.verification = VerificationEngine.default(_val_cfg)
+        # S30-188: the ccs validator instance (stage-2's sibling
+        # publication channel — the set_obligations pattern)
+        self._ccs_syntax_validator = next(
+            (v for v in self.verification.validators
+             if getattr(v, "name", "") == "ccs_syntax"), None)
         # M10-1: the validation-call counter — one wrap on the
         # engine's verify; every mechanism_attempt's
         # validation_calls field diffs this (observation only)
@@ -16978,22 +17050,106 @@ class Orchestrator:
                 if file_validation is not None and file_validation.hard_failures
                 else getattr(self, "_context_owned_failures", {}).get(
                     path, []))
-            prompt = _context_merge_prompt(
-                path, language, base_text or "", sides, buffer or "",
-                failures)
+            # S30-189: the composed ranges (buffer line coordinates) +
+            # the token budget (context_window - completion_reserve).
+            # The v1 prompt (three full files) physically could not fit
+            # token-capped endpoints — duckdb-0039: 145,581 chars vs an
+            # 8,192-token cap, the HTTP 400 swallowed as "LLM request
+            # failed". v2 windows the buffer around the regions and
+            # failures and asks for REGION REPLACEMENTS; an unfittable
+            # prompt declines LOUDLY before any engine call.
+            _ranges: list[tuple[int, int, int]] = []
+            try:
+                from capybase.adapters.parsers import (
+                    splice_all_resolutions_with_ranges,
+                )
+                _spans = [(u.marker_span, c.resolved_text)
+                          for u, c in (accepted or []) if u.marker_span]
+                if _spans and original:
+                    _t, _entries = splice_all_resolutions_with_ranges(
+                        original, _spans)
+                    _ranges = [r for _s, r in _entries]
+            except Exception:  # noqa: BLE001 — ranges are best-effort
+                _ranges = []
+            _cw = int(getattr(self.config.model, "context_window", 0) or 0)
+            _res = int(getattr(
+                self.config.model, "completion_reserve", 0) or 1024)
+            _budget = max(0, _cw - _res)
+            prompt = None
+            for _k in (25, 12, 6, 3):
+                prompt = _context_merge_prompt(
+                    path, language, base_text or "", buffer or "",
+                    failures, composed_ranges=_ranges,
+                    budget=_budget, context_k=_k)
+                if prompt is not None:
+                    break
+            if prompt is None:
+                self.journal.emit(
+                    "context_merge_declined",
+                    {"path": path,
+                     "reason": "prompt_exceeds_context_budget",
+                     "budget_tokens": _budget},
+                    step_index=self.step, path=path)
+                return None
             resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=False,
+                prompt, json_mode=True,
                 max_tokens=max(
                     4096, self.resolution_engine.config.max_tokens))
             merged = (resp.text if hasattr(resp, "text") else str(resp)
                       ).strip()
-            if (not merged
+            # S30-189: the region-replacement contract — parse the JSON,
+            # splice each region's replacement by line range into the
+            # buffer. Elided runs are carried verbatim by construction.
+            import json as _cm_json
+            regions = None
+            try:
+                parsed = _cm_json.loads(merged)
+                regions = (parsed or {}).get("regions") or []
+            except Exception:  # noqa: BLE001
+                regions = None
+            if (not regions
                     or any(m in merged for m in (
                         "<<<<<<<", "=======", ">>>>>>>"))):
                 self.journal.emit(
                     "context_merge_declined",
                     {"path": path,
-                     "reason": "empty or marker-bearing response"})
+                     "reason": "empty, unparseable, or marker-bearing "
+                               "response"})
+                return None
+            fl = []
+            for f in (failures or [])[:10]:
+                m = _parse_failure_line(
+                    str(getattr(f, "message", f)) or "")
+                if m:
+                    fl.append(m)
+            _regions_idx = _context_merge_regions(
+                buffer or "", _ranges, fl, 25)
+            by_id = {}
+            for r in regions:
+                try:
+                    by_id[int(r.get("id"))] = r.get("replacement") or ""
+                except Exception:  # noqa: BLE001 — malformed entry
+                    continue
+            if set(by_id) != set(range(1, len(_regions_idx) + 1)):
+                self.journal.emit(
+                    "context_merge_declined",
+                    {"path": path,
+                     "reason": "incomplete region coverage"})
+                return None
+            buf_lines = (buffer or "").splitlines()
+            out_lines: list[str] = []
+            pos = 0
+            for i, (s, e) in enumerate(_regions_idx, start=1):
+                out_lines.extend(buf_lines[pos:s])
+                out_lines.extend(by_id[i].splitlines())
+                pos = e + 1
+            out_lines.extend(buf_lines[pos:])
+            merged = "\n".join(out_lines)
+            if not merged.strip():
+                self.journal.emit(
+                    "context_merge_declined",
+                    {"path": path,
+                     "reason": "empty spliced merge"})
                 return None
             check = self.verification.verify_file(
                 path, language,
@@ -17018,7 +17174,7 @@ class Orchestrator:
                 unit_id=unit.unit_id,
                 model_name="context_merge",
                 resolved_text=merged,
-                prompt_version="context_merge_v1",
+                prompt_version="context_merge_v2",
                 provenance="model_context_merge",
                 self_reported_confidence=0.0,
                 explanation=(
@@ -25988,6 +26144,54 @@ class Orchestrator:
             return 0
 
     def _resolve_unit_core(
+        self, unit: ConflictUnit, *, seed_failures: list | None = None,
+        seed_candidate: "CandidateResolution | None" = None,
+        wall_deadline: float | None = None,
+        max_retries: int | None = None,
+    ) -> UnitOutcome:
+        # M10-1: drop any stale LLM baseline (a prior unit's
+        # loop that exited without recording must not leak
+        # into this unit's window)
+        self._llm_attempt_baseline = None
+        # S30-188: publish the SAME path's already-accepted units to the
+        # ccs validator so stage-2 judges this candidate against the
+        # accepted composition — not the manufactured-starvation world
+        # (siblings at their current side, S30-187: duckdb-0137's unit-1
+        # candidates were rejected at a FIXED-CONTEXT line whose
+        # declaration lives in unit 0's replayed side). Un-resolved
+        # siblings stay at the current-side floor; cleared in the finally
+        # so no state leaks into the next unit's verification.
+        self._publish_sibling_resolutions(unit)
+        try:
+            return self._resolve_unit_core_inner(
+                unit, seed_failures=seed_failures,
+                seed_candidate=seed_candidate,
+                wall_deadline=wall_deadline, max_retries=max_retries)
+        finally:
+            self._publish_sibling_resolutions(None)
+
+    def _publish_sibling_resolutions(self, unit) -> None:
+        """S30-188: the ccs stage-2 sibling publication (fail-open —
+        no validator found or no accepted state means the floor)."""
+        try:
+            ccs = getattr(self, "_ccs_syntax_validator", None)
+            if ccs is None:
+                return
+            if unit is None:
+                ccs.set_sibling_resolutions(None, None)
+                return
+            acc = (getattr(self, "_step_accepted_by_path", {}) or {}).get(
+                unit.path) or []
+            sibs = {
+                u.marker_span: c.resolved_text
+                for u, c in acc
+                if u.marker_span is not None and u.unit_id != unit.unit_id
+                and getattr(c, "resolved_text", "")}
+            ccs.set_sibling_resolutions(unit.path, sibs)
+        except Exception:  # noqa: BLE001 — publication never blocks resolution
+            pass
+
+    def _resolve_unit_core_inner(
         self, unit: ConflictUnit, *, seed_failures: list | None = None,
         seed_candidate: "CandidateResolution | None" = None,
         wall_deadline: float | None = None,

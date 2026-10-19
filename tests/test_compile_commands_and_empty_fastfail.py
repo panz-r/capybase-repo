@@ -212,13 +212,13 @@ def test_unity_tu_substitute_replaces_the_include_line():
 
 def test_cc_own_file_verdict_attribution():
     from capybase.verification import _cc_own_file_verdict
-    assert _cc_own_file_verdict(0, "") == (False, "")
+    assert _cc_own_file_verdict(0, "") == (False, "", None)
     # Include-resolution death is unavailability, not a verdict.
     assert _cc_own_file_verdict(
         1, "foo.h: No such file or directory\nfatal error: ended here") is None
     own = "/tmp/tmpabc.cpp:23:65: error: no match for \u2018operator=\u2019"
     assert _cc_own_file_verdict(1, own) == (
-        True, "no match for \u2018operator=\u2019")
+        True, "no match for \u2018operator=\u2019", 23)
     # An error in another path only — not the candidate's fault.
     assert _cc_own_file_verdict(
         1, "/repo/include/answer.h:4:1: error: bad header") is None
@@ -247,11 +247,12 @@ def test_real_semantics_unity_route_catches_cross_line_type_error(
     bad = '#include "answer.h"\nint f() { Answer a; return a.nope; }\n'
     out = V._real_semantics_check(str(tmp_path), "src/x.cpp", bad, "cpp")
     assert out is not None
-    route, failed, message = out
+    route, failed, message, err_line = out
     assert route == "unity" and failed is True
     assert "nope" in message or "no member" in message
+    assert err_line is not None  # the S30-188b line scoping has its input
     good = '#include "answer.h"\nint f() { Answer a; return a.v; }\n'
-    route, failed, _ = V._real_semantics_check(
+    route, failed, _, _ = V._real_semantics_check(
         str(tmp_path), "src/x.cpp", good, "cpp")
     assert route == "unity" and failed is False
     # No route for an unknown file → None (legacy verdict kept).
@@ -269,11 +270,11 @@ def test_real_semantics_direct_route_prefers_exact_path(
          "directory": str(tmp_path)},
     ])
     from capybase import verification as V
-    route, failed, message = V._real_semantics_check(
+    route, failed, message, _ = V._real_semantics_check(
         str(tmp_path), "src/main.cc", "int f() { return oops; }\n", "cpp")
     assert route == "direct" and failed is True
     assert "oops" in message or "declared" in message
-    route, failed, _ = V._real_semantics_check(
+    route, failed, _, _ = V._real_semantics_check(
         str(tmp_path), "src/main.cc", "int f() { return 1; }\n", "cpp")
     assert route == "direct" and failed is False
 

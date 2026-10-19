@@ -338,16 +338,25 @@ class _CmResp:
         self.text = text
 
 
-def _cm_orch(tmp_path, *, merged_text, verify_passes):
+def _cm_orch(tmp_path, *, merged_text, verify_passes,
+             context_window=0):
     orch = object.__new__(Orchestrator)
     orch.journal = _RecJournal()
     orch.step = 1
     orch._context_owned_failure = {"f.c"}
+    # S30-189: the v2 leg reads the model budget (0 = unbounded)
+    orch.config = SimpleNamespace(
+        model=SimpleNamespace(context_window=context_window,
+                              completion_reserve=1024))
     calls = {"raw": [], "verify": []}
 
     def _raw_complete(prompt, json_mode=False, max_tokens=None):
         calls["raw"].append(prompt)
-        return _CmResp(merged_text)
+        # the v2 region-replacement contract: one region for the
+        # small-fixture buffer, the replacement carried verbatim
+        import json as _j
+        return _CmResp(_j.dumps(
+            {"regions": [{"id": 1, "replacement": merged_text}]}))
 
     def _verify_file(path, language, original, resolutions, **kw):
         calls["verify"].append(kw.get("whole_text"))
@@ -438,19 +447,65 @@ def test_context_merge_declines_marker_bearing_response(tmp_path):
     assert calls["verify"] == []  # never verified a marker-bearing text
 
 
-def test_context_merge_prompt_carries_sides_buffer_and_directive():
+def test_context_merge_prompt_carries_hunks_buffer_and_regions():
+    """S30-189 v2: the prompt carries the WINDOWED buffer, the original
+    conflict-block HUNKS (not three whole files), the real failures, and
+    the REGION-REPLACEMENT output contract."""
     from capybase.orchestrator import _context_merge_prompt
+    base = ("int a;\n<<<<<<< H\nint cur();\n=======\nint rep();\n"
+            ">>>>>>> R\nint z;\n")
     p = _context_merge_prompt(
-        "f.c", "c", "int a;\n",
-        {"current": "int a;\nint cur();\n",
-         "replayed": "int a;\nint rep();\n"},
-        "int a;\nSPliced BUFFER\n",
+        "f.c", "c", base,
+        "int a;\nSPliced BUFFER\nint z;\n",
         [SimpleNamespace(message="f.c:9:1: error: boom")])
-    assert "int cur();" in p and "int rep();" in p     # both whole sides
-    assert "SPliced BUFFER" in p                        # the composed buffer
-    assert "boom" in p                                  # the real failures
-    assert "OUTSIDE the conflict markers" in p          # the directive
-    assert "COMPLETE correctly merged file" in p        # output contract
+    assert "SPliced BUFFER" in p                 # the windowed buffer
+    assert "int cur();" in p and "int rep();" in p   # the side HUNKS
+    assert "CURRENT (upstream)" in p             # hunk labels
+    assert "boom" in p                           # the real failures
+    assert "OUTSIDE the conflict markers" in p   # the directive
+    assert '"regions"' in p                      # the v2 output contract
+
+
+def test_context_merge_prompt_fits_the_budget_with_elisions():
+    """S30-189: a 1200-line buffer with one far-down failure — the
+    windowed prompt (regions + elision markers) fits a small budget, or
+    declines with None when nothing fits."""
+    from capybase.orchestrator import _context_merge_prompt
+    from capybase.conflict_model import estimate_tokens
+    buf = "\n".join(f"int line_{i};" for i in range(1200))
+    fails = [SimpleNamespace(message="f.c:900:1: error: boom")]
+    p = _context_merge_prompt(
+        "f.c", "c", "int a;\n", buf, fails,
+        composed_ranges=[(0, 0)], budget=6000)
+    if p is not None:
+        assert estimate_tokens(p) <= 6000
+        assert "elided" in p                      # the windowing happened
+        assert "line_899" in p or "boom" in p     # the failure window kept
+        assert '"regions"' in p
+    else:
+        # the ladder bottomed out — acceptable only if even k=3 cannot fit
+        p3 = _context_merge_prompt(
+            "f.c", "c", "int a;\n", buf, fails,
+            composed_ranges=[(0, 0)], budget=6000, context_k=3)
+        assert p3 is None
+
+
+def test_context_merge_declines_loudly_when_unfittable(tmp_path):
+    """THE S30-189 pin: a budget no windowing can satisfy declines with
+    prompt_exceeds_context_budget BEFORE any engine call — the swallowed
+    HTTP 400 class can never recur."""
+    orch, calls = _cm_orch(
+        tmp_path, merged_text="int a;\n", verify_passes=True,
+        context_window=1100)  # budget 76 tokens after the reserve
+    fv = SimpleNamespace(
+        passed=False,
+        hard_failures=[SimpleNamespace(message="f.c:9:1: error: boom")])
+    assert orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "b", fv) is None
+    assert calls["raw"] == []                     # NO engine call
+    decls = [p for e, p in orch.journal.events
+             if e == "context_merge_declined"]
+    assert decls and decls[0]["reason"] == "prompt_exceeds_context_budget"
 
 
 # ---------------------------------------------------------------------------

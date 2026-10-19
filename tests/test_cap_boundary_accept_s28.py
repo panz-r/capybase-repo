@@ -135,6 +135,9 @@ def test_no_local_zb_shadowing_in_the_unit_loop():
     loop must consult it, never assign it."""
     import inspect
     import capybase.orchestrator as orch_mod
-    src = inspect.getsource(orch_mod.Orchestrator._resolve_unit_core)
+    # S30-188 split the method into a wrapper + _inner (the sibling
+    # publication); the body — and the advisory consults — live in _inner
+    src = inspect.getsource(orch_mod.Orchestrator._resolve_unit_core) + \
+        inspect.getsource(orch_mod.Orchestrator._resolve_unit_core_inner)
     assert "_ZB_ADVISORY = " not in src
     assert "_ZB_ADVISORY" in src  # still consulted by both sites

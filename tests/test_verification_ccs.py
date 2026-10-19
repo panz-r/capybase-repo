@@ -1210,3 +1210,170 @@ def test_stage2_never_relitigates_an_excused_failure(
     assert res.features.get("syntax_excused_preexisting"), res.message
     assert calls == []  # stage 2 never consulted
     assert "ccs_real_semantics" not in res.features
+
+
+# ---------------------------------------------------------------------------
+# S30-188: SIBLING-COMPOSED stage-2 — the manufactured-starvation fix.
+# duckdb-0137: the fixed context carried a LIVE use whose declaration
+# lives only in a sibling unit's replayed side; the old buffer kept the
+# sibling at its CURRENT side, so every candidate for the dependent unit
+# was rejected at a line outside its region (S30-187).
+# ---------------------------------------------------------------------------
+
+_SIB_WORKTREE = """#include "answer.h"
+int token_source();
+<<<<<<< HEAD
+int unrelated_current();
+=======
+int token_sink();
+>>>>>>> R
+int dependent_unit_below();
+<<<<<<< HEAD
+int u1_current();
+=======
+int u1_replayed();
+>>>>>>> R
+int filler_a;
+int filler_b;
+int filler_c;
+int filler_d;
+int use_both() { return token_source() + token_sink(); }
+"""
+
+
+def _sib_units(path="src/x.cpp"):
+    """Two units over _SIB_WORKTREE: unit 1 (the SECOND block) is the
+    verifying unit; unit 0's REPLAYED side carries `int token_sink();`
+    — the declaration the fixed-context use at the tail needs."""
+    from capybase.adapters.parsers import parse_marker_blocks
+    blocks = parse_marker_blocks(_SIB_WORKTREE)
+    assert len(blocks) == 2
+    spans = [(b.start, b.end) for b in blocks]
+
+    def mk(i, span):
+        return ConflictUnit(
+            session_id="s", step_index=0, path=path, language="cpp",
+            conflict_type="UU", unit_id=f"u{i}",
+            unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text=""),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                                 text="int current();"),
+            replayed=ConflictSide(
+                label="REPLAYED_COMMIT_SIDE",
+                text="int token_sink();" if i == 0 else "int rep();"),
+            original_worktree_text=_SIB_WORKTREE, marker_span=span)
+    return mk(0, spans[0]), mk(1, spans[1])
+
+
+@skip_no_gxx
+def test_stage2_sibling_publication_unblocks_the_dependent_unit(
+        tmp_path, monkeypatch):
+    """THE 0137 pin: with the sibling's ACCEPTED (replayed-side)
+    resolution published, the buffer carries the declaration and the
+    innocent candidate PASSES; without the publication (the old
+    current-side floor) the same candidate FAILS at the fixed-context
+    use — the manufactured starvation, pinned as the old behavior."""
+    _reset_cc_caches(monkeypatch)
+    repo = _repo_with_unity(tmp_path)
+    u0, u1 = _sib_units()
+    v = CcsSyntaxValidator()
+    cand = _candidate("int u1_final() { return 1; }\n")
+    # OLD world (floor): the sibling block sits at its current side —
+    # the starvation error fires at the FIXED-CONTEXT use, outside the
+    # candidate's region, so the S30-188b line-scoped verdict DEFERS it
+    # (the manufactured rejection is gone; the composition's deficiency
+    # surfaces at the file gate instead of blaming this candidate)
+    res_old = _verify_repo(v, u1, cand, repo)
+    assert res_old.passed is True
+    assert res_old.features.get("ccs_real_error") == "out_of_region"
+    # NEW world: the accepted sibling published — the declaration rides
+    # the composed buffer and the check runs CLEAN (no error at all)
+    v.set_sibling_resolutions(u1.path, {u0.marker_span: "int token_sink();\n"})
+    res_new = _verify_repo(v, u1, cand, repo)
+    assert res_new.passed is True
+    assert res_new.features.get("ccs_real_error") is False
+    assert "token_sink" in v._last_spliced        # the composed truth
+
+
+@skip_no_gxx
+def test_stage2_true_positives_hold_with_siblings(
+        tmp_path, monkeypatch):
+    """The fix must not weaken real rejections: a candidate with its OWN
+    error still fails with the sibling composed."""
+    _reset_cc_caches(monkeypatch)
+    repo = _repo_with_unity(tmp_path)
+    u0, u1 = _sib_units()
+    v = CcsSyntaxValidator()
+    v.set_sibling_resolutions(u1.path, {u0.marker_span: "int token_sink();\n"})
+    bad = "Answer f() { Answer a; return a.nope; }\n"
+    res = _verify_repo(v, u1, _candidate(bad), repo)
+    assert res.passed is False
+    assert "nope" in res.message or "member" in res.message
+
+
+def test_stage2_publication_scoping_and_clearing():
+    """The publication is PATH-scoped and clearable — a stale or foreign
+    publication never touches another path's verification."""
+    v = CcsSyntaxValidator()
+    u0, u1 = _sib_units("src/x.cpp")
+    other = _cpp_unit("src/other.cpp")
+    v.set_sibling_resolutions("src/x.cpp", {u0.marker_span: "int token_sink();\n"})
+    assert v._sibling_resolutions["path"] == "src/x.cpp"
+    v.verify(VerificationContext(
+        unit=other, candidate=_candidate("int q;\n"),
+        config=ValidationConfig(), repo_root=""))
+    # the other path's buffer was NOT sibling-composed (no declaration)
+    assert "token_sink" not in (v._last_spliced or "")
+    v.set_sibling_resolutions(None, None)
+    assert v._sibling_resolutions is None
+
+
+def test_publish_sibling_resolutions_reads_accepted_state(tmp_path):
+    """The orchestrator channel: accepted pairs for the SAME path,
+    EXCLUDING the verifying unit, resolved_texts only; None clears."""
+    from capybase.orchestrator import Orchestrator
+    orch = object.__new__(Orchestrator)
+    u0, u1 = _sib_units()
+    from capybase.conflict_model import CandidateResolution
+    acc0 = CandidateResolution(candidate_id="a", unit_id="u0",
+                               model_name="m", prompt_version="v",
+                               resolved_text="int token_sink();\n")
+    orch._step_accepted_by_path = {"src/x.cpp": [(u0, acc0)]}
+    orch._ccs_syntax_validator = CcsSyntaxValidator()
+    orch._publish_sibling_resolutions(u1)
+    pub = orch._ccs_syntax_validator._sibling_resolutions
+    assert pub == {"path": "src/x.cpp",
+                   "spans": {u0.marker_span: "int token_sink();\n"}}
+    # self-exclusion: publishing u1's own resolution publishes nothing
+    orch._publish_sibling_resolutions(u0)
+    assert orch._ccs_syntax_validator._sibling_resolutions is None
+    # clear
+    orch._publish_sibling_resolutions(u1)
+    orch._publish_sibling_resolutions(None)
+    assert orch._ccs_syntax_validator._sibling_resolutions is None
+
+
+@skip_no_gxx
+def test_stage2_out_of_region_error_defers_to_the_file_gate(
+        tmp_path, monkeypatch):
+    """S30-188b (the completing refinement, found live in rerun4): the
+    sibling's ACCEPTED text may itself lack the declaration (0137's
+    structural pick kept the current side) — the composed file then
+    GENUINELY fails, but at a FIXED-CONTEXT line no unit-1 text can
+    fix. The line-scoped verdict defers such errors to the file gate
+    (where composed-range attribution + the context-merge act) instead
+    of manufacturing another unpassable check."""
+    _reset_cc_caches(monkeypatch)
+    repo = _repo_with_unity(tmp_path)
+    u0, u1 = _sib_units()
+    v = CcsSyntaxValidator()
+    # the sibling's ACCEPTED text ALSO lacks the declaration (the
+    # structural current-side pick) — the composition is truly broken
+    v.set_sibling_resolutions(
+        u1.path, {u0.marker_span: "int current_side_pick();\n"})
+    cand = _candidate("int u1_final() { return 1; }\n")
+    res = _verify_repo(v, u1, cand, repo)
+    assert res.passed is True      # deferred — not the candidate's fault
+    assert res.features.get("ccs_real_error") == "out_of_region"
+    # and the error line still lands inside the buffer for the file gate
+    assert "token_sink" not in (res.message or "")

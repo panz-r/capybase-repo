@@ -4577,10 +4577,58 @@ class _StandaloneSyntaxValidator:
                 ctx.unit.marker_span,
                 ctx.candidate.resolved_text,
             )
+            # S30-188: SIBLING-COMPOSED buffer — when the orchestrator has
+            # published the SAME path's already-accepted units, splice them
+            # in too instead of leaving their marker blocks at the current
+            # side. The old world (blanked/replayed-commented siblings)
+            # manufactured cross-unit starvation: duckdb-0137's fixed
+            # context carried a LIVE use of `owned_tokens` whose
+            # declaration lives in unit 0's REPLAYED side — every unit-1
+            # candidate was rejected with "not declared" at a line outside
+            # its region (the check was unpassable by construction,
+            # S30-187). Published siblings are the truth the file gate
+            # will judge; un-published ones keep the current-side floor.
+            _sibs = getattr(self, "_sibling_resolutions", None) or {}
+            if (ctx.unit.path and _sibs.get("path") == ctx.unit.path
+                    and _sibs.get("spans")):
+                for _span, _text in _sibs["spans"].items():
+                    if _span == ctx.unit.marker_span or _text is None:
+                        continue
+                    try:
+                        spliced = splice_resolution(spliced, _span, _text)
+                    except Exception:  # noqa: BLE001 — a bad span never blocks
+                        continue
             spliced = _blank_markers(spliced, ctx.unit.language)
         # S30-174: expose the spliced text to subclass stage-2 hooks (the
         # per-unit real-TU semantics check needs exactly this buffer).
         self._last_spliced = spliced
+        # S30-188b: the candidate's composed LINE range in that buffer —
+        # the line-scoped own-file verdict. An error at a line OUTSIDE
+        # the candidate's region (fixed context starving off a sibling's
+        # accepted text, duckdb-0137's ln 291) is the COMPOSITION's
+        # deficiency, not the candidate's: the file gate + the composed-
+        # range attribution own it. Best-effort — None keeps today's
+        # whole-file verdict.
+        self._last_candidate_range = None
+        if ctx.unit.marker_span is not None:
+            try:
+                from capybase.adapters.parsers import (
+                    splice_all_resolutions_with_ranges,
+                )
+                _pairs = [(ctx.unit.marker_span,
+                           ctx.candidate.resolved_text)]
+                _sibs = getattr(self, "_sibling_resolutions", None) or {}
+                if _sibs.get("path") == ctx.unit.path:
+                    _pairs.extend(
+                        (sp, tx) for sp, tx in (_sibs.get("spans") or {}).items()
+                        if sp != ctx.unit.marker_span)
+                _t, _entries = splice_all_resolutions_with_ranges(
+                    ctx.unit.original_worktree_text, _pairs)
+                self._last_candidate_range = next(
+                    (r for sp, r in _entries
+                     if sp == ctx.unit.marker_span), None)
+            except Exception:  # noqa: BLE001 — range is best-effort
+                self._last_candidate_range = None
         if self._check_braces and not _braces_balanced(spliced, ctx.unit.language):
             return VerificationCheckResult(
                 name=self.name, passed=True,
@@ -4930,6 +4978,18 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
     _feature_key = "ccs_syntax_checked"
     _check_braces = True
 
+    def set_sibling_resolutions(self, path, siblings):
+        """S30-188: publish the SAME path's already-accepted unit
+        resolutions (``{marker_span: resolved_text}``) so the spliced
+        buffer judges the candidate against the accepted composition —
+        not a world with the siblings' blocks at their current side
+        (the manufactured-starvation world, S30-187). ``None`` (or an
+        empty dict) clears; unread for single-unit files."""
+        if not path or not siblings:
+            self._sibling_resolutions = None
+            return
+        self._sibling_resolutions = {"path": path, "spans": dict(siblings)}
+
     def _skip_before_compile(self, ctx: VerificationContext) -> VerificationCheckResult | None:
         # Headers CAN be syntax-checked with -fsyntax-only. The semantic-error
         # filter (_is_ccs_resolution_error) defers "unknown type name" etc.
@@ -4995,8 +5055,28 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
             except Exception:  # noqa: BLE001 — never crash the unit gate
                 stage2 = None
             if stage2 is not None:
-                route, failed, message = stage2
+                route, failed, message, err_line = stage2
                 if failed:
+                    # S30-188b: the LINE-SCOPED own-file verdict — an
+                    # error whose line falls OUTSIDE the candidate's
+                    # composed region (fixed context starving off a
+                    # sibling's accepted text, duckdb-0137's ln-291
+                    # owned_tokens) is the composition's deficiency,
+                    # not the candidate's semantics. Blaming the
+                    # candidate manufactured an unpassable check (no
+                    # unit-1 text can fix unit 0); deferring lets the
+                    # file gate + composed-range attribution + the
+                    # context-merge own the real fix site.
+                    _rng = getattr(self, "_last_candidate_range", None)
+                    if (_rng is not None and err_line is not None
+                            and not (_rng[0] - 2 <= err_line
+                                     <= _rng[1] + 2)):
+                        return replace(
+                            result, features={
+                                **result.features,
+                                "ccs_real_semantics": route,
+                                "ccs_real_error": "out_of_region",
+                            })
                     return VerificationCheckResult(
                         name=self.name,
                         passed=False,
@@ -6628,7 +6708,7 @@ def _cc_own_file_verdict(rc: int, stderr: str,
     the diagnostics. Errors in other paths (headers, sibling code) and
     include-resolution death are not the candidate's fault → None."""
     if rc == 0:
-        return (False, "")
+        return (False, "", None)
     err = (stderr or "").strip()
     if _cc_include_resolution_failure(err):
         return None  # check unavailable
@@ -6649,12 +6729,15 @@ def _cc_own_file_verdict(rc: int, stderr: str,
     if own is None:
         return None
     message = own.split("error:", 1)[-1].strip() or own.strip()
-    return (True, message)
+    # S30-188b: the error's line (for the line-scoped own-file verdict)
+    _lm = re.match(r"^(?:\S+)?:(\d+):\d+:", own)
+    own_line = int(_lm.group(1)) if _lm else None
+    return (True, message, own_line)
 
 
 def _real_semantics_check(
     repo_root: str, path: str, spliced_text: str, language: str | None,
-) -> tuple[str, bool, str] | None:
+) -> tuple[str, bool, str, int | None] | None:
     """S30-174: real-TU semantics for a per-unit C/C++ candidate.
 
     Stage 2 of the unit gate, run after the cheap standalone pass: the
@@ -6687,7 +6770,7 @@ def _real_semantics_check(
         key = ("direct", path, text_hash)
         if key in _CC_REAL_CACHE:
             cached = _CC_REAL_CACHE[key]
-            return ("direct", cached[0], cached[1])
+            return ("direct", cached[0], cached[1], cached[2])
         ran = _cc_run_adapted(cmd, directory, spliced_text, suffix, repo_root)
         if ran is None:
             return None
@@ -6695,7 +6778,7 @@ def _real_semantics_check(
         if verdict is None:
             return None
         _CC_REAL_CACHE[key] = verdict
-        return ("direct", verdict[0], verdict[1])
+        return ("direct", verdict[0], verdict[1], verdict[2])
     # Route 2: a unity TU includes the file.
     unity = _load_unity_map(repo_root)
     hit = unity.get(path)
@@ -6705,7 +6788,7 @@ def _real_semantics_check(
     key = ("unity", path, text_hash)
     if key in _CC_REAL_CACHE:
         cached = _CC_REAL_CACHE[key]
-        return ("unity", cached[0], cached[1])
+        return ("unity", cached[0], cached[1], cached[2])
     try:
         tu_text = Path(tu_path).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -6732,10 +6815,10 @@ def _real_semantics_check(
     if verdict is None:
         # rc != 0 but nothing attributed to our TU (sibling pre-existing
         # error) — not the candidate's; record the not-failed verdict.
-        _CC_REAL_CACHE[key] = (False, "")
-        return ("unity", False, "")
+        _CC_REAL_CACHE[key] = (False, "", None)
+        return ("unity", False, "", None)
     _CC_REAL_CACHE[key] = verdict
-    return ("unity", verdict[0], verdict[1])
+    return ("unity", verdict[0], verdict[1], verdict[2])
 
 
 _CC_ERROR_LINE_RE = re.compile(r":(\d+):\d+:\s*(?:error|warning):")
