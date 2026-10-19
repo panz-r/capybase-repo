@@ -3836,6 +3836,262 @@ def _failure_lines_out_of_span(
     return True, lines
 
 
+# ---------------------------------------------------------------------------
+# S30-180: cross-unit caller/signature coherence. sea-orm-0019: the caller
+# unit resolved structurally to current's 2-arg call while the signature
+# unit's accepted merge has 3 params — the file gate died on E0061 and the
+# whole-file repair then fixed the WRONG end. The detector below finds
+# def-vs-call arity mismatches across units on the COMPOSED buffer, before
+# the gate; the rung re-opens the CALLER.
+# ---------------------------------------------------------------------------
+
+_RUST_FN_DEF_RE = re.compile(
+    r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:const[ \t]+)?(?:async[ \t]+)?"
+    r"(?:unsafe[ \t]+)?(?:extern[ \t]+\"[^\"]*\"[ \t]+)?fn[ \t]+"
+    r"([A-Za-z_]\w*)",
+    re.M,
+)
+
+_FREE_CALL_RE = re.compile(r"(?<![.\w:>:])([A-Za-z_]\w*)[ \t]*\(")
+
+
+def _top_level_list_count(text: str, open_pos: int) -> tuple[int, int]:
+    """Count the top-level elements of the ``(...)`` list opening at
+    ``text[open_pos]``. Returns ``(count, close_pos)`` — count is
+    commas+1 at top level (paren/angle/brace-aware, string-literal
+    aware; rust generics and nested calls don't miscount), 0 for an
+    empty list. ``(-1, -1)`` when the list never closes (truncated
+    text — the caller declines)."""
+    if open_pos >= len(text) or text[open_pos] != "(":
+        return -1, -1
+    depth_paren = 1
+    depth_angle = 0
+    depth_brace = 0
+    commas = 0
+    content_since_comma = False
+    i = open_pos + 1
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                if text[j] == "\\":
+                    j += 1
+                j += 1
+            i = j + 1
+            content_since_comma = True
+            continue
+        if ch == "'":
+            # Char literal ('x', '\n') vs a lifetime ('a): a lifetime is
+            # never followed by the closing quote within 2 chars.
+            if i + 2 < n and text[i + 2] == "'" and text[i + 1] != "\\":
+                i += 3
+                content_since_comma = True
+                continue
+            if i + 3 < n and text[i + 1] == "\\" and text[i + 3] == "'":
+                i += 4
+                content_since_comma = True
+                continue
+            i += 1  # lifetime tick — not a delimiter
+            content_since_comma = True
+            continue
+        if ch not in " \t\r\n,(){}<>":
+            content_since_comma = True
+        if ch == "(":
+            depth_paren += 1
+        elif ch == ")":
+            depth_paren -= 1
+            if depth_paren == 0:
+                inner = text[open_pos + 1:i]
+                if not inner.strip():
+                    return 0, i
+                # A trailing comma (rust allows it) is not an element.
+                return (
+                    (commas + 1) if content_since_comma else commas), i
+        elif ch == "<":
+            depth_angle += 1
+        elif ch == ">":
+            depth_angle = max(0, depth_angle - 1)
+        elif ch == "{":
+            depth_brace += 1
+        elif ch == "}":
+            depth_brace = max(0, depth_brace - 1)
+        elif (ch == "," and depth_paren == 1 and depth_angle == 0
+                and depth_brace == 0):
+            commas += 1
+            content_since_comma = False
+        i += 1
+    return -1, -1
+
+
+def _scan_fn_definitions(text: str) -> list[tuple[str, int, int]]:
+    """Rust ``fn`` definitions in ``text``: ``(name, params, line0)`` —
+    the param count from the definition's parameter list (generics
+    skipped; where-clauses and bodies are not entered)."""
+    out: list[tuple[str, int, int]] = []
+    for m in _RUST_FN_DEF_RE.finditer(text):
+        i = m.end()
+        n = len(text)
+        while i < n and text[i] in " \t":
+            i += 1
+        if i < n and text[i] == "<":
+            depth = 0
+            while i < n:
+                if text[i] == "<":
+                    depth += 1
+                elif text[i] == ">":
+                    depth -= 1
+                    if depth == 0:
+                        i += 1
+                        break
+                i += 1
+            while i < n and text[i] in " \t":
+                i += 1
+        if i >= n or text[i] != "(":
+            continue  # not a fn definition shape we can count
+        params, _close = _top_level_list_count(text, i)
+        if params >= 0:
+            out.append((m.group(1), params, text.count("\n", 0, m.start())))
+    return out
+
+
+def _scan_free_calls(text: str) -> list[tuple[str, int, int]]:
+    """Free-function call sites in ``text``: ``(name, args, line0)``.
+    Method (``.name(``), path-qualified (``::name(``), turbofish
+    (``name::<T>(``), macro (``name!(``) and definition sites (``fn
+    name(``) are excluded — the coherence contract is about plain
+    calls to unit-defined free functions."""
+    out: list[tuple[str, int, int]] = []
+    for m in _FREE_CALL_RE.finditer(text):
+        name = m.group(1)
+        head = text[:m.start(1)]
+        # Definition sites: the token immediately before the name is `fn`.
+        if re.search(r"\bfn\s+$", head):
+            continue
+        args, _close = _top_level_list_count(text, m.end() - 1)
+        if args >= 0:
+            out.append((name, args, text.count("\n", 0, m.start(1))))
+    return out
+
+
+def _cross_unit_arity_mismatches(
+    original: str,
+    accepted: list[tuple["ConflictUnit", "CandidateResolution"]],
+    buffer: str,
+    max_findings: int = 3,
+) -> list[dict]:
+    """Def-vs-call arity mismatches ACROSS units on the composed buffer.
+
+    A finding fires only when a free call to a name DEFINED in one
+    unit's accepted text sits inside a DIFFERENT unit's composed range
+    with a different argument count (sea-orm-0019: the caller unit's
+    structurally-kept 2-arg call vs the signature unit's 3-param merge,
+    E0061 at the file gate). Calls in the fixed context outside every
+    unit are not ours to fix (the context-merge leg's world); same-unit
+    def+call is that unit's own business. Rust-only in v1 (the evidence
+    class; c/cpp is a follow-up)."""
+    if len(accepted) < 2:
+        return []
+    units = [u for u, _c in accepted]
+    if (units[0].language or "") != "rust":
+        return []
+    def_map: dict[str, list[tuple[int, int]]] = {}
+    for idx, (_u, cand) in enumerate(accepted):
+        for name, params, _line in _scan_fn_definitions(
+                cand.resolved_text or ""):
+            def_map.setdefault(name, []).append((idx, params))
+    if not def_map:
+        return []
+    try:
+        from capybase.adapters.parsers import (
+            splice_all_resolutions_with_ranges,
+        )
+        if any(u.marker_span is None for u in units):
+            return []
+        _text, entries = splice_all_resolutions_with_ranges(
+            original,
+            [(u.marker_span, c.resolved_text or "") for u, c in accepted],
+        )
+        ranges = [rng for _span, rng in entries]
+    except Exception:  # noqa: BLE001 — mapping failure declines the check
+        return []
+    if not ranges:
+        return []
+    findings: list[dict] = []
+    for name, args, line0 in _scan_free_calls(buffer):
+        if name not in def_map or len(name) < 3:
+            continue
+        call_idx = next(
+            (i for i, (s, e) in enumerate(ranges) if s <= line0 <= e), None)
+        if call_idx is None:
+            continue  # fixed-context call
+        for def_idx, params in def_map[name]:
+            if def_idx == call_idx:
+                continue
+            if args != params:
+                findings.append({
+                    "callee": name, "params": params,
+                    "def_idx": def_idx, "args": args,
+                    "call_idx": call_idx, "call_line0": line0,
+                })
+                if len(findings) >= max_findings:
+                    return findings
+                break
+    return findings
+
+
+_ARITY_ERROR_RE = re.compile(
+    r"takes\s+(\d+)\s+arguments?\s+but\s+(\d+)\s+"
+    r"(?:arguments?\s+were\s+supplied|supplied)")
+
+
+def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
+    """S30-180: render BOTH ends of an arity mismatch (the callee's
+    definition and the mismatching call site) from the composed buffer,
+    so the repair model picks the coherent end. Empty when no failure is
+    E0061-shaped or the ends cannot be located."""
+    msg = ""
+    for f in failures or []:
+        m = _ARITY_ERROR_RE.search(getattr(f, "message", "") or "")
+        if m:
+            msg = getattr(f, "message", "") or ""
+            break
+    if not msg:
+        return ""
+    try:
+        buffer = _resolved_buffer(original, accepted)
+    except Exception:  # noqa: BLE001
+        return ""
+    lines = buffer.split("\n")
+    # The callee: a defined fn whose free calls in the buffer carry the
+    # supplied-arg count while the definition carries the taken count.
+    taken, supplied = None, None
+    m = _ARITY_ERROR_RE.search(msg)
+    if m:
+        taken, supplied = int(m.group(1)), int(m.group(2))
+    defs = {name: (params, ln) for name, params, ln in _scan_fn_definitions(buffer)}
+    for name, args, ln in _scan_free_calls(buffer):
+        if name in defs and args != defs[name][0]:
+            if taken is not None and defs[name][0] != taken:
+                continue
+            if supplied is not None and args != supplied:
+                continue
+            d_ln = defs[name][1]
+            c_ln = ln
+            def_block = "\n".join(lines[max(0, d_ln - 1):d_ln + 4])
+            call_block = "\n".join(lines[max(0, c_ln - 2):c_ln + 2])
+            return (
+                f"cross-unit arity mismatch on `{name}` (defined with "
+                f"{defs[name][0]} parameter(s), called with {args} "
+                f"argument(s)). The definition:\n{def_block}\n\n"
+                f"The call site:\n{call_block}\n\n"
+                "Fix the COHERENT end: align the call's arguments with "
+                "the definition (or vice versa) — do not orphan one end "
+                "of the pair.")
+    return ""
+
+
 def _attribute_whole_file_failure(
     failures: list, units: list[ConflictUnit],
     composed_ranges: list[tuple[int, int, int]] | None = None,
@@ -16351,6 +16607,159 @@ class Orchestrator:
         if evd and evd.get("vote") in ("current", "replayed"):
             unit.structural_metadata["era_file_note"] = _file_era_note(evd)
 
+    def _try_coherence_reopen(
+        self, path, language, original, units, accepted, buffer,
+        wall_deadline=None,
+    ):
+        """S30-180: THE CALLER-REOPENING RUNG — one cross-unit arity fix
+        before the file gate judges.
+
+        sea-orm-0019: the caller unit resolved structurally to current's
+        2-arg call while the signature unit's accepted merge has 3 params;
+        the gate died on E0061 and the whole-file repair then fixed the
+        WRONG end (the signature), leaving the final scope-broken. This
+        rung detects the mismatch on the composed buffer BEFORE the gate
+        and re-opens the CALLER: deterministically first (the caller
+        unit's side variant whose call arity matches the definition,
+        verify-gated, exactly the portfolio's construction), then — only
+        when no side matches — ONE model re-resolve of the caller unit
+        seeded with both ends of the mismatch (this consumes the tiered
+        single model slot by design). At most two fixes per pass;
+        hash-guarded per path so recomposition is checked once.
+
+        Returns the updated accepted list when a fix landed (the caller
+        recomposes and the file gate judges), None otherwise.
+        """
+        import hashlib as _coh_hl
+        key = _coh_hl.sha1((buffer or "").encode()).hexdigest()[:16]
+        checked = getattr(self, "_coherence_checked", None)
+        if checked is None:
+            checked = {}
+            self._coherence_checked = checked
+        if key in checked.setdefault(path, set()):
+            return None
+        checked[path].add(key)
+        findings = _cross_unit_arity_mismatches(original, accepted, buffer)
+        if not findings:
+            return None
+        out = list(accepted)
+        fixed = 0
+        for f in findings[:2]:
+            callee, params, args = f["callee"], f["params"], f["args"]
+            call_unit, _cand = out[f["call_idx"]]
+            def_unit_id = accepted[f["def_idx"]][0].unit_id
+            # the chosen side lands in a variable literally named `side`
+            # so the provenance template reads {side} and the registry's
+            # f-string resolver recognizes the family (s27-73)
+            side = None
+            prefer_text = ""
+            for _s in ("current", "replayed"):
+                stext = getattr(getattr(call_unit, _s, None), "text", "") or ""
+                side_calls = [a for n, a, _l in _scan_free_calls(stext)
+                              if n == callee]
+                if side_calls and all(a == params for a in side_calls):
+                    side = _s
+                    prefer_text = stext
+                    break
+            if side is not None:
+                new_cand = CandidateResolution(
+                    candidate_id=f"{call_unit.unit_id}:{side}_only_coherence",
+                    unit_id=call_unit.unit_id,
+                    model_name="source_portfolio",
+                    resolved_text=prefer_text,
+                    provenance=f"deterministic_source_{side}_only",
+                    prompt_version=f"coherence.{side}",
+                )
+                new_cand = self._apply_deterministic_closure(call_unit, new_cand)
+                val = self.verification.verify(call_unit, new_cand)
+                if val.passed:
+                    out[f["call_idx"]] = (call_unit, new_cand)
+                    fixed += 1
+                    self.journal.emit(
+                        "coherence_reopen",
+                        {"action": "side_swap", "callee": callee,
+                         "params": params, "args": args,
+                         "caller_unit": call_unit.unit_id,
+                         "def_unit": def_unit_id, "side": side,
+                         "path": path},
+                        step_index=self.step, path=path,
+                    )
+                    continue
+                self.journal.emit(
+                    "coherence_reopen",
+                    {"action": "declined", "callee": callee,
+                     "params": params, "args": args,
+                     "caller_unit": call_unit.unit_id,
+                     "def_unit": def_unit_id,
+                     "reason": "side_verify_failed", "path": path},
+                    step_index=self.step, path=path,
+                )
+                continue
+            # No deterministic match: ONE model re-resolve of the caller,
+            # seeded with BOTH ends (the tier's single model slot).
+            if (getattr(self, "_phase2_model_used", False)
+                    or getattr(self, "_coherence_model_used", False)):
+                self.journal.emit(
+                    "coherence_reopen",
+                    {"action": "declined", "callee": callee,
+                     "params": params, "args": args,
+                     "caller_unit": call_unit.unit_id,
+                     "def_unit": def_unit_id,
+                     "reason": "model_budget_unavailable", "path": path},
+                    step_index=self.step, path=path,
+                )
+                continue
+            if wall_deadline is not None:
+                import time as _coh_t
+                if _coh_t.monotonic() >= wall_deadline:
+                    self.journal.emit(
+                        "coherence_reopen",
+                        {"action": "declined", "callee": callee,
+                         "params": params, "args": args,
+                         "caller_unit": call_unit.unit_id,
+                         "def_unit": def_unit_id,
+                         "reason": "wall_deadline", "path": path},
+                        step_index=self.step, path=path,
+                    )
+                    continue
+            self._coherence_model_used = True
+            seed = [VerificationFailure(
+                validator="cross_unit_coherence", severity="error",
+                message=(
+                    f"cross-unit arity mismatch: `{callee}` is defined with "
+                    f"{params} parameter(s) in another conflict region of "
+                    f"this file, but this region calls it with {args} "
+                    f"argument(s). Align the CALL with the new signature "
+                    f"(add or reorder the arguments exactly as the "
+                    f"definition expects); do not change the definition."),
+            )]
+            outcome = self._resolve_unit(
+                call_unit, seed_failures=seed, wall_deadline=wall_deadline)
+            if (outcome is not None and outcome.accepted is not None
+                    and outcome.validation is not None
+                    and outcome.validation.passed):
+                out[f["call_idx"]] = (call_unit, outcome.accepted)
+                fixed += 1
+                self.journal.emit(
+                    "coherence_reopen",
+                    {"action": "model_reresolve", "callee": callee,
+                     "params": params, "args": args,
+                     "caller_unit": call_unit.unit_id,
+                     "def_unit": def_unit_id, "path": path},
+                    step_index=self.step, path=path,
+                )
+            else:
+                self.journal.emit(
+                    "coherence_reopen",
+                    {"action": "declined", "callee": callee,
+                     "params": params, "args": args,
+                     "caller_unit": call_unit.unit_id,
+                     "def_unit": def_unit_id,
+                     "reason": "model_reresolve_failed", "path": path},
+                    step_index=self.step, path=path,
+                )
+        return out if fixed else None
+
     def _try_context_merge(
         self, path, language, original, units, accepted, buffer,
         file_validation, wall_deadline=None,
@@ -17324,6 +17733,28 @@ class Orchestrator:
                     # _has_whole_file_span guard; the buffer is the resolved
                     # text directly for such units.
                     buffer = _resolved_buffer(original, accepted)
+                    # S30-180: cross-unit caller/signature coherence — BEFORE
+                    # the gate (the loop head also runs before the FIRST gate,
+                    # so the initial composition is covered): a def-vs-call
+                    # arity mismatch across units re-opens the CALLER (a
+                    # verify-gated side swap first; one seeded model
+                    # re-resolve as fallback) instead of letting the gate die
+                    # on E0061 and the repair fix the wrong end (sea-orm-0019).
+                    _coh = None
+                    try:
+                        _coh = self._try_coherence_reopen(
+                            path, language, original, units, accepted,
+                            buffer, wall_deadline=_file_wall_deadline)
+                    except Exception:  # noqa: BLE001 — the rung never breaks the loop
+                        _coh = None
+                    if _coh is not None:
+                        accepted = _coh
+                        accepted_by_path[path] = accepted
+                        spans_and_texts = [
+                            (unit.marker_span, cand.resolved_text)
+                            for unit, cand in accepted
+                        ]
+                        buffer = _resolved_buffer(original, accepted)
                     # s27-66 tripwire: a whole_file unit's resolved_text IS the
                     # file. A collapse to a small fraction of the original (with
                     # no deletion mechanism in the acceptance chain) is the
@@ -17952,6 +18383,11 @@ class Orchestrator:
                             "defined more than once", "redeclared",
                             "undeclared identifier", "was not declared",
                             "duplicate",
+                            # S30-180: the E0061 class — sea-orm-0019's
+                            # caller/signature split across units.
+                            "arguments were supplied", "takes 3 argument",
+                            "takes 2 argument", "takes 4 argument",
+                            "arguments to",
                         )
                     )
                     if wf_retries == 0 and _wf_is_cross_unit:
@@ -23269,6 +23705,18 @@ class Orchestrator:
                 validator="splice_coherence",
                 severity="warning",
                 message=f"the spliced file around the error:\n{snippet}",
+            ))
+        # S30-180: the arity pair — on an E0061-shaped failure, show the
+        # model BOTH ends (the callee definition AND the call site) from
+        # the composed buffer, so a repair that does see the mismatch
+        # fixes the coherent end instead of the wrong one (sea-orm-0019's
+        # repair swapped the signature and orphaned the body).
+        _arity_note = _arity_pair_note(failures, original, accepted)
+        if _arity_note:
+            enriched_failures.append(VerificationFailure(
+                validator="cross_unit_coherence",
+                severity="warning",
+                message=_arity_note,
             ))
         # Pass the previously-accepted candidate as seed_candidate so the
         # re-resolve routes to PROMPT_REPAIR (shows the broken candidate + the
