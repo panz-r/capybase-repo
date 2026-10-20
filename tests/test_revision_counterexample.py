@@ -211,3 +211,79 @@ def test_revision_is_not_a_reworded_prompt():
     assert revised.operations != strategy.operations
     assert len(revised.unresolveds) > len(strategy.unresolveds)
     assert revised.proposed_adaptation != strategy.proposed_adaptation
+
+
+# --- review fixes (S30-209) ------------------------------------------------------
+
+def test_naming_refutes_an_insufficient_claim_too():
+    """The law does not require prior support: an UNRESOLVED claim
+    contradicted by name is just as dead (before=INSUFFICIENT recorded)."""
+    g = _graph(_cv("MOVED_TO", verdict=VERDICT_INSUFFICIENT_EVIDENCE))
+    strategy = _strategy_for(g)  # UNKNOWN (nothing supported)
+    from capybase.revision import claims_for_strategy
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: 'Baz::bar' undeclared"],
+        implicated_identities=claims_for_strategy(strategy, g))
+    rev = revise(g, cx)
+    assert rev.refuted_any
+    assert rev.changes[0]["before"] == VERDICT_INSUFFICIENT_EVIDENCE
+    assert rev.changes[0]["after"] == VERDICT_CONTRADICTED
+    assert rev.successor_reentry[0]["refuted_object"] == "Baz::bar"
+
+
+def test_revised_strategy_evidence_is_not_stale():
+    """With the live graph passed, the revised brief's evidence carries
+    POST-revision verdicts — the refuted correspondence is GONE from
+    supporting evidence, and a weakened one moved to unresolveds."""
+    g = _graph(
+        _cv("MOVED_TO", obj="Baz::bar"),
+        _cv("WRAPPED_BY", obj="Wrap::bar", path="src/wrap.cpp"),
+    )
+    strategy = _strategy_for(g)
+    assert strategy.kind == STRATEGY_COORDINATED_LOCAL_REPAIR
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: 'Wrap::bar' is private within this context"],
+        implicated_identities=claims_for_strategy(strategy, g))
+    rev = revise(g, cx)
+    revised = revise_strategy(strategy, rev, graph=g)
+    # the refuted Wrap::bar is GONE from everywhere except the explicit
+    # REINVESTIGATE unresolved; the implicated-but-unattributed Baz::bar
+    # WEAKENED (the attribution law) and the re-snapshot reflects it in
+    # unresolveds — never a stale SUPPORTED verdict anywhere
+    all_ev = revised.supporting_evidence + revised.unresolveds
+    assert not any(e.get("object") == "Wrap::bar" and
+                   e.get("verdict") != "REFUTED_BY_COUNTEREXAMPLE"
+                   for e in all_ev)
+    weak = [e for e in revised.unresolveds if e.get("object") == "Baz::bar"]
+    assert weak and weak[0]["verdict"] == VERDICT_INSUFFICIENT_EVIDENCE
+    assert all(e["verdict"] == VERDICT_SUPPORTED
+               for e in revised.supporting_evidence)  # no stale verdicts
+
+
+def test_single_family_survivor_keeps_its_kind():
+    """Mixed strategies that lose one family keep the SURVIVING family's
+    kind — one remaining adapt_callsite op is not a 'coordinated' repair."""
+    g = _graph(
+        _cv("MOVED_TO", obj="Baz::bar"),
+        _cv("WRAPPED_BY", obj="Wrap::bar", path="src/wrap.cpp"),
+    )
+    strategy = _strategy_for(g)
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: 'Wrap::bar' undeclared here"],
+        implicated_identities=claims_for_strategy(strategy, g))
+    rev = revise(g, cx)
+    revised = revise_strategy(strategy, rev, graph=g)
+    assert revised.kind == "ADAPT_CALLSITE"   # the surviving family
+    assert all(o.op == "adapt_callsite" for o in revised.operations)
+
+
+def test_a_qualified_occurrence_never_refutes_a_different_symbol():
+    """'Wrap::bar' in a signal is about Wrap::bar, never about Baz::bar
+    (shared bare segments must not cross-contaminate refutations)."""
+    from capybase.revision import _signal_names
+    assert not _signal_names("error: 'Wrap::bar' is private", "Baz::bar")
+    assert _signal_names("error: 'Wrap::bar' is private", "Wrap::bar")
+    assert _signal_names("error: use of undeclared 'bar'", "Baz::bar")

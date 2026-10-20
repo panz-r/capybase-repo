@@ -286,7 +286,8 @@ def render_brief(strategy: RepairStrategy) -> str:
 # --- M15-7: genuinely REVISED strategies ---------------------------------------
 
 def revise_strategy(strategy: RepairStrategy,
-                    revision: "RevisionResult") -> RepairStrategy:
+                    revision: "RevisionResult",
+                    graph: "HypothesisGraph | None" = None) -> RepairStrategy:
     """The next attempt's strategy, REVISED from the counterexample —
     materially, not reworded.
 
@@ -300,6 +301,33 @@ def revise_strategy(strategy: RepairStrategy,
       successor re-entry subjects are named for investigation.
     """
     refuted_objects = {c["refuted_object"] for c in revision.successor_reentry}
+    # EVIDENCE STALENESS: the strategy's supporting_evidence snapshot
+    # carries PRE-revision verdicts — a refuted correspondence would
+    # render as SUPPORTED evidence in the revised brief. With the live
+    # graph, re-snapshot from current verdicts; without it, at minimum
+    # drop the refuted objects' entries.
+    supporting = list(strategy.supporting_evidence)
+    unresolveds = list(strategy.unresolveds)
+    if graph is not None:
+        supporting = []
+        unresolveds = []
+        for h in graph.hypotheses:
+            for cv in h.claims:
+                if cv.verdict == VERDICT_CONTRADICTED:
+                    continue
+                entry = {"predicate": cv.claim.predicate,
+                         "subject": cv.claim.subject.symbol,
+                         "object": cv.claim.obj.symbol,
+                         "object_site": cv.claim.obj.repo_path,
+                         "verdict": cv.verdict, "source": cv.source,
+                         "evidence": dict(cv.evidence)}
+                if cv.verdict == VERDICT_INSUFFICIENT_EVIDENCE:
+                    unresolveds.append(entry)
+                else:
+                    supporting.append(entry)
+    elif refuted_objects:
+        supporting = [e for e in supporting
+                      if e.get("object") not in refuted_objects]
     # v1 op->claim tie: a PlannedEdit's rationale names the object
     # symbol it was built from, so a refuted object drops its ops. The
     # drop closes over DEPENDENCIES: an op whose depends_on edit was
@@ -326,12 +354,28 @@ def revise_strategy(strategy: RepairStrategy,
             "Do NOT reintroduce: "
             + "; ".join(sorted(refuted_objects)) + ".")
     else:
-        kind = strategy.kind if (
-            len(surviving_ops) == len(strategy.operations)
-        ) else STRATEGY_COORDINATED_LOCAL_REPAIR
+        # The kind reflects the SURVIVING op families: a single family
+        # keeps its own kind (one remaining adapt_callsite op is NOT a
+        # "coordinated" repair); mixed survivors are the coordinated
+        # shape. Unchanged op set -> the original kind stands.
+        _family_kind = {
+            "adapt_callsite": STRATEGY_ADAPT_CALLSITE,
+            "update_declaration_definition":
+                STRATEGY_UPDATE_DECLARATION_DEFINITION,
+            "migrate_receiver": STRATEGY_MIGRATE_RECEIVER,
+            "add_compatibility_adapter": STRATEGY_ADD_COMPATIBILITY_ADAPTER,
+            "preserve_branch_behavior": STRATEGY_PRESERVE_BRANCH_BEHAVIOR,
+        }
+        families = {o.op for o in surviving_ops} - {"adapt_callsite"} or (
+            {o.op for o in surviving_ops})
+        if len(surviving_ops) == len(strategy.operations):
+            kind = strategy.kind
+        elif len(families) == 1 and next(iter(families)) in _family_kind:
+            kind = _family_kind[next(iter(families))]
+        else:
+            kind = STRATEGY_COORDINATED_LOCAL_REPAIR
         objective = strategy.objective
         adaptation = strategy.proposed_adaptation
-    unresolveds = list(strategy.unresolveds)
     for reentry in revision.successor_reentry:
         unresolveds.append({
             "predicate": "REINVESTIGATE",
@@ -345,7 +389,7 @@ def revise_strategy(strategy: RepairStrategy,
     return RepairStrategy(
         kind=kind, objective=objective, proposed_adaptation=adaptation,
         operations=surviving_ops,
-        supporting_evidence=list(strategy.supporting_evidence),
+        supporting_evidence=supporting,
         unresolveds=unresolveds,
         editable_scope=[{"repo_path": o.repo_path, "line": o.line,
                          "proposed": o.op} for o in surviving_ops],

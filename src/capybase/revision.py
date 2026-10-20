@@ -87,19 +87,23 @@ def _signal_names(signal: str, symbol: str) -> bool:
     if not signal or not symbol:
         return False
     bare = symbol.split("::")[-1]
-    for tok in (symbol, bare):
-        if f"{tok}" in signal:
-            # crude word boundary: not alphanumeric/underscore adjacent
-            idx = signal.find(tok)
-            while idx != -1:
-                before_ok = idx == 0 or not (
-                    signal[idx - 1].isalnum() or signal[idx - 1] == "_")
-                after = idx + len(tok)
-                after_ok = after >= len(signal) or not (
-                    signal[after].isalnum() or signal[after] == "_")
-                if before_ok and after_ok:
-                    return True
-                idx = signal.find(tok, idx + 1)
+    for tok, is_bare in ((symbol, False), (bare, True)):
+        idx = signal.find(tok)
+        while idx != -1:
+            before = signal[idx - 1] if idx > 0 else ""
+            before_ok = not (before.isalnum() or before == "_")
+            # A bare-segment match MUST NOT sit inside a QUALIFIED name:
+            # "'Wrap::bar'" in a signal is about Wrap::bar, never about
+            # Baz::bar — a preceding "::" means the token belongs to a
+            # different qualified symbol.
+            if is_bare and before == ":":
+                before_ok = False
+            after = idx + len(tok)
+            after_ok = after >= len(signal) or not (
+                signal[after].isalnum() or signal[after] == "_")
+            if before_ok and after_ok:
+                return True
+            idx = signal.find(tok, idx + 1)
     return False
 
 
@@ -123,15 +127,19 @@ def revise(graph: HypothesisGraph,
             obj = cv.claim.obj.symbol
             naming = [s for s in counterexample.failure_signals
                       if _signal_names(s, obj)]
-            if naming and cv.verdict == VERDICT_SUPPORTED:
+            if naming:
                 # Positive counter-evidence: the build contradicted this
-                # correspondence by name. REFUTED.
+                # correspondence BY NAME — refuted from ANY prior live
+                # verdict (the law does not require the claim to have
+                # been supported first; an unresolved claim contradicted
+                # by name is just as dead).
+                before = cv.verdict
                 cv.verdict = VERDICT_CONTRADICTED
                 cv.source = SOURCE_COUNTEREXAMPLE
                 cv.evidence["counterexample_signals"] = list(naming)
                 cv.evidence["attempt_no"] = counterexample.attempt_no
                 res.changes.append({
-                    "identity": ident, "before": VERDICT_SUPPORTED,
+                    "identity": ident, "before": before,
                     "after": VERDICT_CONTRADICTED,
                     "why": f"failure signals name {obj!r}",
                 })
@@ -145,7 +153,6 @@ def revise(graph: HypothesisGraph,
                 # Unattributed failure: WEAKEN, never refute — the model
                 # may have failed the execution, not the hypothesis.
                 cv.verdict = VERDICT_INSUFFICIENT_EVIDENCE
-                cv.source = cv.source  # provenance of the original verdict
                 cv.evidence["weakened_by_attempt"] = counterexample.attempt_no
                 res.changes.append({
                     "identity": ident, "before": VERDICT_SUPPORTED,
