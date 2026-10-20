@@ -1,0 +1,270 @@
+"""M15-3(b): hypothesis-directed SEARCH EXPANSION — repo-origin only.
+
+When candidate screening answers NONE_MATCH (no offered candidate is
+the evolved entity), that is NOT termination: SystemOne selects a
+bounded search STRATEGY (M15-3c wires that choice), and THIS module
+executes the corresponding DETERMINISTIC expansion of the candidate
+search over the repository worktree — target-side symbol changes,
+receiver ownership, original callers, same-data methods, moved
+fragments, signature-compatible alternatives, wrapper shapes, removal
+verification.
+
+THE ORIGIN LAW: every candidate this module returns was found by
+SCANNING THE REPOSITORY — a :class:`SourceAnchor` with a repo-relative
+path and a real line number. SystemOne never invents symbols; the
+decision endpoint only ever CHOOSES among candidates that originated
+here. This is enforced by construction: there is no API surface that
+accepts a synthetic symbol.
+
+Deterministic, dependency-light (regex scans; no parser, no network,
+no LLM). Expansion results carry named evidence verbatim (the
+retention law) — never a score.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from capybase.decisions import SourceAnchor
+
+#: The bounded strategy vocabulary (SystemOne chooses among THESE in
+#: the M15-3c loop; nothing else is an expansion strategy).
+STRATEGY_MOVED_TO_OBJECT = "moved_to_object"
+STRATEGY_WRAPPER = "wrapper"
+STRATEGY_DISTRIBUTED = "distributed"
+STRATEGY_REMOVED = "removed"
+STRATEGY_RECEIVER_OWNERSHIP = "receiver_ownership"
+STRATEGY_ORIGINAL_CALLERS = "original_callers"
+STRATEGY_SIGNATURE_COMPATIBLE = "signature_compatible"
+EXPANSION_STRATEGIES = (
+    STRATEGY_MOVED_TO_OBJECT, STRATEGY_WRAPPER, STRATEGY_DISTRIBUTED,
+    STRATEGY_REMOVED, STRATEGY_RECEIVER_OWNERSHIP,
+    STRATEGY_ORIGINAL_CALLERS, STRATEGY_SIGNATURE_COMPATIBLE,
+)
+
+_SKIP_DIRS = {".git", ".rebase-agent", "build", "target", "node_modules",
+              "__pycache__", ".m15-baseline"}
+_TEXT_EXTS = {
+    ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".hh", ".rs", ".py",
+    ".ts", ".js", ".java", ".go", ".rb", ".m", ".mm", ".sql",
+}
+
+
+@dataclass
+class ExpansionHit:
+    """One repo-origin candidate found by an expansion strategy."""
+
+    anchor: SourceAnchor
+    kind: str                    # "definition" | "call" | "decl" | ...
+    #: The matched line, stripped — named evidence, carried verbatim.
+    line_text: str = ""
+
+    def to_evidence(self) -> dict:
+        return {"kind": self.kind, "repo_path": self.anchor.repo_path,
+                "line": self.anchor.line, "line_text": self.line_text}
+
+
+@dataclass
+class ExpansionResult:
+    """What one strategy expansion found, with its evidence verbatim."""
+
+    strategy: str
+    symbol: str
+    hits: list[ExpansionHit] = field(default_factory=list)
+    #: Absence/shape evidence (e.g. removed: "no definition or call of
+    #: <symbol> anywhere in the scanned tree").
+    evidence: dict[str, object] = field(default_factory=dict)
+
+
+class SearchExpander:
+    """Deterministic repo scanning behind the bounded strategies."""
+
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root)
+
+    # --- scanning primitives (repo-origin only) -------------------------
+    def _iter_files(self):
+        for p in sorted(self.root.rglob("*")):
+            if (p.is_file() and p.suffix.lower() in _TEXT_EXTS
+                    and not (set(p.parts) & _SKIP_DIRS)):
+                yield p
+
+    def _scan(self, pattern: str) -> list[tuple[Path, int, str]]:
+        rx = re.compile(pattern)
+        out = []
+        for p in self._iter_files():
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if rx.search(line):
+                    out.append((p, lineno, line.strip()))
+        return out
+
+    def _hit(self, path: Path, line: int, line_text: str, kind: str,
+             symbol: str = "") -> ExpansionHit:
+        rel = str(path.relative_to(self.root))
+        return ExpansionHit(
+            anchor=SourceAnchor(repo_path=rel, symbol=symbol, line=line),
+            kind=kind, line_text=line_text[:200],
+        )
+
+    # --- the bounded strategies ------------------------------------------
+    def expand(self, strategy: str, symbol: str,
+               *, exclude_paths: set[str] | None = None) -> ExpansionResult:
+        """Run ONE bounded strategy expansion. Deterministic order.
+
+        ``exclude_paths`` (repo-relative) removes hits at sites the
+        caller already screened — expansion must surface NEW candidates.
+        """
+        if strategy not in EXPANSION_STRATEGIES:
+            raise ValueError(
+                f"strategy {strategy!r} outside the bounded vocabulary "
+                f"{EXPANSION_STRATEGIES}")
+        exclude = exclude_paths or set()
+        fn = getattr(self, f"_expand_{strategy}")
+        res = fn(symbol)
+        res.hits = [h for h in res.hits
+                    if h.anchor.repo_path not in exclude]
+        return res
+
+    # strategy: the symbol is DEFINED somewhere else (any owner) —
+    # definitions whose name matches, outside the original file.
+    def _expand_moved_to_object(self, symbol: str) -> ExpansionResult:
+        res = ExpansionResult(strategy=STRATEGY_MOVED_TO_OBJECT, symbol=symbol)
+        # C++/Rust-style qualified or free definitions; Python `def`.
+        rx = (rf"^(?:[A-Za-z_][\w:<>,\s]*::)?{re.escape(symbol)}\s*\("
+              rf"|\bdef\s+{re.escape(symbol)}\s*\("
+              rf"|\bfn\s+{re.escape(symbol)}\s*\(")
+        for path, line, text in self._scan(rx):
+            res.hits.append(self._hit(path, line, text, "definition", symbol))
+        res.evidence["scan_pattern"] = rx
+        return res
+
+    # strategy: something WRAPS the old symbol — a definition whose
+    # body still calls it (the adapter shape).
+    def _expand_wrapper(self, symbol: str) -> ExpansionResult:
+        res = ExpansionResult(strategy=STRATEGY_WRAPPER, symbol=symbol)
+        call_rx = rf"\b{re.escape(symbol)}\s*\("
+        for path, line, text in self._scan(call_rx):
+            if re.match(rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(", text):
+                continue  # the definition itself, not a wrapping call
+            res.hits.append(self._hit(path, line, text, "call_in_body", symbol))
+        res.evidence["scan_pattern"] = call_rx
+        return res
+
+    # strategy: methods operating on the same DATA — signatures whose
+    # parameter lists share a type token with the symbol's call sites.
+    def _expand_distributed(self, symbol: str) -> ExpansionResult:
+        res = ExpansionResult(strategy=STRATEGY_DISTRIBUTED, symbol=symbol)
+        call_rx = rf"(\w+)\.{re.escape(symbol)}\s*\("
+        receivers: set[str] = set()
+        for _path, _line, text in self._scan(call_rx):
+            m = re.search(call_rx, text)
+            if m:
+                receivers.add(m.group(1))
+        if receivers:
+            res.evidence["receivers_seen"] = sorted(receivers)
+            type_rx = "(" + "|".join(
+                re.escape(r) for r in receivers) + r")\s*[\.\-&>*]"
+            for path, line, text in self._scan(type_rx):
+                res.hits.append(self._hit(path, line, text, "same_data_use"))
+        return res
+
+    # strategy: REMOVAL — the absence check, expressed as evidence
+    # (absence of examples is never proof of falsity; this reports WHAT
+    # was scanned, it does not assert a verdict).
+    def _expand_removed(self, symbol: str) -> ExpansionResult:
+        res = ExpansionResult(strategy=STRATEGY_REMOVED, symbol=symbol)
+        any_rx = rf"\b{re.escape(symbol)}\b"
+        seen = self._scan(any_rx)
+        res.evidence = {
+            "occurrences_anywhere": len(seen),
+            "scanned_files": sum(1 for _ in self._iter_files()),
+            "note": ("absence is evidence for the DELETED claim, never "
+                     "proof by itself (absence-of-examples != falsity)"),
+        }
+        for path, line, text in seen:
+            res.hits.append(self._hit(path, line, text, "occurrence", symbol))
+        return res
+
+    # strategy: WHO owns the receiver at the call sites — decl lines
+    # binding the receiver variables (ownership evidence for
+    # MIGRATE_RECEIVER strategies).
+    def _expand_receiver_ownership(self, symbol: str) -> ExpansionResult:
+        res = ExpansionResult(strategy=STRATEGY_RECEIVER_OWNERSHIP,
+                              symbol=symbol)
+        call_rx = rf"(\w+)\.{re.escape(symbol)}\s*\("
+        receiver_names: set[str] = set()
+        for _p, _l, text in self._scan(call_rx):
+            m = re.search(call_rx, text)
+            if m:
+                receiver_names.add(m.group(1))
+        res.evidence["receiver_names"] = sorted(receiver_names)
+        for name in sorted(receiver_names):
+            decl_rx = rf"\b([A-Za-z_]\w*(?:<[^>]*>)?)\s+\*?&?{re.escape(name)}\b"
+            for path, line, text in self._scan(decl_rx):
+                res.hits.append(self._hit(path, line, text, "receiver_decl"))
+        return res
+
+    # strategy: the ORIGINAL callers of the old symbol — every call
+    # site that a migration/adaptation must touch.
+    def _expand_original_callers(self, symbol: str) -> ExpansionResult:
+        res = ExpansionResult(strategy=STRATEGY_ORIGINAL_CALLERS,
+                              symbol=symbol)
+        call_rx = rf"\b{re.escape(symbol)}\s*\("
+        for path, line, text in self._scan(call_rx):
+            if re.match(rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(", text):
+                continue  # definitions are not callers
+            res.hits.append(self._hit(path, line, text, "call_site", symbol))
+        res.evidence["scan_pattern"] = call_rx
+        return res
+
+    # strategy: SIGNATURE-COMPATIBLE alternatives — same-arity near-name
+    # definitions (edit distance <= 2), the rename-with-drift shape.
+    def _expand_signature_compatible(self, symbol: str) -> ExpansionResult:
+        res = ExpansionResult(strategy=STRATEGY_SIGNATURE_COMPATIBLE,
+                              symbol=symbol)
+        # definition-ish: optional return-type chunk + optional
+        # qualifier, then NAME(params); call statements (lines ending
+        # in ";") are excluded — bodies open with "{" or close with "}".
+        def_rx = (r"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
+                  r"([A-Za-z_]\w*)\s*\(([^)]*)\)")
+        seen: dict[str, tuple[str, int]] = {}
+        for path, line, text in self._scan(def_rx):
+            if text.rstrip().endswith(";"):
+                continue  # a call statement, not a definition
+            m = re.match(def_rx, text)
+            if m and m.group(1):
+                seen.setdefault(m.group(1), (str(path.relative_to(self.root)),
+                                             line))
+        for name in sorted(seen):
+            if name == symbol:
+                continue
+            if _edit_distance(name, symbol) <= 2:
+                rel, line = seen[name]
+                p = self.root / rel
+                res.hits.append(ExpansionHit(
+                    anchor=SourceAnchor(repo_path=rel, symbol=name,
+                                        line=line),
+                    kind="near_name_definition",
+                    line_text=name))
+        res.evidence["edit_distance_max"] = 2
+        return res
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """Levenshtein (bounded use: short identifiers)."""
+    if a == b:
+        return 0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        cur = [i]
+        for j, cb in enumerate(b, start=1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1,
+                           prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]

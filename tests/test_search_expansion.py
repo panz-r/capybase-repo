@@ -1,0 +1,151 @@
+"""M15-3(b): hypothesis-directed SEARCH EXPANSION — repo-origin pins.
+
+Every candidate comes from SCANNING a worktree (repo-relative anchors
+with real line numbers) — the origin law, enforced by construction.
+The fixtures build a synthetic mini-repo in tmp_path; no network, no
+LLM, no parser.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from capybase.decisions import SourceAnchor
+from capybase.search_expansion import (
+    EXPANSION_STRATEGIES,
+    STRATEGY_MOVED_TO_OBJECT,
+    STRATEGY_ORIGINAL_CALLERS,
+    STRATEGY_RECEIVER_OWNERSHIP,
+    STRATEGY_REMOVED,
+    STRATEGY_SIGNATURE_COMPATIBLE,
+    STRATEGY_WRAPPER,
+    SearchExpander,
+)
+
+# A mini duckdb-shaped repo: `Transform` moved from TransformerFactory
+# to OptimizerPass; callers still use the old shape; a near-name
+# variant exists.
+MOVED_REPO = {
+    "src/old/factory.cpp": """
+void TransformerFactory::Transform(Token &t) {
+  old_body(t);
+}
+""",
+    "src/new/passes.cpp": """
+void OptimizerPass::Transform(Token &t) {
+  evolve(t);
+}
+""",
+    "src/caller/user.cpp": """
+void run(TransformerFactory &f, Token &t) {
+  f.Transform(t);
+  helper.Transform(t);
+}
+""",
+    "src/new/near_names.cpp": """
+void Transfor(Token &t) { drift(t); }
+void Unrelated(Token &t) { none(t); }
+""",
+}
+
+
+@pytest.fixture()
+def repo(tmp_path):
+    for rel, text in MOVED_REPO.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text.lstrip(), encoding="utf-8")
+    return tmp_path
+
+
+def _anchors(res):
+    return [(h.anchor.repo_path, h.anchor.line) for h in res.hits]
+
+
+# --- the origin law --------------------------------------------------------
+
+def test_every_hit_is_a_repo_relative_anchor_with_a_real_line(repo):
+    res = SearchExpander(repo).expand(STRATEGY_MOVED_TO_OBJECT, "Transform")
+    assert res.hits
+    for h in res.hits:
+        assert isinstance(h.anchor, SourceAnchor)
+        assert not h.anchor.repo_path.startswith("/")     # repo-relative
+        assert h.anchor.line >= 1
+        assert (repo / h.anchor.repo_path).is_file()      # points at REAL code
+        assert h.line_text  # verbatim evidence rides along
+
+
+def test_strategy_vocabulary_is_bounded(repo):
+    assert len(EXPANSION_STRATEGIES) == 7
+    with pytest.raises(ValueError, match="bounded vocabulary"):
+        SearchExpander(repo).expand("invent_symbols", "Transform")
+
+
+# --- the acceptance-critical fixture ---------------------------------------
+
+def test_correct_entity_absent_from_initial_found_via_expansion(repo):
+    """The M15-3 acceptance shape: a naive same-file candidate screen
+    (old/factory.cpp only) misses the evolved entity; the
+    moved_to_object expansion finds it in ANOTHER file."""
+    expander = SearchExpander(repo)
+    initial = expander.expand(STRATEGY_MOVED_TO_OBJECT, "Transform",
+                              exclude_paths={"src/old/factory.cpp"})
+    paths = {h.anchor.repo_path for h in initial.hits}
+    assert "src/new/passes.cpp" in paths          # the moved definition
+    assert "src/old/factory.cpp" not in paths     # the old site excluded
+    moved = next(h for h in initial.hits
+                 if h.anchor.repo_path == "src/new/passes.cpp")
+    assert "OptimizerPass::Transform" in moved.line_text
+
+
+def test_moved_to_object_finds_both_definitions_unfiltered(repo):
+    res = SearchExpander(repo).expand(STRATEGY_MOVED_TO_OBJECT, "Transform")
+    lines = [h.line_text for h in res.hits if h.kind == "definition"]
+    assert any("OptimizerPass::Transform" in t for t in lines)
+    assert any("TransformerFactory::Transform" in t for t in lines)
+
+
+# --- the other strategies ----------------------------------------------------
+
+def test_wrapper_finds_call_sites_inside_bodies(repo):
+    res = SearchExpander(repo).expand(STRATEGY_WRAPPER, "Transform")
+    assert all("Transform(" in h.line_text for h in res.hits)
+    assert any(h.anchor.repo_path == "src/caller/user.cpp" for h in res.hits)
+
+
+def test_original_callers_finds_call_sites_not_definitions(repo):
+    res = SearchExpander(repo).expand(STRATEGY_ORIGINAL_CALLERS, "Transform")
+    assert {h.anchor.repo_path for h in res.hits} == {"src/caller/user.cpp"}
+    assert all(h.kind == "call_site" for h in res.hits)
+
+
+def test_receiver_ownership_names_receivers_and_their_decls(repo):
+    res = SearchExpander(repo).expand(STRATEGY_RECEIVER_OWNERSHIP, "Transform")
+    assert set(res.evidence["receiver_names"]) == {"f", "helper"}
+    kinds = {h.kind for h in res.hits}
+    assert "receiver_decl" in kinds
+    # the decl of `f` (TransformerFactory &f) is ownership evidence
+    decls = [h.line_text for h in res.hits if h.kind == "receiver_decl"]
+    assert any("TransformerFactory" in d for d in decls)
+
+
+def test_signature_compatible_finds_near_name_not_unrelated(repo):
+    res = SearchExpander(repo).expand(STRATEGY_SIGNATURE_COMPATIBLE,
+                                      "Transform")
+    names = {h.anchor.symbol for h in res.hits}
+    assert "Transfor" in names        # distance 1
+    assert "Unrelated" not in names   # distance >> 2
+
+
+def test_removed_reports_absence_as_evidence_never_a_verdict(repo):
+    res = SearchExpander(repo).expand(STRATEGY_REMOVED, "Transform")
+    assert res.evidence["occurrences_anywhere"] > 0
+    gone = SearchExpander(repo).expand(STRATEGY_REMOVED, "NoSuchSymbol")
+    assert gone.evidence["occurrences_anywhere"] == 0
+    assert "never proof by itself" in gone.evidence["note"]
+
+
+def test_deterministic_ordering(repo):
+    r1 = SearchExpander(repo).expand(STRATEGY_MOVED_TO_OBJECT, "Transform")
+    r2 = SearchExpander(repo).expand(STRATEGY_MOVED_TO_OBJECT, "Transform")
+    assert _anchors(r1) == _anchors(r2)
