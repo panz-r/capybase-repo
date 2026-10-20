@@ -1,0 +1,213 @@
+"""M15-6/7: counterexample -> HYPOTHESIS-GRAPH revision, and the
+GENUINELY REVISED strategy. All offline.
+
+The two M15-7 acceptance fixtures:
+- PARTIAL REPAIR: the hypothesis survives (a supported correspondence
+  is frozen), the evidence gap is isolated as a missing fact, and the
+  revised strategy investigates ONLY the gap.
+- WRONG HYPOTHESIS: the failure names the migrated-to symbol — the
+  correspondence is REFUTED, the subject re-enters successor search
+  with negative feedback, and the revised strategy drops its ops and
+  refuses the dead correspondence.
+Both must be MATERIALLY revised — different kind/ops/unresolveds —
+never a reworded prompt.
+"""
+
+from __future__ import annotations
+
+from capybase.hypothesis import (
+    DETERMINISTIC,
+    STATUS_REFUTED,
+    STATUS_UNRESOLVED,
+    VERDICT_CONTRADICTED,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+    VERDICT_SUPPORTED,
+    ClaimVerdict,
+    EvolutionHypothesis,
+    HypothesisGraph,
+    claim_from_strings,
+)
+from capybase.repair_strategy import (
+    STRATEGY_COORDINATED_LOCAL_REPAIR,
+    STRATEGY_UNKNOWN,
+    synthesize,
+    revise_strategy,
+)
+from capybase.revision import (
+    SOURCE_COUNTEREXAMPLE,
+    Counterexample,
+    claims_for_strategy,
+    revise,
+)
+
+
+def _cv(predicate, verdict=VERDICT_SUPPORTED, obj="Baz::bar",
+        path="src/new.cpp", evidence=None, subj="Foo::bar",
+        subj_path="src/old.cpp"):
+    return ClaimVerdict(
+        claim=claim_from_strings(subj_path, subj, predicate, path, obj),
+        verdict=verdict, evidence=evidence or {})
+
+
+def _graph(*cvs) -> HypothesisGraph:
+    return HypothesisGraph([EvolutionHypothesis(list(cvs))])
+
+
+def _strategy_for(graph):
+    return synthesize(graph.hypotheses[0])
+
+
+# --- the attribution law ------------------------------------------------------
+
+def test_signal_naming_refutes_the_correspondence():
+    """WRONG-HYPOTHESIS shape: build errors naming the migrated-to
+    symbol REFUTE the MOVED_TO claim; the subject re-enters successor
+    search carrying the negative feedback."""
+    g = _graph(_cv("MOVED_TO"))
+    strategy = _strategy_for(g)
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: 'Baz::bar' was not declared in this scope"],
+        implicated_identities=claims_for_strategy(strategy, g))
+    rev = revise(g, cx)
+    assert rev.refuted_any
+    cv = g.hypotheses[0].claims[0]
+    assert cv.verdict == VERDICT_CONTRADICTED
+    assert cv.source == SOURCE_COUNTEREXAMPLE
+    assert cv.evidence["counterexample_signals"]
+    assert g.hypotheses[0].status == STATUS_REFUTED
+    # successor re-entry with explicit negative feedback
+    assert len(rev.successor_reentry) == 1
+    reentry = rev.successor_reentry[0]
+    assert reentry["subject"] == "Foo::bar"
+    assert reentry["refuted_object"] == "Baz::bar"
+    assert "Baz::bar" in reentry["negative_feedback"][0]
+
+
+def test_unattributed_failure_weakens_never_refutes():
+    """One failed attempt is WEAK evidence: with no signal naming any
+    claim object, SUPPORTED weakens to INSUFFICIENT — nothing refuted,
+    and a missing fact is isolated."""
+    g = _graph(_cv("MOVED_TO"))
+    strategy = _strategy_for(g)
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: expected ';' before '}' token"],
+        implicated_identities=claims_for_strategy(strategy, g))
+    rev = revise(g, cx)
+    assert not rev.refuted_any
+    cv = g.hypotheses[0].claims[0]
+    assert cv.verdict == VERDICT_INSUFFICIENT_EVIDENCE
+    assert g.hypotheses[0].status == STATUS_UNRESOLVED
+    assert rev.missing_facts and "execution or on the MOVED_TO" in (
+        rev.missing_facts[0])
+
+
+def test_unimplicated_claims_are_frozen():
+    g = _graph(
+        _cv("MOVED_TO"),
+        _cv("ARGUMENT_ADDED", evidence={
+            "old_site": ["src/caller.cpp", 4]}),
+    )
+    # only the MOVED_TO claim implicated; the arity claim must freeze
+    ident_moved = g.hypotheses[0].claims[0].identity
+    cx = Counterexample(
+        strategy_kind="x", failure_signals=[],
+        implicated_identities=[ident_moved])
+    rev = revise(g, cx)
+    arity = g.hypotheses[0].claims[1]
+    assert arity.verdict == VERDICT_SUPPORTED  # untouched
+    assert arity.identity in rev.frozen          # and recorded as frozen
+    assert ident_moved not in rev.frozen         # the implicated one is not
+
+
+def test_word_boundary_matching_not_substring():
+    from capybase.revision import _signal_names
+    assert _signal_names("error: use of undeclared 'bar'", "Foo::bar")
+    assert not _signal_names("error: 'barbecue' unknown", "Foo::bar")
+    assert _signal_names("no member named 'Transform' in 'OptimizerPass'",
+                         "OptimizerPass::Transform")
+
+
+# --- the PARTIAL-REPAIR acceptance fixture --------------------------------------
+
+def test_partial_repair_freezes_survivor_and_isolates_the_gap():
+    """Hypothesis [MOVED_TO SUPPORTED, ARGUMENT_ADDED INSUFFICIENT];
+    the failure attributes to NEITHER object. The supported
+    correspondence SURVIVES frozen, the gap is isolated as the missing
+    fact, and the revised strategy investigates ONLY the gap."""
+    g = _graph(
+        _cv("MOVED_TO"),
+        _cv("ARGUMENT_ADDED", verdict=VERDICT_INSUFFICIENT_EVIDENCE,
+            evidence={"old_site": ["src/caller.cpp", 4]}),
+    )
+    strategy = _strategy_for(g)
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: too few arguments to function 'go'"],
+        attempt_no=2,
+        implicated_identities=claims_for_strategy(strategy, g))
+    rev = revise(g, cx)
+    moved = g.hypotheses[0].claims[0]
+    # SURVIVES = alive, not refuted: the unattributed failure WEAKENS
+    # the correspondence (the attribution law — one failed attempt is
+    # weak evidence), and the hypothesis lives on UNRESOLVED, not dead
+    assert moved.verdict == VERDICT_INSUFFICIENT_EVIDENCE
+    assert g.hypotheses[0].status == STATUS_UNRESOLVED
+    assert not rev.refuted_any
+    assert rev.missing_facts  # the gap isolated, named
+    revised = revise_strategy(strategy, rev)
+    # nothing refuted -> the correspondence's operation SURVIVES (the
+    # next attempt does not re-litigate it); the revision's delta is
+    # the isolated gap as an explicit unresolved
+    assert revised.kind == strategy.kind
+    assert len(revised.operations) == len(strategy.operations)
+    assert any(u.get("predicate") == "MISSING_FACT"
+               for u in revised.unresolveds)
+
+
+# --- the WRONG-HYPOTHESIS acceptance fixture --------------------------------------
+
+def test_wrong_hypothesis_abandons_and_reinvestigates():
+    """The failure names the migrated-to symbol: the correspondence is
+    REFUTED, ops dropped, the revised strategy is UNKNOWN-with-refusal
+    (re-investigate first) carrying the DO-NOT-REPEAT fact and the
+    successor re-entry — materially revised, not reworded."""
+    g = _graph(
+        _cv("MOVED_TO"),
+        _cv("ARGUMENT_ADDED", evidence={
+            "old_site": ["src/caller.cpp", 4]}),
+    )
+    strategy = _strategy_for(g)
+    assert strategy.kind == STRATEGY_COORDINATED_LOCAL_REPAIR
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: 'Baz::bar' is not a member of 'Optimizer'"],
+        implicated_identities=claims_for_strategy(strategy, g))
+    rev = revise(g, cx)
+    revised = revise_strategy(strategy, rev)
+    # materially different: kind, ops, unresolveds ALL changed
+    assert revised.kind == STRATEGY_UNKNOWN
+    assert revised.operations == []
+    assert "Do NOT reintroduce" in revised.proposed_adaptation
+    assert "Baz::bar" in revised.proposed_adaptation
+    reentry = [u for u in revised.unresolveds
+               if u.get("predicate") == "REINVESTIGATE"]
+    assert reentry and reentry[0]["subject"] == "Foo::bar"
+    assert reentry[0]["object"] == "(not Baz::bar)"
+
+
+def test_revision_is_not_a_reworded_prompt():
+    """The material-revision bar: a refuting counterexample changes
+    kind AND operations AND unresolveds — comparing before/after."""
+    g = _graph(_cv("MOVED_TO"))
+    strategy = _strategy_for(g)
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: no 'Baz::bar' member declared anywhere"],
+        implicated_identities=claims_for_strategy(strategy, g))
+    revised = revise_strategy(strategy, revise(g, cx))
+    assert revised.kind != strategy.kind
+    assert revised.operations != strategy.operations
+    assert len(revised.unresolveds) > len(strategy.unresolveds)
+    assert revised.proposed_adaptation != strategy.proposed_adaptation

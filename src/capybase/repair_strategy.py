@@ -281,3 +281,72 @@ def render_brief(strategy: RepairStrategy) -> str:
     parts.append("These operations are PROPOSALS anchored in evidence; "
                  "stay within the task's editable region.")
     return "\n".join(parts)
+
+
+# --- M15-7: genuinely REVISED strategies ---------------------------------------
+
+def revise_strategy(strategy: RepairStrategy,
+                    revision: "RevisionResult") -> RepairStrategy:
+    """The next attempt's strategy, REVISED from the counterexample —
+    materially, not reworded.
+
+    - Operations derived from REFUTED claims are DROPPED; the kind is
+      recomputed from the surviving claims (UNKNOWN when nothing
+      survives — the honest "re-investigate first").
+    - FROZEN (unimplicated, supported) claims keep their operations —
+      the next attempt does not re-litigate what already worked.
+    - The revision's negative feedback rides as explicit unresolveds:
+      the refuted correspondence is a DO-NOT-REPEAT fact, and the
+      successor re-entry subjects are named for investigation.
+    """
+    refuted_objects = {c["refuted_object"] for c in revision.successor_reentry}
+    # v1 op->claim tie: a PlannedEdit's rationale names the object
+    # symbol it was built from, so a refuted object drops its ops. The
+    # drop closes over DEPENDENCIES: an op whose depends_on edit was
+    # dropped is orphaned (its precondition no longer exists) and drops
+    # too — iteratively, until the surviving set is stable.
+    kept = [i for i, o in enumerate(strategy.operations)
+            if not any(obj in o.rationale for obj in refuted_objects)]
+    changed = True
+    while changed:
+        changed = False
+        for i in list(kept):
+            op = strategy.operations[i]
+            if any(d not in kept for d in op.depends_on):
+                kept.remove(i)
+                changed = True
+    surviving_ops = [strategy.operations[i] for i in sorted(kept)]
+    if not surviving_ops and refuted_objects:
+        kind = STRATEGY_UNKNOWN
+        objective = _objective_for(STRATEGY_UNKNOWN, [])
+        adaptation = (
+            "Proposed adaptation (REVISED after counterexample): the "
+            "correspondence this strategy was built on was REFUTED by "
+            "build evidence — re-investigate before proposing edits. "
+            "Do NOT reintroduce: "
+            + "; ".join(sorted(refuted_objects)) + ".")
+    else:
+        kind = strategy.kind if (
+            len(surviving_ops) == len(strategy.operations)
+        ) else STRATEGY_COORDINATED_LOCAL_REPAIR
+        objective = strategy.objective
+        adaptation = strategy.proposed_adaptation
+    unresolveds = list(strategy.unresolveds)
+    for reentry in revision.successor_reentry:
+        unresolveds.append({
+            "predicate": "REINVESTIGATE",
+            "subject": reentry["subject"],
+            "object": f"(not {reentry['refuted_object']})",
+            "verdict": "REFUTED_BY_COUNTEREXAMPLE",
+            "evidence": {"negative_feedback": reentry["negative_feedback"]},
+        })
+    unresolveds.extend({"predicate": "MISSING_FACT", "fact": f}
+                       for f in revision.missing_facts)
+    return RepairStrategy(
+        kind=kind, objective=objective, proposed_adaptation=adaptation,
+        operations=surviving_ops,
+        supporting_evidence=list(strategy.supporting_evidence),
+        unresolveds=unresolveds,
+        editable_scope=[{"repo_path": o.repo_path, "line": o.line,
+                         "proposed": o.op} for o in surviving_ops],
+        label=strategy.label)
