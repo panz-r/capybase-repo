@@ -26834,6 +26834,28 @@ class Orchestrator:
             # Populate the future-obligations prompt block (#9 step 3) before
             # building the prompt so the model sees what later commits expect.
             self._set_future_obligations_prompt_block(unit)
+            # M15-7: the CEGIS retry consumes the COUNTEREXAMPLE — the
+            # seat's hypothesis graph revises (the attribution law) and
+            # the prompt built right below serves the REVISED brief via
+            # the memoized cache. The EXISTING retry budget authorizes
+            # the retry itself; this only revises what it says. No
+            # cached state (never investigated / declined / flag off)
+            # is a clean no-op inside the hook.
+            if (retry_count >= 1 and failures
+                    and getattr(self.config.features,
+                                "semantic_investigation", False)
+                    and getattr(self, "_m15_cache", None)):
+                try:
+                    from capybase.investigation import (
+                        investigation_seat_revise)
+                    investigation_seat_revise(
+                        unit,
+                        [getattr(f, "message", "") or str(f)
+                         for f in failures],
+                        cache=self._m15_cache,
+                        journal=self.journal, step=self.step)
+                except Exception:  # noqa: BLE001 - advisory, never fatal
+                    pass
             context = self.context_builder.build(unit)
             # R3 (sprint-23): on the FIRST retry iteration, try diverse-
             # temperature candidates before the feedback retry. If any

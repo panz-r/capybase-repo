@@ -275,3 +275,60 @@ def test_cache_prefers_real_unit_id_and_skips_cache_without_one(repo):
                        cache=cache2)
     # no stable id -> investigated (journal fired) but nothing cached
     assert cache2 == {}
+
+
+# --- M15-7: the CEGIS-retry wiring ----------------------------------------------
+
+def test_retry_flow_serves_the_revised_brief(repo):
+    """THE retry wiring: attempt 0 investigates and caches state; the
+    failed attempt's messages revise the graph+strategy; the NEXT seat
+    call (the retry's context build) serves the REVISED brief from the
+    memoized cache — UNKNOWN-with-refusal, materially different."""
+    from capybase.investigation import SeatState, investigation_seat_revise
+    journal = _Journal()
+    cache: dict = {}
+    u = _unit_with_move()
+    brief0 = investigation_seat(u, str(repo), journal=journal, cache=cache)
+    assert "OBJECTIVE:" in brief0
+    state = next(iter(cache.values()))
+    assert isinstance(state, SeatState) and state.strategy is not None
+    kind0 = state.strategy.kind
+
+    rev = investigation_seat_revise(
+        u, ["error: 'OptimizerPass::Transform' is not a member of 'Pass'"],
+        cache, journal=journal, step=2)
+    assert rev is not None and rev.refuted_any
+    assert journal.events[-1][0] == "semantic_investigation_revised"
+    payload = journal.events[-1][1]
+    assert payload["kind_after"] == "UNKNOWN" and payload["refuted"] is True
+
+    brief1 = investigation_seat(u, str(repo), journal=journal, cache=cache)
+    assert brief1 != brief0                      # materially revised
+    assert "Do NOT reintroduce" in brief1
+    assert state.strategy.kind != kind0
+    assert "OptimizerPass::Transform" in brief1 or "Transform" in brief1
+
+
+def test_retry_hook_without_state_is_a_clean_noop(repo):
+    from capybase.investigation import investigation_seat_revise
+    journal = _Journal()
+    out = investigation_seat_revise(
+        _unit_with_move(), ["error: whatever"], {}, journal=journal)
+    assert out is None and journal.events == []
+
+
+def test_retry_hook_weakened_case_keeps_ops_and_adds_missing_fact(repo):
+    """Unattributed failure: the correspondence weakens (alive), ops
+    survive, and the revised brief carries the isolated MISSING_FACT."""
+    from capybase.investigation import investigation_seat_revise
+    journal = _Journal()
+    cache: dict = {}
+    u = _unit_with_move()
+    brief0 = investigation_seat(u, str(repo), journal=journal, cache=cache)
+    rev = investigation_seat_revise(
+        u, ["error: expected ';' before '}' token"], cache,
+        journal=journal)
+    assert rev is not None and not rev.refuted_any
+    brief1 = investigation_seat(u, str(repo), journal=journal, cache=cache)
+    assert brief1 != brief0
+    assert "MISSING_FACT" in brief1 or "UNRESOLVED" in brief1

@@ -433,7 +433,8 @@ def investigation_seat(unit, worktree_root: str,
                or getattr(unit, "id", None) or None)
     use_cache = cache is not None and unit_id is not None
     if use_cache and unit_id in cache:
-        return cache[unit_id]
+        hit = cache[unit_id]
+        return hit.brief if isinstance(hit, SeatState) else hit
     symbol = _seed_symbol(unit)
     subject_path = getattr(unit, "path", "") or ""
     if not symbol or not subject_path:
@@ -486,8 +487,73 @@ def investigation_seat(unit, worktree_root: str,
         except Exception:  # noqa: BLE001 - telemetry never fatal
             pass
     if use_cache:
-        cache[unit_id] = brief
+        cache[unit_id] = SeatState(graph=res.graph, strategy=strategy,
+                                   brief=brief)
     return brief
+
+
+@dataclass
+class SeatState:
+    """The per-unit investigation state the retry path revises (the
+    M15-8 accumulated-state seed: the graph, the strategy it produced,
+    and the brief currently served to prompts)."""
+
+    graph: "HypothesisGraph"
+    strategy: object | None = None
+    brief: str = ""
+    revisions: int = 0
+
+
+def investigation_seat_revise(unit, failure_messages: list[str],
+                              cache: dict, journal=None,
+                              *, step: int | None = None):
+    """THE M15-7 RETRY HOOK: a failed attempt becomes a COUNTEREXAMPLE
+    to the seat's hypothesis — the graph revises (the attribution law),
+    the strategy revises materially, and the cached BRIEF becomes the
+    revised one, so the retry's next context build serves it
+    automatically. The EXISTING CEGIS budget authorizes the retry;
+    this hook only revises what the retry SAYS.
+
+    No cached state (the unit never investigated, declined, or the
+    flag was off at attempt 0) -> a clean no-op returning None.
+    """
+    unit_id = (getattr(unit, "unit_id", None)
+               or getattr(unit, "id", None) or None)
+    state = cache.get(unit_id) if unit_id else None
+    if not isinstance(state, SeatState) or state.strategy is None:
+        return None
+    from capybase.repair_strategy import render_brief, revise_strategy
+    from capybase.revision import (
+        Counterexample, claims_for_strategy, revise)
+    implicated = claims_for_strategy(state.strategy, state.graph)
+    if not implicated:
+        return None
+    cx = Counterexample(
+        strategy_kind=state.strategy.kind,
+        failure_signals=[m for m in failure_messages if m],
+        attempt_no=state.revisions + 1,
+        implicated_identities=implicated)
+    revision = revise(state.graph, cx)
+    state.strategy = revise_strategy(state.strategy, revision,
+                                     graph=state.graph)
+    state.brief = render_brief(state.strategy)
+    state.revisions += 1
+    if journal is not None:
+        try:
+            journal.emit(
+                "semantic_investigation_revised",
+                {"revisions": state.revisions,
+                 "kind_after": state.strategy.kind,
+                 "refuted": revision.refuted_any,
+                 "changes": len(revision.changes),
+                 "missing_facts": len(revision.missing_facts),
+                 "successor_reentry": len(revision.successor_reentry),
+                 "ops_after": len(state.strategy.operations),
+                 "path": getattr(unit, "path", None)},
+                step_index=step, path=getattr(unit, "path", None))
+        except Exception:  # noqa: BLE001 - telemetry never fatal
+            pass
+    return revision
 
 
 def _seat_decline(journal, reason: str, path: str,

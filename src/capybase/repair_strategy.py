@@ -276,8 +276,18 @@ def render_brief(strategy: RepairStrategy) -> str:
     if strategy.unresolveds:
         parts.append("UNRESOLVED (do NOT assume these — treat as unknown):")
         for ev in strategy.unresolveds:
-            parts.append(f"  - {ev['predicate']}: {ev['subject']} -> "
-                         f"{ev['object']} [INSUFFICIENT_EVIDENCE]")
+            if ev.get("predicate") == "MISSING_FACT":
+                parts.append(f"  - MISSING_FACT: {ev.get('fact', '?')}")
+            elif ev.get("predicate") == "REINVESTIGATE":
+                parts.append(
+                    f"  - REINVESTIGATE: {ev.get('subject', '?')} -> "
+                    f"{ev.get('object', '?')} "
+                    f"[refuted by counterexample; negative feedback: "
+                    f"{ev.get('evidence', {}).get('negative_feedback')}]")
+            else:
+                parts.append(f"  - {ev.get('predicate')}: "
+                             f"{ev.get('subject', '?')} -> "
+                             f"{ev.get('object', '?')} [INSUFFICIENT_EVIDENCE]")
     parts.append("These operations are PROPOSALS anchored in evidence; "
                  "stay within the task's editable region.")
     return "\n".join(parts)
