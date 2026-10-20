@@ -16,7 +16,6 @@ from capybase.decisions import SystemOneClient
 from capybase.hypothesis import (
     DETERMINISTIC,
     STATUS_CONFIRMED,
-    STATUS_PARTIAL,
     VERDICT_INSUFFICIENT_EVIDENCE,
     VERDICT_SUPPORTED,
     ClaimVerdict,
@@ -278,3 +277,35 @@ def test_unchanged_arity_adds_no_claim(tmp_path):
     assert [c.claim.predicate for c in res.graph.hypotheses[0].claims] == [
         "MOVED_TO"]
     assert res.graph.hypotheses[0].status == STATUS_CONFIRMED
+
+
+# --- review fix (S30-205): positive existence evidence vs DELETED ---------------
+
+def test_positive_evidence_contradicts_deleted_never_upgrades_it(tmp_path):
+    """Callers of a symbol FOUND = the symbol exists: a DELETED claim on
+    it is CONTRADICTED (positive counter-evidence), never upgraded to
+    SUPPORTED — the upgrade path is migration-direction claims only."""
+    from capybase.hypothesis import VERDICT_CONTRADICTED
+    g = HypothesisGraph()
+    g.split_competing([
+        ClaimVerdict(claim=claim_from_strings(
+            "src/old/a.cpp", "Foo::bar", "DELETED",
+            "src/old/a.cpp", "Foo::bar"),
+            verdict=VERDICT_INSUFFICIENT_EVIDENCE),
+        ClaimVerdict(claim=claim_from_strings(
+            "src/old/a.cpp", "Foo::bar", "MOVED_TO",
+            "src/new/baz.cpp", "Foo::bar"),
+            verdict=VERDICT_INSUFFICIENT_EVIDENCE),
+    ])
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/live.cpp").write_text(
+        "void go(int x) {\n  Foo::bar(x);\n}\n", encoding="utf-8")
+    outcome = Observer(SearchExpander(tmp_path)).observe(
+        OBS_FIND_MIGRATED_CALLERS, symbol="Foo::bar",
+        evolved_path="src/new/baz.cpp")
+    assert outcome.found_any
+    notes = corroborate(outcome, g)
+    assert any("contradicted 1" in n for n in notes)
+    by_pred = {h.claims[0].claim.predicate: h for h in g.hypotheses}
+    assert by_pred["DELETED"].status == "REFUTED"
+    assert by_pred["MOVED_TO"].status == STATUS_CONFIRMED

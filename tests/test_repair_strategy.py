@@ -11,7 +11,6 @@ from __future__ import annotations
 import pytest
 
 from capybase.hypothesis import (
-    DETERMINISTIC,
     VERDICT_INSUFFICIENT_EVIDENCE,
     VERDICT_SUPPORTED,
     ClaimVerdict,
@@ -232,3 +231,19 @@ def test_full_chain_on_the_combined_fixture(tmp_path):
     assert "ARGUMENT_ADDED" in brief            # the second transformation
     assert "src/new/passes.cpp" in brief        # evidence-anchored sites
     assert "definition takes 2 argument(s)" in brief  # verbatim statement
+
+
+# --- review fixes (S30-205) ------------------------------------------------------
+
+def test_header_target_op_matches_its_kind():
+    s = synthesize(EvolutionHypothesis(
+        [_cv("MOVED_TO", obj_path="src/new.h")]))
+    assert s.kind == STRATEGY_UPDATE_DECLARATION_DEFINITION
+    assert s.operations[0].op == "update_declaration_definition"
+    assert "declaration/definition" in s.operations[0].rationale
+
+
+def test_label_rides_from_the_source_hypothesis():
+    h = EvolutionHypothesis([_cv("MOVED_TO")], label="correspondence:Foo::bar")
+    assert synthesize(h).label == "correspondence:Foo::bar"
+    assert synthesize(EvolutionHypothesis([_cv("MOVED_TO")])).label == ""

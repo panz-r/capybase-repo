@@ -179,13 +179,11 @@ def _param_count(text: str) -> int | None:
     scan, evidence-grade not parser-grade)."""
     depth = 0
     start = -1
-    params = 0
     seen_char = False
     for i, ch in enumerate(text):
         if ch == "(":
             if depth == 0:
                 start = i
-                params = 0
                 seen_char = False
             depth += 1
         elif ch == ")":
@@ -196,9 +194,7 @@ def _param_count(text: str) -> int | None:
                     return 0
                 return 1 + inner.count(",") if seen_char or "," in inner else 1
         elif depth >= 1:
-            if ch == "," and depth == 1:
-                params += 1
-            elif not ch.isspace():
+            if not ch.isspace():
                 seen_char = True
     return None
 
@@ -235,16 +231,31 @@ def corroborate(outcome: ObservationOutcome,
                      "recorded as evidence (no claim upgrades)")
         return notes
     upgraded = 0
+    contradicted = 0
     for h in graph.hypotheses:
         for cv in h.claims:
-            if (cv.verdict == VERDICT_INSUFFICIENT_EVIDENCE
-                    and cv.claim.obj.symbol == outcome.symbol):
+            if cv.verdict not in (VERDICT_INSUFFICIENT_EVIDENCE,
+                                  VERDICT_SUPPORTED):
+                continue  # already decided (a refuted claim stays refuted)
+            if cv.claim.obj.symbol != outcome.symbol:
+                continue
+            cv.evidence[outcome.observation] = list(outcome.found)
+            if cv.claim.predicate == "DELETED":
+                # Positive existence evidence CONTRADICTS deletion (this
+                # is positive counter-evidence, not absence) — callers or
+                # a declaration of the symbol mean it was not deleted.
+                cv.verdict = VERDICT_CONTRADICTED
+                cv.source = f"{DETERMINISTIC}:{outcome.observation}"
+                contradicted += 1
+            elif cv.verdict == VERDICT_INSUFFICIENT_EVIDENCE:
+                # Migration-direction claims upgrade on positive match.
                 cv.verdict = VERDICT_SUPPORTED
                 cv.source = f"{DETERMINISTIC}:{outcome.observation}"
-                cv.evidence[outcome.observation] = list(outcome.found)
                 upgraded += 1
-    notes.append(f"{outcome.observation}: upgraded {upgraded} claim(s) on "
-                 f"{outcome.symbol!r} with positive repo evidence")
+    notes.append(
+        f"{outcome.observation}: upgraded {upgraded}, contradicted "
+        f"{contradicted} claim(s) on {outcome.symbol!r} with positive "
+        "repo evidence")
     return notes
 
 

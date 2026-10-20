@@ -86,6 +86,8 @@ class RepairStrategy:
     kind: str                       # from STRATEGY_VOCABULARY
     objective: str                  # one sentence
     proposed_adaptation: str        # the explicit change narrative
+    #: Which hypothesis produced this strategy (journaling/provenance).
+    label: str = ""
     operations: list[PlannedEdit] = field(default_factory=list)
     supporting_evidence: list[dict] = field(default_factory=list)
     #: INSUFFICIENT_EVIDENCE claims carried EXPLICITLY — the model is
@@ -104,7 +106,11 @@ class RepairStrategy:
 
 
 def synthesize(hypothesis: EvolutionHypothesis,
-               *, label: str = "") -> RepairStrategy:
+               *, label: str | None = None) -> RepairStrategy:
+    """(label defaults to the source hypothesis's own label — the
+    journaling provenance rides unless explicitly overridden)"""
+    if label is None:
+        label = hypothesis.label
     """Deterministically map a hypothesis's claims to a strategy.
 
     The mapping is a fixed table over the SUPPORTED claims' predicates;
@@ -129,14 +135,19 @@ def synthesize(hypothesis: EvolutionHypothesis,
         obj = cv.claim.obj.symbol
         obj_site = cv.claim.obj.repo_path
         if pred in ("MOVED_TO", "RENAMED_TO"):
-            if obj_site.endswith((".h", ".hpp", ".hh")):
+            to_header = obj_site.endswith((".h", ".hpp", ".hh"))
+            if to_header:
                 kinds.append(STRATEGY_UPDATE_DECLARATION_DEFINITION)
             else:
                 kinds.append(STRATEGY_ADAPT_CALLSITE)
             ops.append(PlannedEdit(
-                op=_OP_ADAPT_CALLSITE, repo_path=obj_site,
+                op=(_OP_UPDATE_DEFINITION if to_header
+                    else _OP_ADAPT_CALLSITE),
+                repo_path=obj_site,
                 line=cv.claim.obj.line,
-                rationale=f"{subj} evolved to {obj} — adapt its uses"))
+                rationale=f"{subj} evolved to {obj} — "
+                          + ("update its declaration/definition"
+                             if to_header else "adapt its uses")))
         elif pred in ("ARGUMENT_ADDED", "ARGUMENT_REMOVED"):
             kinds.append(STRATEGY_PROPAGATE_SIGNATURE)
             old_site = cv.evidence.get("old_site")
@@ -177,7 +188,7 @@ def synthesize(hypothesis: EvolutionHypothesis,
 
     if not kinds:
         return RepairStrategy(
-            kind=STRATEGY_UNKNOWN,
+            kind=STRATEGY_UNKNOWN, label=label,
             objective=_objective_for(STRATEGY_UNKNOWN, supported),
             proposed_adaptation=(
                 "Do not assume any specific evolution; the investigation "
@@ -193,7 +204,8 @@ def synthesize(hypothesis: EvolutionHypothesis,
     objective = _objective_for(kind, supported)
     adaptation = _adaptation_for(kind, supported, ops)
     return RepairStrategy(
-        kind=kind, objective=objective, proposed_adaptation=adaptation,
+        kind=kind, label=label, objective=objective,
+        proposed_adaptation=adaptation,
         operations=ops, supporting_evidence=evidence,
         unresolveds=[_claim_evidence(c) for c in unresolved],
         editable_scope=[{"repo_path": o.repo_path, "line": o.line,

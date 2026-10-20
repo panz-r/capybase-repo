@@ -44,7 +44,6 @@ from capybase.hypothesis import (
 )
 from capybase.observation import (
     OBS_CHECK_SIGNATURE_ARITY,
-    Observer,
     _param_count,
 )
 from capybase.search_expansion import (
