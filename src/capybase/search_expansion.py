@@ -78,6 +78,20 @@ class ExpansionResult:
     evidence: dict[str, object] = field(default_factory=dict)
 
 
+#: The return-type/storage-class chunk (S30-232, the F1a completion):
+#: one or more word-tokens (type characters only) separated by
+#: whitespace/star/amp and ENDING at a token boundary. Both prior
+#: defect classes are structurally impossible here: a multi-word
+#: return (`static void`, `unsigned int`, `const char *`, `public
+#: void`) matches because tokens repeat, and a mid-token split cannot
+#: happen because the chunk may never end inside a word (the lazy
+#: pre-cfbe82b form captured 'nstructorSlot' for 'ConstructorSlot(').
+#: Assignments stay excluded: '=' is not a type character, so the
+#: chunk cannot cross 'int x = ' to reach the symbol.
+_RET_TYPE_CHUNK = (r"[A-Za-z_][\w:<>,*&]*(?:[\s*&]+[A-Za-z_]"
+                   r"[\w:<>,*&]*)*[\s*&]+")
+
+
 class SearchExpander:
     """Deterministic repo scanning behind the bounded strategies."""
 
@@ -140,7 +154,7 @@ class SearchExpander:
         # not only qualified `Owner::Transform(...)`), an optional
         # qualifier, then the symbol opening its parameter list; plus
         # the Python `def` / Rust `fn` keyword forms.
-        rx = (rf"^(?:[A-Za-z_][\w:<>,*&]*\s+?)?(?:[\w:<>,\s]*::)?"
+        rx = (rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
               rf"{re.escape(symbol)}\s*\("
               rf"|\bdef\s+{re.escape(symbol)}\s*\("
               rf"|\bfn\s+{re.escape(symbol)}\s*\(")
@@ -241,7 +255,7 @@ class SearchExpander:
         # definition-ish: optional return-type chunk + optional
         # qualifier, then NAME(params); call statements (lines ending
         # in ";") are excluded — bodies open with "{" or close with "}".
-        def_rx = (r"^(?:[A-Za-z_][\w:<>,*&]*\s+?)?(?:[\w:<>,\s]*::)?"
+        def_rx = (rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
                   r"([A-Za-z_]\w*)\s*\(([^)]*)\)")
         seen: dict[str, tuple[str, int]] = {}
         for path, line, text in self._scan(def_rx):

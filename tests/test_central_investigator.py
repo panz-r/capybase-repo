@@ -411,3 +411,189 @@ def test_queue_seeded_revision_loop_end_to_end(repo):
         u, ["error: 'OptimizerPass::Transform' undeclared here"])
     assert rev is not None and rev.refuted_any
     assert "Do NOT reintroduce" in inv.unit_states["u1"].brief
+
+
+# --- S30-231: the query-usefulness changes (C1-C5) -----------------------------
+
+def test_c1_c4_framing_and_site_markers_ride_the_questions():
+    import pathlib, tempfile
+    from capybase.investigation import InvestigationLoop, Correspondence
+    from capybase.search_expansion import SearchExpander
+    d = pathlib.Path(tempfile.mkdtemp()); (d / "src").mkdir()
+    (d / "src" / "a.cpp").write_text("void A::T(int x) {\n}\n")
+    (d / "src" / "b.hpp").write_text("void B::T(int x) {\n}\n")
+    loop = InvestigationLoop(None, SearchExpander(d))
+    corrs = [Correspondence(symbol="T", repo_path=str(p.relative_to(d)),
+                            line=1, line_text="void X::T(int x) {",
+                            chosen_by="deterministic")
+             for p in [(d / "src" / "a.cpp"), (d / "src" / "b.hpp")]]
+    q = loop._screen_question("T", corrs, [])
+    body = q.to_body(model="m")
+    assert "the REPLAYED side is the incoming evolution" in body["state"]
+    crit = body["questions"]["q"]["criteria"]
+    assert any(v.startswith("[header]") for v in crit.values())
+    assert any(v.startswith("[impl]") for v in crit.values())
+    q2 = loop._strategy_question("T", [])
+    assert "REPLAYED side is the incoming" in q2.to_body(model="m")["state"]
+
+
+def test_c3_symbol_window_when_use_beyond_head():
+    from capybase.investigation import _unit_evidence_lines
+    class S:
+        def __init__(s, text): s.text = text
+    class U:
+        path = "x.cpp"; unit_id = "u"; language = "cpp"
+        enclosing_symbol = ""; structural_metadata = {}
+        replayed = S("h1\nh2\nh3\nh4\n  obj.Transform(a, b);\nl6\nl7\nl8\nl9")
+        current = S("a\nb"); base = S("")
+    lines = _unit_evidence_lines(U(), "Transform")
+    rep = [l for l in lines if l.startswith("REPLAYED")][0]
+    assert "(window)" in rep and "obj.Transform" in rep
+    # head remains the fallback when the symbol is absent
+    lines2 = _unit_evidence_lines(U(), "NoSuch")
+    assert "(head)" in [l for l in lines2 if l.startswith("REPLAYED")][0]
+
+
+def test_c2_recent_signals_ride_after_revision(repo):
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), _client(PickMoved()),
+                              journal=journal)
+    u = _unit("u1")
+    inv.brief_for(u)
+    inv.revise(u, ["error: 'OptimizerPass::Transform' undeclared here",
+                   "error: second signal"])
+    assert inv.recent_signals.get("src/old/factory.cpp") == (
+        ["error: 'OptimizerPass::Transform' undeclared here",
+         "error: second signal"])
+    # and a NEW unit on the same path carries them into its next state
+    class Recording(PickMoved):
+        def __init__(self):
+            self.states = []
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode())
+            self.states.append(q.get("state", ""))
+            return super().__call__(url, body, headers, timeout)
+    from tests.test_investigation_seat import _Unit as _U, _Side as _S
+    # a LATER unit with the SAME symbol: the revision's naming signal
+    # refuted the claim and invalidated the registry entry (the
+    # never-restart re-entry path), so the screen re-fires — and its
+    # state must now carry the recorded signals.
+    inv2_unit = _U(id="u9", path="src/old/factory.cpp",
+                   replayed=_S("void OptimizerPass::Transform(Token &t) {\n"
+                               "  old(t);\n}\n"))
+    rec = Recording()
+    inv.client = _client(rec)
+    inv.brief_for(inv2_unit)
+    assert any("recent failure evidence" in s and "undeclared" in s
+               for s in rec.states), rec.states[:2]
+
+
+def test_c5_confirmation_gates_all_three_verdicts(repo):
+    """SUPPORTED -> confirmed/registry/SUPPORTED; INSUFFICIENT ->
+    doubted/registry/INSUFFICIENT; CONTRADICTED -> no registry/
+    INSUFFICIENT-with-source. Two asks each; the anchor line rides."""
+    from tests.test_investigation_seat import _Unit as _U, _Side as _S
+    def run(verdict):
+        class T:
+            def __init__(self): self.n = 0
+            def __call__(self, url, body, headers, timeout):
+                import json
+                q = json.loads(body.decode()); self.n += 1
+                _q1 = q.get("questions", {}).get("q", {})
+                if "evolved form" in _q1.get("instructions", ""):
+                    for o in _q1.get("criteria", {}):
+                        if "src/new/passes.cpp" in o:
+                            return {"choice": o}
+                    return {"choice": "NONE_OF_THE_ABOVE"}
+                return {"choice": verdict}
+        t = T()
+        inv = CentralInvestigator(str(repo), _client(t))
+        u = _U(id="u1", path="src/old/factory.cpp",
+               replayed=_S("void OptimizerPass::Transform(Token &t, int depth) {\n}\n"))
+        brief = inv.brief_for(u)
+        reg = inv.registry.get("Transform")
+        cv = [c for h in inv.unit_states["u1"].graph.hypotheses
+              for c in h.claims if c.claim.predicate == "MOVED_TO"][0]
+        return t.n, reg, cv, brief
+    n, reg, cv, brief = run("SUPPORTED")
+    assert n == 2 and reg and cv.verdict == "SUPPORTED"
+    assert cv.source == "decision:claim_confirmation"
+    n, reg, cv, brief = run("INSUFFICIENT_EVIDENCE")
+    assert n == 2 and reg and cv.verdict == "INSUFFICIENT_EVIDENCE"
+    assert cv.source == "decision"
+    n, reg, cv, brief = run("CONTRADICTED")
+    assert n == 2 and reg is None
+    assert cv.verdict == "INSUFFICIENT_EVIDENCE"
+    assert cv.source == "decision:contradicted"
+    for cvl in (cv,):
+        assert cvl.claim.obj.line is not None  # the '?' is gone
+
+
+def test_c6_strategy_question_carries_evidence_and_rejections(repo):
+    """S30-232: the strategy chooser was flying blind (framing +
+    already-tried only). After a NONE answer it now sees the unit
+    evidence AND the candidate keys just rejected as the evolved
+    form."""
+    import json
+
+    class NoneThenStop:
+        def __init__(self):
+            self.states = []
+            self.n = 0
+
+        def __call__(self, url, body, headers, timeout):
+            q = json.loads(body.decode())
+            self.states.append(q.get("state", ""))
+            self.n += 1
+            crit = list(q["questions"]["q"]["criteria"])
+            if "evolved form" in q["questions"]["q"]["instructions"]:
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "STOP_INVESTIGATING"}
+
+    t = NoneThenStop()
+    inv = CentralInvestigator(str(repo), _client(t))
+    u = _unit("u1")
+    inv.brief_for(u)
+    assert t.n >= 2, t.n
+    strat_state = t.states[1]
+    assert "REPLAYED side" in strat_state            # unit evidence rides
+    assert "already rejected as the evolved form" in strat_state
+    assert "src/new/passes.cpp:1" in strat_state      # the rejected keys
+    assert "already tried:" in strat_state
+
+
+def test_c7_claim_question_state_defines_the_replayed_tag(repo):
+    """S30-232: the claim confirmation's evidence uses the 'REPLAYED
+    side' tag — the one question that never defined it. The framing
+    now rides its state (between the CLAIM line and the evidence)."""
+    import json
+
+    class Capture:
+        def __init__(self):
+            self.claim_states = []
+
+        def __call__(self, url, body, headers, timeout):
+            q = json.loads(body.decode())
+            q1 = q["questions"]["q"]
+            if "supported by the evidence" in q1["instructions"]:
+                self.claim_states.append(q.get("state", ""))
+                return {"choice": "INSUFFICIENT_EVIDENCE"}
+            crit = list(q1.get("criteria", {}))
+            if "evolved form" in q1.get("instructions", ""):
+                for o in crit:
+                    if "src/new/passes.cpp" in o:
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "STOP_INVESTIGATING"}
+
+    t = Capture()
+    inv = CentralInvestigator(str(repo), _client(t))
+    inv.brief_for(_unit("u1"))
+    assert t.claim_states, "no claim question fired"
+    st = t.claim_states[0]
+    assert st.startswith("CLAIM:")
+    assert "the REPLAYED side is the incoming evolution" in st
+    assert st.index("CLAIM:") < st.index("REPLAYED side is the incoming")
+    assert "REPLAYED side" in st.split(
+        "the REPLAYED side is the incoming evolution")[-1]

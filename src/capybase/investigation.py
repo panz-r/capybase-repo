@@ -31,6 +31,9 @@ from typing import Callable
 from capybase.decisions import (
     NONE_OF_THE_ABOVE,
     QUESTION_VERSION,
+    VERDICT_CONTRADICTED,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+    VERDICT_SUPPORTED,
     DecisionOutcome,
     DecisionQuestion,
     SystemOneClient,
@@ -48,12 +51,18 @@ from capybase.observation import (
     _param_count,
 )
 from capybase.search_expansion import (
+    _RET_TYPE_CHUNK,
     EXPANSION_STRATEGIES,
     SearchExpander,
 )
 
 #: The honest-stop option offered alongside the strategies.
 STOP_INVESTIGATING = "STOP_INVESTIGATING"
+
+#: The chosen_by marker for a choice the claim confirmation
+#: second-guessed (blocks the registry; composes INSUFFICIENT). One
+#: constant, three read sites — the string-drift class stays dead.
+DECISION_CONTRADICTED = "decision:contradicted"
 
 #: Deterministic strategy order for B-mode (no decision guidance) —
 #: the M15-10 B-arm runs exactly this order.
@@ -77,6 +86,10 @@ class Correspondence:
     strategy: str = ""      # the expansion that surfaced it ("" = initial)
     round_no: int = 0
     evolved_symbol: str = ""  # the candidate's own name when known
+    #: C5: the claim-confirmation verdict marked the choice
+    confirmed: bool = False
+    #: C5: the confirmation answered INSUFFICIENT — doubt, not refusal
+    doubted: bool = False
 
 
 @dataclass
@@ -116,6 +129,12 @@ class InvestigationLoop:
     #: (scan order), with the truncation DISCLOSED in the state.
     SCREEN_OPTION_CAP = 12
 
+    #: C1 (the query-usefulness plan): the purpose line that converts
+    #: an inference into a stated criterion.
+    PURPOSE_FRAMING = ("the REPLAYED side is the incoming evolution; "
+                       "the evolved form should be consistent with its "
+                       "owner and signature")
+
     def _screen_question(self, symbol: str, candidates: list[Correspondence],
                          context_lines: list[str]) -> DecisionQuestion:
         # Keys are TERSE stable handles (repo-path:line — the echo the
@@ -125,12 +144,13 @@ class InvestigationLoop:
         # handles (S30-226: the questions were informationally
         # starved; state carried nothing and criteria were
         # self-referential).
+        context = [self.PURPOSE_FRAMING] + list(context_lines[:11])
         keys = [f"{c.repo_path}:{c.line}" for c in candidates]
         descriptions = {
             f"{c.repo_path}:{c.line}": (
-                f"{c.repo_path}:{c.line}: {c.line_text[:150]}")
+                f"{_site_marker(c.repo_path)} {c.repo_path}:{c.line}: "
+                f"{c.line_text[:150]}")
             for c in candidates}
-        context = list(context_lines[:12])
         if len(keys) > self.SCREEN_OPTION_CAP:
             context.append(
                 f"NOTE: {len(keys)} candidates surfaced; the list "
@@ -176,10 +196,26 @@ class InvestigationLoop:
             "further search cannot help — stop and report honestly"),
     }
 
-    def _strategy_question(self, symbol: str,
-                           tried: list[str]) -> DecisionQuestion:
+    def _strategy_question(self, symbol: str, tried: list[str],
+                           context_lines: list[str] | None = None,
+                           rejected: list[str] | None = None,
+                           ) -> DecisionQuestion:
+        # S30-232: the strategy chooser was the one question flying
+        # BLIND — framing + already-tried only, no code. It now carries
+        # the same unit evidence the screen saw, plus the candidate
+        # keys already rejected as the evolved form (the strongest
+        # signal for NOT re-picking a strategy whose shape was shown
+        # and declined).
         remaining = [s for s in EXPANSION_STRATEGIES if s not in tried]
         options = remaining + [STOP_INVESTIGATING]
+        context = ([self.PURPOSE_FRAMING]
+                   + list(context_lines or [])[:11])
+        if rejected:
+            keep = [r for r in rejected if r][-6:]
+            context.append(
+                f"already rejected as the evolved form "
+                f"({len(rejected)} site(s)): {', '.join(keep)}")
+        context.append(f"already tried: {', '.join(tried) or 'none'}")
         return DecisionQuestion(
             text=(f"No candidate matched {symbol!r}. Which bounded search "
                   f"strategy should expand the candidate set next?"),
@@ -189,7 +225,7 @@ class InvestigationLoop:
                     s, self.STRATEGY_DESCRIPTIONS[STOP_INVESTIGATING]
                     if s == STOP_INVESTIGATING else s)
                 for s in options},
-            context=[f"already tried: {', '.join(tried) or 'none'}"],
+            context=context,
             allow_none=False, kind="choice", version=QUESTION_VERSION,
         )
 
@@ -231,6 +267,7 @@ class InvestigationLoop:
         candidates = list(initial)
         seen: set[tuple[str, int]] = {(c.repo_path, c.line) for c in initial}
         tried: list[str] = []
+        rejected: list[str] = []
         context = list(context_lines or [])
 
         for round_no in range(1, max_rounds + 1):
@@ -246,17 +283,32 @@ class InvestigationLoop:
                                                       context))
                 if out.ok and out.answer is not None:
                     res.decisions_ok += 1
+                    texts = [f"{c.repo_path}:{c.line}"
+                             for c in candidates]
                     if out.answer.choice == NONE_OF_THE_ABOVE:
                         res.notes.append(
                             f"round {round_no}: NONE_MATCH (not termination)")
+                        rejected.extend(texts)
                     else:
-                        texts = [f"{c.repo_path}:{c.line}"
-                                 for c in candidates]
                         if out.answer.choice in texts:
                             chosen = candidates[
                                 texts.index(out.answer.choice)]
                             chosen.chosen_by = DECISION
                             chosen.round_no = round_no
+                            # C5: ONE claim-confirmation ask before the
+                            # choice composes — the verdict GATES it
+                            # (decisions are evidence, never authority:
+                            # SUPPORTED composes as today; CONTRADICTED
+                            # composes INSUFFICIENT and blocks the
+                            # registry; INSUFFICIENT composes doubt).
+                            verdict = self._confirm_choice(
+                                subject_path, symbol, chosen, context)
+                            if verdict == VERDICT_CONTRADICTED:
+                                chosen.chosen_by = DECISION_CONTRADICTED
+                            elif verdict == VERDICT_SUPPORTED:
+                                chosen.confirmed = True
+                            elif verdict == VERDICT_INSUFFICIENT_EVIDENCE:
+                                chosen.doubted = True
                             res.correspondences.append(chosen)
                             self._add_claim(res, subject_path, symbol,
                                             chosen)
@@ -278,8 +330,10 @@ class InvestigationLoop:
                                     candidates, tried, round_no, seen)
 
             # 2) NONE_MATCH -> pick the next strategy (decision-guided;
-            #    STOP honest). Fail-open -> deterministic order.
-            strat_out = self._ask(self._strategy_question(symbol, tried))
+            #    STOP honest). Fail-open -> deterministic order. The
+            #    chooser sees the unit evidence + the rejected keys.
+            strat_out = self._ask(self._strategy_question(
+                symbol, tried, context, rejected))
             strategy = None
             if strat_out.ok and strat_out.answer is not None:
                 res.decisions_ok += 1
@@ -377,12 +431,19 @@ class InvestigationLoop:
         claim = claim_from_strings(
             subject_path, symbol, "MOVED_TO", c.repo_path,
             c.evolved_symbol or symbol,
-            statement=c.line_text[:200])
+            statement=c.line_text[:200], obj_line=c.line)
+        contradicted = (getattr(c, "chosen_by", "")
+                        == DECISION_CONTRADICTED)
+        doubted = getattr(c, "doubted", False)
         cv = ClaimVerdict(
             claim=claim,
-            verdict="SUPPORTED" if c.chosen_by == DECISION else
-            "INSUFFICIENT_EVIDENCE",
-            source=c.chosen_by,
+            verdict=(VERDICT_SUPPORTED if (c.chosen_by == DECISION
+                                           and not contradicted
+                                           and not doubted) else
+                     VERDICT_INSUFFICIENT_EVIDENCE),
+            source=("decision:claim_confirmation"
+                    if getattr(c, "confirmed", False)
+                    else c.chosen_by),
             evidence={"repo_path": c.repo_path, "line": c.line,
                       "line_text": c.line_text, "strategy": c.strategy,
                       "round": c.round_no},
@@ -391,6 +452,59 @@ class InvestigationLoop:
         claims.extend(self._arity_claims(symbol, c))
         res.graph.add(EvolutionHypothesis(claims,
                      label=f"correspondence:{symbol}"))
+
+    def _confirm_choice(self, subject_path: str, symbol: str,
+                        chosen: Correspondence,
+                        context_lines: list[str]) -> str | None:
+        """C5: the post-choice claim confirmation (one ask, client
+        ready only). Returns the verdict string or None (no ask)."""
+        if not self._decide or self.client is None:
+            return None
+        try:
+            from capybase.decisions import (
+                CLAIM_VERSION, ComponentClaim, DecisionQuestion,
+                SourceAnchor)
+            # the chosen site's region from the worktree (±3 lines)
+            region: list[str] = []
+            try:
+                f = self.expander.root / chosen.repo_path
+                if f.is_file():
+                    fl = f.read_text(
+                        encoding="utf-8", errors="replace").split("\n")
+                    lo = max(0, (chosen.line or 1) - 4)
+                    hi = min(len(fl), (chosen.line or 1) + 3)
+                    region = [l.strip() for l in fl[lo:hi] if l.strip()]
+            except Exception:  # noqa: BLE001 - best-effort evidence
+                region = []
+            evidence = region[:6] + [
+                c for c in (context_lines or []) if "REPLAYED" in c][:2]
+            claim = ComponentClaim(
+                subject=SourceAnchor(repo_path=subject_path,
+                                     symbol=symbol),
+                predicate="MOVED_TO",
+                obj=SourceAnchor(repo_path=chosen.repo_path,
+                                 symbol=chosen.evolved_symbol or symbol,
+                                 line=chosen.line),
+                statement=chosen.line_text[:200])
+            q = DecisionQuestion(
+                text=(f"Is the claim that {symbol!r} moved to "
+                      f"{(chosen.evolved_symbol or symbol)!r} at "
+                      f"{chosen.repo_path}:{chosen.line} supported by "
+                      f"the evidence?"),
+                options=[], kind="claim", version=CLAIM_VERSION,
+                # S30-232: the framing rides here too — the evidence
+                # lines use the 'REPLAYED side' tag, and this is the
+                # one question that never defined it
+                context=[self.PURPOSE_FRAMING],
+                claim=claim, evidence_lines=evidence,
+                anchor=SourceAnchor(repo_path=subject_path,
+                                    symbol=symbol))
+            out = self.client.ask(q, unit_key=self.unit_key)
+            if out.ok and out.answer is not None:
+                return out.answer.choice
+        except Exception:  # noqa: BLE001 - confirmation never fatal
+            return None
+        return None
 
     def _arity_claims(self, symbol: str,
                       c: Correspondence) -> list[ClaimVerdict]:
@@ -443,7 +557,7 @@ def _looks_like_definition(line_text: str, symbol: str) -> bool:
     head (the same shape moved_to_object scans for; qualified CALL
     statements ending in ';' are excluded)."""
     import re as _re
-    rx = (rf"^(?:[A-Za-z_][\w:<>,*&]*\s+?)?(?:[\w:<>,\s]*::)?"
+    rx = (rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
           rf"{_re.escape(symbol)}\s*\(")
     return bool(_re.match(rx, line_text)) and not line_text.rstrip().endswith(";")
 
@@ -454,7 +568,7 @@ def _looks_like_definition(line_text: str, symbol: str) -> bool:
 #: definition name in the unit's sides (replayed side first: it is the
 #: incoming evolution). Reuses the expansion layer's shape; repo-origin.
 _SEED_DEF_RX = re.compile(
-    r"^(?:[A-Za-z_][\w:<>,*&]*\s+?)?(?:[\w:<>,\s]*::)?"
+    rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
     r"([A-Za-z_]\w*)\s*\(([^)]*)\)")
 
 
@@ -527,7 +641,7 @@ def investigation_seat(unit, worktree_root: str,
         res = loop.investigate(
             symbol, loop.initial_candidates(symbol),
             subject_path=subject_path,
-            context_lines=_unit_evidence_lines(unit),
+            context_lines=_unit_evidence_lines(unit, symbol),
             max_rounds=max_rounds)
     except Exception as exc:  # noqa: BLE001 - fail-open at the seat
         _seat_decline(journal, f"investigation_fault:{type(exc).__name__}",
@@ -664,7 +778,7 @@ def _seed_symbol_v2(unit) -> str:
     meta = getattr(unit, "structural_metadata", None) or {}
     sig = (meta.get("enclosing_node_signature") or "").strip()
     if sig:
-        m = re.match(r"\s*(?:[A-Za-z_][\w:<>,*&]*\s+?\s+)?"
+        m = re.match(rf"\s*(?:{_RET_TYPE_CHUNK})?"
                      r"(?:[\w:<>,\s]*::)?([A-Za-z_]\w*)\s*\(", sig)
         if m and m.group(1) and len(m.group(1)) > 2:
             return m.group(1).split("::")[-1]
@@ -704,6 +818,10 @@ class CentralInvestigator:
         self.registry: dict[str, Correspondence] = {}
         self.unit_states: dict[str, SeatState] = {}
         self._file_briefs: dict[str, str] = {}
+        #: C2: recent counterexample signals per path — the next
+        #: question's state carries the compiler errors that named
+        #: the drifted symbol (the era-drift six's best evidence).
+        self.recent_signals: dict[str, list[str]] = {}
         #: F1b: offered seeds per path (the residual/arity sources) —
         #: consulted BEFORE unit extraction, answering the no-seed
         #: decline exactly where the unresolved correspondences are.
@@ -763,7 +881,11 @@ class CentralInvestigator:
                 res = loop.investigate(
                     symbol, loop.initial_candidates(symbol),
                     subject_path=subject_path,
-                    context_lines=_unit_evidence_lines(unit),
+                    context_lines=(
+                        _unit_evidence_lines(unit, symbol)
+                        + [f"recent failure evidence:\n{s}"
+                           for s in self.recent_signals.get(
+                               subject_path, [])[:3]]),
                     max_rounds=2)
             except Exception as exc:  # noqa: BLE001 - fail-open
                 self._decline(unit, unit_id,
@@ -773,7 +895,9 @@ class CentralInvestigator:
             self.investigations += 1
             for c in res.correspondences:
                 if c.chosen_by == DECISION:
-                    self.registry[symbol] = c   # only CHOSEN accumulate
+                    # (a CONTRADICTED choice carries DECISION_CONTRADICTED,
+                    # which fails this equality — no registry entry)
+                    self.registry[symbol] = c
                 # every correspondence composes into the SHARED graph
                 self._compose(subject_path, symbol, c)
         strategy = None
@@ -908,6 +1032,12 @@ class CentralInvestigator:
             attempt_no=len(self.unit_states),
             implicated_identities=implicated)
         revision = revise(self.graph, cx)
+        # C2: retain the signals for the NEXT question's state
+        _sig_path = getattr(unit, "path", "") or ""
+        if _sig_path:
+            kept = (self.recent_signals.get(_sig_path, [])
+                    + [s for s in cx.failure_signals if s])[-3:]
+            self.recent_signals[_sig_path] = kept
         # THE REGISTRY MUST NOT OUTLIVE A REFUTATION: the never-restart
         # law serves the registry's correspondence to later units as a
         # fresh SUPPORTED claim — a refuted correspondence re-entered
@@ -1004,7 +1134,7 @@ def _attach_brief_advisory(prompt: str, brief: str,
     return prompt + block
 
 
-def _unit_evidence_lines(unit) -> list[str]:
+def _unit_evidence_lines(unit, symbol: str = "") -> list[str]:
     """The unit's own evidence for the question STATE (S30-226: the
     decision model had NOTHING — now it sees the file, the language,
     and the three sides' heads, verbatim, bounded to the cap)."""
@@ -1015,12 +1145,27 @@ def _unit_evidence_lines(unit) -> list[str]:
     lang = getattr(unit, "language", None)
     if lang:
         lines.append(f"language: {lang}")
+    bare = (symbol.split("::")[-1] if symbol else "")
     for side_name in ("base", "current", "replayed"):
         side = getattr(unit, side_name, None)
         text = (getattr(side, "text", "") or "").strip()
-        if text:
-            head = "\n".join(text.split("\n")[:3])
-            lines.append(f"{side_name.upper()} side (head):\n{head}")
+        if not text:
+            continue
+        all_lines = text.split("\n")
+        # C3: when the symbol occurs BEYOND the head, send the ±2
+        # window around its first occurrence instead — the head may
+        # not contain the discriminating fragment on large conflicts.
+        window = None
+        if bare:
+            for i, ln in enumerate(all_lines):
+                if bare in ln:
+                    if i >= 3:
+                        lo, hi = max(0, i - 2), min(len(all_lines), i + 3)
+                        window = "\n".join(all_lines[lo:hi])
+                    break
+        shown = window or "\n".join(all_lines[:3])
+        tag = "window" if window else "head"
+        lines.append(f"{side_name.upper()} side ({tag}):\n{shown}")
     return lines[:12]
 
 
@@ -1056,3 +1201,17 @@ def symbol_from_lines(lines) -> str:
         if m and m.group(1) and len(m.group(1)) > 2:
             return m.group(1).split("::")[-1]
     return ""
+
+
+def _site_marker(repo_path: str) -> str:
+    """C4: the candidate's file class — a header candidate matching
+    the replayed signature is stronger evidence; the model could not
+    see file class before."""
+    p = (repo_path or "").lower()
+    if p.endswith((".h", ".hpp", ".hh")):
+        return "[header]"
+    if p.endswith((".cpp", ".cc", ".cxx", ".c")):
+        return "[impl]"
+    if p.endswith(".rs"):
+        return "[rust-source]"
+    return "[source]"

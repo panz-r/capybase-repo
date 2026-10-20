@@ -295,14 +295,18 @@ class HypothesisGraph:
 
 def claim_from_strings(subject_path: str, subject_symbol: str,
                        predicate: str, obj_path: str, obj_symbol: str,
-                       statement: str = "") -> ComponentClaim:
+                       statement: str = "",
+                       *, subject_line: int | None = None,
+                       obj_line: int | None = None) -> ComponentClaim:
     """Convenience builder (validates predicate against the vocabulary)."""
     from capybase.decisions import SourceAnchor
     if predicate not in CLAIM_PREDICATES:
         raise ValueError(f"predicate {predicate!r} outside the vocabulary")
     return ComponentClaim(
-        subject=SourceAnchor(repo_path=subject_path, symbol=subject_symbol),
+        subject=SourceAnchor(repo_path=subject_path, symbol=subject_symbol,
+                             line=subject_line),
         predicate=predicate,
-        obj=SourceAnchor(repo_path=obj_path, symbol=obj_symbol),
+        obj=SourceAnchor(repo_path=obj_path, symbol=obj_symbol,
+                         line=obj_line),
         statement=statement,
     )

@@ -172,16 +172,42 @@ def test_arrow_receivers_are_visible(tmp_path):
     assert any("Pass *p" in h.line_text for h in own.hits)
 
 
-def test_f1a_assignment_is_not_a_definition(tmp_path):
-    """S30-228's F1a: the return-type chunk may not span whitespace —
-    `int x = Transform(` is an assignment, not a definition with return
-    type `int x` (the old `[\w:<>,*&\s]+?` chunk absorbed the space and
-    matched it)."""
-    (tmp_path / "a.cpp").write_text(
-        "void Transform(Token &t) {\n"
-        "  int x = Transform(t);\n"
-        "}\n", encoding="utf-8")
+def test_return_type_chunk_all_three_defect_classes(tmp_path):
+    """S30-232 (the F1a completion): the chunk must hold ALL three
+    properties at once — multi-word returns match (the cfbe82b fix
+    single-worded the chunk and made `static void`/`unsigned int`
+    definitions INVISIBLE, starving the screen of candidates),
+    mid-token splits cannot happen (the pre-cfbe82b lazy form captured
+    'nstructorSlot' for 'ConstructorSlot('), and assignments stay
+    excluded ('=' was never a type character — F1a's motivating
+    defect was a non-bug)."""
+    files = {
+        "a.cpp": "static void Transform(Token &t) {\n  old(t);\n}\n",
+        "b.cpp": "unsigned int Transform(Token &t) {\n  old(t);\n}\n",
+        "c.cpp": "const char *Transform(Token &t) {\n  old(t);\n}\n",
+        "d.cpp": "virtual void Transform(Token &t) {\n  old(t);\n}\n",
+        "e.java": "public void Transform(Token t) {\n  old(t);\n}\n",
+        "f.cpp": "int x = Transform(t);\n",
+        "g.cpp": "ConstructorSlot(int x) {\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
     res = SearchExpander(tmp_path).expand(
         STRATEGY_MOVED_TO_OBJECT, "Transform")
-    defs = [h for h in res.hits if h.kind == "definition"]
-    assert len(defs) == 1 and defs[0].anchor.line == 1
+    surfaced = {h.anchor.repo_path for h in res.hits}
+    assert "f.cpp" not in surfaced                    # assignment
+    assert surfaced == {"a.cpp", "b.cpp", "c.cpp",
+                        "d.cpp", "e.java"}, surfaced  # multi-word
+    # and the seed extractor: full names, never split, never from
+    # assignments
+    from capybase.investigation import (
+        _looks_like_definition, symbol_from_lines)
+    assert symbol_from_lines(["static void Transform(Token &t) {"]) == (
+        "Transform")
+    assert symbol_from_lines(["ConstructorSlot(int x) {"]) == (
+        "ConstructorSlot")
+    assert symbol_from_lines(["int x = Transform(t);"]) == ""
+    assert _looks_like_definition(
+        "static void Transform(Token &t) {", "Transform")
+    assert not _looks_like_definition(
+        "int x = Transform(t);", "Transform")
