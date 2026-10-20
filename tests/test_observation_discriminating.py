@@ -1,0 +1,280 @@
+"""M15-4: hypothesis-DISCRIMINATING evidence acquisition + the
+combined-migration fixture owed to M15-3. All offline (stub transports,
+synthetic mini-repos).
+
+THE ABSENCE LAW pins here too: an observation that finds nothing
+corroborates nothing and refutes nothing — only positive evidence
+upgrades a claim.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from capybase.config import SystemOneConfig
+from capybase.decisions import SystemOneClient
+from capybase.hypothesis import (
+    DETERMINISTIC,
+    STATUS_CONFIRMED,
+    STATUS_PARTIAL,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+    VERDICT_SUPPORTED,
+    ClaimVerdict,
+    HypothesisGraph,
+    claim_from_strings,
+)
+from capybase.investigation import (
+    Correspondence,
+    InvestigationLoop,
+)
+from capybase.observation import (
+    OBS_FIND_MIGRATED_CALLERS,
+    OBSERVATIONS,
+    Observer,
+    observations_bearing_on,
+    corroborate,
+)
+from capybase.search_expansion import SearchExpander
+
+
+@pytest.fixture()
+def two_strategy_repo(tmp_path):
+    """The M15-4 acceptance repo: did `bar` migrate DIRECTLY to Baz, or
+    through a Wrapper? Real callers already use the Baz form."""
+    files = {
+        "src/old/a.cpp": "void Foo::bar(int x) {\n  old(x);\n}\n",
+        "src/new/baz.cpp": "void Baz::bar(int x) {\n  evolved(x);\n}\n",
+        "src/new/wrap.cpp": "void Wrapper::bar(int x) {\n  bar(x);\n}\n",
+        "src/migrated.cpp": "void go(int x) {\n  Baz::bar(x);\n}\n",
+    }
+    for rel, text in files.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def _cv(obj_symbol: str, obj_path: str) -> ClaimVerdict:
+    return ClaimVerdict(
+        claim=claim_from_strings("src/old/a.cpp", "Foo::bar", "MOVED_TO",
+                                 obj_path, obj_symbol),
+        verdict=VERDICT_INSUFFICIENT_EVIDENCE,
+        evidence={})
+
+
+def _competing_graph() -> HypothesisGraph:
+    g = HypothesisGraph()
+    g.split_competing([
+        _cv("Baz::bar", "src/new/baz.cpp"),
+        _cv("Wrapper::bar", "src/new/wrap.cpp"),
+    ])
+    return g
+
+
+# --- unresolved differences + targeting ------------------------------------
+
+def test_unresolved_differences_name_the_competing_objects():
+    diffs = _competing_graph().unresolved_differences()
+    assert len(diffs) == 1
+    d = diffs[0]
+    assert d["kind"] == "competing_objects"
+    assert d["subject"] == "src/old/a.cpp:Foo::bar"
+    assert dict(d["candidates"]) == {
+        "Baz::bar": "src/new/baz.cpp",
+        "Wrapper::bar": "src/new/wrap.cpp"}
+
+
+def test_observations_target_only_live_differences():
+    # competing_objects differences bear on 3 of the 4 probes
+    bearing = observations_bearing_on(
+        _competing_graph().unresolved_differences())
+    assert OBS_FIND_MIGRATED_CALLERS in bearing
+    assert len(bearing) == 3
+    # a resolved graph (no differences) runs NOTHING
+    assert observations_bearing_on([]) == []
+
+
+def test_observation_vocabulary_is_bounded():
+    assert len(OBSERVATIONS) == 4
+    with pytest.raises(ValueError, match="bounded vocabulary"):
+        Observer(SearchExpander(".")).observe("read_the_docs",
+                                              symbol="x")
+
+
+# --- THE ABSENCE LAW ---------------------------------------------------------
+
+def test_positive_evidence_upgrades_only_the_matching_hypothesis(
+        two_strategy_repo):
+    """THE M15-4 acceptance shape: callers of the Baz form exist — the
+    direct-migration hypothesis upgrades, the wrapper hypothesis is NOT
+    refuted by the absence of Wrapper callers (absence != falsity), and
+    the eventual brief (graph.best) CHANGES."""
+    graph = _competing_graph()
+    before_statuses = {h.label: h.status for h in graph.hypotheses}
+    assert before_statuses["competing:Foo::bar:Baz::bar"] == "UNRESOLVED"
+    observer = Observer(SearchExpander(two_strategy_repo))
+    outcome = observer.observe(
+        OBS_FIND_MIGRATED_CALLERS, symbol="Foo::bar",
+        evolved_symbol="Baz::bar", evolved_path="src/new/baz.cpp")
+    assert outcome.found_any
+    assert outcome.found[0]["repo_path"] == "src/migrated.cpp"
+    notes = corroborate(outcome, graph)
+    by_label = {h.label: h for h in graph.hypotheses}
+    direct = by_label["competing:Foo::bar:Baz::bar"]
+    wrapper = by_label["competing:Foo::bar:Wrapper::bar"]
+    # the direct hypothesis upgraded with the observation as evidence
+    assert direct.status == STATUS_CONFIRMED
+    assert direct.claims[0].source == f"{DETERMINISTIC}:{OBS_FIND_MIGRATED_CALLERS}"
+    assert direct.claims[0].evidence[OBS_FIND_MIGRATED_CALLERS]
+    # the wrapper hypothesis is NOT refuted — still unresolved, untouched
+    assert wrapper.claims[0].verdict == VERDICT_INSUFFICIENT_EVIDENCE
+    assert wrapper.status == "UNRESOLVED"
+    # and the eventual brief changed: the direct hypothesis was
+    # UNINFORMED (UNRESOLVED) before the observation and is CONFIRMED
+    # after — the strategy-changing difference it bought
+    after = graph.best()
+    assert after is direct and after.status == STATUS_CONFIRMED
+
+
+def test_absence_corroborates_nothing(tmp_path):
+    graph = _competing_graph()
+    empty = tmp_path
+    (empty / "src").mkdir()
+    observer = Observer(SearchExpander(empty))
+    outcome = observer.observe(
+        OBS_FIND_MIGRATED_CALLERS, symbol="Foo::bar",
+        evolved_symbol="Baz::bar", evolved_path="src/new/baz.cpp")
+    assert not outcome.found_any
+    notes = corroborate(outcome, graph)
+    assert any("absence is never proof" in n for n in notes)
+    assert all(h.status == "UNRESOLVED" for h in graph.hypotheses)
+
+
+# --- decision-guided acquisition ----------------------------------------------
+
+class RecordingTransport:
+    def __init__(self, answer: str):
+        self.answer = answer
+        self.questions: list[dict] = []
+
+    def __call__(self, url, body, headers, timeout):
+        import json
+        q = json.loads(body.decode("utf-8"))
+        self.questions.append(q)
+        return {"choice": self.answer}
+
+
+def _client(transport) -> SystemOneClient:
+    return SystemOneClient(
+        SystemOneConfig(base_url="http://d:1/v1", model="decision",
+                        retry_attempts=1), transport=transport)
+
+
+def test_decision_picks_the_observation_fail_open_deterministic(
+        two_strategy_repo):
+    t = RecordingTransport("find_migrated_callers")
+    graph = _competing_graph()
+    outcome, notes = _acquire(two_strategy_repo, graph, t)
+    assert outcome.observation == OBS_FIND_MIGRATED_CALLERS
+    assert t.questions and "discriminate" in t.questions[0]["question"]
+    # fail-open: no client at all -> deterministic first-bearing choice
+    graph2 = _competing_graph()
+    outcome2, _ = _acquire(two_strategy_repo, graph2, None)
+    assert outcome2.observation == "find_migrated_callers"
+
+
+def _acquire(repo, graph, transport):
+    from capybase.observation import acquire_discriminating
+    client = _client(transport) if transport is not None else None
+    return acquire_discriminating(
+        Observer(SearchExpander(repo)), graph, symbol="Foo::bar",
+        evolved_symbol="Baz::bar", evolved_path="src/new/baz.cpp",
+        client=client)
+
+
+# --- the combined-migration fixture (owed to M15-3) ----------------------------
+
+COMBINED_REPO = {
+    "src/old/factory.cpp":
+        "void TransformerFactory::Transform(Token &t) {\n  old(t);\n}\n",
+    "src/new/passes.cpp":
+        "void OptimizerPass::Transform(Token &t, int depth) {\n"
+        "  evolve(t, depth);\n}\n",
+    "src/caller/user.cpp":
+        "void run(TransformerFactory &f, Token &t) {\n  f.Transform(t);\n}\n",
+}
+
+
+@pytest.fixture()
+def combined_repo(tmp_path):
+    for rel, text in COMBINED_REPO.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_combined_migration_two_interacting_transformations(combined_repo):
+    """THE M15-3 acceptance shape: ONE investigation identifies the move
+    AND the added argument, composed into ONE multi-claim hypothesis."""
+    moved_text = "void OptimizerPass::Transform(Token &t, int depth) {"
+
+    class PickMoved:
+        def __init__(self):
+            self.questions = []
+
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode("utf-8"))
+            self.questions.append(q)
+            if "evolved form" in q["question"]:
+                for o in q["options"]:
+                    if "src/new/passes.cpp" in o and moved_text in o:
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "moved_to_object"}
+
+    loop = InvestigationLoop(_client(PickMoved()),
+                             SearchExpander(combined_repo))
+    res = loop.investigate("Transform", [],
+                           subject_path="src/old/factory.cpp")
+    assert len(res.correspondences) == 1
+    assert res.correspondences[0].repo_path == "src/new/passes.cpp"
+    # ONE hypothesis carrying BOTH interacting transformations
+    assert len(res.graph.hypotheses) == 1
+    h = res.graph.hypotheses[0]
+    preds = [c.claim.predicate for c in h.claims]
+    assert preds == ["MOVED_TO", "ARGUMENT_ADDED"]
+    assert h.status == STATUS_CONFIRMED
+    arity = h.claims[1]
+    assert arity.evidence["definition_arity"] == 2
+    assert arity.evidence["old_call_arities"] == [1]
+    assert arity.source == "deterministic:check_signature_arity"
+
+
+def test_unchanged_arity_adds_no_claim(tmp_path):
+    """An arity that did not change composes nothing — claims are only
+    made for transformations that happened."""
+    (tmp_path / "a.cpp").write_text(
+        "void Foo::Transform(Token &t) {\n  old(t);\n}\n", encoding="utf-8")
+    (tmp_path / "b.cpp").write_text(
+        "void Baz::Transform(Token &t) {\n  evolved(t);\n}\n",
+        encoding="utf-8")
+    (tmp_path / "c.cpp").write_text(
+        "void run(Foo &f, Token &t) {\n  f.Transform(t);\n}\n",
+        encoding="utf-8")
+    class PickBaz:
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode("utf-8"))
+            if "evolved form" in q["question"]:
+                for o in q["options"]:
+                    if "b.cpp" in o:
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "moved_to_object"}
+    loop = InvestigationLoop(_client(PickBaz()), SearchExpander(tmp_path))
+    res = loop.investigate("Transform", [], subject_path="a.cpp")
+    assert [c.claim.predicate for c in res.graph.hypotheses[0].claims] == [
+        "MOVED_TO"]
+    assert res.graph.hypotheses[0].status == STATUS_CONFIRMED

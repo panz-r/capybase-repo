@@ -1,0 +1,285 @@
+"""M15-4: hypothesis-DISCRIMINATING evidence acquisition.
+
+The investigation state retains COMPETING hypotheses and their
+UNRESOLVED DIFFERENCES (``HypothesisGraph.unresolved_differences``);
+this module acquires the observation that could CHANGE THE REPAIR
+STRATEGY — not merely "relevant" context.
+
+A discriminating observation is DETERMINISTIC (a repo scan — never a
+judgment), BOUNDED (a fixed vocabulary of four probes), and TARGETED
+(it is only run when it bears on an unresolved difference). The
+decision endpoint may CHOOSE which observation to acquire next; the
+probe itself is Capybase code and repo-origin evidence.
+
+THE ABSENCE LAW: an observation that finds nothing corroborates
+NOTHING and refutes NOTHING — absence of examples is never proof of
+falsity. Only POSITIVE evidence upgrades a claim
+(INSUFFICIENT_EVIDENCE -> SUPPORTED, with the observation named as the
+evidence source); nothing here ever downgrades or refutes on absence.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from capybase.hypothesis import (
+    DETERMINISTIC,
+    VERDICT_CONTRADICTED,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+    VERDICT_SUPPORTED,
+    ClaimVerdict,
+    EvolutionHypothesis,
+    HypothesisGraph,
+    claim_from_strings,
+)
+from capybase.search_expansion import SearchExpander
+
+#: The bounded observation vocabulary. Each probe is a deterministic
+#: repo scan whose outcome bears on a KNOWN hypothesis-pair difference:
+OBS_FIND_MIGRATED_CALLERS = "find_migrated_callers"
+#:   do call sites ALREADY use the evolved form? (direct migration is
+#:   the repo's own pattern vs an adapter is needed — the strategy fork)
+OBS_FIND_TARGET_ERA_DECLARATION = "find_target_era_declaration"
+#:   does the evolved entity's declaration exist in a header? (MOVED_TO
+#:   with a live declaration vs a rename-with-drift)
+OBS_COUNT_OLD_SITES_REMAINING = "count_old_sites_remaining"
+#:   how many old-form sites remain? (DELETED vs MOVED_TO)
+OBS_CHECK_SIGNATURE_ARITY = "check_signature_arity"
+#:   does the evolved definition's arity match the old call sites?
+#:   (ADAPT_CALLSITE vs PROPAGATE_SIGNATURE)
+OBSERVATIONS = (
+    OBS_FIND_MIGRATED_CALLERS,
+    OBS_FIND_TARGET_ERA_DECLARATION,
+    OBS_COUNT_OLD_SITES_REMAINING,
+    OBS_CHECK_SIGNATURE_ARITY,
+)
+
+#: Which difference kinds each observation bears on (the targeting
+#: rule: an observation runs only when it can change a live difference).
+BEARS_ON = {
+    OBS_FIND_MIGRATED_CALLERS: ("competing_objects",),
+    OBS_FIND_TARGET_ERA_DECLARATION: ("competing_objects",),
+    OBS_COUNT_OLD_SITES_REMAINING: ("deleted_vs_migrated",),
+    OBS_CHECK_SIGNATURE_ARITY: ("competing_objects",),
+}
+
+
+@dataclass
+class ObservationOutcome:
+    """What one deterministic probe found — evidence, never a verdict."""
+
+    observation: str
+    symbol: str
+    found: list[dict] = field(default_factory=list)
+    evidence: dict = field(default_factory=dict)
+
+    @property
+    def found_any(self) -> bool:
+        return bool(self.found)
+
+
+class Observer:
+    """The deterministic probes (repo scans; SystemOne only ever CHOOSES
+    among them — it never fabricates an observation)."""
+
+    def __init__(self, expander: SearchExpander) -> None:
+        self.expander = expander
+
+    def observe(self, observation: str, *, symbol: str,
+                evolved_symbol: str = "",
+                evolved_path: str = "") -> ObservationOutcome:
+        if observation not in OBSERVATIONS:
+            raise ValueError(
+                f"observation {observation!r} outside the bounded "
+                f"vocabulary {OBSERVATIONS}")
+        return getattr(self, f"_observe_{observation}")(
+            symbol=symbol, evolved_symbol=evolved_symbol,
+            evolved_path=evolved_path)
+
+    # probe: call sites of the EVOLVED form, excluding its definition —
+    # positive evidence that the repo itself already migrated callers.
+    def _observe_find_migrated_callers(
+            self, *, symbol: str, evolved_symbol: str,
+            evolved_path: str) -> ObservationOutcome:
+        target = evolved_symbol or symbol
+        res = self.expander.expand("original_callers", target)
+        found = [{"repo_path": h.anchor.repo_path, "line": h.anchor.line,
+                  "line_text": h.line_text}
+                 for h in res.hits
+                 if h.anchor.repo_path != evolved_path]
+        return ObservationOutcome(
+            observation=OBS_FIND_MIGRATED_CALLERS, symbol=target,
+            found=found,
+            evidence={"callers_of": target, "callers_found": len(found)})
+
+    # probe: a DECLARATION of the evolved form in a header — positive
+    # evidence the evolved entity is first-class (not a local drift).
+    def _observe_find_target_era_declaration(
+            self, *, symbol: str, evolved_symbol: str,
+            evolved_path: str) -> ObservationOutcome:
+        target = evolved_symbol or symbol
+        res = self.expander.expand("moved_to_object", target)
+        found = [{"repo_path": h.anchor.repo_path, "line": h.anchor.line,
+                  "line_text": h.line_text}
+                 for h in res.hits
+                 if h.anchor.repo_path.endswith((".h", ".hpp", ".hh"))]
+        return ObservationOutcome(
+            observation=OBS_FIND_TARGET_ERA_DECLARATION, symbol=target,
+            found=found,
+            evidence={"declaration_of": target,
+                      "headers_found": len(found)})
+
+    # probe: how many OLD-form sites remain (a DELETED symbol leaves
+    # zero; a MOVED symbol's old sites are the migration to-do list).
+    def _observe_count_old_sites_remaining(
+            self, *, symbol: str, evolved_symbol: str,
+            evolved_path: str) -> ObservationOutcome:
+        res = self.expander.expand("original_callers", symbol)
+        found = [{"repo_path": h.anchor.repo_path, "line": h.anchor.line,
+                  "line_text": h.line_text} for h in res.hits]
+        return ObservationOutcome(
+            observation=OBS_COUNT_OLD_SITES_REMAINING, symbol=symbol,
+            found=found,
+            evidence={"old_form_sites": len(found),
+                      "note": ("zero remaining sites corroborates DELETED "
+                               "only POSITIVELY paired with zero — absence "
+                               "alone never proves deletion")})
+
+    # probe: arity of the evolved definition vs the old call sites —
+    # the ADAPT_CALLSITE vs PROPAGATE_SIGNATURE fork.
+    def _observe_check_signature_arity(
+            self, *, symbol: str, evolved_symbol: str,
+            evolved_path: str) -> ObservationOutcome:
+        target = evolved_symbol or symbol
+        defs = self.expander.expand("moved_to_object", target)
+        def_arity = None
+        def_site = None
+        for h in defs.hits:
+            arity = _param_count(h.line_text)
+            if arity is not None:
+                def_arity, def_site = arity, (h.anchor.repo_path,
+                                              h.anchor.line)
+                break
+        calls = self.expander.expand("original_callers", symbol)
+        call_arities = sorted({_param_count(h.line_text) for h in calls.hits
+                               if _param_count(h.line_text) is not None})
+        return ObservationOutcome(
+            observation=OBS_CHECK_SIGNATURE_ARITY, symbol=target,
+            found=[{"repo_path": def_site[0], "line": def_site[1],
+                    "line_text": f"def_arity={def_arity}"}]
+            if def_site else [],
+            evidence={"definition_arity": def_arity,
+                      "old_call_arities": call_arities,
+                      "definition_site": def_site})
+
+
+def _param_count(text: str) -> int | None:
+    """Count top-level parameters in the FIRST parenthesized group of a
+    definition/call line (balanced-paren, string-blind — a heuristic
+    scan, evidence-grade not parser-grade)."""
+    depth = 0
+    start = -1
+    params = 0
+    seen_char = False
+    for i, ch in enumerate(text):
+        if ch == "(":
+            if depth == 0:
+                start = i
+                params = 0
+                seen_char = False
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and start >= 0:
+                inner = text[start + 1:i].strip()
+                if not inner:
+                    return 0
+                return 1 + inner.count(",") if seen_char or "," in inner else 1
+        elif depth >= 1:
+            if ch == "," and depth == 1:
+                params += 1
+            elif not ch.isspace():
+                seen_char = True
+    return None
+
+
+def observations_bearing_on(diffs: list[dict]) -> list[str]:
+    """The bounded observations that bear on ANY live difference
+    (deterministic targeting — irrelevant probes never run)."""
+    kinds = {d["kind"] for d in diffs}
+    return [obs for obs in OBSERVATIONS
+            if any(k in BEARS_ON[obs] for k in kinds)]
+
+
+def corroborate(outcome: ObservationOutcome,
+                graph: HypothesisGraph) -> list[str]:
+    """Apply POSITIVE observation evidence to the graph.
+
+    FIND_MIGRATED_CALLERS with callers found upgrades every live
+    INSUFFICIENT_EVIDENCE claim whose object symbol matches the
+    observed evolved symbol to SUPPORTED (source names the probe;
+    evidence dict carries the callers verbatim). FIND_TARGET_ERA_
+    DECLARATION with a header declaration does the same. Nothing is
+    ever downgraded; absence corroborates nothing (THE ABSENCE LAW).
+    Returns the human-readable corroboration notes.
+    """
+    notes: list[str] = []
+    if not outcome.found_any:
+        notes.append(f"{outcome.observation}: nothing found — no effect "
+                     "(absence is never proof of falsity)")
+        return notes
+    positive = outcome.observation in (
+        OBS_FIND_MIGRATED_CALLERS, OBS_FIND_TARGET_ERA_DECLARATION)
+    if not positive:
+        notes.append(f"{outcome.observation}: {len(outcome.found)} site(s) "
+                     "recorded as evidence (no claim upgrades)")
+        return notes
+    upgraded = 0
+    for h in graph.hypotheses:
+        for cv in h.claims:
+            if (cv.verdict == VERDICT_INSUFFICIENT_EVIDENCE
+                    and cv.claim.obj.symbol == outcome.symbol):
+                cv.verdict = VERDICT_SUPPORTED
+                cv.source = f"{DETERMINISTIC}:{outcome.observation}"
+                cv.evidence[outcome.observation] = list(outcome.found)
+                upgraded += 1
+    notes.append(f"{outcome.observation}: upgraded {upgraded} claim(s) on "
+                 f"{outcome.symbol!r} with positive repo evidence")
+    return notes
+
+
+def acquire_discriminating(observer: Observer, graph: HypothesisGraph,
+                           *, symbol: str, evolved_symbol: str = "",
+                           evolved_path: str = "",
+                           client=None) -> tuple[ObservationOutcome,
+                                                 list[str]]:
+    """Acquire ONE discriminating observation for the graph's live
+    differences. Decision-guided choice among the bearing observations
+    when a ready client is supplied; deterministic first-bearing
+    otherwise (fail-open — the B-arm acquires the same evidence, just
+    without the choice). Returns (outcome, notes).
+    """
+    diffs = graph.unresolved_differences()
+    bearing = observations_bearing_on(diffs)
+    if not bearing:
+        return (ObservationOutcome(observation="", symbol=symbol),
+                ["no live differences — no discriminating observation "
+                 "bears on this graph"])
+    chosen = bearing[0]
+    if client is not None and client.ready:
+        from capybase.decisions import DecisionQuestion
+        q = DecisionQuestion(
+            text=("Which observation would best discriminate the "
+                  "competing hypotheses?"),
+            options=list(bearing), context=[
+                f"unresolved differences: {d}" for d in diffs[:6]],
+            allow_none=False, kind="choice",
+        )
+        out = client.ask(q)
+        if out.ok and out.answer is not None and out.answer.choice in bearing:
+            chosen = out.answer.choice
+    outcome = observer.observe(
+        chosen, symbol=symbol, evolved_symbol=evolved_symbol,
+        evolved_path=evolved_path)
+    notes = corroborate(outcome, graph)
+    return outcome, notes

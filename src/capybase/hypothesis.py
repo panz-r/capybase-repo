@@ -190,6 +190,45 @@ class HypothesisGraph:
             return None
         return min(self.hypotheses, key=lambda h: h.sort_key())
 
+    def unresolved_differences(self) -> list[dict]:
+        """The live claim groups the graph has NOT resolved (M15-4).
+
+        A group is (subject, predicate) with MORE THAN ONE distinct live
+        object, plus the DELETED-vs-MOVED_TO shape on one subject. Each
+        difference names its competing objects — this is what
+        discriminating-evidence acquisition exists to separate.
+        Deterministic; never a judgment.
+        """
+        groups: dict[tuple, dict[str, str]] = {}
+        subj_pred: dict[tuple, set[str]] = {}
+        for h in self.hypotheses:
+            for cv in h.claims:
+                if cv.verdict == VERDICT_CONTRADICTED:
+                    continue
+                k = _claim_key(cv.claim)
+                groups.setdefault(k, {})[cv.claim.obj.symbol] = (
+                    cv.claim.obj.repo_path)
+                subj = (cv.claim.subject.repo_path,
+                        cv.claim.subject.symbol)
+                subj_pred.setdefault(subj, set()).add(cv.claim.predicate)
+        diffs = []
+        for (sub_path, sub_sym, pred), objs in sorted(groups.items()):
+            if len(objs) > 1:
+                diffs.append({
+                    "kind": "competing_objects",
+                    "subject": f"{sub_path}:{sub_sym}",
+                    "predicate": pred,
+                    "candidates": sorted(objs.items()),
+                })
+        for (sub_path, sub_sym), preds in sorted(subj_pred.items()):
+            if "DELETED" in preds and "MOVED_TO" in preds:
+                diffs.append({
+                    "kind": "deleted_vs_migrated",
+                    "subject": f"{sub_path}:{sub_sym}",
+                    "candidates": sorted(preds),
+                })
+        return diffs
+
     def split_competing(self, claims: list[ClaimVerdict]) -> None:
         """Group LIVE claims into competing hypotheses along structural
         contradictions, so that NO two live claims within one hypothesis

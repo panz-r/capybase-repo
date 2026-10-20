@@ -42,6 +42,11 @@ from capybase.hypothesis import (
     HypothesisGraph,
     claim_from_strings,
 )
+from capybase.observation import (
+    OBS_CHECK_SIGNATURE_ARITY,
+    Observer,
+    _param_count,
+)
 from capybase.search_expansion import (
     EXPANSION_STRATEGIES,
     SearchExpander,
@@ -277,11 +282,14 @@ class InvestigationLoop:
         return res
 
     # --- hypothesis-graph feed --------------------------------------------------
-    @staticmethod
-    def _add_claim(res: InvestigationResult, subject_path: str,
+    def _add_claim(self, res: InvestigationResult, subject_path: str,
                    symbol: str, c: Correspondence) -> None:
         """A chosen correspondence becomes a decision-/deterministic-
-        evidenced MOVED_TO claim in the graph (evidence verbatim)."""
+        evidenced MOVED_TO claim (evidence verbatim) — and, via the
+        deterministic arity probe, possibly a SECOND interacting claim
+        (ARGUMENT_ADDED / ARGUMENT_REMOVED) composed into the SAME
+        hypothesis: the combined-migration shape (>=2 interacting
+        transformations in ONE story)."""
         claim = claim_from_strings(
             subject_path, symbol, "MOVED_TO", c.repo_path,
             c.evolved_symbol or symbol,
@@ -295,5 +303,62 @@ class InvestigationLoop:
                       "line_text": c.line_text, "strategy": c.strategy,
                       "round": c.round_no},
         )
-        res.graph.add(EvolutionHypothesis([cv],
+        claims = [cv]
+        claims.extend(self._arity_claims(symbol, c))
+        res.graph.add(EvolutionHypothesis(claims,
                      label=f"correspondence:{symbol}"))
+
+    def _arity_claims(self, symbol: str,
+                      c: Correspondence) -> list[ClaimVerdict]:
+        """The deterministic arity diff between the chosen evolved
+        definition and the old-form call sites — the second interacting
+        transformation when the migration also changed the signature.
+        Deterministic BOTH modes (B gets it too; only the SELECTION is
+        the decision's). Unchanged or ambiguous arity adds nothing."""
+        # Only a DEFINITION-shaped line carries a signature to compare —
+        # caller/wrapper/decl correspondences are call or decl lines and
+        # comparing their parameter lists would manufacture claims about
+        # the wrong symbol (a false ARGUMENT_ADDED on an unrelated def).
+        evolved = c.evolved_symbol or symbol
+        if not _looks_like_definition(c.line_text, evolved):
+            return []
+        def_arity = _param_count(c.line_text)
+        if def_arity is None:
+            return []
+        calls = self.expander.expand("original_callers", symbol)
+        old_arities = sorted({_param_count(h.line_text) for h in calls.hits
+                              if _param_count(h.line_text) is not None})
+        if not old_arities:
+            return []
+        old_site = calls.hits[0]
+        if def_arity > max(old_arities):
+            predicate = "ARGUMENT_ADDED"
+        elif def_arity < min(old_arities):
+            predicate = "ARGUMENT_REMOVED"
+        else:
+            return []
+        claim = claim_from_strings(
+            c.repo_path, evolved, predicate,
+            old_site.anchor.repo_path, symbol,
+            statement=(f"definition takes {def_arity} argument(s) where "
+                       f"old call sites pass {old_arities}"))
+        return [ClaimVerdict(
+            claim=claim, verdict="SUPPORTED",
+            source=f"{DETERMINISTIC}:{OBS_CHECK_SIGNATURE_ARITY}",
+            evidence={"definition_arity": def_arity,
+                      "old_call_arities": old_arities,
+                      "definition_site": [c.repo_path, c.line],
+                      "old_site": [old_site.anchor.repo_path,
+                                   old_site.anchor.line]},
+        )]
+
+
+def _looks_like_definition(line_text: str, symbol: str) -> bool:
+    """Definition-shaped: optional return-type chunk + optional
+    qualifier, then the SYMBOL opening its parameter list at the line
+    head (the same shape moved_to_object scans for; qualified CALL
+    statements ending in ';' are excluded)."""
+    import re as _re
+    rx = (rf"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
+          rf"{_re.escape(symbol)}\s*\(")
+    return bool(_re.match(rx, line_text)) and not line_text.rstrip().endswith(";")

@@ -155,7 +155,9 @@ class SearchExpander:
         res = ExpansionResult(strategy=STRATEGY_WRAPPER, symbol=symbol)
         call_rx = rf"\b{re.escape(symbol)}\s*\("
         for path, line, text in self._scan(call_rx):
-            if re.match(rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(", text):
+            if (not text.rstrip().endswith(";") and re.match(
+                    rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
+                    text)):
                 continue  # the definition itself, not a wrapping call
             res.hits.append(self._hit(path, line, text, "call_in_body", symbol))
         res.evidence["scan_pattern"] = call_rx
@@ -222,8 +224,11 @@ class SearchExpander:
                               symbol=symbol)
         call_rx = rf"\b{re.escape(symbol)}\s*\("
         for path, line, text in self._scan(call_rx):
-            if re.match(rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(", text):
-                continue  # definitions are not callers
+            if (not text.rstrip().endswith(";") and re.match(
+                    rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
+                    text)):
+                continue  # definition heads are not callers (a trailing
+                          # ';' marks a call STATEMENT, even qualified)
             res.hits.append(self._hit(path, line, text, "call_site", symbol))
         res.evidence["scan_pattern"] = call_rx
         return res
