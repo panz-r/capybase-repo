@@ -209,9 +209,10 @@ def test_full_chain_on_the_combined_fixture(tmp_path):
         def __call__(self, url, body, headers, timeout):
             import json
             q = json.loads(body.decode("utf-8"))
-            if "evolved form" in q["question"]:
-                for o in q["options"]:
-                    if "src/new/passes.cpp" in o and moved_text in o:
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
+                for o in _q1.get("criteria", {}):
+                    if "src/new/passes.cpp" in o:
                         return {"choice": o}
                 return {"choice": "NONE_OF_THE_ABOVE"}
             return {"choice": "moved_to_object"}

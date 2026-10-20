@@ -175,7 +175,9 @@ def test_decision_picks_the_observation_fail_open_deterministic(
     graph = _competing_graph()
     outcome, notes = _acquire(two_strategy_repo, graph, t)
     assert outcome.observation == OBS_FIND_MIGRATED_CALLERS
-    assert t.questions and "discriminate" in t.questions[0]["question"]
+    assert t.questions and "discriminate" in (
+        t.questions[0].get("questions", {}).get("q", {}).get(
+            "instructions", ""))
     # fail-open: no client at all -> deterministic first-bearing choice
     graph2 = _competing_graph()
     outcome2, _ = _acquire(two_strategy_repo, graph2, None)
@@ -226,9 +228,10 @@ def test_combined_migration_two_interacting_transformations(combined_repo):
             import json
             q = json.loads(body.decode("utf-8"))
             self.questions.append(q)
-            if "evolved form" in q["question"]:
-                for o in q["options"]:
-                    if "src/new/passes.cpp" in o and moved_text in o:
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
+                for o in _q1.get("criteria", {}):
+                    if "src/new/passes.cpp" in o:
                         return {"choice": o}
                 return {"choice": "NONE_OF_THE_ABOVE"}
             return {"choice": "moved_to_object"}
@@ -266,8 +269,9 @@ def test_unchanged_arity_adds_no_claim(tmp_path):
         def __call__(self, url, body, headers, timeout):
             import json
             q = json.loads(body.decode("utf-8"))
-            if "evolved form" in q["question"]:
-                for o in q["options"]:
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
+                for o in _q1.get("criteria", {}):
                     if "b.cpp" in o:
                         return {"choice": o}
                 return {"choice": "NONE_OF_THE_ABOVE"}

@@ -56,6 +56,17 @@ from capybase.config import SystemOneConfig
 #: The wire path appended to the provider's /v1 root.
 SYSTEMONE_PATH = "/systemone"
 
+#: The single-question handle in the server's named-questions map (the
+#: contract is batch-shaped; v1 of this client sends ONE question per
+#: request under this name — the measured questions_per_request cap).
+WIRE_QUESTION_NAME = "q"
+
+#: The criterion description for the NONE sentinel (criteria map
+#: option-key -> human description; self-describing keys keep the
+#: membership validation trivial).
+_NONE_DESCRIPTION = "None of the provided options apply"
+
+
 #: Sentinel option offered when a question admits "none of these" — the
 #: M15-2 rule that NONE is an answer, not insufficient evidence.
 NONE_OF_THE_ABOVE = "NONE_OF_THE_ABOVE"
@@ -82,6 +93,14 @@ VERDICT_CONTRADICTED = "CONTRADICTED"
 VERDICT_INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
 CLAIM_VERDICTS = (VERDICT_SUPPORTED, VERDICT_CONTRADICTED,
                   VERDICT_INSUFFICIENT_EVIDENCE)
+#: Semantic descriptions for the claim verdicts (the decision model
+#: reads the DESCRIPTION, not our internal vocabulary).
+_CLAIM_VERDICT_DESCRIPTIONS = {
+    VERDICT_SUPPORTED: "the provided evidence confirms the claim",
+    VERDICT_CONTRADICTED: "the provided evidence contradicts the claim",
+    VERDICT_INSUFFICIENT_EVIDENCE: (
+        "the provided evidence cannot decide the claim"),
+}
 
 #: The bounded relationship-predicate vocabulary for claims (M15-3's
 #: compositional EvolutionHypothesis evaluates claims that use ONLY
@@ -217,6 +236,13 @@ class DecisionQuestion:
     #: An explicit index/name the caller uses to route the answer back
     #: (packets carry heterogeneous questions; never a wire field).
     key: str = ""
+    #: Per-option SEMANTIC descriptions for the criteria map (the
+    #: contract's design point: the server reads the DESCRIPTION to
+    #: decide; keys are only the echo handle). Missing entries fall
+    #: back to the self-describing key.
+    criteria_descriptions: dict[str, str] = field(default_factory=dict)
+    #: VERBATIM evidence lines riding the claim's STATE (retention law)
+    evidence_lines: list[str] = field(default_factory=list)
 
     def allowed_answers(self) -> set[str]:
         if self.kind == "claim":
@@ -233,30 +259,43 @@ class DecisionQuestion:
         return len(json.dumps(self.to_body(model="")))
 
     def to_body(self, *, model: str) -> dict[str, Any]:
-        body: dict[str, Any] = {
-            "model": model,
-            "version": self.version,
-            "kind": self.kind,
-            "question": self.text,
-            "context": list(self.context),
-        }
+        """The SYSTEMONE wire contract (the user's example, verbatim
+        shape): ``state`` = the situation (our evidence context, one
+        string); ``questions`` = a NAMED map, each question
+        ``{type: choice, instructions, criteria: {key: description}}``.
+        Criterion keys are the option strings themselves
+        (self-describing — the server's answer echoes a key and the
+        membership validation needs no mapping layer). Our internal
+        kind/version tracking rides the question OBJECT, not the wire.
+        """
+        state_lines = list(self.context)
         if self.kind == "claim":
             c = self.claim
-            body["claim"] = {
-                "subject": c.subject.to_body(),
-                "predicate": c.predicate,
-                "object": c.obj.to_body(),
-                "statement": c.statement,
-            }
-            body["options"] = list(CLAIM_VERDICTS)
+            state_lines.insert(0, (
+                f"CLAIM: {c.subject.symbol} {c.predicate} "
+                f"{c.obj.symbol} — {c.statement}"
+                if c is not None else "CLAIM"))
             if self.anchor is not None:
-                body["anchor"] = self.anchor.to_body()
+                state_lines.append(f"origin: {self.anchor.repo_path}")
+            for ev_line in (self.evidence_lines or []):
+                state_lines.append(ev_line)
+            criteria = dict(_CLAIM_VERDICT_DESCRIPTIONS)
         else:
-            body["options"] = list(self.options)
-            body["none_option"] = self.allow_none
-            if self.anchor is not None:
-                body["anchor"] = self.anchor.to_body()
-        return body
+            criteria = {o: self.criteria_descriptions.get(o, o)
+                        for o in self.options}
+            if self.allow_none:
+                criteria[NONE_OF_THE_ABOVE] = _NONE_DESCRIPTION
+        return {
+            "model": model,
+            "state": "\n".join(state_lines) or "(no additional context)",
+            "questions": {
+                WIRE_QUESTION_NAME: {
+                    "type": "choice",
+                    "instructions": self.text,
+                    "criteria": criteria,
+                }
+            },
+        }
 
 
 @dataclass
@@ -401,8 +440,15 @@ class SystemOneClient:
                 if last_error[0].startswith(f"{ERR_HTTP_STATUS}:4"):
                     break
                 continue
+            # The server's response nests each named answer under
+            # ``answers``; a FLAT payload (test stubs, older servers)
+            # parses identically.
+            inner = payload
+            if isinstance(payload, dict) and isinstance(
+                    payload.get("answers"), dict):
+                inner = payload["answers"].get(WIRE_QUESTION_NAME, {})
             answer, err, detail = _parse_answer(
-                payload, question.allowed_answers())
+                inner, question.allowed_answers())
             if err is None:
                 return DecisionOutcome(
                     ok=True, answer=answer, attempts=attempts,
@@ -739,3 +785,29 @@ def calibration_report(results: list[dict]) -> dict:
         "abstention_rate": round(
             (len(abst) + len(unin) + len(rej)) / n, 3),
     }
+
+
+# --- the reusable request path (one factory + one asking function) --------------
+
+def build_client(systemone_cfg: SystemOneConfig) -> "CachedClient | None":
+    """THE client factory every caller uses: a ready systemone config
+    yields the budgeted cached chokepoint; anything else yields None
+    (the caller's B-mode — absent is off, never an error)."""
+    if systemone_cfg is None or not systemone_cfg.ready:
+        return None
+    return CachedClient(SystemOneClient(systemone_cfg))
+
+
+def ask_question(client, question: DecisionQuestion,
+                 *, unit_key: str = "session") -> DecisionOutcome:
+    """THE asking path every caller uses. ``None`` client is the
+    B-mode sentinel (a not_configured outcome — callers treat it as
+    guidance-unavailable); a foreign client without the unit_key kwarg
+    still works (the belt is here, once, not at every call site)."""
+    if client is None:
+        return DecisionOutcome(ok=False, error=ERR_NOT_READY,
+                               question=question)
+    try:
+        return client.ask(question, unit_key=unit_key)
+    except TypeError:
+        return client.ask(question)

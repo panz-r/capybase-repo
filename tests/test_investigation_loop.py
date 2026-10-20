@@ -83,10 +83,11 @@ def test_none_match_expands_and_rescreens_to_the_moved_entity(repo):
             import json
             q = json.loads(body.decode("utf-8"))
             self.questions.append(q)
-            if "evolved form" in q["question"]:
-                opts = q["options"]
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
+                opts = list(_q1.get("criteria", {}))
                 for o in opts:
-                    if "src/new/passes.cpp" in o and moved_text in o:
+                    if "src/new/passes.cpp" in o:
                         return {"choice": o}
                 return {"choice": NONE_OF_THE_ABOVE}
             return {"choice": "moved_to_object"}
@@ -118,7 +119,8 @@ def test_direct_match_never_expands(repo):
         def __call__(self, url, body, headers, timeout):
             import json
             q = json.loads(body.decode("utf-8"))
-            return {"choice": q["options"][0]}
+            return {"choice": list(q.get("questions", {}).get(
+                "q", {}).get("criteria", {}))[0]}
     loop = InvestigationLoop(_client(EchoFirst([])), SearchExpander(repo))
     res = loop.investigate("Transform", _initial_wrong(),
                            subject_path="src/old/factory.cpp")
@@ -131,7 +133,8 @@ def test_honest_stop_when_decision_says_stop(repo):
         def __call__(self, url, body, headers, timeout):
             import json
             q = json.loads(body.decode("utf-8"))
-            if "evolved form" in q["question"]:
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
                 return {"choice": NONE_OF_THE_ABOVE}
             return {"choice": STOP_INVESTIGATING}
     loop = InvestigationLoop(_client(Stop([])), SearchExpander(repo))
@@ -177,7 +180,8 @@ def test_rounds_are_bounded(repo):
         def __call__(self, url, body, headers, timeout):
             import json
             q = json.loads(body.decode("utf-8"))
-            if "evolved form" in q["question"]:
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
                 return {"choice": NONE_OF_THE_ABOVE}
             # cycle strategies forever
             return {"choice": "wrapper"}
@@ -196,7 +200,8 @@ def test_no_candidates_never_asks_an_empty_options_screen(repo):
         def __call__(self, url, body, headers, timeout):
             import json
             q = json.loads(body.decode("utf-8"))
-            assert q["options"], "an empty-options question went on the wire"
+            _crit = q.get("questions", {}).get("q", {}).get("criteria", {})
+            assert _crit, "an empty-options question went on the wire"
             self.questions.append(q)
             return {"choice": STOP_INVESTIGATING}
     transport = OnlyStrategy([])
@@ -209,4 +214,6 @@ def test_no_candidates_never_asks_an_empty_options_screen(repo):
     assert res.decisions_ok == 1 and res.decisions_failed == 0
     # exactly ONE question went out — the strategy question, never a screen
     assert len(transport.questions) == 1
-    assert "search strategy" in transport.questions[0]["question"]
+    assert "search strategy" in (
+        transport.questions[0].get("questions", {}).get("q", {}).get(
+            "instructions", ""))

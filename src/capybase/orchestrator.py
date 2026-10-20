@@ -7352,31 +7352,32 @@ class Orchestrator:
                 max_retries=config.memory.repair_retrieval_max_retries,
                 min_score=config.memory.repair_retrieval_min_similarity,
             )
-        # M15-5 first live milestone: the semantic-investigation seat.
-        # Default OFF (config.features.semantic_investigation); when on,
-        # ONE bounded investigation per unit feeds the resolve prompt an
-        # ADVISORY brief (decision-guided when the systemone endpoint is
-        # configured, deterministic B-mode otherwise — the fail-open law;
-        # an unreachable endpoint behaves exactly like an absent one).
-        # The journal event `semantic_investigation` is the audit trail;
-        # the landing gates keep ALL edit authority.
+        # M15-5/8/10: the semantic-investigation seat — ONE
+        # CentralInvestigator per session (the ACCUMULATED state: shared
+        # graph, never-restart registry, cross-unit revision), default
+        # OFF (config.features.semantic_investigation). When on, unit
+        # briefs and merge-site briefs dispatch through the MECHANISM
+        # BRACKET (the same attribution funnel, per-mechanism metrics,
+        # and harvest aggregation every mechanism rides — no parallel
+        # stat system); decision-guided when the systemone endpoint is
+        # configured, deterministic B-mode otherwise (the fail-open
+        # law). The journal events are the audit trail; the landing
+        # gates keep ALL edit authority.
         investigator = None
         if getattr(config.features, "semantic_investigation", False):
-            from capybase.decisions import SystemOneClient
-            from capybase.investigation import investigation_seat
+            from capybase.decisions import build_client
+            from capybase.investigation import CentralInvestigator
 
-            _so_cfg = getattr(config, "systemone", None)
-            _so_client = None
-            if _so_cfg is not None and getattr(_so_cfg, "ready", False):
-                _so_client = SystemOneClient(_so_cfg)
-            self._m15_cache: dict = {}
+            # THE reusable request path: the factory yields the
+            # budgeted cached chokepoint, or None (= B-mode) when the
+            # systemone section is absent/not-ready.
+            self._m15_investigator = CentralInvestigator(
+                str(self.git.repo),
+                build_client(getattr(config, "systemone", None)),
+                journal=getattr(self, "journal", None))
 
             def _investigator(unit):
-                return investigation_seat(
-                    unit, str(self.git.repo), _so_client,
-                    journal=getattr(self, "journal", None),
-                    cache=self._m15_cache,
-                )
+                return self._m15_unit_brief(unit)
 
             investigator = _investigator
         self.context_builder = ContextBuilder(
@@ -13428,6 +13429,26 @@ class Orchestrator:
                      "compose_verdict": e["compose"]["verdict"],
                      "compose_reason": e["compose"]["reason"]},
                     self.step)
+                # F1b (S30-227): the residual IS a seed — an unresolved
+                # correspondence on this exact file. Offer its region's
+                # symbol to the investigator so the seat (which declined
+                # no_seed on these very files in trial-1) investigates
+                # where the residuals are. Belt-wrapped, advisory.
+                _inv = getattr(self, "_m15_investigator", None)
+                if _inv is not None:
+                    try:
+                        from capybase.investigation import (
+                            symbol_from_lines)
+                        _sym = symbol_from_lines(
+                            list(e.get("replayed") or ())
+                            + list(e.get("current") or ()))
+                        if _sym:
+                            _inv.offer_seed(
+                                e["path"], _sym,
+                                source="patch_map_residual",
+                                note=str(e.get("reason") or ""))
+                    except Exception:  # noqa: BLE001 - advisory
+                        pass
         except Exception as exc:  # noqa: BLE001 — fail-open, always
             self._shadow_emit("patch_map_error",
                               {"stage": "bridge",
@@ -17144,17 +17165,14 @@ class Orchestrator:
             # attach the file-level brief as an advisory block, budget-
             # guarded (the brief drops before it displaces the task or
             # blows the window — advisory means droppable).
-            _inv = getattr(self, "_m15_investigator", None)
-            if _inv is not None:
+            if getattr(self, "_m15_investigator", None) is not None:
                 try:
                     from capybase.investigation import (
                         _attach_brief_advisory)
                     _seed_u = next(
                         (u for u, _c in (accepted or [])
                          if getattr(u, "path", "") == path), None)
-                    _brief = _inv.brief_for_file(
-                        path, _seed_u, site="context_merge",
-                        step=self.step)
+                    _brief = self._m15_merge_brief(path, _seed_u)
                     prompt = _attach_brief_advisory(
                         prompt, _brief, _budget)
                 except Exception:  # noqa: BLE001 - advisory, never fatal
@@ -24146,6 +24164,21 @@ class Orchestrator:
                 severity="warning",
                 message=_arity_note,
             ))
+            # F1c (S30-227): the arity pair IS a seed — the mismatching
+            # symbol is exactly what an investigation should explain.
+            # Belt-wrapped, advisory; the queue feeds the next seat
+            # consult for this path (the WF re-resolve below).
+            _inv15 = getattr(self, "_m15_investigator", None)
+            if _inv15 is not None:
+                try:
+                    from capybase.investigation import symbol_from_lines
+                    _asym = symbol_from_lines([_arity_note])
+                    if _asym:
+                        _inv15.offer_seed(
+                            path, _asym, source="arity_pair",
+                            note="arity mismatch in the composed buffer")
+                except Exception:  # noqa: BLE001 - advisory
+                    pass
         # Pass the previously-accepted candidate as seed_candidate so the
         # re-resolve routes to PROMPT_REPAIR (shows the broken candidate + the
         # compile diagnostic) instead of PROMPT_RETRY (blind regeneration). The
@@ -25396,6 +25429,40 @@ class Orchestrator:
             except Exception:  # noqa: BLE001 — best-effort
                 continue
         return None
+
+    def _m15_unit_brief(self, unit):
+        """The unit seat, dispatched through the mechanism bracket so
+        its attempts/outcomes/cost ride the SAME attribution funnel,
+        per-mechanism metrics, and harvest aggregation as every other
+        mechanism (no parallel stat system). Memoized service first
+        (retries/revisions re-serve from state — the bracket fires
+        once per state on fresh consults only)."""
+        inv = getattr(self, "_m15_investigator", None)
+        if inv is None:
+            return ""
+        unit_id = (getattr(unit, "unit_id", None)
+                   or getattr(unit, "id", None) or None)
+        state = inv.unit_states.get(unit_id) if unit_id else None
+        if state is not None:
+            return state.brief
+        brief = self._cascade_mechanism(
+            "semantic_investigation",
+            lambda u: (inv.brief_for(u) or None), unit)
+        return brief or ""
+
+    def _m15_merge_brief(self, path, seed_unit):
+        """The merge-site consult, same bracket under its own mechanism
+        name (a brief produced = the mechanism informed the merge; no
+        seed unit in scope = no dispatch)."""
+        inv = getattr(self, "_m15_investigator", None)
+        if inv is None or seed_unit is None:
+            return ""
+        brief = self._cascade_mechanism(
+            "semantic_investigation_merge",
+            lambda u: (inv.brief_for_file(
+                path, u, site="context_merge", step=self.step) or None),
+            seed_unit)
+        return brief or ""
 
     def _cascade_mechanism(self, name: str, fn, unit: "ConflictUnit"):
         """S28-86: call a deterministic cascade mechanism with containment.

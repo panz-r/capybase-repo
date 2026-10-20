@@ -48,8 +48,10 @@ class PickMoved:
         import json
         q = json.loads(body.decode("utf-8"))
         self.questions.append(q)
-        if "evolved form" in q["question"]:
-            for o in q["options"]:
+        _q1 = q.get("questions", {}).get("q", {})
+        crit = list(_q1.get("criteria", {}))
+        if "evolved form" in _q1.get("instructions", ""):
+            for o in crit:
                 if "src/new/passes.cpp" in o:
                     return {"choice": o}
             return {"choice": "NONE_OF_THE_ABOVE"}
@@ -282,3 +284,130 @@ def test_brief_for_file_is_memoized_and_journaled(repo):
     assert ev and ev[0]["file_level"] is True
     # a path whose unit declined serves "" (and never journals a brief)
     assert inv.brief_for_file("nowhere.cpp", None) == ""
+
+
+# --- S30-219: the mechanism-bracket integration (no parallel stat system) -------
+
+def test_seat_methods_dispatch_through_the_mechanism_bracket(repo):
+    """The unit seat and the merge consult ride _cascade_mechanism —
+    the same funnel/metrics/harvest machinery as every mechanism. A
+    brief produced maps to the bracket's SOLVED (the mechanism
+    informed); no brief maps to None/DECLINED."""
+    import types
+    from capybase.orchestrator import Orchestrator as _RO
+
+    class FakeInv(CentralInvestigator):
+        pass
+
+    inv = CentralInvestigator(str(repo), _client(PickMoved()))
+    calls = []
+
+    def fake_cascade(name, fn, unit):
+        calls.append(name)
+        return fn(unit)
+
+    self_obj = types.SimpleNamespace(
+        _m15_investigator=inv, _cascade_mechanism=fake_cascade,
+        step=1)
+    u = _unit("u1")
+    brief = _RO._m15_unit_brief(self_obj, u)
+    assert "OBJECTIVE:" in brief or brief == ""
+    assert calls == ["semantic_investigation"]
+    # memoized: the second consult serves from state, NO new dispatch
+    _RO._m15_unit_brief(self_obj, u)
+    assert calls == ["semantic_investigation"]
+    # the merge consult under its own name
+    _RO._m15_merge_brief(self_obj, "src/old/factory.cpp", u)
+    assert calls[-1] == "semantic_investigation_merge"
+    # no investigator -> clean empty, no dispatch
+    bare = types.SimpleNamespace(
+        _m15_investigator=None, _cascade_mechanism=fake_cascade)
+    assert _RO._m15_unit_brief(bare, u) == ""
+
+
+def test_the_orchestrator_wiring_actually_constructs_the_central_investigator():
+    """THE S30-219 regression pin: the flag-on construction path sets
+    _m15_investigator (the S30-212 seat replacement silently no-op'd —
+    the retry hook and merge site referenced an attribute nothing set,
+    so they never fired live). Structural: the source contains the
+    construction, the closure delegates, and no _m15_cache remains."""
+    import inspect
+    import capybase.orchestrator as om
+    src = inspect.getsource(om)
+    assert "self._m15_investigator = CentralInvestigator(" in src
+    assert "return self._m15_unit_brief(unit)" in src
+    assert "_m15_cache" not in src
+
+
+# --- S30-227 F1b/F1c/F2: the seed queue end-to-end -------------------------------
+
+def test_residual_seed_answers_the_no_seed_decline(repo):
+    """THE trial-1 blocker shape: a file whose unit extracts NO seed,
+    with a residual offer queued — the seat investigates from the
+    offered symbol instead of declining."""
+    from capybase.investigation import symbol_from_lines
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), None, journal=journal)
+    u = _Unit(id="u1", path="src/old/factory.cpp",
+              replayed=_Side("  x = f(a, b);\\n"))  # no def head
+    # without the offer: the honest decline
+    assert inv.brief_for(u) == ""
+    # the residual's region text yields a symbol; the offer lands
+    sym = symbol_from_lines(
+        ["void OptimizerPass::Transform(Token &t, int depth) {"])
+    assert sym == "Transform"
+    inv.offer_seed("src/old/factory.cpp", sym,
+                   source="patch_map_residual", note="target_diverged")
+    brief = inv.brief_for(u)
+    assert "OBJECTIVE:" in brief            # QUEUED, not declined
+    assert "src/new/passes.cpp" in brief
+
+
+def test_symbol_from_lines_uses_the_fixed_regex():
+    from capybase.investigation import symbol_from_lines
+    assert symbol_from_lines(
+        ["void ConstructorSlot(int x) {"]) == "ConstructorSlot"
+    assert symbol_from_lines(["x = f(1);", "y = g(2);"]) == ""
+    assert symbol_from_lines([]) == ""
+
+
+def test_offer_seed_is_idempotent_and_file_scoped(repo):
+    inv = CentralInvestigator(str(repo), None)
+    inv.offer_seed("a.cpp", "Foo", source="patch_map_residual")
+    inv.offer_seed("a.cpp", "Foo", source="patch_map_residual")  # dup
+    inv.offer_seed("a.cpp", "Bar", source="arity_pair")
+    inv.offer_seed("b.cpp", "Baz", source="arity_pair")
+    assert [(e["symbol"], e["source"]) for e in inv.seed_queue["a.cpp"]] == (
+        [("Foo", "patch_map_residual"), ("Bar", "arity_pair")])
+    assert inv._queued_seed("b.cpp") == "Baz"
+
+
+def test_queue_seeded_brief_for_file_without_a_unit(repo):
+    """The merge site consults brief_for_file possibly with NO seed
+    unit — a queued seed still produces the file brief."""
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), None, journal=journal)
+    inv.offer_seed("src/old/factory.cpp", "Transform",
+                   source="patch_map_residual")
+    brief = inv.brief_for_file("src/old/factory.cpp", None,
+                               site="context_merge")
+    assert "OBJECTIVE:" in brief
+
+
+def test_queue_seeded_revision_loop_end_to_end(repo):
+    """F2: seed -> brief -> a naming counterexample -> the revised
+    brief (the loop trial-1 never got to exercise)."""
+    transport = PickMoved()
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), _client(transport),
+                              journal=journal)
+    inv.offer_seed("src/old/factory.cpp", "Transform",
+                   source="patch_map_residual")
+    u = _Unit(id="u1", path="src/old/factory.cpp",
+              replayed=_Side("  x = f(a, b);\\n"))  # no def head
+    brief0 = inv.brief_for(u)
+    assert "OBJECTIVE:" in brief0
+    rev = inv.revise(
+        u, ["error: 'OptimizerPass::Transform' undeclared here"])
+    assert rev is not None and rev.refuted_any
+    assert "Do NOT reintroduce" in inv.unit_states["u1"].brief

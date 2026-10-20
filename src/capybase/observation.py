@@ -286,7 +286,8 @@ def acquire_discriminating(observer: Observer, graph: HypothesisGraph,
                 f"unresolved differences: {d}" for d in diffs[:6]],
             allow_none=False, kind="choice",
         )
-        out = client.ask(q)
+        from capybase.decisions import ask_question
+        out = ask_question(client, q)
         if out.ok and out.answer is not None and out.answer.choice in bearing:
             chosen = out.answer.choice
     outcome = observer.observe(

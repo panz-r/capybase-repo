@@ -194,15 +194,40 @@ def test_happy_path_carries_answer_verbatim():
     assert out.latency_ms >= 0.0
 
 
-def test_question_version_and_bounds_on_the_wire():
+def test_question_wire_contract_matches_the_server():
+    """The SYSTEMONE contract (the user's example): state string +
+    named questions map with type/instructions/criteria; criterion
+    keys ARE the options; NONE rides as a criterion when offered."""
     t = StubTransport(payloads=[{"choice": "a"}])
     _client(t).ask(_q(context=["ctx line"], allow_none=True))
     body = t.calls[0]["body"]
-    assert body["version"] == QUESTION_VERSION == "dq-1"
-    assert body["kind"] == "choice"
-    assert body["none_option"] is True
-    assert body["context"] == ["ctx line"]
     assert body["model"] == "decision"
+    assert body["state"] == "ctx line"
+    q = body["questions"]["q"]
+    assert q["type"] == "choice"
+    assert q["instructions"] == "pick one"
+    assert q["criteria"] == {"a": "a", "b": "b",
+                             NONE_OF_THE_ABOVE:
+                             "None of the provided options apply"}
+    # allow_none=False drops the NONE criterion
+    t2 = StubTransport(payloads=[{"choice": "a"}])
+    _client(t2).ask(_q(allow_none=False))
+    assert NONE_OF_THE_ABOVE not in (
+        t2.calls[0]["body"]["questions"]["q"]["criteria"])
+
+
+def test_answer_unwrapped_from_the_named_answers_map():
+    """The server nests answers under answers.<name>; a flat payload
+    still parses (stub/back-compat)."""
+    nested = {"model": "decision", "answers": {"q": {
+        "type": "choice", "choice": "a",
+        "probabilities": {"a": 0.9}, "confidence": 0.8}},
+        "usage": {"input_tokens": 10}}
+    t = StubTransport(payloads=[nested])
+    out = _client(t).ask(_q())
+    assert out.ok and out.answer.choice == "a"
+    assert out.answer.probabilities == {"a": 0.9}
+    assert out.answer.confidence == 0.8
 
 
 def test_unoffered_choice_is_rejected_fail_open():
@@ -346,13 +371,11 @@ def test_claim_wire_body_carries_claim_and_fixed_verdicts():
     out = _client(t).ask(_claim_question())
     assert out.ok and out.answer.choice == VERDICT_SUPPORTED
     body = t.calls[0]["body"]
-    assert body["kind"] == "claim"
-    assert body["version"] == CLAIM_VERSION == "dq-2"
-    assert body["options"] == list(CLAIM_VERDICTS)
-    assert body["claim"]["predicate"] == "MOVED_TO"
-    assert body["claim"]["subject"]["repo_path"] == "src/lib.cpp"
-    assert body["claim"]["subject"]["symbol"] == "Foo::bar"
-    assert "none_option" not in body  # claims never offer NONE
+    q = body["questions"]["q"]
+    assert set(q["criteria"]) == set(CLAIM_VERDICTS)
+    assert NONE_OF_THE_ABOVE not in q["criteria"]  # claims never offer NONE
+    # the claim rides the state (the situation), verbatim
+    assert "CLAIM: Foo::bar MOVED_TO Baz::bar" in body["state"]
 
 
 def test_claim_verdict_membership_is_the_fixed_triple():
@@ -401,10 +424,14 @@ def test_claim_local_guards_no_transport():
     assert not t.calls  # every refusal happened BEFORE the wire
 
 
-def test_choice_questions_stay_dq1_on_the_wire():
-    t = StubTransport(payloads=[{"choice": "a"}])
-    _client(t).ask(_q())
-    assert t.calls[0]["body"]["version"] == "dq-1"
+def test_choice_and_claim_share_one_wire_shape():
+    """Both our question kinds ride the SAME server contract — the
+    kind/version distinction is our internal tracking, not the wire's."""
+    t = StubTransport(payloads=[{"choice": VERDICT_SUPPORTED}])
+    _client(t).ask(_claim_question())
+    t2 = StubTransport(payloads=[{"choice": "a"}])
+    _client(t2).ask(_q())
+    assert set(t.calls[0]["body"]) == set(t2.calls[0]["body"])
 
 
 def test_packet_abstains_never_truncates():
@@ -465,7 +492,7 @@ def test_packet_locally_refused_question_spends_no_budget():
     """A locally-refused question (attempts == 0, never sent) must not
     consume the packet budget — the next question still goes out."""
     t = StubTransport(payloads=[{"choice": "a"}])
-    c = _client(t, max_packet_chars=200)
+    c = _client(t, max_packet_chars=350)
     big = _q(text="y" * 400, key="refused")  # refused by ask() itself
     small = _q(text="ok", key="fits")
     # the PACKET budget fits BOTH questions (the pre-filter passes the
@@ -489,3 +516,46 @@ def test_provider_show_masks_both_key_classes():
     import dataclasses as _dc
     from capybase.provider_config import ProviderConfig
     assert "systemone_api_key" in {f.name for f in _dc.fields(ProviderConfig)}
+
+
+# --- S30-221: the reusable request path ------------------------------------------
+
+def test_build_client_factory():
+    from capybase.decisions import CachedClient, build_client
+    assert build_client(None) is None                    # B-mode sentinel
+    empty = build_client(SystemOneConfig())              # not ready
+    assert empty is None
+    ready = build_client(SystemOneConfig(
+        base_url="http://d:1/v1", model="decision"))
+    assert isinstance(ready, CachedClient) and ready.ready
+
+
+def test_ask_question_the_one_path():
+    from capybase.decisions import ask_question, build_client
+    q = _q()
+    assert ask_question(None, q).error == ERR_NOT_READY  # B-mode sentinel
+    cached = build_client(SystemOneConfig(
+        base_url="http://d:1/v1", model="decision"))
+    t = StubTransport(payloads=[{"choice": "a"}])
+    cached.inner._transport = t
+    out = ask_question(cached, q, unit_key="u1")
+    assert out.ok and cached.budget.unit_asks.get("u1") == 1
+
+
+def test_screen_caps_options_with_disclosure():
+    """The C-run find: real trees surface dozens of candidates; an
+    uncapped option list blows the client's option guard and abstains
+    the screen. The cap is deterministic, and the truncation is
+    DISCLOSED in the state."""
+    from capybase.investigation import (
+        Correspondence, InvestigationLoop)
+    from capybase.search_expansion import SearchExpander
+    cands = [Correspondence(symbol="T", repo_path=f"src/f{i}.cpp",
+                            line=i + 1, line_text=f"def {i}",
+                            chosen_by="deterministic")
+             for i in range(25)]
+    loop = InvestigationLoop(None, SearchExpander("."))
+    q = loop._screen_question("T", cands, [])
+    assert len(q.options) == InvestigationLoop.SCREEN_OPTION_CAP == 12
+    assert any("25 candidates surfaced" in c for c in q.context)
+    assert q.options[0].startswith("src/f0.cpp")

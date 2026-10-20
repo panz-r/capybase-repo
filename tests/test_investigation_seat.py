@@ -156,9 +156,9 @@ def test_seat_decision_mode_uses_the_client(repo):
         def __call__(self, url, body, headers, timeout):
             import json
             q = json.loads(body.decode("utf-8"))
-            if "evolved form" in q["question"]:
-                import glob as _g
-                for o in q["options"]:
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
+                for o in _q1.get("criteria", {}):
                     if "src/new/passes.cpp" in o:
                         return {"choice": o}
                 return {"choice": "NONE_OF_THE_ABOVE"}
@@ -172,7 +172,9 @@ def test_seat_decision_mode_uses_the_client(repo):
                               journal=journal)
     assert "OBJECTIVE:" in brief
     assert journal.events[0][1]["mode"] == "decision"
-    assert journal.events[0][1]["decisions_ok"] >= 2
+    # the canonical-initials flow: ONE well-informed screen ask (the
+    # candidate set is already real; no blind strategy question)
+    assert journal.events[0][1]["decisions_ok"] >= 1
 
 
 def test_seat_bad_worktree_degrades_to_empty(tmp_path):
@@ -358,3 +360,34 @@ def test_second_revision_can_refute_a_weakened_claim(repo):
     assert rev2.successor_reentry, "attempt 2 must re-enter successor search"
     ev = journal.events[-1][1]
     assert ev["refuted"] is True and ev["kind_after"] == "UNKNOWN"
+
+
+# --- F1a (S30-227): the mid-token split is dead ------------------------------
+
+def test_mid_token_seed_split_is_fixed():
+    """'ConstructorSlot' must never split to 'nstructorSlot' — the
+    return-type chunk now requires trailing whitespace (the bug that
+    squandered trial-1's only decision engagement)."""
+    from capybase.investigation import _seed_symbol, _looks_like_definition
+    u = _Unit(replayed=_Side("ConstructorSlot(self, x):\n    pass\n"))
+    assert _seed_symbol(u) == "ConstructorSlot"
+    assert _looks_like_definition(
+        "ConstructorSlot(self, x):", "ConstructorSlot")
+    assert not _looks_like_definition(
+        "ConstructorSlot(self, x):", "nstructorSlot")
+    # the qualified/free/def shapes all still extract
+    assert _seed_symbol(_Unit(replayed=_Side(
+        "void OptimizerPass::Transform(Token &t) {"))) == "Transform"
+    assert _seed_symbol(_Unit(replayed=_Side(
+        "void Transform(Token &t) {"))) == "Transform"
+
+
+def test_moved_to_object_never_matches_a_mid_token():
+    import pathlib, tempfile
+    from capybase.search_expansion import SearchExpander
+    d = pathlib.Path(tempfile.mkdtemp()); (d / "src").mkdir()
+    (d / "src" / "a.cpp").write_text("void ConstructorSlot(int x) {\n}\n")
+    res = SearchExpander(d).expand("moved_to_object", "nstructorSlot")
+    assert res.hits == []          # the garbage token matches NOTHING
+    res2 = SearchExpander(d).expand("moved_to_object", "ConstructorSlot")
+    assert len(res2.hits) == 1     # the whole name matches

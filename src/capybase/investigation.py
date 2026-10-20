@@ -99,47 +99,126 @@ class InvestigationLoop:
     """Screen → (NONE_MATCH → strategy → expand) → re-screen."""
 
     def __init__(self, client: SystemOneClient,
-                 expander: SearchExpander) -> None:
+                 expander: SearchExpander,
+                 *, unit_key: str = "session") -> None:
         self.client = client
         self.expander = expander
+        #: the budget accounting key threaded to every ask (the shared
+        #: ask_question path; ignored by bare clients, budgeted by the
+        #: CachedClient chokepoint)
+        self.unit_key = unit_key
 
     # --- decision questions ------------------------------------------------
+    #: The screen's option ceiling — a real tree can surface dozens of
+    #: definitions (duckdb: every file defining the symbol); an
+    #: uncapped list would blow the client's option guard and abstain
+    #: the screen exactly where screening matters. Deterministic cap
+    #: (scan order), with the truncation DISCLOSED in the state.
+    SCREEN_OPTION_CAP = 12
+
     def _screen_question(self, symbol: str, candidates: list[Correspondence],
                          context_lines: list[str]) -> DecisionQuestion:
-        # Options ARE the candidates (repo-path:line:text); a valid
-        # answer echoes one verbatim and maps back by equality — the
-        # membership validation in the client does the arbitration.
-        options = [f"{c.repo_path}:{c.line}:{c.line_text[:80]}"
-                   for c in candidates]
+        # Keys are TERSE stable handles (repo-path:line — the echo the
+        # membership validation maps back); the CRITERIA DESCRIPTIONS
+        # carry the actual evidence (the definition line + the evolved
+        # name) — the decision model reads descriptions, not our
+        # handles (S30-226: the questions were informationally
+        # starved; state carried nothing and criteria were
+        # self-referential).
+        keys = [f"{c.repo_path}:{c.line}" for c in candidates]
+        descriptions = {
+            f"{c.repo_path}:{c.line}": (
+                f"{c.repo_path}:{c.line}: {c.line_text[:150]}")
+            for c in candidates}
+        context = list(context_lines[:12])
+        if len(keys) > self.SCREEN_OPTION_CAP:
+            context.append(
+                f"NOTE: {len(keys)} candidates surfaced; the list "
+                f"below is the first {self.SCREEN_OPTION_CAP} in "
+                "deterministic scan order — answer NONE if the evolved "
+                "form is not among them.")
+            keys = keys[:self.SCREEN_OPTION_CAP]
         return DecisionQuestion(
             text=(f"Which candidate is the evolved form of "
-                  f"{symbol!r}? Answer with the option text verbatim; "
+                  f"{symbol!r}? Answer with the option key verbatim; "
                   f"choose the none option when no candidate matches."),
-            options=options,
-            context=context_lines[:12],
+            options=keys,
+            criteria_descriptions=descriptions,
+            context=context,
             allow_none=True, kind="choice", version=QUESTION_VERSION,
         )
+
+    #: Plain-language descriptions for the strategies — the decision
+    #: model does not know our internal vocabulary.
+    STRATEGY_DESCRIPTIONS = {
+        "moved_to_object": (
+            "the symbol now lives on a different class/owner — scan "
+            "for its definition anywhere in the tree"),
+        "signature_compatible": (
+            "the symbol was renamed with slight drift — scan for "
+            "near-name definitions (edit distance <= 2)"),
+        "wrapper": (
+            "a wrapper now wraps the old form — scan for calls of the "
+            "symbol inside other bodies"),
+        "distributed": (
+            "the logic was distributed — scan for methods on the same "
+            "receiver data"),
+        "removed": (
+            "the symbol may be gone — verify whether any occurrence "
+            "remains anywhere"),
+        "receiver_ownership": (
+            "the receiver changed owner — scan for the declaration "
+            "lines of the variables calling the symbol"),
+        "original_callers": (
+            "list the old form's remaining call sites — the migration "
+            "to-do list"),
+        STOP_INVESTIGATING: (
+            "further search cannot help — stop and report honestly"),
+    }
 
     def _strategy_question(self, symbol: str,
                            tried: list[str]) -> DecisionQuestion:
         remaining = [s for s in EXPANSION_STRATEGIES if s not in tried]
+        options = remaining + [STOP_INVESTIGATING]
         return DecisionQuestion(
             text=(f"No candidate matched {symbol!r}. Which bounded search "
-                  f"strategy should expand the candidate set next? "
-                  f"(STOP_INVESTIGATING when further search cannot help)"),
-            options=remaining + [STOP_INVESTIGATING],
+                  f"strategy should expand the candidate set next?"),
+            options=options,
+            criteria_descriptions={
+                s: self.STRATEGY_DESCRIPTIONS.get(
+                    s, self.STRATEGY_DESCRIPTIONS[STOP_INVESTIGATING]
+                    if s == STOP_INVESTIGATING else s)
+                for s in options},
             context=[f"already tried: {', '.join(tried) or 'none'}"],
             allow_none=False, kind="choice", version=QUESTION_VERSION,
         )
 
     def _ask(self, q: DecisionQuestion) -> DecisionOutcome:
-        out = self.client.ask(q)
-        return out
+        from capybase.decisions import ask_question
+        return ask_question(self.client, q, unit_key=self.unit_key)
 
     @property
     def _decide(self) -> bool:
         """Decision guidance available (a ready client)."""
         return self.client is not None and self.client.ready
+
+    def initial_candidates(self, symbol: str,
+                           ) -> list[Correspondence]:
+        """The canonical FIRST expansion (moved_to_object —
+        deterministic, free) so round 1 SCREENS real candidates
+        instead of asking the endpoint to pick a strategy blind (the
+        trial-2 smoke find: a blind strategy pick chose
+        signature_compatible, which by definition excludes the
+        exact-name candidates, and the screen never got any)."""
+        try:
+            res = self.expander.expand("moved_to_object", symbol)
+        except Exception:  # noqa: BLE001 - best-effort
+            return []
+        return [Correspondence(
+            symbol=symbol, repo_path=h.anchor.repo_path,
+            line=h.anchor.line or 1, line_text=h.line_text,
+            chosen_by=DETERMINISTIC, evolved_symbol=h.anchor.symbol)
+            for h in res.hits]
 
     # --- the loop ------------------------------------------------------------
     def investigate(self, symbol: str,
@@ -171,9 +250,8 @@ class InvestigationLoop:
                         res.notes.append(
                             f"round {round_no}: NONE_MATCH (not termination)")
                     else:
-                        texts = [
-                            f"{c.repo_path}:{c.line}:{c.line_text[:80]}"
-                            for c in candidates]
+                        texts = [f"{c.repo_path}:{c.line}"
+                                 for c in candidates]
                         if out.answer.choice in texts:
                             chosen = candidates[
                                 texts.index(out.answer.choice)]
@@ -365,7 +443,7 @@ def _looks_like_definition(line_text: str, symbol: str) -> bool:
     head (the same shape moved_to_object scans for; qualified CALL
     statements ending in ';' are excluded)."""
     import re as _re
-    rx = (rf"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
+    rx = (rf"^(?:[A-Za-z_][\w:<>,*&]*\s+?)?(?:[\w:<>,\s]*::)?"
           rf"{_re.escape(symbol)}\s*\(")
     return bool(_re.match(rx, line_text)) and not line_text.rstrip().endswith(";")
 
@@ -376,7 +454,7 @@ def _looks_like_definition(line_text: str, symbol: str) -> bool:
 #: definition name in the unit's sides (replayed side first: it is the
 #: incoming evolution). Reuses the expansion layer's shape; repo-origin.
 _SEED_DEF_RX = re.compile(
-    r"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
+    r"^(?:[A-Za-z_][\w:<>,*&]*\s+?)?(?:[\w:<>,\s]*::)?"
     r"([A-Za-z_]\w*)\s*\(([^)]*)\)")
 
 
@@ -446,8 +524,11 @@ def investigation_seat(unit, worktree_root: str,
     try:
         expander = SearchExpander(worktree_root)
         loop = InvestigationLoop(client, expander)
-        res = loop.investigate(symbol, [], subject_path=subject_path,
-                               max_rounds=max_rounds)
+        res = loop.investigate(
+            symbol, loop.initial_candidates(symbol),
+            subject_path=subject_path,
+            context_lines=_unit_evidence_lines(unit),
+            max_rounds=max_rounds)
     except Exception as exc:  # noqa: BLE001 - fail-open at the seat
         _seat_decline(journal, f"investigation_fault:{type(exc).__name__}",
                       subject_path, step)
@@ -583,7 +664,7 @@ def _seed_symbol_v2(unit) -> str:
     meta = getattr(unit, "structural_metadata", None) or {}
     sig = (meta.get("enclosing_node_signature") or "").strip()
     if sig:
-        m = re.match(r"\s*(?:[A-Za-z_][\w:<>,*&\s]+?\s+)?"
+        m = re.match(r"\s*(?:[A-Za-z_][\w:<>,*&]*\s+?\s+)?"
                      r"(?:[\w:<>,\s]*::)?([A-Za-z_]\w*)\s*\(", sig)
         if m and m.group(1) and len(m.group(1)) > 2:
             return m.group(1).split("::")[-1]
@@ -623,7 +704,31 @@ class CentralInvestigator:
         self.registry: dict[str, Correspondence] = {}
         self.unit_states: dict[str, SeatState] = {}
         self._file_briefs: dict[str, str] = {}
+        #: F1b: offered seeds per path (the residual/arity sources) —
+        #: consulted BEFORE unit extraction, answering the no-seed
+        #: decline exactly where the unresolved correspondences are.
+        self.seed_queue: dict[str, list[dict]] = {}
         self.investigations = 0
+
+    def offer_seed(self, path: str, symbol: str, *,
+                   source: str, note: str = "") -> None:
+        """A structural signal (a patch_map residual, an arity pair)
+        offers a seed for a path. Idempotent per (symbol, source)."""
+        if not path or not symbol:
+            return
+        entries = self.seed_queue.setdefault(path, [])
+        if any(e["symbol"] == symbol and e["source"] == source
+               for e in entries):
+            return
+        entries.append({"symbol": symbol, "source": source,
+                        "note": note})
+
+    def _queued_seed(self, path: str) -> str:
+        """The first offered symbol for a path ('' when none)."""
+        for e in self.seed_queue.get(path, ()):
+            if e.get("symbol"):
+                return e["symbol"]
+        return ""
 
     # --- the seat ---------------------------------------------------------
     def brief_for(self, unit, *, step: int | None = None) -> str:
@@ -631,14 +736,14 @@ class CentralInvestigator:
                    or getattr(unit, "id", None) or None)
         if unit_id is not None and unit_id in self.unit_states:
             return self.unit_states[unit_id].brief
-        symbol = _seed_symbol_v2(unit)
         subject_path = getattr(unit, "path", "") or ""
+        symbol = _seed_symbol_v2(unit) or self._queued_seed(subject_path)
         if not symbol or not subject_path:
+            # NOT memoized: a decline is queue-sensitive (a later
+            # offer_seed on this path must be able to answer it), and
+            # the re-extraction is a cheap regex on the next build.
             self._decline(unit, unit_id, "no_seed" if not symbol
                           else "no_path", step)
-            if unit_id is not None:
-                self.unit_states[unit_id] = SeatState(
-                    graph=HypothesisGraph(), strategy=None, brief="")
             return ""
         cached_branch = False
         chosen = self.registry.get(symbol)
@@ -651,19 +756,19 @@ class CentralInvestigator:
             res = InvestigationResult()
             res.correspondences.append(chosen)
         else:
-            loop = InvestigationLoop(self.client,
-                                     SearchExpander(self.worktree_root))
+            loop = InvestigationLoop(
+                self.client, SearchExpander(self.worktree_root),
+                unit_key=unit_id or "session")
             try:
                 res = loop.investigate(
-                    symbol, [], subject_path=subject_path,
+                    symbol, loop.initial_candidates(symbol),
+                    subject_path=subject_path,
+                    context_lines=_unit_evidence_lines(unit),
                     max_rounds=2)
             except Exception as exc:  # noqa: BLE001 - fail-open
                 self._decline(unit, unit_id,
                               f"investigation_fault:{type(exc).__name__}",
                               step)
-                if unit_id is not None:
-                    self.unit_states[unit_id] = SeatState(
-                        graph=HypothesisGraph(), strategy=None, brief="")
                 return ""
             self.investigations += 1
             for c in res.correspondences:
@@ -763,6 +868,13 @@ class CentralInvestigator:
         brief = ""
         if seed_unit is not None:
             brief = self.brief_for(seed_unit, step=step)
+        if not brief:
+            # the queue can seed a file-level investigation even with
+            # no unit in scope (a synthetic unit for the path)
+            queued = self._queued_seed(path)
+            if queued:
+                holder = _SyntheticSeedUnit(path)
+                brief = self.brief_for(holder, step=step)
         self._file_briefs[path] = brief
         if self.journal is not None and brief:
             try:
@@ -890,3 +1002,57 @@ def _attach_brief_advisory(prompt: str, brief: str,
     if (len(prompt) + len(block)) // 4 > token_budget:
         return prompt
     return prompt + block
+
+
+def _unit_evidence_lines(unit) -> list[str]:
+    """The unit's own evidence for the question STATE (S30-226: the
+    decision model had NOTHING — now it sees the file, the language,
+    and the three sides' heads, verbatim, bounded to the cap)."""
+    lines = []
+    path = getattr(unit, "path", None)
+    if path:
+        lines.append(f"conflict file: {path}")
+    lang = getattr(unit, "language", None)
+    if lang:
+        lines.append(f"language: {lang}")
+    for side_name in ("base", "current", "replayed"):
+        side = getattr(unit, side_name, None)
+        text = (getattr(side, "text", "") or "").strip()
+        if text:
+            head = "\n".join(text.split("\n")[:3])
+            lines.append(f"{side_name.upper()} side (head):\n{head}")
+    return lines[:12]
+
+
+class _SyntheticSeedUnit:
+    """A minimal unit stand-in for queue-seeded file investigations
+    (path only; the seed comes from the queue, the evidence from the
+    offer's note lines)."""
+
+    def __init__(self, path: str, note: str = "") -> None:
+        self.path = path
+        self.unit_id = f"seed:{path}"
+        self.language = None
+        self.enclosing_symbol = ""
+        self.structural_metadata = {}
+        self.replayed = _NS(text=note)
+        self.current = _NS(text="")
+        self.base = _NS(text="")
+
+
+class _NS:
+    def __init__(self, text): self.text = text
+
+
+def symbol_from_lines(lines) -> str:
+    """The first definition-shaped symbol in a region's lines (the
+    F1b extractor for residual/arity text). Uses the FIXED def regex
+    (whitespace-bounded return-type chunk)."""
+    for raw in lines or ():
+        s = (raw or "").strip()
+        if not s or s.endswith(";"):
+            continue
+        m = _SEED_DEF_RX.match(s)
+        if m and m.group(1) and len(m.group(1)) > 2:
+            return m.group(1).split("::")[-1]
+    return ""
