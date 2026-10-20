@@ -332,3 +332,29 @@ def test_retry_hook_weakened_case_keeps_ops_and_adds_missing_fact(repo):
     brief1 = investigation_seat(u, str(repo), journal=journal, cache=cache)
     assert brief1 != brief0
     assert "MISSING_FACT" in brief1 or "UNRESOLVED" in brief1
+
+
+# --- review fix (S30-211): the revision loop stays live on attempt 2 -----------
+
+def test_second_revision_can_refute_a_weakened_claim(repo):
+    """Attempt 1 fails unattributed (the claim WEAKENS into
+    unresolveds); attempt 2's failure NAMES the object — the claim must
+    now be REFUTED. claims_for_strategy reads unresolveds too, else
+    the loop goes deaf after the first revision."""
+    from capybase.investigation import investigation_seat_revise
+    journal = _Journal()
+    cache: dict = {}
+    u = _unit_with_move()
+    investigation_seat(u, str(repo), journal=journal, cache=cache)
+    # attempt 1: unattributed -> weakened, alive
+    rev1 = investigation_seat_revise(
+        u, ["error: expected ';' before '}' token"], cache, journal=journal)
+    assert rev1 is not None and not rev1.refuted_any
+    # attempt 2: the failure names the migrated-to symbol
+    rev2 = investigation_seat_revise(
+        u, ["error: 'OptimizerPass::Transform' undeclared here"], cache,
+        journal=journal, step=3)
+    assert rev2 is not None and rev2.refuted_any
+    assert rev2.successor_reentry, "attempt 2 must re-enter successor search"
+    ev = journal.events[-1][1]
+    assert ev["refuted"] is True and ev["kind_after"] == "UNKNOWN"

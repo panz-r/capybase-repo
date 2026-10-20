@@ -173,9 +173,19 @@ def revise(graph: HypothesisGraph,
 def claims_for_strategy(strategy: RepairStrategy,
                         graph: HypothesisGraph) -> list[tuple]:
     """The claim identities a strategy drew on — matched from its
-    supporting evidence (subject/object/predicate) against the graph."""
+    evidence entries (subject/object/predicate) against the graph.
+
+    BOTH classes count: supporting evidence AND unresolveds — after a
+    revision the weakened claims live in unresolveds, and the model
+    still saw them in the brief; a later failure naming one must be
+    able to refute it (the revision loop must not go deaf on attempt
+    2). Pseudo-entries (REINVESTIGATE / MISSING_FACT) match no live
+    claim triple and are skipped naturally.
+    """
     idents: list[tuple] = []
-    for ev in strategy.supporting_evidence:
+    entries = list(strategy.supporting_evidence) + list(
+        getattr(strategy, "unresolveds", []) or [])
+    for ev in entries:
         for h in graph.hypotheses:
             for cv in h.claims:
                 if (cv.claim.predicate == ev.get("predicate")
