@@ -1372,7 +1372,13 @@ def _materialize_case(case: Case, repo: Path, *, crate_source: Path | None = Non
         if result.mode == "series_context":
             _post_conflict_tail(case, repo, crate_source)
             return
-        # the reasoned fallback — the flattened build runs below
+        # the reasoned fallback — the flattened build runs below, but
+        # under the armed mode's LEAK-FREE baseline (S30-233: the merge
+        # tree carries the human's fixups; the pre-merge target + the
+        # topic's own other-file changes is what a real replay sees)
+        _materialize_conflict(case, repo, crate_source=crate_source,
+                              pre_merge_baseline=True)
+        return
     _materialize_conflict(case, repo, crate_source=crate_source)
 
 
@@ -1585,7 +1591,8 @@ def _post_conflict_tail(case: Case, repo: Path,
             pass
 
 
-def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None = None) -> None:
+def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None = None,
+                          pre_merge_baseline: bool = False) -> None:
     """Build a git history that produces the case's conflict markers on disk.
 
     Three commits: base, current (HEAD), replayed (the branch being rebased).
@@ -1596,6 +1603,21 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
     ``git archive``, then the conflict file versions are overlaid on top.
     This gives the orchestrator's ``_run_cargo_syntax_check`` a real
     ``Cargo.toml`` and the full ``src/`` tree to compile against — turning
+
+    S30-233 ``pre_merge_baseline=True`` (the series-armed fallback's
+    mode): the baseline is the PRE-MERGE target — the tree at
+    ``merge_sha^1`` plus the topic commit's (``merge_sha^2``) changes
+    to every file EXCEPT the conflict path, overlaid as the topic
+    tip's blob for each changed path. The merge-tree baseline leaks
+    the human's post-merge content (the fixup surface the provenance
+    audit measured: files the merge changed relative to BOTH
+    parents) into every worktree scan — the investigator's candidate
+    surfacing included. Approximation, documented: where upstream
+    and topic BOTH changed a non-conflict path, a real rebase would
+    stop on that path too, but the case models only its own
+    conflict path — the topic tip's version is written (the pick's
+    change is what is being replayed). On any failure the merge-tree
+    baseline is used and the diag records it — never a silent mix.
     the brace-balance gate into a real ``cargo check`` gate.
     """
     repo.mkdir(parents=True, exist_ok=True)
@@ -1607,18 +1629,61 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
     if crate_source is not None:
         merge_sha = getattr(case, "merge_sha", "") or ""
         if merge_sha:
+            baseline_used = "merge"
             try:
                 import subprocess as _sp
-                # git archive writes a tar of the tree at merge_sha; extract into repo.
+                archive_ref = merge_sha
+                topic_overlays: list[str] = []
+                if pre_merge_baseline:
+                    # S30-233: the pre-merge target baseline — see the
+                    # docstring. Parents unresolvable in the clone -> the
+                    # recorded merge-tree fallback.
+                    parents = _sp.run(
+                        ["git", "-C", str(crate_source), "rev-parse",
+                         f"{merge_sha}^1", f"{merge_sha}^2"],
+                        capture_output=True, text=True)
+                    if parents.returncode == 0:
+                        upstream, topic = parents.stdout.split()
+                        archive_ref = upstream
+                        _cp = getattr(case, "conflict_path", "") or case.path
+                        listing = _sp.run(
+                            ["git", "-C", str(crate_source), "diff",
+                             "--name-only", "-z", f"{topic}^", topic,
+                             "--", ".", f":(exclude){_cp}"],
+                            capture_output=True, text=True)
+                        if listing.returncode == 0:
+                            topic_overlays = [
+                                p for p in listing.stdout.split("\0") if p]
+                            baseline_used = "pre_merge"
                 archive = _sp.run(
-                    ["git", "-C", str(crate_source), "archive", merge_sha],
+                    ["git", "-C", str(crate_source), "archive", archive_ref],
                     capture_output=True, check=True,
                 )
                 # Extract the tar into the repo directory.
                 _sp.run(["tar", "-xf", "-", "-C", str(repo)],
                         input=archive.stdout, check=True)
+                # the topic commit's own other-file changes: the pick's
+                # non-conflict content a real replay would carry
+                for rel in topic_overlays:
+                    blob = _sp.run(
+                        ["git", "-C", str(crate_source), "show",
+                         f"{merge_sha}^2:{rel}"],
+                        capture_output=True)
+                    if blob.returncode != 0:
+                        continue  # deleted or renamed away in the topic tip
+                    target = repo / rel
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(blob.stdout)
+                if pre_merge_baseline:
+                    # the armed mode's diag only — the default mode is
+                    # byte-identical to the recorded baselines and its
+                    # diag stays untouched
+                    _MATERIALIZATION_DIAG.setdefault(
+                        case.id, {})["baseline"] = baseline_used
             except Exception:  # noqa: BLE001 — best-effort; fall back to single-file
-                pass
+                if pre_merge_baseline:
+                    _MATERIALIZATION_DIAG.setdefault(
+                        case.id, {})["baseline"] = "merge(pre_merge_failed)"
         # S29-110: the yanked-requirement relaxation pass, BEFORE the
         # conflict history is committed (all three commits carry the
         # repaired manifest — identical across them, so the rebase never
