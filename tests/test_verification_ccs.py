@@ -1233,11 +1233,10 @@ int u1_current();
 =======
 int u1_replayed();
 >>>>>>> R
-int filler_a;
+int use_both() { return token_source() + token_sink(); }
 int filler_b;
 int filler_c;
 int filler_d;
-int use_both() { return token_source() + token_sink(); }
 """
 
 
@@ -1377,3 +1376,35 @@ def test_stage2_out_of_region_error_defers_to_the_file_gate(
     assert res.features.get("ccs_real_error") == "out_of_region"
     # and the error line still lands inside the buffer for the file gate
     assert "token_sink" not in (res.message or "")
+
+
+@skip_no_gxx
+def test_stage2_exact_window_defers_adjacent_boundary_error(
+        tmp_path, monkeypatch):
+    """S30-195 Fix 3 (duckdb-0002's live shape): the drift at a
+    fixed-context line ONE BEFORE the candidate's composed-range start
+    (94 vs 95) — the old ±2 slop owned it and rejected the innocent
+    candidate; the EXACT window defers (the line is not the
+    candidate's)."""
+    _reset_cc_caches(monkeypatch)
+    repo = _repo_with_unity(tmp_path)
+    u0, u1 = _sib_units()
+    v = CcsSyntaxValidator()
+    # the sibling's ACCEPTED text lacks the declaration (0002: the
+    # structural pick) — the composition genuinely fails, but at the
+    # fixed-context use line
+    v.set_sibling_resolutions(
+        u1.path, {u0.marker_span: "int current_side_pick();\n"})
+    cand = _candidate("int u1_final() { return 1; }\n")
+    res = _verify_repo(v, u1, cand, repo)
+    rng = v._last_candidate_range
+    # find the error line: the use sits just OUTSIDE the range
+    from capybase.verification import _real_semantics_check
+    out = _real_semantics_check(repo, v._last_spliced, None, None) \
+        if False else None
+    route, failed, msg, err_line = _real_semantics_check(
+        repo, "src/x.cpp", v._last_spliced, "cpp")
+    assert failed is True and err_line is not None
+    assert err_line not in range(rng[0], rng[1] + 1)  # outside, adjacent
+    assert res.passed is True
+    assert res.features.get("ccs_real_error") == "out_of_region"

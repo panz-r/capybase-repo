@@ -394,6 +394,9 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # admission telemetry; the escalation is the outcome, not a stage
         "context_merge_applied",  # S30-175b: the landing surfaces through
         # _write_and_stage and the case row, not a funnel stage
+        "repair_seed_declined",  # S30-195: the repair's seed-routing
+        # decline (out-of-region failures) — the context-merge owns the
+        # failure downstream; admission telemetry, not a funnel stage
         "routing_features",  # S30-74: the M13-8 post-candidate
         # feature telemetry at the accept funnel — phase-tagged
         "original_escalation_snapshot",  # S30-76: the recovery

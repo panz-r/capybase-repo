@@ -581,3 +581,70 @@ def test_scaffold_floor_exempts_and_journals_context_merge(tmp_path, monkeypatch
     kinds2 = [e.event_type for e in orch2.journal.read_events()]
     assert "semantic_assurance_floor" in kinds2
     assert result2.escalated
+
+
+# ---------------------------------------------------------------------------
+# S30-195: THE duckdb-0002 FIXES — region tolerance (a missing region
+# splices verbatim), seed routing by composed-range ownership (never
+# seed a unit with a failure line its text cannot own).
+# ---------------------------------------------------------------------------
+
+def test_context_merge_region_tolerance_missing_splices_verbatim(
+        tmp_path):
+    """THE burned-shot pin: a v2 response MISSING one region (the model
+    saying "no edit needed") splices that region verbatim, verifies, and
+    lands — the applied event carries the region counts. Malformed ids
+    still decline."""
+    import json as _j
+    # two distant failure lines over a 60-line buffer -> two regions
+    orch, calls = _cm_orch(tmp_path, merged_text="EDITED", verify_passes=True)
+    big_buffer = "\n".join(f"line{i}" for i in range(200))
+    fv = SimpleNamespace(passed=False, hard_failures=[
+        SimpleNamespace(message="f.c:10:1: error: boom-a"),
+        SimpleNamespace(message="f.c:150:1: error: boom-b")])
+    # the stub returns ONLY region 1 — region 2 omitted (verbatim)
+    def _raw_partial(prompt, json_mode=False, max_tokens=None):
+        calls["raw"].append(prompt)
+        return _CmResp(_j.dumps(
+            {"regions": [{"id": 1, "replacement": "EDITED"}]}))
+    orch.resolution_engine.raw_complete = _raw_partial
+    out = orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], big_buffer, fv)
+    assert out is not None
+    applied = [p for e, p in orch.journal.events
+               if e == "context_merge_applied"]
+    assert applied and applied[0]["regions_returned"] == 1
+    assert applied[0]["regions_total"] == 2
+    merged_text = calls["verify"][0]
+    # region 2's verbatim lines survive; region 1's were replaced
+    assert "EDITED" in merged_text and "line150" in merged_text
+
+
+def test_context_merge_malformed_region_ids_decline(tmp_path):
+    orch, calls = _cm_orch(tmp_path, merged_text="x", verify_passes=True)
+    fv = SimpleNamespace(passed=False, hard_failures=[
+        SimpleNamespace(message="f.c:2:1: error: boom")])
+    import json as _j
+    def _raw_bad(prompt, json_mode=False, max_tokens=None):
+        calls["raw"].append(prompt)
+        return _CmResp(_j.dumps(
+            {"regions": [{"id": 7, "replacement": "x"}]}))
+    orch.resolution_engine.raw_complete = _raw_bad
+    assert orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "a\nb\nc", fv) is None
+    decls = [p for e, p in orch.journal.events
+             if e == "context_merge_declined"]
+    assert decls and decls[-1]["reason"] == "malformed region ids"
+
+
+def test_repair_seed_in_range_filters_by_exact_bounds():
+    """The seed-routing helper: only failures whose line falls INSIDE
+    the composed range (exact bounds — the 0002 shape had the drift at
+    line 94 with the range starting at 95; the old ±2 slop owned it)."""
+    from capybase.orchestrator import _repair_seed_in_range
+    f94 = SimpleNamespace(message="f.c:94:52: error: drift")
+    f95 = SimpleNamespace(message="f.c:95:52: error: inside")
+    f_none = SimpleNamespace(message="unparseable failure")
+    assert _repair_seed_in_range([f94, f_none], (95, 96)) == []
+    assert _repair_seed_in_range([f95, f94], (95, 96)) == [f95]
+    assert _repair_seed_in_range([], (95, 96)) == []

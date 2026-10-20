@@ -5067,10 +5067,16 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
                     # unit-1 text can fix unit 0); deferring lets the
                     # file gate + composed-range attribution + the
                     # context-merge own the real fix site.
+                    # S30-195 Fix 3: the window is EXACT (no margin) —
+                    # the ±2 slop swallowed duckdb-0002's live shape:
+                    # the drift at fixed-context line 94 with the
+                    # candidate's range starting at 95 -> no deferral,
+                    # the adjacent-region candidate rejected for a line
+                    # its text does not contain. Boundary lines are the
+                    # file gate's.
                     _rng = getattr(self, "_last_candidate_range", None)
                     if (_rng is not None and err_line is not None
-                            and not (_rng[0] - 2 <= err_line
-                                     <= _rng[1] + 2)):
+                            and not (_rng[0] <= err_line <= _rng[1])):
                         return replace(
                             result, features={
                                 **result.features,

@@ -3457,7 +3457,8 @@ def _context_merge_prompt(
     # failure lines in buffer coordinates (1-based from the diagnostics)
     fl = []
     for f in (failures or [])[:10]:
-        m = _parse_failure_line(str(getattr(f, "message", f)) or "")
+        # S30-195: the failure OBJECT (see _try_context_merge's fl)
+        m = _parse_failure_line(f)
         if m:
             fl.append(m)
     regions = _context_merge_regions(
@@ -4112,6 +4113,23 @@ _ARITY_ERROR_RE = re.compile(
     r"takes\s+(\d+)\s+arguments?\s+but\s+(\d+)\s+"
     r"(?:arguments?\s+w(?:as|ere)\s+supplied|supplied)")
 
+
+
+def _repair_seed_in_range(failures, composed_range):
+    """S30-195 Fix 2: the failures whose parsed line falls inside the
+    chosen unit's composed range (EXACT bounds — a boundary line is not
+    this unit's to own, the S30-195 Fix 3 alignment). Empty when none
+    are in range — the caller then declines the model leg for
+    context-owned failures (the mis-seed that duckdb-0002's model
+    protested: 'the feedback references debug_heap_based_parser, which
+    is not present in the conflict')."""
+    out = []
+    for f in failures or []:
+        # the failure OBJECT — _parse_failure_line reads .message/.detail
+        ln = _parse_failure_line(f)
+        if ln is not None and composed_range[0] <= ln <= composed_range[1]:
+            out.append(f)
+    return out
 
 def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
     """S30-180: render BOTH ends of an arity mismatch (the callee's
@@ -17118,8 +17136,10 @@ class Orchestrator:
                 return None
             fl = []
             for f in (failures or [])[:10]:
-                m = _parse_failure_line(
-                    str(getattr(f, "message", f)) or "")
+                # S30-195: the failure OBJECT (stringifying first made
+                # _parse_failure_line read .message off a str -> None —
+                # the failure windows never contributed regions)
+                m = _parse_failure_line(f)
                 if m:
                     fl.append(m)
             _regions_idx = _context_merge_regions(
@@ -17130,18 +17150,30 @@ class Orchestrator:
                     by_id[int(r.get("id"))] = r.get("replacement") or ""
                 except Exception:  # noqa: BLE001 — malformed entry
                     continue
-            if set(by_id) != set(range(1, len(_regions_idx) + 1)):
+            # S30-195 Fix 1: REGION TOLERANCE — a MISSING region splices
+            # as VERBATIM (omission = the model saying "no edit needed
+            # here"). The strict equality check burned the one-shot merge
+            # on duckdb-0002 (`incomplete region coverage` — the model
+            # omitted an unchanged region). Only malformed responses
+            # decline: an empty regions list (handled above), or ids
+            # outside {1..N}.
+            _valid_ids = set(range(1, len(_regions_idx) + 1))
+            if not by_id or not set(by_id) <= _valid_ids:
                 self.journal.emit(
                     "context_merge_declined",
                     {"path": path,
-                     "reason": "incomplete region coverage"})
+                     "reason": "malformed region ids",
+                     "ids": sorted(set(by_id))[:6]})
                 return None
             buf_lines = (buffer or "").splitlines()
             out_lines: list[str] = []
             pos = 0
             for i, (s, e) in enumerate(_regions_idx, start=1):
                 out_lines.extend(buf_lines[pos:s])
-                out_lines.extend(by_id[i].splitlines())
+                # a missing region rides verbatim (tolerance)
+                out_lines.extend(
+                    (by_id.get(i) if i in by_id
+                     else "\n".join(buf_lines[s:e + 1])).splitlines())
                 pos = e + 1
             out_lines.extend(buf_lines[pos:])
             merged = "\n".join(out_lines)
@@ -17184,7 +17216,9 @@ class Orchestrator:
             )
             self.journal.emit(
                 "context_merge_applied",
-                {"path": path, "bytes": len(merged)},
+                {"path": path, "bytes": len(merged),
+                 "regions_returned": len(by_id),
+                 "regions_total": len(_regions_idx)},
                 step_index=self.step, path=path,
             )
             return [(unit, cand)], merged
@@ -24006,13 +24040,43 @@ class Orchestrator:
         except AttributeError:
             self._wf_model_resolved = {path}
         unit, _old_cand = accepted[fault_idx]
+        # S30-195 Fix 2: SEED ROUTING BY COMPOSED-RANGE OWNERSHIP. The
+        # fallback above may have chosen this unit (the last-unit
+        # heuristic, or a build-test exemption) for failures whose lines
+        # sit OUTSIDE its composed range — duckdb-0002: unit 1 was seeded
+        # with the unit-0/fixed-context line-94 drift; the model itself
+        # protested (suspected_validator_error: "the feedback references
+        # 'debug_heap_based_parser', which is not present in the
+        # conflict") and dutifully produced an unfixable side pick. Seed
+        # only with failures the chosen unit can own; when NONE are
+        # in-range AND the composed attribution said context-owned, skip
+        # the model leg — the context-merge owns the failure downstream.
+        _seed_base = list(failures)
+        try:
+            if _composed_ranges and 0 <= fault_idx < len(_composed_ranges):
+                _fr = _composed_ranges[fault_idx]
+                _in_range = _repair_seed_in_range(failures, _fr)
+                if _in_range:
+                    _seed_base = _in_range
+                elif _context_owned:
+                    self.journal.emit(
+                        "repair_seed_declined",
+                        {"reason": "out_of_region_failures",
+                         "unit": unit.unit_id,
+                         "composed_range": list(_fr),
+                         "error_lines": _oos_lines[:5]},
+                        step_index=self.step, path=path,
+                    )
+                    return None
+        except Exception:  # noqa: BLE001 — routing is best-effort
+            pass
         # Enriched feedback: build a splice-context snippet (the resolved file
         # ±5 lines around the error) so PROMPT_REPAIR shows the model the actual
         # brace mismatch in context, not just the raw cargo message. The model
         # otherwise can't locate the error from the raw diagnostic alone and
         # repeats the same retry; the snippet gives it the surrounding code to
         # find the extra/missing brace.
-        enriched_failures = list(failures)
+        enriched_failures = list(_seed_base)
         snippet = _splice_context_snippet(failures, original, accepted)
         if snippet:
             enriched_failures.append(VerificationFailure(
