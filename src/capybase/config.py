@@ -1278,6 +1278,11 @@ class SystemOneConfig(BaseModel):
     max_packet_chars: int = 6000
     max_options: int = 16
     max_context_items: int = 12
+    # M15-9 budget knobs (enforced at the CachedClient chokepoint).
+    budget_questions_per_unit: int = 8
+    budget_questions_per_session: int = 200
+    budget_breaker_failures: int = 5
+    budget_ask_wall_seconds: float = 120.0
 
     @property
     def ready(self) -> bool:

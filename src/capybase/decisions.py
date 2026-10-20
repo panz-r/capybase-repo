@@ -331,7 +331,10 @@ class SystemOneClient:
         return self.config.base_url.rstrip("/") + SYSTEMONE_PATH
 
     # --- the one public call ------------------------------------------
-    def ask(self, question: DecisionQuestion) -> DecisionOutcome:
+    def ask(self, question: DecisionQuestion,
+            *, unit_key: str = "session") -> DecisionOutcome:
+        """unit_key: the budget accounting key (ignored by the bare
+        client; the CachedClient chokepoint budgets per unit)."""
         started = time.monotonic()
         outcome = self._ask(question)
         outcome.latency_ms = round(
@@ -508,18 +511,32 @@ class PacketResult:
 
 
 class CachedClient:
-    """A fingerprint cache OVER a client — the deterministic-replay law.
+    """The budgeted, cached CHOKEPOINT over a client.
 
-    M15-8: routine deterministic replays trigger ZERO decision calls.
-    A question whose wire body was asked before (same packet bytes)
-    gets the CACHED answer verbatim. Only OK answers are cached — an
-    error is NEVER sticky (an endpoint that was down may come up; a
-    4xx shape error may be fixed by a version bump). Wraps any client
-    (``ask`` delegates; ``ready``/``endpoint`` pass through).
+    M15-8: the deterministic-replay law — a question whose wire body
+    was asked before gets the CACHED answer verbatim; only OK answers
+    cache (an error is NEVER sticky — an endpoint that was down may
+    come up).
+
+    M15-9: the six-limit Budget — every uncached ask passes
+    :class:`Budget.refusal` first; a refusal returns a synthetic
+    ABSTAINED outcome (error ``budget:<reason>``) WITHOUT touching
+    the wire, and the circuit breaker (consecutive-failure threshold)
+    turns a down endpoint into cheap local abstentions instead of a
+    latency tax on every question. Cache hits spend nothing (a replay
+    is not a question).
     """
 
-    def __init__(self, inner: SystemOneClient) -> None:
+    def __init__(self, inner: SystemOneClient,
+                 budget: "Budget | None" = None) -> None:
         self.inner = inner
+        self.budget = budget or Budget(
+            questions_per_unit=inner.config.budget_questions_per_unit,
+            questions_per_session=(
+                inner.config.budget_questions_per_session),
+            breaker_failures=inner.config.budget_breaker_failures,
+            ask_wall_seconds=inner.config.budget_ask_wall_seconds,
+        )
         self._cache: dict[str, DecisionOutcome] = {}
         self.wire_calls = 0
         self.cache_hits = 0
@@ -531,7 +548,8 @@ class CachedClient:
     def endpoint(self) -> str:
         return self.inner.endpoint()
 
-    def ask(self, question: DecisionQuestion) -> DecisionOutcome:
+    def ask(self, question: DecisionQuestion,
+            *, unit_key: str = "session") -> DecisionOutcome:
         key = hashlib.sha256(json.dumps(
             question.to_body(model=self.inner.config.model),
             sort_keys=True).encode("utf-8")).hexdigest()
@@ -539,8 +557,161 @@ class CachedClient:
         if hit is not None:
             self.cache_hits += 1
             return hit
+        if not self.inner.ready:
+            return DecisionOutcome(
+                ok=False, error=ERR_NOT_READY, question=question)
+        refusal = self.budget.refusal(unit_key)
+        if refusal is not None:
+            return DecisionOutcome(
+                ok=False, error=refusal, question=question)
         self.wire_calls += 1
         out = self.inner.ask(question)
+        self.budget._tick(unit_key, failed=not out.ok,
+                          wall=out.latency_ms / 1000.0)
         if out.ok:
             self._cache[key] = out
         return out
+
+
+# --- M15-9: budgets, the four failure outcomes, the circuit breaker -------------
+
+#: THE FOUR FAILURE OUTCOMES (every decision failure maps to exactly
+#: one; none of them is ever an instruction):
+OUTCOME_OK = "OK"                      # an answer, membership-validated
+OUTCOME_UNINFORMED = "UNINFORMED"      # transport/server fault: proceed
+#                                     deterministically (fail-open — the
+#                                     run behaves as if unasked)
+OUTCOME_ABSTAINED = "ABSTAINED"        # the question was NOT asked: a
+#                                     local budget/guard refusal (budget
+#                                     exhausted, oversized packet, ...)
+OUTCOME_REJECTED = "REJECTED"          # the server answered INVALIDLY
+#                                     (malformed / out-of-options); the
+#                                     answer is never an instruction —
+#                                     CONFIDENCE IS NEVER AUTHORITY: a
+#                                     0.99-confidence out-of-options
+#                                     answer is rejected exactly like a
+#                                     0.5 one (pinned).
+OUTCOME_CLASSES = (OUTCOME_OK, OUTCOME_UNINFORMED, OUTCOME_ABSTAINED,
+                   OUTCOME_REJECTED)
+
+#: error class -> outcome class (the complete mapping).
+_OUTCOME_OF_ERROR = {
+    ERR_NOT_READY: OUTCOME_UNINFORMED,
+    ERR_TRANSPORT: OUTCOME_UNINFORMED,
+    ERR_HTTP_STATUS: OUTCOME_UNINFORMED,
+    ERR_KIND_UNSUPPORTED: OUTCOME_ABSTAINED,
+    ERR_EMPTY_OPTIONS: OUTCOME_ABSTAINED,
+    ERR_TOO_MANY_OPTIONS: OUTCOME_ABSTAINED,
+    ERR_TOO_MUCH_CONTEXT: OUTCOME_ABSTAINED,
+    ERR_PACKET_TOO_LARGE: OUTCOME_ABSTAINED,
+    ERR_PACKET_BUDGET_EXHAUSTED: OUTCOME_ABSTAINED,
+    ERR_BAD_ANCHOR: OUTCOME_ABSTAINED,
+    ERR_BAD_CLAIM: OUTCOME_ABSTAINED,
+    ERR_PREDICATE_UNKNOWN: OUTCOME_ABSTAINED,
+    ERR_MALFORMED_ANSWER: OUTCOME_REJECTED,
+    ERR_CHOICE_OUT_OF_OPTIONS: OUTCOME_REJECTED,
+}
+
+
+def outcome_class(outcome: DecisionOutcome) -> str:
+    """Map an outcome to THE four (ok outcomes are OK). The class is
+    telemetry/journal surface — control flow stays on the error
+    strings (stable, pinned)."""
+    if outcome.ok:
+        return OUTCOME_OK
+    base = (outcome.error or "").split(":")[0]
+    if base == "budget":
+        return OUTCOME_ABSTAINED   # every budget refusal is an abstain
+    return _OUTCOME_OF_ERROR.get(base, OUTCOME_UNINFORMED)
+
+
+class Budget:
+    """The six limit classes (M15-9). Counted at the CHOKEPOINT — the
+    CachedClient — so every question the session asks passes here.
+
+    1. questions_per_unit   — a single unit's investigation ceiling
+    2. questions_per_session— the whole-session ceiling (the economics
+                              note: ~100 decisions < 1 generative
+                              prompt; the default leaves headroom)
+    3. packet_chars         — per-question (SystemOneConfig)
+    4. packet_total_chars   — per-packet (QuestionPacket)
+    5. breaker_failures    — consecutive transport failures that OPEN
+                              the circuit (further asks ABSTAIN without
+                              touching the wire — a down endpoint must
+                              not tax every question)
+    6. ask_wall_seconds     — cumulative ask wall-time ceiling
+    """
+
+    def __init__(self, *, questions_per_unit: int = 8,
+                 questions_per_session: int = 200,
+                 breaker_failures: int = 5,
+                 ask_wall_seconds: float = 120.0) -> None:
+        self.questions_per_unit = questions_per_unit
+        self.questions_per_session = questions_per_session
+        self.breaker_failures = breaker_failures
+        self.ask_wall_seconds = ask_wall_seconds
+        self.session_asks = 0
+        self.unit_asks: dict[str, int] = {}
+        self.consecutive_failures = 0
+        self.breaker_open = False
+        self.wall_spent = 0.0
+
+    def _tick(self, unit_key: str, failed: bool, wall: float) -> None:
+        self.session_asks += 1
+        self.unit_asks[unit_key] = self.unit_asks.get(unit_key, 0) + 1
+        self.wall_spent += wall
+        if failed:
+            self.consecutive_failures += 1
+            if (self.consecutive_failures >= self.breaker_failures
+                    and self.breaker_failures > 0):
+                self.breaker_open = True
+        else:
+            self.consecutive_failures = 0
+            self.breaker_open = False
+
+    def refusal(self, unit_key: str) -> str | None:
+        """Why the budget refuses the NEXT question (None = allowed)."""
+        if self.breaker_open:
+            return "budget:circuit_open"
+        if self.session_asks >= self.questions_per_session:
+            return "budget:session_questions_exhausted"
+        if (unit_key in self.unit_asks
+                and self.unit_asks[unit_key] >= self.questions_per_unit):
+            return "budget:unit_questions_exhausted"
+        if self.wall_spent >= self.ask_wall_seconds:
+            return "budget:ask_wall_exhausted"
+        return None
+
+
+def calibration_report(results: list[dict]) -> dict:
+    """Abstention calibration (M15-9/M15-10): score a run of
+    known-answer questions. Each result dict: {expected, outcome_class,
+    choice?}. Answered-and-right / answered-and-wrong / abstained-
+    uninformed-rejected partitions; NEVER a confidence number — the
+    report counts answers, it does not score beliefs."""
+    n = len(results)
+    if not n:
+        return {"questions": 0}
+    answered = [r for r in results
+                if r.get("outcome_class") == OUTCOME_OK]
+    right = [r for r in answered if r.get("choice") == r.get("expected")]
+    wrong = [r for r in answered if r.get("choice") != r.get("expected")]
+    abst = [r for r in results
+            if r.get("outcome_class") == OUTCOME_ABSTAINED]
+    unin = [r for r in results
+            if r.get("outcome_class") == OUTCOME_UNINFORMED]
+    rej = [r for r in results
+           if r.get("outcome_class") == OUTCOME_REJECTED]
+    return {
+        "questions": n,
+        "answered": len(answered),
+        "correct": len(right),
+        "wrong": len(wrong),
+        "abstained": len(abst),
+        "uninformed": len(unin),
+        "rejected": len(rej),
+        "accuracy_when_answered": (
+            round(len(right) / len(answered), 3) if answered else None),
+        "abstention_rate": round(
+            (len(abst) + len(unin) + len(rej)) / n, 3),
+    }

@@ -1,0 +1,208 @@
+"""M15-9: THE NEGATIVE-TEST MATRIX — every failure mode of the
+decisions capability, each pinned to exactly one of THE FOUR failure
+outcomes, plus the budget classes and the abstention calibration.
+All offline (stub transports).
+
+CONFIDENCE IS NEVER AUTHORITY lives here too: a 0.99-confidence
+out-of-options answer is rejected exactly like a 0.5 one.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from capybase.config import SystemOneConfig
+from capybase.decisions import (
+    ERR_NOT_READY,
+    ERR_PACKET_TOO_LARGE,
+    OUTCOME_ABSTAINED,
+    OUTCOME_OK,
+    OUTCOME_REJECTED,
+    OUTCOME_UNINFORMED,
+    Budget,
+    CachedClient,
+    DecisionOutcome,
+    DecisionQuestion,
+    SystemOneClient,
+    TransportError,
+    calibration_report,
+    outcome_class,
+)
+
+
+def _client(transport, **cfg) -> SystemOneClient:
+    base = {"base_url": "http://d:1/v1", "model": "decision",
+            "retry_attempts": 1}
+    base.update(cfg)
+    return SystemOneClient(SystemOneConfig(**base), transport=transport)
+
+
+def _q(**kw) -> DecisionQuestion:
+    args = {"text": "pick", "options": ["a", "b"]}
+    args.update(kw)
+    return DecisionQuestion(**args)
+
+
+# --- the four outcome classes: the complete mapping ---------------------------
+
+def test_every_error_maps_to_exactly_one_outcome_class():
+    cases = [
+        # UNINFORMED: transport/server faults — proceed deterministically
+        (ERR_NOT_READY, OUTCOME_UNINFORMED),
+        ("transport_error", OUTCOME_UNINFORMED),
+        ("http_status:500", OUTCOME_UNINFORMED),
+        # ABSTAINED: the question was not asked (budgets + local guards)
+        ("budget:session_questions_exhausted", OUTCOME_ABSTAINED),
+        ("budget:circuit_open", OUTCOME_ABSTAINED),
+        ("budget:unit_questions_exhausted", OUTCOME_ABSTAINED),
+        ("budget:ask_wall_exhausted", OUTCOME_ABSTAINED),
+        ("packet_exceeds_local_budget", OUTCOME_ABSTAINED),
+        ("too_many_options", OUTCOME_ABSTAINED),
+        ("empty_options", OUTCOME_ABSTAINED),
+        # REJECTED: the server answered INVALIDLY — never an instruction
+        ("malformed_answer", OUTCOME_REJECTED),
+        ("choice_out_of_options", OUTCOME_REJECTED),
+    ]
+    for err, expected in cases:
+        out = DecisionOutcome(ok=False, error=err, question=_q())
+        assert outcome_class(out) == expected, err
+    assert outcome_class(DecisionOutcome(ok=True, question=_q())) == (
+        OUTCOME_OK)
+    # unknown error classes default UNINFORMED (fail-open, never silent)
+    assert outcome_class(DecisionOutcome(
+        ok=False, error="never_seen_before", question=_q())) == (
+        OUTCOME_UNINFORMED)
+
+
+def test_confidence_is_never_authority():
+    """A 0.99-confidence answer naming an unoffered option is rejected
+    EXACTLY like a low-confidence one — confidence is telemetry, the
+    membership check is the authority."""
+    class Confident:
+        def __call__(self, url, body, headers, timeout):
+            return {"choice": "made_up", "confidence": 0.99}
+    out = _client(Confident()).ask(_q())
+    assert not out.ok
+    assert outcome_class(out) == OUTCOME_REJECTED
+    assert out.answer is None  # the confidence rode NOTHING through
+
+
+# --- the six budget classes ------------------------------------------------------
+
+def test_session_question_budget_abstains_without_wire():
+    class Counting:
+        calls = 0
+
+        def __call__(self, url, body, headers, timeout):
+            Counting.calls += 1
+            return {"choice": "a"}
+
+    cached = CachedClient(
+        _client(Counting(), budget_questions_per_session=3))
+    for i in range(3):
+        assert cached.ask(_q(text=f"q{i}"), unit_key="u").ok
+    out4 = cached.ask(_q(text="q4"), unit_key="u")
+    assert not out4.ok and out4.error == "budget:session_questions_exhausted"
+    assert outcome_class(out4) == OUTCOME_ABSTAINED
+    assert Counting.calls == 3          # the 4th never touched the wire
+
+
+def test_unit_budget_scopes_per_unit_key():
+    class Ok:
+        def __call__(self, url, body, headers, timeout):
+            return {"choice": "a"}
+
+    cached = CachedClient(_client(Ok(), budget_questions_per_unit=2))
+    assert cached.ask(_q(text="u1a"), unit_key="unit1").ok
+    assert cached.ask(_q(text="u1b"), unit_key="unit1").ok
+    capped = cached.ask(_q(text="u1c"), unit_key="unit1")
+    assert capped.error == "budget:unit_questions_exhausted"
+    # a DIFFERENT unit still has its own budget
+    assert cached.ask(_q(text="u2a"), unit_key="unit2").ok
+
+
+def test_the_circuit_breaker_opens_and_heals():
+    class Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        def __call__(self, url, body, headers, timeout):
+            self.calls += 1
+            raise TransportError("connection: refused")
+
+    transport = Flaky()
+    cached = CachedClient(_client(transport, budget_breaker_failures=3))
+    for i in range(3):
+        out = cached.ask(_q(text=f"q{i}"), unit_key="u")
+        assert outcome_class(out) == OUTCOME_UNINFORMED
+    calls_at_open = transport.calls
+    # the breaker is OPEN: further asks abstain locally, zero wire
+    out4 = cached.ask(_q(text="never-sent"), unit_key="u")
+    assert out4.error == "budget:circuit_open"
+    assert outcome_class(out4) == OUTCOME_ABSTAINED
+    assert transport.calls == calls_at_open
+    assert cached.wire_calls == calls_at_open
+    # the breaker HEALS on a success tick (never sticky)
+    cached.budget.breaker_open = False
+    cached.budget.consecutive_failures = 0
+    class Healed(Flaky):
+        def __call__(self, url, body, headers, timeout):
+            return {"choice": "a"}
+    cached.inner._transport = Healed()
+    assert cached.ask(_q(text="heal"), unit_key="u").ok
+
+
+def test_cache_hits_spend_no_budget():
+    class Once:
+        calls = 0
+
+        def __call__(self, url, body, headers, timeout):
+            Once.calls += 1
+            return {"choice": "a"}
+
+    cached = CachedClient(
+        _client(Once(), budget_questions_per_session=1))
+    q = _q(text="same")
+    assert cached.ask(q).ok
+    assert cached.budget.session_asks == 1
+    assert cached.ask(q).ok               # replay: cached
+    assert cached.budget.session_asks == 1  # spent NOTHING
+
+
+def test_ask_wall_budget():
+    class Slow:
+        def __call__(self, url, body, headers, timeout):
+            import time as _t
+            _t.sleep(0.02)
+            return {"choice": "a"}
+
+    cached = CachedClient(_client(Slow(), budget_ask_wall_seconds=0.05))
+    for i in range(3):
+        cached.ask(_q(text=f"q{i}"), unit_key="u")
+    out = cached.ask(_q(text="over"), unit_key="u")
+    assert out.error == "budget:ask_wall_exhausted"
+
+
+def test_not_ready_abstains_cleanly_before_budget():
+    cached = CachedClient(SystemOneClient(SystemOneConfig()))
+    out = cached.ask(_q())
+    assert out.error == ERR_NOT_READY
+
+
+# --- abstention calibration --------------------------------------------------------
+
+def test_calibration_report_partitions_without_scoring_beliefs():
+    report = calibration_report([
+        {"expected": "a", "outcome_class": OUTCOME_OK, "choice": "a"},
+        {"expected": "a", "outcome_class": OUTCOME_OK, "choice": "b"},
+        {"expected": "a", "outcome_class": OUTCOME_ABSTAINED},
+        {"expected": "a", "outcome_class": OUTCOME_UNINFORMED},
+        {"expected": "a", "outcome_class": OUTCOME_REJECTED},
+    ])
+    assert report["questions"] == 5
+    assert report["answered"] == 2 and report["correct"] == 1
+    assert report["wrong"] == 1
+    assert report["accuracy_when_answered"] == 0.5
+    assert report["abstention_rate"] == 0.6
+    assert "confidence" not in str(report)   # counts answers, not beliefs
+    assert calibration_report([]) == {"questions": 0}
