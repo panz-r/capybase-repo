@@ -568,3 +568,260 @@ def _seat_decline(journal, reason: str, path: str,
         }, step_index=step, path=path or None)
     except Exception:  # noqa: BLE001 - telemetry never fatal
         pass
+
+
+# --- M15-8: the CENTRALIZED investigator ----------------------------------------
+
+def _seed_symbol_v2(unit) -> str:
+    """Multi-source seed (the S30-206 finding): the structural layer's
+    enclosing_symbol, then structural_metadata's enclosing_node_
+    signature, then the sides' first definition head. Qualified names
+    seed by their bare segment; call statements are not seeds."""
+    enc = (getattr(unit, "enclosing_symbol", None) or "").strip()
+    if enc:
+        return enc.split("::")[-1].strip()
+    meta = getattr(unit, "structural_metadata", None) or {}
+    sig = (meta.get("enclosing_node_signature") or "").strip()
+    if sig:
+        m = re.match(r"\s*(?:[A-Za-z_][\w:<>,*&\s]+?\s+)?"
+                     r"(?:[\w:<>,\s]*::)?([A-Za-z_]\w*)\s*\(", sig)
+        if m and m.group(1) and len(m.group(1)) > 2:
+            return m.group(1).split("::")[-1]
+    return _seed_symbol(unit)
+
+
+class CentralInvestigator:
+    """ONE investigator per case — the ACCUMULATED state (M15-8).
+
+    The law: never restart the same semantic investigation. Units in
+    the same case SHARE the hypothesis graph and a correspondence
+    registry — a correspondence chosen for one unit's seed serves
+    every other unit with the same seed (zero re-scans, zero re-asks,
+    zero re-expansions), and a counterexample from ANY unit's failed
+    repair revises the SHARED graph (the next brief any unit receives
+    reflects it).
+
+    NO-ORACLE BY CONSTRUCTION: the constructor takes a worktree root
+    and (optionally) a decision client — there is no parameter through
+    which oracle text, flight artifacts, or anything outside the
+    working tree could enter.
+
+    FABRIC-SHAPED RECORDS: every chosen correspondence and every
+    counterexample revision emits an EvidenceRecord.to_dict() into the
+    journal event (the audit surface; store integration is the
+    registered follow-up).
+    """
+
+    def __init__(self, worktree_root: str, client=None,
+                 journal=None) -> None:
+        self.worktree_root = worktree_root
+        self.client = client
+        self.journal = journal
+        self.graph = HypothesisGraph()
+        #: seed symbol -> chosen Correspondence (the registry; the
+        #: never-restart law's index)
+        self.registry: dict[str, Correspondence] = {}
+        self.unit_states: dict[str, SeatState] = {}
+        self.investigations = 0
+
+    # --- the seat ---------------------------------------------------------
+    def brief_for(self, unit, *, step: int | None = None) -> str:
+        unit_id = (getattr(unit, "unit_id", None)
+                   or getattr(unit, "id", None) or None)
+        if unit_id is not None and unit_id in self.unit_states:
+            return self.unit_states[unit_id].brief
+        symbol = _seed_symbol_v2(unit)
+        subject_path = getattr(unit, "path", "") or ""
+        if not symbol or not subject_path:
+            self._decline(unit, unit_id, "no_seed" if not symbol
+                          else "no_path", step)
+            if unit_id is not None:
+                self.unit_states[unit_id] = SeatState(
+                    graph=HypothesisGraph(), strategy=None, brief="")
+            return ""
+        chosen = self.registry.get(symbol)
+        if chosen is not None:
+            # NEVER RESTART: the registry serves the accumulated
+            # correspondence; only the arity composition re-runs (it is
+            # per-site deterministic, no decisions).
+            self._compose(subject_path, symbol, chosen)
+            hit_res = InvestigationResult()
+            hit_res.correspondences.append(chosen)
+            self._journal_event(step, subject_path, symbol, hit_res,
+                                cached=True)
+        else:
+            loop = InvestigationLoop(self.client,
+                                     SearchExpander(self.worktree_root))
+            try:
+                res = loop.investigate(
+                    symbol, [], subject_path=subject_path,
+                    max_rounds=2)
+            except Exception as exc:  # noqa: BLE001 - fail-open
+                self._decline(unit, unit_id,
+                              f"investigation_fault:{type(exc).__name__}",
+                              step)
+                if unit_id is not None:
+                    self.unit_states[unit_id] = SeatState(
+                        graph=HypothesisGraph(), strategy=None, brief="")
+                return ""
+            self.investigations += 1
+            for c in res.correspondences:
+                if c.chosen_by == DECISION:
+                    self.registry[symbol] = c   # only CHOSEN accumulate
+                # every correspondence composes into the SHARED graph
+                self._compose(subject_path, symbol, c)
+            self._journal_event(step, subject_path, symbol, res,
+                                cached=False)
+        strategy = None
+        brief = ""
+        try:
+            from capybase.repair_strategy import (
+                STRATEGY_UNKNOWN, synthesize_from_graph)
+            strategy = synthesize_from_graph(self.graph)
+            if strategy is not None and strategy.kind != STRATEGY_UNKNOWN:
+                from capybase.repair_strategy import render_brief
+                brief = render_brief(strategy)
+        except Exception:  # noqa: BLE001 - fail-open
+            strategy, brief = None, ""
+        state = SeatState(graph=self.graph, strategy=strategy, brief=brief)
+        if unit_id is not None:
+            self.unit_states[unit_id] = state
+        return brief
+
+    def _compose(self, subject_path: str, symbol: str,
+                 chosen: Correspondence) -> None:
+        """Compose the correspondence's claims (incl. the deterministic
+        arity probe) into the SHARED graph — identical shapes to
+        InvestigationLoop._add_claim, targeted at self.graph."""
+        loop = InvestigationLoop(self.client,
+                                 SearchExpander(self.worktree_root))
+        holder = InvestigationResult()
+        holder.graph = self.graph
+        loop._add_claim(holder, subject_path, symbol, chosen)
+
+    def _decline(self, unit, unit_id, reason, step):
+        if self.journal is not None:
+            try:
+                self.journal.emit("semantic_investigation", {
+                    "declined": reason,
+                    "path": getattr(unit, "path", None)},
+                    step_index=step)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _journal_event(self, step, subject_path, symbol, res, *,
+                       cached):
+        if self.journal is None:
+            return
+        try:
+            fabric_records = [
+                _correspondence_record(symbol, c) for c in
+                res.correspondences]
+            self.journal.emit("semantic_investigation", {
+                "symbol": symbol,
+                "mode": ("decision" if (self.client is not None
+                                        and self.client.ready)
+                         else "b_mode"),
+                "rounds": res.rounds_used,
+                "decisions_ok": res.decisions_ok,
+                "decisions_failed": res.decisions_failed,
+                "strategies_tried": res.strategies_tried,
+                "correspondences": [
+                    {"repo_path": c.repo_path, "line": c.line,
+                     "chosen_by": c.chosen_by} for c in
+                    res.correspondences],
+                "subject_path": subject_path,
+                "registry_hit": cached,
+                "fabric_records": fabric_records,
+            }, step_index=step, path=subject_path)
+        except Exception:  # noqa: BLE001
+            pass
+
+    # --- the retry hook (accumulated across units) --------------------------
+    def revise(self, unit, failure_messages: list[str],
+               *, step: int | None = None):
+        """A failed attempt revises the SHARED graph — every unit's
+        next brief reflects it (the accumulation law)."""
+        unit_id = (getattr(unit, "unit_id", None)
+                   or getattr(unit, "id", None) or None)
+        state = self.unit_states.get(unit_id) if unit_id else None
+        if state is None or state.strategy is None:
+            return None
+        from capybase.repair_strategy import render_brief, revise_strategy
+        from capybase.revision import (
+            Counterexample, claims_for_strategy, revise)
+        implicated = claims_for_strategy(state.strategy, self.graph)
+        if not implicated:
+            return None
+        cx = Counterexample(
+            strategy_kind=state.strategy.kind,
+            failure_signals=[m for m in failure_messages if m],
+            attempt_no=len(self.unit_states),
+            implicated_identities=implicated)
+        revision = revise(self.graph, cx)
+        state.strategy = revise_strategy(state.strategy, revision,
+                                         graph=self.graph)
+        state.brief = render_brief(state.strategy)
+        # EVERY unit's brief re-renders from the shared graph (their
+        # states hold the same graph object; only strategy/brief stale)
+        for other in self.unit_states.values():
+            if other is state or other.strategy is None:
+                continue
+            try:
+                other.strategy = revise_strategy(
+                    other.strategy, revision, graph=self.graph)
+                other.brief = render_brief(other.strategy)
+            except Exception:  # noqa: BLE001 - never fatal
+                continue
+        if self.journal is not None:
+            try:
+                self.journal.emit("semantic_investigation_revised", {
+                    "refuted": revision.refuted_any,
+                    "changes": len(revision.changes),
+                    "successor_reentry": len(revision.successor_reentry),
+                    "kind_after": state.strategy.kind,
+                    "fabric_records": [
+                        _counterexample_record(cx, revision)],
+                }, step_index=step, path=getattr(unit, "path", None))
+            except Exception:  # noqa: BLE001
+                pass
+        return revision
+
+
+def _correspondence_record(symbol: str, c: Correspondence) -> dict:
+    """A fabric-shaped EvidenceRecord for a chosen correspondence
+    (DIRECT_OBSERVATION: a repo scan found the site; the DECISION
+    chose among scanned candidates)."""
+    from capybase.evidence_fabric import (
+        CLASS_DIRECT_OBSERVATION, EvidenceRecord, EntityRef,
+        POLARITY_SUPPORT)
+    return EvidenceRecord(
+        id=f"m15-corr-{symbol}-{c.repo_path}-{c.line}",
+        producer="m15-investigator",
+        subjects=(EntityRef("symbol", symbol),),
+        assertion=(f"evolved correspondence chosen at "
+                   f"{c.repo_path}:{c.line} ({c.chosen_by})"),
+        polarity=POLARITY_SUPPORT,
+        evidence_class=CLASS_DIRECT_OBSERVATION,
+        independence_group=f"scan:{c.strategy or 'initial'}",
+        raw_details={"repo_path": c.repo_path, "line": c.line,
+                     "line_text": c.line_text[:200],
+                     "chosen_by": c.chosen_by},
+    ).to_dict()
+
+
+def _counterexample_record(cx, revision) -> dict:
+    from capybase.evidence_fabric import (
+        CLASS_DIRECT_OBSERVATION, EvidenceRecord, EntityRef,
+        POLARITY_CONTRADICT)
+    return EvidenceRecord(
+        id=f"m15-counterexample-{cx.strategy_kind}-{cx.attempt_no}",
+        producer="m15-investigator",
+        subjects=(EntityRef("diagnostic", cx.strategy_kind),),
+        assertion=(f"failed repair ({cx.strategy_kind}) contradicted "
+                   f"{len(revision.changes)} claim(s)"),
+        polarity=POLARITY_CONTRADICT,
+        evidence_class=CLASS_DIRECT_OBSERVATION,
+        independence_group=f"attempt:{cx.attempt_no}",
+        raw_details={"signals": cx.failure_signals[:5]},
+    ).to_dict()

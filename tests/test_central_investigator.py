@@ -1,0 +1,208 @@
+"""M15-8: the CENTRALIZED investigator — accumulated state across
+units and attempts, the never-restart registry, replay determinism
+(zero decision calls), fabric-shaped records, and no-oracle by
+construction. All offline (stub transports, synthetic repos)."""
+
+from __future__ import annotations
+
+import pytest
+
+from capybase.config import SystemOneConfig
+from capybase.decisions import (
+    CachedClient,
+    SystemOneClient,
+    TransportError,
+)
+from capybase.investigation import (
+    CentralInvestigator,
+    _seed_symbol_v2,
+)
+from tests.test_investigation_seat import (
+    _Journal,
+    _Side,
+    _Unit,
+    SEAT_REPO,
+)
+
+
+@pytest.fixture()
+def repo(tmp_path):
+    for rel, text in SEAT_REPO.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def _client(transport) -> SystemOneClient:
+    return SystemOneClient(
+        SystemOneConfig(base_url="http://d:1/v1", model="decision",
+                        retry_attempts=1), transport=transport)
+
+
+class PickMoved:
+    def __init__(self):
+        self.questions = []
+
+    def __call__(self, url, body, headers, timeout):
+        import json
+        q = json.loads(body.decode("utf-8"))
+        self.questions.append(q)
+        if "evolved form" in q["question"]:
+            for o in q["options"]:
+                if "src/new/passes.cpp" in o:
+                    return {"choice": o}
+            return {"choice": "NONE_OF_THE_ABOVE"}
+        return {"choice": "moved_to_object"}
+
+
+def _unit(uid, path="src/old/factory.cpp", replayed=None):
+    return _Unit(id=uid, path=path,
+                 replayed=replayed or _Side(
+                     "void OptimizerPass::Transform(Token &t, int depth) {\n"
+                     "  evolve(t, depth);\n}\n"))
+
+
+# --- the never-restart law -------------------------------------------------------
+
+def test_second_unit_with_same_seed_hits_the_registry_zero_new_asks(repo):
+    """Unit A investigates (decision asks); unit B shares the seed —
+    the REGISTRY serves the accumulated correspondence: no new wire
+    questions, no new scans, one shared brief."""
+    transport = PickMoved()
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), _client(transport),
+                              journal=journal)
+    brief_a = inv.brief_for(_unit("u1"))
+    asked_after_a = len(transport.questions)
+    brief_b = inv.brief_for(_unit("u2"))
+    assert brief_a and brief_b
+    assert len(transport.questions) == asked_after_a   # ZERO new asks
+    assert "src/new/passes.cpp" in brief_b
+    assert inv.investigations == 1                      # one investigation
+    ev = [p for _, p in journal.events
+          if "registry_hit" in p]
+    assert ev and ev[-1]["registry_hit"] is True
+
+
+def test_registry_accumulates_only_chosen_correspondences(repo):
+    """B-mode (no client): surfaced-but-unscreened correspondences do
+    NOT enter the registry — accumulation requires a CHOICE."""
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), None, journal=journal)
+    inv.brief_for(_unit("u1"))
+    inv.brief_for(_unit("u2"))
+    assert inv.investigations == 2   # nothing to serve from — reran
+
+
+# --- the accumulation law: a failure revises EVERY unit ---------------------------
+
+def test_counterexample_from_one_unit_revises_the_shared_graph(repo):
+    transport = PickMoved()
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), _client(transport),
+                              journal=journal)
+    brief_a1 = inv.brief_for(_unit("u1"))
+    brief_b1 = inv.brief_for(_unit("u2", path="src/caller/user.cpp"))
+    assert "OBJECTIVE" in brief_a1 and "OBJECTIVE" in brief_b1
+    # unit B's repair fails naming the migrated-to symbol
+    rev = inv.revise(
+        _unit("u2", path="src/caller/user.cpp"),
+        ["error: 'OptimizerPass::Transform' undeclared here"], step=4)
+    assert rev is not None and rev.refuted_any
+    # unit A's NEXT brief reflects the shared revision (it re-serves
+    # from unit_states — the accumulated briefs were re-rendered)
+    assert "Do NOT reintroduce" in inv.unit_states["u1"].brief
+    assert "Do NOT reintroduce" in inv.unit_states["u2"].brief
+
+
+def test_revise_without_state_is_a_clean_noop(repo):
+    inv = CentralInvestigator(str(repo), None)
+    assert inv.revise(_unit("u1"), ["error: x"]) is None
+
+
+# --- replay determinism (the zero-decisions law) ------------------------------------
+
+def test_cached_client_replays_without_wire_calls():
+    class Counting:
+        def __init__(self):
+            self.calls = 0
+
+        def __call__(self, url, body, headers, timeout):
+            self.calls += 1
+            return {"choice": "a"}
+
+    inner = _client(Counting())
+    cached = CachedClient(inner)
+    from capybase.decisions import DecisionQuestion
+    q = DecisionQuestion(text="same", options=["a", "b"])
+    r1 = cached.ask(q)
+    r2 = cached.ask(q)
+    assert r1.ok and r2.ok and r2.choice == r1.choice if hasattr(r2, "choice") else True
+    assert cached.wire_calls == 1 and cached.cache_hits == 1
+
+
+def test_cached_client_never_caches_errors():
+    class Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        def __call__(self, url, body, headers, timeout):
+            self.calls += 1
+            if self.calls == 1:
+                raise TransportError("connection: down")
+            return {"choice": "a"}
+
+    cached = CachedClient(_client(Flaky()))
+    from capybase.decisions import DecisionQuestion
+    q = DecisionQuestion(text="q", options=["a"])
+    assert not cached.ask(q).ok          # the error
+    assert cached.ask(q).ok              # NOT sticky — retried and won
+    assert cached.wire_calls == 2
+
+
+# --- the seed sources (S30-206 finding) ----------------------------------------------
+
+def test_seed_falls_through_to_structural_signature():
+    u = _Unit(id="x", replayed=_Side("  f.Transform(t);\n"))
+    u.enclosing_symbol = ""
+    u.structural_metadata = {
+        "enclosing_node_signature": "void OptimizerPass::Transform(Token &t, int depth)"}
+    assert _seed_symbol_v2(u) == "Transform"
+    # enclosing_symbol still wins when present
+    u2 = _Unit(id="y", replayed=_Side("  f.x(t);\n"))
+    u2.enclosing_symbol = "Parser::ParseKeyword"
+    assert _seed_symbol_v2(u2) == "ParseKeyword"
+
+
+# --- fabric-shaped records + no-oracle ------------------------------------------------
+
+def test_journal_events_carry_fabric_records(repo):
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), _client(PickMoved()),
+                              journal=journal)
+    inv.brief_for(_unit("u1"))
+    ev = next(p for _, p in journal.events
+              if "fabric_records" in p)
+    assert ev["fabric_records"]
+    rec = ev["fabric_records"][0]
+    assert rec["producer"] == "m15-investigator"
+    assert rec["evidence_class"] == "DIRECT_OBSERVATION"
+    assert rec["polarity"] == "SUPPORT"
+    assert rec["id"].startswith("m15-corr-")
+    rev = inv.revise(
+        _unit("u1"), ["error: 'OptimizerPass::Transform' undeclared"])
+    assert rev is not None
+    ev2 = next(p for _, p in journal.events
+               if p.get("refuted") is not None and "fabric_records" in p)
+    assert ev2["fabric_records"][0]["polarity"] == "CONTRADICT"
+
+
+def test_no_oracle_by_construction():
+    """The investigator's constructor accepts ONLY a worktree root, a
+    client, and a journal — there is no parameter through which oracle
+    text or flight artifacts could enter (pinned structurally)."""
+    import inspect
+    sig = inspect.signature(CentralInvestigator.__init__)
+    params = set(sig.parameters) - {"self"}
+    assert params == {"worktree_root", "client", "journal"}

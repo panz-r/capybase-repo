@@ -43,6 +43,7 @@ promoted to requirement before M15-10).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import urllib.error
@@ -504,3 +505,42 @@ class PacketResult:
         """Key-indexed view (questions without a key are omitted)."""
         return {q.key: o for q, o in zip(self.packet.questions, self.outcomes)
                 if q.key}
+
+
+class CachedClient:
+    """A fingerprint cache OVER a client — the deterministic-replay law.
+
+    M15-8: routine deterministic replays trigger ZERO decision calls.
+    A question whose wire body was asked before (same packet bytes)
+    gets the CACHED answer verbatim. Only OK answers are cached — an
+    error is NEVER sticky (an endpoint that was down may come up; a
+    4xx shape error may be fixed by a version bump). Wraps any client
+    (``ask`` delegates; ``ready``/``endpoint`` pass through).
+    """
+
+    def __init__(self, inner: SystemOneClient) -> None:
+        self.inner = inner
+        self._cache: dict[str, DecisionOutcome] = {}
+        self.wire_calls = 0
+        self.cache_hits = 0
+
+    @property
+    def ready(self) -> bool:
+        return self.inner.ready
+
+    def endpoint(self) -> str:
+        return self.inner.endpoint()
+
+    def ask(self, question: DecisionQuestion) -> DecisionOutcome:
+        key = hashlib.sha256(json.dumps(
+            question.to_body(model=self.inner.config.model),
+            sort_keys=True).encode("utf-8")).hexdigest()
+        hit = self._cache.get(key)
+        if hit is not None:
+            self.cache_hits += 1
+            return hit
+        self.wire_calls += 1
+        out = self.inner.ask(question)
+        if out.ok:
+            self._cache[key] = out
+        return out

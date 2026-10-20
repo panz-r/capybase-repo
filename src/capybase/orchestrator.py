@@ -26844,16 +26844,14 @@ class Orchestrator:
             if (retry_count >= 1 and failures
                     and getattr(self.config.features,
                                 "semantic_investigation", False)
-                    and getattr(self, "_m15_cache", None)):
+                    and getattr(self, "_m15_investigator", None)
+                    is not None):
                 try:
-                    from capybase.investigation import (
-                        investigation_seat_revise)
-                    investigation_seat_revise(
+                    self._m15_investigator.revise(
                         unit,
                         [getattr(f, "message", "") or str(f)
                          for f in failures],
-                        cache=self._m15_cache,
-                        journal=self.journal, step=self.step)
+                        step=self.step)
                 except Exception:  # noqa: BLE001 - advisory, never fatal
                     pass
             context = self.context_builder.build(unit)
