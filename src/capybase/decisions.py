@@ -536,6 +536,8 @@ class CachedClient:
                 inner.config.budget_questions_per_session),
             breaker_failures=inner.config.budget_breaker_failures,
             ask_wall_seconds=inner.config.budget_ask_wall_seconds,
+            breaker_cooldown_seconds=(
+                inner.config.budget_breaker_cooldown_seconds),
         )
         self._cache: dict[str, DecisionOutcome] = {}
         self.wire_calls = 0
@@ -566,8 +568,10 @@ class CachedClient:
                 ok=False, error=refusal, question=question)
         self.wire_calls += 1
         out = self.inner.ask(question)
-        self.budget._tick(unit_key, failed=not out.ok,
-                          wall=out.latency_ms / 1000.0)
+        self.budget._tick(
+            unit_key,
+            transport_failed=(outcome_class(out) == OUTCOME_UNINFORMED),
+            wall=out.latency_ms / 1000.0)
         if out.ok:
             self._cache[key] = out
         return out
@@ -645,34 +649,54 @@ class Budget:
     def __init__(self, *, questions_per_unit: int = 8,
                  questions_per_session: int = 200,
                  breaker_failures: int = 5,
-                 ask_wall_seconds: float = 120.0) -> None:
+                 ask_wall_seconds: float = 120.0,
+                 breaker_cooldown_seconds: float = 30.0) -> None:
         self.questions_per_unit = questions_per_unit
         self.questions_per_session = questions_per_session
         self.breaker_failures = breaker_failures
         self.ask_wall_seconds = ask_wall_seconds
+        self.breaker_cooldown_seconds = breaker_cooldown_seconds
         self.session_asks = 0
         self.unit_asks: dict[str, int] = {}
         self.consecutive_failures = 0
         self.breaker_open = False
+        self.breaker_opened_at: float | None = None
         self.wall_spent = 0.0
 
-    def _tick(self, unit_key: str, failed: bool, wall: float) -> None:
+    def _tick(self, unit_key: str, transport_failed: bool,
+              wall: float) -> None:
+        """Account one WIRE ask. Only TRANSPORT-class failures open the
+        breaker — a rejecting endpoint is an answer-quality problem
+        (calibration/REJECTED territory), not an availability problem;
+        it must not trip the availability breaker."""
         self.session_asks += 1
         self.unit_asks[unit_key] = self.unit_asks.get(unit_key, 0) + 1
         self.wall_spent += wall
-        if failed:
+        if transport_failed:
             self.consecutive_failures += 1
             if (self.consecutive_failures >= self.breaker_failures
                     and self.breaker_failures > 0):
                 self.breaker_open = True
+                self.breaker_opened_at = time.monotonic()
         else:
             self.consecutive_failures = 0
             self.breaker_open = False
+            self.breaker_opened_at = None
 
     def refusal(self, unit_key: str) -> str | None:
-        """Why the budget refuses the NEXT question (None = allowed)."""
+        """Why the budget refuses the NEXT question (None = allowed).
+
+        The HALF-OPEN PROBE: a breaker that never allowed another ask
+        could never heal (healing needs a success tick), so a transient
+        outage would kill decisions for the whole session. After the
+        cooldown, ONE ask passes as the probe — success closes the
+        breaker, failure re-arms the cooldown clock.
+        """
         if self.breaker_open:
-            return "budget:circuit_open"
+            elapsed = time.monotonic() - (self.breaker_opened_at or 0.0)
+            if elapsed < self.breaker_cooldown_seconds:
+                return "budget:circuit_open"
+            # cooldown elapsed: this ask is the half-open probe
         if self.session_asks >= self.questions_per_session:
             return "budget:session_questions_exhausted"
         if (unit_key in self.unit_asks

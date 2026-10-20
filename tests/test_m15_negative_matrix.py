@@ -206,3 +206,67 @@ def test_calibration_report_partitions_without_scoring_beliefs():
     assert report["abstention_rate"] == 0.6
     assert "confidence" not in str(report)   # counts answers, not beliefs
     assert calibration_report([]) == {"questions": 0}
+
+
+# --- review fixes (S30-215): the breaker heals (half-open) + transport-only ----
+
+def test_breaker_heals_via_half_open_probe():
+    """A breaker that refused every ask could NEVER heal (healing needs
+    a success tick) — a transient outage would kill decisions for the
+    whole session. After the cooldown ONE ask passes as the probe:
+    success closes the breaker."""
+    class Down:
+        calls = 0
+
+        def __call__(self, url, body, headers, timeout):
+            Down.calls += 1
+            raise TransportError("connection: refused")
+
+    cached = CachedClient(_client(
+        Down(), budget_breaker_failures=2,
+        budget_breaker_cooldown_seconds=0.0))
+    cached.ask(_q(text="a"), unit_key="u")
+    cached.ask(_q(text="b"), unit_key="u")      # breaker opens
+    assert cached.budget.breaker_open
+    out = cached.ask(_q(text="probe"), unit_key="u")
+    assert outcome_class(out) == OUTCOME_UNINFORMED   # the probe went out
+    # swap in a healthy transport: the next probe CLOSES the breaker
+    class Up:
+        def __call__(self, url, body, headers, timeout):
+            return {"choice": "a"}
+    cached.inner._transport = Up()
+    assert cached.ask(_q(text="heal"), unit_key="u").ok
+    assert not cached.budget.breaker_open
+
+
+def test_breaker_reopens_when_the_probe_fails():
+    class Always:
+        def __call__(self, url, body, headers, timeout):
+            raise TransportError("connection: refused")
+
+    cached = CachedClient(_client(
+        Always(), budget_breaker_failures=2,
+        budget_breaker_cooldown_seconds=0.0))
+    cached.ask(_q(text="a"), unit_key="u")
+    cached.ask(_q(text="b"), unit_key="u")
+    assert cached.budget.breaker_open
+    opened_at = cached.budget.breaker_opened_at
+    cached.ask(_q(text="probe"), unit_key="u")  # probe fails
+    assert cached.budget.breaker_open           # still open
+    assert cached.budget.breaker_opened_at >= opened_at  # re-armed
+
+
+def test_rejected_answers_never_trip_the_availability_breaker():
+    """An endpoint that ANSWERS (wrongly) is up: rejections are answer-
+    quality (calibration territory), not availability — the breaker
+    must stay closed no matter how many consecutive rejections."""
+    class Garbage:
+        def __call__(self, url, body, headers, timeout):
+            return {"choice": "not_offered", "confidence": 0.9}
+
+    cached = CachedClient(_client(Garbage(), budget_breaker_failures=2))
+    for i in range(5):
+        out = cached.ask(_q(text=f"q{i}"), unit_key="u")
+        assert outcome_class(out) == OUTCOME_REJECTED
+    assert not cached.budget.breaker_open
+    assert cached.budget.consecutive_failures == 0

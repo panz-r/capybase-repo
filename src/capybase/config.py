@@ -1283,6 +1283,7 @@ class SystemOneConfig(BaseModel):
     budget_questions_per_session: int = 200
     budget_breaker_failures: int = 5
     budget_ask_wall_seconds: float = 120.0
+    budget_breaker_cooldown_seconds: float = 30.0
 
     @property
     def ready(self) -> bool:
