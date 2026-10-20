@@ -556,6 +556,10 @@ def test_screen_caps_options_with_disclosure():
              for i in range(25)]
     loop = InvestigationLoop(None, SearchExpander("."))
     q = loop._screen_question("T", cands, [])
-    assert len(q.options) == InvestigationLoop.SCREEN_OPTION_CAP == 12
+    # the cap governs CANDIDATES; the insufficient answer-mode rides
+    # alongside them (S30-236) — 12 keys + INSUFFICIENT_EVIDENCE
+    cand = [o for o in q.options if o != "INSUFFICIENT_EVIDENCE"]
+    assert len(cand) == InvestigationLoop.SCREEN_OPTION_CAP == 12
+    assert "INSUFFICIENT_EVIDENCE" in q.options
     assert any("25 candidates surfaced" in c for c in q.context)
     assert q.options[0].startswith("src/f0.cpp")

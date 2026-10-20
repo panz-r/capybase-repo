@@ -157,7 +157,15 @@ class SearchExpander:
         rx = (rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
               rf"{re.escape(symbol)}\s*\("
               rf"|\bdef\s+{re.escape(symbol)}\s*\("
-              rf"|\bfn\s+{re.escape(symbol)}\s*\(")
+              rf"|\bfn\s+{re.escape(symbol)}\s*\("
+              # S30-237: declaration shapes WITHOUT a parameter list —
+              # an enum/class head (`enum class MatchMode {`) and a
+              # member/field declaration (`bool heap_based_parser =
+              # false;`) are definition sites too; the member form
+              # REQUIRES the type chunk so assignments never match
+              rf"|\b(?:class|struct|enum|union|interface|trait)\s+"
+              rf"(?:[\w:<>,\s]*::)?{re.escape(symbol)}\b"
+              rf"|^\s*(?:{_RET_TYPE_CHUNK}){re.escape(symbol)}\s*[=;]")
         for path, line, text in self._scan(rx):
             res.hits.append(self._hit(path, line, text, "definition", symbol))
         res.evidence["scan_pattern"] = rx
@@ -256,7 +264,10 @@ class SearchExpander:
         # qualifier, then NAME(params); call statements (lines ending
         # in ";") are excluded — bodies open with "{" or close with "}".
         def_rx = (rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
-                  r"([A-Za-z_]\w*)\s*\(([^)]*)\)")
+                  r"([A-Za-z_]\w*)\s*\(([^)]*)\)"
+                  rf"|\b(?:class|struct|enum|union|interface|trait)\s+"
+                  r"([A-Za-z_]\w*)\b"
+                  rf"|^\s*(?:{_RET_TYPE_CHUNK})([A-Za-z_]\w*)\s*[=;]")
         seen: dict[str, tuple[str, int]] = {}
         for path, line, text in self._scan(def_rx):
             if text.rstrip().endswith(";"):

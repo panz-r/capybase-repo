@@ -13438,15 +13438,20 @@ class Orchestrator:
                 if _inv is not None:
                     try:
                         from capybase.investigation import (
-                            symbol_from_lines)
-                        _sym = symbol_from_lines(
+                            seed_from_lines)
+                        _reason = str(e.get("reason") or "")
+                        _seed = seed_from_lines(
                             list(e.get("replayed") or ())
-                            + list(e.get("current") or ()))
-                        if _sym:
+                            + list(e.get("current") or ()),
+                            source="residual_note", path=e["path"],
+                            related=_reason)
+                        if _seed is not None:
                             _inv.offer_seed(
-                                e["path"], _sym,
+                                e["path"], _seed.spelling,
                                 source="patch_map_residual",
-                                note=str(e.get("reason") or ""))
+                                note=_reason,
+                                role=_seed.syntactic_role,
+                                related_unresolved=_reason)
                     except Exception:  # noqa: BLE001 - advisory
                         pass
         except Exception as exc:  # noqa: BLE001 — fail-open, always
@@ -24171,12 +24176,17 @@ class Orchestrator:
             _inv15 = getattr(self, "_m15_investigator", None)
             if _inv15 is not None:
                 try:
-                    from capybase.investigation import symbol_from_lines
-                    _asym = symbol_from_lines([_arity_note])
-                    if _asym:
+                    from capybase.investigation import seed_from_lines
+                    _aseed = seed_from_lines(
+                        [_arity_note], source="arity_note", path=path,
+                        related="arity mismatch in the composed buffer")
+                    if _aseed is not None:
                         _inv15.offer_seed(
-                            path, _asym, source="arity_pair",
-                            note="arity mismatch in the composed buffer")
+                            path, _aseed.spelling, source="arity_pair",
+                            note="arity mismatch in the composed buffer",
+                            role=_aseed.syntactic_role,
+                            related_unresolved=(
+                                "arity mismatch in the composed buffer"))
                 except Exception:  # noqa: BLE001 - advisory
                     pass
         # Pass the previously-accepted candidate as seed_candidate so the

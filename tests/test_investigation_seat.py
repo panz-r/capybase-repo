@@ -73,11 +73,21 @@ def test_seed_symbol_takes_the_replayed_definition():
     assert _seed_symbol(_unit_with_move()) == "Transform"
 
 
-def test_seed_skips_call_statements_and_underscores():
+def test_seed_roles_member_calls_seed_weakly_short_names_reject():
+    """S30-234's law change, pinned: a member call (`f.Transform(t);`)
+    now seeds WEAKLY (role member_access — the critique's table: a
+    member call is an investigateable relationship; the old blanket
+    `;`-skip blinded the extractor to constructor declarations too).
+    Bare short names and keyword lines still reject outright."""
+    from capybase.investigation import (
+        ROLE_MEMBER_ACCESS, _unit_seed)
     u = _Unit(replayed=_Side("  f.Transform(t);\n"),
               current=_Side("void real_def(int x) {\n}\n"))
-    assert _seed_symbol(u) == "real_def"
+    seed = _unit_seed(u)
+    assert seed is not None and seed.spelling == "Transform"
+    assert seed.syntactic_role == ROLE_MEMBER_ACCESS
     assert _seed_symbol(_Unit(replayed=_Side("x;"))) == ""
+    assert _seed_symbol(_Unit(replayed=_Side("for (int i = 0; i < n; i++) {"))) == ""
 
 
 # --- the seat ------------------------------------------------------------------

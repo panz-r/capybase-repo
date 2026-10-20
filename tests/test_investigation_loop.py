@@ -90,7 +90,7 @@ def test_none_match_expands_and_rescreens_to_the_moved_entity(repo):
                     if "src/new/passes.cpp" in o:
                         return {"choice": o}
                 return {"choice": NONE_OF_THE_ABOVE}
-            return {"choice": "moved_to_object"}
+            return {"choice": "SCAN_TREE_DEFINITIONS"}
 
     dyn = Dynamic([])
     loop = InvestigationLoop(_client(dyn), SearchExpander(repo))
@@ -214,6 +214,6 @@ def test_no_candidates_never_asks_an_empty_options_screen(repo):
     assert res.decisions_ok == 1 and res.decisions_failed == 0
     # exactly ONE question went out — the strategy question, never a screen
     assert len(transport.questions) == 1
-    assert "search strategy" in (
+    assert "retrieval action" in (
         transport.questions[0].get("questions", {}).get("q", {}).get(
             "instructions", ""))

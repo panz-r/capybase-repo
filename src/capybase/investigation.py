@@ -102,6 +102,10 @@ class InvestigationResult:
     decisions_failed: int = 0
     notes: list[str] = field(default_factory=list)
     graph: HypothesisGraph = field(default_factory=HypothesisGraph)
+    #: S30-235's IDENTITY outcome: (repo_path, line) of the symbol's
+    #: unchanged definition — set when the gate closes the question
+    #: deterministically (zero asks, no MOVED_TO claim, no registry)
+    identity_site: tuple[str, int] | None = None
 
     @property
     def decision_guided(self) -> bool:
@@ -145,12 +149,24 @@ class InvestigationLoop:
         # starved; state carried nothing and criteria were
         # self-referential).
         context = [self.PURPOSE_FRAMING] + list(context_lines[:11])
+        # S30-237: non-vendored candidates first (stable within each
+        # group — deterministic scan order preserved); a vendored hit
+        # is offered only when the cap leaves it room
+        candidates = sorted(candidates,
+                            key=lambda c: _is_vendored(c.repo_path))
         keys = [f"{c.repo_path}:{c.line}" for c in candidates]
         descriptions = {
             f"{c.repo_path}:{c.line}": (
                 f"{_site_marker(c.repo_path)} {c.repo_path}:{c.line}: "
                 f"{c.line_text[:150]}")
             for c in candidates}
+        # S30-236: NONE and uncertainty are DIFFERENT answers with
+        # different consequences — "demonstrably not the successor"
+        # (a grounded rejection; the candidate never returns) versus
+        # "the evidence cannot decide" (no rejection; acquisition)
+        descriptions[VERDICT_INSUFFICIENT_EVIDENCE] = (
+            "the provided evidence cannot decide which candidate is "
+            "the evolved form")
         if len(keys) > self.SCREEN_OPTION_CAP:
             context.append(
                 f"NOTE: {len(keys)} candidates surfaced; the list "
@@ -161,39 +177,58 @@ class InvestigationLoop:
         return DecisionQuestion(
             text=(f"Which candidate is the evolved form of "
                   f"{symbol!r}? Answer with the option key verbatim; "
-                  f"choose the none option when no candidate matches."),
-            options=keys,
+                  f"choose the none option only when a candidate is "
+                  f"demonstrably not the evolved form, or the "
+                  f"insufficient option when the evidence cannot "
+                  f"decide."),
+            options=keys + [VERDICT_INSUFFICIENT_EVIDENCE],
             criteria_descriptions=descriptions,
             context=context,
             allow_none=True, kind="choice", version=QUESTION_VERSION,
         )
 
-    #: Plain-language descriptions for the strategies — the decision
-    #: model does not know our internal vocabulary.
-    STRATEGY_DESCRIPTIONS = {
-        "moved_to_object": (
-            "the symbol now lives on a different class/owner — scan "
-            "for its definition anywhere in the tree"),
-        "signature_compatible": (
-            "the symbol was renamed with slight drift — scan for "
-            "near-name definitions (edit distance <= 2)"),
-        "wrapper": (
-            "a wrapper now wraps the old form — scan for calls of the "
-            "symbol inside other bodies"),
-        "distributed": (
-            "the logic was distributed — scan for methods on the same "
-            "receiver data"),
-        "removed": (
-            "the symbol may be gone — verify whether any occurrence "
-            "remains anywhere"),
-        "receiver_ownership": (
-            "the receiver changed owner — scan for the declaration "
-            "lines of the variables calling the symbol"),
-        "original_callers": (
+    #: S30-237: THE RETRIEVAL-ACTION VOCABULARY — the strategy
+    #: question's options are EXECUTABLE ACTIONS, one kind only (the
+    #: critique: the old list mixed evolution hypotheses with
+    #: retrieval actions and a filter criterion — a small decision
+    #: model cannot compare mixed kinds). Display key <-> the expander
+    #: strategy it runs; hypothesis-style options live ONLY in the
+    #: claim layer.
+    ACTION_FOR_STRATEGY = {
+        "moved_to_object": "SCAN_TREE_DEFINITIONS",
+        "signature_compatible": "SCAN_NEAR_NAMES",
+        "wrapper": "SCAN_CALLS_IN_BODIES",
+        "original_callers": "LIST_OLD_CALL_SITES",
+        "receiver_ownership": "SCAN_RECEIVER_DECLARATIONS",
+        "distributed": "SCAN_SAME_DATA_METHODS",
+        "removed": "VERIFY_ABSENCE",
+    }
+    STRATEGY_FOR_ACTION = {v: k for k, v in ACTION_FOR_STRATEGY.items()}
+    ACTION_DESCRIPTIONS = {
+        "SCAN_TREE_DEFINITIONS": (
+            "retrieve every definition of the symbol anywhere in the "
+            "tree, under any owner"),
+        "SCAN_NEAR_NAMES": (
+            "retrieve near-name definitions (edit distance <= 2) — "
+            "the rename-with-drift shape"),
+        "SCAN_CALLS_IN_BODIES": (
+            "retrieve calls of the symbol inside other bodies — the "
+            "adapter/wrapper shape"),
+        "LIST_OLD_CALL_SITES": (
             "list the old form's remaining call sites — the migration "
             "to-do list"),
+        "SCAN_RECEIVER_DECLARATIONS": (
+            "retrieve the declaration lines of the variables calling "
+            "the symbol"),
+        "SCAN_SAME_DATA_METHODS": (
+            "retrieve methods operating on the same receiver data"),
+        "VERIFY_ABSENCE": (
+            "verify whether any occurrence of the symbol remains "
+            "anywhere"),
         STOP_INVESTIGATING: (
-            "further search cannot help — stop and report honestly"),
+            "no retrieval can help — stop and report honestly"),
+        VERDICT_INSUFFICIENT_EVIDENCE: (
+            "the evidence cannot decide which retrieval would help"),
     }
 
     def _strategy_question(self, symbol: str, tried: list[str],
@@ -206,8 +241,10 @@ class InvestigationLoop:
         # keys already rejected as the evolved form (the strongest
         # signal for NOT re-picking a strategy whose shape was shown
         # and declined).
-        remaining = [s for s in EXPANSION_STRATEGIES if s not in tried]
-        options = remaining + [STOP_INVESTIGATING]
+        remaining = [self.ACTION_FOR_STRATEGY[s]
+                     for s in EXPANSION_STRATEGIES if s not in tried]
+        options = (remaining + [STOP_INVESTIGATING]
+                   + [VERDICT_INSUFFICIENT_EVIDENCE])
         context = ([self.PURPOSE_FRAMING]
                    + list(context_lines or [])[:11])
         if rejected:
@@ -215,16 +252,51 @@ class InvestigationLoop:
             context.append(
                 f"already rejected as the evolved form "
                 f"({len(rejected)} site(s)): {', '.join(keep)}")
-        context.append(f"already tried: {', '.join(tried) or 'none'}")
+        tried_names = [self.ACTION_FOR_STRATEGY.get(t, t)
+                       for t in tried]
+        context.append(
+            f"retrievals already run: {', '.join(tried_names) or 'none'}")
         return DecisionQuestion(
-            text=(f"No candidate matched {symbol!r}. Which bounded search "
-                  f"strategy should expand the candidate set next?"),
+            text=(f"No candidate matched {symbol!r}. Which retrieval "
+                  f"action would best help establish what happened to "
+                  f"it? Each action runs deterministically and its "
+                  f"findings become the next evidence."),
             options=options,
             criteria_descriptions={
-                s: self.STRATEGY_DESCRIPTIONS.get(
-                    s, self.STRATEGY_DESCRIPTIONS[STOP_INVESTIGATING]
-                    if s == STOP_INVESTIGATING else s)
-                for s in options},
+                a: self.ACTION_DESCRIPTIONS.get(a, a) for a in options},
+            context=context,
+            allow_none=False, kind="choice", version=QUESTION_VERSION,
+        )
+
+    def _acquisition_question(self, seed, tried_actions: list[str],
+                              context_lines: list[str] | None = None,
+                              ) -> DecisionQuestion:
+        """S30-237: the EXPRESSION-ANCHORED first question — not
+        "which candidate is the evolved form" (there is no definition
+        seed to evolve) but "which retrieval would best help establish
+        what happened", options exclusively the role's executable
+        actions. The chosen action runs deterministically; only with
+        its findings in hand does a relationship question fire."""
+        actions = [a for a in ROLE_ACTIONS.get(
+            seed.syntactic_role, ()) if a not in tried_actions]
+        options = actions + [STOP_INVESTIGATING,
+                             VERDICT_INSUFFICIENT_EVIDENCE]
+        context = ([self.PURPOSE_FRAMING]
+                   + list(context_lines or [])[:11])
+        context.append(
+            f"retrievals already run: "
+            f"{', '.join(tried_actions) or 'none'}")
+        role_phrase = _ROLE_PHRASES.get(seed.syntactic_role, "an use")
+        return DecisionQuestion(
+            text=(f"The replayed change uses {seed.spelling!r} as "
+                  f"{role_phrase} and the region does not apply "
+                  f"cleanly. Which retrieval action would best help "
+                  f"establish what happened to it in the current "
+                  f"tree? The action runs deterministically and its "
+                  f"findings become the evidence."),
+            options=options,
+            criteria_descriptions={
+                a: self.ACTION_DESCRIPTIONS.get(a, a) for a in options},
             context=context,
             allow_none=False, kind="choice", version=QUESTION_VERSION,
         )
@@ -262,6 +334,7 @@ class InvestigationLoop:
                     *, subject_path: str,
                     max_rounds: int = MAX_ROUNDS_DEFAULT,
                     context_lines: list[str] | None = None,
+                    base_text: str = "",
                     ) -> InvestigationResult:
         res = InvestigationResult()
         candidates = list(initial)
@@ -269,6 +342,24 @@ class InvestigationLoop:
         tried: list[str] = []
         rejected: list[str] = []
         context = list(context_lines or [])
+
+        # 0) S30-235's IDENTITY GATE (deterministic, BEFORE any ask —
+        #    identifying a definition never establishes a move): when
+        #    the symbol's own side already carries the candidates'
+        #    signatures (the base side is the FULL FILE for real
+        #    units), there is NO evolution question to ask. Compose
+        #    the identity result: zero SystemOne asks, no MOVED_TO
+        #    claim, no registry entry — the honest brief is that the
+        #    symbol is unchanged and the conflict is elsewhere.
+        if initial and base_text:
+            site = _identity_site(symbol, initial, base_text)
+            if site is not None:
+                res.identity_site = site
+                res.rounds_used = 0
+                res.notes.append(
+                    f"identity: {symbol!r} is unchanged (defined at "
+                    f"{site[0]}:{site[1]}) — no evolution question")
+                return res
 
         for round_no in range(1, max_rounds + 1):
             res.rounds_used = round_no
@@ -289,6 +380,13 @@ class InvestigationLoop:
                         res.notes.append(
                             f"round {round_no}: NONE_MATCH (not termination)")
                         rejected.extend(texts)
+                    elif (out.answer.choice
+                          == VERDICT_INSUFFICIENT_EVIDENCE):
+                        # cannot decide is NOT a rejection — the
+                        # candidates stay live; acquisition continues
+                        res.notes.append(
+                            f"round {round_no}: evidence cannot decide "
+                            "(no candidate rejected)")
                     else:
                         if out.answer.choice in texts:
                             chosen = candidates[
@@ -301,8 +399,20 @@ class InvestigationLoop:
                             # SUPPORTED composes as today; CONTRADICTED
                             # composes INSUFFICIENT and blocks the
                             # registry; INSUFFICIENT composes doubt).
-                            verdict = self._confirm_choice(
-                                subject_path, symbol, chosen, context)
+                            # S30-236: STAGE 2 ONLY WITH NEW EVIDENCE
+                            # — a second vote is not corroboration.
+                            # The M15-4 probes run deterministically
+                            # between the pick and the confirmation;
+                            # their findings ARE the confirmation's
+                            # new evidence, and with none the second
+                            # ask is skipped (the claim stands on the
+                            # screen's evidence alone).
+                            probe_lines = self._probe_evidence(
+                                symbol, chosen)
+                            verdict = (self._confirm_choice(
+                                subject_path, symbol, chosen, context,
+                                extra_evidence=probe_lines)
+                                if probe_lines else None)
                             if verdict == VERDICT_CONTRADICTED:
                                 chosen.chosen_by = DECISION_CONTRADICTED
                             elif verdict == VERDICT_SUPPORTED:
@@ -342,8 +452,14 @@ class InvestigationLoop:
                     res.notes.append(
                         f"round {round_no}: decision chose honest stop")
                     break
-                if choice in EXPANSION_STRATEGIES:
-                    strategy = choice
+                if choice == VERDICT_INSUFFICIENT_EVIDENCE:
+                    # cannot decide which retrieval — the deterministic
+                    # order is the honest fallback, no strategy rejected
+                    res.notes.append(
+                        f"round {round_no}: evidence cannot decide the "
+                        "retrieval (deterministic order continues)")
+                else:
+                    strategy = self.STRATEGY_FOR_ACTION.get(choice)
             if strategy is None:
                 if not strat_out.ok:
                     res.decisions_failed += 1
@@ -453,9 +569,48 @@ class InvestigationLoop:
         res.graph.add(EvolutionHypothesis(claims,
                      label=f"correspondence:{symbol}"))
 
+    def _probe_evidence(self, symbol: str,
+                        chosen: Correspondence) -> list[str]:
+        """The deterministic pre-confirmation probes (S30-236 — the
+        M15-4 observation layer's first production caller): migrated
+        callers of the evolved form, and the old-form sites still
+        remaining. Findings render as evidence lines; an empty list
+        means NO new evidence and the confirmation is skipped."""
+        out: list[str] = []
+        try:
+            from capybase.observation import (
+                OBS_COUNT_OLD_SITES_REMAINING,
+                OBS_FIND_MIGRATED_CALLERS, Observer)
+            obs = Observer(self.expander)
+            evolved = chosen.evolved_symbol or symbol
+            r1 = obs.observe(OBS_FIND_MIGRATED_CALLERS, symbol=symbol,
+                             evolved_symbol=evolved,
+                             evolved_path=chosen.repo_path)
+            for hit in (r1.found or [])[:3]:
+                loc = hit.get("repo_path") or hit.get("path") or ""
+                ln = hit.get("line") or ""
+                text = (hit.get("line_text") or "")[:110]
+                out.append(f"probe find_migrated_callers: {loc}:{ln}: "
+                           f"{text}")
+            r2 = obs.observe(OBS_COUNT_OLD_SITES_REMAINING, symbol=symbol)
+            site = (chosen.repo_path, chosen.line)
+            others = [h for h in (r2.found or [])
+                      if (h.get("repo_path"), h.get("line")) != site]
+            # the chosen definition itself is not NEW evidence — the
+            # screen already showed it; only OTHER old-form sites are
+            if others:
+                out.append(f"probe count_old_sites_remaining: "
+                           f"{len(others)} other old-form site(s) "
+                           "remain")
+        except Exception:  # noqa: BLE001 - probes are best-effort
+            return out
+        return out
+
     def _confirm_choice(self, subject_path: str, symbol: str,
                         chosen: Correspondence,
-                        context_lines: list[str]) -> str | None:
+                        context_lines: list[str],
+                        extra_evidence: list[str] | None = None,
+                        ) -> str | None:
         """C5: the post-choice claim confirmation (one ask, client
         ready only). Returns the verdict string or None (no ask)."""
         if not self._decide or self.client is None:
@@ -476,8 +631,10 @@ class InvestigationLoop:
                     region = [l.strip() for l in fl[lo:hi] if l.strip()]
             except Exception:  # noqa: BLE001 - best-effort evidence
                 region = []
-            evidence = region[:6] + [
-                c for c in (context_lines or []) if "REPLAYED" in c][:2]
+            evidence = (region[:6] + list(extra_evidence or [])
+                        + [c for c in (context_lines or [])
+                           if "SOURCE AFTER" in c
+                           or "REPLAYED" in c][:2])
             claim = ComponentClaim(
                 subject=SourceAnchor(repo_path=subject_path,
                                      symbol=symbol),
@@ -571,29 +728,302 @@ _SEED_DEF_RX = re.compile(
     rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
     r"([A-Za-z_]\w*)\s*\(([^)]*)\)")
 
+# --- S30-234: THE TYPED SEED — syntactic roles, not "anything vaguely
+# --- declaration-shaped" -------------------------------------------------------
+#
+# The trial exhibits caught the class: a `for (` loop line became the
+# symbol `for` (a keyword, never an entity), a constructor declaration
+# was invisible (its `;` terminator), and member chains / qualified
+# references — the shapes the era-drift conflicts are actually ABOUT —
+# had no seed path at all. A seed now carries a ROLE, and the role
+# decides what investigation (if any) the shape can support.
+
+#: Language-keyword stoplist (the conservative C/C++/Rust/Python
+#: union): a keyword is never an entity seed. `assert` rides along —
+#: an `assert(...)` line seeds nothing either.
+KEYWORD_STOPLIST = frozenset({
+    "for", "if", "else", "while", "switch", "case", "default", "do",
+    "return", "goto", "break", "continue", "throw", "catch", "try",
+    "except", "finally", "new", "delete", "sizeof", "typeof",
+    "instanceof", "def", "fn", "class", "struct", "enum", "union",
+    "interface", "namespace", "using", "typedef", "template",
+    "operator", "implicit", "explicit", "pub", "unsafe", "match",
+    "loop", "await", "async", "yield", "with", "lambda", "assert",
+    "static_assert", "constexpr", "noexcept", "override", "virtual",
+    "static", "const", "let", "var", "val", "mut", "impl", "trait",
+    "where", "as", "in", "is", "not", "and", "or", "self", "this",
+})
+
+#: The syntactic roles a seed can carry. The STRONG roles (definition,
+#: qualified_reference, constructor_init) assert a specific
+#: relationship shape; member_access and call are WEAK — usable, but
+#: the T3 gates decide whether they earn questions.
+ROLE_DEFINITION = "definition"
+ROLE_QUALIFIED_REFERENCE = "qualified_reference"
+ROLE_CONSTRUCTOR_INIT = "constructor_init"
+ROLE_MEMBER_ACCESS = "member_access"
+ROLE_CALL = "call"
+
+
+@dataclass
+class SymbolSeed:
+    """One typed investigation seed (S30-234): a spelling PLUS the
+    syntactic role that decides what the seed can support. A seed
+    without a meaningful role declines; a role without an unresolved
+    anchor declines at the T3 gates."""
+    spelling: str
+    syntactic_role: str
+    #: where the seed was extracted from (unit side / signature /
+    #: residual note); the enum is informal but pinned by tests
+    source: str = "unit_replayed"
+    #: the unit path / file the region belongs to
+    source_region: str = ""
+    #: the enclosing scope when known (structural layer)
+    enclosing_scope: str = ""
+    #: the residual reason / failure signal that ties this seed to an
+    #: unresolved problem, when the seed came from one
+    related_unresolved: str = ""
+    #: for qualified references: the MEMBER being referenced
+    #: (MatchMode::BUILD_PARSE_RESULT -> BUILD_PARSE_RESULT)
+    member: str = ""
+
+
+# the classifier's building blocks (conservative lexical — no parser;
+# layered on the boundary-safe return-type chunk)
+_RX_QUALIFIED = re.compile(r"\b([A-Za-z_]\w*(?:<[^>]*>)?)::([A-Za-z_]\w*)")
+#: member chains — EVERY .name / ->name segment (a plain findall of
+#: `word.name` loses the chain's tail to non-overlapping matches:
+#: `transformer.options.heap_based_parser` would yield only `options`)
+_RX_MEMBER = re.compile(r"(?:\.|->)([A-Za-z_]\w*)")
+_RX_DECL = re.compile(  # `Type name(args);` — the constructor-init shape
+    rf"^(?:{_RET_TYPE_CHUNK})(?:[\w:<>,\s]*::)?"
+    r"([A-Za-z_]\w*)\s*\(([^)]*)\)\s*;")
+_RX_KEYWORD_DEF = re.compile(  # `def name(` / `fn name(` / `class Name(`
+    r"^(?:def|fn|class|struct|enum|union|interface|trait|impl)\s+"
+    r"([A-Za-z_]\w*)")
+#: a leading word that makes the rest of the line an EXPRESSION, not a
+#: declaration (`return foo(x);` is a call under return)
+_RX_EXPR_LEAD = re.compile(
+    r"^(?:return|throw|await|yield|case|goto|else)\b")
+
+
+def classify_line(line: str) -> SymbolSeed | None:
+    """One line -> one typed seed (or None). Conservative lexical
+    classification; the FIRST matching shape wins in this order:
+
+    1. keyword-prefixed definition (`class EmptySlot(`, `def name(`)
+    2. definition-shaped with a body (`void Owner::name(...) {` and
+       the bare `name(...) {` forms) — the definition shape wins over
+       the qualified-reference reading of the same line
+    3. qualified reference (`MatchMode::BUILD_PARSE_RESULT`) — the
+       QUALIFIER is the entity
+    4. constructor declaration (`Type name(args);`) — the TYPE is the
+       entity
+    5. member access (`transformer.options.heap_based_parser`) — the
+       final member is the entity; assignment LHS members do not seed
+    6. bare call (`foo(x);` / `foo(x)`) — weak, last resort
+
+    A candidate spelling in the keyword stoplist is a rejection (a
+    loop is not an entity); an ` = `-assignment's left-hand member
+    access is skipped (writing a member is not an unresolved use).
+    """
+    s = (line or "").strip()
+    if not s:
+        return None
+
+    def ok(name: str, role: str) -> SymbolSeed | None:
+        if not name or len(name) <= 2 or name in KEYWORD_STOPLIST:
+            return None
+        return SymbolSeed(spelling=name, syntactic_role=role)
+
+    # 1) keyword-prefixed definitions
+    m = _RX_KEYWORD_DEF.match(s)
+    if m:
+        return ok(m.group(1), ROLE_DEFINITION)
+    # 2) the definition shape (multi-word returns, qualifiers, and the
+    #    boundary-safe chunk all live in _SEED_DEF_RX); a trailing `;`
+    #    is shape 4's and a trailing `,` is a call/data-list entry
+    #    (shape 6) — a multi-line def HEAD cut mid-params lands there
+    #    too, as the weak role, honestly
+    if (not s.endswith(";") and not s.endswith(",")
+            and not _RX_EXPR_LEAD.match(s)):
+        m = _SEED_DEF_RX.match(s)
+        if m:
+            seed = ok(m.group(1).split("::")[-1], ROLE_DEFINITION)
+            if seed:
+                return seed
+    # 3) qualified references — the qualifier is the searchable entity
+    m = _RX_QUALIFIED.search(s)
+    if m:
+        seed = ok(m.group(1), ROLE_QUALIFIED_REFERENCE)
+        if seed:
+            seed.member = m.group(2)
+            return seed
+    # 4) constructor declarations: return-type + name + params + `;`
+    m = _RX_DECL.match(s)
+    if m:
+        m2 = _SEED_DEF_RX.match(s)
+        if m2:
+            # the TYPE is the chunk the def-regex consumed as its
+            # return-type prefix — re-extract it as the entity
+            typ = _RET_TYPE_PREFIX(s)
+            if typ:
+                seed = ok(typ, ROLE_CONSTRUCTOR_INIT)
+                if seed:
+                    return seed
+    # 5) member access — the final segment of the chain; skip the
+    #    assignment-LHS shape (`params.can_be_null = ...` writes)
+    m = _RX_MEMBER.findall(s)
+    if m:
+        eq = s.find("=")
+        for name in reversed(m):
+            if eq >= 0:
+                hit = s.find(name)
+                if 0 <= hit < eq:
+                    continue  # the member being WRITTEN, not read
+            seed = ok(name, ROLE_MEMBER_ACCESS)
+            if seed:
+                return seed
+    # 6) a bare call (weak): def-shaped even with the `;` — `foo(a);`
+    if not _RX_EXPR_LEAD.match(s):
+        m = re.match(rf"^(?:[\w:<>,\s]*::)?([A-Za-z_]\w*)\s*\(", s)
+        if m:
+            return ok(m.group(1).split("::")[-1], ROLE_CALL)
+    return None
+
+
+def _RET_TYPE_PREFIX(line: str) -> str:
+    """The return-type chunk a def-shape match consumed (the tokens
+    before the final whitespace ahead of the name) — used to recover
+    the TYPE of a constructor declaration."""
+    m = re.match(rf"({_RET_TYPE_CHUNK})", (line or "").strip())
+    if not m:
+        return ""
+    return m.group(1).strip().rstrip("*& \t")
+
+
+def _norm_code_line(line: str) -> str:
+    """Whitespace-collapsed line form (the identity comparison's
+    normalizer — indentation and spacing drift must not masquerade
+    as evolution)."""
+    return " ".join((line or "").split())
+
+
+def _identity_site(symbol: str, candidates, base_text: str):
+    """S30-235's identity check: EVERY candidate's definition line is
+    already present (normalized) in the unit's base side — the FULL
+    FILE for real units — and the symbol occurs there. Returns the
+    first candidate's site; None whenever any candidate is NEW (a new
+    signature means evolution is possible and the question is real)."""
+    base_lines = {_norm_code_line(l)
+                  for l in (base_text or "").splitlines() if l.strip()}
+    bare = symbol.split("::")[-1]
+    if not any(bare in l for l in base_lines):
+        return None
+    hit = None
+    for c in candidates:
+        norm = _norm_code_line(getattr(c, "line_text", "") or "")
+        if not norm or norm not in base_lines:
+            return None
+        if hit is None:
+            hit = (c.repo_path, c.line)
+    return hit
+
+
+#: S30-237: the roles whose investigation STARTS from the unresolved
+#: EXPRESSION, not from a definition seed — the critique's finding:
+#: "the current no_seed result means Capybase cannot begin an
+#: investigation unless it finds the kind of symbol its extractor
+#: already knows how to search for"
+_ANCHORED_ROLES = frozenset({
+    ROLE_MEMBER_ACCESS, ROLE_QUALIFIED_REFERENCE})
+
+#: each anchored role's retrieval actions, in deterministic order
+ROLE_ACTIONS: dict[str, tuple[str, ...]] = {
+    ROLE_MEMBER_ACCESS: (
+        "SCAN_TREE_DEFINITIONS", "SCAN_CALLS_IN_BODIES",
+        "SCAN_SAME_DATA_METHODS", "SCAN_RECEIVER_DECLARATIONS",
+        "VERIFY_ABSENCE"),
+    ROLE_QUALIFIED_REFERENCE: ("SCAN_TREE_DEFINITIONS", "VERIFY_ABSENCE"),
+}
+
+#: the plain-language phrase for a role (the acquisition question's
+#: subject line)
+_ROLE_PHRASES = {
+    ROLE_MEMBER_ACCESS: "a member access",
+    ROLE_QUALIFIED_REFERENCE: "a qualified reference",
+    ROLE_CONSTRUCTOR_INIT: "a constructor initialization",
+    ROLE_CALL: "a call",
+    ROLE_DEFINITION: "a definition",
+}
+
+
+def uncertainty_phrase(seed, symbol: str) -> str:
+    """The role-specific statement of WHAT is uncertain (the
+    actionability gate's second question — never 'find the evolved
+    form of an arbitrary token')."""
+    role = seed.syntactic_role if seed is not None else ""
+    if role == ROLE_QUALIFIED_REFERENCE:
+        return (f"uncertainty: whether {symbol!r} still declares this "
+                "member with this shape in the current tree")
+    if role == ROLE_CONSTRUCTOR_INIT:
+        return (f"uncertainty: whether the type {symbol!r} still exists "
+                "with this constructor shape in the current tree")
+    if role == ROLE_MEMBER_ACCESS:
+        return (f"uncertainty: whether the member {symbol!r} still exists "
+                "on its receiver in the current tree")
+    return (f"uncertainty: where the evolved definition of {symbol!r} "
+            "lives (its owner or signature may have changed)")
+
+
+def seed_from_lines(lines, *, source: str = "unit_replayed",
+                    path: str = "", related: str = "") -> SymbolSeed | None:
+    """The first classifiable seed in a region's lines (S30-234's
+    typed replacement for the bare symbol_from_lines callers that
+    need the role)."""
+    for raw in lines or ():
+        seed = classify_line(raw or "")
+        if seed is not None:
+            seed.source = source
+            seed.source_region = path
+            seed.related_unresolved = related
+            return seed
+    return None
+
+
+def _unit_seed(unit) -> SymbolSeed | None:
+    """The unit's TYPED seed (S30-234). Priority: the structural
+    layer's ENCLOSING_SYMBOL (computed for the whole file — present
+    even when the unit is a body fragment with no definition head of
+    its own; role definition), then the first classifiable line in
+    the unit's sides (the REPLAYED side leads: it is the incoming
+    evolution). A keyword-shaped line classifies to None — `for` is
+    not an entity."""
+    enc = (getattr(unit, "enclosing_symbol", None) or "").strip()
+    path = getattr(unit, "path", "") or ""
+    if enc:
+        return SymbolSeed(spelling=enc.split("::")[-1].strip(),
+                          syntactic_role=ROLE_DEFINITION,
+                          source="structural_enclosing",
+                          source_region=path,
+                          enclosing_scope=enc)
+    for side_name in ("replayed", "current"):
+        side = getattr(unit, side_name, None)
+        text = getattr(side, "text", "") or ""
+        seed = seed_from_lines(
+            text.splitlines(),
+            source=f"unit_{side_name}", path=path)
+        if seed is not None:
+            return seed
+    return None
+
 
 def _seed_symbol(unit) -> str:
-    """The unit's seed symbol, or ''. Priority: the structural layer's
-    ENCLOSING_SYMBOL (computed for the whole file — present even when
-    the unit is a body fragment with no definition head of its own),
-    then the first definition-shaped line in the unit's sides (the
-    REPLAYED side leads: it is the incoming evolution). Call statements
-    (trailing ';') are not seeds. Qualified names seed by their LAST
-    segment (the scanners match bare definitions)."""
-    enc = (getattr(unit, "enclosing_symbol", None) or "").strip()
-    if enc:
-        return enc.split("::")[-1].strip()
-    for side in (getattr(unit, "replayed", None),
-                 getattr(unit, "current", None)):
-        text = getattr(side, "text", "") or ""
-        for line in text.splitlines():
-            s = line.strip()
-            if s.endswith(";"):
-                continue
-            m = _SEED_DEF_RX.match(s)
-            if m and m.group(1) and len(m.group(1)) > 2:
-                return m.group(1).split("::")[-1]
-    return ""
+    """The unit's seed spelling, or '' (the typed path is
+    :func:`_unit_seed`; this stays as the string face for the
+    standalone seat and the existing pins)."""
+    seed = _unit_seed(unit)
+    return seed.spelling if seed is not None else ""
 
 
 def investigation_seat(unit, worktree_root: str,
@@ -767,22 +1197,38 @@ def _seat_decline(journal, reason: str, path: str,
 
 # --- M15-8: the CENTRALIZED investigator ----------------------------------------
 
-def _seed_symbol_v2(unit) -> str:
-    """Multi-source seed (the S30-206 finding): the structural layer's
-    enclosing_symbol, then structural_metadata's enclosing_node_
-    signature, then the sides' first definition head. Qualified names
-    seed by their bare segment; call statements are not seeds."""
+def _unit_seed_v2(unit) -> SymbolSeed | None:
+    """The multi-source TYPED seed (S30-206's finding, S30-234's
+    typing): the structural layer's enclosing_symbol, then
+    structural_metadata's enclosing_node_signature (the mid-token
+    split's origin — now the boundary-safe chunk), then the sides'
+    first classifiable line. Keywords reject everywhere."""
     enc = (getattr(unit, "enclosing_symbol", None) or "").strip()
+    path = getattr(unit, "path", "") or ""
     if enc:
-        return enc.split("::")[-1].strip()
+        return SymbolSeed(spelling=enc.split("::")[-1].strip(),
+                          syntactic_role=ROLE_DEFINITION,
+                          source="structural_enclosing",
+                          source_region=path, enclosing_scope=enc)
     meta = getattr(unit, "structural_metadata", None) or {}
     sig = (meta.get("enclosing_node_signature") or "").strip()
     if sig:
         m = re.match(rf"\s*(?:{_RET_TYPE_CHUNK})?"
                      r"(?:[\w:<>,\s]*::)?([A-Za-z_]\w*)\s*\(", sig)
         if m and m.group(1) and len(m.group(1)) > 2:
-            return m.group(1).split("::")[-1]
-    return _seed_symbol(unit)
+            name = m.group(1).split("::")[-1]
+            if name not in KEYWORD_STOPLIST:
+                return SymbolSeed(
+                    spelling=name, syntactic_role=ROLE_DEFINITION,
+                    source="structural_signature", source_region=path,
+                    enclosing_scope=sig)
+    return _unit_seed(unit)
+
+
+def _seed_symbol_v2(unit) -> str:
+    """The v2 seed SPELLING, or '' (typed face: _unit_seed_v2)."""
+    seed = _unit_seed_v2(unit)
+    return seed.spelling if seed is not None else ""
 
 
 class CentralInvestigator:
@@ -829,9 +1275,13 @@ class CentralInvestigator:
         self.investigations = 0
 
     def offer_seed(self, path: str, symbol: str, *,
-                   source: str, note: str = "") -> None:
+                   source: str, note: str = "",
+                   role: str = "", related_unresolved: str = "") -> None:
         """A structural signal (a patch_map residual, an arity pair)
-        offers a seed for a path. Idempotent per (symbol, source)."""
+        offers a seed for a path. Idempotent per (symbol, source).
+        S30-234: the offer is TYPED — the role and the unresolved
+        context ride the entry (the note was dead data before; it is
+        now the related_unresolved the T3 gates read)."""
         if not path or not symbol:
             return
         entries = self.seed_queue.setdefault(path, [])
@@ -839,7 +1289,8 @@ class CentralInvestigator:
                for e in entries):
             return
         entries.append({"symbol": symbol, "source": source,
-                        "note": note})
+                        "note": note, "role": role,
+                        "related_unresolved": related_unresolved or note})
 
     def _queued_seed(self, path: str) -> str:
         """The first offered symbol for a path ('' when none)."""
@@ -848,6 +1299,105 @@ class CentralInvestigator:
                 return e["symbol"]
         return ""
 
+    def _anchored_initial(self, loop, seed, context_lines, unit,
+                          unit_id, step, base_text: str = ""):
+        """S30-237: the anchored start. Returns (correspondences,
+        identity_site, note): qualified references get the
+        DETERMINISTIC pre-search first — when the qualifier's
+        declaration exists AND the referenced member is present in
+        its region AND (when a base exists) the whole reference
+        already resolved in base, the question closes with ZERO asks
+        (the identity tuple); otherwise the found declaration sites
+        become the screen's candidates. The other anchored role asks
+        ONE acquisition question (decision mode) or runs the role's
+        actions in deterministic order (B-mode), the first action
+        with findings supplying the candidates."""
+        symbol = seed.spelling
+        role = seed.syntactic_role
+        if role == ROLE_QUALIFIED_REFERENCE:
+            try:
+                hits = loop.expander.expand("moved_to_object",
+                                            symbol).hits
+            except Exception:  # noqa: BLE001 - best-effort
+                hits = []
+            if hits:
+                h0 = hits[0]
+                site = (h0.anchor.repo_path, h0.anchor.line or 1)
+                member = getattr(seed, "member", "")
+                if member:
+                    region_ok = base_ok = False
+                    try:
+                        f = (loop.expander.root
+                             / h0.anchor.repo_path)
+                        if f.is_file():
+                            fl = f.read_text(
+                                encoding="utf-8",
+                                errors="replace").split("\n")
+                            lo = max(0, (h0.anchor.line or 1) - 12)
+                            hi = min(len(fl), (h0.anchor.line or 1) + 12)
+                            region = "\n".join(fl[lo:hi])
+                            region_ok = bool(re.search(
+                                rf"\b{re.escape(member)}\b", region))
+                    except Exception:  # noqa: BLE001 - best-effort
+                        region_ok = False
+                    base_ok = (not base_text) or bool(
+                        re.search(rf"\b{re.escape(member)}\b",
+                                  base_text))
+                    if region_ok and base_ok:
+                        return ([], site,
+                                f"{symbol}::{member} resolves "
+                                f"unchanged")
+                return [Correspondence(
+                    symbol=symbol, repo_path=h.anchor.repo_path,
+                    line=h.anchor.line or 1, line_text=h.line_text,
+                    chosen_by=DETERMINISTIC,
+                    evolved_symbol=h.anchor.symbol) for h in hits]
+        actions = list(ROLE_ACTIONS.get(role, ()))
+        tried: list[str] = []
+        for _ in range(2):  # bounded: two acquisition rounds
+            action = None
+            if loop._decide and actions:
+                out = loop._ask(loop._acquisition_question(
+                    seed, tried, context_lines))
+                if out.ok and out.answer is not None:
+                    choice = out.answer.choice
+                    if choice == STOP_INVESTIGATING:
+                        self._decline(unit, unit_id,
+                                      "anchored:honest_stop", step)
+                        return [], None, "honest stop"
+                    if (choice != VERDICT_INSUFFICIENT_EVIDENCE
+                            and choice in actions):
+                        action = choice
+            if action is None:
+                if not actions:
+                    break
+                action = actions[0]  # the deterministic order
+            tried.append(action)
+            actions.remove(action)
+            strategy = InvestigationLoop.STRATEGY_FOR_ACTION.get(action)
+            if strategy is None:
+                continue
+            try:
+                hits = loop.expander.expand(strategy, symbol).hits
+            except Exception:  # noqa: BLE001 - best-effort
+                hits = []
+            if hits:
+                return ([Correspondence(
+                    symbol=symbol, repo_path=h.anchor.repo_path,
+                    line=h.anchor.line or 1, line_text=h.line_text,
+                    chosen_by=DETERMINISTIC, strategy=strategy,
+                    evolved_symbol=h.anchor.symbol) for h in hits],
+                        None, "")
+        return [], None, ""
+
+    def _queued_seed_entry(self, path: str) -> dict | None:
+        """The first offered TYPED entry for a path (the role and the
+        unresolved context ride it; None when the queue is empty)."""
+        for e in self.seed_queue.get(path, ()):
+            if e.get("symbol"):
+                return e
+        return None
+
     # --- the seat ---------------------------------------------------------
     def brief_for(self, unit, *, step: int | None = None) -> str:
         unit_id = (getattr(unit, "unit_id", None)
@@ -855,7 +1405,25 @@ class CentralInvestigator:
         if unit_id is not None and unit_id in self.unit_states:
             return self.unit_states[unit_id].brief
         subject_path = getattr(unit, "path", "") or ""
-        symbol = _seed_symbol_v2(unit) or self._queued_seed(subject_path)
+        # S30-234: the TYPED seed — the unit's own first, the offered
+        # queue entry second (the role and the unresolved context ride
+        # both; the spelling drives today's flow, the role drives the
+        # T3/T5 gates)
+        seed = _unit_seed_v2(unit)
+        if seed is not None:
+            seed.source_region = seed.source_region or subject_path
+        else:
+            entry = self._queued_seed_entry(subject_path)
+            if entry is not None:
+                seed = SymbolSeed(
+                    spelling=entry["symbol"],
+                    syntactic_role=entry.get("role") or "",
+                    source=entry.get("source") or "queue",
+                    source_region=subject_path,
+                    related_unresolved=(
+                        entry.get("related_unresolved")
+                        or entry.get("note") or ""))
+        symbol = seed.spelling if seed is not None else ""
         if not symbol or not subject_path:
             # NOT memoized: a decline is queue-sensitive (a later
             # offer_seed on this path must be able to answer it), and
@@ -863,6 +1431,35 @@ class CentralInvestigator:
             self._decline(unit, unit_id, "no_seed" if not symbol
                           else "no_path", step)
             return ""
+        # S30-235's ACTIONABILITY GATE — the four deterministic
+        # questions BEFORE any ask. (a) THE UNRESOLVED ANCHOR: a real
+        # conflict unit (marker span), a queued residual's reason, or
+        # a recent failure signal on this path; a seed with none of
+        # them is an arbitrary token and declines. (b) THE
+        # UNCERTAINTY: stated role-specifically (never "find the
+        # evolved form of an arbitrary token"). (c) THE CONSEQUENCE:
+        # the identity gate is its strongest instance (a deterministic
+        # outcome and zero asks); otherwise the brief changes the
+        # resolve prompt. (d) THE EVIDENCE SURFACE: candidates, or
+        # signals, or a residual — checked below, ahead of the loop.
+        # the offer's SOURCE is itself anchor provenance: every
+        # production offer comes from an unresolved artifact (a
+        # patch-map residual, an arity mismatch), even when a legacy
+        # caller passed no note
+        _ANCHORING_SOURCES = frozenset({
+            "patch_map_residual", "arity_pair"})
+        anchor = ((seed.related_unresolved or "")
+                  or (self.recent_signals.get(subject_path) and
+                      "recent failure evidence" or "")
+                  or (getattr(unit, "marker_span", None) is not None
+                      and "conflict marker block" or "")
+                  or ((seed.source in _ANCHORING_SOURCES)
+                      and f"{seed.source} signal" or ""))
+        if not anchor:
+            self._decline(unit, unit_id, "gate:no_unresolved_anchor",
+                          step)
+            return ""
+        uncertainty = uncertainty_phrase(seed, symbol)
         cached_branch = False
         chosen = self.registry.get(symbol)
         if chosen is not None:
@@ -877,16 +1474,71 @@ class CentralInvestigator:
             loop = InvestigationLoop(
                 self.client, SearchExpander(self.worktree_root),
                 unit_key=unit_id or "session")
+            anchored_identity = None
+            if (seed is not None
+                    and seed.syntactic_role in _ANCHORED_ROLES):
+                # the expression-anchored start: acquisition FIRST,
+                # relationship question only with findings in hand
+                initial, anchored_identity, anchored_note = (
+                    self._anchored_initial(
+                        loop, seed,
+                        [uncertainty] + _unit_evidence_lines(
+                            unit, symbol, unresolved=(
+                                seed.related_unresolved or "")),
+                        unit, unit_id, step,
+                        base_text=(getattr(
+                            getattr(unit, "base", None), "text", "")
+                            or "")))
+                if anchored_identity is not None:
+                    res = InvestigationResult()
+                    res.identity_site = anchored_identity
+                    res.notes.append(
+                        f"identity: {anchored_note} ({anchored_identity[0]}"
+                        f":{anchored_identity[1]}) — zero asks")
+                    self.investigations += 1
+                    brief = (f"advisory: the investigation found "
+                             f"{anchored_note} (at "
+                             f"{anchored_identity[0]}:"
+                             f"{anchored_identity[1]}); the conflict "
+                             "is not an evolution of this reference.")
+                    self._journal_event(
+                        step, subject_path, symbol, res,
+                        cached=False, brief_rendered=True, seed=seed,
+                        gate={"anchor": anchor,
+                              "uncertainty": uncertainty})
+                    state = SeatState(graph=self.graph, strategy=None,
+                                       brief=brief)
+                    if unit_id is not None:
+                        self.unit_states[unit_id] = state
+                    return brief
+                if not initial:
+                    self._decline(unit, unit_id,
+                                  "anchored:no_evidence", step)
+                    return ""
+            else:
+                initial = loop.initial_candidates(symbol)
+            signals = self.recent_signals.get(subject_path, [])
+            if not initial and not signals and not (
+                    seed.related_unresolved):
+                # (d) with nothing to screen, no signal to explain and
+                # no residual grounding the seed, no answer can change
+                # what the resolver knows
+                self._decline(unit, unit_id, "gate:no_evidence_surface",
+                              step)
+                return ""
             try:
                 res = loop.investigate(
-                    symbol, loop.initial_candidates(symbol),
+                    symbol, initial,
                     subject_path=subject_path,
                     context_lines=(
-                        _unit_evidence_lines(unit, symbol)
+                        [uncertainty]
+                        + _unit_evidence_lines(unit, symbol)
                         + [f"recent failure evidence:\n{s}"
-                           for s in self.recent_signals.get(
-                               subject_path, [])[:3]]),
-                    max_rounds=2)
+                           for s in signals[:3]]),
+                    max_rounds=2,
+                    base_text=(getattr(
+                        getattr(unit, "base", None), "text", "")
+                        or ""))
             except Exception as exc:  # noqa: BLE001 - fail-open
                 self._decline(unit, unit_id,
                               f"investigation_fault:{type(exc).__name__}",
@@ -902,6 +1554,23 @@ class CentralInvestigator:
                 self._compose(subject_path, symbol, c)
         strategy = None
         brief = ""
+        if res.identity_site is not None:
+            # the identity gate closed the question deterministically:
+            # the honest advisory is that the symbol is UNCHANGED and
+            # the conflict is elsewhere — never a MOVED_TO story
+            brief = (f"advisory: the investigation found {symbol!r} "
+                     f"unchanged (defined at {res.identity_site[0]}:"
+                     f"{res.identity_site[1]}); the conflict is not an "
+                     "evolution of this symbol.")
+            self._journal_event(step, subject_path, symbol, res,
+                                cached=cached_branch,
+                                brief_rendered=True, seed=seed,
+                                gate={"anchor": anchor,
+                                      "uncertainty": uncertainty})
+            state = SeatState(graph=self.graph, strategy=None, brief=brief)
+            if unit_id is not None:
+                self.unit_states[unit_id] = state
+            return brief
         try:
             from capybase.repair_strategy import (
                 STRATEGY_UNKNOWN, synthesize_from_graph)
@@ -913,7 +1582,9 @@ class CentralInvestigator:
             strategy, brief = None, ""
         self._journal_event(step, subject_path, symbol, res,
                             cached=cached_branch,
-                            brief_rendered=bool(brief))
+                            brief_rendered=bool(brief), seed=seed,
+                            gate={"anchor": anchor,
+                                  "uncertainty": uncertainty})
         state = SeatState(graph=self.graph, strategy=strategy, brief=brief)
         if unit_id is not None:
             self.unit_states[unit_id] = state
@@ -951,7 +1622,8 @@ class CentralInvestigator:
                 pass
 
     def _journal_event(self, step, subject_path, symbol, res, *,
-                       cached, brief_rendered=False):
+                       cached, brief_rendered=False, seed=None,
+                       gate: dict | None = None):
         if self.journal is None:
             return
         try:
@@ -960,6 +1632,12 @@ class CentralInvestigator:
                 res.correspondences]
             self.journal.emit("semantic_investigation", {
                 "symbol": symbol,
+                "seed_role": (seed.syntactic_role if seed is not None
+                              else None),
+                "seed_source": (seed.source if seed is not None else None),
+                "gate": (gate or {}),
+                "identity_site": (list(res.identity_site)
+                                  if res.identity_site else None),
                 "mode": ("decision" if (self.client is not None
                                         and self.client.ready)
                          else "b_mode"),
@@ -1134,10 +1812,17 @@ def _attach_brief_advisory(prompt: str, brief: str,
     return prompt + block
 
 
-def _unit_evidence_lines(unit, symbol: str = "") -> list[str]:
-    """The unit's own evidence for the question STATE (S30-226: the
-    decision model had NOTHING — now it sees the file, the language,
-    and the three sides' heads, verbatim, bounded to the cap)."""
+def _unit_evidence_lines(unit, symbol: str = "",
+                         unresolved: str = "") -> list[str]:
+    """The unit's relationship-specific evidence for the question
+    STATE (S30-226 gave the model something; S30-236 makes it
+    RELEVANT): only side spans CONTAINING the seed ride — an excerpt
+    the symbol never touches is filler, and filler forces the model
+    to invent relationships. Sides are versioned by their role in the
+    replay (SOURCE BEFORE / TARGET / SOURCE AFTER), and the state
+    closes with the UNRESOLVED line — what actually diverged. When no
+    side contains the symbol (a structural seed), the replayed head
+    rides, honestly tagged — never silence, never unrelated filler."""
     lines = []
     path = getattr(unit, "path", None)
     if path:
@@ -1146,27 +1831,35 @@ def _unit_evidence_lines(unit, symbol: str = "") -> list[str]:
     if lang:
         lines.append(f"language: {lang}")
     bare = (symbol.split("::")[-1] if symbol else "")
-    for side_name in ("base", "current", "replayed"):
+    sides = (("base", "SOURCE BEFORE"), ("current", "TARGET"),
+             ("replayed", "SOURCE AFTER"))
+    shown_any = False
+    for side_name, label in sides:
         side = getattr(unit, side_name, None)
         text = (getattr(side, "text", "") or "").strip()
         if not text:
             continue
         all_lines = text.split("\n")
-        # C3: when the symbol occurs BEYOND the head, send the ±2
-        # window around its first occurrence instead — the head may
-        # not contain the discriminating fragment on large conflicts.
-        window = None
-        if bare:
-            for i, ln in enumerate(all_lines):
-                if bare in ln:
-                    if i >= 3:
-                        lo, hi = max(0, i - 2), min(len(all_lines), i + 3)
-                        window = "\n".join(all_lines[lo:hi])
-                    break
-        shown = window or "\n".join(all_lines[:3])
-        tag = "window" if window else "head"
-        lines.append(f"{side_name.upper()} side ({tag}):\n{shown}")
-    return lines[:12]
+        first = next((i for i, ln in enumerate(all_lines)
+                      if bare and bare in ln), None)
+        if first is None:
+            continue  # this side never touches the symbol — not filler
+        lo, hi = max(0, first - 2), min(len(all_lines), first + 3)
+        lines.append(f"{label} (window around the {bare!r} occurrence):\n"
+                     + "\n".join(all_lines[lo:hi]))
+        shown_any = True
+    if not shown_any:
+        repl = (getattr(getattr(unit, "replayed", None), "text", "")
+                or "").strip()
+        if repl:
+            lines.append("SOURCE AFTER (no symbol occurrence; head "
+                         "shown):\n" + "\n".join(repl.split("\n")[:3]))
+    if unresolved:
+        lines.append(f"unresolved: {unresolved}")
+    elif path:
+        lines.append("unresolved: the replayed change does not apply "
+                     "cleanly to the evolved region")
+    return lines[:13]
 
 
 class _SyntheticSeedUnit:
@@ -1190,23 +1883,34 @@ class _NS:
 
 
 def symbol_from_lines(lines) -> str:
-    """The first definition-shaped symbol in a region's lines (the
-    F1b extractor for residual/arity text). Uses the FIXED def regex
-    (whitespace-bounded return-type chunk)."""
-    for raw in lines or ():
-        s = (raw or "").strip()
-        if not s or s.endswith(";"):
-            continue
-        m = _SEED_DEF_RX.match(s)
-        if m and m.group(1) and len(m.group(1)) > 2:
-            return m.group(1).split("::")[-1]
-    return ""
+    """The first seed SPELLING in a region's lines (the F1b extractor
+    for residual/arity text). S30-234: the extraction is the typed
+    classifier — keywords reject, roles classify — and this stays as
+    the string face. Definition-shaped lines still lead (the
+    classifier's shape order); a `;` no longer blinds the extractor
+    to constructor declarations."""
+    seed = seed_from_lines(lines, source="region_lines")
+    return seed.spelling if seed is not None else ""
+
+
+def _is_vendored(repo_path: str) -> bool:
+    """S30-237: vendored/bundled code — third_party/, vendor/,
+    external/ path segments. Vendor code is not prohibited, but it
+    must not surface as a candidate merely because an unrelated token
+    matched (the jemalloc-for-a-parser-loop exhibit)."""
+    segs = set((repo_path or "").lower().replace("\\", "/").split("/"))
+    return bool(segs & {"third_party", "vendor", "vendored",
+                        "external", "externals"})
 
 
 def _site_marker(repo_path: str) -> str:
     """C4: the candidate's file class — a header candidate matching
     the replayed signature is stronger evidence; the model could not
-    see file class before."""
+    see file class before. S30-237: vendored code is MARKED (the
+    jemalloc class dies by disclosure and ordering, not by
+    prohibition)."""
+    if _is_vendored(repo_path):
+        return "[vendored]"
     p = (repo_path or "").lower()
     if p.endswith((".h", ".hpp", ".hh")):
         return "[header]"

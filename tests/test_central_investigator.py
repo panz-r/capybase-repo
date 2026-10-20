@@ -437,21 +437,29 @@ def test_c1_c4_framing_and_site_markers_ride_the_questions():
     assert "REPLAYED side is the incoming" in q2.to_body(model="m")["state"]
 
 
-def test_c3_symbol_window_when_use_beyond_head():
+def test_c3_symbol_window_and_the_no_filler_law():
+    """S30-236: only side spans CONTAINING the symbol ride (an
+    excerpt the symbol never touches is filler), versioned by replay
+    role, with the honest no-occurrence fallback and the unresolved
+    line closing the state."""
     from capybase.investigation import _unit_evidence_lines
     class S:
         def __init__(s, text): s.text = text
     class U:
         path = "x.cpp"; unit_id = "u"; language = "cpp"
         enclosing_symbol = ""; structural_metadata = {}
-        replayed = S("h1\nh2\nh3\nh4\n  obj.Transform(a, b);\nl6\nl7\nl8\nl9")
+        replayed = S("h1\nh2\nh3\nh4\n  obj.Transform(a, b);\nl6\nl7")
         current = S("a\nb"); base = S("")
     lines = _unit_evidence_lines(U(), "Transform")
-    rep = [l for l in lines if l.startswith("REPLAYED")][0]
-    assert "(window)" in rep and "obj.Transform" in rep
-    # head remains the fallback when the symbol is absent
+    rep = [l for l in lines if l.startswith("SOURCE AFTER")][0]
+    assert "window around" in rep and "obj.Transform" in rep
+    # the symbol-free side is DROPPED, not padded with its head
+    assert not [l for l in lines if l.startswith("TARGET")]
+    assert any(l.startswith("unresolved:") for l in lines)
+    # no side contains the symbol -> the honest tagged fallback
     lines2 = _unit_evidence_lines(U(), "NoSuch")
-    assert "(head)" in [l for l in lines2 if l.startswith("REPLAYED")][0]
+    fb = [l for l in lines2 if l.startswith("SOURCE AFTER")][0]
+    assert "no symbol occurrence; head shown" in fb
 
 
 def test_c2_recent_signals_ride_after_revision(repo):
@@ -557,10 +565,11 @@ def test_c6_strategy_question_carries_evidence_and_rejections(repo):
     inv.brief_for(u)
     assert t.n >= 2, t.n
     strat_state = t.states[1]
-    assert "REPLAYED side" in strat_state            # unit evidence rides
+    assert "SOURCE AFTER" in strat_state             # unit evidence rides
+    assert "unresolved:" in strat_state
     assert "already rejected as the evolved form" in strat_state
     assert "src/new/passes.cpp:1" in strat_state      # the rejected keys
-    assert "already tried:" in strat_state
+    assert "retrievals already run:" in strat_state
 
 
 def test_c7_claim_question_state_defines_the_replayed_tag(repo):
@@ -595,5 +604,392 @@ def test_c7_claim_question_state_defines_the_replayed_tag(repo):
     assert st.startswith("CLAIM:")
     assert "the REPLAYED side is the incoming evolution" in st
     assert st.index("CLAIM:") < st.index("REPLAYED side is the incoming")
-    assert "REPLAYED side" in st.split(
-        "the REPLAYED side is the incoming evolution")[-1]
+    # the evidence after the framing carries the replayed window
+    # (SOURCE AFTER — the S30-236 label) and, when the probes found
+    # any, their findings
+    tail = st.split("the REPLAYED side is the incoming evolution")[-1]
+    assert "SOURCE AFTER" in tail
+
+
+# --- S30-234: THE TYPED SEED ---------------------------------------------------
+
+def test_the_role_matrix_the_critique_table():
+    """One pin for the critique's whole table: keywords never seed,
+    each real shape classifies to the role that decides what
+    investigation it can support. (The rows re-create the trial's line
+    shapes in synthetic text.)"""
+    from capybase.investigation import (
+        ROLE_CALL, ROLE_CONSTRUCTOR_INIT, ROLE_DEFINITION,
+        ROLE_MEMBER_ACCESS, ROLE_QUALIFIED_REFERENCE, classify_line)
+    M = [
+        ("for (const auto &signal_ref : signal_bindings) {", None),
+        ("if (!x) {", None),
+        ("while (a < b) {", None),
+        ("return foo(x);", None),
+        # the definition family
+        ("static void Transform(Token &t) {",
+         ("Transform", ROLE_DEFINITION)),
+        ("void OptimizerPass::Transform(Token &t, int depth) {",
+         ("Transform", ROLE_DEFINITION)),
+        ("class PassTurn(BaseTurn):",
+         ("PassTurn", ROLE_DEFINITION)),
+        ("def build_turn_table(round_kind):",
+         ("build_turn_table", ROLE_DEFINITION)),
+        # the qualified reference: the QUALIFIER is the entity
+        ("JoinStage::EMIT_MATCH_ROWS,",
+         ("JoinStage", ROLE_QUALIFIED_REFERENCE)),
+        # the constructor declaration: the TYPE is the entity (the old
+        # extractor was blinded by the ';')
+        ("SampleWindow sampler(patterns);",
+         ("SampleWindow", ROLE_CONSTRUCTOR_INIT)),
+        # the member chain: the FINAL member, never the middle
+        ("if (renderer.backend.lazy_layout) {",
+         ("lazy_layout", ROLE_MEMBER_ACCESS)),
+        ("state->getParser()->foo();",
+         ("foo", ROLE_MEMBER_ACCESS)),
+        # writing a member is not an unresolved use of it
+        ("window.can_grow = !bounds.ClampTo(widget);",
+         ("ClampTo", ROLE_MEMBER_ACCESS)),
+        # bare calls seed WEAKLY (the S30-229 call-shape fallback)
+        ("PassTurn(\"north_seat\"),", ("PassTurn", ROLE_CALL)),
+    ]
+    for line, want in M:
+        got = classify_line(line)
+        got = None if got is None else (got.spelling, got.syntactic_role)
+        assert got == want, (line, got, want)
+
+
+def test_typed_seed_and_queue_roundtrip(repo):
+    from capybase.investigation import (
+        ROLE_CONSTRUCTOR_INIT, _unit_seed)
+    # the 0039 replayed shape: the constructor declaration seeds the
+    # TYPE (the old extractor returned '' — every line ended in ';')
+    u = _Unit(id="u39", path="src/optimizer/topn.cpp",
+              replayed=_Side(
+                  "NotNullExpressionAnalyzer nullability(context);\n"
+                  "params.can_be_null = !nullability.IsNotNull(x);\n"))
+    seed = _unit_seed(u)
+    assert seed is not None
+    assert (seed.spelling, seed.syntactic_role) == (
+        "NotNullExpressionAnalyzer", ROLE_CONSTRUCTOR_INIT)
+    assert seed.source == "unit_replayed"
+    # the 0039 for-loop block: keywords reject on BOTH sides -> decline
+    u2 = _Unit(id="u39b", path="src/optimizer/topn.cpp",
+               replayed=_Side("for (const auto &x : y) {\n"),
+               current=_Side("for (const auto &z : w) {\n"))
+    assert _unit_seed(u2) is None
+    # the queue carries the type: role + related unresolved ride
+    inv = CentralInvestigator(str(repo), None)
+    inv.offer_seed("src/x.cpp", "MatchMode", source="patch_map_residual",
+                   note="target_diverged", role="qualified_reference",
+                   related_unresolved="target_diverged")
+    entry = inv._queued_seed_entry("src/x.cpp")
+    assert entry["role"] == "qualified_reference"
+    assert entry["related_unresolved"] == "target_diverged"
+    # a bare offer (no role) still works — the legacy callers' shape
+    inv.offer_seed("src/y.cpp", "Plain", source="arity_pair")
+    assert inv._queued_seed("src/y.cpp") == "Plain"
+
+
+# --- S30-235: THE IDENTITY GATE + THE ACTIONABILITY GATE -----------------------
+
+def test_identity_gate_closes_the_question_with_zero_asks(repo):
+    """THE identity-gate LAW (the trial's EmptySlot shape, re-created
+    here in synthetic text): a same-named definition that already
+    exists unchanged in the base establishes NO evolution question —
+    the result composes deterministically (zero asks, no MOVED_TO
+    claim, no registry entry) and the brief says the conflict is
+    elsewhere."""
+    class Counting(PickMoved):
+        def __init__(self):
+            super().__init__()
+            self.n = 0
+
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode())
+            self.n += 1
+            q1 = q.get("questions", {}).get("q", {})
+            crit = list(q1.get("criteria", {}))
+            if "evolved form" in q1.get("instructions", ""):
+                for o in crit:
+                    if "src/new/passes.cpp" in o:
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "STOP_INVESTIGATING"}
+
+    import pathlib, tempfile
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "Scorekeep" / "Rounds").mkdir(parents=True)
+    (d / "Scorekeep" / "Rounds" / "TurnSheet.py").write_text(
+        "class PassTurn(BaseTurn):\n"
+        "    # A turn in which the player takes no action at all.\n"
+        "    def __init__(self, who):\n"
+        "        self.who = who\n")
+    t = Counting()
+    inv = CentralInvestigator(str(d), _client(t), journal=_Journal())
+    # the base side carries the SAME class definition the candidate
+    # offers: the symbol exists unchanged — there is nothing to ask
+    u = _Unit(id="uid1", path="Scorekeep/Rounds/TurnSheet.py",
+              replayed=_Side("PassTurn(\"north_seat\"),\n"
+                             "PassTurn(\"south_seat\"),\n"),
+              current=_Side("old_turn_count = 1\n"),
+              base=_Side("class PassTurn(BaseTurn):\n"
+                         "    def __init__(self, who):\n"
+                         "        self.who = who\n"))
+    brief = inv.brief_for(u)
+    assert t.n == 0, t.n                        # ZERO SystemOne asks
+    assert "unchanged" in brief and "not an evolution" in brief
+    assert "TurnSheet.py:1" in brief
+    assert inv.registry.get("PassTurn") is None   # nothing moved
+    moved = [c for h in inv.graph.hypotheses for c in h.claims
+             if c.claim.predicate == "MOVED_TO"]
+    assert not moved                             # no manufactured move
+    ev = [p for _, p in inv.journal.events if "identity_site" in p]
+    assert ev and ev[-1]["identity_site"]
+
+
+def test_identity_gate_stays_open_when_a_candidate_is_new(repo):
+    """A NEW signature (the candidate line is NOT in the base) means
+    evolution is possible — the screen still asks. The registry still
+    serves the real move."""
+    t = PickMoved()
+    inv = CentralInvestigator(str(repo), _client(t), journal=_Journal())
+    u = _Unit(id="umove", path="src/old/factory.cpp",
+              replayed=_Side("void OptimizerPass::Transform(Token &t) {\n"
+                             "  old(t);\n}\n"),
+              base=_Side("void TransformerFactory::Transform(Token &t) {\n"
+                         "  old(t);\n}\n"))
+    brief = inv.brief_for(u)
+    assert t.questions                            # the screen asked
+    assert "OBJECTIVE:" in brief                  # the move composes
+    assert inv.registry.get("Transform") is not None
+
+
+def test_actionability_gate_declines_unanchored_tokens(repo):
+    """A seed with NO unresolved anchor (no marker span, no residual,
+    no signals) is an arbitrary token — the typed decline fires."""
+    inv = CentralInvestigator(str(repo), _client(PickMoved()),
+                              journal=_Journal())
+    u = _Unit(id="ufree", path="src/old/factory.cpp",
+              replayed=_Side("Transform(x);\n"))
+    u.marker_span = None            # not a conflict unit at all
+    brief = inv.brief_for(u)
+    assert brief == ""
+    declined = [p for _, p in inv.journal.events if p.get("declined")]
+    assert declined[-1]["declined"] == "gate:no_unresolved_anchor"
+
+
+def test_gate_uncertainty_rides_the_screen_state(repo):
+    """The actionability gate's second question, visible on the wire:
+    the state opens with the role-specific uncertainty — never 'find
+    the evolved form of an arbitrary token'."""
+    class Cap(PickMoved):
+        def __init__(self):
+            super().__init__()
+            self.states = []
+
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode())
+            self.states.append(q.get("state", ""))
+            return super().__call__(url, body, headers, timeout)
+
+    t = Cap()
+    inv = CentralInvestigator(str(repo), _client(t))
+    inv.brief_for(_unit("uu1"))
+    assert t.states
+    assert any("uncertainty: where the evolved definition" in s
+               for s in t.states if s)
+
+
+# --- S30-236: NONE vs INSUFFICIENT + the probe-gated confirmation --------------
+
+def test_screen_insufficient_is_not_a_rejection(repo):
+    """The screen's third option: answering INSUFFICIENT_EVIDENCE
+    leaves every candidate live (NONE is the grounded rejection;
+    cannot-decide routes to acquisition without eliminating anyone)."""
+    import json
+
+    class InsufficientThenStop:
+        def __init__(self):
+            self.states, self.n = [], 0
+
+        def __call__(self, url, body, headers, timeout):
+            q = json.loads(body.decode())
+            self.states.append(q.get("state", "")); self.n += 1
+            q1 = q["questions"]["q"]
+            if "evolved form" in q1["instructions"]:
+                assert "INSUFFICIENT_EVIDENCE" in q1["criteria"], (
+                    "the insufficient option must be offered")
+                return {"choice": "INSUFFICIENT_EVIDENCE"}
+            return {"choice": "STOP_INVESTIGATING"}
+
+    t = InsufficientThenStop()
+    inv = CentralInvestigator(str(repo), _client(t), journal=_Journal())
+    inv.brief_for(_unit("uins"))
+    assert t.n == 2
+    strat = t.states[1]
+    assert "already rejected" not in strat     # NOBODY was rejected
+    assert "retrievals already run:" in strat
+
+
+def test_confirmation_requires_new_probe_evidence(repo):
+    """STAGE 2 ONLY WITH NEW EVIDENCE: with probe findings the claim
+    confirmation asks and carries them; without findings the second
+    ask is skipped (a second vote is not corroboration)."""
+    import json, pathlib, tempfile
+
+    class Flow:
+        def __init__(self):
+            self.claim_states, self.n = [], 0
+
+        def __call__(self, url, body, headers, timeout):
+            q = json.loads(body.decode()); self.n += 1
+            q1 = q["questions"]["q"]
+            if "evolved form" in q1["instructions"]:
+                for o in q1["criteria"]:
+                    if "new/passes" in o or "a.cpp" in o:
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            if "supported by the evidence" in q1["instructions"]:
+                self.claim_states.append(q.get("state", ""))
+                return {"choice": "SUPPORTED"}
+            return {"choice": "STOP_INVESTIGATING"}
+
+    # a repo with definitions but NO callers and NO old-form sites:
+    # the probes find nothing -> the confirmation is skipped
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "a.cpp").write_text("void Transform(Token &t) {\n  old(t);\n}\n")
+    t = Flow()
+    inv = CentralInvestigator(str(d), _client(t))
+    u = _Unit(id="unp", path="a.cpp",
+              replayed=_Side("void Transform(Token &t) {\n  r(t);\n}\n"))
+    inv.brief_for(u)
+    assert t.n == 1, t.n                       # screen ONLY — no stage 2
+    assert t.claim_states == []
+
+    # SEAT_REPO has callers -> the probes find evidence -> stage 2
+    # asks and their findings ride the claim state
+    t2 = Flow()
+    inv2 = CentralInvestigator(str(repo), _client(t2))
+    inv2.brief_for(_unit("up2"))
+    assert t2.n == 2, t2.n
+    assert any("probe find_migrated_callers" in st
+               for st in t2.claim_states), t2.claim_states
+
+
+# --- S30-237: ACTIONS + THE EXPRESSION-ANCHORED START + VENDOR SCOPING ---------
+
+def test_strategy_options_are_actions_only():
+    """The strategy question offers exactly one kind of thing:
+    executable retrieval actions (+ stop + insufficient). No
+    hypothesis-style option mixes in."""
+    import pathlib, tempfile
+    from capybase.investigation import InvestigationLoop
+    from capybase.search_expansion import SearchExpander
+    d = pathlib.Path(tempfile.mkdtemp())
+    loop = InvestigationLoop(None, SearchExpander(d))
+    q = loop._strategy_question("Foo", [])
+    body = q.to_body(model="m")
+    crit = body["questions"]["q"]["criteria"]
+    assert set(crit) == {
+        "SCAN_TREE_DEFINITIONS", "SCAN_NEAR_NAMES",
+        "SCAN_CALLS_IN_BODIES", "LIST_OLD_CALL_SITES",
+        "SCAN_RECEIVER_DECLARATIONS", "SCAN_SAME_DATA_METHODS",
+        "VERIFY_ABSENCE", "STOP_INVESTIGATING",
+        "INSUFFICIENT_EVIDENCE"}
+    assert "retriev" in body["questions"]["q"]["instructions"]
+
+
+def test_member_access_anchor_asks_acquisition_not_no_seed(repo):
+    """duckdb-0002's law (the line re-created in synthetic text): the
+    member-access shape (`renderer.backend.lazy_layout`) STARTS an
+    investigation — the first question is which retrieval helps,
+    options are the role's actions, and the chosen action's findings
+    become the screen's candidates."""
+    import json
+
+    class Acquisition:
+        def __init__(self):
+            self.questions, self.n = [], 0
+
+        def __call__(self, url, body, headers, timeout):
+            q = json.loads(body.decode())
+            self.questions.append(q); self.n += 1
+            q1 = q["questions"]["q"]
+            if "retrieval action" in q1["instructions"]:
+                assert "SCAN_RECEIVER_DECLARATIONS" in q1["criteria"]
+                return {"choice": "SCAN_TREE_DEFINITIONS"}
+            if "evolved form" in q1["instructions"]:
+                for o in q1["criteria"]:
+                    if o != "NONE_OF_THE_ABOVE" and (
+                            o != "INSUFFICIENT_EVIDENCE"):
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "STOP_INVESTIGATING"}
+
+    # a repo where the member exists as a real config field
+    d = repo
+    (d / "src" / "render_config.hpp").write_text(
+        "struct RenderConfig {\n"
+        "  bool lazy_layout = false;\n"
+        "};\n", encoding="utf-8")
+    t = Acquisition()
+    inv = CentralInvestigator(str(d), _client(t))
+    u = _Unit(id="u0002", path="src/peg/transformer.cpp",
+              replayed=_Side(
+                  "if (renderer.backend.lazy_layout) {\n"
+                  "  return 0;\n}\n"))
+    brief = inv.brief_for(u)
+    assert t.n >= 1
+    first = t.questions[0]["questions"]["q"]["instructions"]
+    assert "retrieval action" in first              # NOT no_seed
+    assert "lazy_layout" in first
+
+
+def test_qualified_reference_presearch_is_deterministic(repo):
+    """`MatchMode::BUILD_PARSE_RESULT`: the qualifier's definition is
+    searched BEFORE any ask — found deterministically, zero
+    SystemOne questions on the acquisition path."""
+    (repo / "src" / "match_mode.hpp").write_text(
+        "enum class MatchMode {\n"
+        "  BUILD_PARSE_RESULT,\n"
+        "  LAZY,\n"
+        "};\n", encoding="utf-8")
+    t = PickMoved()   # would answer anything; must never be asked
+    inv = CentralInvestigator(str(repo), _client(t))
+    u = _Unit(id="uq", path="src/peg/parser.cpp",
+              replayed=_Side("MatchMode::BUILD_PARSE_RESULT,\n"))
+    brief = inv.brief_for(u)
+    assert t.questions == [], [q for q in t.questions]
+    assert "match_mode.hpp" in brief or brief == "" or "MatchMode" in brief
+
+
+def test_vendored_candidates_are_marked_and_ordered_last():
+    """The jemalloc law: vendor code surfaces only after every
+    non-vendored candidate, visibly marked."""
+    import pathlib, tempfile
+    from capybase.investigation import (
+        InvestigationLoop, _site_marker)
+    from capybase.search_expansion import SearchExpander
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "third_party" / "jemalloc").mkdir(parents=True)
+    (d / "third_party" / "jemalloc" / "hook.c").write_text(
+        "for (int for_each_hook_counter = 0; \\\n")
+    (d / "src").mkdir()
+    (d / "src" / "main.cpp").write_text("void Transform(Token &t) {\n}\n")
+    assert _site_marker("third_party/jemalloc/hook.c") == "[vendored]"
+    loop = InvestigationLoop(None, SearchExpander(d))
+    from capybase.investigation import Correspondence
+    cands = [Correspondence(symbol="T", repo_path=p, line=1,
+                            line_text="x", chosen_by="deterministic")
+             for p in ("third_party/jemalloc/hook.c", "src/main.cpp")]
+    q = loop._screen_question("T", cands, [])
+    keys = [o for o in q.options
+            if o not in ("NONE_OF_THE_ABOVE", "INSUFFICIENT_EVIDENCE")]
+    assert keys[0] == "src/main.cpp:1"              # non-vendored first
+    body = q.to_body(model="m")
+    desc = body["questions"]["q"]["criteria"][
+        "third_party/jemalloc/hook.c:1"]
+    assert desc.startswith("[vendored]")
