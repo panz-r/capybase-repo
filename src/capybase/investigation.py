@@ -639,16 +639,16 @@ class CentralInvestigator:
                 self.unit_states[unit_id] = SeatState(
                     graph=HypothesisGraph(), strategy=None, brief="")
             return ""
+        cached_branch = False
         chosen = self.registry.get(symbol)
         if chosen is not None:
+            cached_branch = True
             # NEVER RESTART: the registry serves the accumulated
             # correspondence; only the arity composition re-runs (it is
             # per-site deterministic, no decisions).
             self._compose(subject_path, symbol, chosen)
-            hit_res = InvestigationResult()
-            hit_res.correspondences.append(chosen)
-            self._journal_event(step, subject_path, symbol, hit_res,
-                                cached=True)
+            res = InvestigationResult()
+            res.correspondences.append(chosen)
         else:
             loop = InvestigationLoop(self.client,
                                      SearchExpander(self.worktree_root))
@@ -670,8 +670,6 @@ class CentralInvestigator:
                     self.registry[symbol] = c   # only CHOSEN accumulate
                 # every correspondence composes into the SHARED graph
                 self._compose(subject_path, symbol, c)
-            self._journal_event(step, subject_path, symbol, res,
-                                cached=False)
         strategy = None
         brief = ""
         try:
@@ -683,6 +681,9 @@ class CentralInvestigator:
                 brief = render_brief(strategy)
         except Exception:  # noqa: BLE001 - fail-open
             strategy, brief = None, ""
+        self._journal_event(step, subject_path, symbol, res,
+                            cached=cached_branch,
+                            brief_rendered=bool(brief))
         state = SeatState(graph=self.graph, strategy=strategy, brief=brief)
         if unit_id is not None:
             self.unit_states[unit_id] = state
@@ -692,7 +693,17 @@ class CentralInvestigator:
                  chosen: Correspondence) -> None:
         """Compose the correspondence's claims (incl. the deterministic
         arity probe) into the SHARED graph — identical shapes to
-        InvestigationLoop._add_claim, targeted at self.graph."""
+        InvestigationLoop._add_claim, targeted at self.graph. A
+        correspondence already composed (same evolved site) is skipped:
+        the registry serving multiple units must not stack duplicate
+        single-claim hypotheses."""
+        site = (chosen.repo_path, chosen.line)
+        for h in self.graph.hypotheses:
+            for cv in h.claims:
+                if (cv.claim.predicate == "MOVED_TO"
+                        and (cv.claim.obj.repo_path,
+                             cv.claim.obj.line) == site):
+                    return
         loop = InvestigationLoop(self.client,
                                  SearchExpander(self.worktree_root))
         holder = InvestigationResult()
@@ -710,7 +721,7 @@ class CentralInvestigator:
                 pass
 
     def _journal_event(self, step, subject_path, symbol, res, *,
-                       cached):
+                       cached, brief_rendered=False):
         if self.journal is None:
             return
         try:
@@ -733,6 +744,7 @@ class CentralInvestigator:
                 "subject_path": subject_path,
                 "registry_hit": cached,
                 "fabric_records": fabric_records,
+                "brief_rendered": brief_rendered,
             }, step_index=step, path=subject_path)
         except Exception:  # noqa: BLE001
             pass
@@ -759,6 +771,13 @@ class CentralInvestigator:
             attempt_no=len(self.unit_states),
             implicated_identities=implicated)
         revision = revise(self.graph, cx)
+        # THE REGISTRY MUST NOT OUTLIVE A REFUTATION: the never-restart
+        # law serves the registry's correspondence to later units as a
+        # fresh SUPPORTED claim — a refuted correspondence re-entered
+        # that way would UN-REFUTE itself in the shared graph. Drop
+        # every registry entry whose subject re-enters successor search.
+        for reentry in revision.successor_reentry:
+            self.registry.pop(reentry.get("subject"), None)
         state.strategy = revise_strategy(state.strategy, revision,
                                          graph=self.graph)
         state.brief = render_brief(state.strategy)

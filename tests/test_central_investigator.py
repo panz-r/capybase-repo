@@ -206,3 +206,45 @@ def test_no_oracle_by_construction():
     sig = inspect.signature(CentralInvestigator.__init__)
     params = set(sig.parameters) - {"self"}
     assert params == {"worktree_root", "client", "journal"}
+
+
+# --- review fix (S30-213): the registry must not outlive a refutation ----------
+
+def test_refutation_invalidates_the_registry(repo):
+    """The never-restart law must not outlive a refutation: unit A
+    chooses a correspondence, a counterexample refutes it — a LATER
+    unit with the same seed RE-INVESTIGATES (the registry entry was
+    dropped) instead of being served the dead correspondence."""
+    transport = PickMoved()
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), _client(transport),
+                              journal=journal)
+    inv.brief_for(_unit("u1"))
+    assert inv.investigations == 1 and "Transform" in inv.registry
+    rev = inv.revise(
+        _unit("u1"), ["error: 'OptimizerPass::Transform' undeclared here"])
+    assert rev is not None and rev.refuted_any
+    assert "Transform" not in inv.registry   # the dead entry is GONE
+    # a new unit with the same seed re-investigates honestly
+    inv.brief_for(_unit("u3"))
+    assert inv.investigations == 2
+
+
+def test_cached_client_replays_the_same_answer_object():
+    from capybase.decisions import DecisionQuestion
+
+    class Once:
+        calls = 0
+
+        def __call__(self, url, body, headers, timeout):
+            Once.calls += 1
+            return {"choice": "a"}
+
+    cached = CachedClient(_client(Once()))
+    q = DecisionQuestion(text="same", options=["a", "b"])
+    r1 = cached.ask(q)
+    r2 = cached.ask(q)
+    assert r1.ok and r2.ok
+    assert r2 is r1                      # the cached outcome, verbatim
+    assert r1.answer is not None and r1.answer.choice == "a"
+    assert Once.calls == 1
