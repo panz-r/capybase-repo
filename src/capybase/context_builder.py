@@ -10,7 +10,7 @@ context sources can be added without changing the resolver signature.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from capybase.conflict_model import ContextBundle, ConflictUnit, TokenBudget
 from capybase.langs import has_structural_tooling
@@ -39,6 +39,7 @@ class ContextBuilder:
         repair_retriever: "Retriever | None" = None,
         repair_retriever_k: int = 1,
         commit_intent_enabled: bool = False,
+        investigator: "Callable[[ConflictUnit], str] | None" = None,
     ) -> None:
         self.context_lines = context_lines
         self.retriever = retriever
@@ -94,6 +95,7 @@ class ContextBuilder:
         # default; the A/B env gate flips it. Cached per (oid, path) — the
         # sides are iteration-invariant, so the diff is fetched once.
         self.commit_intent_enabled = commit_intent_enabled
+        self.investigator = investigator
         self._commit_intent_cache: dict[tuple[str, str], str] = {}
 
     def build(self, unit: ConflictUnit, budget: TokenBudget | None = None) -> ContextBundle:
@@ -290,6 +292,15 @@ class ContextBuilder:
             obl_parts.append(self.future_obligations_block)
         obligations_text = "\n".join(obl_parts)
         commit_intent_text = self._build_commit_intent_block(unit)
+        # M15-5: the semantic-investigation seat — best-effort by the
+        # same law as every enrichment here (any failure yields "", the
+        # prompt stays unchanged; the orchestrator owns the machinery).
+        investigation_text = ""
+        if self.investigator is not None:
+            try:
+                investigation_text = self.investigator(unit) or ""
+            except Exception:  # noqa: BLE001 - advisory, never fatal
+                investigation_text = ""
         return ContextBundle(
             primary_text=primary,
             side_summaries=side_summaries,
@@ -303,6 +314,7 @@ class ContextBuilder:
             history_context=history_text,
             obligations_context=obligations_text,
             commit_intent_block=commit_intent_text,
+            investigation_brief=investigation_text,
             high_trust_constraints=high_trust_constraints,
             masked_primary=masked_primary,
         )

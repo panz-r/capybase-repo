@@ -24,6 +24,7 @@ accumulated-state law lands there; here the loop is single-purpose.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -135,6 +136,11 @@ class InvestigationLoop:
         out = self.client.ask(q)
         return out
 
+    @property
+    def _decide(self) -> bool:
+        """Decision guidance available (a ready client)."""
+        return self.client is not None and self.client.ready
+
     # --- the loop ------------------------------------------------------------
     def investigate(self, symbol: str,
                     initial: list[Correspondence],
@@ -156,7 +162,7 @@ class InvestigationLoop:
             # straight to strategy selection (asking an empty-options
             # question is a protocol error that would masquerade as a
             # decision failure and wrongly abandon guidance).
-            if self.client.ready and candidates:
+            if self._decide and candidates:
                 out = self._ask(self._screen_question(symbol, candidates,
                                                       context))
                 if out.ok and out.answer is not None:
@@ -187,8 +193,9 @@ class InvestigationLoop:
                         f"({out.error}) — B-mode fallback")
                     return self._b_mode(res, symbol, subject_path,
                                         candidates, tried, round_no, seen)
-            elif not self.client.ready:
-                # B-mode: no decision endpoint configured at all
+            elif not self._decide:
+                # B-mode: no decision endpoint configured at all (or an
+                # explicitly-None client — the seat's deterministic arm)
                 return self._b_mode(res, symbol, subject_path,
                                     candidates, tried, round_no, seen)
 
@@ -361,3 +368,130 @@ def _looks_like_definition(line_text: str, symbol: str) -> bool:
     rx = (rf"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
           rf"{_re.escape(symbol)}\s*\(")
     return bool(_re.match(rx, line_text)) and not line_text.rstrip().endswith(";")
+
+
+# --- the resolve-seat glue (M15-5 first live milestone) -----------------------
+
+#: Definition-shaped symbol extraction for the SEED — the first
+#: definition name in the unit's sides (replayed side first: it is the
+#: incoming evolution). Reuses the expansion layer's shape; repo-origin.
+_SEED_DEF_RX = re.compile(
+    r"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
+    r"([A-Za-z_]\w*)\s*\(([^)]*)\)")
+
+
+def _seed_symbol(unit) -> str:
+    """The unit's seed symbol, or ''. Priority: the structural layer's
+    ENCLOSING_SYMBOL (computed for the whole file — present even when
+    the unit is a body fragment with no definition head of its own),
+    then the first definition-shaped line in the unit's sides (the
+    REPLAYED side leads: it is the incoming evolution). Call statements
+    (trailing ';') are not seeds. Qualified names seed by their LAST
+    segment (the scanners match bare definitions)."""
+    enc = (getattr(unit, "enclosing_symbol", None) or "").strip()
+    if enc:
+        return enc.split("::")[-1].strip()
+    for side in (getattr(unit, "replayed", None),
+                 getattr(unit, "current", None)):
+        text = getattr(side, "text", "") or ""
+        for line in text.splitlines():
+            s = line.strip()
+            if s.endswith(";"):
+                continue
+            m = _SEED_DEF_RX.match(s)
+            if m and m.group(1) and len(m.group(1)) > 2:
+                return m.group(1).split("::")[-1]
+    return ""
+
+
+def investigation_seat(unit, worktree_root: str,
+                       client: SystemOneClient | None = None,
+                       journal=None, *, step: int | None = None,
+                       cache: dict | None = None,
+                       max_rounds: int = 2) -> str:
+    """THE FIRST LIVE MILESTONE SEAT: one investigation per unit, wired
+    by the orchestrator into the ContextBuilder.
+
+    Laws at the seat: (1) ADVISORY ONLY — the return value is rendered
+    prompt data, never an instruction; the landing gates keep all
+    authority. (2) NO ORACLE — the loop sees the WORKTREE and the
+    unit's own sides, nothing else. (3) FAIL-OPEN — any fault yields ""
+    (the prompt is unchanged; the builder's try/except is the outer
+    belt). (4) ONCE PER UNIT — a per-call cache dict memoizes by unit
+    id so retries do not re-run the investigation (the ACCUMULATED-
+    state law lands with M15-8; this is its per-unit seed).
+
+    Returns the rendered brief ("" when no seed, no correspondences,
+    or the strategy is UNKNOWN — an uninformed brief is noise).
+    """
+    unit_id = getattr(unit, "id", None) or id(unit)
+    if cache is not None and unit_id in cache:
+        return cache[unit_id]
+    symbol = _seed_symbol(unit)
+    subject_path = getattr(unit, "path", "") or ""
+    if not symbol or not subject_path:
+        _seat_decline(journal, "no_seed" if not symbol else "no_path",
+                      subject_path, step)
+        if cache is not None:
+            cache[unit_id] = ""
+        return ""
+    try:
+        expander = SearchExpander(worktree_root)
+        loop = InvestigationLoop(client, expander)
+        res = loop.investigate(symbol, [], subject_path=subject_path,
+                               max_rounds=max_rounds)
+    except Exception as exc:  # noqa: BLE001 - fail-open at the seat
+        _seat_decline(journal, f"investigation_fault:{type(exc).__name__}",
+                      subject_path, step)
+        if cache is not None:
+            cache[unit_id] = ""
+        return ""
+    strategy = None
+    try:
+        from capybase.repair_strategy import (
+            STRATEGY_UNKNOWN, synthesize_from_graph)
+        strategy = synthesize_from_graph(res.graph)
+    except Exception:  # noqa: BLE001 - fail-open at the seat
+        strategy = None
+    brief = ""
+    if strategy is not None and strategy.kind != STRATEGY_UNKNOWN:
+        from capybase.repair_strategy import render_brief
+        brief = render_brief(strategy)
+    if journal is not None:
+        try:
+            journal.emit(
+                "semantic_investigation",
+                {"symbol": symbol,
+                 "mode": ("decision" if (client is not None
+                                         and client.ready) else "b_mode"),
+                 "rounds": res.rounds_used,
+                 "decisions_ok": res.decisions_ok,
+                 "decisions_failed": res.decisions_failed,
+                 "strategies_tried": res.strategies_tried,
+                 "correspondences": [
+                     {"repo_path": c.repo_path, "line": c.line,
+                      "chosen_by": c.chosen_by, "strategy": c.strategy}
+                     for c in res.correspondences],
+                 "strategy_kind": strategy.kind if strategy else None,
+                 "brief_rendered": bool(brief),
+                 "subject_path": subject_path},
+                step_index=step, path=subject_path)
+        except Exception:  # noqa: BLE001 - telemetry never fatal
+            pass
+    if cache is not None:
+        cache[unit_id] = brief
+    return brief
+
+
+def _seat_decline(journal, reason: str, path: str,
+                  step: int | None) -> None:
+    """The observability rule: a declining seat must SAY SO — a silent
+    decline is indistinguishable from a broken seat in the field."""
+    if journal is None:
+        return
+    try:
+        journal.emit("semantic_investigation", {
+            "declined": reason, "path": path or None,
+        }, step_index=step, path=path or None)
+    except Exception:  # noqa: BLE001 - telemetry never fatal
+        pass

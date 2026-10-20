@@ -7352,6 +7352,33 @@ class Orchestrator:
                 max_retries=config.memory.repair_retrieval_max_retries,
                 min_score=config.memory.repair_retrieval_min_similarity,
             )
+        # M15-5 first live milestone: the semantic-investigation seat.
+        # Default OFF (config.features.semantic_investigation); when on,
+        # ONE bounded investigation per unit feeds the resolve prompt an
+        # ADVISORY brief (decision-guided when the systemone endpoint is
+        # configured, deterministic B-mode otherwise — the fail-open law;
+        # an unreachable endpoint behaves exactly like an absent one).
+        # The journal event `semantic_investigation` is the audit trail;
+        # the landing gates keep ALL edit authority.
+        investigator = None
+        if getattr(config.features, "semantic_investigation", False):
+            from capybase.decisions import SystemOneClient
+            from capybase.investigation import investigation_seat
+
+            _so_cfg = getattr(config, "systemone", None)
+            _so_client = None
+            if _so_cfg is not None and getattr(_so_cfg, "ready", False):
+                _so_client = SystemOneClient(_so_cfg)
+            self._m15_cache: dict = {}
+
+            def _investigator(unit):
+                return investigation_seat(
+                    unit, str(self.git.repo), _so_client,
+                    journal=getattr(self, "journal", None),
+                    cache=self._m15_cache,
+                )
+
+            investigator = _investigator
         self.context_builder = ContextBuilder(
             config.policy.context_lines,
             retriever=retriever,
@@ -7367,6 +7394,7 @@ class Orchestrator:
             slice_repo_root=str(self.git.repo),
             repair_retriever=repair_retriever,
             commit_intent_enabled=True,
+            investigator=investigator,
         )
         # Semantic entity matching : install a shared
         # embeddings client on the structural adapter so match_entities can run

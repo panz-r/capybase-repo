@@ -1726,6 +1726,11 @@ def _resolve_prompt_parts(
     commit_intent = ""
     if context.commit_intent_block:
         commit_intent = f"{context.commit_intent_block}\n\n"
+    # M15-5 first live milestone: the investigation brief rides the
+    # commit-intent budget section (advisory repo-derived data; trimmed
+    # with it — a bounded brief never displaces the conflict itself).
+    if context.investigation_brief:
+        commit_intent += f"{context.investigation_brief}\n\n"
     intro = (
         "Resolve ONE git merge conflict by merging BOTH sides into one coherent\n"
         "result preserving each side's intent. Be CONCISE: reason in a few sentences,\n"

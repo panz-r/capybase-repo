@@ -1177,6 +1177,15 @@ class FeaturesConfig(BaseModel):
     # metadata (enclosing node, signatures) so context/validators see
     # logical blocks. Default OFF (opt-in; parser availability permitting).
     structural_context: bool = False
+    # M15-5: SystemOne-guided semantic investigation at the resolve
+    # seat — the InvestigationLoop's brief (objective, proposed
+    # adaptation, evidence verbatim, unresolveds) rides the prompt as
+    # ADVISORY data. Default OFF (the A/B/C discipline: C is opt-in;
+    # A/B behavior is byte-identical with this off). Fail-open: an
+    # unreachable decision endpoint degrades the investigation to
+    # deterministic B-mode; a declined investigation leaves the prompt
+    # unchanged.
+    semantic_investigation: bool = False
     # RAG experience replay (few-shot retrieval from past accepted merges).
     # Default ON (sprint-21 golden path); retrieval is inert until the
     # store holds min_examples_for_retrieval examples. Single gate: the old

@@ -1951,6 +1951,17 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # flag remains ONLY for a deliberate, journaled A/B with a re-seeded
     # and freshness-validated store (next sprint's design).
     cfg.features.rag = False
+    # M15-5 first live milestone: the semantic-investigation seat —
+    # OPT-IN via env (the A/B/C discipline: A/B rows stay byte-identical;
+    # C is a deliberate, journaled experiment). Fail-open: with no
+    # systemone endpoint configured the seat runs deterministic B-mode;
+    # the `semantic_investigation` journal event is the audit trail.
+    cfg.features.semantic_investigation = (
+        os.environ.get("CAPYBASE_SEMANTIC_INVESTIGATION", "") == "1")
+    if cfg.features.semantic_investigation:
+        print("!! CAPYBASE_SEMANTIC_INVESTIGATION=1: the M15 resolve-seat "
+              "investigation is ON for this run (advisory briefs; "
+              "landing gates unchanged).")
     if os.environ.get("CAPYBASE_GOLDEN_PATH", "") == "1":
         cfg.features.rag = True
         cfg.memory.store_path = os.environ.get(

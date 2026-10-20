@@ -247,6 +247,14 @@ class ContextBundle(BaseModel):
     # conflict-specific content outranks generic context. Empty when the flag
     # is off, no replayed commit, or the commit's only hunks ARE the conflict.
     commit_intent_block: str = ""
+    # M15-5 first live milestone: the rendered semantic-investigation
+    # brief (objective + proposed adaptation + evidence verbatim +
+    # unresolveds) from the InvestigationLoop over this worktree —
+    # ADVISORY repo-derived data rendered beside the commit-intent
+    # section (same budget section, trimmed with it). Empty when the
+    # feature flag is off, no seed symbol is detectable, or the
+    # investigation declined (fail-open: the prompt is unchanged).
+    investigation_brief: str = ""
     # High-trust deferred comments (Part J2, design §4): invariant-bearing
     # comments (MUST/NEVER/atomic/thread-safe/...) that were masked from the
     # code-resolution model on the first attempt. Revealed as a structured

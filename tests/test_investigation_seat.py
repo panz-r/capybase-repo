@@ -1,0 +1,247 @@
+"""M15-5 FIRST LIVE MILESTONE: the resolve-seat wiring — offline pins.
+
+The seat laws pinned here: FLAG-OFF IS BYTE-IDENTICAL (the A/B/C A/B
+arms), the brief is ADVISORY prompt data rendered beside the
+commit-intent section, one investigation per unit (memoized), the
+journal event carries the audit trail, and every fault degrades to ""
+(the prompt unchanged).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import pytest
+
+from capybase.conflict_model import ContextBundle
+from capybase.context_builder import ContextBuilder
+from capybase.decisions import SystemOneClient
+from capybase.config import SystemOneConfig
+from capybase.investigation import _seed_symbol, investigation_seat
+from capybase.resolution_engine import build_resolve_prompt
+
+
+@dataclass
+class _Side:
+    text: str = ""
+
+
+@dataclass
+class _Unit:
+    path: str = "src/old/factory.cpp"
+    replayed: _Side = field(default_factory=_Side)
+    current: _Side = field(default_factory=_Side)
+    base: _Side = field(default_factory=_Side)
+    id: str = "u1"
+    language: str = "cpp"
+    original_worktree_text: str = ""
+    marker_span: tuple = (0, 2)
+    structural_metadata: dict = field(default_factory=dict)
+    unit_kind: str = "code"
+    enclosing_symbol: str = ""
+
+
+SEAT_REPO = {
+    "src/old/factory.cpp":
+        "void TransformerFactory::Transform(Token &t) {\n  old(t);\n}\n",
+    "src/new/passes.cpp":
+        "void OptimizerPass::Transform(Token &t, int depth) {\n"
+        "  evolve(t, depth);\n}\n",
+    "src/caller/user.cpp":
+        "void run(TransformerFactory &f, Token &t) {\n  f.Transform(t);\n}\n",
+}
+
+
+@pytest.fixture()
+def repo(tmp_path):
+    for rel, text in SEAT_REPO.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def _unit_with_move():
+    return _Unit(replayed=_Side(
+        "void OptimizerPass::Transform(Token &t, int depth) {\n"
+        "  evolve(t, depth);\n}\n"))
+
+
+# --- the seed -----------------------------------------------------------------
+
+def test_seed_symbol_takes_the_replayed_definition():
+    assert _seed_symbol(_unit_with_move()) == "Transform"
+
+
+def test_seed_skips_call_statements_and_underscores():
+    u = _Unit(replayed=_Side("  f.Transform(t);\n"),
+              current=_Side("void real_def(int x) {\n}\n"))
+    assert _seed_symbol(u) == "real_def"
+    assert _seed_symbol(_Unit(replayed=_Side("x;"))) == ""
+
+
+# --- the seat ------------------------------------------------------------------
+
+class _Journal:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, event, payload, **kw):
+        self.events.append((event, payload))
+
+
+def test_seat_b_mode_produces_brief_and_journals(repo):
+    journal = _Journal()
+    brief = investigation_seat(_unit_with_move(), str(repo),
+                               client=None, journal=journal, step=3)
+    # B-mode (no endpoint): the moved definition is surfaced; the
+    # strategy synthesizes from deterministic evidence
+    assert "OBJECTIVE:" in brief
+    assert "src/new/passes.cpp" in brief
+    assert len(journal.events) == 1
+    ev, payload = journal.events[0]
+    assert ev == "semantic_investigation"
+    assert payload["mode"] == "b_mode"
+    assert payload["symbol"] == "Transform"
+    assert payload["strategy_kind"] in ("ADAPT_CALLSITE",
+                                        "COORDINATED_LOCAL_REPAIR",
+                                        "PROPAGATE_SIGNATURE")
+    assert payload["brief_rendered"] is True
+    assert payload["subject_path"] == "src/old/factory.cpp"
+
+
+def test_seat_is_memoized_once_per_unit(repo):
+    calls = {"n": 0}
+
+    class CountingJournal(_Journal):
+        def emit(self, *a, **kw):
+            calls["n"] += 1
+            super().emit(*a, **kw)
+
+    cache: dict = {}
+    j = CountingJournal()
+    u = _unit_with_move()
+    b1 = investigation_seat(u, str(repo), client=None, journal=j,
+                            cache=cache)
+    b2 = investigation_seat(u, str(repo), client=None, journal=j,
+                            cache=cache)
+    assert b1 == b2 and b1 != ""
+    assert calls["n"] == 1  # the second call hit the cache
+
+
+def test_seat_no_seed_returns_empty_with_a_decline_event(repo):
+    """The observability rule: a declining seat SAYS SO (a silent
+    decline is indistinguishable from a broken seat in the field)."""
+    journal = _Journal()
+    brief = investigation_seat(_Unit(replayed=_Side("x;")), str(repo),
+                               journal=journal)
+    assert brief == ""
+    assert len(journal.events) == 1
+    ev, payload = journal.events[0]
+    assert ev == "semantic_investigation"
+    assert payload["declined"] == "no_seed"
+
+
+def test_seat_uses_the_enclosing_symbol_seed_first(repo):
+    u = _Unit(replayed=_Side("  f.Transform(t);\n"))  # no def head
+    u.enclosing_symbol = "Parser::ParseKeyword"
+    journal = _Journal()
+    brief = investigation_seat(u, str(repo), journal=journal)
+    ev = journal.events[0][1]
+    assert ev["symbol"] == "ParseKeyword"  # bare segment seeds the scan
+
+
+def test_seat_decision_mode_uses_the_client(repo):
+    class PickMoved:
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode("utf-8"))
+            if "evolved form" in q["question"]:
+                import glob as _g
+                for o in q["options"]:
+                    if "src/new/passes.cpp" in o:
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "moved_to_object"}
+
+    client = SystemOneClient(
+        SystemOneConfig(base_url="http://d:1/v1", model="decision",
+                        retry_attempts=1), transport=PickMoved())
+    journal = _Journal()
+    brief = investigation_seat(_unit_with_move(), str(repo), client=client,
+                              journal=journal)
+    assert "OBJECTIVE:" in brief
+    assert journal.events[0][1]["mode"] == "decision"
+    assert journal.events[0][1]["decisions_ok"] >= 2
+
+
+def test_seat_bad_worktree_degrades_to_empty(tmp_path):
+    # an empty tree: no correspondences -> UNKNOWN -> no brief, but the
+    # journal still records the honest investigation
+    (tmp_path / "src").mkdir()
+    journal = _Journal()
+    brief = investigation_seat(_unit_with_move(), str(tmp_path),
+                               journal=journal)
+    assert brief == ""
+    assert journal.events[0][1]["brief_rendered"] is False
+
+
+# --- the prompt rendering --------------------------------------------------------
+
+def _bundle(brief: str) -> ContextBundle:
+    return ContextBundle(primary_text="ctx", investigation_brief=brief)
+
+
+def _real_unit():
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    return ConflictUnit(
+        session_id="s", step_index=0, path="src/old/factory.cpp",
+        unit_id="u1", language="cpp",
+        base=ConflictSide(label="BASE", text="base"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="void f() {\n}\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=(
+            "void OptimizerPass::Transform(Token &t, int depth) {\n}\n")),
+        original_worktree_text="a\nb\nc\n", marker_span=(0, 2))
+
+
+def test_prompt_renders_the_brief_as_advisory_data():
+    unit = _real_unit()
+    prompt_with = build_resolve_prompt(unit, _bundle(
+        "OBJECTIVE: Adapt uses of Transform\nPROPOSALS: ..."))
+    assert "OBJECTIVE: Adapt uses of Transform" in prompt_with
+    # ordering: the brief is prompt DATA (inside the data block, before
+    # the output contract), never appended after the rules
+    assert prompt_with.index("OBJECTIVE: Adapt uses") < prompt_with.index(
+        "REPLAYED_COMMIT_SIDE")
+
+
+def test_prompt_without_brief_is_byte_identical():
+    unit = _real_unit()
+    a = build_resolve_prompt(unit, _bundle(""))
+    from capybase.conflict_model import ContextBundle as CB
+    b = build_resolve_prompt(unit, CB(primary_text="ctx"))
+    assert a == b
+
+
+def test_builder_wires_the_investigator_best_effort(repo):
+    unit = _unit_with_move()
+    unit.original_worktree_text = "line\nline\nline\n"
+    boom = RuntimeError("endpoint on fire")
+
+    def _investigator(u):
+        raise boom
+
+    def _ok(u):
+        return "OBJECTIVE: x"
+
+    built_boom = ContextBuilder(2, investigator=_investigator).build(unit)
+    assert built_boom.investigation_brief == ""  # never fatal
+    built_ok = ContextBuilder(2, investigator=_ok).build(unit)
+    assert built_ok.investigation_brief == "OBJECTIVE: x"
+    plain = ContextBuilder(2).build(unit)
+    assert plain.investigation_brief == ""
+
+
+def test_feature_flag_defaults_off():
+    from capybase.config import Config
+    assert Config().features.semantic_investigation is False
