@@ -150,6 +150,7 @@ def render(case_id: str, mode: str, out_dir: Path) -> dict:
             unit_id = f"exhibit:{case_id}:{bi}"
             language = case["language"]
             enclosing_symbol = ""
+            marker_span = (0, 4)   # a real conflict block (T3's anchor)
             structural_metadata: dict = {}
             replayed = _NS("\n".join(rep))
             current = _NS("\n".join(cur))

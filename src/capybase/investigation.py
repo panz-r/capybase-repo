@@ -831,8 +831,14 @@ def classify_line(line: str) -> SymbolSeed | None:
     if not s:
         return None
 
-    def ok(name: str, role: str) -> SymbolSeed | None:
-        if not name or len(name) <= 2 or name in KEYWORD_STOPLIST:
+    def ok(name: str, role: str, *, head: bool = True) -> SymbolSeed | None:
+        # the stoplist governs EXPRESSION-HEAD names only — `for (` is
+        # control flow, but `.match(` / `.union(` are real members
+        # (S30-239: the uniform application rejected re.match and
+        # obj.match outright)
+        if not name or len(name) <= 2:
+            return None
+        if head and name in KEYWORD_STOPLIST:
             return None
         return SymbolSeed(spelling=name, syntactic_role=role)
 
@@ -855,7 +861,7 @@ def classify_line(line: str) -> SymbolSeed | None:
     # 3) qualified references — the qualifier is the searchable entity
     m = _RX_QUALIFIED.search(s)
     if m:
-        seed = ok(m.group(1), ROLE_QUALIFIED_REFERENCE)
+        seed = ok(m.group(1), ROLE_QUALIFIED_REFERENCE, head=False)
         if seed:
             seed.member = m.group(2)
             return seed
@@ -881,7 +887,7 @@ def classify_line(line: str) -> SymbolSeed | None:
                 hit = s.find(name)
                 if 0 <= hit < eq:
                     continue  # the member being WRITTEN, not read
-            seed = ok(name, ROLE_MEMBER_ACCESS)
+            seed = ok(name, ROLE_MEMBER_ACCESS, head=False)
             if seed:
                 return seed
     # 6) a bare call (weak): def-shaped even with the `;` — `foo(a);`
@@ -1072,7 +1078,9 @@ def investigation_seat(unit, worktree_root: str,
             symbol, loop.initial_candidates(symbol),
             subject_path=subject_path,
             context_lines=_unit_evidence_lines(unit, symbol),
-            max_rounds=max_rounds)
+            max_rounds=max_rounds,
+            base_text=(getattr(getattr(unit, "base", None), "text", "")
+                       or ""))
     except Exception as exc:  # noqa: BLE001 - fail-open at the seat
         _seat_decline(journal, f"investigation_fault:{type(exc).__name__}",
                       subject_path, step)
@@ -1347,11 +1355,12 @@ class CentralInvestigator:
                         return ([], site,
                                 f"{symbol}::{member} resolves "
                                 f"unchanged")
-                return [Correspondence(
+                return ([Correspondence(
                     symbol=symbol, repo_path=h.anchor.repo_path,
                     line=h.anchor.line or 1, line_text=h.line_text,
                     chosen_by=DETERMINISTIC,
-                    evolved_symbol=h.anchor.symbol) for h in hits]
+                    evolved_symbol=h.anchor.symbol) for h in hits],
+                        None, "")
         actions = list(ROLE_ACTIONS.get(role, ()))
         tried: list[str] = []
         for _ in range(2):  # bounded: two acquisition rounds
@@ -1532,7 +1541,11 @@ class CentralInvestigator:
                     subject_path=subject_path,
                     context_lines=(
                         [uncertainty]
-                        + _unit_evidence_lines(unit, symbol)
+                        + _unit_evidence_lines(
+                            unit, symbol,
+                            unresolved=(seed.related_unresolved
+                                        or "" if seed is not None
+                                        else ""))
                         + [f"recent failure evidence:\n{s}"
                            for s in signals[:3]]),
                     max_rounds=2,

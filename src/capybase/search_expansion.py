@@ -165,7 +165,14 @@ class SearchExpander:
               # REQUIRES the type chunk so assignments never match
               rf"|\b(?:class|struct|enum|union|interface|trait)\s+"
               rf"(?:[\w:<>,\s]*::)?{re.escape(symbol)}\b"
-              rf"|^\s*(?:{_RET_TYPE_CHUNK}){re.escape(symbol)}\s*[=;]")
+              # the member-declaration form: a type chunk is REQUIRED
+              # (assignments can never match) and an expression lead
+              # (`return X;` `throw X;`) is not a type (S30-239: the
+              # review caught 'return Transform;' surfacing as a
+              # definition)
+              rf"|^\s*(?!return\b|throw\b|yield\b|await\b|case\b"
+              rf"|goto\b|else\b)"
+              rf"(?:{_RET_TYPE_CHUNK}){re.escape(symbol)}\s*[=;]")
         for path, line, text in self._scan(rx):
             res.hits.append(self._hit(path, line, text, "definition", symbol))
         res.evidence["scan_pattern"] = rx
@@ -263,19 +270,29 @@ class SearchExpander:
         # definition-ish: optional return-type chunk + optional
         # qualifier, then NAME(params); call statements (lines ending
         # in ";") are excluded — bodies open with "{" or close with "}".
-        def_rx = (rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
-                  r"([A-Za-z_]\w*)\s*\(([^)]*)\)"
+        def_rx = (rf"^(?P<c>{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
+                  r"(?P<n>[A-Za-z_]\w*)\s*\((?P<p>[^)]*)\)"
                   rf"|\b(?:class|struct|enum|union|interface|trait)\s+"
-                  r"([A-Za-z_]\w*)\b"
-                  rf"|^\s*(?:{_RET_TYPE_CHUNK})([A-Za-z_]\w*)\s*[=;]")
+                  r"(?P<n2>[A-Za-z_]\w*)\b"
+                  rf"|^\s*(?!return\b|throw\b|yield\b|await\b"
+                  rf"|case\b|goto\b|else\b)"
+                  rf"(?P<c2>{_RET_TYPE_CHUNK})(?P<n3>[A-Za-z_]\w*)\s*[=;]")
         seen: dict[str, tuple[str, int]] = {}
         for path, line, text in self._scan(def_rx):
-            if text.rstrip().endswith(";"):
-                continue  # a call statement, not a definition
             m = re.match(def_rx, text)
-            if m and m.group(1):
-                seen.setdefault(m.group(1), (str(path.relative_to(self.root)),
-                                             line))
+            if not m:
+                continue
+            # the ;-guard excludes only chunk-less CALL statements
+            # (`foo(a, b);`) — a member declaration (n3, typed, ;-ended)
+            # is a definition and a prototype (typed, ;-ended) declares
+            name = (m.group("n") or m.group("n2") or m.group("n3"))
+            if not name:
+                continue
+            if (m.group("p") is not None and m.group("c") is None
+                    and text.rstrip().endswith(";")):
+                continue
+            seen.setdefault(name, (str(path.relative_to(self.root)),
+                                   line))
         for name in sorted(seen):
             if name == symbol:
                 continue

@@ -993,3 +993,74 @@ def test_vendored_candidates_are_marked_and_ordered_last():
     desc = body["questions"]["q"]["criteria"][
         "third_party/jemalloc/hook.c:1"]
     assert desc.startswith("[vendored]")
+
+
+# --- S30-239: THE REVIEW FIXES --------------------------------------------------
+
+def test_review_fix_return_statement_is_not_a_definition(tmp_path):
+    """`return Transform;` must not surface as a definition of
+    Transform (the member-decl alternative's chunk matched the
+    'return' keyword); the real member declaration still surfaces."""
+    from capybase.search_expansion import (
+        STRATEGY_MOVED_TO_OBJECT, SearchExpander)
+    d = tmp_path
+    (d / "a.cpp").write_text(
+        "int compute() {\n  return Transform;\n}\n"
+        "bool heap_based_parser = false;\n")
+    hits = SearchExpander(d).expand(STRATEGY_MOVED_TO_OBJECT,
+                                    "Transform").hits
+    assert hits == []                       # the return line is gone
+    hits2 = SearchExpander(d).expand(STRATEGY_MOVED_TO_OBJECT,
+                                     "heap_based_parser").hits
+    assert [h.anchor.line for h in hits2] == [4]
+
+
+def test_review_fix_near_name_sees_declarations_and_members(tmp_path):
+    """signature_compatible's alternatives are consumable: an enum/
+    class head and a member declaration are near-name candidates; a
+    bare call statement still is not."""
+    from capybase.search_expansion import (
+        STRATEGY_SIGNATURE_COMPATIBLE, SearchExpander)
+    d = tmp_path
+    (d / "a.cpp").write_text(
+        "class Transfor {\n  int x;\n};\n"
+        "bool Transform_ = false;\n"
+        "Transform(a, b);\n")
+    names = sorted(h.anchor.symbol for h in SearchExpander(d).expand(
+        STRATEGY_SIGNATURE_COMPATIBLE, "Transform").hits)
+    assert names == ["Transfor", "Transform_"]
+
+
+def test_review_fix_stoplist_governs_heads_only():
+    """`re.match(...)`, `obj.match(x)` are real member uses — they seed
+    (weakly, gated downstream); `for (` and `return foo(x);` still
+    reject outright."""
+    from capybase.investigation import (
+        ROLE_MEMBER_ACCESS, classify_line)
+    for line in ("result = re.match(pattern, s)",
+                 "if (obj.match(x)) {"):
+        seed = classify_line(line)
+        assert seed is not None and seed.spelling == "match"
+        assert seed.syntactic_role == ROLE_MEMBER_ACCESS
+    assert classify_line("for (const auto &x : y) {") is None
+    assert classify_line("return foo(x);") is None
+
+
+def test_qualified_reference_member_absent_asks_the_screen(repo):
+    """The qualified-ref path the exhibits crashed on (S30-239's
+    follow-up): the qualifier's declaration exists but the referenced
+    member is ABSENT — evolution is possible, the declaration sites
+    become the screen's candidates (a real question, asked)."""
+    (repo / "src" / "match_mode.hpp").write_text(
+        "enum class MatchMode {\n"
+        "  LAZY,\n"
+        "};\n", encoding="utf-8")
+    t = PickMoved()
+    inv = CentralInvestigator(str(repo), _client(t))
+    u = _Unit(id="uq2", path="src/peg/parser.cpp",
+              replayed=_Side("MatchMode::BUILD_PARSE_RESULT,\n"))
+    inv.brief_for(u)
+    assert t.questions, "the screen never asked"
+    q1 = t.questions[0]["questions"]["q"]
+    assert "evolved form" in q1["instructions"]
+    assert any("match_mode.hpp" in o for o in q1["criteria"])
