@@ -457,3 +457,35 @@ def test_packet_total_must_be_positive():
 def test_claim_predicates_are_the_bounded_vocabulary():
     assert "MOVED_TO" in CLAIM_PREDICATES and "RENAMED_TO" in CLAIM_PREDICATES
     assert len(CLAIM_PREDICATES) == 10
+
+
+# --- review fixes (S30-202) ---------------------------------------------------
+
+def test_packet_locally_refused_question_spends_no_budget():
+    """A locally-refused question (attempts == 0, never sent) must not
+    consume the packet budget — the next question still goes out."""
+    t = StubTransport(payloads=[{"choice": "a"}])
+    c = _client(t, max_packet_chars=200)
+    big = _q(text="y" * 400, key="refused")  # refused by ask() itself
+    small = _q(text="ok", key="fits")
+    # the PACKET budget fits BOTH questions (the pre-filter passes the
+    # big one); only ask()'s per-question guard refuses it — so the pin
+    # isolates budget accounting from the per-question cap
+    res = c.ask_packet(QuestionPacket(
+        questions=[big, small], purpose="test", max_total_chars=10_000))
+    assert res.outcomes[0].error == ERR_PACKET_TOO_LARGE
+    assert res.outcomes[0].attempts == 0
+    assert res.outcomes[1].ok                 # still attempted
+    assert len(t.calls) == 1                  # exactly one wire question
+
+
+def test_provider_show_masks_both_key_classes():
+    """s27-82: real keys never reach terminal scrollback — the JSON view
+    masks the LLM key AND the decisions key; --shell stays real."""
+    from capybase.cli import _mask_secret
+    assert _mask_secret("sk-0123456789abcdef") == "sk-0***ef"
+    assert _mask_secret("short") == "***"
+    # the field is in the dump surface (asdict) so masking must see it
+    import dataclasses as _dc
+    from capybase.provider_config import ProviderConfig
+    assert "systemone_api_key" in {f.name for f in _dc.fields(ProviderConfig)}

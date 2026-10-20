@@ -186,3 +186,27 @@ def test_rounds_are_bounded(repo):
                            subject_path="src/old/factory.cpp", max_rounds=2)
     assert res.rounds_used <= 2
     assert res.unresolved_symbols == ["Transform"] or res.correspondences
+
+
+def test_no_candidates_never_asks_an_empty_options_screen(repo):
+    """Empty candidate sets skip the screen (an empty-options question is
+    a protocol error that would masquerade as a decision failure and
+    wrongly abandon guidance) — only the STRATEGY question is asked."""
+    class OnlyStrategy(ScriptedTransport):
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode("utf-8"))
+            assert q["options"], "an empty-options question went on the wire"
+            self.questions.append(q)
+            return {"choice": STOP_INVESTIGATING}
+    transport = OnlyStrategy([])
+    loop = InvestigationLoop(_client(transport), SearchExpander(repo))
+    res = loop.investigate("NoSuchSymbolAnywhere", [],
+                           subject_path="src/old/factory.cpp")
+    assert res.unresolved_symbols == ["NoSuchSymbolAnywhere"]
+    assert res.correspondences == []
+    # guidance was NOT abandoned: the strategy question was a real decision
+    assert res.decisions_ok == 1 and res.decisions_failed == 0
+    # exactly ONE question went out — the strategy question, never a screen
+    assert len(transport.questions) == 1
+    assert "search strategy" in transport.questions[0]["question"]

@@ -149,3 +149,24 @@ def test_deterministic_ordering(repo):
     r1 = SearchExpander(repo).expand(STRATEGY_MOVED_TO_OBJECT, "Transform")
     r2 = SearchExpander(repo).expand(STRATEGY_MOVED_TO_OBJECT, "Transform")
     assert _anchors(r1) == _anchors(r2)
+
+
+# --- review fixes (S30-202) --------------------------------------------------
+
+def test_moved_to_object_finds_free_function_with_return_type(tmp_path):
+    """Free C/C++ definitions carry a return type (`void Transform(...)`)
+    — the original pattern only matched qualified/line-start forms."""
+    (tmp_path / "free.cpp").write_text(
+        "void Transform(Token &t) {\n  body(t);\n}\n", encoding="utf-8")
+    res = SearchExpander(tmp_path).expand(STRATEGY_MOVED_TO_OBJECT, "Transform")
+    assert any(h.anchor.repo_path == "free.cpp" for h in res.hits)
+
+
+def test_arrow_receivers_are_visible(tmp_path):
+    """`obj->method(` receivers were invisible to the dot-only pattern."""
+    (tmp_path / "user.cpp").write_text(
+        "void run(Pass *p) {\n  p->Transform(t);\n}\n", encoding="utf-8")
+    expander = SearchExpander(tmp_path)
+    own = expander.expand(STRATEGY_RECEIVER_OWNERSHIP, "Transform")
+    assert own.evidence["receiver_names"] == ["p"]
+    assert any("Pass *p" in h.line_text for h in own.hits)

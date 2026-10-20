@@ -135,8 +135,13 @@ class SearchExpander:
     # definitions whose name matches, outside the original file.
     def _expand_moved_to_object(self, symbol: str) -> ExpansionResult:
         res = ExpansionResult(strategy=STRATEGY_MOVED_TO_OBJECT, symbol=symbol)
-        # C++/Rust-style qualified or free definitions; Python `def`.
-        rx = (rf"^(?:[A-Za-z_][\w:<>,\s]*::)?{re.escape(symbol)}\s*\("
+        # Definition-shaped lines: an optional return-type chunk (free
+        # C/C++ functions carry one — `void Transform(...)` must match,
+        # not only qualified `Owner::Transform(...)`), an optional
+        # qualifier, then the symbol opening its parameter list; plus
+        # the Python `def` / Rust `fn` keyword forms.
+        rx = (rf"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
+              rf"{re.escape(symbol)}\s*\("
               rf"|\bdef\s+{re.escape(symbol)}\s*\("
               rf"|\bfn\s+{re.escape(symbol)}\s*\(")
         for path, line, text in self._scan(rx):
@@ -160,7 +165,7 @@ class SearchExpander:
     # parameter lists share a type token with the symbol's call sites.
     def _expand_distributed(self, symbol: str) -> ExpansionResult:
         res = ExpansionResult(strategy=STRATEGY_DISTRIBUTED, symbol=symbol)
-        call_rx = rf"(\w+)\.{re.escape(symbol)}\s*\("
+        call_rx = rf"(\w+)(?:\.|->){re.escape(symbol)}\s*\("
         receivers: set[str] = set()
         for _path, _line, text in self._scan(call_rx):
             m = re.search(call_rx, text)
@@ -197,7 +202,7 @@ class SearchExpander:
     def _expand_receiver_ownership(self, symbol: str) -> ExpansionResult:
         res = ExpansionResult(strategy=STRATEGY_RECEIVER_OWNERSHIP,
                               symbol=symbol)
-        call_rx = rf"(\w+)\.{re.escape(symbol)}\s*\("
+        call_rx = rf"(\w+)(?:\.|->){re.escape(symbol)}\s*\("
         receiver_names: set[str] = set()
         for _p, _l, text in self._scan(call_rx):
             m = re.search(call_rx, text)

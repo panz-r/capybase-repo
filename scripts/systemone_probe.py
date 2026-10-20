@@ -39,9 +39,7 @@ def _q(text: str, options: list[str], context: list[str] | None = None,
 def build_matrix(max_packet_chars: int) -> list[tuple[str, DecisionQuestion]]:
     filler = "the quick brown fox jumps over the lazy dog. "
     medium = [filler * 12] * 4            # ~2.2 KB of context
-    large = [filler * 60] * 12            # ~6.5 KB — trimmed below budget
-    large_budget = max_packet_chars - 400
-    large_text = filler * (large_budget // len(filler))
+    large_text = filler * ((max_packet_chars - 400) // len(filler))
     return [
         ("sanity_known_choice",
          _q("Which option is the integer 2? Answer by option value.",
@@ -138,8 +136,9 @@ def main() -> int:
     }
     print(json.dumps(report, indent=1))
     print("\npaste-ready caps block for the provider file's systemone section:")
+    import datetime as _dt
     caps = {"caps": {
-        "measured_on": "2026-10-19",
+        "measured_on": _dt.date.today().isoformat(),
         "questions_per_request": 1,
         "latency_ms_p50": report["measured"]["latency_ms_p50"],
         "latency_ms_max": report["measured"]["latency_ms_max"],

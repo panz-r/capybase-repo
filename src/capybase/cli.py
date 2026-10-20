@@ -1411,18 +1411,29 @@ def _run_provider(args) -> int:
             lines.append(
                 f"export CAPYBASE_SYSTEMONE_MODEL={shlex.quote(p.systemone_model)}"
             )
+        if p.systemone_api_key:
+            lines.append(
+                "export CAPYBASE_SYSTEMONE_API_KEY="
+                + shlex.quote(p.systemone_api_key)
+            )
         print("\n".join(lines))
         return 0
     out = dataclasses.asdict(p)
     out["profile_model"] = resolved.profile.model if resolved.profile else None
-    # s27-82: mask the key in the JSON view (real keys in terminal
+    # s27-82: mask every secret in the JSON view (real keys in terminal
     # scrollback / CI logs are the leak class); `--shell` still emits the
-    # real value because sourcing it is the point.
-    if out.get("api_key"):
-        key = str(out["api_key"])
-        out["api_key"] = (key[:4] + "***" + key[-2:]) if len(key) > 8 else "***"
+    # real values because sourcing them is the point. Covers the LLM key
+    # AND the Decisions endpoint key (M15-1).
+    for _key_field in ("api_key", "systemone_api_key"):
+        if out.get(_key_field):
+            out[_key_field] = _mask_secret(str(out[_key_field]))
     print(_json.dumps(out, indent=2))
     return 0
+
+
+def _mask_secret(key: str) -> str:
+    """Partial mask for JSON views: head + tail, or full hide when short."""
+    return (key[:4] + "***" + key[-2:]) if len(key) > 8 else "***"
 
 
 def _run_metrics(config: Config, repo: str, *, out=sys.stdout) -> int:

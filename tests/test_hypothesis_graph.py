@@ -217,3 +217,24 @@ def test_describe_renders_the_composition():
 def test_claim_from_strings_validates_predicate():
     with pytest.raises(ValueError, match="vocabulary"):
         claim_from_strings("a.cpp", "s", "TELEPORTED_TO", "b.cpp", "o")
+
+
+def test_declaration_definition_twins_compose_not_collapse():
+    """Same evolved symbol declared in a header and defined in a source
+    file: TWO claims (corroborating twins), never a silent dedup drop."""
+    from capybase.hypothesis import claim_from_strings as _cfs
+    from capybase.decisions import ComponentClaim, SourceAnchor
+    twins = [
+        ClaimVerdict(claim=ComponentClaim(
+            subject=SourceAnchor(repo_path="src/a.cpp", symbol="Foo::bar"),
+            predicate="MOVED_TO",
+            obj=SourceAnchor(repo_path="src/new.h", symbol="Baz::bar")),
+            verdict=VERDICT_SUPPORTED),
+        ClaimVerdict(claim=ComponentClaim(
+            subject=SourceAnchor(repo_path="src/a.cpp", symbol="Foo::bar"),
+            predicate="MOVED_TO",
+            obj=SourceAnchor(repo_path="src/new.cpp", symbol="Baz::bar")),
+            verdict=VERDICT_SUPPORTED),
+    ]
+    h = EvolutionHypothesis(twins)
+    assert len(h.claims) == 2 and h.status == STATUS_CONFIRMED

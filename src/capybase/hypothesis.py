@@ -74,11 +74,14 @@ class ClaimVerdict:
                              f"fixed vocabulary {CLAIM_VERDICTS}")
 
     @property
-    def identity(self) -> tuple[str, str, str, str]:
-        """Dedup identity: subject+predicate+object (+ statement text)."""
+    def identity(self) -> tuple[str, str, str, str, str]:
+        """Dedup identity: subject+predicate+object, PATHS INCLUDED on
+        both ends — a declaration (.h) and a definition (.cpp) of the
+        same evolved symbol are TWO claims (corroborating twins that
+        compose), not duplicates that silently collapse."""
         return (self.claim.subject.repo_path,
                 self.claim.subject.symbol, self.claim.predicate,
-                self.claim.obj.symbol)
+                self.claim.obj.repo_path, self.claim.obj.symbol)
 
 
 def _claim_key(c: ComponentClaim) -> tuple[str, str, str]:

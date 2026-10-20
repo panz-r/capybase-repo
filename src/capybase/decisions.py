@@ -466,7 +466,12 @@ class SystemOneClient:
                     question=q))
                 continue
             out = self.ask(q)
-            spent += need  # budget counts ATTEMPTED questions only
+            # Budget counts WIRE-ATTEMPTED questions only: a locally
+            # refused question (attempts == 0 — never sent) spends
+            # nothing; transport-failed attempts spend (the wire was
+            # tried and the spend is real).
+            if out.attempts > 0:
+                spent += need
             results.append(out)
         return PacketResult(packet=packet, outcomes=results)
 

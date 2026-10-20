@@ -146,11 +146,13 @@ class InvestigationLoop:
 
         for round_no in range(1, max_rounds + 1):
             res.rounds_used = round_no
-            if not candidates:
-                res.notes.append(f"round {round_no}: no candidates to screen")
 
-            # 1) screen (decision-guided); fail-open -> B-mode surfaces all
-            if self.client.ready:
+            # 1) screen (decision-guided); fail-open -> B-mode surfaces
+            # all. With NO candidates there is nothing to screen — skip
+            # straight to strategy selection (asking an empty-options
+            # question is a protocol error that would masquerade as a
+            # decision failure and wrongly abandon guidance).
+            if self.client.ready and candidates:
                 out = self._ask(self._screen_question(symbol, candidates,
                                                       context))
                 if out.ok and out.answer is not None:
@@ -181,7 +183,7 @@ class InvestigationLoop:
                         f"({out.error}) — B-mode fallback")
                     return self._b_mode(res, symbol, subject_path,
                                         candidates, tried, round_no, seen)
-            else:
+            elif not self.client.ready:
                 # B-mode: no decision endpoint configured at all
                 return self._b_mode(res, symbol, subject_path,
                                     candidates, tried, round_no, seen)
