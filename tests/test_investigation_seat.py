@@ -245,3 +245,33 @@ def test_builder_wires_the_investigator_best_effort(repo):
 def test_feature_flag_defaults_off():
     from capybase.config import Config
     assert Config().features.semantic_investigation is False
+
+
+# --- review fix (S30-207): the memoization key -----------------------------------
+
+def test_cache_prefers_real_unit_id_and_skips_cache_without_one(repo):
+    """Real ConflictUnits carry unit_id (not id); a bare id(unit)
+    fallback is FORBIDDEN (CPython reuses ids after GC — a later unit
+    could inherit a dead unit's brief). Units without a stable id skip
+    the cache entirely: correctness over memoization."""
+    class Both:
+        unit_id = "real-1"
+        id = "wrong-1"
+        path = "src/old/factory.cpp"
+        replayed = _Side("void OptimizerPass::Transform(Token &t, int depth) {\n}\n")
+        enclosing_symbol = ""
+
+    class Neither:
+        path = "src/old/factory.cpp"
+        replayed = _Side("void OptimizerPass::Transform(Token &t, int depth) {\n}\n")
+        enclosing_symbol = ""
+
+    cache: dict = {}
+    journal = _Journal()
+    investigation_seat(Both(), str(repo), journal=journal, cache=cache)
+    assert "real-1" in cache and "wrong-1" not in cache
+    cache2: dict = {}
+    investigation_seat(Neither(), str(repo), journal=_Journal(),
+                       cache=cache2)
+    # no stable id -> investigated (journal fired) but nothing cached
+    assert cache2 == {}

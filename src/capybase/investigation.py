@@ -424,15 +424,22 @@ def investigation_seat(unit, worktree_root: str,
     Returns the rendered brief ("" when no seed, no correspondences,
     or the strategy is UNKNOWN — an uninformed brief is noise).
     """
-    unit_id = getattr(unit, "id", None) or id(unit)
-    if cache is not None and unit_id in cache:
+    # Memoization key: the unit's REAL id when it has one. A bare
+    # id(unit) fallback is FORBIDDEN — CPython reuses ids after GC, so
+    # a later unit could inherit a dead unit's brief (wrong-symbol
+    # evidence in a prompt). Units without a stable id simply skip the
+    # cache (correctness over memoization).
+    unit_id = (getattr(unit, "unit_id", None)
+               or getattr(unit, "id", None) or None)
+    use_cache = cache is not None and unit_id is not None
+    if use_cache and unit_id in cache:
         return cache[unit_id]
     symbol = _seed_symbol(unit)
     subject_path = getattr(unit, "path", "") or ""
     if not symbol or not subject_path:
         _seat_decline(journal, "no_seed" if not symbol else "no_path",
                       subject_path, step)
-        if cache is not None:
+        if use_cache:
             cache[unit_id] = ""
         return ""
     try:
@@ -443,7 +450,7 @@ def investigation_seat(unit, worktree_root: str,
     except Exception as exc:  # noqa: BLE001 - fail-open at the seat
         _seat_decline(journal, f"investigation_fault:{type(exc).__name__}",
                       subject_path, step)
-        if cache is not None:
+        if use_cache:
             cache[unit_id] = ""
         return ""
     strategy = None
@@ -478,7 +485,7 @@ def investigation_seat(unit, worktree_root: str,
                 step_index=step, path=subject_path)
         except Exception:  # noqa: BLE001 - telemetry never fatal
             pass
-    if cache is not None:
+    if use_cache:
         cache[unit_id] = brief
     return brief
 
