@@ -28,11 +28,12 @@ Design contract (the fail-open rule):
   context items) — the local guard declines oversized questions so a
   budget overrun is a cheap local error, not a server 400.
 
-Question versioning: every question carries ``version="dq-1"``. M15-2
-extends the packet vocabulary (COMPONENT claims, competing hypotheses);
-the version string is the wire-compatibility key, and a server that
-does not know a version is expected to say so (surfaced verbatim as the
-error class ``server_rejected_version`` when detectable).
+Question versioning (per question, the wire-compatibility key):
+``dq-1`` = the CHOICE kind (single choice among offered options);
+``dq-2`` = + the CLAIM kind (COMPONENT relationship claims with
+source-anchored identity, the M15-3 composition substrate). A server
+that speaks only dq-1 rejects dq-2 questions and that rejection
+surfaces fail-open as an ordinary error outcome.
 
 This module is transport-complete but CALLER-FREE by design: no
 orchestrator site asks a question yet (M15-2..M15-8 add the seats, and
@@ -60,12 +61,45 @@ NONE_OF_THE_ABOVE = "NONE_OF_THE_ABOVE"
 
 #: Packet version for the v1 question vocabulary (single-choice).
 QUESTION_VERSION = "dq-1"
+#: dq-2 adds the CLAIM kind (COMPONENT relationship claims with
+#: source-anchored identity — M15-2). The version rides per question:
+#: a CHOICE question stays dq-1-compatible (its vocabulary is unchanged);
+#: a CLAIM question is dq-2. A server that speaks only dq-1 rejects
+#: claims and that rejection surfaces fail-open, never crashes.
+CLAIM_VERSION = "dq-2"
+
+#: The fixed verdict vocabulary for CLAIM questions. INSUFFICIENT_EVIDENCE
+#: is a FIRST-CLASS verdict here — and it is a DIFFERENT concept from
+#: NONE_OF_THE_ABOVE on choice questions (the M15 law: NONE means "no
+#: offered candidate is right", which routes to M15-3 search expansion;
+#: INSUFFICIENT_EVIDENCE means "the provided evidence cannot decide",
+#: which routes to M15-4 discriminating-evidence acquisition). The two
+#: must never be conflated downstream — this module keeps them distinct
+#: constants with distinct wire spellings.
+VERDICT_SUPPORTED = "SUPPORTED"
+VERDICT_CONTRADICTED = "CONTRADICTED"
+VERDICT_INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+CLAIM_VERDICTS = (VERDICT_SUPPORTED, VERDICT_CONTRADICTED,
+                  VERDICT_INSUFFICIENT_EVIDENCE)
+
+#: The bounded relationship-predicate vocabulary for claims (M15-3's
+#: compositional EvolutionHypothesis evaluates claims that use ONLY
+#: these predicates — tiny, independently-evaluable transformations).
+CLAIM_PREDICATES = (
+    "MOVED_TO", "RENAMED_TO", "ARGUMENT_ADDED", "ARGUMENT_REMOVED",
+    "RECEIVER_CHANGED", "RETURN_TYPE_CHANGED", "DELETED", "WRAPPED_BY",
+    "DUPLICATED_BY", "BEHAVIOR_CHANGED",
+)
 
 #: Default local bounds (chars are packet-wide: question + options +
 #: context + JSON overhead — the input limit includes question overhead).
 DEFAULT_MAX_PACKET_CHARS = 6000
 DEFAULT_MAX_OPTIONS = 16
 DEFAULT_MAX_CONTEXT_ITEMS = 12
+#: A question packet's total-char budget (the M15-9 budget classes are
+#: per-investigation; this is the transport-level bound a packet may
+#: spend across all its questions).
+DEFAULT_MAX_PACKET_TOTAL_CHARS = 24_000
 
 # Error classes (stable strings; the journal and tests pin these).
 ERR_NOT_READY = "not_configured"
@@ -74,6 +108,10 @@ ERR_EMPTY_OPTIONS = "empty_options"
 ERR_TOO_MANY_OPTIONS = "too_many_options"
 ERR_TOO_MUCH_CONTEXT = "too_many_context_items"
 ERR_PACKET_TOO_LARGE = "packet_exceeds_local_budget"
+ERR_PACKET_BUDGET_EXHAUSTED = "packet_budget_exhausted"
+ERR_BAD_ANCHOR = "invalid_source_anchor"
+ERR_BAD_CLAIM = "invalid_claim"
+ERR_PREDICATE_UNKNOWN = "predicate_outside_vocabulary"
 ERR_TRANSPORT = "transport_error"
 ERR_HTTP_STATUS = "http_status"
 ERR_MALFORMED_ANSWER = "malformed_answer"
@@ -108,8 +146,62 @@ def stdlib_transport(url: str, body: bytes, headers: Mapping[str, str],
 
 
 @dataclass
+class SourceAnchor:
+    """Where a question originates IN THE REPOSITORY (repo-code-is-data).
+
+    Source-anchored identity: every CLAIM (and every candidate-bearing
+    CHOICE constructed by M15-3+) names the repo path (and optionally
+    symbol/line) it came from. Anchors never reference the oracle, the
+    flight, or anything outside the working tree — the investigation
+    asks about CODE, and this is the audit trail proving it.
+    """
+
+    repo_path: str
+    symbol: str = ""
+    line: int | None = None
+
+    def problems(self) -> list[str]:
+        probs = []
+        if not self.repo_path or self.repo_path.startswith(("http:", "https:", "/")):
+            probs.append("repo_path must be a non-empty RELATIVE repo path")
+        if self.line is not None and self.line < 1:
+            probs.append("line must be 1-based")
+        return probs
+
+    def to_body(self) -> dict[str, Any]:
+        return {"repo_path": self.repo_path, "symbol": self.symbol,
+                "line": self.line}
+
+
+@dataclass
+class ComponentClaim:
+    """One tiny relationship claim — M15-3's composition unit.
+
+    A claim is (subject anchor, predicate from the bounded vocabulary,
+    object anchor, human-readable statement). An EvolutionHypothesis is
+    MANY of these evaluated independently and combined deterministically
+    — never one mutually-exclusive label. The verdict vocabulary is
+    FIXED (:data:`CLAIM_VERDICTS`); the question author does not choose
+    options for claims.
+    """
+
+    subject: SourceAnchor
+    predicate: str
+    obj: SourceAnchor
+    statement: str = ""
+
+    def problems(self) -> list[str]:
+        probs = self.subject.problems() + self.obj.problems()
+        if self.predicate not in CLAIM_PREDICATES:
+            probs.append(
+                f"predicate {self.predicate!r} outside the bounded "
+                f"vocabulary {CLAIM_PREDICATES}")
+        return probs
+
+
+@dataclass
 class DecisionQuestion:
-    """One bounded, versioned question. v1: kind=choice only."""
+    """One bounded, versioned question. dq-1: choice; dq-2: +claim."""
 
     text: str
     options: list[str]
@@ -117,8 +209,19 @@ class DecisionQuestion:
     allow_none: bool = True
     kind: str = "choice"
     version: str = QUESTION_VERSION
+    #: CLAIM questions (kind="claim") carry the claim + their anchor;
+    #: options are IGNORED on claims (the verdict vocabulary is fixed).
+    claim: ComponentClaim | None = None
+    anchor: SourceAnchor | None = None
+    #: An explicit index/name the caller uses to route the answer back
+    #: (packets carry heterogeneous questions; never a wire field).
+    key: str = ""
 
     def allowed_answers(self) -> set[str]:
+        if self.kind == "claim":
+            # FIXED verdicts; NONE is not offered on claims — the
+            # INSUFFICIENT_EVIDENCE verdict plays the abstention role.
+            return set(CLAIM_VERDICTS)
         s = set(self.options)
         if self.allow_none:
             s.add(NONE_OF_THE_ABOVE)
@@ -129,15 +232,30 @@ class DecisionQuestion:
         return len(json.dumps(self.to_body(model="")))
 
     def to_body(self, *, model: str) -> dict[str, Any]:
-        return {
+        body: dict[str, Any] = {
             "model": model,
             "version": self.version,
             "kind": self.kind,
             "question": self.text,
-            "options": list(self.options),
             "context": list(self.context),
-            "none_option": self.allow_none,
         }
+        if self.kind == "claim":
+            c = self.claim
+            body["claim"] = {
+                "subject": c.subject.to_body(),
+                "predicate": c.predicate,
+                "object": c.obj.to_body(),
+                "statement": c.statement,
+            }
+            body["options"] = list(CLAIM_VERDICTS)
+            if self.anchor is not None:
+                body["anchor"] = self.anchor.to_body()
+        else:
+            body["options"] = list(self.options)
+            body["none_option"] = self.allow_none
+            if self.anchor is not None:
+                body["anchor"] = self.anchor.to_body()
+        return body
 
 
 @dataclass
@@ -231,17 +349,23 @@ class SystemOneClient:
         if not self.ready:
             return DecisionOutcome(
                 ok=False, error=ERR_NOT_READY, question=question)
-        if question.kind != "choice":
-            # v1 speaks choice only; M15-2 adds COMPONENT claims.
+        if question.kind == "claim":
+            probs = self._claim_problems(question)
+            if probs:
+                return DecisionOutcome(
+                    ok=False, error=probs[0][0], error_detail=probs[0][1],
+                    question=question)
+        elif question.kind == "choice":
+            if not question.options:
+                return DecisionOutcome(
+                    ok=False, error=ERR_EMPTY_OPTIONS, question=question)
+            if len(question.options) > self.config.max_options:
+                return DecisionOutcome(
+                    ok=False, error=ERR_TOO_MANY_OPTIONS,
+                    error_detail=str(len(question.options)), question=question)
+        else:
             return DecisionOutcome(
                 ok=False, error=ERR_KIND_UNSUPPORTED, question=question)
-        if not question.options:
-            return DecisionOutcome(
-                ok=False, error=ERR_EMPTY_OPTIONS, question=question)
-        if len(question.options) > self.config.max_options:
-            return DecisionOutcome(
-                ok=False, error=ERR_TOO_MANY_OPTIONS,
-                error_detail=str(len(question.options)), question=question)
         if len(question.context) > self.config.max_context_items:
             return DecisionOutcome(
                 ok=False, error=ERR_TOO_MUCH_CONTEXT,
@@ -296,3 +420,82 @@ class SystemOneClient:
                 return f"{ERR_HTTP_STATUS}:{code}"
             return ERR_TRANSPORT  # 5xx retried above; terminal if all failed
         return ERR_TRANSPORT
+
+    # --- claims (dq-2) ---------------------------------------------------
+    @staticmethod
+    def _claim_problems(question: DecisionQuestion) -> list[tuple[str, str]]:
+        """Local validation of a CLAIM question before the wire."""
+        c = question.claim
+        if c is None:
+            return [(ERR_BAD_CLAIM, "kind=claim requires a ComponentClaim")]
+        probs: list[tuple[str, str]] = []
+        for label, anchor in (("subject", c.subject), ("object", c.obj)):
+            for p in anchor.problems():
+                probs.append((ERR_BAD_ANCHOR, f"{label}: {p}"))
+        if c.predicate not in CLAIM_PREDICATES:
+            probs.append((ERR_PREDICATE_UNKNOWN, c.predicate))
+        if question.anchor is not None:
+            for p in question.anchor.problems():
+                probs.append((ERR_BAD_ANCHOR, f"origin: {p}"))
+        if question.version != CLAIM_VERSION:
+            probs.append((
+                ERR_BAD_CLAIM,
+                f"claim questions must carry version={CLAIM_VERSION}"))
+        return probs
+
+    # --- packets ----------------------------------------------------------
+    def ask_packet(self, packet: QuestionPacket) -> PacketResult:
+        """Ask every question in a packet, one per request (measured
+        questions_per_request = 1), with a SHARED total-char budget.
+
+        ABSTAIN, NEVER TRUNCATE: when the running total would exceed the
+        packet budget, the remaining questions are abstained locally
+        (error ``packet_budget_exhausted``, zero transport calls) — a
+        question's content is never trimmed to squeeze under a limit,
+        because a trimmed question is a DIFFERENT question.
+        """
+        results: list[DecisionOutcome] = []
+        spent = 0
+        for q in packet.questions:
+            need = q.packet_chars()
+            if spent + need > packet.max_total_chars:
+                results.append(DecisionOutcome(
+                    ok=False, error=ERR_PACKET_BUDGET_EXHAUSTED,
+                    error_detail=(f"{spent}+{need}>"
+                                  f"{packet.max_total_chars}"),
+                    question=q))
+                continue
+            out = self.ask(q)
+            spent += need  # budget counts ATTEMPTED questions only
+            results.append(out)
+        return PacketResult(packet=packet, outcomes=results)
+
+
+@dataclass
+class QuestionPacket:
+    """A bounded bundle of questions sharing one purpose and budget."""
+
+    questions: list[DecisionQuestion]
+    purpose: str = ""  # telemetry tag, e.g. "m15-3 candidate screening"
+    max_total_chars: int = DEFAULT_MAX_PACKET_TOTAL_CHARS
+
+    def __post_init__(self) -> None:
+        if self.max_total_chars <= 0:
+            raise ValueError("max_total_chars must be positive")
+
+
+@dataclass
+class PacketResult:
+    """The packet's outcomes, positionally aligned with the questions."""
+
+    packet: QuestionPacket
+    outcomes: list[DecisionOutcome]
+
+    @property
+    def ok_count(self) -> int:
+        return sum(1 for o in self.outcomes if o.ok)
+
+    def by_key(self) -> dict[str, DecisionOutcome]:
+        """Key-indexed view (questions without a key are omitted)."""
+        return {q.key: o for q, o in zip(self.packet.questions, self.outcomes)
+                if q.key}

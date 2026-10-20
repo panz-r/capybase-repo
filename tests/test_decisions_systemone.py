@@ -303,3 +303,157 @@ def test_telemetry_hook_fires_on_terminal_outcome():
     c2.ask(_q())
     assert events[-1][1]["ok"] is False
     assert events[-1][1]["error"] == ERR_PACKET_TOO_LARGE
+
+
+# --- M15-2: COMPONENT claims + packets (dq-2) -----------------------------
+
+from capybase.decisions import (  # noqa: E402
+    CLAIM_PREDICATES,
+    CLAIM_VERDICTS,
+    CLAIM_VERSION,
+    ERR_BAD_ANCHOR,
+    ERR_BAD_CLAIM,
+    ERR_PACKET_BUDGET_EXHAUSTED,
+    ERR_PREDICATE_UNKNOWN,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+    VERDICT_SUPPORTED,
+    ComponentClaim,
+    PacketResult,
+    QuestionPacket,
+    SourceAnchor,
+)
+
+
+def _claim_question(**kw) -> DecisionQuestion:
+    claim = ComponentClaim(
+        subject=SourceAnchor(repo_path="src/lib.cpp", symbol="Foo::bar"),
+        predicate="MOVED_TO",
+        obj=SourceAnchor(repo_path="src/new.cpp", symbol="Baz::bar"),
+        statement="Foo::bar moved to Baz::bar",
+    )
+    args = {"text": "Is this claim supported by the context?",
+            "options": [], "kind": "claim", "version": CLAIM_VERSION,
+            "claim": claim}
+    args.update(kw)
+    for k, v in kw.items():
+        if k == "claim" and isinstance(v, dict):
+            args["claim"] = ComponentClaim(**v)
+    return DecisionQuestion(**args)
+
+
+def test_claim_wire_body_carries_claim_and_fixed_verdicts():
+    t = StubTransport(payloads=[{"choice": VERDICT_SUPPORTED}])
+    out = _client(t).ask(_claim_question())
+    assert out.ok and out.answer.choice == VERDICT_SUPPORTED
+    body = t.calls[0]["body"]
+    assert body["kind"] == "claim"
+    assert body["version"] == CLAIM_VERSION == "dq-2"
+    assert body["options"] == list(CLAIM_VERDICTS)
+    assert body["claim"]["predicate"] == "MOVED_TO"
+    assert body["claim"]["subject"]["repo_path"] == "src/lib.cpp"
+    assert body["claim"]["subject"]["symbol"] == "Foo::bar"
+    assert "none_option" not in body  # claims never offer NONE
+
+
+def test_claim_verdict_membership_is_the_fixed_triple():
+    # a verdict outside the fixed triple is a fault, not an answer
+    t = StubTransport(payloads=[{"choice": "PROBABLY"}])
+    out = _client(t).ask(_claim_question())
+    assert not out.ok and out.error == ERR_CHOICE_OUT_OF_OPTIONS
+    # INSUFFICIENT_EVIDENCE is a first-class claim verdict
+    t2 = StubTransport(payloads=[{"choice": VERDICT_INSUFFICIENT_EVIDENCE}])
+    out2 = _client(t2).ask(_claim_question())
+    assert out2.ok and out2.answer.choice == VERDICT_INSUFFICIENT_EVIDENCE
+
+
+def test_none_is_not_a_claim_answer_the_distinction_law():
+    # NONE on a claim is REJECTED: "no candidate matches" is a CHOICE-
+    # question concept (-> M15-3 expansion); claims abstain via
+    # INSUFFICIENT_EVIDENCE. The two must never be conflated.
+    t = StubTransport(payloads=[{"choice": NONE_OF_THE_ABOVE}])
+    out = _client(t).ask(_claim_question())
+    assert not out.ok and out.error == ERR_CHOICE_OUT_OF_OPTIONS
+    assert NONE_OF_THE_ABOVE != VERDICT_INSUFFICIENT_EVIDENCE
+
+
+def test_claim_local_guards_no_transport():
+    t = StubTransport()
+    c = _client(t)
+    # no claim payload
+    out = c.ask(DecisionQuestion(text="t", options=[], kind="claim",
+                                 version=CLAIM_VERSION))
+    assert out.error == ERR_BAD_CLAIM
+    # predicate outside the bounded vocabulary
+    out2 = c.ask(_claim_question(
+        claim={"subject": SourceAnchor(repo_path="a.cpp"),
+               "predicate": "TELEPORTED_TO",
+               "obj": SourceAnchor(repo_path="b.cpp")}))
+    assert out2.error == ERR_PREDICATE_UNKNOWN
+    # absolute/URL anchors are refused (repo-relative identity only)
+    out3 = c.ask(_claim_question(
+        claim={"subject": SourceAnchor(repo_path="http://x/y.cpp"),
+               "predicate": "MOVED_TO",
+               "obj": SourceAnchor(repo_path="b.cpp")}))
+    assert out3.error == ERR_BAD_ANCHOR
+    # wrong version
+    out4 = c.ask(_claim_question(version="dq-1"))
+    assert out4.error == ERR_BAD_CLAIM
+    assert not t.calls  # every refusal happened BEFORE the wire
+
+
+def test_choice_questions_stay_dq1_on_the_wire():
+    t = StubTransport(payloads=[{"choice": "a"}])
+    _client(t).ask(_q())
+    assert t.calls[0]["body"]["version"] == "dq-1"
+
+
+def test_packet_abstains_never_truncates():
+    t = StubTransport(payloads=[{"choice": "a"}])
+    c = _client(t)
+    small = _q(text="small", key="s")
+    big = _q(text="y" * 5000, key="b")  # fits alone, not after `small`
+    pkt = QuestionPacket(questions=[small, big], purpose="test",
+                         max_total_chars=small.packet_chars() + 100)
+    res = c.ask_packet(pkt)
+    assert res.ok_count == 1
+    assert len(res.outcomes) == 2
+    assert res.outcomes[0].ok
+    assert res.outcomes[1].error == ERR_PACKET_BUDGET_EXHAUSTED
+    assert len(t.calls) == 1  # the abstained question never hit the wire
+    # never truncated: the abstained question's text is intact
+    assert res.outcomes[1].question.text == "y" * 5000
+
+
+def test_packet_locally_refused_question_never_touches_wire():
+    # a per-question local refusal (oversized) is ask()'s own guard; the
+    # packet-level budget is the coarse pre-filter above it. Either way
+    # the wire is never touched for a refused question.
+    t = StubTransport()
+    c = _client(t, max_packet_chars=50)
+    pkt = QuestionPacket(questions=[_q(text="y" * 200, key="big")],
+                         purpose="test", max_total_chars=24_000)
+    res = c.ask_packet(pkt)
+    assert not res.outcomes[0].ok
+    assert res.outcomes[0].error == ERR_PACKET_TOO_LARGE
+    assert not t.calls
+
+
+def test_packet_by_key_and_ok_count():
+    t = StubTransport(payloads=[{"choice": "a"}, {"choice": "b"}])
+    res = _client(t).ask_packet(QuestionPacket(
+        questions=[_q(key="first"), _q(key="second", options=["b", "c"])]))
+    assert res.ok_count == 2
+    by = res.by_key()
+    assert by["first"].answer.choice == "a"
+    assert by["second"].answer.choice == "b"
+
+
+def test_packet_total_must_be_positive():
+    import pytest as _pytest
+    with _pytest.raises(ValueError):
+        QuestionPacket(questions=[], max_total_chars=0)
+
+
+def test_claim_predicates_are_the_bounded_vocabulary():
+    assert "MOVED_TO" in CLAIM_PREDICATES and "RENAMED_TO" in CLAIM_PREDICATES
+    assert len(CLAIM_PREDICATES) == 10
