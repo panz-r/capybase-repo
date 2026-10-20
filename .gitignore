@@ -30,6 +30,9 @@ logs/
 # capybase runtime artifacts (journals, prompts, candidates, snapshots)
 .rebase-agent/
 
+# M15 baseline freeze (frozen flights + cohort manifest; sanitized, local-only)
+.m15-baseline/
+
 # local config overrides
 capybase.local.toml
 
