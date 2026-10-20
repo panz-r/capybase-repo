@@ -38,6 +38,12 @@ File format (``providers/<name>.json``)::
       "embeddings": {                     # OPTIONAL — omit when the endpoint
         "base_url": "http://other:8085/v1",   # has no /v1/embeddings
         "model": "embed"
+      },
+      "systemone": {                      # OPTIONAL (M15-1) — the Decisions
+        "base_url": "http://host:8080/v1",    # endpoint at <base>/systemone;
+        "model": "decision",                  # absent = capability OFF
+        "api_key": "sk-local",                # (never an error, no fallback)
+        "api_key_env": "MY_KEY"
       }
     }
 
@@ -110,6 +116,13 @@ class ProviderConfig:
     api_key_env: str = ""
     embeddings_base_url: str = ""
     embeddings_model: str = ""
+    # The Decisions endpoint (M15-1/S30-196): OPTIONAL by the embeddings
+    # rule — absent means the capability is OFF, never an error, never a
+    # fallback. Precedence per field: CLI → CAPYBASE_SYSTEMONE_* env → file.
+    systemone_base_url: str = ""
+    systemone_model: str = ""
+    systemone_api_key: str = ""
+    systemone_api_key_env: str = ""
     # Where each piece came from, for the run log ("cli", "env", "file:<path>",
     # "default"). Diagnostics only — never consulted by logic.
     provenance: dict[str, str] = field(default_factory=dict)
@@ -123,6 +136,12 @@ class ProviderConfig:
         if self.embeddings_base_url:
             bits.append(
                 f"embeddings={self.embeddings_model}@{self.embeddings_base_url}"
+            )
+        if self.systemone_base_url:
+            # "off" until M15-2+ wires question seats; configured ≠ required.
+            bits.append(
+                f"decisions={self.systemone_model}@{self.systemone_base_url} "
+                "(readiness: off until wired)"
             )
         return " ".join(bits)
 
@@ -171,6 +190,7 @@ def load_provider_file(path: str | Path) -> ProviderConfig:
 
     llm = data.get("llm") if isinstance(data.get("llm"), dict) else {}
     emb = data.get("embeddings") if isinstance(data.get("embeddings"), dict) else {}
+    so = data.get("systemone") if isinstance(data.get("systemone"), dict) else {}
     if not llm and (data.get("base_url") or data.get("model")):
         # Flat single-endpoint file: hoist the top-level aliases into llm.
         llm = {
@@ -192,8 +212,13 @@ def load_provider_file(path: str | Path) -> ProviderConfig:
         embeddings_model=str(
             emb.get("model") or data.get("embeddings_model") or ""
         ),
+        systemone_base_url=str(so.get("base_url") or ""),
+        systemone_model=str(so.get("model") or ""),
+        systemone_api_key=str(so.get("api_key") or ""),
+        systemone_api_key_env=str(so.get("api_key_env") or ""),
         provenance={k: f"file:{p}" for k in ("base_url", "model", "profile",
-                                             "embeddings_base_url", "embeddings_model")},
+                                             "embeddings_base_url", "embeddings_model",
+                                             "systemone_base_url", "systemone_model")},
     )
     return cfg
 
@@ -207,6 +232,9 @@ def resolve_provider(
     profile: str | None = None,
     embeddings_base_url: str | None = None,
     embeddings_model: str | None = None,
+    systemone_base_url: str | None = None,
+    systemone_model: str | None = None,
+    systemone_api_key: str | None = None,
     environ: Mapping[str, str] | None = None,
     config_dir: str | Path | None = None,
 ) -> ResolvedProvider:
@@ -258,6 +286,31 @@ def resolve_provider(
         "embeddings_model", embeddings_model, "CAPYBASE_EMBEDDINGS_MODEL",
         cfg.embeddings_model,
     )
+    # Decisions endpoint: same per-field precedence; OPTIONAL — an absent
+    # section leaves all fields empty and that is a VALID configuration
+    # (capability off). A half-configured section (base_url without model
+    # or vice versa) IS a problem: half a pointer can never be used.
+    cfg.systemone_base_url = _pick(
+        "systemone_base_url", systemone_base_url,
+        "CAPYBASE_SYSTEMONE_BASE_URL", cfg.systemone_base_url,
+    )
+    cfg.systemone_model = _pick(
+        "systemone_model", systemone_model,
+        "CAPYBASE_SYSTEMONE_MODEL", cfg.systemone_model,
+    )
+    cfg.systemone_api_key = _pick(
+        "systemone_api_key", systemone_api_key,
+        "CAPYBASE_SYSTEMONE_API_KEY", cfg.systemone_api_key,
+    )
+    if not cfg.systemone_api_key and cfg.systemone_api_key_env:
+        cfg.systemone_api_key = env.get(cfg.systemone_api_key_env, "").strip()
+        cfg.provenance["systemone_api_key"] = f"env:{cfg.systemone_api_key_env}"
+    if bool(cfg.systemone_base_url) != bool(cfg.systemone_model):
+        raise ProviderError(
+            f"incomplete decisions config{' ' + cfg.name if cfg.name else ''}: "
+            "the systemone section needs BOTH base_url and model (or neither "
+            "— absent means the capability is off, which is fine)."
+        )
     cfg.api_key = _pick("api_key", api_key, ENV_API_KEY, cfg.api_key)
     if not cfg.api_key and cfg.api_key_env:
         cfg.api_key = env.get(cfg.api_key_env, "").strip()
@@ -347,6 +400,15 @@ def apply_to_config(
             cfg.memory.embeddings_model = p.embeddings_model
         cfg.record_source("memory.embeddings_base_url", _prov_src("base_url"))
         cfg.record_source("memory.embeddings_model", _prov_src("model"))
+    # Decisions endpoint (M15-1): present → copy through; absent → the
+    # SystemOneConfig default (empty = capability off). Never a fallback.
+    if p.systemone_base_url or p.systemone_model:
+        cfg.systemone.base_url = p.systemone_base_url
+        cfg.systemone.model = p.systemone_model
+        cfg.systemone.api_key = p.systemone_api_key
+        cfg.systemone.api_key_env = p.systemone_api_key_env
+        cfg.record_source("systemone.base_url", _prov_src("systemone_base_url"))
+        cfg.record_source("systemone.model", _prov_src("systemone_model"))
     # apply_profile returns a NEW ModelConfig (model_copy); assign it back.
     cfg.model, overridden = apply_profile(
         cfg.model, resolved.profile, force=force_profile

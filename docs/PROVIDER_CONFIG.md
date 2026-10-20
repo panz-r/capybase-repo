@@ -39,6 +39,16 @@ by explicit path (`--provider /path/to/acme.json`).
   "embeddings": {                    // OPTIONAL — the embeddings endpoint
     "base_url": "http://other-host:8085/v1",   // may be a DIFFERENT host
     "model": "embed"
+  },
+  "systemone": {                     // OPTIONAL (M15) — the Decisions
+    "base_url": "http://decision-host:8080/v1",  // endpoint (SystemOne):
+    "model": "decision",              // structured questions at <base>/systemone
+    "api_key": "sk-local",           // absent = capability OFF (not an error)
+    "api_key_env": "MY_KEY",
+    "caps": {                        // optional MEASURED caps block (see
+      "questions_per_request": 1,     // scripts/systemone_probe.py — paste
+      "latency_ms_p50": null          // what the probe measured)
+    }
   }
 }
 ```
@@ -46,6 +56,34 @@ by explicit path (`--provider /path/to/acme.json`).
 Flat top-level aliases (`base_url`, `model`, `profile`,
 `embeddings_base_url`, `embeddings_model`) are accepted for hand-written
 single-endpoint files.
+
+### The Decisions endpoint (`systemone`)
+
+The Decisions capability (M15) lets capybase ask cheap bounded
+**choice** questions — a hundred decision queries cost less than one
+generative prompt — while the generative model keeps every task that
+produces or edits code. The endpoint speaks a small JSON contract:
+a request carries `{model, version, kind, question, options, context,
+none_option}`; the answer carries `{choice, probabilities?,
+confidence?}` verbatim. Answers are membership-validated (an answer
+naming an unoffered option is a fault, not an answer) and the client is
+**fail-open**: any transport fault, malformed answer, or locally-refused
+question returns a no-answer outcome — a run with decisions behaves
+exactly like a run where every decision failed.
+
+Readiness semantics: **absent = off, never a fallback.** A provider
+without a `systemone` section is perfectly valid; a half-configured one
+(`base_url` without `model` or vice versa) is refused. The capability
+stays configured-but-idle until the M15 question seats land; nothing
+ever requires it (required-role promotion is gated on the M15-10
+evaluation).
+
+Measure an endpoint's caps (latency by packet size, NONE semantics,
+version handling — a handful of decision calls, never generative):
+
+```bash
+python scripts/systemone_probe.py --provider <name>
+```
 
 ## Resolution rules
 
@@ -59,6 +97,7 @@ Precedence **per field**: CLI flag → environment variable → provider file.
 | API key | `--api-key` | `CAPYBASE_API_KEY` |
 | calibration profile | `--profile` | `CAPYBASE_PROFILE` |
 | embeddings URL / model | `--embeddings-base-url` / `--embeddings-model` | `CAPYBASE_EMBEDDINGS_BASE_URL` / `CAPYBASE_EMBEDDINGS_MODEL` |
+| decisions URL / model / key | `--systemone-base-url` / `--systemone-model` / `--systemone-api-key` | `CAPYBASE_SYSTEMONE_BASE_URL` / `CAPYBASE_SYSTEMONE_MODEL` / `CAPYBASE_SYSTEMONE_API_KEY` |
 
 Hard refusals — `ProviderError` with fix instructions, never a guess:
 

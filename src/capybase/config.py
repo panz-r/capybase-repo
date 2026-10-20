@@ -1242,6 +1242,40 @@ class BudgetConfig(BaseModel):
     validations: "int | None" = None
 
 
+class SystemOneConfig(BaseModel):
+    """The Decisions endpoint (M15-1; S30-196's schema): a structured-
+    question service (SystemOne is the first implementation) mounted on
+    the provider's /v1 root.
+
+    OPTIONAL by the embeddings rule, not the calibration rule: a run
+    without it is NOT an error — readiness is "absent = off", and
+    nothing ever falls back or substitutes a default endpoint. The
+    capability stays configured-but-idle until M15-2+ wires question
+    seats; required-role promotion happens only after M15-10's
+    evaluation.
+
+    Hosts live ONLY in the provider file (outside any repository);
+    these fields are populated by :func:`provider_config.apply_to_config`.
+    """
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    api_key_env: str = ""
+    # Local bounds — the cheap guard BEFORE the wire (packet chars include
+    # question+options+context+JSON overhead; the input limit includes
+    # question overhead). Refined per-endpoint by the measured caps.
+    request_timeout_seconds: float = 30.0
+    retry_attempts: int = 2
+    max_packet_chars: int = 6000
+    max_options: int = 16
+    max_context_items: int = 12
+
+    @property
+    def ready(self) -> bool:
+        """Configured-and-pointed (both fields present)."""
+        return bool(self.base_url and self.model)
+
+
 class Config(BaseModel):
     features: FeaturesConfig = Field(default_factory=FeaturesConfig)
     model: ModelConfig = Field(default_factory=ModelConfig)
@@ -1251,6 +1285,7 @@ class Config(BaseModel):
     journal: JournalConfig = Field(default_factory=JournalConfig)
     structural: StructuralConfig = Field(default_factory=StructuralConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    systemone: SystemOneConfig = Field(default_factory=SystemOneConfig)
     calibration: CalibrationConfig = Field(default_factory=CalibrationConfig)
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     future: FutureConfig = Field(default_factory=FutureConfig)

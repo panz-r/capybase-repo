@@ -4597,6 +4597,15 @@ def main():
                     help="explicit embeddings endpoint override")
     ap.add_argument("--embeddings-model", default=None,
                     help="explicit embeddings model override")
+    ap.add_argument("--systemone-base-url", default=None,
+                    help="explicit Decisions endpoint override (env: "
+                         "CAPYBASE_SYSTEMONE_BASE_URL)")
+    ap.add_argument("--systemone-model", default=None,
+                    help="explicit Decisions model override (env: "
+                         "CAPYBASE_SYSTEMONE_MODEL)")
+    ap.add_argument("--systemone-api-key", default=None,
+                    help="explicit Decisions API key override (env: "
+                         "CAPYBASE_SYSTEMONE_API_KEY)")
     ap.add_argument("--lang", choices=("rust", "python", "c", "cpp", "c++"), default=None)
     ap.add_argument("--case", action="append", default=None, metavar="CASE_ID",
                     help="Select a specific case id (repeatable). Enables targeted "
@@ -4788,6 +4797,9 @@ def main():
             profile=args.profile,
             embeddings_base_url=args.embeddings_base_url,
             embeddings_model=args.embeddings_model,
+            systemone_base_url=args.systemone_base_url,
+            systemone_model=args.systemone_model,
+            systemone_api_key=args.systemone_api_key,
         )
     except ProviderError as exc:
         print(f"error: {exc}", file=sys.stderr)

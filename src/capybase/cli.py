@@ -1399,6 +1399,18 @@ def _run_provider(args) -> int:
             lines.append(
                 f"export CAPYBASE_EMBEDDINGS_MODEL={shlex.quote(p.embeddings_model)}"
             )
+        # Decisions endpoint (M15-1): exported only when configured —
+        # absent means off, and exporting empty strings would look like a
+        # configured-but-broken override.
+        if p.systemone_base_url:
+            lines.append(
+                "export CAPYBASE_SYSTEMONE_BASE_URL="
+                + shlex.quote(p.systemone_base_url)
+            )
+        if p.systemone_model:
+            lines.append(
+                f"export CAPYBASE_SYSTEMONE_MODEL={shlex.quote(p.systemone_model)}"
+            )
         print("\n".join(lines))
         return 0
     out = dataclasses.asdict(p)
