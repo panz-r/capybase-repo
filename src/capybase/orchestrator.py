@@ -17137,6 +17137,28 @@ class Orchestrator:
                      "budget_tokens": _budget},
                     step_index=self.step, path=path)
                 return None
+            # M15-10 wiring (the trial's find): the merge is a
+            # HAND-BUILT prompt site — it has its own (correct) builder
+            # and was therefore never served by the context-builder
+            # seat. The investigator consult is builder-independent:
+            # attach the file-level brief as an advisory block, budget-
+            # guarded (the brief drops before it displaces the task or
+            # blows the window — advisory means droppable).
+            _inv = getattr(self, "_m15_investigator", None)
+            if _inv is not None:
+                try:
+                    from capybase.investigation import (
+                        _attach_brief_advisory)
+                    _seed_u = next(
+                        (u for u, _c in (accepted or [])
+                         if getattr(u, "path", "") == path), None)
+                    _brief = _inv.brief_for_file(
+                        path, _seed_u, site="context_merge",
+                        step=self.step)
+                    prompt = _attach_brief_advisory(
+                        prompt, _brief, _budget)
+                except Exception:  # noqa: BLE001 - advisory, never fatal
+                    pass
             resp = self.resolution_engine.raw_complete(
                 prompt, json_mode=True,
                 max_tokens=max(

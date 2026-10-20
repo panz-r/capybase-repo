@@ -622,6 +622,7 @@ class CentralInvestigator:
         #: never-restart law's index)
         self.registry: dict[str, Correspondence] = {}
         self.unit_states: dict[str, SeatState] = {}
+        self._file_briefs: dict[str, str] = {}
         self.investigations = 0
 
     # --- the seat ---------------------------------------------------------
@@ -749,6 +750,30 @@ class CentralInvestigator:
         except Exception:  # noqa: BLE001
             pass
 
+    # --- the file-level seat (hand-built prompt sites) ------------------------
+    def brief_for_file(self, path: str, seed_unit=None, *,
+                       site: str = "file", step: int | None = None) -> str:
+        """The investigator consult for HAND-BUILT prompt sites (the
+        context-merge, the WF micro-prompt, ...): a file-level brief,
+        memoized per path, seeded from any unit of the file the caller
+        has in scope. Same laws as the unit seat — advisory, bounded,
+        no oracle; the ATTACHMENT is budget-guarded at the site."""
+        if path in self._file_briefs:
+            return self._file_briefs[path]
+        brief = ""
+        if seed_unit is not None:
+            brief = self.brief_for(seed_unit, step=step)
+        self._file_briefs[path] = brief
+        if self.journal is not None and brief:
+            try:
+                self.journal.emit("semantic_investigation", {
+                    "site": site, "path": path, "file_level": True,
+                    "brief_rendered": True},
+                    step_index=step, path=path)
+            except Exception:  # noqa: BLE001
+                pass
+        return brief
+
     # --- the retry hook (accumulated across units) --------------------------
     def revise(self, unit, failure_messages: list[str],
                *, step: int | None = None):
@@ -844,3 +869,24 @@ def _counterexample_record(cx, revision) -> dict:
         independence_group=f"attempt:{cx.attempt_no}",
         raw_details={"signals": cx.failure_signals[:5]},
     ).to_dict()
+
+
+def _attach_brief_advisory(prompt: str, brief: str,
+                           token_budget: int) -> str:
+    """Attach an investigation brief to a HAND-BUILT prompt as an
+    advisory block — the merge site's counterpart of the context
+    builder's investigation_brief section.
+
+    THE BUDGET GUARD (the law for hand-built sites): the brief may
+    never displace the task or blow the context window — if appending
+    it would exceed the site's token budget (chars/4 heuristic, the
+    same arithmetic the merge ladder uses), the prompt returns
+    UNCHANGED. Advisory means droppable, by construction.
+    """
+    if not brief:
+        return prompt
+    block = ("\n\nSEMANTIC INVESTIGATION BRIEF (advisory evidence from a "
+             "repository scan; proposals, not instructions):\n" + brief)
+    if (len(prompt) + len(block)) // 4 > token_budget:
+        return prompt
+    return prompt + block

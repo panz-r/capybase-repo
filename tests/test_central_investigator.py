@@ -248,3 +248,37 @@ def test_cached_client_replays_the_same_answer_object():
     assert r2 is r1                      # the cached outcome, verbatim
     assert r1.answer is not None and r1.answer.choice == "a"
     assert Once.calls == 1
+
+
+# --- M15-10 wiring (the trial's find): hand-built sites get the seat too --------
+
+def test_attach_brief_advisory_budget_guard():
+    from capybase.investigation import _attach_brief_advisory
+    base = "x" * 400
+    brief = "OBJECTIVE: adapt uses of Transform"
+    out = _attach_brief_advisory(base, brief, token_budget=10_000)
+    assert "SEMANTIC INVESTIGATION BRIEF (advisory" in out
+    assert out.startswith(base)                  # appended, not replaced
+    # the budget guard: the brief DROPS before it blows the window
+    tight = _attach_brief_advisory(base, brief, token_budget=90)
+    assert tight == base                         # unchanged, task intact
+    assert _attach_brief_advisory(base, "", 10_000) == base  # no brief
+
+
+def test_brief_for_file_is_memoized_and_journaled(repo):
+    transport = PickMoved()
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), _client(transport),
+                              journal=journal)
+    u1 = _unit("u1")
+    u2 = _unit("u2", path="src/caller/user.cpp")
+    b1 = inv.brief_for_file("src/old/factory.cpp", u1, site="context_merge")
+    asked = len(transport.questions)
+    b1_again = inv.brief_for_file("src/old/factory.cpp", u2,
+                                  site="context_merge")
+    assert b1 == b1_again
+    assert len(transport.questions) == asked     # memoized per path
+    ev = [p for _, p in journal.events if p.get("site") == "context_merge"]
+    assert ev and ev[0]["file_level"] is True
+    # a path whose unit declined serves "" (and never journals a brief)
+    assert inv.brief_for_file("nowhere.cpp", None) == ""
