@@ -140,7 +140,7 @@ class SearchExpander:
         # not only qualified `Owner::Transform(...)`), an optional
         # qualifier, then the symbol opening its parameter list; plus
         # the Python `def` / Rust `fn` keyword forms.
-        rx = (rf"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
+        rx = (rf"^(?:[A-Za-z_][\w:<>,*&]*\s+?)?(?:[\w:<>,\s]*::)?"
               rf"{re.escape(symbol)}\s*\("
               rf"|\bdef\s+{re.escape(symbol)}\s*\("
               rf"|\bfn\s+{re.escape(symbol)}\s*\(")
@@ -241,7 +241,7 @@ class SearchExpander:
         # definition-ish: optional return-type chunk + optional
         # qualifier, then NAME(params); call statements (lines ending
         # in ";") are excluded — bodies open with "{" or close with "}".
-        def_rx = (r"^(?:[A-Za-z_][\w:<>,*&\s]+?)?(?:[\w:<>,\s]*::)?"
+        def_rx = (r"^(?:[A-Za-z_][\w:<>,*&]*\s+?)?(?:[\w:<>,\s]*::)?"
                   r"([A-Za-z_]\w*)\s*\(([^)]*)\)")
         seen: dict[str, tuple[str, int]] = {}
         for path, line, text in self._scan(def_rx):

@@ -170,3 +170,18 @@ def test_arrow_receivers_are_visible(tmp_path):
     own = expander.expand(STRATEGY_RECEIVER_OWNERSHIP, "Transform")
     assert own.evidence["receiver_names"] == ["p"]
     assert any("Pass *p" in h.line_text for h in own.hits)
+
+
+def test_f1a_assignment_is_not_a_definition(tmp_path):
+    """S30-228's F1a: the return-type chunk may not span whitespace —
+    `int x = Transform(` is an assignment, not a definition with return
+    type `int x` (the old `[\w:<>,*&\s]+?` chunk absorbed the space and
+    matched it)."""
+    (tmp_path / "a.cpp").write_text(
+        "void Transform(Token &t) {\n"
+        "  int x = Transform(t);\n"
+        "}\n", encoding="utf-8")
+    res = SearchExpander(tmp_path).expand(
+        STRATEGY_MOVED_TO_OBJECT, "Transform")
+    defs = [h for h in res.hits if h.kind == "definition"]
+    assert len(defs) == 1 and defs[0].anchor.line == 1
