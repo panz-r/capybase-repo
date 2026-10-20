@@ -1,0 +1,234 @@
+"""M15-5: RepairStrategy synthesis — the bridge between the hypothesis
+graph and the brief. All offline.
+
+THE LAW pinned structurally: strategies are HYPOTHESES, not approved
+edits — there is no apply/stage/approve anywhere; sites are proposals
+the existing machinery's gates keep authority over.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from capybase.hypothesis import (
+    DETERMINISTIC,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+    VERDICT_SUPPORTED,
+    ClaimVerdict,
+    EvolutionHypothesis,
+    claim_from_strings,
+)
+from capybase.repair_strategy import (
+    STRATEGY_ADAPT_CALLSITE,
+    STRATEGY_ADD_COMPATIBILITY_ADAPTER,
+    STRATEGY_COORDINATED_LOCAL_REPAIR,
+    STRATEGY_PRESERVE_BRANCH_BEHAVIOR,
+    STRATEGY_PROPAGATE_SIGNATURE,
+    STRATEGY_UNKNOWN,
+    STRATEGY_UPDATE_DECLARATION_DEFINITION,
+    PlannedEdit,
+    RepairStrategy,
+    render_brief,
+    synthesize,
+    synthesize_from_graph,
+)
+
+
+def _cv(predicate: str, verdict: str = VERDICT_SUPPORTED,
+        obj_symbol: str = "Baz::bar", obj_path: str = "src/new.cpp",
+        evidence: dict | None = None, statement: str = "") -> ClaimVerdict:
+    return ClaimVerdict(
+        claim=claim_from_strings("src/old.cpp", "Foo::bar", predicate,
+                                 obj_path, obj_symbol, statement=statement),
+        verdict=verdict, evidence=evidence or {})
+
+
+# --- the mapping table -------------------------------------------------------
+
+def test_moved_to_alone_is_adapt_callsite():
+    s = synthesize(EvolutionHypothesis([_cv("MOVED_TO")]))
+    assert s.kind == STRATEGY_ADAPT_CALLSITE
+    assert len(s.operations) == 1
+    assert s.operations[0].op == "adapt_callsite"
+    assert s.operations[0].repo_path == "src/new.cpp"
+    assert s.editable_scope[0]["proposed"] == "adapt_callsite"
+
+
+def test_moved_to_header_is_update_declaration_definition():
+    s = synthesize(EvolutionHypothesis(
+        [_cv("MOVED_TO", obj_path="src/new.h")]))
+    assert s.kind == STRATEGY_UPDATE_DECLARATION_DEFINITION
+
+
+def test_move_plus_argument_is_coordinated_with_dependencies():
+    """The combined-migration shape: move + signature change = ONE
+    coordinated strategy whose call-site adaptations DEPEND on the
+    signature propagation."""
+    s = synthesize(EvolutionHypothesis([
+        _cv("MOVED_TO"),
+        _cv("ARGUMENT_ADDED", evidence={
+            "old_site": ["src/caller.cpp", 7],
+            "definition_arity": 2, "old_call_arities": [1]}),
+    ]))
+    assert s.kind == STRATEGY_COORDINATED_LOCAL_REPAIR
+    ops = {o.op: o for o in s.operations}
+    assert set(ops) == {"adapt_callsite", "update_declaration_definition"}
+    # the call-site adaptation explicitly depends on the signature update
+    assert ops["adapt_callsite"].depends_on != []
+    dep_idx = ops["adapt_callsite"].depends_on[0]
+    assert s.operations[dep_idx].op == "update_declaration_definition"
+
+
+def test_argument_change_alone_is_propagate_signature():
+    s = synthesize(EvolutionHypothesis([
+        _cv("ARGUMENT_ADDED", evidence={"old_site": ["src/c.cpp", 3]})]))
+    assert s.kind == STRATEGY_PROPAGATE_SIGNATURE
+
+
+def test_deleted_is_preserve_branch_behavior():
+    s = synthesize(EvolutionHypothesis([_cv("DELETED")]))
+    assert s.kind == STRATEGY_PRESERVE_BRANCH_BEHAVIOR
+    assert s.operations[0].op == "preserve_branch_behavior"
+
+
+def test_wrapped_by_is_add_adapter():
+    s = synthesize(EvolutionHypothesis([_cv("WRAPPED_BY")]))
+    assert s.kind == STRATEGY_ADD_COMPATIBILITY_ADAPTER
+
+
+def test_signature_only_predicates_in_scope():
+    s = synthesize(EvolutionHypothesis([_cv("ARGUMENT_REMOVED")]))
+    assert s.kind == STRATEGY_PROPAGATE_SIGNATURE
+
+
+# --- the honest UNKNOWN + unresolveds -----------------------------------------
+
+def test_no_supported_claims_yields_unknown_not_invention():
+    h = EvolutionHypothesis([
+        _cv("MOVED_TO", VERDICT_INSUFFICIENT_EVIDENCE),
+        _cv("ARGUMENT_ADDED", VERDICT_INSUFFICIENT_EVIDENCE),
+    ])
+    s = synthesize(h)
+    assert s.kind == STRATEGY_UNKNOWN
+    assert s.operations == [] and s.editable_scope == []
+    assert len(s.unresolveds) == 2
+    assert "do not assume" in s.proposed_adaptation.lower() or \
+        "do not assume any specific evolution" in s.proposed_adaptation
+
+
+def test_unresolveds_ride_alongside_supported_claims():
+    s = synthesize(EvolutionHypothesis([
+        _cv("MOVED_TO"),
+        _cv("ARGUMENT_ADDED", VERDICT_INSUFFICIENT_EVIDENCE),
+    ]))
+    assert s.kind == STRATEGY_ADAPT_CALLSITE
+    assert len(s.unresolveds) == 1
+    assert s.unresolveds[0]["predicate"] == "ARGUMENT_ADDED"
+
+
+# --- hypotheses-not-edits (structural) ------------------------------------------
+
+def test_there_is_no_apply_anywhere():
+    import inspect
+    import capybase.repair_strategy as m
+    src = inspect.getsource(m)
+    for banned in ("def apply", "def stage", "def approve", "def commit",
+                   "def write", "def mutate"):
+        assert banned not in src, banned
+    # PlannedEdit is a proposal record, not an edit command
+    e = PlannedEdit(op="adapt_callsite", repo_path="a.cpp", line=1,
+                    rationale="x")
+    assert not hasattr(e, "apply")
+
+
+def test_kind_vocabulary_is_enforced():
+    with pytest.raises(ValueError, match="bounded vocabulary"):
+        RepairStrategy(kind="REWRITE_EVERYTHING", objective="x",
+                       proposed_adaptation="y")
+
+
+# --- the brief ---------------------------------------------------------------
+
+def test_brief_renders_objective_operations_evidence_unknowns():
+    s = synthesize(EvolutionHypothesis([
+        _cv("MOVED_TO", evidence={"repo_path": "src/new.cpp", "line": 5,
+                                  "line_text": "void Baz::bar() {}"}),
+        _cv("ARGUMENT_ADDED", VERDICT_INSUFFICIENT_EVIDENCE),
+    ]))
+    brief = render_brief(s)
+    assert brief.startswith("OBJECTIVE: Adapt uses of Foo::bar")
+    assert "adapt_callsite" in brief and "src/new.cpp" in brief
+    assert "EVIDENCE" in brief and "via deterministic" in brief
+    assert "UNRESOLVED (do NOT assume" in brief
+    assert "ARGUMENT_ADDED: Foo::bar" in brief
+    assert "stay within the task's editable region" in brief
+
+
+def test_brief_for_unknown_is_honest():
+    s = synthesize(EvolutionHypothesis(
+        [_cv("MOVED_TO", VERDICT_INSUFFICIENT_EVIDENCE)]))
+    brief = render_brief(s)
+    assert "No supported evolution correspondence" in brief
+    assert "UNRESOLVED" in brief
+
+
+# --- graph-level synthesis ------------------------------------------------------
+
+def test_synthesize_from_graph_uses_deterministic_best():
+    from capybase.hypothesis import HypothesisGraph
+    g = HypothesisGraph()
+    g.split_competing([
+        _cv("MOVED_TO", obj_symbol="Baz::bar", obj_path="src/baz.cpp"),
+        _cv("MOVED_TO", obj_symbol="Wrap::bar", obj_path="src/wrap.cpp"),
+    ])
+    s = synthesize_from_graph(g)
+    assert s is not None and s.kind == STRATEGY_ADAPT_CALLSITE
+    assert s.operations[0].repo_path in ("src/baz.cpp", "src/wrap.cpp")
+    assert synthesize_from_graph(HypothesisGraph()) is None
+
+
+# --- the end-to-end chain: investigation -> graph -> strategy -> brief ----------
+
+def test_full_chain_on_the_combined_fixture(tmp_path):
+    """The M15-1..5 stack composes: a decision-guided investigation on
+    the move+added-argument repo yields ONE multi-claim hypothesis,
+    whose synthesized strategy is COORDINATED with dependency-ordered
+    operations, and whose brief carries both transformations."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import SystemOneClient
+    from capybase.investigation import InvestigationLoop
+    from capybase.search_expansion import SearchExpander
+    from tests.test_observation_discriminating import COMBINED_REPO
+
+    for rel, text in COMBINED_REPO.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    moved_text = "void OptimizerPass::Transform(Token &t, int depth) {"
+
+    class PickMoved:
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode("utf-8"))
+            if "evolved form" in q["question"]:
+                for o in q["options"]:
+                    if "src/new/passes.cpp" in o and moved_text in o:
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "moved_to_object"}
+
+    client = SystemOneClient(
+        SystemOneConfig(base_url="http://d:1/v1", model="decision",
+                        retry_attempts=1), transport=PickMoved())
+    res = InvestigationLoop(client, SearchExpander(tmp_path)).investigate(
+        "Transform", [], subject_path="src/old/factory.cpp")
+    strategy = synthesize_from_graph(res.graph)
+    assert strategy is not None
+    assert strategy.kind == STRATEGY_COORDINATED_LOCAL_REPAIR
+    ops = {o.op: o for o in strategy.operations}
+    assert set(ops) == {"adapt_callsite", "update_declaration_definition"}
+    assert ops["adapt_callsite"].depends_on
+    brief = render_brief(strategy)
+    assert "ARGUMENT_ADDED" in brief            # the second transformation
+    assert "src/new/passes.cpp" in brief        # evidence-anchored sites
+    assert "definition takes 2 argument(s)" in brief  # verbatim statement

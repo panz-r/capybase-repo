@@ -1,0 +1,271 @@
+"""M15-5: RepairStrategy synthesis — between investigation and the brief.
+
+A RepairStrategy is a STRUCTURED, EVIDENCE-GROUNDED hypothesis about
+how to repair, synthesized DETERMINISTICALLY from a chosen
+EvolutionHypothesis: objective, proposed adaptation, required
+operations (multiple, coordinated, with explicit dependencies),
+supporting evidence (claim verbatims), unresolveds (carried, never
+hidden), and the editable scope (sites NAMED as proposals — the
+existing machinery keeps edit-scope authority; nothing here applies,
+stages, or approves an edit).
+
+THE LAW: strategies are HYPOTHESES, NOT APPROVED EDITS. There is no
+apply() anywhere in this module. The prompt compiler renders the
+proposed adaptation EXPLICITLY (``render_brief``) so the generative
+model receives a smaller, evidence-anchored task — and every site a
+strategy names originated in a repository scan (the origin law again:
+no invented symbols, no invented sites).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from capybase.hypothesis import (
+    DETERMINISTIC,
+    EvolutionHypothesis,
+    HypothesisGraph,
+)
+from capybase.decisions import (
+    VERDICT_CONTRADICTED,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+    VERDICT_SUPPORTED,
+)
+
+#: The bounded strategy vocabulary (S30-9/M15's own list).
+STRATEGY_ADAPT_CALLSITE = "ADAPT_CALLSITE"
+STRATEGY_PROPAGATE_SIGNATURE = "PROPAGATE_SIGNATURE"
+STRATEGY_MIGRATE_RECEIVER = "MIGRATE_RECEIVER"
+STRATEGY_UPDATE_DECLARATION_DEFINITION = "UPDATE_DECLARATION_DEFINITION"
+STRATEGY_ADD_COMPATIBILITY_ADAPTER = "ADD_COMPATIBILITY_ADAPTER"
+STRATEGY_PRESERVE_BRANCH_BEHAVIOR = "PRESERVE_BRANCH_BEHAVIOR"
+STRATEGY_COORDINATED_LOCAL_REPAIR = "COORDINATED_LOCAL_REPAIR"
+STRATEGY_UNKNOWN = "UNKNOWN"
+STRATEGY_VOCABULARY = (
+    STRATEGY_ADAPT_CALLSITE,
+    STRATEGY_PROPAGATE_SIGNATURE,
+    STRATEGY_MIGRATE_RECEIVER,
+    STRATEGY_UPDATE_DECLARATION_DEFINITION,
+    STRATEGY_ADD_COMPATIBILITY_ADAPTER,
+    STRATEGY_PRESERVE_BRANCH_BEHAVIOR,
+    STRATEGY_COORDINATED_LOCAL_REPAIR,
+    STRATEGY_UNKNOWN,
+)
+
+_OP_UPDATE_DEFINITION = "update_declaration_definition"
+_OP_ADAPT_CALLSITE = "adapt_callsite"
+_OP_PRESERVE_BRANCH = "preserve_branch_behavior"
+_OP_ADD_ADAPTER = "add_compatibility_adapter"
+_OP_MIGRATE_RECEIVER = "migrate_receiver"
+
+
+@dataclass
+class PlannedEdit:
+    """One PROPOSED operation — a hypothesis, never an approved edit."""
+
+    op: str                 # from the op vocabulary above
+    repo_path: str          # site, repo-origin (from claim evidence)
+    line: int | None = None
+    rationale: str = ""     # which claim drives this operation
+    #: Indices (into the strategy's operations list) of edits that must
+    #: land FIRST — the coordination expression. A signature update
+    #: precedes the call-site adaptations that depend on its shape.
+    depends_on: list[int] = field(default_factory=list)
+
+    def describe(self) -> str:
+        deps = (f" (after #{'/#'.join(str(d) for d in self.depends_on)})"
+                if self.depends_on else "")
+        where = f"{self.repo_path}:{self.line or '?'}"
+        return f"[{self.op}] {where}{deps} — {self.rationale}"
+
+
+@dataclass
+class RepairStrategy:
+    """The structured bridge between the hypothesis graph and the brief."""
+
+    kind: str                       # from STRATEGY_VOCABULARY
+    objective: str                  # one sentence
+    proposed_adaptation: str        # the explicit change narrative
+    operations: list[PlannedEdit] = field(default_factory=list)
+    supporting_evidence: list[dict] = field(default_factory=list)
+    #: INSUFFICIENT_EVIDENCE claims carried EXPLICITLY — the model is
+    #: told what is unknown, so it does not invent it.
+    unresolveds: list[dict] = field(default_factory=list)
+    #: Sites this strategy PROPOSES to touch. The existing machinery
+    #: (splice scope, gates, landing) keeps ALL edit authority — this
+    #: field is a proposal surface for those gates to check against.
+    editable_scope: list[dict] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.kind not in STRATEGY_VOCABULARY:
+            raise ValueError(
+                f"strategy kind {self.kind!r} outside the bounded "
+                f"vocabulary {STRATEGY_VOCABULARY}")
+
+
+def synthesize(hypothesis: EvolutionHypothesis,
+               *, label: str = "") -> RepairStrategy:
+    """Deterministically map a hypothesis's claims to a strategy.
+
+    The mapping is a fixed table over the SUPPORTED claims' predicates;
+    INSUFFICIENT claims ride as unresolveds; CONTRADICTED claims are
+    excluded (they are not hypothesis content). Multiple operation
+    families compose under COORDINATED_LOCAL_REPAIR with dependencies;
+    an unmappable or evidence-empty hypothesis yields UNKNOWN — the
+    honest "do not know what to do", never a fabricated strategy.
+    """
+    supported = [c for c in hypothesis.claims
+                 if c.verdict == VERDICT_SUPPORTED]
+    unresolved = [c for c in hypothesis.claims
+                  if c.verdict == VERDICT_INSUFFICIENT_EVIDENCE]
+    evidence = [_claim_evidence(c) for c in hypothesis.claims
+                if c.verdict != VERDICT_CONTRADICTED]
+
+    kinds: list[str] = []
+    ops: list[PlannedEdit] = []
+    for cv in supported:
+        pred = cv.claim.predicate
+        subj = cv.claim.subject.symbol
+        obj = cv.claim.obj.symbol
+        obj_site = cv.claim.obj.repo_path
+        if pred in ("MOVED_TO", "RENAMED_TO"):
+            if obj_site.endswith((".h", ".hpp", ".hh")):
+                kinds.append(STRATEGY_UPDATE_DECLARATION_DEFINITION)
+            else:
+                kinds.append(STRATEGY_ADAPT_CALLSITE)
+            ops.append(PlannedEdit(
+                op=_OP_ADAPT_CALLSITE, repo_path=obj_site,
+                line=cv.claim.obj.line,
+                rationale=f"{subj} evolved to {obj} — adapt its uses"))
+        elif pred in ("ARGUMENT_ADDED", "ARGUMENT_REMOVED"):
+            kinds.append(STRATEGY_PROPAGATE_SIGNATURE)
+            old_site = cv.evidence.get("old_site")
+            ops.append(PlannedEdit(
+                op=_OP_UPDATE_DEFINITION, repo_path=obj_site,
+                line=cv.claim.obj.line,
+                rationale=(f"signature of {obj} changed "
+                           f"({cv.claim.statement})")))
+            if old_site:
+                # dependency on the update op appended JUST ABOVE (its
+                # index is len(ops)-1) — the call-site adaptation needs
+                # the propagated signature's shape first
+                update_idx = len(ops) - 1
+                ops.append(PlannedEdit(
+                    op=_OP_ADAPT_CALLSITE, repo_path=str(old_site[0]),
+                    line=old_site[1] if len(old_site) > 1 else None,
+                    rationale="old-form call sites pass the wrong arity",
+                    depends_on=[update_idx]))
+        elif pred == "RECEIVER_CHANGED":
+            kinds.append(STRATEGY_MIGRATE_RECEIVER)
+            ops.append(PlannedEdit(
+                op=_OP_MIGRATE_RECEIVER, repo_path=obj_site,
+                line=cv.claim.obj.line,
+                rationale=f"receiver ownership moved to {obj}"))
+        elif pred == "WRAPPED_BY":
+            kinds.append(STRATEGY_ADD_COMPATIBILITY_ADAPTER)
+            ops.append(PlannedEdit(
+                op=_OP_ADD_ADAPTER, repo_path=obj_site,
+                line=cv.claim.obj.line,
+                rationale=f"{obj} wraps the old form of {subj}"))
+        elif pred == "DELETED":
+            kinds.append(STRATEGY_PRESERVE_BRANCH_BEHAVIOR)
+            ops.append(PlannedEdit(
+                op=_OP_PRESERVE_BRANCH, repo_path=cv.claim.subject.repo_path,
+                line=cv.claim.subject.line,
+                rationale=(f"{subj} was deleted — the repair must not "
+                           "resurrect it; preserve surrounding behavior")))
+
+    if not kinds:
+        return RepairStrategy(
+            kind=STRATEGY_UNKNOWN,
+            objective=_objective_for(STRATEGY_UNKNOWN, supported),
+            proposed_adaptation=(
+                "Do not assume any specific evolution; the investigation "
+                "found no supported correspondence. Resolve on the "
+                "conflict's own content."),
+            supporting_evidence=evidence,
+            unresolveds=[_claim_evidence(c) for c in unresolved],
+            editable_scope=[])
+
+    distinct = sorted(set(kinds))
+    kind = (distinct[0] if len(distinct) == 1
+            else STRATEGY_COORDINATED_LOCAL_REPAIR)
+    objective = _objective_for(kind, supported)
+    adaptation = _adaptation_for(kind, supported, ops)
+    return RepairStrategy(
+        kind=kind, objective=objective, proposed_adaptation=adaptation,
+        operations=ops, supporting_evidence=evidence,
+        unresolveds=[_claim_evidence(c) for c in unresolved],
+        editable_scope=[{"repo_path": o.repo_path, "line": o.line,
+                         "proposed": o.op} for o in ops])
+
+
+def synthesize_from_graph(graph: HypothesisGraph) -> RepairStrategy | None:
+    """Synthesize for the graph's deterministic-best hypothesis (None
+    when the graph is empty — no hypothesis, no strategy, no invention)."""
+    best = graph.best()
+    if best is None:
+        return None
+    return synthesize(best, label=best.label)
+
+
+def _claim_evidence(cv) -> dict:
+    return {"predicate": cv.claim.predicate,
+            "subject": cv.claim.subject.symbol,
+            "object": cv.claim.obj.symbol,
+            "object_site": cv.claim.obj.repo_path,
+            "verdict": cv.verdict, "source": cv.source,
+            "evidence": dict(cv.evidence)}
+
+
+def _objective_for(kind: str, claims) -> str:
+    subj = claims[0].claim.subject.symbol if claims else "?"
+    obj = claims[0].claim.obj.symbol if claims else "?"
+    return {
+        STRATEGY_ADAPT_CALLSITE:
+            f"Adapt uses of {subj} to the evolved {obj}",
+        STRATEGY_PROPAGATE_SIGNATURE:
+            f"Propagate {obj}'s changed signature to its callers",
+        STRATEGY_MIGRATE_RECEIVER:
+            f"Migrate receiver ownership to {obj}",
+        STRATEGY_UPDATE_DECLARATION_DEFINITION:
+            f"Update the declaration/definition of {obj} and its uses",
+        STRATEGY_ADD_COMPATIBILITY_ADAPTER:
+            f"Adapt through the wrapper around {subj}",
+        STRATEGY_PRESERVE_BRANCH_BEHAVIOR:
+            f"{subj} no longer exists — remove its uses, preserve behavior",
+        STRATEGY_COORDINATED_LOCAL_REPAIR:
+            f"Coordinated local repair of {subj}'s evolution to {obj}",
+        STRATEGY_UNKNOWN:
+            "No supported evolution correspondence",
+    }[kind]
+
+
+def _adaptation_for(kind: str, claims, ops) -> str:
+    lines = [f"- {o.describe()}" for o in ops]
+    head = (f"Proposed adaptation ({kind}): follow the repo's own "
+            "evolution evidence below; every site named came from a "
+            "repository scan.")
+    return "\n".join([head] + lines)
+
+
+def render_brief(strategy: RepairStrategy) -> str:
+    """The prompt-compiler rendering: the model receives the objective,
+    the EXPLICIT proposed adaptation with coordinated operations, the
+    evidence verbatim, and the unresolveds as explicit unknowns."""
+    parts = [f"OBJECTIVE: {strategy.objective}",
+             strategy.proposed_adaptation]
+    if strategy.supporting_evidence:
+        parts.append("EVIDENCE (verbatim from the investigation):")
+        for ev in strategy.supporting_evidence:
+            parts.append(f"  - {ev['predicate']}: {ev['subject']} -> "
+                         f"{ev['object']} @ {ev['object_site']} "
+                         f"[{ev['verdict']} via {ev['source']}]")
+    if strategy.unresolveds:
+        parts.append("UNRESOLVED (do NOT assume these — treat as unknown):")
+        for ev in strategy.unresolveds:
+            parts.append(f"  - {ev['predicate']}: {ev['subject']} -> "
+                         f"{ev['object']} [INSUFFICIENT_EVIDENCE]")
+    parts.append("These operations are PROPOSALS anchored in evidence; "
+                 "stay within the task's editable region.")
+    return "\n".join(parts)
