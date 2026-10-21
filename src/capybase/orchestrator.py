@@ -4471,6 +4471,39 @@ def _try_deterministic_brace_repair(
     return [(wf_unit, wf_cand)], "repaired"
 
 
+def _strip_string_literals(line: str) -> str:
+    """One source line with "…"/'…' literals (escape-aware) and // comments
+    removed — for S30-247's bracket-balance check, so bracket characters
+    inside string content (fmt format strings like ``"{:{o}"``) don't
+    skew the count. Deliberately simple: no raw strings, no block
+    comments — miscounts there fall conservative (a legitimate block
+    declines dedup; a false removal is never allowed through).
+    """
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    quote: str | None = None
+    while i < n:
+        ch = line[i]
+        if quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "\"'":
+            quote = ch
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break  # line comment — the rest of the line is not code
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _try_identical_block_dedup(
     failures: list,
     original: str,
@@ -4502,12 +4535,21 @@ def _try_identical_block_dedup(
     # was a GENERIC 3-line helper tail (`return time; }` repeated
     # across make_hour/make_minute) that carries no symbol — this rule
     # filters it and every boilerplate shape like it.
+    # S30-247 (fmt-0003's lesson): the filter must never DISARM. When the
+    # failure text names no 'redefinition of X' symbol, the old code set
+    # tokens=[] and the boilerplate filter silently turned OFF — any
+    # byte-identical 3-line block qualified, and the dedup removed a
+    # LEGITIMATE boilerplate closer (`fmt::format_error);` + `}` + blank,
+    # byte-identical across two DIFFERENT gtest cases), converting a
+    # benign echo into an unterminated macro. No parseable name ⇒ no
+    # scan: the dedup is a narrow repair for a named-redefinition
+    # failure, and it declines rather than guessing which duplicate
+    # is the echo.
     named = _re.search(r"redefinition of ['\u2018]([^'\u2019]+)['\u2019]", msgs)
-    if named:
-        tokens = [t for t in named.group(1).replace("::", "_").split("_")
-                  if len(t) >= 4]
-    else:
-        tokens = []
+    if not named:
+        return None, "no_named_symbol"
+    tokens = [t for t in named.group(1).replace("::", "_").split("_")
+              if len(t) >= 4]
     try:
         spliced = _resolved_buffer(original, accepted)
     except Exception:  # noqa: BLE001 — splice may fail on bad spans
@@ -4531,6 +4573,28 @@ def _try_identical_block_dedup(
             if key in seen:
                 j = seen[key]
                 if i - j >= size:  # non-adjacent (no overlap)
+                    # S30-247: the removed block must be bracket-BALANCED
+                    # (net `(){}[]` delta zero over code, literals
+                    # stripped). A whole echoed block (function/test/
+                    # class) is self-contained; the fmt-0003 false
+                    # positive was an UNBALANCED fragment closer (`);` +
+                    # `}` net -2) whose removal unterminated the next
+                    # macro. Removing a balanced block cannot change the
+                    # file's balance; removing an unbalanced one always
+                    # does. Literal-stripped counting — the raw form
+                    # false-declines real echoes (fmt format strings like
+                    # "{:{o}" carry unbalanced braces INSIDE strings);
+                    # strip "…"/'…' (escape-aware) and // comments first.
+                    delta = 0
+                    for bline in block:
+                        stripped = _strip_string_literals(bline)
+                        for ch in stripped:
+                            if ch in "([{":
+                                delta += 1
+                            elif ch in ")]}":
+                                delta -= 1
+                    if delta != 0:
+                        continue
                     unit, _old = accepted[0]
                     repaired_lines = (
                         lines[:i] + lines[i + size:])
@@ -21990,6 +22054,57 @@ class Orchestrator:
             return [(wf_unit, wf_cand)]
         return None
 
+    def _accept_wf_deterministic_repair(
+        self,
+        path: str,
+        det: list[tuple[ConflictUnit, CandidateResolution]],
+        rung_key: str,
+        rung_label: str,
+    ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
+        """S30-247: the deterministic whole-file rungs' PROMISED
+        revalidation, made real. Every rung docstring said "validated by
+        the caller's whole-file gate" — and every call site emitted
+        ``candidate_validated passed=True`` and returned without ever
+        running it (fmt-0003: the dedup's output carried an unterminated
+        EXPECT_THROW invocation that gcc rejects on sight; the journal
+        recorded a pass, the build later refused it, and the case
+        escalated on a defect the gate was designed to catch here). The
+        gate runs NOW; a repair that fails it is declined and journaled
+        with the failures that killed it — never accepted on the
+        docstring's word.
+        """
+        unit_new, cand_new = det[0]
+        try:
+            v = self.verification.verify(unit_new, cand_new)
+        except Exception as exc:  # noqa: BLE001 — gate error ⇒ decline
+            self.journal.emit(
+                f"{rung_label}_revalidation_error",
+                {"candidate_id": cand_new.candidate_id,
+                 "error": f"{type(exc).__name__}: {exc}"[:200]},
+                step_index=self.step, path=path, unit_id=unit_new.unit_id,
+            )
+            return None
+        if not v.passed:
+            self.journal.emit(
+                f"{rung_label}_failed_revalidation",
+                {"candidate_id": cand_new.candidate_id,
+                 "hard_failures": [
+                     getattr(f, "message", str(f))[:160]
+                     for f in (v.hard_failures or [])][:4]},
+                step_index=self.step, path=path, unit_id=unit_new.unit_id,
+            )
+            return None
+        self.journal.emit(
+            "candidate_validated",
+            {"candidate_id": cand_new.candidate_id,
+             "passed": True,
+             "whole_file_repair_for": unit_new.unit_id,
+             "revalidated": True,
+             rung_label: True},
+            step_index=self.step, path=path, unit_id=unit_new.unit_id,
+        )
+        return det
+
     def _whole_file_repair(
         self,
         path: str,
@@ -22144,20 +22259,11 @@ class Orchestrator:
                     failures, original, accepted, max(0, fault_idx)
                 )
                 if det is not None:
-                    unit_new, cand_new = det[0]
-                    self.journal.emit(
-                        "candidate_validated",
-                        {
-                            "candidate_id": cand_new.candidate_id,
-                            "passed": True,
-                            "whole_file_repair_for": unit_new.unit_id,
-                            "deterministic_brace_repair": True,
-                        },
-                        step_index=self.step,
-                        path=path,
-                        unit_id=unit_new.unit_id,
-                    )
-                    return det
+                    got = self._accept_wf_deterministic_repair(
+                        path, det, "brace", "deterministic_brace_repair")
+                    if got is not None:
+                        return got
+                    _tried.add(f"brace:{_sig}")
                 elif _brace_diag not in ("not_brace_failure", "no_imbalance"):
                     # Only mark/journal when we TRIED and failed — not when
                     # the failure wasn't brace-related at all.
@@ -22183,20 +22289,11 @@ class Orchestrator:
                     failures, original, accepted, max(0, fault_idx)
                 )
                 if det is not None:
-                    unit_new, cand_new = det[0]
-                    self.journal.emit(
-                        "candidate_validated",
-                        {
-                            "candidate_id": cand_new.candidate_id,
-                            "passed": True,
-                            "whole_file_repair_for": unit_new.unit_id,
-                            "deterministic_pystring_repair": True,
-                        },
-                        step_index=self.step,
-                        path=path,
-                        unit_id=unit_new.unit_id,
-                    )
-                    return det
+                    got = self._accept_wf_deterministic_repair(
+                        path, det, "pystring", "deterministic_pystring_repair")
+                    if got is not None:
+                        return got
+                    _tried.add(f"pystring:{_sig}")
                 elif _pystr_diag not in ("not_string_failure", "no_imbalance"):
                     _tried.add(f"pystring:{_sig}")
                     self.journal.emit(
@@ -22220,27 +22317,24 @@ class Orchestrator:
                 det, _dd_diag = _try_identical_block_dedup(
                     failures, original, accepted)
                 if det is not None:
-                    unit_new, cand_new = det[0]
-                    self.journal.emit(
-                        "candidate_validated",
-                        {
-                            "candidate_id": cand_new.candidate_id,
-                            "passed": True,
-                            "whole_file_repair_for": unit_new.unit_id,
-                            "deterministic_block_dedup": True,
-                        },
-                        step_index=self.step,
-                        path=path,
-                        unit_id=unit_new.unit_id,
-                    )
-                    return det
-                _tried.add(f"blockdedup:{_sig}")
-                if _dd_diag not in ("not_redefinition",):
+                    got = self._accept_wf_deterministic_repair(
+                        path, det, "blockdedup", "deterministic_block_dedup")
+                    if got is not None:
+                        return got
+                    _tried.add(f"blockdedup:{_sig}")
                     self.journal.emit(
                         "block_dedup_skipped",
-                        {"reason": _dd_diag},
+                        {"reason": "failed_revalidation"},
                         step_index=self.step, path=path,
                     )
+                else:
+                    _tried.add(f"blockdedup:{_sig}")
+                    if _dd_diag not in ("not_redefinition", "no_named_symbol"):
+                        self.journal.emit(
+                            "block_dedup_skipped",
+                            {"reason": _dd_diag},
+                            step_index=self.step, path=path,
+                        )
             # C1 (sprint-22): deterministic symbol injection at the file
             # gate — before fault attribution, because the missing symbol's
             # declaration lives OUTSIDE the conflict units (the attributed
