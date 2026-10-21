@@ -38,10 +38,17 @@ STRATEGY_REMOVED = "removed"
 STRATEGY_RECEIVER_OWNERSHIP = "receiver_ownership"
 STRATEGY_ORIGINAL_CALLERS = "original_callers"
 STRATEGY_SIGNATURE_COMPATIBLE = "signature_compatible"
+#: S30-245: the member-DECLARATION-only strategy — struct/class fields
+#: and Rust struct members, never uses (the shakedown's member screens
+#: offered for-loop USE lines because VERIFY_ABSENCE's occurrence scan
+#: was feeding the candidate list)
+STRATEGY_MEMBER_DECLARATION = "member_declaration"
+
 EXPANSION_STRATEGIES = (
     STRATEGY_MOVED_TO_OBJECT, STRATEGY_WRAPPER, STRATEGY_DISTRIBUTED,
     STRATEGY_REMOVED, STRATEGY_RECEIVER_OWNERSHIP,
     STRATEGY_ORIGINAL_CALLERS, STRATEGY_SIGNATURE_COMPATIBLE,
+    STRATEGY_MEMBER_DECLARATION,
 )
 
 _SKIP_DIRS = {".git", ".rebase-agent", "build", "target", "node_modules",
@@ -175,6 +182,28 @@ class SearchExpander:
               rf"(?:{_RET_TYPE_CHUNK}){re.escape(symbol)}\s*[=;]")
         for path, line, text in self._scan(rx):
             res.hits.append(self._hit(path, line, text, "definition", symbol))
+        res.evidence["scan_pattern"] = rx
+        return res
+
+    # S30-245 strategy: the member's DECLARATION site only — typed
+    # field declarations (`vector<column_t> column_indexes;`, Rust
+    # `pub size: usize,`), never its uses. The type chunk is REQUIRED
+    # (assignments can never match) and the expression leads are
+    # guarded; the terminators cover =;, (C-family) and : , (Rust and
+    # struct fields).
+    def _expand_member_declaration(self, symbol: str) -> ExpansionResult:
+        res = ExpansionResult(strategy=STRATEGY_MEMBER_DECLARATION,
+                              symbol=symbol)
+        rx = (rf"^\s*(?!return\b|throw\b|yield\b|await\b"
+              rf"|case\b|goto\b|else\b)"
+              rf"(?:{_RET_TYPE_CHUNK}){re.escape(symbol)}\s*[=;,:]"
+              # the Rust field shape: `name: Type` (the type FOLLOWS the
+              # colon; no type-before-name exists)
+              rf"|^\s*(?:pub\s+)?{re.escape(symbol)}\s*:\s*"
+              rf"[A-Za-z_<]")
+        for path, line, text in self._scan(rx):
+            res.hits.append(self._hit(path, line, text,
+                                      "member_declaration", symbol))
         res.evidence["scan_pattern"] = rx
         return res
 

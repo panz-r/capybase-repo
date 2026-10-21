@@ -897,8 +897,8 @@ def test_strategy_options_are_actions_only():
         "SCAN_TREE_DEFINITIONS", "SCAN_NEAR_NAMES",
         "SCAN_CALLS_IN_BODIES", "LIST_OLD_CALL_SITES",
         "SCAN_RECEIVER_DECLARATIONS", "SCAN_SAME_DATA_METHODS",
-        "VERIFY_ABSENCE", "STOP_INVESTIGATING",
-        "INSUFFICIENT_EVIDENCE"}
+        "VERIFY_ABSENCE", "SCAN_MEMBER_DECLARATIONS",
+        "STOP_INVESTIGATING", "INSUFFICIENT_EVIDENCE"}
     assert "retriev" in body["questions"]["q"]["instructions"]
 
 
@@ -1064,3 +1064,80 @@ def test_qualified_reference_member_absent_asks_the_screen(repo):
     q1 = t.questions[0]["questions"]["q"]
     assert "evolved form" in q1["instructions"]
     assert any("match_mode.hpp" in o for o in q1["criteria"])
+
+
+# --- S30-245: THE QUERY-QUALITY FIXES -------------------------------------------
+
+def test_f1_path_roots_seed_the_item_not_the_syntax():
+    from capybase.investigation import classify_line
+    M = [
+        ("use crate::grid::FrameSlots;",
+         ("FrameSlots", "crate::grid::FrameSlots")),
+        ("crate::layout::SpanMixer",
+         ("SpanMixer", "crate::layout::SpanMixer")),
+        ("self::foo::Bar", ("Bar", "self::foo::Bar")),
+        ("super::Baz", ("Baz", "super::Baz")),
+        ("crate::foo", ("foo", "crate::foo")),
+        # non-root qualifiers unchanged — JoinStage is an ENTITY
+        ("JoinStage::EMIT_MATCH_ROWS,",
+         ("JoinStage", "EMIT_MATCH_ROWS")),
+    ]
+    for line, want in M:
+        r = classify_line(line)
+        assert r is not None and (r.spelling, r.member) == want, (
+            line, r.spelling, r.member)
+
+
+def test_f2_member_declaration_scan_and_absence_verdict(tmp_path):
+    """The declaration-only scan finds fields, never uses; and
+    VERIFY_ABSENCE runs for its verdict (present -> continue, absent ->
+    the honest decline), its occurrences never seeding the screen."""
+    from capybase.search_expansion import (
+        STRATEGY_MEMBER_DECLARATION, SearchExpander)
+    d = tmp_path
+    (d / "a.cpp").write_text(
+        "void audit(const TransitRoute &route) {\n"
+        "  size_t n = route.stop_ids.size();\n"
+        "}\n"
+        "struct TransitRoute {\n"
+        "  vector<stop_t> stop_ids;\n"
+        "};\n")
+    (d / "b.rs").write_text(
+        "pub struct K {\n    values: Vec<u8>,\n}\n")
+    hits = SearchExpander(d).expand(
+        STRATEGY_MEMBER_DECLARATION, "stop_ids").hits
+    assert [h.anchor.line for h in hits] == [5]        # the field ONLY
+    hits2 = SearchExpander(d).expand(
+        STRATEGY_MEMBER_DECLARATION, "values").hits
+    assert [h.anchor.repo_path for h in hits2] == ["b.rs"]
+
+    # absence -> the honest decline; presence -> continue (next action)
+    class Rec:
+        def __init__(s): s.questions = []
+        def __call__(s, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode()); s.questions.append(q)
+            q1 = q["questions"]["q"]
+            if "retrieval action" in q1["instructions"]:
+                return {"choice": "VERIFY_ABSENCE"}
+            return {"choice": "STOP_INVESTIGATING"}
+    t = Rec()
+    inv = CentralInvestigator(str(d), _client(t), journal=_Journal())
+    u = _Unit(id="uf2", path="a.cpp",
+              replayed=_Side("x = obj.NoSuchMemberAnywhere;\n"))
+    inv.brief_for(u)
+    declined = [p for _, p in inv.journal.events if p.get("declined")]
+    assert declined and declined[-1]["declined"] == "anchored:member_absent"
+
+
+def test_f3_the_receiver_is_named():
+    from capybase.investigation import classify_line, uncertainty_phrase
+    r = classify_line(
+        "if (renderer.backend.lazy_layout) {")
+    assert r.receiver == "renderer.backend"
+    u = uncertainty_phrase(r, r.spelling)
+    assert "'renderer.backend'" in u
+    r2 = classify_line(
+        "for (const auto &stop_id : route.stop_ids) {")
+    assert r2.receiver == "route"
+    assert "'route'" in uncertainty_phrase(r2, r2.spelling)

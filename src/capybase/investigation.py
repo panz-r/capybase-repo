@@ -202,6 +202,7 @@ class InvestigationLoop:
         "receiver_ownership": "SCAN_RECEIVER_DECLARATIONS",
         "distributed": "SCAN_SAME_DATA_METHODS",
         "removed": "VERIFY_ABSENCE",
+        "member_declaration": "SCAN_MEMBER_DECLARATIONS",
     }
     STRATEGY_FOR_ACTION = {v: k for k, v in ACTION_FOR_STRATEGY.items()}
     ACTION_DESCRIPTIONS = {
@@ -225,6 +226,9 @@ class InvestigationLoop:
         "VERIFY_ABSENCE": (
             "verify whether any occurrence of the symbol remains "
             "anywhere"),
+        "SCAN_MEMBER_DECLARATIONS": (
+            "retrieve the member's DECLARATION — struct/class fields "
+            "and Rust struct members — never its uses"),
         STOP_INVESTIGATING: (
             "no retrieval can help — stop and report honestly"),
         VERDICT_INSUFFICIENT_EVIDENCE: (
@@ -287,8 +291,10 @@ class InvestigationLoop:
             f"retrievals already run: "
             f"{', '.join(tried_actions) or 'none'}")
         role_phrase = _ROLE_PHRASES.get(seed.syntactic_role, "an use")
+        recv = (seed.receiver or "").strip()
+        _of = f" (a member of {recv!r})" if recv else ""
         return DecisionQuestion(
-            text=(f"The replayed change uses {seed.spelling!r} as "
+            text=(f"The replayed change uses {seed.spelling!r}{_of} as "
                   f"{role_phrase} and the region does not apply "
                   f"cleanly. Which retrieval action would best help "
                   f"establish what happened to it in the current "
@@ -784,13 +790,25 @@ class SymbolSeed:
     #: unresolved problem, when the seed came from one
     related_unresolved: str = ""
     #: for qualified references: the MEMBER being referenced
-    #: (MatchMode::BUILD_PARSE_RESULT -> BUILD_PARSE_RESULT)
+    #: (MatchMode::BUILD_PARSE_RESULT -> BUILD_PARSE_RESULT); for
+    #: path-root chains (crate::a::b) the FULL PATH, context-only
     member: str = ""
+    #: for member accesses: the RECEIVER chain minus the final segment
+    #: (transformer.options.heap_based_parser -> "transformer.options")
+    receiver: str = ""
 
 
 # the classifier's building blocks (conservative lexical — no parser;
 # layered on the boundary-safe return-type chunk)
 _RX_QUALIFIED = re.compile(r"\b([A-Za-z_]\w*(?:<[^>]*>)?)::([A-Za-z_]\w*)")
+#: S30-245: Rust path SYNTAX roots — `crate::`, `self::`, `super::` are
+#: not entities (the shakedown asked "whether 'crate' still declares
+#: this member" — nonsense); a root-qualified chain seeds its LAST
+#: segment (the item). `std::` is a crate NAME, not syntax — untouched.
+PATH_ROOTS = frozenset({"crate", "self", "super"})
+#: the WHOLE chain in one match (`crate::vec::AlignedVec`)
+_RX_PATH_CHAIN = re.compile(
+    r"\b[A-Za-z_]\w*(?:::[A-Za-z_]\w*(?:<[^>]*>)?)+")
 #: member chains — EVERY .name / ->name segment (a plain findall of
 #: `word.name` loses the chain's tail to non-overlapping matches:
 #: `transformer.options.heap_based_parser` would yield only `options`)
@@ -858,7 +876,20 @@ def classify_line(line: str) -> SymbolSeed | None:
             seed = ok(m.group(1).split("::")[-1], ROLE_DEFINITION)
             if seed:
                 return seed
-    # 3) qualified references — the qualifier is the searchable entity
+    # 3) qualified references — the qualifier is the searchable entity;
+    #    a PATH-ROOT-qualified chain (crate::/self::/super::) seeds its
+    #    LAST segment (the item) with the full path riding as context
+    m = _RX_PATH_CHAIN.search(s)
+    if m:
+        chain = m.group(0)
+        segs = [seg.split("<")[0] for seg in chain.split("::")]
+        if segs[0] in PATH_ROOTS and len(segs) >= 2:
+            item = segs[-1]
+            if len(item) > 2:
+                seed = ok(item, ROLE_QUALIFIED_REFERENCE, head=False)
+                if seed:
+                    seed.member = chain        # full path: context only
+                    return seed
     m = _RX_QUALIFIED.search(s)
     if m:
         seed = ok(m.group(1), ROLE_QUALIFIED_REFERENCE, head=False)
@@ -889,6 +920,17 @@ def classify_line(line: str) -> SymbolSeed | None:
                     continue  # the member being WRITTEN, not read
             seed = ok(name, ROLE_MEMBER_ACCESS, head=False)
             if seed:
+                # S30-245: name the receiver — the identifier CHAIN
+                # immediately before the final separator
+                # (transformer.options.heap_based_parser ->
+                # "transformer.options"), never the surrounding text
+                _cut = s.rfind(name)
+                _mrecv = re.search(
+                    r"[A-Za-z_]\w*(?:\s*(?:\.|->)\s*[A-Za-z_]\w*)*"
+                    r"\s*(?:\.|->)\s*$", s[:_cut])
+                _recv = (_mrecv.group(0).strip().rstrip(".-)>")
+                        if _mrecv else "")
+                seed.receiver = _recv if _recv and len(_recv) < 60 else ""
                 return seed
     # 6) a bare call (weak): def-shaped even with the `;` — `foo(a);`
     if not _RX_EXPR_LEAD.match(s):
@@ -947,9 +989,9 @@ _ANCHORED_ROLES = frozenset({
 #: each anchored role's retrieval actions, in deterministic order
 ROLE_ACTIONS: dict[str, tuple[str, ...]] = {
     ROLE_MEMBER_ACCESS: (
-        "SCAN_TREE_DEFINITIONS", "SCAN_CALLS_IN_BODIES",
-        "SCAN_SAME_DATA_METHODS", "SCAN_RECEIVER_DECLARATIONS",
-        "VERIFY_ABSENCE"),
+        "SCAN_MEMBER_DECLARATIONS", "SCAN_TREE_DEFINITIONS",
+        "SCAN_CALLS_IN_BODIES", "SCAN_SAME_DATA_METHODS",
+        "SCAN_RECEIVER_DECLARATIONS", "VERIFY_ABSENCE"),
     ROLE_QUALIFIED_REFERENCE: ("SCAN_TREE_DEFINITIONS", "VERIFY_ABSENCE"),
 }
 
@@ -976,8 +1018,10 @@ def uncertainty_phrase(seed, symbol: str) -> str:
         return (f"uncertainty: whether the type {symbol!r} still exists "
                 "with this constructor shape in the current tree")
     if role == ROLE_MEMBER_ACCESS:
+        recv = (getattr(seed, "receiver", "") or "").strip()
+        _whose = f"on its receiver {recv!r}" if recv else "on its receiver"
         return (f"uncertainty: whether the member {symbol!r} still exists "
-                "on its receiver in the current tree")
+                f"{_whose} in the current tree")
     return (f"uncertainty: where the evolved definition of {symbol!r} "
             "lives (its owner or signature may have changed)")
 
@@ -1332,6 +1376,10 @@ class CentralInvestigator:
                 h0 = hits[0]
                 site = (h0.anchor.repo_path, h0.anchor.line or 1)
                 member = getattr(seed, "member", "")
+                # S30-245: a full-path member (crate::a::b) is CONTEXT —
+                # presence checks look for the ITEM name (the spelling)
+                if "::" in member:
+                    member = symbol
                 if member:
                     region_ok = base_ok = False
                     try:
@@ -1373,7 +1421,7 @@ class CentralInvestigator:
                     if choice == STOP_INVESTIGATING:
                         self._decline(unit, unit_id,
                                       "anchored:honest_stop", step)
-                        return [], None, "honest stop"
+                        return [], None, "declined"
                     if (choice != VERDICT_INSUFFICIENT_EVIDENCE
                             and choice in actions):
                         action = choice
@@ -1390,6 +1438,18 @@ class CentralInvestigator:
                 hits = loop.expander.expand(strategy, symbol).hits
             except Exception:  # noqa: BLE001 - best-effort
                 hits = []
+            if strategy == "removed":
+                # S30-245: VERIFY_ABSENCE runs for its VERDICT only —
+                # its OCCURRENCE list (use-sites, the shakedown's
+                # for-loop candidates) never seeds the screen. Present
+                # -> continue to the next action; absent -> the honest
+                # deterministic outcome: the member does not exist in
+                # the current tree.
+                if not hits:
+                    self._decline(unit, unit_id,
+                                  "anchored:member_absent", step)
+                    return [], None, "declined"
+                continue
             if hits:
                 return ([Correspondence(
                     symbol=symbol, repo_path=h.anchor.repo_path,
@@ -1521,8 +1581,9 @@ class CentralInvestigator:
                         self.unit_states[unit_id] = state
                     return brief
                 if not initial:
-                    self._decline(unit, unit_id,
-                                  "anchored:no_evidence", step)
+                    if anchored_note != "declined":
+                        self._decline(unit, unit_id,
+                                      "anchored:no_evidence", step)
                     return ""
             else:
                 initial = loop.initial_candidates(symbol)

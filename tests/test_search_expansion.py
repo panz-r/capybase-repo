@@ -76,7 +76,7 @@ def test_every_hit_is_a_repo_relative_anchor_with_a_real_line(repo):
 
 
 def test_strategy_vocabulary_is_bounded(repo):
-    assert len(EXPANSION_STRATEGIES) == 7
+    assert len(EXPANSION_STRATEGIES) == 8   # +member_declaration (S30-245)
     with pytest.raises(ValueError, match="bounded vocabulary"):
         SearchExpander(repo).expand("invent_symbols", "Transform")
 
