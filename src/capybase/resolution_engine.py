@@ -3366,6 +3366,73 @@ def build_repair_prompt(
         prior_attempts_block = "\n".join(prior_lines) + "\n\n"
     else:
         prior_attempts_block = ""
+
+    # S30-248: THE UNRESOLVED-CONFLICT TRUTH (the scikit-0005 lesson).
+    # The repair model sees ONLY this prompt. When the file still carries
+    # OTHER unresolved conflict-marker blocks, that marker text is itself
+    # a syntax error and unbalances everything downstream of it — while
+    # the validator's reported line is in FILE coordinates, not the
+    # snippet's. The old prompt said "the error may be from surrounding
+    # context" while showing nothing actionable; the model then invented
+    # edits at the reported line (scikit-0005: two standalone-clean
+    # outputs 'fixed' an else block ~100 lines below the real cause, and
+    # the case exhausted validation on failures no snippet could cure).
+    # The prompt now CARRIES the unresolved regions — spans, side heads,
+    # and the error line's relation to them — and names the honest exit:
+    # a snippet that is valid on its own says so instead of inventing
+    # edits.
+    unresolved_block = ""
+    _others: list = []
+    try:
+        from capybase.adapters.parsers import parse_marker_blocks
+        _own = unit.marker_span
+        for _mb in parse_marker_blocks(unit.original_worktree_text or ""):
+            if (_own is not None and not (_mb.span[1] < _own[0]
+                                          or _mb.span[0] > _own[1])):
+                continue  # this unit's own block — not another region
+            _others.append(_mb)
+    except Exception:  # noqa: BLE001 — the block is advisory evidence
+        _others = []
+    if _others:
+        _err_lines = sorted({
+            int(m.group(1))
+            for f in failures
+            if (m := re.search(r"line\s+(\d+)",
+                               getattr(f, "message", "") or "")) is not None
+        })
+        rows: list[str] = []
+        for _mb in _others[:4]:
+            a, b = _mb.span  # 0-based inclusive
+            rows.append(f"  - lines {a + 1}-{b + 1}: unresolved conflict block")
+            for _label, _txt in (("CURRENT", _mb.current_text),
+                                 ("REPLAYED", _mb.replayed_text)):
+                _heads = [l.strip() for l in (_txt or "").splitlines()
+                          if l.strip()][:2]  # two head lines: a signature
+                # conflict's union spans two lines (scikit-0005's
+                # def _transform_selected(... retain_order=False):)
+                for _k, _h in enumerate(_heads, 1):
+                    rows.append(
+                        f"      {_label} side line {_k}: {_h[:90]}")
+        _rel = ""
+        if _err_lines:
+            _first = _others[0].span[0] + 1
+            _down = [l for l in _err_lines if l >= _first]
+            if _down:
+                _rel = (f"The reported error line(s) {_down[:3]} sit at/after "
+                        f"line {_first}, where the first unresolved region "
+                        f"begins. ")
+        unresolved_block = (
+            "\n### unresolved conflict regions in this file (NOT your snippet)\n"
+            "These marker blocks are still unresolved; marker text is itself "
+            "a syntax error and unbalances everything after it:\n"
+            + "\n".join(rows) + "\n"
+            + _rel
+            + "A fix inside YOUR SNIPPET cannot cure an error that belongs "
+            "to these regions. If your snippet below is syntactically valid "
+            "on its own and the reported error line is not inside it, do "
+            "NOT invent edits at the error line — set "
+            "\"suspected_validator_error\": true and say the failure "
+            "belongs to the unresolved region.\n")
     # P3+P4: the context injection and CoT blocks are prepended to
     # the prior attempts (most recent guidance first)
     if context_injection_block or cot_block:
@@ -3397,7 +3464,7 @@ YOUR PREVIOUS ATTEMPT (needs fixing):
 {candidate.resolved_text}
 
 ### validator feedback (fix these specific issues)
-{feedback}
+{feedback}{unresolved_block}
 {_decl_guard}
 {_side_note}
 {_side_pref}

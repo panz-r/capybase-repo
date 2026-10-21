@@ -614,3 +614,111 @@ def test_apply_search_replace_skips_empty_search():
         [{"search": "  ", "replace": "GARBAGE\n"}])
     assert out2 == "intact body\n", repr(out2)
     assert any("empty search" in w for w in warns2)
+
+
+# ---------------------------------------------------------------------------
+# S30-248: THE UNRESOLVED-CONFLICT TRUTH (the scikit-0005 lesson)
+# ---------------------------------------------------------------------------
+
+def test_repair_prompt_carries_unresolved_conflict_regions():
+    """The repair model sees ONLY the prompt: when the file has OTHER
+    unresolved marker blocks, the prompt carries their spans, side heads,
+    the reported error line's relation to them, and the honest exit —
+    not a generic 'the error may be elsewhere' caveat."""
+    from capybase.resolution_engine import build_repair_prompt as _brp
+    worktree = (
+        "def f():\n"
+        "<<<<<<< H\n"
+        "    return 0\n"
+        "=======\n"
+        "    return 9\n"
+        ">>>>>>> b\n"
+        "\n"
+        "def g():\n"
+        "<<<<<<< H\n"
+        "    return helper(1)\n"
+        "=======\n"
+        ">>>>>>> b\n"
+        "\n"
+        "x = broken(\n"
+    )
+    u = _unit()
+    u = u.model_copy(update={
+        "original_worktree_text": worktree,
+        "marker_span": (1, 5),  # f()'s block is THIS unit; g()'s is other
+    })
+    failures = [VerificationFailure(
+        validator="syntax", severity="error",
+        message="SyntaxError: closing parenthesis ')' does not match "
+                "opening parenthesis '[' (at line 1935)",
+        detail={},
+    )]
+    prompt = _brp(u, _ctx(), _candidate(), failures, attempt=0)
+    assert "unresolved conflict regions in this file" in prompt
+    # the other block's span rides (g()'s block: 0-based 8..11 → 9-12)
+    assert "lines 9-12" in prompt
+    # the surviving side's head rides
+    assert "CURRENT side line 1: return helper(1)" in prompt
+    # the error-line relationship is stated
+    assert "sit at/after line 9" in prompt
+    # the honest exit is named
+    assert "suspected_validator_error" in prompt
+    assert "do NOT invent edits at the error line" in prompt
+
+
+def test_repair_prompt_no_unresolved_section_when_alone():
+    """A single-conflict file (the unit IS the only block) shows no
+    unresolved-regions section — the failures are the snippet's own."""
+    from capybase.resolution_engine import build_repair_prompt as _brp
+    prompt = _brp(_unit(), _ctx(), _candidate(), _failures(), attempt=0)
+    assert "unresolved conflict regions" not in prompt
+
+
+def test_the_scikit_0005_query_reconstruction():
+    """THE REAL CASE: the else-block unit (empty HEAD side), the file's
+    OTHER block being the def-signature conflict whose union the oracle
+    took, and the downstream 'line 1935' failure. The repair query must
+    finally SHOW the model the signature conflict — the fork it was
+    never asked about while being told to fix line 1935."""
+    import json
+    from pathlib import Path
+    from capybase.adapters.parsers import parse_marker_blocks
+    from capybase.resolution_engine import build_repair_prompt as _brp
+
+    case_p = Path(__file__).resolve().parents[1] / (
+        "extracted-testdata/realworld/scikit-learn-history-0005.json")
+    if not case_p.exists():
+        import pytest
+        pytest.skip("corpus case not present")
+    case = json.loads(case_p.read_text())
+    wt = case["marker_original"]
+    blocks = parse_marker_blocks(wt)
+    assert len(blocks) >= 2  # the split-region shape
+    # the unit under repair = the LAST block (the empty-HEAD else block)
+    own = blocks[-1]
+    u = ConflictUnit(
+        session_id="s", step_index=1, path="sklearn/preprocessing/data.py",
+        language="python", conflict_type="UU",
+        unit_id="sklearn/preprocessing/data.py:1:2",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=case["base"]),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text=own.current_text),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text=own.replayed_text),
+        original_worktree_text=wt, marker_span=own.span,
+    )
+    failures = [VerificationFailure(
+        validator="syntax", severity="error",
+        message="SyntaxError: closing parenthesis ')' does not match "
+                "opening parenthesis '[' (at line 1935)",
+        detail={},
+    )]
+    prompt = _brp(u, _ctx(), _candidate(), failures, attempt=0)
+    # the def-signature block rides with BOTH side heads — the union
+    # question is finally visible in the query the model actually sees
+    assert "_transform_selected" in prompt
+    assert "retain_order=False" in prompt
+    assert "dtype, selected=\"all\", copy=True" in prompt
+    assert "sit at/after line" in prompt
+    assert "suspected_validator_error" in prompt
