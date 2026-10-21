@@ -5118,10 +5118,12 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
         _is_header = _path.endswith((".h", ".hpp", ".hh", ".hxx", ".H"))
         if _is_header:
             suffix = ".hpp" if _cpp_lang else ".h"
-            timeout = 10.0  # headers should compile fast; avoid blocking on complex includes
+            # S30-240: unbounded — a heavy template TU legitimately
+            # takes longer than any fixed cap
+            timeout = None
         else:
             suffix = ".cpp" if _cpp_lang else ".c"
-            timeout = 30.0
+            timeout = None
         return std, suffix, timeout
 
     def _compile(self, spliced: str, tool: str, cfg: object) -> tuple[bool, str]:
@@ -5953,7 +5955,7 @@ def _compile_rust(
 
 def _ccs_syntax_compile(
     source: str, *, cc_path: str = "gcc", std: str = "c11", suffix: str = ".c",
-    timeout: float = 30.0,
+    timeout: float | None = None,
     include_paths: list[str] | None = None,
 ) -> "tuple[bool, list[str]] | None":
     """Run the standalone ``gcc``/``clang -fsyntax-only`` compile; full stderr.
@@ -5999,7 +6001,7 @@ def _ccs_syntax_compile(
 
 def _compile_ccs(
     source: str, *, cc_path: str = "gcc", std: str = "c11", suffix: str = ".c",
-    timeout: float = 30.0,
+    timeout: float | None = None,
     include_paths: list[str] | None = None,
 ) -> tuple[bool, str]:
     """Syntax/parse-check C/C++ source via ``gcc``/``clang`` ``-fsyntax-only``.
@@ -6037,7 +6039,7 @@ def _compile_ccs(
         source, cc_path=cc_path, std=std, suffix=suffix, timeout=timeout,
         include_paths=include_paths)
     if proc is None:
-        return False, f"cc timed out after {timeout:g}s"
+        return False, "cc compile did not complete"
     ok, err_lines = proc
     if ok:
         return True, "cc ok"
@@ -6114,17 +6116,16 @@ class _InFlightBuild:
 
 
 class BuildStateTracker:
-    """Session-scoped full-build economics (the P3 build state machine).
+    """Session-scoped build economics.
 
-    ``FULL_BUILD_AVAILABLE → SYNTAX_ONLY``: after the first generic
-    full-build timeout, subsequent full builds are skipped in favor of
-    the syntax-only fallback — re-running a build that just timed out at
-    the same cap adds zero information while burning the case budget
-    (protobuf-0067: ~1020 of 1337s went to four sequential doomed
-    full-tree builds). Recoverable failures (lock contention, compiler
-    crash, network weather) get one retry at 2× the cap before the
-    degradation fires. Every probe and transition is journaled through
-    the attached event sink (``build_probe`` / ``build_state``).
+    S30-240: the build-timeout state machine is REMOVED — no
+    project-independent cap can know whether a tree needs seconds or
+    tens of minutes, and a timed-out near-oracle resolution read as
+    GATE_UNAVAILABLE (trial-3: duckdb-0039 at sim 0.99, redis-0003 at
+    sim 1.00, both with correct resolutions the sandbox could not
+    confirm). Builds run UNBOUNDED; the first build of a tree warms
+    the shared ccache and later builds are incremental. Probes are
+    journaled through the attached event sink (``build_probe``).
 
     S28-168 single-flight: the harvest census showed the slow duckdb
     PASSes spend 87-98% of their wall in builds, and the dominant shape
@@ -6141,10 +6142,6 @@ class BuildStateTracker:
 
     def __init__(self, event_sink=None, single_flight: bool = True) -> None:
         import threading as _th
-        self.full_build_available = True
-        self.timeout_count = 0
-        self.recoverable_retry_count = 0
-        self.degrade_reason = ""
         self._event_sink = event_sink
         self.single_flight = single_flight
         self._inflight: dict[str, _InFlightBuild] = {}
@@ -6231,33 +6228,6 @@ class BuildStateTracker:
             **extra,
         })
 
-    def note_recoverable_retry(self, kind: str, cmd: str,
-                               prior_cap: float) -> None:
-        self.recoverable_retry_count += 1
-        self.emit("build_retry", {
-            "kind": kind, "prior_cap_s": prior_cap,
-            "new_cap_s": prior_cap * 2,
-            "cmd": (cmd or "")[:200],
-        })
-
-    def note_timeout(self, kind: str, cmd: str, cap: float) -> None:
-        self.timeout_count += 1
-        # Degrade on a generic timeout, or on ANY kind once the
-        # recoverable retry was spent (the state machine's "second
-        # timeout → SYNTAX_ONLY" transition).
-        if self.full_build_available and (
-                kind == "generic" or self.recoverable_retry_count > 0):
-            self.full_build_available = False
-            self.degrade_reason = (
-                f"full build timed out ({cap:g}s cap) — session degrades to "
-                f"syntax-only for further full builds"
-            )
-            self.emit("build_state", {
-                "state": "SYNTAX_ONLY",
-                "reason": self.degrade_reason,
-                "cmd": (cmd or "")[:200],
-                "timeout_count": self.timeout_count,
-            })
 
 
 def _ccache_enabled() -> bool:
@@ -6467,7 +6437,8 @@ def _cc_include_resolution_failure(stderr: str) -> bool:
 
 def _cc_run_adapted(
     cmd: str, directory: str, source_text: str, suffix: str,
-    repo_root: str, *, timeout: int = 30, tmp_dir: str | None = None,
+    repo_root: str, *, timeout: int | None = None,
+    tmp_dir: str | None = None,
 ):
     """Run a compile_commands entry's command against REPLACEMENT source
     text: the entry's source argument becomes a tmp file holding
@@ -6806,7 +6777,7 @@ def _real_semantics_check(
     # relative #include lines only resolve from there (a /tmp placement
     # dies on the first sibling include — include-resolution failure).
     ran = _cc_run_adapted(
-        cmd, directory, substituted, ".cpp", repo_root, timeout=60,
+        cmd, directory, substituted, ".cpp", repo_root, timeout=None,
         tmp_dir=str(Path(tu_path).parent))
     if ran is None:
         return None
@@ -7914,46 +7885,29 @@ class VerificationEngine:
                                 f"excused ({_fl[:50]})")
                     return ok_fb, msg_fb
 
-                if _bs is not None and _is_full_build and not _bs.full_build_available:
-                    # Sprint-19 P3: a full build already timed out this
-                    # session — re-running it at the same cap adds zero
-                    # information while burning the case budget. Skip
-                    # straight to the syntax-only fallback (journaled).
-                    features["build_skipped_prior_timeout"] = True
-                    _bs.record_probe(build_cmd, 0.0, "skipped",
-                                     path=path,
-                                     reason="prior full-build timeout (session degraded)")
-                    _sk_reason = (f"build skipped (prior full-build timeout): "
-                                  f"{build_cmd}")
-                    syntax_ok, _sk_fb = _syntax_only_fallback(_sk_reason)
-                    msg = f"{_sk_reason}; gcc -fsyntax-only: {_sk_fb}"
-                    syntax_checked = True
-                else:
+                if True:
+                    # S30-240: the build-timeout system is REMOVED — no
+                    # project-independent cap can know whether a tree
+                    # needs 3s or 3000s, and a timed-out near-oracle
+                    # resolution reads as GATE_UNAVAILABLE (trial-3:
+                    # 0039 at sim 0.99, redis at sim 1.00). Builds run
+                    # UNBOUNDED; the first build warms the shared
+                    # ccache and every later build is incremental.
                     _bs_t0 = _bs_time.monotonic()
                     try:
                         target_path.parent.mkdir(parents=True, exist_ok=True)
                         target_path.write_text(whole, encoding="utf-8")
                         syntax_checked = True
-                        # Targeted builds (make {stem}.o) get a shorter timeout:
-                        # a single .o should compile in <30s. If it takes longer,
-                        # it's building deep dependencies (hiredis, lua, sqlite
-                        # amalgamation) and will likely hit the full timeout.
-                        # Fall back to gcc -fsyntax-only immediately.
-                        _build_timeout = 30 if target_tmpl else 300
-                        _build_attempts = 0
                         proc = None
                         # S28-345: sequenced syntax-first arbitration — a
                         # buffer that does not PARSE will not compile; the
                         # seconds-cheap standalone check runs BEFORE the
-                        # first full build of this content and its failure
-                        # retires the 300s window (the 0053 sequence: the
-                        # timeout bought information the pre-check had).
-                        # Only the FIRST attempt per buffer; the memo and
-                        # single-flight below are untouched.
+                        # first full build of this content (the ordering
+                        # optimization survives the timeout removal — it
+                        # saves a build, not a cap).
                         if (
                                 getattr(self.config, "enable_syntax_preflight",
                                         False)
-                                and _build_attempts == 0
                                 and not target_tmpl):
                             _pf_ok, _pf_msg = _syntax_only_fallback(
                                 "preflight")
@@ -7998,105 +7952,25 @@ class VerificationEngine:
                             if _bs is not None else None)
                         _shared_adopt = False
                         while proc is None:
-                            _build_attempts += 1
                             _own, _shared = (
-                                _bs.build_acquire(
-                                    _share_key, _build_timeout * 2)
+                                _bs.build_acquire(_share_key, None)
                                 if _share_key is not None else (True, None))
                             _shared_adopt = not _own
-                            try:
-                                if _shared_adopt:
-                                    _ok, _out, _timed_out = _shared
-                                    if _timed_out:
-                                        # Route the waiter through the SAME
-                                        # timeout handler as a real run (it
-                                        # records the probe, notes the degrade,
-                                        # and takes the syntax-only fallback).
-                                        raise _sp_build.TimeoutExpired(
-                                            build_cmd, _build_timeout,
-                                            output=_out, stderr=_out)
-                                    proc = subprocess.CompletedProcess(
-                                        build_cmd, 0 if _ok else 1,
-                                        stdout="", stderr=_out)
-                                else:
-                                    proc = _run_shell_tree(
-                                        build_cmd, cwd=str(repo_root),
-                                        timeout=_build_timeout, env=_build_env,
-                                    )
-                                    if _share_key is not None:
-                                        _bs.build_publish(
-                                            _share_key, proc.returncode == 0,
-                                            (proc.stderr or "")
-                                            + (proc.stdout or ""))
-                            except _sp_build.TimeoutExpired as _to_exc:
-                                _to_out = ""
-                                for _attr in ("stderr", "stdout"):
-                                    _chunk = getattr(_to_exc, _attr, None)
-                                    if _chunk:
-                                        if isinstance(_chunk, bytes):
-                                            _chunk = _chunk.decode(
-                                                "utf-8", errors="replace")
-                                        _to_out += _chunk
+                            if _shared_adopt:
+                                _ok, _out, _timed_out = _shared
+                                proc = subprocess.CompletedProcess(
+                                    build_cmd, 0 if _ok else 1,
+                                    stdout="", stderr=_out)
+                            else:
+                                proc = _run_shell_tree(
+                                    build_cmd, cwd=str(repo_root),
+                                    timeout=None, env=_build_env,
+                                )
                                 if _share_key is not None:
                                     _bs.build_publish(
-                                        _share_key, False, _to_out,
-                                        timed_out=True)
-                                # The shared failing-probe tail (:6448) reads
-                                # err_lines; the completed-build path assigns
-                                # it after the returncode check, but a timeout
-                                # never reaches that check. Without this, a
-                                # timeout whose syntax-only fallback ALSO
-                                # fails crashes here (duckdb-0061,
-                                # UnboundLocalError mid-harvest).
-                                err_lines = _to_out.splitlines()
-                                _kind = _classify_build_failure_kind(_to_out)
-                                if (
-                                    _bs is not None and _is_full_build
-                                    and _kind != "generic"
-                                    and _build_attempts < 2
-                                ):
-                                    # Recoverable (lock contention, compiler
-                                    # crash, network): ONE retry at 2× the
-                                    # cap — the failure burned wall clock,
-                                    # not capability.
-                                    _bs.note_recoverable_retry(
-                                        _kind, build_cmd, _build_timeout)
-                                    _build_timeout *= 2
-                                    continue
-                                if _bs is not None:
-                                    _bs.record_probe(
-                                        build_cmd,
-                                        _bs_time.monotonic() - _bs_t0,
-                                        "timeout", path=path, kind=_kind,
-                                        shared=_shared_adopt or None,
-                                        errors=(_to_out or "")[-300:] or None)
-                                    if _is_full_build:
-                                        _bs.note_timeout(
-                                            _kind, build_cmd, _build_timeout)
-                                # Build timed out — the targeted/full build's
-                                # dependency chain (hiredis, lua, jemalloc,
-                                # sqlite amalgamation) can take >300s even for
-                                # a single .o target. Fall back to standalone
-                                # gcc -fsyntax-only which only PARSES the file
-                                # (no dependency compilation, completes in
-                                # seconds). This is strictly less authoritative
-                                # than a full build (can't resolve sibling
-                                # #include headers), but it's better than a
-                                # timeout that rejects a correct merge.
-                                syntax_ok, _fb_msg = _syntax_only_fallback(
-                                    "build timed out")
-                                if _bs is not None and syntax_ok:
-                                    _bs.record_probe(
-                                        build_cmd,
-                                        _bs_time.monotonic() - _bs_t0,
-                                        "pass_syntax_only", path=path,
-                                        note="timeout; parsed, not compiled")
-                                msg = (
-                                    f"build timed out ({_build_timeout:g}s): "
-                                    f"{build_cmd}; fell back to gcc "
-                                    f"-fsyntax-only: {_fb_msg}"
-                                )
-                                break
+                                        _share_key, proc.returncode == 0,
+                                        (proc.stderr or "")
+                                        + (proc.stdout or ""))
                         if proc is not None:
                             # ccache fallback: if ccache itself failed (corrupted
                             # cache, version mismatch, incompatible flags), retry
@@ -8109,7 +7983,8 @@ class VerificationEngine:
                                 and _is_ccache_failure((proc.stderr or "") + (proc.stdout or ""))
                             ):
                                 proc = _run_shell_tree(
-                                    build_cmd, cwd=str(repo_root), timeout=300,
+                                    build_cmd, cwd=str(repo_root),
+                                    timeout=None,
                                 )
                             # Targeted-build fallback: if the Makefile doesn't have
                             # a rule for this target (e.g. cmake projects), retry
@@ -8123,8 +7998,8 @@ class VerificationEngine:
                                 and "No rule to make target" in (proc.stderr or "")
                             ):
                                 proc = _run_shell_tree(
-                                    _full_cmd, cwd=str(repo_root), timeout=300,
-                                    env=_build_env,
+                                    _full_cmd, cwd=str(repo_root),
+                                    timeout=None, env=_build_env,
                                 )
                                 build_cmd = _full_cmd  # for the journal/detail
                             syntax_ok = proc.returncode == 0
@@ -8899,11 +8774,9 @@ class VerificationEngine:
         runner = lsp_mod.RustAnalyzerRunner(
             cargo_path=self.config.cargo_path,
             rust_analyzer_path=self.config.rust_analyzer_path,
-            # Cold first compile of a fresh workspace tree (tokio: ~2-4 min
-            # from an empty target/ with warm CARGO_HOME) blows the 120s
-            # default — and a timed-out BASELINE is worse than no baseline
-            # (see below), so give the cold pass real headroom.
-            timeout=300,
+            # S30-240: unbounded — a cold first compile takes what
+            # the tree needs; a capped baseline was worse than none
+            timeout=None,
         )
         # Baseline: the original file with conflict markers blanked to ONE side
         # so it parses as valid Rust (no duplicate-definition noise from the
@@ -9738,7 +9611,7 @@ def _locate_shadow_test(path: str, repo_root: str) -> tuple[str, str] | None:
 
 
 def _run_rust_shadow_test(
-    target: str, repo_root: str, *, timeout: int = 180
+    target: str, repo_root: str, *, timeout: int | None = None
 ) -> tuple[bool | None, int, str]:
     """Run ``cargo test`` and return ``(passed, returncode, target)``.
 

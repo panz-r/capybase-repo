@@ -512,7 +512,14 @@ def test_context_merge_declines_loudly_when_unfittable(tmp_path):
 # S30-175b: the scaffold floor exempts (and journals) model_context_merge
 # ---------------------------------------------------------------------------
 
-_FLOOR_WT = "\n".join(f"line{i}" for i in range(20)) + "\n"
+# S30-243: a realistic conflicted whole-file unit — scaffold around
+# ONE marker hunk (a markerless file has no relevant region and the
+# windowed judge honestly reads None; production span-None units
+# always carry their file's markers)
+_FLOOR_WT = (
+    "\n".join(f"line{i}" for i in range(9))
+    + "\n<<<<<<< HEAD\nint a = 1;\n=======\nint a = 2;\n>>>>>>> side\n"
+    + "\n".join(f"line{i}" for i in range(9, 18)) + "\n")
 
 
 def _floor_unit():

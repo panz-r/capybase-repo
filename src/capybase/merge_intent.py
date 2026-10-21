@@ -606,21 +606,87 @@ def conflict_scaffold_lines(conflict_text: str) -> list[str]:
 _SCAFFOLD_MIN_LINES = 8
 
 
-def scaffold_presence(conflict_text: str, output_text: str) -> "float | None":
-    """Share of the file's UNDISPUTED SCAFFOLD the output preserves.
+def _relevant_scaffold_lines(conflict_text: str,
+                             context_lines: int = 25) -> list[str]:
+    """S30-243: the scaffold of the RELEVANT region — each conflict
+    hunk's span widened by ``context_lines`` both sides, overlapping
+    windows merged, hunk content itself excluded (conflict content is
+    the resolution's business, never the guard's). Hunk spans come
+    from the CANONICAL marker parser (exact-7 divider discipline,
+    diff3-aware) — not the hand-rolled marker scan."""
+    from capybase.adapters.parsers import parse_marker_blocks
+    try:
+        spans = [b.span for b in parse_marker_blocks(conflict_text)]
+    except Exception:  # noqa: BLE001 — nested/odd markers: no windows
+        spans = []
+    if not spans:
+        return []
+    lines = conflict_text.splitlines()
+    n = len(lines)
+    regions: list[list[int]] = []
+    for start, end in spans:
+        lo, hi = max(0, start - context_lines), min(n, end + 1
+                                                    + context_lines)
+        if regions and lo <= regions[-1][1]:
+            regions[-1][1] = max(regions[-1][1], hi)
+        else:
+            regions.append([lo, hi])
+    hunk_lines = {i for start, end in spans
+                  for i in range(start, end + 1)}
+    out: list[str] = []
+    for lo, hi in regions:
+        for i in range(lo, hi):
+            if i not in hunk_lines:
+                out.append(lines[i])
+    return out
+
+
+def scaffold_presence(conflict_text: str, output_text: str, *,
+                      context_lines: int = 25) -> "float | None":
+    """Share of the RELEVANT REGION's undisputed scaffold the output
+    preserves (S30-243's windowed redesign).
+
+    The relevant region is each conflict hunk widened by
+    ``context_lines`` (25 — the merge-region convention), overlapping
+    windows merged; hunk content itself is excluded. Content OUTSIDE
+    the union of windows touches neither numerator nor denominator:
+    doubling every distant non-conflict line moves the number zero
+    (bulk-invariance by construction), while deleting the
+    conflict-adjacent scaffold drops it proportionally at ANY file
+    size (the whole-file metric diluted both — a 3,299-line file with
+    a 329-line hunk read 1.00 with the hunk's neighborhood gutted,
+    and redis-0003's distant 27% drops tripped a bar they had no
+    business touching).
 
     Whitespace-normalized line-set membership (side_preservation's
     conventions): a scaffold line counts preserved when present
     anywhere in the output — placement is the splice's business,
     membership is the floor's. The oracle is never consulted; this is
-    a STRUCTURAL check (the buffer is a resolution of THIS file), not
-    a quality or similarity judgment. Returns None when the scaffold
-    is too small to judge (whole-file conflicts).
+    a STRUCTURAL check (the buffer is a resolution of THIS file's
+    relevant region), not a quality or similarity judgment. Returns
+    None when the relevant scaffold is too small to judge (whole-file
+    conflicts, dense-hunk files).
 
     CONSISTENCY CONTRACT: the ONE implementation of the scaffold
     judge — the orchestrator's acceptance floor (M12-5b) and the live
     eval's WORKING guard + row stamp MUST speak the same numbers.
     """
+    scaffold = [ln.strip() for ln in
+                _relevant_scaffold_lines(conflict_text, context_lines)
+                if ln.strip()]
+    if len(scaffold) < _SCAFFOLD_MIN_LINES:
+        return None
+    out = {ln.strip() for ln in (output_text or "").splitlines()
+           if ln.strip()}
+    kept = sum(1 for ln in set(scaffold) if ln in out)
+    return kept / len(set(scaffold))
+
+
+def _scaffold_presence_fullfile(conflict_text: str,
+                                output_text: str) -> "float | None":
+    """The PRE-S30-243 whole-file computation — diagnostic only (the
+    row's scaffold_share_full field), never a gate. Kept for
+    comparability across the redesign."""
     scaffold = [ln.strip() for ln in
                 conflict_scaffold_lines(conflict_text) if ln.strip()]
     if len(scaffold) < _SCAFFOLD_MIN_LINES:

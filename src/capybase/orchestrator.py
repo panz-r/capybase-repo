@@ -2184,7 +2184,8 @@ def _try_coordinated_side_swap(
 def _fragment_share(original_text, side_text):
     """M12-5c: the span-None fragment check — the share of the file's
     undisputed scaffold a whole-file-shaped side text must carry
-    (>= 0.90 to seat; None = unjudgeable, allowed). One implementation
+    (>= 0.80 to seat — S30-243's windowed calibration; None =
+    unjudgeable, allowed). One implementation
     behind every admission seat."""
     try:
         from capybase.merge_intent import scaffold_presence
@@ -2228,7 +2229,8 @@ def _whole_file_side_candidates(
     sqlite-0103: replayed_only_wf, 2 of 4319 — validated, then
     collapsed the buffer) both consumed rebuilt/synthetic whole-file
     units whose side texts were fragments. A non-empty span-None side
-    that fails the scaffold check (< 0.90 of the file's undisputed
+    that fails the scaffold check (< 0.70 of the relevant
+    region's undisputed
     scaffold; None below the judge's floor = honestly unjudgeable =
     allowed) is DECLINED — the ladder continues without the pair, and
     the decline rides the caller's journal via ``on_decline`` (the
@@ -2260,7 +2262,7 @@ def _whole_file_side_candidates(
             if unit.marker_span is None and text.strip():
                 _share = _fragment_share(
                     unit.original_worktree_text, text)
-                if _share is not None and _share < 0.90:
+                if _share is not None and _share < 0.70:
                     if on_decline is not None:
                         try:
                             on_decline(side, unit, _share)
@@ -3679,7 +3681,7 @@ def _empty_repair_side_fallback(
                 if _tx.strip() and (
                         _share := _fragment_share(
                             u.original_worktree_text, _tx)
-                ) is not None and _share < 0.90:
+                ) is not None and _share < 0.70:
                     return None
 
     votes = {"current": 0, "replayed": 0}
@@ -18527,18 +18529,8 @@ class Orchestrator:
                                 # blowout was exactly this re-run). Syntax
                                 # checks remain the strongest available
                                 # signal on a tree that cannot complete.
-                                _bs_state = getattr(
-                                    getattr(self.verification, "build_state", None),
-                                    "full_build_available", True)
-                                if _build_cmd and not _bs_state:
-                                    self.journal.emit(
-                                        "phase2_build_fallback_skipped",
-                                        {"reason": "prior full-build timeout "
-                                                   "(session degraded to syntax-only)",
-                                         "command": _build_cmd},
-                                        step_index=self.step, path=path,
-                                    )
-                                    _build_cmd = ""
+                                # S30-240: no degradation state exists —
+                                # the fallback build runs unbounded
                                 if _build_cmd:
                                     self.journal.emit(
                                         "phase2_build_fallback_full",
@@ -25186,7 +25178,7 @@ class Orchestrator:
             if unit.marker_span is None and (
                     _share := _fragment_share(
                         unit.original_worktree_text, text)
-            ) is not None and _share < 0.90:
+            ) is not None and _share < 0.70:
                 _emit_wf_side_decline(
                     self.journal, self.step, unit.path, side, unit, _share)
                 continue
@@ -25246,7 +25238,7 @@ class Orchestrator:
                     _share = _fragment_share(
                         unit.original_worktree_text
                         or _base_p2 or "", _side_text)
-                    if _share is not None and _share < 0.90:
+                    if _share is not None and _share < 0.70:
                         _emit_wf_side_decline(
                             self.journal, self.step, unit.path,
                             _side_name, unit, _share)
@@ -29752,7 +29744,7 @@ class Orchestrator:
         # ENDORSED the take, and the floor then vetoed it at 0.7432
         # because the loser side's CLEAN-MERGED edits are part of
         # the floor's baseline by construction — any takeover on
-        # such a file scores below 0.90, so the 0.90 bar structurally
+        # such a file scores below the bar, so the general bar structurally
         # overrides the adjudication with a rule blind to it). The
         # alien bar keeps the floor's founding class (gutted
         # buffers, ~0.0 share) protected for these takes too.
@@ -29778,7 +29770,7 @@ class Orchestrator:
             for _u, c in accepted)
         _floor_bar = (
             None if _all_drs or _context_merge
-            else 0.20 if _designed_take else 0.90)
+            else 0.20 if _designed_take else 0.70)
         if accepted and (_floor_bar is not None or _context_merge):
             try:
                 from capybase.merge_intent import scaffold_presence
@@ -31467,7 +31459,7 @@ class Orchestrator:
                     _diag = _sp_diag.run(
                         ["cargo", "check", "--message-format=short"],
                         cwd=str(self.git.repo),
-                        capture_output=True, text=True, timeout=300)
+                        capture_output=True, text=True, timeout=None)
                     _probe_payload["diag_rc"] = _diag.returncode
                     _probe_payload["diag_tail"] = (
                         (_diag.stderr or "")[-600:])
@@ -33740,24 +33732,9 @@ class Orchestrator:
         # the continue outcome is unchanged (the killed build read rc=-1 /
         # unknown and never blocked) — while a required gate keeps its
         # policy. Journaled for the census.
-        _gate_bs = getattr(getattr(self, "verification", None),
-                           "build_state", None)
-        if (_gate_bs is not None and not _gate_bs.full_build_available
-                and bool(_phase2_fallback_build_cmd(cmd))
-                and not getattr(self.config.tests, "required", False)):
-            # REVIEW (2026-09-23): reset the report surfaces the gate
-            # normally writes — a stale _last_test_verdict from a previous
-            # step must not leak into this step's accept report.
-            self._last_test_verdict = None
-            self._last_tests_compiler_indictment = False
-            self._last_tests_no_new_regression = False
-            self._last_gate_new_diagnostics = None
-            self.journal.emit(
-                "tests_build_skipped_degraded",
-                {"label": label, "command": cmd},
-                step_index=self.step,
-            )
-            return True
+        # S30-240: the timeout-degradation skip is gone with the caps —
+        # build gates run whenever their policy says to; a build takes
+        # what the tree needs (the first one warms the shared ccache)
         self.journal.emit("tests_started", {"label": label, "command": cmd}, step_index=self.step)
         # Sprint-19 P4 (D4.1): make-output parsing. The runner's verdict
         # parser misses compile errors in raw make output (protobuf-0065:

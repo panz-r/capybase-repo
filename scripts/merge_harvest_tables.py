@@ -20,8 +20,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
-ORDER = ["ORACLE_DIVERGENT", "ESCALATE_TOOLCHAIN", "ESCALATE",
-         "GATE_UNAVAILABLE", "NEAR_MATCH", "WORKING", "PASS"]
+ORDER = ["ORACLE_DIVERGENT", "ESCALATE_TOOLCHAIN", "CASE_TIMEOUT",
+         "ESCALATE", "GATE_UNAVAILABLE", "NEAR_MATCH", "WORKING", "PASS"]
 
 
 def _load(path: str) -> list[dict]:

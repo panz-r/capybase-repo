@@ -496,6 +496,10 @@ def classify_resolution_distance(row: dict, *,
         out["status"] = "OTHER_ENVIRONMENT"
     elif verdict == "GATE_UNAVAILABLE":
         out["status"] = "GATE_UNAVAILABLE"
+    elif verdict == "CASE_TIMEOUT":
+        # S30-241: the single user-set case budget expired — its own
+        # event, never folded into GATE_UNAVAILABLE or ESCALATE
+        out["status"] = "CASE_TIMEOUT"
 
     # NEAR_MATCH/ORACLE_DIVERGENT RESOLVED (below the bar or
     # diverged — the distance axis is UNRESOLVED failure structure,

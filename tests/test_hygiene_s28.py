@@ -72,14 +72,14 @@ def test_oracle_probe_cached_per_case(monkeypatch):
     _M._ORACLE_PROBE_CACHE.pop("case-z", None)
 
 
-def test_oracle_cap_escalates_only_on_passed_runner(monkeypatch, tmp_path):
-    """S28-241.2 (queue item 8): the oracle probe's build cap is 300s
-    only when the RUNNER build passed; otherwise 120s (an na is
-    undecidable at any cap — the trial's 7 x 300s na-burns sat on
-    content-failed trees)."""
+def test_oracle_builds_run_unbounded(monkeypatch, tmp_path):
+    """S30-240: the build-timeout system is REMOVED — no cap
+    distinguishes a passed from a failed runner build (the S28-241.2
+    tiering died with the caps; an oracle build takes what the tree
+    needs, and the probe cache still memoizes repeats)."""
     seen = {}
 
-    def _fake_c_builds(repo, case, timeout_s=300):
+    def _fake_c_builds(repo, case, timeout_s=None):
         seen["timeout_s"] = timeout_s
         return False  # a failing gate ends the probe before the fallback
 
@@ -91,11 +91,11 @@ def test_oracle_cap_escalates_only_on_passed_runner(monkeypatch, tmp_path):
                            expected_resolved="int main(){}")
     _M._oracle_builds_uncached(tmp_path, case, None,
                                runner_build_passed=False)
-    assert seen["timeout_s"] == 120
+    assert seen["timeout_s"] is None
     _M._ORACLE_PROBE_CACHE.pop("case-cap", None)
     _M._oracle_builds_uncached(tmp_path, case, None,
                                runner_build_passed=True)
-    assert seen["timeout_s"] == 300
+    assert seen["timeout_s"] is None
     _M._ORACLE_PROBE_CACHE.pop("case-cap", None)
 
 

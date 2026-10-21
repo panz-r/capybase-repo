@@ -611,7 +611,10 @@ class CaseResult:
     skeleton_similarity: float = 0.0
     elapsed: float = 0.0
     reason: str = ""
-    verdict: str = ""  # PASS | WORKING | NEAR_MATCH | ORACLE_DIVERGENT | ESCALATE | ESCALATE_TOOLCHAIN | GATE_UNAVAILABLE
+    verdict: str = ""  # PASS | WORKING | NEAR_MATCH | ORACLE_DIVERGENT | ESCALATE | ESCALATE_TOOLCHAIN | GATE_UNAVAILABLE | CASE_TIMEOUT
+    # CASE_TIMEOUT (S30-241): the single user-set case budget expired —
+    # distinct from GATE_UNAVAILABLE (a gate could not decide) and from
+    # ESCALATE (the engine gave up inside the budget) in every counter
     compiles_cargo: bool | None = None  # None when cargo didn't run
     terminal_reason: str = ""  # disjoint escalation classification
     conflict_region_count: int = 0  # number of <<<<<<< regions (for timeout classification)
@@ -632,6 +635,10 @@ class CaseResult:
     # from literal emptiness); the scaffold share is the structural
     # counter-evidence.
     scaffold_share: float | None = None
+    #: S30-243: the PRE-redesign whole-file share — diagnostic twin of
+    #: scaffold_share (the gating number is the WINDOWED share), for
+    #: comparability across the redesign; never a gate
+    scaffold_share_full: float | None = None
     # S28-167: order-sensitive secondary metrics vs the oracle (EVAL ONLY
     # — never a gate). The token-Jaccard sim is order-blind — identical
     # token multisets score 1.0 in ANY line order — so a scrambled merge
@@ -1484,11 +1491,12 @@ def _post_conflict_tail(case: Case, repo: Path,
             try:
                 # S30-140: buildconf prepares join the autotools
                 # budget (php's bootstrap+configure chain).
-                _prepare_timeout = (
-                    600 if ("autoreconf" in prepare
-                           or "buildconf" in prepare) else 420)
+                # S30-240: unbounded — a configure chain takes what
+                # it takes (clickhouse's cold cmake configure exceeded
+                # 180s, php's autoreconf+configure chain exceeded 300s;
+                # a capped prepare poisoned the case's gate)
                 proc = _run_shell_tree(prepare, cwd=str(repo),
-                                       timeout=_prepare_timeout)
+                                       timeout=None)
                 prepare_ok = proc.returncode == 0
                 # S30-4b: the tail rides ALWAYS, not only on failure —
                 # the autotools prepare string now emits its per-part rcs
@@ -1552,7 +1560,7 @@ def _post_conflict_tail(case: Case, repo: Path,
                     "make parse.h >/dev/null 2>&1 && "
                     "make keywordhash.h >/dev/null 2>&1 && "
                     "make opcodes.h >/dev/null 2>&1",
-                    cwd=str(repo), timeout=120,
+                    cwd=str(repo), timeout=None,
                     env=_ccache_env() if _ccache_enabled() else None,
                 )
             except Exception:  # noqa: BLE001 — header generation is advisory
@@ -2152,7 +2160,8 @@ def _py_compiles(text: str) -> bool:
         except Exception: pass
 
 
-def _c_builds(repo: Path, case: Case, timeout_s: float = 300) -> bool | None:
+def _c_builds(repo: Path, case: Case,
+              timeout_s: float | None = None) -> bool | None:
     """Run the C build command against the materialized temp repo tree.
 
     The orchestrator already wrote the resolved file into ``repo`` (which holds
@@ -2636,7 +2645,8 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                            ("oracle", case.expected_resolved)):
             target.write_text(text, encoding="utf-8")
             try:
-                proc = _run_shell_tree(gate, cwd=str(repo), timeout=240)
+                proc = _run_shell_tree(gate, cwd=str(repo),
+                                       timeout=None)
                 out = (proc.stderr or "") + (proc.stdout or "")
                 probes[name] = {
                     "rc": proc.returncode,
@@ -2673,7 +2683,8 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                         ("current", case.current),
                         ("replayed", case.replayed)):
                     target.write_text(text, encoding="utf-8")
-                    tp = _run_shell_tree(cmd, cwd=str(repo), timeout=120)
+                    tp = _run_shell_tree(cmd, cwd=str(repo),
+                                         timeout=None)
                     out = (tp.stderr or "") + (tp.stdout or "")
                     if "No rule to make target" in out:
                         _suffix_ok = False
@@ -3093,7 +3104,7 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
                 return None
             _full = _c_builds(
                 repo, case,
-                timeout_s=(300 if runner_build_passed else 120))
+                timeout_s=None)
             if _full is False:
                 return False
             if _full is None:
@@ -3138,7 +3149,7 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
                 _blank_markers_one_side,
                 compute_diagnostic_delta,
             )
-            runner = lsp_mod.RustAnalyzerRunner(timeout=300)
+            runner = lsp_mod.RustAnalyzerRunner(timeout=None)
             baseline = runner.check(
                 _blank_markers_one_side(case.marker_original, "rust"),
                 path=case.path, repo_root=str(repo))
@@ -3162,7 +3173,8 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
             _saved_tcl = _tcl.read_bytes() if _tcl.exists() else None
             try:
                 _tcl.write_text(case.expected_resolved)
-                _oc = _run_shell_tree("cargo check", cwd=str(repo), timeout=600)
+                _oc = _run_shell_tree("cargo check", cwd=str(repo),
+                                      timeout=None)
                 if _oc.returncode != 0:
                     _out = (_oc.stderr or "") + (_oc.stdout or "")
                     import re as _re_d10r
@@ -3547,11 +3559,21 @@ def _is_working(r: "CaseResult") -> bool:
         # deletion-heavy churn at 1.0 (emptiness reads as
         # deletion-respect — php-0148's s29 WORKING row). The
         # undisputed scaffold is the structural counter-evidence; a
-        # whole-file conflict has none to judge (None passes). 0.90
-        # matches the acceptance floor's calibration (the lowest
-        # legitimate side-take witness: 0.9458).
+        # whole-file conflict has none to judge (None passes).
+        # S30-243's windowed judge; the bar 0.80 -> 0.70 (S30-244b,
+        # the user's recalibration after the shakedown witness
+        # duckdb-0011 cleared 0.80 by 0.009).
+        # Distant content touches nothing (bulk-invariance —
+        # redis-0003's distant-drop class reads 1.0),
+        # conflict-adjacent gutting trips at any file size (the
+        # whole-file metric read 1.00 with a 329-line neighborhood
+        # deleted on clickhouse-0003's shape). 0.80 clears the
+        # legitimate witnesses with margin (sqlite-0103's lowest
+        # side-take: 0.888 windowed — a restored 0.90 would reject
+        # it). Bars history: 0.90 (side-take calibration), 0.70 (the
+        # whole-file compromise), both superseded.
         and (getattr(r, "scaffold_share", None) is None
-             or r.scaffold_share >= 0.90)
+             or r.scaffold_share >= 0.70)
     )
 
 
@@ -3605,6 +3627,13 @@ def _verdict_chain(r: "CaseResult") -> str:
     the gate identically — the case is un-passable by construction."""
     if getattr(r, "toolchain_dead", False):
         return "ESCALATE_TOOLCHAIN"
+    # S30-241: the case-level budget expiring is its own EVENT — the
+    # user set ONE timeout and the case consumed it (builds included);
+    # never folded into ESCALATE's engine-gave-up story, and never
+    # confused with GATE_UNAVAILABLE's sandbox-could-not-decide story
+    if r.escalated and "case timeout" in (getattr(r, "reason", "")
+                                           or ""):
+        return "CASE_TIMEOUT"
     if getattr(r, "era_header_dead", False):
         # S28-243.2 (queue item 6): the pre-screen's GU door — the
         # conflict file needs tree-absent APIs and the ORACLE uses them
@@ -4480,11 +4509,15 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     # the final content; the one implementation in merge_intent).
     if content:
         try:
-            from capybase.merge_intent import scaffold_presence
+            from capybase.merge_intent import (
+                scaffold_presence, _scaffold_presence_fullfile)
             res.scaffold_share = scaffold_presence(
+                case.marker_original, content)
+            res.scaffold_share_full = _scaffold_presence_fullfile(
                 case.marker_original, content)
         except Exception:  # noqa: BLE001 — the stamp never breaks scoring
             res.scaffold_share = None
+            res.scaffold_share_full = None
     # S28-167: order-sensitive secondary metrics (EVAL ONLY — never a
     # gate). Recorded on every row; the harvest cross-tabs sim-high /
     # order-low PASS rows as the reorder-audit population and reads the
@@ -4690,11 +4723,13 @@ def main():
     ap.add_argument("--out", default="/tmp/capybase-live/realworld-results.json")
     ap.add_argument("--skip-existing", action="store_true",
                     help="Skip cases whose id is already in --out (resume after a kill)")
-    ap.add_argument("--case-timeout", type=int, default=1200,
+    ap.add_argument("--case-timeout", type=int, default=2300,
                     help="Per-case wall-clock cap (seconds); 0 = no cap. Prevents one "
                          "hard case (endless CEGIS retries) from stalling the run. "
-                         "Raised from 900 to 1200 in V6 — the dominant-counterexample "
-                         "repair (one fix per iteration) can take more iterations to "
+                         "Raised 900 -> 1200 (V6, more repair iterations) -> 2300 "
+                         "(S30-240: builds are UNBOUNDED now — a cold first build "
+                         "draws from the case budget, and duckdb-class trees need "
+                         "the room; still the ONE timeout level, user-set) "
                          "converge but each is more focused.")
     ap.add_argument("--repeat-nonpass", type=int, default=1,
                     help="Variance-aware evaluation: rerun a case whose first verdict "
@@ -5138,7 +5173,7 @@ def main():
         r.terminal_reason = (
             _classify_terminal_reason(
                 r.reason, elapsed_s=r.elapsed,
-                budget_s=float(getattr(args, "case_timeout", 1200) or 1200))
+                budget_s=float(getattr(args, "case_timeout", 2300) or 2300))
             if r.escalated else "")
         # Subclassify timeouts: throughput (many regions overwhelm the budget)
         # vs capability (few regions but the model can't solve them).

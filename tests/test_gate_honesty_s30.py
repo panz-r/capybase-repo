@@ -149,10 +149,9 @@ def test_libtool_death_abstains_and_falls_to_parse(monkeypatch):
     assert any(p["outcome"] == "infra_abstain"
                and p.get("kind") == "libtool_version_mismatch"
                for p in probes)
-    # The session does NOT degrade — machinery death is not evidence the
-    # tree cannot finish under a cap (that is the timeout degrade's
-    # claim, and it stays timeout-only).
-    assert eng.build_state.full_build_available is True
+    # S30-240: the timeout degrade no longer exists at all —
+    # machinery death is infrastructure evidence, never a cap claim
+    assert not hasattr(eng.build_state, "full_build_available")
 
 
 def test_abstention_with_parse_failure_still_hard_fails(monkeypatch):

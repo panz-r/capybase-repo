@@ -729,3 +729,68 @@ def test_oracle_probe_decisive_gate_is_the_targeted_build(tmp_path):
         h._c_builds = real_c
         h._run_shell_tree = real_run
         h._ORACLE_PROBE_CACHE.pop("redis-history-9998", None)
+
+
+def test_case_timeout_is_its_own_event():
+    """S30-241: the single user-set case budget expiring is CASE_TIMEOUT
+    — its own verdict and its own tracking status, never folded into
+    ESCALATE's engine-gave-up story or confused with GATE_UNAVAILABLE's
+    sandbox-could-not-decide story."""
+    chain, CaseResult, _thr = _load_verdict_chain()
+    row = CaseResult(
+        id="t-0001", language="cpp", dataset="duckdb-history",
+        escalated=True, conflict_region_count=2,
+        reason="case timeout after 1200s (endless CEGIS retries)")
+    assert chain(row) == "CASE_TIMEOUT"
+    row2 = CaseResult(
+        id="t-0002", language="cpp", dataset="duckdb-history",
+        escalated=True, conflict_region_count=2,
+        reason="case timeout after 1200s (engine accepted; "
+               "post-resolution scoring exceeded the wall)")
+    assert chain(row2) == "CASE_TIMEOUT"
+    # the terminal classifier still carries the finer sub-shape
+    clf = _load_classifier()
+    assert clf(row2.reason) == "TIMEOUT_AFTER_ACCEPT"
+
+
+def test_case_timeout_status_distinct_in_harvest_analysis():
+    """The per-harvest tracking counts CASE_TIMEOUT separately from
+    GATE_UNAVAILABLE and from the environmental classes."""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "ha_s30241", Path(__file__).resolve().parents[1]
+        / "scripts" / "harvest_analysis.py")
+    ha = importlib.util.module_from_spec(spec)
+    import sys
+    sys.modules["ha_s30241"] = ha
+    spec.loader.exec_module(ha)
+    fn = ha.classify_resolution_distance
+    ct = fn({"verdict": "CASE_TIMEOUT",
+             "reason": "case timeout after 1200s"})
+    gu = fn({"verdict": "GATE_UNAVAILABLE", "reason": "gate undecidable"})
+    assert ct["status"] == "CASE_TIMEOUT"
+    assert gu["status"] == "GATE_UNAVAILABLE"
+
+
+def test_case_timeout_default_is_2300():
+    """S30-241b: the single timeout level's default — raised 1200 -> 2300
+    once builds became unbounded (a cold first build draws from the case
+    budget; duckdb-class trees need the room)."""
+    mod = _load_harness.__wrapped__() if hasattr(
+        _load_harness, "__wrapped__") else None
+    import importlib.util, sys
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "le_ct_default", Path(__file__).resolve().parents[1]
+        / "scripts" / "live_eval_realworld.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["le_ct_default"] = m
+    spec.loader.exec_module(m)
+    import argparse
+    ap = argparse.ArgumentParser()
+    # re-parse the harness's own CLI surface: find the default it ships
+    import re
+    src = Path(spec.origin).read_text()
+    mm = re.search(r'"--case-timeout", type=int, default=(\d+)', src)
+    assert mm and int(mm.group(1)) == 2300

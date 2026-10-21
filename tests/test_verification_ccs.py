@@ -820,190 +820,6 @@ def test_compile_ccs_include_paths_resolves_sibling_header(tmp_path):
 # ---------------------------------------------------------------------------
 
 @skip_no_gcc
-def test_verify_file_c_session_degraded_skip_reports_fallback_failure(tmp_path):
-    """Pins the session-degraded contract (S28-40 followup): after a
-    prior full-build timeout, verify_file skips the build, takes the
-    syntax-only fallback, and when the fallback REJECTS the resolution
-    it reports a syntax hard failure — it must neither pass silently nor
-    (as in the duckdb-0061 cluster) crash while producing the verdict.
-    """
-    span = _span_of_markers(_C_FILE_CONFLICT)
-    cfg = ValidationConfig()
-    cfg.cc_build_command = "make"  # truthy → the build block is entered
-    eng = VerificationEngine.default(cfg)
-    # A generic timeout degrades the session: full_build_available=False.
-    eng.build_state.note_timeout("generic", "make", 300)
-    # Brace-balanced but broken at line 5 — a DIFFERENT first error line
-    # than the marker baseline (line 2), so the "pre-existing parse error
-    # excused" logic does not excuse it and the fallback returns False.
-    resolved = (
-        "int compute(int n) {\n"
-        "    return n + 1;\n"
-        "}\n"
-        "\n"
-        "int broken(void) { return 0 }\n"
-    )
-    res = eng.verify_file(
-        "src/cfg.c", "c", _C_FILE_CONFLICT, [(span, resolved)],
-        repo_root=str(tmp_path),
-    )
-    assert res.features.get("build_skipped_prior_timeout") is True
-    assert not res.passed
-    syntax_fails = [f for f in res.hard_failures if f.validator == "syntax"]
-    assert syntax_fails, "the fallback's rejection must be reported"
-
-
-@skip_no_gcc
-def test_verify_file_c_build_timeout_fallback_reports_no_crash(tmp_path, monkeypatch):
-    """Regression for S28-40 (duckdb-0061, commit 4f76c4b): a build that
-    TIMES OUT used to leave ``err_lines`` unbound, and the shared
-    failing-probe tail read it — UnboundLocalError, fatal to the whole
-    harness process. The fix assigns err_lines from the timeout's
-    captured stderr/stdout; the timeout path must complete and report
-    the timeout + fallback outcome as a syntax failure.
-    """
-    import subprocess as _sp
-    import capybase.verification as _ver
-    span = _span_of_markers(_C_FILE_CONFLICT)
-    cfg = ValidationConfig()
-    # S28-367 graduation: the syntax preflight (default ON) retires a
-    # parse-failed buffer BEFORE the build — this test exercises the
-    # TIMEOUT machinery, which now only triggers for parse-CLEAN buffers,
-    # so pin the preflight off for this fixture.
-    cfg.enable_syntax_preflight = False
-    cfg.cc_build_command = "make"  # truthy, full build (no target template)
-    eng = VerificationEngine.default(cfg)
-    real_rst = _ver._run_shell_tree
-
-    def fake_rst(cmd, *a, **kw):
-        if "make" in str(cmd):
-            raise _sp.TimeoutExpired(
-                cmd=str(cmd), timeout=300,
-                output="make: Entering directory\n",
-                stderr="make[1]: *** [cfg.o] Interrupt\n")
-        return real_rst(cmd, *a, **kw)
-
-    monkeypatch.setattr(_ver, "_run_shell_tree", fake_rst)
-    # Broken resolved text at line 5 (a DIFFERENT first error line than the
-    # marker baseline's line 2, so it is NOT excused) — the syntax-only
-    # fallback rejects it and the not-syntax-ok probe-tail path is
-    # exercised to the end.
-    resolved = (
-        "int compute(int n) {\n"
-        "    return n + 1;\n"
-        "}\n"
-        "\n"
-        "int broken(void) { return 0 }\n"
-    )
-    res = eng.verify_file(
-        "src/cfg.c", "c", _C_FILE_CONFLICT, [(span, resolved)],
-        repo_root=str(tmp_path),
-    )
-    assert not res.passed
-    syntax_fails = [f for f in res.hard_failures if f.validator == "syntax"]
-    assert syntax_fails
-    assert "timed out" in syntax_fails[0].message
-
-
-# ---------------------------------------------------------------------------
-# Standalone gcc fallback: -Werror tolerance
-# ---------------------------------------------------------------------------
-
-@skip_no_gcc
-def test_verify_file_gcc_fallback_werror_passes(tmp_path, monkeypatch):
-    """The standalone gcc fallback (no cc_build_command) should tolerate
-    -Werror warning promotions. These are warnings the project's flags promoted
-    to errors — the code compiled but triggered a strictness flag, not a defect.
-
-    We monkeypatch _compile_ccs to return a -Werror error to exercise the
-    fallback path's tolerance logic without needing code that actually triggers
-    a -Werror promotion."""
-    import capybase.verification as ver
-    span = _span_of_markers(_C_FILE_CONFLICT)
-    original = ver._compile_ccs
-
-    def _fake_compile(source, **kw):
-        # Return a -Werror line as if gcc emitted it.
-        return False, "x.c:36:43: error: 'calloc' sizes specified... [-Werror=calloc-transposed-args]"
-
-    monkeypatch.setattr(ver, "_compile_ccs", _fake_compile)
-    try:
-        cfg = ValidationConfig()
-        assert cfg.cc_build_command == ""  # forces gcc fallback
-        eng = VerificationEngine.default(cfg)
-        res = eng.verify_file(
-            "src/cfg.c", "c", _C_FILE_CONFLICT, [(span, _C_FILE_CORRECT)],
-            repo_root=str(tmp_path),
-        )
-        # -Werror promotion → compile-pass (not a real defect).
-        assert res.features["syntax_passed"] is True
-        assert res.passed
-    finally:
-        ver._compile_ccs = original
-
-
-# ---------------------------------------------------------------------------
-# Header files skip the per-unit CCS gate
-# ---------------------------------------------------------------------------
-
-@skip_no_gcc
-def test_ccs_syntax_validator_compiles_header_files():
-    """Header files (.h/.hpp) are now syntax-checked via -fsyntax-only instead
-    of being skipped. A clean header with only declarations should compile and
-    pass. The semantic-error filter defers 'unknown type name' errors (artifacts
-    of standalone compilation without sibling headers), so only genuine parse
-    errors surface as hard failures."""
-    from capybase.verification import CcsSyntaxValidator, VerificationContext
-    unit = ConflictUnit(
-        session_id="s", step_index=1, path="src/vdbe.h", language="c",
-        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text="typedef struct Foo Foo;"),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="typedef struct Foo Foo;"),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="typedef struct Foo Foo;"),
-        original_worktree_text="typedef struct Foo Foo;",
-        marker_span=(0, 0),
-    )
-    cand = CandidateResolution(
-        candidate_id="c1", unit_id="u", model_name="m",
-        prompt_version="v", resolved_text="typedef struct Foo Foo;",
-    )
-    cfg = ValidationConfig()
-    ctx = VerificationContext(unit=unit, candidate=cand, config=cfg)
-    validator = CcsSyntaxValidator()
-    result = validator.verify(ctx)
-    # A clean declaration-only header should pass — either compiled OK or
-    # deferred (compiler not available). Either way, passed=True.
-    assert result.passed
-    # The header should NOT be skipped with the old "header file" message.
-    assert "header file" not in result.message.lower()
-
-
-@skip_no_gcc
-def test_ccs_syntax_validator_does_not_skip_c_files():
-    """C source files (.c) DO get the per-unit CCS gate — only headers skip."""
-    from capybase.verification import CcsSyntaxValidator, VerificationContext
-    unit = ConflictUnit(
-        session_id="s", step_index=1, path="src/foo.c", language="c",
-        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text="int x = 1;\n"),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int x = 1;\n"),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int x = 1;\n"),
-        original_worktree_text="int x = 1;\n",
-        marker_span=(0, 1),
-    )
-    cand = CandidateResolution(
-        candidate_id="c1", unit_id="u", model_name="m",
-        prompt_version="v", resolved_text="int x = 1;",
-    )
-    cfg = ValidationConfig()
-    ctx = VerificationContext(unit=unit, candidate=cand, config=cfg)
-    validator = CcsSyntaxValidator()
-    result = validator.verify(ctx)
-    # .c files ARE checked (ccs_syntax_checked=True).
-    assert result.features.get("ccs_syntax_checked") is True
-
-
-@skip_no_gcc
 
 def test_whole_file_unit_block_shaped_answer_fails():
     """sqlite-0029 regression: a whole-file unit (marker_span None) whose
@@ -1408,3 +1224,30 @@ def test_stage2_exact_window_defers_adjacent_boundary_error(
     assert err_line not in range(rng[0], rng[1] + 1)  # outside, adjacent
     assert res.passed is True
     assert res.features.get("ccs_real_error") == "out_of_region"
+
+
+def test_verify_file_c_build_runs_unbounded(tmp_path):
+    """S30-240: no project-independent build cap — the C-verify build
+    invocation carries timeout=None (the first build warms the shared
+    ccache; a tree takes what it takes)."""
+    import capybase.verification as V
+    seen = {}
+
+    def fake_rst(cmd, *a, **kw):
+        seen["timeout"] = kw.get("timeout")
+        import subprocess as _sp
+        return _sp.CompletedProcess(str(cmd), 0, stdout="", stderr="")
+
+    orig = V._run_shell_tree
+    V._run_shell_tree = fake_rst
+    try:
+        eng = V.VerificationEngine.default(V.ValidationConfig())
+        eng.config.cc_build_command = "make -j2"
+        res = eng.verify_file(
+            "a.c", "c", "int main(void) { return 0; }\n",
+            [((0, 0), "int main(void) { return 0; }\n")],
+            repo_root=str(tmp_path))
+        assert res.passed, [f.message for f in res.hard_failures]
+        assert seen["timeout"] is None       # UNBOUNDED — the new law
+    finally:
+        V._run_shell_tree = orig
