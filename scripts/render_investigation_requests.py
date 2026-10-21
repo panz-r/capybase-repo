@@ -82,7 +82,13 @@ def materialize_pre_merge(case: dict, dst: Path) -> str:
         return "series_context"
     # the armed fallback: the flattened builder with the pre-merge
     # baseline (the Case dataclass mirrors the JSON keys)
-    c = le.Case(**{k: case.get(k, "") for k in (
+    # the loader's path law (live_eval_realworld: conflict_path
+    # preferred over the dataset's synthetic path) — without this the
+    # materialized tree writes the conflict file at conflict_NNNN.cpp
+    # and every scan hit carries the synthetic name
+    c = le.Case(**{k: (case.get("conflict_path")
+                       or case.get("path", "")) if k == "path"
+                   else case.get(k, "") for k in (
         "id", "path", "language", "base", "current",
         "replayed", "expected_resolved", "marker_original",
         "dataset", "conflict_path", "merge_sha", "source_url")})
