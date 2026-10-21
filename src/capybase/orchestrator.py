@@ -10444,6 +10444,93 @@ class Orchestrator:
         keeper_n = sum(1 for ln in (keeper.text or "").splitlines() if ln.strip())
         if keeper_n < self.config.future.block_capture_min_lines:
             return None
+        # S30-249: THE HOMING ARBITRATION — before the model call, collect
+        # the fork's missing evidence (does the file's already-merged clean
+        # region bind the keeper's definition names from another module?)
+        # and settle the DECISIVE shape deterministically: every public
+        # name import-bound, every private name unreferenced outside the
+        # block, and a pure deletion — the block is a cohesive unit whose
+        # public surface has another home (scikit-learn-0002: the oracle
+        # dropped the block; the file itself had already accepted
+        # `from ._steps import StepEncoder`). Zero model requests;
+        # the spliced candidate still runs the full validation pipeline.
+        from capybase.resolution_engine import homing_evidence
+        hev = homing_evidence(unit)
+        self.journal.emit(
+            "block_capture_homing_evidence",
+            {"available": hev.get("available", False),
+             "decisive": hev.get("decisive", False),
+             "reason": hev.get("reason", ""),
+             "bound_names": sorted((hev.get("bindings") or {}).keys()),
+             "definitions": [d.get("name") for d in (hev.get("definitions") or [])]},
+            step_index=self.step,
+            path=unit.path,
+            unit_id=unit.unit_id,
+        )
+        if hev.get("decisive"):
+            self.journal.emit(
+                "block_capture_homing_fastpath",
+                {"decision": "accept_deletion",
+                 "reason": "superseded_by_move: "
+                           + ", ".join(sorted((hev.get("bindings") or {}).keys()))
+                           + " bound by the file's merged region"},
+                step_index=self.step,
+                path=unit.path,
+                unit_id=unit.unit_id,
+            )
+            cand = CandidateResolution(
+                candidate_id=f"{unit.unit_id}:block_capture",
+                unit_id=unit.unit_id,
+                model_name="deterministic",
+                prompt_version=PROMPT_BLOCK_CAPTURE,
+                resolved_text=deleter.text or "",
+                explanation=(
+                    "block-capture (S30-249 homing fast path): every public "
+                    "definition in the kept block is import-bound by the "
+                    "file's already-merged region and no private definition "
+                    "is referenced outside the block — the deletion is a "
+                    "move; accepted deterministically"),
+                provenance="block_capture",
+            )
+            validation = self.verification.verify(unit, cand)
+            if not validation.passed:
+                # An evidence-settled drop that fails validation is
+                # surprising but not wrong to fall through on — the model
+                # query (with the homing evidence in the prompt) owns the
+                # next attempt.
+                self.journal.emit(
+                    "block_capture_homing_fastpath_failed_validation",
+                    {"hard_failures": [
+                        getattr(f, "message", str(f))[:160]
+                        for f in (validation.hard_failures or [])][:4]},
+                    step_index=self.step,
+                    path=unit.path,
+                    unit_id=unit.unit_id,
+                )
+                return None
+            if self._strictness_blocks_pre_llm(
+                    unit, cand, validation, "block_capture"):
+                return None  # strict mode declines to auto-accept
+            outcome = UnitOutcome(unit=unit, validation=validation,
+                                  attempts=[cand])
+            outcome.accepted = cand
+            self.journal.emit(
+                "candidate_accepted",
+                {"candidate_id": cand.candidate_id,
+                 "via": "block_capture",
+                 "decision": "accept_deletion",
+                 "homing_fastpath": True},
+                step_index=self.step,
+                path=unit.path,
+                unit_id=unit.unit_id,
+            )
+            try:
+                self._counterfactual_shadow(
+                    unit, "block_capture", cand.resolved_text)
+            except Exception:  # noqa: BLE001 — shadow, best-effort
+                pass
+            return outcome
+
         # Gate 3 (S28-143): churn-asymmetry decline for IN-FILE marker
         # blocks. When the block sits inside a larger file (marker_span
         # set) and the DELETING side's churn dwarfs the keeper's, the
@@ -10457,27 +10544,34 @@ class Orchestrator:
         # WHOLE-FILE units (AU/UA: marker_span None) are exempt — there,
         # capture is the designed file-level decision path and the
         # modify/delete rebase tests pin its behavior.
+        # S30-249: the churn is measured on the CONFLICT REGION
+        # (aligned_region_churn) — marker units carry a whole-file base,
+        # and file-vs-region churn made this gate structurally blind
+        # (measured ~1.1x on scikit-learn-0002 where the region truth was
+        # 7.2x). When the alignment is weak the gate declines to measure
+        # rather than gate on garbage.
         _max_asym = float(getattr(self.config.future,
                                   "block_capture_max_churn_asym", 5.0) or 0)
         if (_max_asym > 0 and who == "replayed"
                 and unit.marker_span is not None):
-            from capybase.merge_intent import side_churn as _bc_churn
-            _base_t = unit.base.text or ""
-            _keeper_churn = _bc_churn(_base_t, keeper.text or "")
-            _deleter_churn = _bc_churn(_base_t, deleter.text or "")
-            if (_deleter_churn > _max_asym * max(_keeper_churn, 1)
-                    and _deleter_churn > _keeper_churn):
-                self.journal.emit(
-                    "block_capture_declined_churn_asymmetry",
-                    {"deleter_churn": _deleter_churn,
-                     "keeper_churn": _keeper_churn,
-                     "max_asym": _max_asym,
-                     "deleting_side": who},
-                    step_index=self.step,
-                    path=unit.path,
-                    unit_id=unit.unit_id,
-                )
-                return None
+            from capybase.merge_intent import aligned_region_churn as _bc_arc
+            _pair = _bc_arc(unit.base.text or "",
+                            keeper.text or "", deleter.text or "")
+            if _pair is not None:
+                _keeper_churn, _deleter_churn = _pair
+                if (_deleter_churn > _max_asym * max(_keeper_churn, 1)
+                        and _deleter_churn > _keeper_churn):
+                    self.journal.emit(
+                        "block_capture_declined_churn_asymmetry",
+                        {"deleter_churn": _deleter_churn,
+                         "keeper_churn": _keeper_churn,
+                         "max_asym": _max_asym,
+                         "deleting_side": who},
+                        step_index=self.step,
+                        path=unit.path,
+                        unit_id=unit.unit_id,
+                    )
+                    return None
 
         # Ask the model for a decision (not a reproduction). The prompt shows a
         # summary of the keeper, never the full text.

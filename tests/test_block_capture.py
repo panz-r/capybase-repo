@@ -372,3 +372,204 @@ def test_prompt_seals_repo_blocks_and_redacts_markers():
         u3, ContextBundle(primary_text="", token_estimate=0))
     assert "consolidate(tests): remove 44" in p3
     assert p3.count(UNTRUSTED_BEGIN) == 3
+
+
+# ---------------------------------------------------------------------------
+# S30-249: THE HOMING ARBITRATION (the scikit-learn-0002 lesson)
+# ---------------------------------------------------------------------------
+
+def _keeper_block(n_methods: int = 30) -> str:
+    """A ≥50-non-blank-line keeper: one public class + one private helper
+    cohesive with it (the miniature of sklearn's OneHotEncoder block)."""
+    methods = "\n\n".join(
+        f"    def method_{i}(self, X):\n"
+        f"        return self._helper(X) + {i}"
+        for i in range(n_methods))
+    return (
+        "def _helper(X):\n"
+        '    """Private helper — cohesive with the block, never imported."""\n'
+        "    return X + 1\n"
+        "\n"
+        "\n"
+        "class OneHotEncoder(object):\n"
+        '    """The public class the file re-imports from its new module."""\n'
+        "\n"
+        + methods + "\n"
+    )
+
+
+def _scikit_0002_unit(*, bind_import: bool = True,
+                      stray_helper: bool = False) -> ConflictUnit:
+    """The scikit-learn-0002 shape: a marker unit inside a file whose clean
+    region already binds the keeper's PUBLIC name from another module; the
+    REPLAYED side (the deleting side) is empty; the base is the WHOLE FILE
+    (the marker-unit construction — the shape that blinded gate 3)."""
+    keeper = _keeper_block()
+    head_lines = [
+        '"""textkit.features.blocks miniature."""',
+        "",
+        "from numeric import grid",
+    ]
+    if bind_import:
+        head_lines.append("from ._steps import StepEncoder")
+    head_lines += [
+        "",
+        "__all__ = ['StepEncoder', 'shrink']",
+        "",
+        "def shrink(X):",
+        "    return X",
+    ]
+    if stray_helper:
+        head_lines += ["", "def other(X):", "    return _helper(X)"]
+    head = "\n".join(head_lines) + "\n"
+    tail = "\n\n# module tail\n"
+    worktree = (head + "<<<<<<< HEAD\n" + keeper + "=======\n"
+                + ">>>>>>> topic\n" + tail)
+    # the marker block's inclusive [start, end] span in the worktree
+    from capybase.adapters.parsers import parse_marker_blocks as _pmb
+    _span = _pmb(worktree)[0].span
+    # The base: the whole FILE with the block's ancestor (the keeper with
+    # two small edits) — region-scaled truth: keeper churn ~4, deletion ~all.
+    base_region = keeper.replace("return X + 1", "return X - 1")
+    base = head + base_region + tail
+    return ConflictUnit(
+        session_id="s", step_index=1, path="sklearn/preprocessing/data.py",
+        language="python", conflict_type="UU", unit_id="sklearn/preprocessing/data.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=keeper),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
+        original_worktree_text=worktree,
+        marker_span=_span,
+        structural_metadata={
+            "merge_direction": {
+                "kind": "modify_delete",
+                "current": "modified",
+                "replayed": "deleted",
+                "summary": "modify/delete: REPLAYED_COMMIT_SIDE DELETED this "
+                           "block; CURRENT_UPSTREAM_SIDE kept/changed it",
+                "deleting_side": "replayed",
+            }
+        },
+    )
+
+
+def test_homing_evidence_finds_the_move():
+    """The evidence collector sees what the verdict of the 45-case run
+    lacked: the clean region binds the public name from another module,
+    the private helper is referenced nowhere outside the block, and the
+    deletion is pure — decisive."""
+    from capybase.resolution_engine import homing_evidence
+    hev = homing_evidence(_scikit_0002_unit())
+    assert hev["available"] is True
+    assert hev["decisive"] is True
+    assert hev["reason"] == "superseded_by_move"
+    assert "StepEncoder" in hev["bindings"]
+    assert any("from ._steps import StepEncoder" in b["text"]
+               for b in hev["bindings"]["StepEncoder"])
+    assert hev["all_listed"].get("StepEncoder")
+    assert hev["stray_private"] == []
+
+
+def test_homing_fast_path_drops_without_a_model_call(repo: Path):
+    """The decisive shape settles deterministically: accept_deletion, zero
+    model requests, the spliced empty deletion still validated."""
+    from capybase.resolution_engine import homing_evidence
+    assert homing_evidence(_scikit_0002_unit())["decisive"]
+
+    class _Boom:
+        def complete(self, *a, **k):
+            raise AssertionError(
+                "the homing fast path must not call the model")
+
+    orch = _orch(_Boom(), repo)
+    outcome = orch._try_block_capture(_scikit_0002_unit())
+    assert outcome is not None and outcome.accepted is not None
+    assert outcome.accepted.resolved_text == ""  # the deletion stands
+    events = [e.event_type for e in orch.journal.read_events()]
+    assert "block_capture_homing_evidence" in events
+    assert "block_capture_homing_fastpath" in events
+    # the acceptance is auditable as the fast path, not a model verdict
+    acc = [e for e in orch.journal.read_events()
+           if e.event_type == "candidate_accepted"]
+    assert acc and acc[0].payload.get("homing_fastpath") is True
+
+
+def test_homing_prompt_carries_the_evidence_and_the_consequence():
+    """The information contract (the decision model sees ONLY the prompt):
+    the import line itself, what each option does to the binding, what the
+    choice controls downstream, and that an import-bound deletion reads as
+    a move — all sealed as repo text."""
+    from capybase.model_probes import UNTRUSTED_BEGIN, UNTRUSTED_END
+    # Not decisive (the private helper is referenced in the clean region),
+    # but the binding evidence exists → the query must carry it.
+    u = _scikit_0002_unit(stray_helper=True)
+    from capybase.resolution_engine import homing_evidence
+    hev = homing_evidence(u)
+    assert hev["available"] and not hev["decisive"]
+    prompt = build_block_capture_prompt(
+        u, ContextBundle(primary_text="", token_estimate=0))
+    # the binding evidence, sealed
+    assert "HOMING evidence" in prompt
+    assert "from ._steps import StepEncoder" in prompt
+    assert "__all__" in prompt
+    # the consequence of each choice, spelled out
+    assert "REPLACES an import's binding" in prompt
+    assert "MOVE to that module" in prompt
+    # what the choice controls in our system (the splice + the gates)
+    assert "VERBATIM" in prompt
+    assert "syntax-checks and builds" in prompt
+    # the stray-private note rides too (the reason this shape is not settled)
+    assert "referenced elsewhere" in prompt
+    # sealed blocks: signatures + window + homing (no commit subject here)
+    assert prompt.count(UNTRUSTED_BEGIN) == 3
+    assert prompt.count(UNTRUSTED_END) == 3
+
+
+def test_gate3_now_measures_the_region_not_the_file(repo: Path):
+    """The S28-143 gate was structurally blind on marker units (a
+    whole-file base churned against region sides reads ~1x). With
+    aligned_region_churn the same unit measures the region truth and
+    declines the binary call — with no homing evidence to settle it."""
+    u = _scikit_0002_unit(bind_import=False)
+    from capybase.resolution_engine import homing_evidence
+    hev = homing_evidence(u)
+    assert hev["available"] and not hev["decisive"]  # nothing import-bound
+
+    class _Boom:
+        def complete(self, *a, **k):
+            raise AssertionError("churn asymmetry must decline without a model")
+
+    orch = _orch(_Boom(), repo)
+    assert orch._try_block_capture(u) is None
+    declined = [e for e in orch.journal.read_events()
+                if e.event_type == "block_capture_declined_churn_asymmetry"]
+    assert declined
+    p = declined[0].payload
+    # region truth: the deletion dwarfs the keeper's edits (the file-level
+    # churn measured ~1.1x on this shape; the region measures the asymmetry)
+    assert p["deleter_churn"] > 5 * p["keeper_churn"]
+
+
+def test_aligned_region_churn_contract():
+    """The pure contract: region-scaled bases measure directly; whole-file
+    bases realign to the keeper's footprint; weak alignment returns None
+    (cannot-measure, never zero)."""
+    from capybase.merge_intent import aligned_region_churn
+    keeper = "\n".join(f"line {i}" for i in range(100))
+    # region-scaled base → direct measurement
+    assert aligned_region_churn(keeper, keeper, "") == (0, 100)
+    # whole-file base with a clear keeper footprint → region churn
+    base = ("\n".join(f"head {i}" for i in range(500)) + "\n"
+            + keeper.replace("line 5", "LINE 5") + "\n"
+            + "\n".join(f"tail {i}" for i in range(500)))
+    pair = aligned_region_churn(base, keeper, "")
+    assert pair is not None
+    kc, dc = pair
+    # the region truth, not the file truth: the keeper's edits are small,
+    # the deletion removes the whole region (the file-level churn on this
+    # shape would be ~1800 for BOTH sides — the blindness being fixed)
+    assert kc < 50 and dc >= 100 and dc > 2 * kc
+    # weak alignment (the keeper shares nothing with the base) → None
+    alien = "\n".join(f"zz {i}" for i in range(100))
+    assert aligned_region_churn(base, alien, "") is None

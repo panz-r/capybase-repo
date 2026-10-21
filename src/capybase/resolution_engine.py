@@ -1884,6 +1884,210 @@ def build_resolve_prompt(
     )
 
 
+# ---------------------------------------------------------------------------
+# S30-249: THE HOMING EVIDENCE (the block-capture fork's missing information)
+# ---------------------------------------------------------------------------
+
+#: Top-level definition heads per language family. Top-level only — the
+#: name-shadow question is about MODULE-level bindings (an import binds a
+#: module-level name; methods and nested helpers never collide with one).
+_DEF_HEADS: dict[str, list[str]] = {
+    # each head's group(1) is the bound name; publicness is refined
+    # per-language below (python leading-underscore, rust/TS pub/export).
+    "python": [r"^(?:async\s+)?def\s+([A-Za-z_]\w*)",
+               r"^class\s+([A-Za-z_]\w*)"],
+    "rust": [r"^(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?fn\s+([A-Za-z_]\w*)",
+             r"^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|mod|type)\s+([A-Za-z_]\w*)"],
+    "javascript": [r"^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)",
+                   r"^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)",
+                   r"^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)"],
+}
+_DEF_HEADS["typescript"] = _DEF_HEADS["javascript"]
+_DEF_HEADS["javascriptreact"] = _DEF_HEADS["javascript"]
+_DEF_HEADS["typescriptreact"] = _DEF_HEADS["javascript"]
+
+#: Import shapes that BIND a module-level name, per family: python's
+#: ``from m import a, b as c`` / ``import m as n``; rust's ``use p::{a, b}`` /
+#: ``use p::a``; TS/JS ``import {a as b} from '...'`` / ``import x from '...'``.
+_IMPORT_BINDERS = {
+    "python": r"^\s*(?:from\s+[\w.]+\s+import\s+(.+)|import\s+(.+))$",
+    "rust": r"^\s*use\s+([\w:]+(?:::\{([^}]*)\})?)\s*(?:as\s+(\w+))?\s*;",
+    "javascript": r"^\s*import\s+(.+?)\s+from\s+['\"].*['\"]",
+}
+_IMPORT_BINDERS["typescript"] = _IMPORT_BINDERS["javascript"]
+_IMPORT_BINDERS["javascriptreact"] = _IMPORT_BINDERS["javascript"]
+_IMPORT_BINDERS["typescriptreact"] = _IMPORT_BINDERS["javascript"]
+
+
+def _top_level_definition_names(text: str, language: str) -> list[dict]:
+    """The keeper block's TOP-LEVEL definitions (module-level bindings only).
+
+    Returns ``[{"name", "kind", "public"}]`` in order of appearance. Publicness
+    is the per-language export convention: python's leading underscore is
+    private; rust's ``pub`` and TS/JS ``export`` are public; without a marker,
+    a top-level definition is public.
+    """
+    lang = (language or "").lower()
+    heads = _DEF_HEADS.get(lang)
+    if not heads:
+        return []
+    out: list[dict] = []
+    for ln in text.splitlines():
+        if ln[:1].isspace():
+            continue  # indented ⇒ nested, never a module-level binding
+        for head in heads:
+            m = re.match(head, ln)
+            if not m:
+                continue
+            name = m.group(1)
+            kind = ("def" if "def " in head else
+                    "class" if "class" in head else "decl")
+            public = (not name.startswith("_") if lang == "python"
+                      else bool(re.match(r"^(pub|export)\b", ln)))
+            out.append({"name": name, "kind": kind, "public": public})
+            break
+    return out
+
+
+def _import_bound_names(line: str, language: str) -> set[str]:
+    """The module-level names a single import line BINDS (locally)."""
+    lang = (language or "").lower()
+    rx = _IMPORT_BINDERS.get(lang)
+    if not rx:
+        return set()
+    m = re.match(rx, line)
+    if not m:
+        return set()
+    names: set[str] = set()
+    if lang == "rust":
+        if m.group(3):  # use p::q as name
+            return {m.group(3)}
+        leaf = m.group(1).rsplit("::", 1)[-1]
+        if m.group(2):  # use p::{a, b as c}
+            for part in m.group(2).split(","):
+                part = part.strip()
+                if not part:
+                    continue
+                names.add(part.split(" as ")[-1].strip())
+        elif leaf != "*":
+            names.add(leaf)
+        return names
+    clause = m.group(1) or m.group(2) or ""
+    clause = clause.strip()
+    if clause.startswith("(") and clause.endswith(")"):
+        clause = clause[1:-1]
+    for part in clause.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if " as " in part:
+            names.add(part.split(" as ")[-1].strip())
+        elif lang == "python" and "." in part:
+            continue  # from m import submodule only binds via 'as'
+        else:
+            names.add(part)
+    return names
+
+
+def homing_evidence(unit: ConflictUnit) -> dict:
+    """S30-249: does the file's already-merged clean region bind the keeper's
+    definition names from elsewhere?
+
+    The scikit-learn-0002 lesson: the conflict's clean region had already
+    accepted ``from ._steps import StepEncoder`` while the keeper block
+    still defined the class in-file — the deletion was a MOVE whose other
+    half had already merged. The decision model judging keep-vs-delete sees
+    only the prompt, so this collects the evidence the prompt must carry:
+
+    - every top-level definition name in the keeper block;
+    - the clean-region import lines that BIND those names (with line
+      numbers and text), and ``__all__`` entries listing them;
+    - ``decisive``: the deterministic fast path — every PUBLIC name is
+      import-bound AND every PRIVATE name is referenced nowhere else in
+      the clean region (the block is a cohesive unit whose public surface
+      has another home). Structural facts only; the caller journals them.
+    """
+    md = unit.structural_metadata.get("merge_direction") or {}
+    who = md.get("deleting_side")
+    if not who:
+        return {"available": False, "reason": "no_deleting_side"}
+    keeper_text = (unit.replayed if who == "current" else unit.current).text or ""
+    deleter_text = (unit.current if who == "current" else unit.replayed).text or ""
+    lang = (unit.language or "").lower()
+    heads = _DEF_HEADS.get(lang)
+    if not heads:
+        return {"available": False, "reason": "language_unsupported"}
+    defs = _top_level_definition_names(keeper_text, lang)
+    if not defs:
+        return {"available": False, "reason": "no_top_level_definitions"}
+    # The clean region: the worktree minus every marker block (the parts
+    # both sides already agreed on). Whole-file units have none.
+    worktree = unit.original_worktree_text or ""
+    if not worktree or unit.marker_span is None:
+        return {"available": False, "reason": "no_clean_region",
+                "definitions": defs}
+    try:
+        from capybase.adapters.parsers import parse_marker_blocks
+        spans = [b.span for b in parse_marker_blocks(worktree)]
+    except Exception:  # noqa: BLE001 — evidence is advisory
+        return {"available": False, "reason": "clean_region_parse_failed",
+                "definitions": defs}
+    drop = set()
+    for a, b_ in spans:  # span is inclusive [start, end] per MarkerBlock
+        drop.update(range(a, b_ + 1))
+    clean_lines = [l for i, l in enumerate(worktree.splitlines())
+                   if i not in drop]
+    bindings: dict[str, list[dict]] = {}
+    for idx, line in enumerate(clean_lines, 1):
+        for bound in _import_bound_names(line, lang) or ():
+            for d in defs:
+                if bound == d["name"]:
+                    bindings.setdefault(d["name"], []).append(
+                        {"line": idx, "text": line.strip()[:160]})
+    # __all__ (python): the module's public surface listing the name. The
+    # list commonly spans lines, so collect from the assignment line until
+    # the bracket closes (bounded — a missing close just stops the scan).
+    all_listed: dict[str, int] = {}
+    if lang == "python":
+        idx = 0
+        while idx < len(clean_lines):
+            m = re.match(r"^__all__\s*(?::[^=]+)?=\s*[\[(]", clean_lines[idx])
+            if not m:
+                idx += 1
+                continue
+            window = "\n".join(clean_lines[idx:idx + 40])
+            close = re.search(r"[\])]", window[m.end():])
+            body = window[m.end(): m.end() + (close.start() if close else len(window))]
+            for d in defs:
+                if d["name"] not in all_listed and (
+                        f"\"{d['name']}\"" in body or f"'{d['name']}'" in body):
+                    all_listed[d["name"]] = idx + 1
+            idx += 1
+    stray_private: list[str] = []
+    clean_text = "\n".join(clean_lines)
+    for d in defs:
+        if not d["public"] and re.search(
+                r"\b" + re.escape(d["name"]) + r"\b", clean_text):
+            stray_private.append(d["name"])
+    decisive = (
+        deleter_text.strip() == ""
+        and bindings
+        and all(bindings.get(d["name"]) for d in defs if d["public"])
+        and not any(bindings.get(d["name"]) for d in defs if not d["public"])
+        and not stray_private
+    )
+    return {
+        "available": True,
+        "definitions": defs,
+        "bindings": bindings,
+        "all_listed": all_listed,
+        "stray_private": stray_private,
+        "decisive": decisive,
+        "reason": ("superseded_by_move" if decisive else
+                   "evidence_incomplete"),
+    }
+
+
 def build_block_capture_prompt(unit: ConflictUnit, context: ContextBundle) -> str:
     """The block-capture decision prompt for a large modify/delete conflict.
 
@@ -1981,23 +2185,62 @@ def build_block_capture_prompt(unit: ConflictUnit, context: ContextBundle) -> st
             f"{UNTRUSTED_BEGIN}\n{_belt(deleting_commit)}\n{UNTRUSTED_END}\n\n"
         )
 
-    # S28-143: the churn context. When one side's involvement dwarfs the
-    # other's, the numbers are decision signal — a deletion that rewrites
-    # 17x more than the keeper's edits reads as a wholesale rewrite, not a
-    # targeted cleanup.
-    from capybase.merge_intent import side_churn as _bc_churn
+    # S28-143 → S30-249: the churn context, measured on the CONFLICT REGION.
+    # Marker-block units carry a whole-file base; churning the file against
+    # region sides produces garbage numbers that read as decision signal —
+    # aligned_region_churn locates the keeper's base footprint first and
+    # declines to measure when the alignment is weak (no numbers beat wrong
+    # numbers in a prompt the model trusts).
+    churn_block = ""
     if who:
+        from capybase.merge_intent import aligned_region_churn as _bc_arc
         deleter_text = (unit.current if who == "current"
                         else unit.replayed).text or ""
-        base_text = unit.base.text or ""
-        keeper_churn = _bc_churn(base_text, keeper_text)
-        deleter_churn = _bc_churn(base_text, deleter_text)
-        churn_block = (
-            f"Churn vs base: the DELETING side ({who}) changed "
-            f"{deleter_churn} lines; the keeper changed {keeper_churn}.\n\n"
+        pair = _bc_arc(unit.base.text or "", keeper_text, deleter_text)
+        if pair is not None:
+            keeper_churn, deleter_churn = pair
+            churn_block = (
+                f"Churn vs base: the DELETING side ({who}) changed "
+                f"{deleter_churn} lines; the keeper changed {keeper_churn}.\n\n"
+            )
+
+    # S30-249: THE HOMING EVIDENCE — the one fact the scikit-learn-0002
+    # verdict lacked. The decision model sees ONLY this prompt, so when the
+    # file's already-merged clean region binds the keeper's definition names
+    # from another module, that fact rides IN the prompt: the import lines
+    # (belted — they are repo text), the __all__ listing, and the
+    # name-binding consequence spelled out per option.
+    homing_block = ""
+    hev = homing_evidence(unit)
+    if hev.get("available") and (hev.get("bindings") or hev.get("all_listed")):
+        defs = hev["definitions"]
+        name_list = ", ".join(
+            f"'{d['name']}' ({'public' if d['public'] else 'private'})"
+            for d in defs[:12])
+        lines_out: list[str] = []
+        for name in (hev.get("bindings") or {}):
+            for bnd in hev["bindings"][name]:
+                lines_out.append(
+                    f"  - line {bnd['line']} binds '{name}': {bnd['text']}")
+        for name, ln in (hev.get("all_listed") or {}).items():
+            lines_out.append(f"  - line {ln} lists '{name}' in __all__")
+        for name in (hev.get("stray_private") or []):
+            lines_out.append(
+                f"  - NOTE: private '{name}' is referenced elsewhere in the "
+                f"file's merged region")
+        evidence = _belt("\n".join(lines_out[:12]))
+        homing_block = (
+            f"HOMING evidence (from THIS file's already-merged region — the "
+            f"lines outside every conflict marker, which both sides agreed "
+            f"on BEFORE this choice):\n"
+            f"The kept block defines: {name_list}.\n"
+            f"{UNTRUSTED_BEGIN}\n{evidence}\n{UNTRUSTED_END}\n"
+            f"A definition later in the file REPLACES an import's binding "
+            f"(python: last definition wins) — so 'keep_block' would shadow "
+            f"the import above, while 'accept_deletion' leaves the file "
+            f"bound to the imported module. A deletion whose names are "
+            f"import-bound reads as a MOVE to that module, not dead code.\n\n"
         )
-    else:
-        churn_block = ""
 
     return f"""You are resolving a git merge conflict. Do NOT rewrite or reproduce the
 code — you are making a DECISION, and capybase splices the chosen text verbatim.
@@ -2012,7 +2255,7 @@ This is a modify/delete: one side DELETED a block of {keeper_n} lines, the other
 side ({keeper_label}) KEPT it. You must decide which intent wins. Do not attempt
 to merge line-by-line — choose one of the three options below.
 
-{commit_block}{churn_block}{sig_block}Window into the KEPT block ({keeper_label}, {keeper_n} lines — first/last
+{commit_block}{churn_block}{homing_block}{sig_block}Window into the KEPT block ({keeper_label}, {keeper_n} lines — first/last
 non-blank lines; capybase has the full text):
 {UNTRUSTED_BEGIN}
 ```
@@ -2020,11 +2263,14 @@ non-blank lines; capybase has the full text):
 ```
 {UNTRUSTED_END}
 
-Decide ONE:
+Decide ONE (your choice selects which side's text is spliced into the file
+VERBATIM; either way capybase then syntax-checks and builds the result before
+accepting it — you are deciding intent, not correctness):
 - "accept_deletion" — the deletion should stand. Use this when the removed code
   is dead/obsolete/superseded, OR when the deleting commit is a deliberate
-  consolidation (e.g. the same coverage now lives in parameterized tests). capybase
-  splices the deleting side's text.
+  consolidation (e.g. the same coverage now lives in parameterized tests), OR
+  when the block's definitions are bound from another module (a move — see the
+  HOMING evidence). capybase splices the deleting side's text.
 - "keep_block" — the kept block must survive. Use this when the block is live
   coverage/functionality not duplicated elsewhere. capybase splices the kept block
   VERBATIM from the conflict side.

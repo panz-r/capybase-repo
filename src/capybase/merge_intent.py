@@ -490,6 +490,61 @@ FULL_FILE_MIDBAND_DOMINANCE_MULT = 2.5
 _SIDE_CHURN_MULTISETH_LINES = 30_000
 
 
+def aligned_region_churn(
+    base_text: str, keeper_text: str, deleter_text: str,
+) -> tuple[int, int] | None:
+    """S30-249: the churn pair measured on the CONFLICT REGION, not the file.
+
+    Marker-block units carry a WHOLE-FILE base while their sides are region
+    texts — ``side_churn(whole_file, region)`` produces garbage for both
+    sides (the file's unmatched lines dwarf the region), which is why the
+    S28-143 asymmetry gate never fired on scikit-learn-0002 (measured ~1.1x
+    where the region truth was 7.2x). This realigns: when the base is
+    region-scaled (within 1.5x of the larger side + 20 lines) it is used
+    directly; otherwise the keeper's footprint in the base is located with
+    ``line_matcher`` and the churns are measured against that base region.
+    Returns None when the alignment is too weak to trust (fewer than half
+    the keeper's lines matched) — the caller must treat that as "cannot
+    measure", never as zero.
+    """
+    b = base_text.splitlines()
+    k = keeper_text.splitlines()
+    if not b or not k:
+        return None
+    bigger = max(len(k), len(deleter_text.splitlines()))
+    if len(b) <= int(bigger * 1.5) + 20:
+        return side_churn(base_text, keeper_text), side_churn(base_text, deleter_text)
+    # Locate the keeper's base footprint as the DENSEST matching window,
+    # not min/max of every matched index: on real files the keeper's
+    # boilerplate (docstrings, `def fit(self, X):`) matches lines far
+    # outside the region, and a min/max region degrades to the whole file
+    # (the scikit-0002 render measured 2128-vs-1869 file churn under it).
+    # Equal runs merge while the gap between them stays ≤ 40 base lines;
+    # the merged run carrying the most keeper lines wins.
+    runs: list[list[int]] = []  # [keeper_lines, base_start, base_end]
+    cur_k = cur_start = cur_end = 0
+    for tag, i1, i2, j1, j2 in line_matcher(k, b).get_opcodes():
+        if tag != "equal":
+            continue
+        if cur_end and j1 - cur_end > 40:
+            runs.append([cur_k, cur_start, cur_end])
+            cur_k = cur_start = 0
+        if not cur_end or j1 - cur_end > 40:
+            cur_start = j1
+        cur_k += i2 - i1
+        cur_end = j2
+    if cur_k:
+        runs.append([cur_k, cur_start, cur_end])
+    if not runs:
+        return None
+    keeper_lines, start, end = max(runs, key=lambda r: r[0])
+    if keeper_lines < len(k) // 2:
+        return None  # the keeper has no clear ancestor footprint in the base
+    region = b[start:end]
+    region_text = "\n".join(region)
+    return side_churn(region_text, keeper_text), side_churn(region_text, deleter_text)
+
+
 def side_churn(base_text: str, side_text: str) -> int:
     """Absolute changed-line count of one side vs the base (both directions).
 
