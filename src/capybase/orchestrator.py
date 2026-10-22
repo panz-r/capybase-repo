@@ -27656,6 +27656,14 @@ attach_brief_advisory(prompt, _brief, _window)
                         if _window > 0:
                             _prompt_t = estimate_tokens(prompt)
                             if _prompt_t > _window and _prompt_t > 10000:
+                                # S31-IMPROVE #4 (live-verified need:
+                                # the S31T2 forensics had to reconstruct
+                                # the composition from code): store the
+                                # oversized prompt AT the skip — the
+                                # store below sits after the return and
+                                # never sees it.
+                                self.journal.store_prompt(
+                                    unit.unit_id, retry_count, prompt)
                                 self.journal.emit(
                                     "llm_skipped_oversized_prompt",
                                     {"prompt_tokens": _prompt_t, "window": _window,
