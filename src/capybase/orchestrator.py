@@ -9735,8 +9735,7 @@ class Orchestrator:
         chosen = None
         wire_error = None
         try:
-            from capybase.decisions import (
-                DecisionQuestion, QuestionPacket)
+            from capybase.decisions import DecisionQuestion
             question = DecisionQuestion(
                 text=(
                     f"A rebase conflict: one side of a conflict region "
@@ -9783,10 +9782,17 @@ class Orchestrator:
                 from capybase.decisions import build_client
                 client = self._empty_side_client = build_client(
                     getattr(self.config, "systemone", None))
-            result = client.ask_packet(QuestionPacket(
-                [question],
-                purpose="empty_side regional-deletion fork"))
-            outcome = result.outcomes[0] if result.outcomes else None
+            # S31-FORK-R2 (review): ask_question — the asking path every
+            # caller uses — with the PER-UNIT budget key the design
+            # registered. (ask_packet hardcodes unit_key="session": a
+            # fork-heavy session would starve late forks from the
+            # shared bucket; one question needs no batching anyway.
+            # ask_question also handles the None client — the
+            # unconfigured-endpoint shape returns not_ready instead of
+            # raising into the except.)
+            from capybase.decisions import ask_question
+            outcome = ask_question(
+                client, question, unit_key=unit.unit_id)
             if (outcome is not None and outcome.ok
                     and outcome.answer is not None
                     and outcome.answer.choice

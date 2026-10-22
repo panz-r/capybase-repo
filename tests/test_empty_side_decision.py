@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from capybase.conflict_model import ConflictSide, ConflictUnit
@@ -25,7 +25,6 @@ from capybase.config import Config
 from capybase.decisions import (
     DecisionAnswer,
     DecisionOutcome,
-    PacketResult,
 )
 from capybase.orchestrator import Orchestrator
 
@@ -83,9 +82,9 @@ class _Client:
         self.outcome = outcome
         self.asks: list = []
 
-    def ask_packet(self, packet):
-        self.asks.append(packet)
-        return PacketResult(packet=packet, outcomes=[self.outcome])
+    def ask(self, question, *, unit_key="session"):
+        self.asks.append((question, unit_key))
+        return self.outcome
 
 
 @dataclass
@@ -168,6 +167,9 @@ def test_honor_routes_the_empty_splice():
     assert payload["deleting_side"] == "replayed"
     assert payload["base_lines"] > 400
     assert "_empty_side_fork_reason" not in unit.structural_metadata
+    # S31-FORK-R2: the ask bills the UNIT's budget bucket (the
+    # design's registration), not the shared session bucket
+    assert client.asks[0][1] == unit.unit_id
 
 
 def test_keep_routes_the_survivor_splice():
@@ -259,8 +261,8 @@ def test_rewrite_shape_declines_the_fork():
 
 
 def _question_of(client: _Client):
-    packet, = client.asks
-    q, = packet.questions
+    (q, unit_key), = client.asks
+    assert unit_key, "the per-unit budget key must ride the ask"
     return q
 
 
