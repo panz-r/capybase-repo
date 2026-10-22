@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""S31-CENSUS2 (S31-DESIGN2+R's calibration contract): the causal-
+repair stall class over the STORED FLIGHTS, OFFLINE — no repos, no
+model calls.
+
+For every ``causal_repair_stalled`` event in the preserved flight
+journals: pull that step's diagnostics (``causal_authority_override``
+/ ``micro_cegis_started`` carry them), parse the missing-symbol errors
+(the same ``parse_missing_symbols`` micro-CEGIS uses), and derive the
+FOUR-WAY partition over the case's side texts (current-only /
+replayed-only / both / neither — name-presence approximation of the
+declaration partition; the build's derivation uses
+``find_symbol_declaration_lines``). The interlock signature: current-
+only AND replayed-only both non-empty.
+
+THE CALIBRATION QUESTION: where the stall's case has a known verdict,
+does the ORACLE's resolution equal one side's whole file (the frame
+take would have converted it) — measured as line-similarity of
+``expected_resolved`` against each side's file — or did the human
+genuinely merge (the abstention class)? The wire earns its place iff
+the interlock class is real and the partition's self-coherent frame
+predicts the oracle's frame.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+FLIGHTS_ROOT = Path("/var/tmp/m15abc")
+TESTDATA = Path(__file__).resolve().parent.parent / "extracted-testdata" / "realworld"
+
+
+def _norm_lines(text: str) -> set:
+    return {" ".join(l.split()) for l in (text or "").splitlines()
+            if l.strip()}
+
+
+def _side_sim(a: str, b: str) -> float:
+    la, lb = _norm_lines(a), _norm_lines(b)
+    if not la or not lb:
+        return 0.0
+    return len(la & lb) / len(la | lb)
+
+
+def main() -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+    from capybase.verification import parse_missing_symbols
+
+    # verdicts by case, across all preserved results
+    verdicts: dict[str, dict] = {}
+    for rf in sorted(FLIGHTS_ROOT.glob("results*.json")):
+        try:
+            for row in json.load(open(rf)):
+                verdicts[row.get("id")] = {
+                    "verdict": row.get("verdict"),
+                    "match": row.get("matches_oracle"),
+                }
+        except Exception:
+            pass
+
+    journals = sorted(
+        FLIGHTS_ROOT.glob("flights*/flights/*/*/journal.jsonl"))
+    stalls = []
+    for f in journals:
+        case = f.parts[-3]
+        try:
+            evs = [json.loads(l) for l in open(f, errors="replace")]
+        except Exception:
+            continue
+        # per step: the stall event + that step's diagnostics
+        diag_by_step: dict[int, list[str]] = {}
+        stall_steps: list[tuple[int, dict]] = []
+        for e in evs:
+            et, p = e.get("event_type") or "", e.get("payload") or {}
+            step = e.get("step_index") or 0
+            if et == "micro_cegis_started":
+                diag_by_step.setdefault(step, []).extend(
+                    p.get("errors") or [])
+            elif et == "causal_authority_override":
+                diag_by_step.setdefault(step, []).extend(
+                    p.get("new_diagnostics") or [])
+            elif et == "causal_repair_stalled":
+                stall_steps.append((step, p))
+        for step, payload in stall_steps:
+            stalls.append({
+                "case": case, "step": step, "payload": payload,
+                "diagnostics": diag_by_step.get(step, [])[-40:],
+            })
+
+    print(f"stall events: {len(stalls)} "
+          f"({len({s['case'] for s in stalls})} cases)")
+    rows = []
+    for s in stalls:
+        case_json = TESTDATA / f"{s['case']}.json"
+        cur = rep = None
+        if case_json.is_file():
+            c = json.loads(case_json.read_text(encoding="utf-8"))
+            cur, rep = c.get("current") or "", c.get("replayed") or ""
+            oracle = c.get("expected_resolved") or ""
+            sim_cur = _side_sim(oracle, cur)
+            sim_rep = _side_sim(oracle, rep)
+        else:
+            sim_cur = sim_rep = None
+        # the four-way partition (name-presence approximation)
+        syms: list[str] = []
+        for ln in s["diagnostics"]:
+            syms.extend(parse_missing_symbols(ln, None) or [])
+        syms = sorted(set(syms))[:24]
+        part = {"current_only": [], "replayed_only": [],
+                "both": [], "neither": []}
+        if cur is not None and rep is not None:
+            for sym in syms:
+                in_c, in_r = sym in cur, sym in rep
+                if in_c and in_r:
+                    part["both"].append(sym)
+                elif in_c:
+                    part["current_only"].append(sym)
+                elif in_r:
+                    part["replayed_only"].append(sym)
+                else:
+                    part["neither"].append(sym)
+        interlock = bool(part["current_only"] and part["replayed_only"])
+        # the oracle's frame (when known): a side-sim >= 0.9 says the
+        # human took that frame wholesale
+        oracle_frame = None
+        if sim_cur is not None:
+            if sim_cur >= 0.9 and sim_cur - sim_rep >= 0.05:
+                oracle_frame = "current"
+            elif sim_rep >= 0.9 and sim_rep - sim_cur >= 0.05:
+                oracle_frame = "replayed"
+            elif sim_cur is not None:
+                oracle_frame = "merged"
+        v = verdicts.get(s["case"]) or {}
+        rows.append({
+            "case": s["case"], "step": s["step"],
+            "verdict": v.get("verdict"), "match": v.get("match"),
+            "symbols": len(syms), **{k: len(v2) for k, v2 in part.items()},
+            "sample_cur_only": part["current_only"][:4],
+            "sample_rep_only": part["replayed_only"][:4],
+            "interlock": interlock,
+            "oracle_sim_current": round(sim_cur, 3) if sim_cur is not None else None,
+            "oracle_sim_replayed": round(sim_rep, 3) if sim_rep is not None else None,
+            "oracle_frame": oracle_frame,
+            "stall_verdict": s["payload"].get("verdict"),
+            "progress": s["payload"].get("progress"),
+        })
+
+    inter = [r for r in rows if r["interlock"]]
+    print(f"\nINTERLOCK-SIGNED (current-only AND replayed-only): "
+          f"{len(inter)}/{len(rows)}")
+    for r in rows:
+        print(f"{r['case']:24s} s{r['step']} v={str(r['verdict']):8s} "
+              f"symbols={r['symbols']:2d} cur_only={r['current_only']:2d} "
+              f"rep_only={r['replayed_only']:2d} both={r['both']:2d} "
+              f"neither={r['neither']:2d} interlock={r['interlock']!s:5s} "
+              f"oracle_cur={r['oracle_sim_current']} "
+              f"oracle_rep={r['oracle_sim_replayed']} frame={r['oracle_frame']}")
+    if inter:
+        # the prediction check: the oracle's frame vs the partition's
+        # heavier-mass side (the frame that defines MORE failing syms)
+        ok = bad = unk = 0
+        for r in inter:
+            if r["oracle_frame"] is None:
+                unk += 1
+            elif r["oracle_frame"] == "merged":
+                bad += 1  # a frame take would NOT have matched
+            else:
+                ok += 1
+        print(f"\ninterlock cases with known oracle: frame-take-compatible "
+              f"{ok}, merged (abstention class) {bad}, unknown {unk}")
+    out = Path("/tmp/s31-stall-census.json")
+    out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    print(f"rows -> {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
