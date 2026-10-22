@@ -170,6 +170,43 @@ def main() -> int:
                 ok += 1
         print(f"\ninterlock cases with known oracle: frame-take-compatible "
               f"{ok}, merged (abstention class) {bad}, unknown {unk}")
+
+    # S31-DESIGN3 T5: the FRAME FORK'S split tabulator — reads the
+    # stall_frame_probe / stall_coherence_decision events the v3 fork
+    # journals at EVERY armed stall (the design's P2: the machinery is
+    # its own census). Reports one-feasible / both / neither and the
+    # fork's outcomes.
+    forks = []
+    for f in journals:
+        case = f.parts[-3]
+        try:
+            evs = [json.loads(l) for l in open(f, errors="replace")]
+        except Exception:
+            continue
+        probes = [e for e in evs
+                  if e.get("event_type") == "stall_frame_probe"]
+        decs = [e for e in evs
+                if e.get("event_type") == "stall_coherence_decision"]
+        if probes or decs:
+            forks.append({"case": case,
+                          "probes": [(p["payload"].get("side"),
+                                      p["payload"].get("passed"),
+                                      p["payload"].get("duration_s"))
+                                     for p in probes],
+                          "decisions": [d["payload"] for d in decs]})
+    if forks:
+        print(f"\nFRAME-FORK armed stalls: {len(forks)}")
+        for fk in forks:
+            outs = [d.get("outcome") for d in fk["decisions"]]
+            print(f"{fk['case']:24s} probes={fk['probes']} "
+                  f"outcomes={outs}")
+        from collections import Counter as _C
+        print("outcome split:",
+              dict(_C(d.get("outcome") for fk in forks
+                      for d in fk["decisions"])))
+    else:
+        print("\nFRAME-FORK armed stalls: none recorded yet "
+              "(the v3 fork's first live run reports here)")
     out = Path("/tmp/s31-stall-census.json")
     out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
     print(f"rows -> {out}")
