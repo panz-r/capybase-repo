@@ -556,3 +556,26 @@ def test_decisions_are_audit_trail_not_fabric_state():
     with_ = Fabric.from_events(events + decision_events)
     assert str(without.to_dict()) == str(with_.to_dict())
     assert with_.claim_state(claim) == ClaimState.CONTESTED
+
+
+def test_s31_d5_store_round_trip(tmp_path):
+    """D5 (M15-8's registered follow-up): the store path — a fabric
+    saved to disk loads back identical (records + claims); the journal
+    replay equivalence is from_journal's own contract."""
+    from capybase.evidence_fabric import EntityRef, EvidenceRecord, Fabric
+
+    fab = Fabric()
+    fab.declare("MOVED_TO", "symbol:Foo", "symbol:Foo2")
+    rec = EvidenceRecord(
+        id="r1", producer="scan", producer_version="1",
+        subjects=[EntityRef("symbol", "Foo")], assertion="moved",
+        polarity="SUPPORT", evidence_class="DIRECT_OBSERVATION",
+        independence_group="scan", source_fingerprint="",
+        scope=[], raw_details={})
+    fab.observe(rec, claims=[("MOVED_TO", "symbol:Foo", "symbol:Foo2")])
+    p = tmp_path / "fabric.json"
+    fab.save(str(p))
+    back = Fabric.load(str(p))
+    assert len(back.records) == len(fab.records) == 1
+    assert len(back.claims) == len(fab.claims) == 1
+    assert next(iter(back.records.values())).assertion == "moved"

@@ -4242,6 +4242,20 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 src = getattr(orch.paths, "root", None)
                 if src is not None and src.exists():
                     shutil.copytree(src, dest, dirs_exist_ok=True)
+                # D5 (M15-8's registered follow-up): the FABRIC STORE —
+                # the session journal replayed into the evidence fabric
+                # and saved beside the flight (fabric.json). The journal
+                # stays the audit surface; the store makes the fabric
+                # directly loadable without replay (from_journal
+                # equivalence pinned in test_evidence_fabric).
+                try:
+                    from capybase.evidence_fabric import Fabric
+                    jpath = dest / "journal.jsonl"
+                    if jpath.exists():
+                        Fabric.from_journal(str(jpath)).save(
+                            str(dest / "fabric.json"))
+                except Exception:  # noqa: BLE001 — the store is advisory
+                    pass
             except Exception as exc:  # noqa: BLE001 — flight recorder is advisory
                 res.reason = (res.reason + f" | flight copy failed: {exc}").strip(" |")
         # S28-170(1): the compile-evidence-missing guard — an escalated
