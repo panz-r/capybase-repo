@@ -20509,7 +20509,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                                    "artifact_regeneration", False):
                             try:
                                 if self._try_artifact_regeneration(
-                                        path, [path]):
+                                        path,
+                                        list((getattr(
+                                            result, "units_by_path", {})
+                                            or {}).keys())):
                                     buffer = (Path(self.git.repo)
                                               / path).read_text(
                                         encoding="utf-8",

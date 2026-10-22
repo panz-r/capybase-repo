@@ -348,16 +348,25 @@ def _prompt_sides(unit: ConflictUnit) -> tuple[str, str, str]:
                 base = "(base file too large for local context; omitted — resolve from current/replayed sides)"
     if _MASK_DEFERRED_COMMENTS:
         cur, base, rep = _mask_sides_deferred(unit, cur, base, rep)
-    # S31T4-IMPROVE β3 (FU-1: 6 of 16 over-window fork rows fit, ALL
-    # oracle=deleted): the ONE-SIDE-EMPTY class carries the base
-    # ~TWICE — the survivor IS the base plus its edits, so the full
-    # three-sided embed spends the window on near-duplicate text.
-    # Render the base AS A DIFF against the survivor instead —
-    # information-lossless by construction (base = survivor − diff),
-    # the splice contract untouched (base is informational input
-    # only). Applied when one side is empty, the base is substantial,
-    # and the diff is strictly SMALLER (the win condition); every
-    # other shape byte-identical.
+    return cur, base, rep
+
+
+def _prompt_sides_display(unit: ConflictUnit) -> tuple[str, str, str]:
+    """S31T4-IMPROVE β3 (FU-1: 6 of 16 over-window fork rows fit, ALL
+    oracle=deleted): the DISPLAY-layer sides — identical to
+    :func:`_prompt_sides` except the ONE-SIDE-EMPTY class renders the
+    base AS A DIFF against the survivor (the survivor IS the base plus
+    its edits; the full embed spent the window on near-duplicate text;
+    the rendering is information-lossless by construction and the
+    splice contract is untouched — base is informational input only).
+
+    DISPLAY LAYER ONLY, deliberately: _prompt_sides' other callers
+    PARSE the sides as code (the obligations derivation, the
+    common-span factoring) and must never see diff text. The
+    resolve-prompt builder (the model's actual prompt, and the journal
+    mirror through it) is the sole consumer here.
+    """
+    cur, base, rep = _prompt_sides(unit)
     if (not cur.strip()) != (not rep.strip()):
         survivor = rep if not cur.strip() else cur
         side_name = "REPLAYED" if not cur.strip() else "CURRENT"
@@ -369,18 +378,21 @@ def _prompt_sides(unit: ConflictUnit) -> tuple[str, str, str]:
 def _base_as_delta(base: str, survivor: str, side_name: str) -> str:
     """β3's renderer: the base as a unified diff against the survivor
     (annotated so the model knows what it is reading and that the
-    base is derivable). Falls back to the full base when the diff is
-    NOT smaller (the lossless-but-pointless shape)."""
+    base is derivable). Falls back to the full base when the rendered
+    form is NOT strictly smaller — annotation included (the win
+    condition is exact)."""
     import difflib as _dl
     diff = list(_dl.unified_diff(
         base.splitlines(), survivor.splitlines(),
         fromfile="BASE", tofile=side_name, lineterm=""))
-    if not diff or sum(len(l) + 1 for l in diff) >= len(base):
+    if not diff:
+        return base                     # identical texts: nothing to save
+    rendered_len = sum(len(l) + 1 for l in diff)
+    head = (f"BASE, rendered as a diff against the {side_name} side "
+            "(the base is that side's text MINUS this diff):\n")
+    if len(head) + rendered_len >= len(base):
         return base
-    return (
-        f"BASE, rendered as a diff against the {side_name} side "
-        "(the base is that side's text MINUS this diff):\n"
-        + "\n".join(diff))
+    return head + "\n".join(diff)
 
 
 #: Module-level toggle for deferred-comment masking in the prompt. Mirrors the
@@ -1669,7 +1681,10 @@ def _resolve_prompt_parts(
     """
     if profile is None:
         profile = active_profile()
-    cur_lines, base_lines, rep_lines = _prompt_sides(unit)
+    # β3's display layer: the model's resolve prompt (and the journal
+    # mirror through it) sees base-as-delta for the one-side-empty
+    # class; the parsing callers keep _prompt_sides pure.
+    cur_lines, base_lines, rep_lines = _prompt_sides_display(unit)
     sv = context.structural_view
     enc_sig = sv.get("enclosing_node_signature") if sv else None
     enc_text = sv.get("enclosing_node_text") if sv else None

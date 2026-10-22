@@ -12,7 +12,8 @@ other shape.
 from __future__ import annotations
 
 from capybase.conflict_model import ConflictSide, ConflictUnit
-from capybase.resolution_engine import _base_as_delta, _prompt_sides
+from capybase.resolution_engine import (
+    _base_as_delta, _prompt_sides, _prompt_sides_display)
 
 
 def _unit(cur: str, base: str, rep: str) -> ConflictUnit:
@@ -38,7 +39,7 @@ def _big_base(n=120, edit=None):
 
 def test_one_side_empty_renders_base_as_delta():
     base, surv = _big_base(edit=55)
-    cur, got_base, rep = _prompt_sides(_unit(surv, base, ""))
+    cur, got_base, rep = _prompt_sides_display(_unit(surv, base, ""))
     assert rep == ""                            # the empty side stays
     assert got_base.startswith(
         "BASE, rendered as a diff against the CURRENT side")
@@ -49,7 +50,7 @@ def test_one_side_empty_renders_base_as_delta():
 
 def test_mirrored_shape_names_the_replayed_side():
     base, surv = _big_base(edit=77)
-    cur, got_base, rep = _prompt_sides(_unit("", base, surv))
+    cur, got_base, rep = _prompt_sides_display(_unit("", base, surv))
     assert cur == ""
     assert "diff against the REPLAYED side" in got_base
 
@@ -57,13 +58,23 @@ def test_mirrored_shape_names_the_replayed_side():
 def test_both_sides_nonempty_is_byte_identical():
     base, surv = _big_base(edit=9)
     u = _unit(surv, base, surv)                 # both sides present
-    cur, got_base, rep = _prompt_sides(u)
+    cur, got_base, rep = _prompt_sides_display(u)
     assert got_base == base                     # untouched
+
+
+def test_the_parsing_layer_never_sees_the_delta():
+    """THE REVIEW'S CATCH: _prompt_sides' other callers PARSE the
+    sides as code (obligations, common-span factoring) — the delta
+    lives at the display wrapper only, and the pure function is
+    byte-identical for the empty-side shape."""
+    base, surv = _big_base(edit=55)
+    cur, got_base, rep = _prompt_sides(_unit(surv, base, ""))
+    assert got_base == base                     # pure: full base
 
 
 def test_small_base_untouched():
     base, surv = "int a;\nint b;\n", "int a;\nint c;\n"
-    cur, got_base, rep = _prompt_sides(_unit(surv, base, ""))
+    cur, got_base, rep = _prompt_sides_display(_unit(surv, base, ""))
     assert got_base == base                     # under the 2K gate
 
 
