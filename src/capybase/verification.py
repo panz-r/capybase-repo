@@ -1684,9 +1684,9 @@ def _verifier_context(ctx: VerificationContext) -> "ContextBundle":
     context window. VerificationContext carries only the unit + candidate +
     config, so we reconstruct the lightweight bundle the prompt builder reads.
     """
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
 
-    return ContextBuilder().build(ctx.unit)
+    return ResolveContextBuilder().build(ctx.unit)
 
 
 def _default_model(ctx: VerificationContext) -> str:

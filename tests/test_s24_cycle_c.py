@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from capybase.adapters.llm_openai import LLMResponse
 from capybase.conflict_model import ConflictSide, ConflictUnit
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.prompt_profile import (
     SideOrdering,
     active_profile,
@@ -88,7 +88,7 @@ def test_truncated_previous_attempt_raises_temperature():
         client = RecordingClient([_PAYLOAD])
         engine = ResolutionEngine(_cfg(), client=client)
         engine.propose(
-            _unit(), ContextBuilder().build(_unit()),
+            _unit(), ResolveContextBuilder().build(_unit()),
             prev_candidate=_truncated_candidate(), attempt=1,
         )
         assert client.calls, "no sample drawn"
@@ -105,7 +105,7 @@ def test_explicit_temperature_override_respected():
         client = RecordingClient([_PAYLOAD])
         engine = ResolutionEngine(_cfg(), client=client)
         engine.propose(
-            _unit(), ContextBuilder().build(_unit()),
+            _unit(), ResolveContextBuilder().build(_unit()),
             temperature_override=0.6,
         )
         assert client.calls[0]["temperature"] == 0.6
@@ -128,7 +128,7 @@ def test_no_truncation_keeps_base_temperature():
         client = RecordingClient([_PAYLOAD])
         engine = ResolutionEngine(_cfg(), client=client)
         engine.propose(
-            _unit(), ContextBuilder().build(_unit()),
+            _unit(), ResolveContextBuilder().build(_unit()),
             prev_candidate=prev, attempt=1,
         )
         assert client.calls[0]["temperature"] == 0.2
@@ -147,7 +147,7 @@ def test_retry_ladder_rotates_profile_per_attempt():
 
         client = RecordingClient([_PAYLOAD, _PAYLOAD, _PAYLOAD])
         engine = ResolutionEngine(_cfg(), client=client)
-        ctx = ContextBuilder().build(_unit())
+        ctx = ResolveContextBuilder().build(_unit())
         unit = _unit()
         from capybase.conflict_model import VerificationFailure
         failures = [VerificationFailure(validator="syntax", message="bad")]
@@ -183,7 +183,7 @@ def test_fresh_resolve_does_not_touch_profile():
         client = RecordingClient([_PAYLOAD])
         engine = ResolutionEngine(_cfg(), client=client)
         before = active_profile()
-        engine.propose(_unit(), ContextBuilder().build(_unit()))
+        engine.propose(_unit(), ResolveContextBuilder().build(_unit()))
         assert client.calls[0]["profile"] is before
         assert active_profile() is before
     finally:
@@ -202,7 +202,7 @@ def test_profile_restored_when_sampling_raises():
         base_before = active_profile()
         try:
             engine.propose(
-                _unit(), ContextBuilder().build(_unit()),
+                _unit(), ResolveContextBuilder().build(_unit()),
                 failures=[VerificationFailure(validator="syntax",
                                               message="bad")],
                 attempt=1,

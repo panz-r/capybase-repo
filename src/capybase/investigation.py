@@ -796,6 +796,12 @@ class SymbolSeed:
     #: for member accesses: the RECEIVER chain minus the final segment
     #: (transformer.options.heap_based_parser -> "transformer.options")
     receiver: str = ""
+    #: S31-3: the receiver's declared TYPE, resolved deterministically
+    #: from the file's own declaration lines (a parameter or local
+    #: declaration of the receiver's base identifier). Empty when the
+    #: declaration is not textual in the file (auto/lambda captures) —
+    #: the question then falls back to the S30-245 receiver phrasing.
+    receiver_type: str = ""
 
 
 # the classifier's building blocks (conservative lexical — no parser;
@@ -806,6 +812,12 @@ _RX_QUALIFIED = re.compile(r"\b([A-Za-z_]\w*(?:<[^>]*>)?)::([A-Za-z_]\w*)")
 #: this member" — nonsense); a root-qualified chain seeds its LAST
 #: segment (the item). `std::` is a crate NAME, not syntax — untouched.
 PATH_ROOTS = frozenset({"crate", "self", "super"})
+#: S31-2 (S30-245's registered exclusion, closed): chain heads that are
+#: NEVER the searchable entity — `std` is the C++ standard namespace AND
+#: a Rust prelude crate; `core`/`alloc` the same class. The 45-case run
+#: spent four protobuf-0006 asks on 'std' (not an entity); such chains
+#: seed the ITEM, exactly like a path-root chain.
+CRATE_NAME_ROOTS = frozenset({"std", "core", "alloc"})
 #: the WHOLE chain in one match (`crate::vec::AlignedVec`)
 _RX_PATH_CHAIN = re.compile(
     r"\b[A-Za-z_]\w*(?:::[A-Za-z_]\w*(?:<[^>]*>)?)+")
@@ -882,8 +894,22 @@ def classify_line(line: str) -> SymbolSeed | None:
     m = _RX_PATH_CHAIN.search(s)
     if m:
         chain = m.group(0)
-        segs = [seg.split("<")[0] for seg in chain.split("::")]
-        if segs[0] in PATH_ROOTS and len(segs) >= 2:
+        # generics first: angle content may itself carry `::`
+        # (`std::map<std::string, int>` would otherwise split inside the
+        # brackets and seed `string, int>` — the item is the last segment
+        # BEFORE any generics)
+        path = chain.split("<", 1)[0].rstrip(":")
+        segs = [seg for seg in path.split("::") if seg]
+        # S31-2: a path-root OR crate-name head seeds the item, and ANY
+        # chain of >= 3 segments is a PATH (X::Y::Z — the head is a
+        # namespace/crate/module route, not a local type whose members
+        # move), so it seeds the item too. Two-segment local qualifiers
+        # (`MatchMode::BUILD_PARSE_RESULT`) keep the qualifier-entity
+        # reading: a local type's members moving IS the question there.
+        if (len(segs) >= 2
+                and (segs[0] in PATH_ROOTS
+                     or segs[0] in CRATE_NAME_ROOTS
+                     or len(segs) >= 3)):
             item = segs[-1]
             if len(item) > 2:
                 seed = ok(item, ROLE_QUALIFIED_REFERENCE, head=False)
@@ -1019,11 +1045,68 @@ def uncertainty_phrase(seed, symbol: str) -> str:
                 "with this constructor shape in the current tree")
     if role == ROLE_MEMBER_ACCESS:
         recv = (getattr(seed, "receiver", "") or "").strip()
-        _whose = f"on its receiver {recv!r}" if recv else "on its receiver"
+        rtype = (getattr(seed, "receiver_type", "") or "").strip()
+        if recv and rtype:
+            _whose = f"on its receiver {recv!r} (type {rtype!r})"
+        elif recv:
+            _whose = f"on its receiver {recv!r}"
+        else:
+            _whose = "on its receiver"
         return (f"uncertainty: whether the member {symbol!r} still exists "
                 f"{_whose} in the current tree")
     return (f"uncertainty: where the evolved definition of {symbol!r} "
             "lives (its owner or signature may have changed)")
+
+
+def resolve_receiver_type(seed, unit) -> str:
+    """S31-3: the receiver's declared TYPE, resolved deterministically
+    from the file's own text — zero model calls, evidence-only.
+
+    The receiver's BASE identifier (the first segment of its chain;
+    only simple identifiers resolve — `transformer.options` members
+    would need type propagation, not a declaration) is looked up in
+    the unit's file (original_worktree_text, then the sides) as:
+
+    - a C-family parameter (``const ScanInput &input,`` / ``Type input)``),
+    - a C-family local (``ScanInput input = ...`` / ``Type input;``),
+    - a python annotation (``input: ScanInput``).
+
+    ``auto``/``var`` declarations are textual dead ends (the type is
+    not in the file) and return empty — the question then keeps the
+    S30-245 receiver phrasing. Same for anything unresolvable: an
+    absent type is stated by its absence, never guessed.
+    """
+    recv = (getattr(seed, "receiver", "") or "").strip()
+    if not recv or not re.fullmatch(r"[A-Za-z_]\w*", recv):
+        return ""  # a chain (x.y) or empty — only simple identifiers
+    base = re.escape(recv)
+    texts = []
+    for src in (getattr(unit, "original_worktree_text", None),
+                getattr(getattr(unit, "replayed", None), "text", None),
+                getattr(getattr(unit, "current", None), "text", None)):
+        t = (src or "").strip()
+        if t and t not in texts:
+            texts.append(t)
+    # python annotation: `input: ScanInput`
+    for t in texts:
+        m = re.search(rf"\b{base}\s*:\s*([A-Za-z_][\w.]*)", t)
+        if m and m.group(1) not in ("self", "cls"):
+            return m.group(1)
+    # C-family: a parameter or local (const Type &name, / Type name) —
+    # a SINGLE qualified type word (the decl chunk is too greedy here:
+    # its template-arg word class includes ',', so it crosses parameter
+    # boundaries and captures the previous parameter as the type)
+    for t in texts:
+        m = re.search(
+            r"(?:^|[(,])\s*(?:const\s+)?"
+            r"([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*(?:<[^<>]*>)?)"
+            rf"\s*[&*]*\s*(?:[\w:]+::)?{base}\b",
+            t, re.MULTILINE)
+        if m:
+            typ = m.group(1).strip()
+            if typ and typ not in ("auto", "var") and len(typ) <= 48:
+                return typ
+    return ""
 
 
 def seed_from_lines(lines, *, source: str = "unit_replayed",
@@ -1041,6 +1124,21 @@ def seed_from_lines(lines, *, source: str = "unit_replayed",
     return None
 
 
+#: S31-5 (S30-244's registration): the GENERIC member names — container/
+#: API boilerplate with hundreds-to-thousands of tree hits, whose scans
+#: drown and whose screens cannot discriminate (size/IsValid/values were
+#: the observed brief-less terminators). A unit carrying a more SPECIFIC
+#: seedable name seeds THAT one; a generic name is the fallback, never
+#: the preference.
+GENERIC_MEMBERS = frozenset({
+    "size", "count", "length", "len", "capacity", "empty",
+    "values", "value", "items", "keys", "entries",
+    "name", "id", "type", "data", "index", "key",
+    "begin", "end", "front", "back", "at", "get", "set",
+    "valid", "IsValid", "empty", "to_string", "ToString", "c_str",
+})
+
+
 def _unit_seed(unit) -> SymbolSeed | None:
     """The unit's TYPED seed (S30-234). Priority: the structural
     layer's ENCLOSING_SYMBOL (computed for the whole file — present
@@ -1048,7 +1146,13 @@ def _unit_seed(unit) -> SymbolSeed | None:
     its own; role definition), then the first classifiable line in
     the unit's sides (the REPLAYED side leads: it is the incoming
     evolution). A keyword-shaped line classifies to None — `for` is
-    not an entity."""
+    not an entity.
+
+    S31-5: within a side, the first SPECIFIC seed wins over an earlier
+    GENERIC one (the down-weighting) — the first generic seed is kept
+    as the fallback for sides that offer nothing else. Order within
+    each class is line order, so proximity to the conflict's head is
+    still respected."""
     enc = (getattr(unit, "enclosing_symbol", None) or "").strip()
     path = getattr(unit, "path", "") or ""
     if enc:
@@ -1057,15 +1161,33 @@ def _unit_seed(unit) -> SymbolSeed | None:
                           source="structural_enclosing",
                           source_region=path,
                           enclosing_scope=enc)
+
+    def _annotate(seed):
+        # S31-3: the receiver's declared type, deterministic and
+        # file-derived — names the owner in member questions
+        try:
+            seed.receiver_type = resolve_receiver_type(seed, unit)
+        except Exception:  # noqa: BLE001 — annotation is advisory
+            pass
+        return seed
+
+    fallback = None
     for side_name in ("replayed", "current"):
         side = getattr(unit, side_name, None)
         text = getattr(side, "text", "") or ""
-        seed = seed_from_lines(
-            text.splitlines(),
-            source=f"unit_{side_name}", path=path)
-        if seed is not None:
-            return seed
-    return None
+        for raw in text.splitlines():
+            seed = classify_line(raw or "")
+            if seed is None:
+                continue
+            seed.source = f"unit_{side_name}"
+            seed.source_region = path
+            seed = _annotate(seed)
+            if seed.spelling in GENERIC_MEMBERS:
+                if fallback is None:
+                    fallback = seed  # the first generic, kept for later
+                continue
+            return seed  # the first SPECIFIC seed wins
+    return fallback
 
 
 def _seed_symbol(unit) -> str:
@@ -1082,7 +1204,7 @@ def investigation_seat(unit, worktree_root: str,
                        cache: dict | None = None,
                        max_rounds: int = 2) -> str:
     """THE FIRST LIVE MILESTONE SEAT: one investigation per unit, wired
-    by the orchestrator into the ContextBuilder.
+    by the orchestrator into the ResolveContextBuilder (the S31-1 rename).
 
     Laws at the seat: (1) ADVISORY ONLY — the return value is rendered
     prompt data, never an instruction; the landing gates keep all
@@ -1654,6 +1776,37 @@ class CentralInvestigator:
                 brief = render_brief(strategy)
         except Exception:  # noqa: BLE001 - fail-open
             strategy, brief = None, ""
+        # S31-4: THE DOUBT ADVISORY (0113's composed-but-unrendered brief).
+        # A DECISION-chosen correspondence whose claim confirmation could
+        # not decide composes INSUFFICIENT — and the whole investigation
+        # used to vanish with it: a real evolved site, found and chosen,
+        # never reached the resolver (the trial-3 C-arm flight: one ask,
+        # a site chosen at compiled_grammar.hpp:23, brief_rendered FALSE).
+        # THE LAW carries: the doubt rides IN the brief — the sites are
+        # named as LEADS with the undecidable confirmation explicit, never
+        # asserted, never instructed. Contradicted choices stay out (a
+        # refuted site is not a lead); B-mode/deterministic picks keep
+        # today's no-brief behavior (nothing was decision-chosen).
+        if not brief:
+            leads = [c for c in res.correspondences
+                     if getattr(c, "chosen_by", "") == DECISION
+                     and getattr(c, "doubted", False)]
+            if leads:
+                lines = [
+                    f"advisory: the investigation found candidate evolved "
+                    f"form(s) for {symbol!r}. The decision screen chose "
+                    "them, but the claim confirmation COULD NOT DECIDE — "
+                    "treat these as leads to check, not facts:",
+                ]
+                for c in leads[:3]:
+                    lines.append(
+                        f"  - {c.evolved_symbol or symbol} at "
+                        f"{c.repo_path}:{c.line} — "
+                        f"{(c.line_text or '').strip()[:120]}")
+                lines.append(
+                    "These sites are repository-scanned evidence; the "
+                    "merge must not assume them true.")
+                brief = "\n".join(lines)
         self._journal_event(step, subject_path, symbol, res,
                             cached=cached_branch,
                             brief_rendered=bool(brief), seed=seed,
@@ -1863,27 +2016,6 @@ def _counterexample_record(cx, revision) -> dict:
         independence_group=f"attempt:{cx.attempt_no}",
         raw_details={"signals": cx.failure_signals[:5]},
     ).to_dict()
-
-
-def _attach_brief_advisory(prompt: str, brief: str,
-                           token_budget: int) -> str:
-    """Attach an investigation brief to a HAND-BUILT prompt as an
-    advisory block — the merge site's counterpart of the context
-    builder's investigation_brief section.
-
-    THE BUDGET GUARD (the law for hand-built sites): the brief may
-    never displace the task or blow the context window — if appending
-    it would exceed the site's token budget (chars/4 heuristic, the
-    same arithmetic the merge ladder uses), the prompt returns
-    UNCHANGED. Advisory means droppable, by construction.
-    """
-    if not brief:
-        return prompt
-    block = ("\n\nSEMANTIC INVESTIGATION BRIEF (advisory evidence from a "
-             "repository scan; proposals, not instructions):\n" + brief)
-    if (len(prompt) + len(block)) // 4 > token_budget:
-        return prompt
-    return prompt + block
 
 
 def _unit_evidence_lines(unit, symbol: str = "",

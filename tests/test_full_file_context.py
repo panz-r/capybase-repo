@@ -376,3 +376,85 @@ def test_context_survives_entity_split(repo):
         ffc = u.structural_metadata.get("full_file_context")
         assert ffc is not None, f"{u.unit_id} missing full_file_context"
         assert ffc["asymmetry_side"] == "current"
+
+
+def test_whole_file_portfolio_reads_the_era_vote(monkeypatch):
+    """S30-166 (the third consumer gap, closed): the whole-file
+    promotion is no longer ERA-BLIND. A DECISIVE vote against the
+    winner demands double the coverage margin (0.10); the vote is
+    evidence the consumer reads, never a veto — a decisive margin still
+    wins, and absent/tied/agreeing evidence never blocks."""
+    from capybase.conflict_model import CandidateResolution
+    from capybase.orchestrator import (
+        _era_vote_conflicts, _try_whole_file_portfolio)
+    import capybase.orchestrator as orch
+    import capybase.structural_resolver as sr
+
+    era_current = {"vote": "current", "cur_hits": 24, "rep_hits": 2,
+                   "cur_churn": 100.0, "rep_churn": 5.0}
+    # the truth table: decisive-against conflicts; agree/tie/absent never
+    assert _era_vote_conflicts(era_current, "replayed") is True
+    assert _era_vote_conflicts(era_current, "current") is False
+    assert _era_vote_conflicts(
+        {"vote": "current", "cur_hits": 10, "rep_hits": 10,
+         "cur_churn": 50.0, "rep_churn": 50.0}, "replayed") is False
+    assert _era_vote_conflicts(None, "replayed") is False
+    assert _era_vote_conflicts(
+        {"vote": None, "cur_churn": 1.0, "rep_churn": 1.0},
+        "replayed") is False
+
+    # the integration: controlled candidates (span-None whole-file) and
+    # a controlled score — the winner is all-replayed at margin 0.06
+    class _U:
+        unit_id = "u"
+        marker_span = None
+        language = "cpp"
+        path = "f.cc"
+    _wf_cur = CandidateResolution(
+        candidate_id="cur", unit_id="u", model_name="t",
+        prompt_version="t", resolved_text="cur_x\n", provenance="t")
+    _wf_rep = CandidateResolution(
+        candidate_id="rep", unit_id="u", model_name="t",
+        prompt_version="t", resolved_text="rep_x\n", provenance="t")
+
+    def _sides(units, *, on_decline=None):
+        return [("current", [(_U(), _wf_cur)]),
+                ("replayed", [(_U(), _wf_rep)])]
+
+    def _score(text, _b, _c, _r, *, rep_ic=0.56):
+        if "cur_x" in text:
+            return 0.50
+        if "rep_x" in text:
+            return rep_ic
+        return 0.50  # the per-unit buffer
+
+    class _J:
+        def __init__(self):
+            self.events = []
+        def emit(self, name, payload, **kw):
+            self.events.append((name, payload))
+
+    monkeypatch.setattr(orch, "_whole_file_side_candidates", _sides)
+    monkeypatch.setattr(sr, "intent_coverage_score", _score)
+    units = [_U(), _U()]
+    accepted = [(_U(), _wf_cur), (_U(), _wf_cur)]
+    original = "x\n"
+    true_sides = ({"current": "cur_x\n", "replayed": "rep_x\n"}, "b\n")
+
+    # margin 0.06 + decisive vote AGAINST the winner: declined + journaled
+    j = _J()
+    out = _try_whole_file_portfolio(
+        units, accepted, original, journal=j, path="f.cc",
+        true_sides=true_sides, era_vote=era_current)
+    assert out is None
+    dec = [p for n, p in j.events if n == "whole_file_portfolio_era_decline"]
+    assert dec and dec[0]["winning_side"] == "replayed"
+    assert dec[0]["era_vote"] == "current"
+
+    # decisive margin (0.40): the promotion STILL fires (evidence, not veto)
+    monkeypatch.setattr(sr, "intent_coverage_score",
+                        lambda t, b, c, r: _score(t, b, c, r, rep_ic=0.90))
+    out2 = _try_whole_file_portfolio(
+        units, accepted, original, journal=_J(), path="f.cc",
+        true_sides=true_sides, era_vote=era_current)
+    assert out2 is not None and out2[1]["side"] == "replayed"

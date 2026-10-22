@@ -253,7 +253,7 @@ def test_propose_with_consensus_reorders_majority_first():
     from capybase.config import ModelConfig
     from capybase.conflict_extractor import ConflictUnit
     from capybase.conflict_model import ConflictSide
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
     from capybase.resolution_engine import ResolutionEngine
 
     class FakeClient:
@@ -284,7 +284,7 @@ def test_propose_with_consensus_reorders_majority_first():
         replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="    return 9"),
         original_worktree_text=worktree, marker_span=(1, 5),
     )
-    ordered, rep = engine.propose_with_consensus(unit, ContextBuilder().build(unit))
+    ordered, rep = engine.propose_with_consensus(unit, ResolveContextBuilder().build(unit))
     # Majority is "return 1" (2 of 3, normalized identical).
     assert "return 1" in ordered[0].resolved_text
     assert rep is not None
@@ -300,7 +300,7 @@ def test_consensus_clusters_candidates_across_prompt_variants():
     from capybase.config import ModelConfig
     from capybase.conflict_extractor import ConflictUnit
     from capybase.conflict_model import ConflictSide
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
     from capybase.resolution_engine import ResolutionEngine
 
     class FakeClient:
@@ -333,7 +333,7 @@ def test_consensus_clusters_candidates_across_prompt_variants():
         original_worktree_text=worktree, marker_span=(1, 5),
     )
     engine = ResolutionEngine(cfg, client=client)
-    ordered, rep = engine.propose_with_consensus(unit, ContextBuilder().build(unit))
+    ordered, rep = engine.propose_with_consensus(unit, ResolveContextBuilder().build(unit))
 
     # The two variants that converged on "return 1" form the majority cluster
     # (2/3), even though they came from different prompt phrasings. The
@@ -517,7 +517,7 @@ def test_propose_with_consensus_forwards_prev_candidate_to_repair_prompt():
     from capybase.conflict_model import (
         CandidateResolution, ConflictSide, VerificationFailure,
     )
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
     from capybase.resolution_engine import ResolutionEngine
 
     captured_prompts: list[str] = []
@@ -557,7 +557,7 @@ def test_propose_with_consensus_forwards_prev_candidate_to_repair_prompt():
                                    message="invalid syntax (return BROKEN_ATTEMPT)")]
 
     engine.propose_with_consensus(
-        unit, ContextBuilder().build(unit),
+        unit, ResolveContextBuilder().build(unit),
         failures=failures, prev_candidate=prev, n_samples=3,
     )
     # Every captured prompt must be the targeted REPAIR prompt (carries the

@@ -11,7 +11,7 @@ from __future__ import annotations
 from capybase.adapters.llm_openai import LLMResponse
 from capybase.conflict_model import ConflictSide, ConflictUnit
 from capybase.config import ModelConfig
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.resolution_engine import (
     PROMPT_CODE,
     ResolutionEngine,
@@ -53,7 +53,7 @@ def _unit():
 
 
 def _ctx():
-    return ContextBuilder().build(_unit())
+    return ResolveContextBuilder().build(_unit())
 
 
 # ---------------------------------------------------------------------------

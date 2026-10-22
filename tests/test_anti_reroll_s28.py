@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import capybase.resolution_engine as re_mod
 from capybase.conflict_model import ConflictSide, ConflictUnit
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.resolution_engine import (
     _anti_reroll_note,
     _anti_reroll_repeats,
@@ -76,7 +76,7 @@ def test_repair_prompt_carries_the_note_when_on():
     re_mod._ANTI_REROLL_ENABLED = True
     try:
         prompt = build_repair_prompt(
-            _unit(), ContextBuilder().build(_unit()),
+            _unit(), ResolveContextBuilder().build(_unit()),
             _candidate_with_text("    return [0, 9]"),
             [_fail("preservation: dropped CURRENT side")],
             anti_reroll_repeats=1)
@@ -88,7 +88,7 @@ def test_repair_prompt_carries_the_note_when_on():
 def test_repair_prompt_clean_when_off_or_not_a_reroll():
     re_mod._ANTI_REROLL_ENABLED = False
     prompt = build_repair_prompt(
-        _unit(), ContextBuilder().build(_unit()),
+        _unit(), ResolveContextBuilder().build(_unit()),
         _candidate_with_text("    return [0, 9]"),
         [_fail("preservation: dropped CURRENT side")],
         anti_reroll_repeats=1)
@@ -96,7 +96,7 @@ def test_repair_prompt_clean_when_off_or_not_a_reroll():
     re_mod._ANTI_REROLL_ENABLED = True
     try:
         prompt = build_repair_prompt(
-            _unit(), ContextBuilder().build(_unit()),
+            _unit(), ResolveContextBuilder().build(_unit()),
             _candidate_with_text("    return [0, 9]"),
             [_fail("preservation: dropped CURRENT side")],
             anti_reroll_repeats=0)

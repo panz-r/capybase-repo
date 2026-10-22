@@ -7,7 +7,7 @@ regenerating the same mistake. This test covers:
 
 - ``QualityFilteredRetriever``: the retry-count + score-floor wrapper.
 - ``build_repair_prompt``: renders the anchor when present, omits when empty.
-- ``ContextBuilder``: populates ``repair_retrieved_examples`` separately from
+- ``ResolveContextBuilder``: populates ``repair_retrieved_examples`` separately from
   fresh-gen ``retrieved_examples``.
 - End-to-end: a CEGIS retry's prompt (journalled) carries the anchor.
 """
@@ -233,12 +233,12 @@ def test_repair_prompt_uses_top1_only():
 
 
 # ---------------------------------------------------------------------------
-# ContextBuilder populates repair_retrieved_examples
+# ResolveContextBuilder populates repair_retrieved_examples
 # ---------------------------------------------------------------------------
 
 
 def test_context_builder_populates_repair_examples_separately():
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
 
     good = _ex("g1", resolved="GOOD_RESOLVE")
     # Fresh retriever returns top-3; repair retriever returns top-1 filtered.
@@ -246,7 +246,7 @@ def test_context_builder_populates_repair_examples_separately():
         (0.4, _ex("f1")), (0.5, _ex("f2")), (0.6, _ex("f3")),
     ])
     repair = _StaticRetriever([(0.9, good)])
-    cb = ContextBuilder(retriever=fresh, repair_retriever=repair, repair_retriever_k=1)
+    cb = ResolveContextBuilder(retriever=fresh, repair_retriever=repair, repair_retriever_k=1)
     unit = _unit()
     unit.original_worktree_text = "def f():\n    return 1\n"
     unit.marker_span = None
@@ -259,9 +259,9 @@ def test_context_builder_populates_repair_examples_separately():
 
 
 def test_context_builder_repair_empty_when_repair_retriever_none():
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
 
-    cb = ContextBuilder(retriever=None, repair_retriever=None)
+    cb = ResolveContextBuilder(retriever=None, repair_retriever=None)
     unit = _unit()
     unit.original_worktree_text = "def f():\n    return 1\n"
     unit.marker_span = None

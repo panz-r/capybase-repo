@@ -387,7 +387,7 @@ def test_oversized_guard_uses_hunk_not_full_file():
 def test_oversized_guard_honors_configured_context_lines():
     """The guard must measure the window with the CONFIGURED
     policy.context_lines — the same knob the orchestrator feeds
-    ContextBuilder — not a hardcoded 15. Regression: with context_lines=30
+    ResolveContextBuilder — not a hardcoded 15. Regression: with context_lines=30
     the real prompt carries +/-30 lines around the marker while the guard
     measured +/-15, under-measuring essential content and passing units
     whose actual prompt was over budget into the send-anyway path."""
@@ -1989,7 +1989,7 @@ def test_warning_driven_retry_uses_repair_prompt_with_feedback():
         VerificationWarning,
     )
     from capybase.config import ModelConfig
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
     from capybase.resolution_engine import ResolutionEngine, PROMPT_REPAIR
 
     class _CapturingClient:
@@ -2035,7 +2035,7 @@ def test_warning_driven_retry_uses_repair_prompt_with_feedback():
 
     client = _CapturingClient('{"resolved_text": "def main():\\n    return 1\\n\\ndef helper():\\n    return 2\\n"}')
     engine = ResolutionEngine(ModelConfig(samples=1), client=client)
-    cands = engine.propose(unit, ContextBuilder().build(unit), failures=failures, prev_candidate=prev)
+    cands = engine.propose(unit, ResolveContextBuilder().build(unit), failures=failures, prev_candidate=prev)
     # (a) The targeted repair path was chosen (not a fresh resolve).
     assert cands[0].prompt_version == PROMPT_REPAIR, cands[0].prompt_version
     # (b) The validator's specific finding reached the prompt.

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import capybase.prompt_profile as pp
 from capybase.conflict_model import ConflictSide, ConflictUnit
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.resolution_engine import (
     _RESOLVE_CONTRACT_JSON_V6,
     _RESOLVE_RULES_JSON_V6,
@@ -54,7 +54,7 @@ def _unit():
 
 
 def _ctx():
-    return ContextBuilder().build(_unit())
+    return ResolveContextBuilder().build(_unit())
 
 
 def _candidate(text="    return [0, 9"):
@@ -90,7 +90,7 @@ def test_default_profile_tag_is_empty():
 
 def test_default_resolve_prompt_is_json_v6_verbatim():
     """The default profile renders the exact v6 contract + rules constants."""
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     prompt = build_resolve_prompt(u, ctx)
     assert _RESOLVE_CONTRACT_JSON_V6 in prompt
     assert _RESOLVE_RULES_JSON_V6 in prompt
@@ -105,7 +105,7 @@ def test_default_resolve_prompt_is_json_v6_verbatim():
 
 def test_markdown_code_layout_drops_escape_rule():
     """MARKDOWN_CODE asks for a raw fenced code block — no JSON escaping."""
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     pp.set_active_profile(pp.PromptProfile(output_layout=pp.OutputLayout.MARKDOWN_CODE))
     prompt = build_resolve_prompt(u, ctx)
     assert "Escape newlines as" not in prompt
@@ -117,7 +117,7 @@ def test_markdown_code_layout_drops_escape_rule():
 
 def test_markdown_code_repair_prompt_uses_raw_code_block():
     """The repair path also routes through the layout — raw code, not escaped JSON."""
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     pp.set_active_profile(pp.PromptProfile(output_layout=pp.OutputLayout.MARKDOWN_CODE))
     prompt = build_repair_prompt(u, ctx, _candidate(), _failures())
     assert "fenced code block" in prompt
@@ -130,7 +130,7 @@ def test_markdown_code_repair_prompt_uses_raw_code_block():
 
 
 def test_top_heavy_puts_contract_before_data():
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     pp.set_active_profile(pp.PromptProfile(instruction_position=pp.InstructionPosition.TOP_HEAVY))
     prompt = build_resolve_prompt(u, ctx)
     assert "--- DATA PAYLOAD ---" in prompt
@@ -140,7 +140,7 @@ def test_top_heavy_puts_contract_before_data():
 
 
 def test_sandwiched_puts_rules_after_data():
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     pp.set_active_profile(pp.PromptProfile(instruction_position=pp.InstructionPosition.SANDWICHED))
     prompt = build_resolve_prompt(u, ctx)
     # In sandwiched mode the rules follow the data block.
@@ -198,7 +198,7 @@ def test_history_framing_untrusted_is_noop():
 def test_set_outline_variant_selects_outline_axis():
     pp.set_outline_variant(2)
     assert pp.active_profile().outline is pp.OutlineMode.V2
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     prompt, tag = build_outline_resolve_prompt(u, ctx)
     assert "=== OUTLINE" in prompt
     assert tag == "#outline.v2"
@@ -209,7 +209,7 @@ def test_set_outline_variant_none_resets_to_baseline():
     assert pp.active_profile().outline is pp.OutlineMode.V3
     pp.set_outline_variant(None)
     assert pp.active_profile().outline is pp.OutlineMode.NONE
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     prompt, tag = build_outline_resolve_prompt(u, ctx)
     assert tag == ""  # baseline
 
@@ -378,7 +378,7 @@ def test_rule_emphasis_formatted_promotes_header_and_bolds():
 
 def test_conflict_summary_mode_strips_blocks():
     """INTENT_ONLY keeps side_intent but strips struct_ctx; NONE strips both."""
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
 
     pp.set_active_profile(pp.PromptProfile(conflict_summary_mode=pp.ConflictSummaryMode.NONE))
     prompt_none = build_resolve_prompt(u, ctx)
@@ -395,7 +395,7 @@ def test_conflict_summary_mode_strips_blocks():
 
 def test_side_ordering_base_first():
     """BASE_FIRST puts BASE before CURRENT; CURRENT_FIRST is the default order."""
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
 
     pp.set_active_profile(pp.PromptProfile(side_ordering=pp.SideOrdering.BASE_FIRST))
     prompt_bf = build_resolve_prompt(u, ctx)
@@ -417,7 +417,7 @@ def test_resolve_directive_default_off(monkeypatch):
     (the directive must not leak into production or shift attribution)."""
     import capybase.resolution_engine as re_mod
     monkeypatch.setattr(re_mod, "_RESOLVE_DIRECTIVE", "")
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     prompt = build_resolve_prompt(u, ctx)
     assert "MERGE GUIDANCE" not in prompt
     assert _RESOLVE_RULES_JSON_V6 in prompt
@@ -429,7 +429,7 @@ def test_resolve_directive_refactor_fn_rides_rules(monkeypatch):
     cases die at the unit level; there is no ballot to target)."""
     import capybase.resolution_engine as re_mod
     monkeypatch.setattr(re_mod, "_RESOLVE_DIRECTIVE", "refactor_fn")
-    u, ctx = _unit(), ContextBuilder().build(_unit())
+    u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     prompt = build_resolve_prompt(u, ctx)
     assert "MERGE GUIDANCE" in prompt
     assert "identifier" in prompt

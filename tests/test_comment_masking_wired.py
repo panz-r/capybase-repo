@@ -216,8 +216,8 @@ def _make_unit(worktree: str, language: str = "rust"):
 
 def test_context_builder_populates_high_trust_constraints():
     """When masking is on AND the primary context has high-trust deferred
-    comments, ContextBuilder.build surfaces them in high_trust_constraints."""
-    from capybase.context_builder import ContextBuilder
+    comments, ResolveContextBuilder.build surfaces them in high_trust_constraints."""
+    from capybase.context_builder import ResolveContextBuilder
 
     worktree = (
         "// MUST NOT retry authentication failures\n"
@@ -230,7 +230,7 @@ def test_context_builder_populates_high_trust_constraints():
         "}\n"
     )
     unit = _make_unit(worktree)
-    cb = ContextBuilder(context_lines=5, mask_deferred_comments=True)
+    cb = ResolveContextBuilder(context_lines=5, mask_deferred_comments=True)
     ctx = cb.build(unit)
     assert any("MUST NOT retry" in c for c in ctx.high_trust_constraints), \
         ctx.high_trust_constraints
@@ -241,7 +241,7 @@ def test_context_builder_populates_high_trust_constraints():
 def test_context_builder_skips_normal_trust_constraints():
     """Normal-trust prose is masked but NOT added to high_trust_constraints
     (only invariant-bearing comments are reveal candidates)."""
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
 
     worktree = (
         "// returns the result of the computation\n"
@@ -254,7 +254,7 @@ def test_context_builder_skips_normal_trust_constraints():
         "}\n"
     )
     unit = _make_unit(worktree)
-    cb = ContextBuilder(context_lines=5, mask_deferred_comments=True)
+    cb = ResolveContextBuilder(context_lines=5, mask_deferred_comments=True)
     ctx = cb.build(unit)
     assert ctx.high_trust_constraints == []
 

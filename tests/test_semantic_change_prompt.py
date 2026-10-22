@@ -12,7 +12,7 @@ import pytest
 
 from capybase.adapters import structural
 from capybase.conflict_model import ConflictSide, ConflictUnit
-from capybase.context_builder import ContextBuilder, ContextBundle
+from capybase.context_builder import ResolveContextBuilder, ContextBundle
 from capybase.resolution_engine import (
     _semantic_change_block,
     _value_resolution_block,
@@ -84,7 +84,7 @@ def test_semantic_change_block_appears_in_resolve_prompt():
     current = base
     replayed = "def main():\n    return 1\n\ndef helper():\n    return 2\n"
     unit = _unit(base, current, replayed)
-    prompt = build_resolve_prompt(unit, ContextBuilder().build(unit))
+    prompt = build_resolve_prompt(unit, ResolveContextBuilder().build(unit))
     assert "Entity-level changes" in prompt
     assert "helper" in prompt
 

@@ -18,7 +18,7 @@ from capybase.conflict_model import (
     ConflictUnit,
     HistoricalExample,
 )
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.memory.retriever import LexicalRetriever, tokenize
 from capybase.memory.store import Experience, ExperienceStore
 from capybase.resolution_engine import build_resolve_prompt
@@ -235,7 +235,7 @@ def _unit(base, current, replayed, worktree, span=(1, 5)):
 
 def test_context_builder_injects_retrieved_examples(populated_store):
     ret = LexicalRetriever(populated_store)
-    cb = ContextBuilder(context_lines=5, retriever=ret, retriever_k=2, min_examples=0)
+    cb = ResolveContextBuilder(context_lines=5, retriever=ret, retriever_k=2, min_examples=0)
     worktree = "def greet():\n<<<<<<< H\n    return 'hi'\n=======\n    return 'howdy'\n>>>>>>> b\n"
     unit = _unit("def greet():\n    pass", "    return 'hi'", "    return 'howdy'", worktree)
     ctx = cb.build(unit)
@@ -245,7 +245,7 @@ def test_context_builder_injects_retrieved_examples(populated_store):
 
 
 def test_context_builder_no_retriever_leaves_examples_empty():
-    cb = ContextBuilder(context_lines=5)
+    cb = ResolveContextBuilder(context_lines=5)
     worktree = "def f():\n<<<<<<< H\n1\n=======\n2\n>>>>>>> b\n"
     unit = _unit("def f():\n    pass", "1", "2", worktree)
     ctx = cb.build(unit)
@@ -254,7 +254,7 @@ def test_context_builder_no_retriever_leaves_examples_empty():
 
 def test_resolve_prompt_renders_few_shot(populated_store):
     ret = LexicalRetriever(populated_store)
-    cb = ContextBuilder(context_lines=5, retriever=ret, retriever_k=2, min_examples=0)
+    cb = ResolveContextBuilder(context_lines=5, retriever=ret, retriever_k=2, min_examples=0)
     worktree = "def greet():\n<<<<<<< H\n    return 'hi'\n=======\n    return 'howdy'\n>>>>>>> b\n"
     unit = _unit("def greet():\n    pass", "    return 'hi'", "    return 'howdy'", worktree)
     ctx = cb.build(unit)
@@ -264,7 +264,7 @@ def test_resolve_prompt_renders_few_shot(populated_store):
 
 
 def test_resolve_prompt_no_few_shot_when_empty():
-    cb = ContextBuilder(context_lines=5)
+    cb = ResolveContextBuilder(context_lines=5)
     worktree = "def f():\n<<<<<<< H\n1\n=======\n2\n>>>>>>> b\n"
     unit = _unit("def f():\n    pass", "1", "2", worktree)
     ctx = cb.build(unit)
@@ -273,7 +273,7 @@ def test_resolve_prompt_no_few_shot_when_empty():
 
 
 # ---------------------------------------------------------------------------
-# Retrieval-score journaling (F4): ContextBuilder surfaces retriever confidence
+# Retrieval-score journaling (F4): ResolveContextBuilder surfaces retriever confidence
 # ---------------------------------------------------------------------------
 
 
@@ -281,7 +281,7 @@ def test_context_builder_journals_retrieval_scores(populated_store):
     """The retrieval scores are captured parallel to the retrieved examples —
     the diagnostic data for validating the calibrated min_similarity floor."""
     ret = LexicalRetriever(populated_store)
-    cb = ContextBuilder(context_lines=5, retriever=ret, retriever_k=2, min_examples=0)
+    cb = ResolveContextBuilder(context_lines=5, retriever=ret, retriever_k=2, min_examples=0)
     worktree = "def greet():\n<<<<<<< H\n    return 'hi'\n=======\n    return 'howdy'\n>>>>>>> b\n"
     unit = _unit("def greet():\n    pass", "    return 'hi'", "    return 'howdy'", worktree)
     ctx = cb.build(unit)
@@ -297,7 +297,7 @@ def test_context_builder_journals_retrieval_scores(populated_store):
 def test_context_builder_scores_are_rounded(populated_store):
     """Scores are rounded to 4dp so the journal payload is compact/stable."""
     ret = LexicalRetriever(populated_store)
-    cb = ContextBuilder(context_lines=5, retriever=ret, retriever_k=3, min_examples=0)
+    cb = ResolveContextBuilder(context_lines=5, retriever=ret, retriever_k=3, min_examples=0)
     worktree = "greet\n<<<<<<< H\nhi\n=======\nhowdy\n>>>>>>> b\n"
     unit = _unit("greet pass", "hi", "howdy", worktree)
     ctx = cb.build(unit)
@@ -307,7 +307,7 @@ def test_context_builder_scores_are_rounded(populated_store):
 
 def test_context_builder_no_retriever_leaves_scores_empty():
     """Without a retriever, the scores list is empty (parallel to no examples)."""
-    cb = ContextBuilder(context_lines=5)
+    cb = ResolveContextBuilder(context_lines=5)
     worktree = "def f():\n<<<<<<< H\n1\n=======\n2\n>>>>>>> b\n"
     unit = _unit("def f():\n    pass", "1", "2", worktree)
     ctx = cb.build(unit)
@@ -319,7 +319,7 @@ def test_context_builder_scores_empty_when_nothing_retrieved(populated_store):
     """When the retriever finds no matches (e.g. a query that tokenizes to
     nothing), both examples and scores stay empty — the gate short-circuits."""
     ret = LexicalRetriever(populated_store)
-    cb = ContextBuilder(context_lines=5, retriever=ret, retriever_k=3, min_examples=0)
+    cb = ResolveContextBuilder(context_lines=5, retriever=ret, retriever_k=3, min_examples=0)
     worktree = "def f():\n<<<<<<< H\n1\n=======\n2\n>>>>>>> b\n"
     # All-stopword sides → the query tokenizes to [] → no BM25 matches.
     unit = _unit("def return self", "def", "return", worktree)

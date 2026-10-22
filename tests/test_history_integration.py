@@ -69,7 +69,7 @@ def test_context_bundle_has_history_context_field():
 
 def test_context_builder_injects_history_when_service_set():
     """When a HistoryQueryService is set, the builder populates history_context."""
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
     from capybase.conflict_model import ConflictSide, ConflictUnit
 
     plan = RebasePlan(
@@ -88,7 +88,7 @@ def test_context_builder_injects_history_when_service_set():
         created_at="now",
     )
     qs = HistoryQueryService(plan)
-    builder = ContextBuilder(history_service=qs)
+    builder = ResolveContextBuilder(history_service=qs)
     unit = ConflictUnit(
         session_id="s", step_index=1, path="cfg.py", language="python",
         conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
@@ -109,8 +109,8 @@ def test_context_builder_injects_history_when_service_set():
 
 def test_context_builder_no_history_without_service():
     """Without a history service, history_context stays empty."""
-    from capybase.context_builder import ContextBuilder
-    builder = ContextBuilder()
+    from capybase.context_builder import ResolveContextBuilder
+    builder = ResolveContextBuilder()
     unit = ConflictUnit(
         session_id="s", step_index=1, path="cfg.py", language="python",
         conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
@@ -124,7 +124,7 @@ def test_context_builder_no_history_without_service():
 
 def test_context_builder_appends_branch_intent_block():
     """When branch_intent_block is set, it appears in the history context."""
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
     plan = RebasePlan(
         source_commits=[
             ReplayCommit(oid="c1", parent_oid="b", subject="base",
@@ -135,7 +135,7 @@ def test_context_builder_appends_branch_intent_block():
         created_at="now",
     )
     qs = HistoryQueryService(plan)
-    builder = ContextBuilder(history_service=qs)
+    builder = ResolveContextBuilder(history_service=qs)
     builder.branch_intent_block = "Branch final intent (net effect):\ncfg.py:\n  - parse_config: added in commit(s) 1"
     unit = ConflictUnit(
         session_id="s", step_index=1, path="cfg.py", language="python",
@@ -153,7 +153,7 @@ def test_context_builder_appends_branch_intent_block():
 
 def test_context_builder_appends_future_obligations_block():
     """When future_obligations_block is set, it appears in the history context."""
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
     plan = RebasePlan(
         source_commits=[
             ReplayCommit(oid="c1", parent_oid="b", subject="base",
@@ -164,7 +164,7 @@ def test_context_builder_appends_future_obligations_block():
         created_at="now",
     )
     qs = HistoryQueryService(plan)
-    builder = ContextBuilder(history_service=qs)
+    builder = ResolveContextBuilder(history_service=qs)
     builder.future_obligations_block = (
         "Future obligations (later source commits expect these — preserve them):\n"
         "  - later commit \"use config\" expects `parse_config` to still exist"

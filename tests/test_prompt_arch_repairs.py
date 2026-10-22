@@ -20,7 +20,7 @@ import pytest
 
 import capybase.prompt_profile as pp
 from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.resolution_engine import (
     _RESOLVE_RULES_JSON_V6,
     _RESOLVE_RULES_MD,
@@ -47,7 +47,7 @@ def _unit():
 
 
 def _ctx():
-    return ContextBuilder().build(_unit())
+    return ResolveContextBuilder().build(_unit())
 
 
 def _fail(msg: str) -> VerificationFailure:

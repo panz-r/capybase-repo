@@ -16,7 +16,7 @@ from capybase.conflict_model import (
     VerificationFailure,
 )
 from capybase.config import ModelConfig
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.resolution_engine import (
     PROMPT_REPAIR,
     PROMPT_RETRY,
@@ -51,7 +51,7 @@ def _unit():
 
 
 def _ctx():
-    return ContextBuilder().build(_unit())
+    return ResolveContextBuilder().build(_unit())
 
 
 def _candidate(text="    return [0, 9"):
@@ -119,7 +119,7 @@ def test_repair_preserve_directive_is_tentative_multihunk():
     restructure a unit (inlining, splitting). The structure inventory doesn't
     have that risk."""
     unit = _multi_hunk_rust_unit()
-    ctx = ContextBuilder().build(unit)
+    ctx = ResolveContextBuilder().build(unit)
     cand = _candidate()
     failures = _failures()
     first = build_repair_prompt(unit, ctx, cand, failures, attempt=0)
@@ -140,7 +140,7 @@ def test_repair_structure_inventory_always_present():
     """The structural-context BLOCK (file structure, unit changes) is always
     shown regardless of attempt — only the preserve directive is tentative."""
     unit = _multi_hunk_rust_unit()
-    ctx = ContextBuilder().build(unit)
+    ctx = ResolveContextBuilder().build(unit)
     cand = _candidate()
     failures = _failures()
     for attempt in (0, 1, 2, 3):

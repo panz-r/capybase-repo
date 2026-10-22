@@ -19,7 +19,7 @@ from pathlib import Path
 from capybase.conflict_model import (
     ConflictSide, ConflictUnit, TokenBudget,
 )
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.git_backend import GitBackend
 from capybase.history import (
     HistoryQueryService, RebasePlan, ReplayCommit,
@@ -225,7 +225,7 @@ def _plan_and_service(repo: Path, child: str, parent: str):
 def test_builder_populates_commit_intent_block(repo: Path):
     child, parent = _repo_with_two_hunk_commit(repo)
     svc = _plan_and_service(repo, child, parent)
-    builder = ContextBuilder(commit_intent_enabled=True, history_service=svc)
+    builder = ResolveContextBuilder(commit_intent_enabled=True, history_service=svc)
     unit = _unit()
     unit.path = "cfg.py"
     unit.structural_metadata["replayed_commit_oid"] = child
@@ -241,7 +241,7 @@ def test_builder_populates_commit_intent_block(repo: Path):
 def test_builder_flag_off_leaves_block_empty(repo: Path):
     child, parent = _repo_with_two_hunk_commit(repo)
     svc = _plan_and_service(repo, child, parent)
-    builder = ContextBuilder(commit_intent_enabled=False, history_service=svc)
+    builder = ResolveContextBuilder(commit_intent_enabled=False, history_service=svc)
     unit = _unit()
     unit.path = "cfg.py"
     unit.structural_metadata["replayed_commit_oid"] = child

@@ -578,7 +578,7 @@ def test_resolve_under_config_self_consistency_unpacks_tuple():
     attribute 'resolved_text')."""
     from capybase.probes import _resolve_under_config
     from capybase.calibration_corpus import CALIBRATION_CONFLICTS
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
 
     class _Stub:
         def complete(self, messages, **kw):
@@ -589,7 +589,7 @@ def test_resolve_under_config_self_consistency_unpacks_tuple():
 
     cfg = ModelConfig(model="m", samples=3, enable_self_consistency=True)
     c = CALIBRATION_CONFLICTS[0]
-    ctx = ContextBuilder().build(c.unit)
+    ctx = ResolveContextBuilder().build(c.unit)
     winner, latency = _resolve_under_config(_Stub(), cfg, c, ctx)
     assert winner is not None
     assert winner.resolved_text == "merged"  # not an AttributeError
@@ -601,7 +601,7 @@ def test_evaluate_setting_replicated_majority_votes():
     per-call success is a coin-flip."""
     from capybase.quality import evaluate_setting_replicated
     from capybase.calibration_corpus import CALIBRATION_CONFLICTS
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
     from capybase.conflict_model import CandidateResolution, VerificationResult
 
     # Per-conflict call counter so the alternating pattern is reset for each

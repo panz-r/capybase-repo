@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from capybase.context_builder import ContextBuilder, canonicalize_context
+from capybase.context_builder import ResolveContextBuilder, canonicalize_context
 from capybase.conflict_model import ConflictSide, ConflictUnit
 
 
@@ -107,7 +107,7 @@ def test_diff3_is_available():
 
 
 # ---------------------------------------------------------------------------
-# AST-as-primary context (ContextBuilder integration)
+# AST-as-primary context (ResolveContextBuilder integration)
 # ---------------------------------------------------------------------------
 
 
@@ -134,12 +134,12 @@ def test_use_enclosing_as_primary_replaces_line_window():
     )
     unit = _unit("def greet():\n    pass", "    return 'hi'", "    return 'howdy'", worktree)
     # Without AST-primary: line window includes import/farewell
-    cb_window = ContextBuilder(context_lines=5, use_enclosing_as_primary=False)
+    cb_window = ResolveContextBuilder(context_lines=5, use_enclosing_as_primary=False)
     ctx_window = cb_window.build(unit)
     assert "import os" in ctx_window.primary_text or "farewell" in ctx_window.primary_text
 
     # With AST-primary: only the enclosing function
-    cb_ast = ContextBuilder(context_lines=5, use_enclosing_as_primary=True)
+    cb_ast = ResolveContextBuilder(context_lines=5, use_enclosing_as_primary=True)
     ctx_ast = cb_ast.build(unit)
     assert "def greet():" in ctx_ast.primary_text
     assert "farewell" not in ctx_ast.primary_text
@@ -149,7 +149,7 @@ def test_use_enclosing_as_primary_replaces_line_window():
 def test_canonicalize_in_context_strips_comments():
     worktree = "# big comment\ndef f():\n<<<<<<< H\n1\n=======\n2\n>>>>>>> b\n"
     unit = _unit("def f():\n    pass", "1", "2", worktree, span=(2, 4))
-    cb = ContextBuilder(context_lines=5, canonicalize_context=True)
+    cb = ResolveContextBuilder(context_lines=5, canonicalize_context=True)
     ctx = cb.build(unit)
     assert "# big comment" not in ctx.primary_text
 
@@ -161,7 +161,7 @@ def test_defaults_do_not_change_behavior():
     line-window baseline.)"""
     worktree = "# comment\ndef f():\n<<<<<<< H\n1\n=======\n2\n>>>>>>> b\n"
     unit = _unit("def f():\n    pass", "1", "2", worktree, span=(2, 4))
-    cb = ContextBuilder(context_lines=5, mask_deferred_comments=False)  # both off
+    cb = ResolveContextBuilder(context_lines=5, mask_deferred_comments=False)  # both off
     ctx = cb.build(unit)
     assert "# comment" in ctx.primary_text  # not stripped
     assert "def f():" in ctx.primary_text  # line window includes surrounding code

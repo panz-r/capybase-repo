@@ -451,7 +451,8 @@ def test_context_merge_prompt_carries_hunks_buffer_and_regions():
     """S30-189 v2: the prompt carries the WINDOWED buffer, the original
     conflict-block HUNKS (not three whole files), the real failures, and
     the REGION-REPLACEMENT output contract."""
-    from capybase.orchestrator import _context_merge_prompt
+    from capybase.context_builder import MergeContextBuilder
+    _context_merge_prompt = MergeContextBuilder().build_prompt
     base = ("int a;\n<<<<<<< H\nint cur();\n=======\nint rep();\n"
             ">>>>>>> R\nint z;\n")
     p = _context_merge_prompt(
@@ -470,7 +471,8 @@ def test_context_merge_prompt_fits_the_budget_with_elisions():
     """S30-189: a 1200-line buffer with one far-down failure — the
     windowed prompt (regions + elision markers) fits a small budget, or
     declines with None when nothing fits."""
-    from capybase.orchestrator import _context_merge_prompt
+    from capybase.context_builder import MergeContextBuilder
+    _context_merge_prompt = MergeContextBuilder().build_prompt
     from capybase.conflict_model import estimate_tokens
     buf = "\n".join(f"int line_{i};" for i in range(1200))
     fails = [SimpleNamespace(message="f.c:900:1: error: boom")]

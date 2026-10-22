@@ -255,7 +255,8 @@ def test_cached_client_replays_the_same_answer_object():
 # --- M15-10 wiring (the trial's find): hand-built sites get the seat too --------
 
 def test_attach_brief_advisory_budget_guard():
-    from capybase.investigation import _attach_brief_advisory
+    from capybase.context_builder import SharedBuilderCore
+    _attach_brief_advisory = SharedBuilderCore.attach_brief_advisory
     base = "x" * 400
     brief = "OBJECTIVE: adapt uses of Transform"
     out = _attach_brief_advisory(base, brief, token_budget=10_000)
@@ -1141,3 +1142,181 @@ def test_f3_the_receiver_is_named():
         "for (const auto &stop_id : route.stop_ids) {")
     assert r2.receiver == "route"
     assert "'route'" in uncertainty_phrase(r2, r2.spelling)
+
+
+def test_s31_2_crate_name_and_long_paths_seed_the_item():
+    """S31-2 (S30-245's registered exclusion, closed): `std` is never the
+    searchable entity (C++ namespace AND Rust crate — protobuf-0006 spent
+    four asks on it); crate-name heads and >=3-segment paths seed the
+    ITEM with the full chain as context. Two-segment local qualifiers
+    keep the qualifier-entity reading."""
+    from capybase.investigation import classify_line
+    M = [
+        ("std::string name;", ("string", "std::string")),
+        ("std::vec::AlignedVec", ("AlignedVec", "std::vec::AlignedVec")),
+        ("absl::strings::StrCat(a),", ("StrCat", "absl::strings::StrCat")),
+        ("protobuf::io::ZeroCopyInputStream *in;",
+         ("ZeroCopyInputStream", "protobuf::io::ZeroCopyInputStream")),
+        # the container-head shape: searchable item, honest decline if the
+        # tree has none — never a question about 'std'
+        ("std::map<std::string, int> m;",
+         ("map", "std::map<std::string, int>")),
+        # the local two-segment reading is UNCHANGED
+        ("MatchMode::BUILD_PARSE_RESULT,", ("MatchMode", "BUILD_PARSE_RESULT")),
+    ]
+    for line, want in M:
+        r = classify_line(line)
+        assert r is not None and (r.spelling, r.member) == want, (
+            line, r and r.spelling, r and r.member)
+
+
+def test_s31_3_receiver_type_resolves_deterministically():
+    """S31-3: the member question names the receiver's declared TYPE —
+    resolved from the file's own declaration lines, zero model calls.
+    auto/absent declarations keep the S30-245 phrasing (never guessed)."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.investigation import (
+        _unit_seed, resolve_receiver_type, uncertainty_phrase)
+
+    def _u(worktree, cur, rep, span=(0, 0)):
+        return ConflictUnit(
+            session_id="s", step_index=1, path="t.cpp", language="cpp",
+            conflict_type="UU", unit_id="t.cpp:1:0",
+            unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text="x"),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+            original_worktree_text=worktree, marker_span=span)
+
+    # the duckdb-0011 shape (in synthetic text): a parameter declares
+    # the receiver's type
+    wt = ("void Plan(DepotState &depot,\n"
+          "            const TransitRoute &route) {\n"
+          "  for (const auto &stop_id : route.stop_ids) {\n"
+          "}\n")
+    u = _u(wt, "  for (const auto &stop_id : route.stop_ids) {\n",
+           "  for (const auto &stop_id : route.stop_ids) {\n")
+    seed = _unit_seed(u)
+    assert seed is not None and seed.receiver == "route"
+    assert seed.receiver_type, "the parameter declaration resolves"
+    phrase = uncertainty_phrase(seed, seed.spelling)
+    # RR51-12: the OR's second disjunct (bare name) is a strict
+    # superset-match of the first — the strict phrasing law was
+    # unasserted. The strict form is the sole leg now.
+    assert "type 'TransitRoute'" in phrase, phrase
+    assert resolve_receiver_type(seed, u) != ""
+
+    # a python annotation resolves too
+    from capybase.investigation import classify_line
+    s2 = classify_line("    return device.cache.lazy_layout")
+    s2.receiver = "device"
+    u2 = _u("def f(device: RenderDevice):\n    pass\n",
+            "x", "x")
+    s2.receiver_type = resolve_receiver_type(s2, u2)
+    assert s2.receiver_type == "RenderDevice"
+
+    # auto: a textual dead end — empty, the question keeps the old phrase
+    s3 = classify_line("  visit(route.stop_ids);")
+    u3 = _u("auto &route = make_route();\n", "x", "x")
+    assert resolve_receiver_type(s3, u3) == ""
+
+    # chains (renderer.backend) resolve only the BASE — and only when
+    # the base's own declaration is textual; here it is not: empty
+    s4 = classify_line("  x = renderer.backend.lazy_layout;")
+    u4 = _u("void f() {\n}\n", "x", "x")
+    assert resolve_receiver_type(s4, u4) == ""
+
+
+def test_s31_4_doubt_advisory_renders_the_leads(repo):
+    """0113's composed-but-unrendered brief (reproduced offline in
+    synthetic text: one screen decision choosing a real evolved site,
+    the claim confirmation returning cannot-decide, and the ENTIRE
+    evidence vanishing — brief_rendered FALSE). The doubt advisory
+    now renders the sites as LEADS with the undecidable confirmation
+    explicit; the graph stays honestly UNRESOLVED and the law carries:
+    the doubt rides IN the brief, nothing is asserted or instructed."""
+    import types
+    from capybase.decisions import (
+        DecisionOutcome, VERDICT_INSUFFICIENT_EVIDENCE)
+
+    (repo / "src/include/grade").mkdir(parents=True, exist_ok=True)
+    (repo / "src/include/grade/curve_library.hpp").write_text(
+        "// h\n" * 22
+        + "ToneCurve &PickToneCurve() {\n"
+        + "  return tone_curve;\n}\n")
+    (repo / "src/grade").mkdir(parents=True, exist_ok=True)
+    (repo / "src/grade/other.cpp").write_text(
+        "void f(CurveLibrary &lib) {\n"
+        "  blend(lib.PickToneCurve());\n}\n")
+
+    class _Client:
+        ready = True
+
+        def __init__(self):
+            self.claims = 0
+
+        def ask(self, question, unit_key="session"):
+            if getattr(question, "kind", "") == "claim":
+                self.claims += 1
+                return DecisionOutcome(
+                    ok=True, question=question,
+                    answer=types.SimpleNamespace(
+                        choice=VERDICT_INSUFFICIENT_EVIDENCE,
+                        confidence=0.5))
+            opts = list(question.options or [])
+            meta = {"STOP_INVESTIGATING", "INSUFFICIENT_EVIDENCE",
+                    "NONE_OF_THE_ABOVE", "NONE_MATCH"}
+            pick = next((o for o in opts if o not in meta),
+                        "moved_to_object")
+            return DecisionOutcome(
+                ok=True, question=question,
+                answer=types.SimpleNamespace(choice=pick,
+                                             confidence=0.8))
+
+    client = _Client()
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), client, journal=journal)
+    u = _Unit(id="s31x", path="src/grade/grade_core.cpp",
+              replayed=_Side(
+                  "  blend(table, library->PickToneCurve());\n"))
+    brief = inv.brief_for(u)
+    assert client.claims >= 1, "the confirmation ask must have run"
+    assert "COULD NOT DECIDE" in brief
+    assert "curve_library.hpp" in brief
+    assert "leads" in brief
+    # the law: the graph keeps the honest UNRESOLVED verdict — only the
+    # RENDER changed, no claim was upgraded
+    assert all("INSUFFICIENT_EVIDENCE" in h.describe()
+               for h in inv.graph.hypotheses)
+    ev = [p for (e, p) in journal.events
+          if e == "semantic_investigation"]
+    assert ev and ev[-1].get("brief_rendered") is True
+
+
+def test_s31_5_generic_seeds_down_weighted():
+    """S30-244's registration: generic member seeds (size/IsValid/values
+    — hundreds of tree hits, screens that cannot discriminate) terminated
+    brief-less. The down-weighting: a specific seed ANYWHERE in the sides
+    beats an earlier generic; a generic is the fallback, never the
+    preference; order within each class is line order."""
+    from capybase.investigation import _unit_seed
+    from tests.test_investigation_seat import _Side, _Unit
+
+    # specific beats earlier generic (same side)
+    u = _Unit(id="g1", path="a.cpp", replayed=_Side(
+        "  x = options.size();\n"
+        "  y = transformer.parse_mode;\n"))
+    seed = _unit_seed(u)
+    assert seed.spelling == "parse_mode"
+
+    # all-generic side: the FIRST generic seeds (the honest fallback)
+    u2 = _Unit(id="g2", path="a.cpp", replayed=_Side(
+        "  x = options.size();\n"
+        "  y = other.values();\n"))
+    assert _unit_seed(u2).spelling == "size"
+
+    # a specific CURRENT-side seed beats a generic replayed seed
+    u3 = _Unit(id="g3", path="a.cpp",
+               replayed=_Side("  x = options.size();\n"),
+               current=_Side("  use(transformer.heap_based_parser);\n"))
+    assert _unit_seed(u3).spelling == "heap_based_parser"

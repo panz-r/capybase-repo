@@ -7,7 +7,7 @@ depends on" block so a small model merges consistently with those deps instead
 of guessing.
 
 The slicer reuses the existing ``referenced_symbols`` /
-``find_symbol_definitions`` (grep+parse) — these tests cover the ContextBuilder
+``find_symbol_definitions`` (grep+parse) — these tests cover the ResolveContextBuilder
 wiring, the prompt rendering, and the no-op default behavior, not the slicer
 internals (those are covered by test_structural.py).
 """
@@ -19,7 +19,7 @@ import os
 import pytest
 
 from capybase.conflict_model import ConflictSide, ConflictUnit, RelatedSnippet
-from capybase.context_builder import ContextBuilder, _enclosing_name, _slice_dependencies
+from capybase.context_builder import ResolveContextBuilder, _enclosing_name, _slice_dependencies
 from capybase.resolution_engine import build_resolve_prompt
 
 
@@ -43,7 +43,7 @@ def _unit(base, current, replayed, worktree=None, *, path="app.py", lang="python
 def test_slicing_disabled_by_default():
     """Without cross_file_slice, related_snippets is empty — no behavior change."""
     unit = _unit("x = compute()", "x = compute()", "x = compute()")
-    cb = ContextBuilder()  # cross_file_slice defaults to False
+    cb = ResolveContextBuilder()  # cross_file_slice defaults to False
     ctx = cb.build(unit)
     assert ctx.related_snippets == []
 
@@ -54,7 +54,7 @@ def test_slicing_resolves_referenced_definition(tmp_path):
     helper = tmp_path / "helpers.py"
     helper.write_text("def compute_tax(rate):\n    return rate * 0.1\n")
     unit = _unit("x = compute_tax(r)", "x = compute_tax(r)", "x = compute_tax(r)")
-    cb = ContextBuilder(
+    cb = ResolveContextBuilder(
         cross_file_slice=True,
         slice_search_globs=[str(tmp_path / "*.py")],
     )
@@ -69,7 +69,7 @@ def test_slicing_excludes_enclosing_node_name(tmp_path):
     (tmp_path / "m.py").write_text("def greet():\n    return 'hi'\n")
     unit = _unit("    return greet()", "    return greet()", "    return greet()")
     unit.structural_metadata["enclosing_node_signature"] = "def greet():"
-    cb = ContextBuilder(
+    cb = ResolveContextBuilder(
         cross_file_slice=True,
         slice_search_globs=[str(tmp_path / "*.py")],
     )
@@ -84,7 +84,7 @@ def test_slicing_caps_snippet_count(tmp_path):
         (tmp_path / f"h{i}.py").write_text(f"def helper_{i}():\n    return {i}\n")
     body = "\n".join(f"    helper_{i}()" for i in range(5))
     unit = _unit(body, body, body)
-    cb = ContextBuilder(
+    cb = ResolveContextBuilder(
         cross_file_slice=True,
         slice_search_globs=[str(tmp_path / "*.py")],
         max_related_snippets=2,
@@ -98,7 +98,7 @@ def test_slicing_truncates_long_definitions(tmp_path):
     long_body = "\n".join(f"    x{i} = {i}" for i in range(200))
     (tmp_path / "big.py").write_text(f"def giant():\n{long_body}\n")
     unit = _unit("    giant()", "    giant()", "    giant()")
-    cb = ContextBuilder(
+    cb = ResolveContextBuilder(
         cross_file_slice=True,
         slice_search_globs=[str(tmp_path / "*.py")],
         max_snippet_chars=120,
@@ -112,7 +112,7 @@ def test_slicing_truncates_long_definitions(tmp_path):
 def test_slicing_skips_unsupported_language(tmp_path):
     """Non-python/rust languages yield no snippets (slicer has no grammar)."""
     unit = _unit("x = 1", "x = 1", "x = 1", lang="javascript")
-    cb = ContextBuilder(cross_file_slice=True)
+    cb = ResolveContextBuilder(cross_file_slice=True)
     ctx = cb.build(unit)
     assert ctx.related_snippets == []
 
@@ -120,7 +120,7 @@ def test_slicing_skips_unsupported_language(tmp_path):
 def test_slicing_no_refs_returns_empty(tmp_path):
     """A side with no resolvable symbols produces no snippets."""
     unit = _unit("    1", "    1", "    1")  # bare literal, no identifiers
-    cb = ContextBuilder(
+    cb = ResolveContextBuilder(
         cross_file_slice=True,
         slice_search_globs=[str(tmp_path / "*.py")],
     )
@@ -162,7 +162,7 @@ def test_enclosing_name_none_when_absent():
 def test_resolve_prompt_renders_dependency_block():
     """related_snippets surface as 'Definitions this conflict depends on'."""
     unit = _unit("    x = compute()", "    x = compute()", "    x = compute()")
-    ctx = ContextBuilder().build(unit)
+    ctx = ResolveContextBuilder().build(unit)
     # Inject a related snippet directly to test the prompt builder contract.
     ctx = ctx.model_copy(
         update={
@@ -180,7 +180,7 @@ def test_resolve_prompt_renders_dependency_block():
 def test_resolve_prompt_omits_dependency_block_when_empty():
     """No related_snippets → no dependency section (unchanged prompt shape)."""
     unit = _unit("x = 1", "x = 1", "x = 1")
-    ctx = ContextBuilder().build(unit)
+    ctx = ResolveContextBuilder().build(unit)
     assert ctx.related_snippets == []
     prompt = build_resolve_prompt(unit, ctx)
     assert "Definitions this conflict depends on" not in prompt
@@ -190,7 +190,7 @@ def test_dependency_block_appears_before_sides():
     """The dependency neighborhood precedes the three sides so the model reads
     the definitions before interpreting the conflict bodies."""
     unit = _unit("    x = compute()", "    x = compute()", "    x = compute()")
-    ctx = ContextBuilder().build(unit).model_copy(
+    ctx = ResolveContextBuilder().build(unit).model_copy(
         update={
             "related_snippets": [
                 RelatedSnippet(path="h.py", text="def compute():\n    return 1", reason="compute")

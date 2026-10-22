@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 
 from capybase.conflict_model import HistoricalExample
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.memory.retriever import (
     EmbeddingRetriever,
     HybridRetriever,
@@ -273,7 +273,7 @@ def test_hybrid_scores_flow_into_context_bundle(tmp_path):
     emb = EmbeddingRetriever(store, _ConstEmbClient())
     hyb = HybridRetriever(lex, emb)
 
-    cb = ContextBuilder(context_lines=5, retriever=hyb, retriever_k=2, min_examples=0)
+    cb = ResolveContextBuilder(context_lines=5, retriever=hyb, retriever_k=2, min_examples=0)
     unit = ConflictUnit(
         session_id="t", step_index=0, path="app.py", language="python",
         conflict_type="UU", unit_id="u", unit_kind="text_marker_block",

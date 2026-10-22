@@ -1,6 +1,6 @@
 from capybase.adapters.llm_openai import LLMResponse, coerce_candidate_dict
 from capybase.conflict_model import ConflictSide, ConflictUnit
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.resolution_engine import (
     PROMPT_RESOLVE,
     ResolutionEngine,
@@ -39,7 +39,7 @@ def _unit():
 def test_propose_parses_json():
     payload = '{"resolved_text": "    return 5", "self_reported_confidence": 0.9, "explanation": "sum"}'
     engine = ResolutionEngine(_cfg(), client=FakeClient([payload]))
-    cands = engine.propose(_unit(), ContextBuilder().build(_unit()))
+    cands = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))
     assert len(cands) == 1
     c = cands[0]
     assert c.resolved_text == "    return 5"
@@ -50,7 +50,7 @@ def test_propose_parses_json():
 
 def test_propose_handles_bad_json():
     engine = ResolutionEngine(_cfg(), client=FakeClient(["not json at all"]))
-    cands = engine.propose(_unit(), ContextBuilder().build(_unit()))
+    cands = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))
     assert cands[0].needs_human is True
     assert cands[0].parse_warnings
 
@@ -62,7 +62,7 @@ def test_propose_handles_request_error():
     Surfaced in the C live-eval (sqlite-history-0005): a 148KB prompt hit HTTP
     400, classified as needs_human instead of a transport error."""
     engine = ResolutionEngine(_cfg(), client=FakeClient([RuntimeError("boom")]))
-    cands = engine.propose(_unit(), ContextBuilder().build(_unit()))
+    cands = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))
     assert cands[0].needs_human is False  # transport error, not a model refusal
     assert cands[0].failure_kind == "request_failed"
 
@@ -75,14 +75,14 @@ def test_retry_prompt_uses_failures():
     )
     failures = [VerificationFailure(validator="no_conflict_markers", message="leaked")]
     cands = engine.propose(
-        _unit(), ContextBuilder().build(_unit()), failures=failures
+        _unit(), ResolveContextBuilder().build(_unit()), failures=failures
     )
     assert cands[0].prompt_version == "cegis_retry.v6"
 
 
 def test_resolve_prompt_contains_sides():
     u = _unit()
-    prompt = build_resolve_prompt(u, ContextBuilder().build(u))
+    prompt = build_resolve_prompt(u, ResolveContextBuilder().build(u))
     assert "CURRENT_UPSTREAM_SIDE" in prompt
     assert "REPLAYED_COMMIT_SIDE" in prompt
     assert "BASE" in prompt
@@ -127,7 +127,7 @@ def test_resolve_prompt_surfaces_modify_delete_disambiguation():
     needs_human instead of accepting the deletion (the loop we hit on the real
     edit_file.rs conflict)."""
     u = _modify_delete_unit()
-    prompt = build_resolve_prompt(u, ContextBuilder().build(u))
+    prompt = build_resolve_prompt(u, ResolveContextBuilder().build(u))
     assert "CURRENT_UPSTREAM_SIDE DELETED this block" in prompt
     # The intent annotation precedes the raw sides so the model reads the
     # conflict shape before the (empty) current side body.
@@ -140,7 +140,7 @@ def test_resolve_prompt_has_no_intent_block_when_unclassified():
     """An un-enriched unit (no merge_direction metadata) renders no intent block
     — the prompt is unchanged for the common case."""
     u = _unit()  # no structural_metadata["merge_direction"]
-    prompt = build_resolve_prompt(u, ContextBuilder().build(u))
+    prompt = build_resolve_prompt(u, ResolveContextBuilder().build(u))
     assert "Conflict shape" not in prompt
 
 
@@ -152,7 +152,7 @@ def test_variants_baseline_equals_resolve_prompt_byte_for_byte():
     build_resolve_prompt — the refactor to parts must not change the canonical
     prompt at all."""
     u = _unit()
-    ctx = ContextBuilder().build(u)
+    ctx = ResolveContextBuilder().build(u)
     baseline = build_resolve_prompt(u, ctx)
     variants = build_resolve_prompt_variants(u, ctx, k=3)
     v0_text, v0_suffix = variants[0]
@@ -163,7 +163,7 @@ def test_variants_baseline_equals_resolve_prompt_byte_for_byte():
 def test_variants_count_and_clamp():
     """Returns up to k variants; k clamps to at least 1."""
     u = _unit()
-    ctx = ContextBuilder().build(u)
+    ctx = ResolveContextBuilder().build(u)
     assert len(build_resolve_prompt_variants(u, ctx, k=3)) == 3
     assert len(build_resolve_prompt_variants(u, ctx, k=2)) == 2
     assert len(build_resolve_prompt_variants(u, ctx, k=1)) == 1
@@ -176,7 +176,7 @@ def test_variants_carry_identical_contract_and_sides():
     contract block + CRITICAL rules — only ordering/framing differs, so the
     spliced-output semantics are invariant across phrasings."""
     u = _unit()
-    ctx = ContextBuilder().build(u)
+    ctx = ResolveContextBuilder().build(u)
     variants = build_resolve_prompt_variants(u, ctx, k=3)
     texts = [t for t, _ in variants]
     # The conflict sides appear verbatim in every variant.
@@ -194,7 +194,7 @@ def test_variants_are_mutually_distinct():
     """The phrasings must differ from one another (else there is no diversity
     to exploit)."""
     u = _unit()
-    ctx = ContextBuilder().build(u)
+    ctx = ResolveContextBuilder().build(u)
     variants = build_resolve_prompt_variants(u, ctx, k=3)
     texts = [t for t, _ in variants]
     assert len(set(texts)) == 3
@@ -224,7 +224,7 @@ def _unit_with_refined():
 
 def test_resolve_prompt_uses_refined_sides_when_present():
     u = _unit_with_refined()
-    prompt = build_resolve_prompt(u, ContextBuilder().build(u))
+    prompt = build_resolve_prompt(u, ResolveContextBuilder().build(u))
     # The refined (minimal) side texts appear in the conflict-side sections,
     # NOT the raw marker sides. (The surrounding-context window still shows the
     # original worktree text — that is correct and separate from the sides.)
@@ -240,7 +240,7 @@ def test_intent_prompt_uses_refined_sides():
     from capybase.resolution_engine import build_intent_prompt
 
     u = _unit_with_refined()
-    prompt = build_intent_prompt(u, ContextBuilder().build(u))
+    prompt = build_intent_prompt(u, ResolveContextBuilder().build(u))
     assert "REFINED_CURRENT" in prompt
     assert "REFINED_REPLAYED" in prompt
     assert "REFINED_BASE" in prompt
@@ -250,7 +250,7 @@ def test_code_prompt_uses_refined_sides():
     from capybase.resolution_engine import build_code_prompt
 
     u = _unit_with_refined()
-    prompt = build_code_prompt(u, ContextBuilder().build(u), {"current_side_intent": [], "replayed_commit_intent": []})
+    prompt = build_code_prompt(u, ResolveContextBuilder().build(u), {"current_side_intent": [], "replayed_commit_intent": []})
     assert "REFINED_CURRENT" in prompt
     assert "REFINED_REPLAYED" in prompt
 
@@ -259,7 +259,7 @@ def test_resolve_prompt_falls_back_to_raw_sides_without_refinement():
     # No diff3_refined in metadata → raw sides used (the common path).
     u = _unit()
     assert u.refined_sides is None
-    prompt = build_resolve_prompt(u, ContextBuilder().build(u))
+    prompt = build_resolve_prompt(u, ResolveContextBuilder().build(u))
     assert "    return 2" in prompt
     assert "    return 3" in prompt
 
@@ -308,14 +308,14 @@ def test_truncated_finish_length_marks_truncated():
     # raw carries finish_reason=length in _accumulated (streaming shape)
     resp = LLMResponse(text="<think>ramble...</think>", raw={"_accumulated": {"finish_reason": "length"}})
     engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
-    cand = engine.propose(_unit(), ContextBuilder().build(_unit()))[0]
+    cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.failure_kind == "truncated"
     assert cand.needs_human is True
 
 
 def test_request_error_marks_request_failed():
     engine = ResolutionEngine(_cfg(), client=MetaClient([RuntimeError("timeout")]))
-    cand = engine.propose(_unit(), ContextBuilder().build(_unit()))[0]
+    cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.failure_kind == "request_failed"
 
 
@@ -324,7 +324,7 @@ def test_parse_failure_marks_parse_failed():
 
     resp = LLMResponse(text="not json at all", raw={"choices": [{"finish_reason": "stop"}]})
     engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
-    cand = engine.propose(_unit(), ContextBuilder().build(_unit()))[0]
+    cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.failure_kind == "parse_failed"
 
 
@@ -334,7 +334,7 @@ def test_model_says_needs_human_marks_model_refusal():
     payload = '{"resolved_text": "x", "needs_human": true}'
     resp = LLMResponse(text=payload, raw={"choices": [{"finish_reason": "stop"}]})
     engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
-    cand = engine.propose(_unit(), ContextBuilder().build(_unit()))[0]
+    cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.failure_kind == "model_refusal"
     assert cand.needs_human is True
 
@@ -345,7 +345,7 @@ def test_well_formed_has_no_failure_kind():
     payload = '{"resolved_text": "    return 1", "needs_human": false}'
     resp = LLMResponse(text=payload, raw={"choices": [{"finish_reason": "stop"}]})
     engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
-    cand = engine.propose(_unit(), ContextBuilder().build(_unit()))[0]
+    cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.failure_kind == ""
     assert cand.needs_human is False
 
@@ -362,7 +362,7 @@ def test_candidate_carries_token_entropy_from_response():
         mean_token_entropy=0.73,
     )
     engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
-    cand = engine.propose(_unit(), ContextBuilder().build(_unit()))[0]
+    cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.failure_kind == ""
     assert cand.mean_token_entropy == 0.73
 
@@ -375,7 +375,7 @@ def test_candidate_entropy_none_when_response_had_none():
     payload = '{"resolved_text": "    return 1", "needs_human": false}'
     resp = LLMResponse(text=payload, raw={"choices": [{"finish_reason": "stop"}]})
     engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
-    cand = engine.propose(_unit(), ContextBuilder().build(_unit()))[0]
+    cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.mean_token_entropy is None
 
 
@@ -390,5 +390,5 @@ def test_empty_body_with_finish_length_is_empty_not_truncated():
 
     resp = LLMResponse(text="", raw={"_accumulated": {"finish_reason": "length"}})
     engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
-    cand = engine.propose(_unit(), ContextBuilder().build(_unit()))[0]
+    cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.failure_kind == "empty"

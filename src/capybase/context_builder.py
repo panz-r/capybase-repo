@@ -1,11 +1,18 @@
-"""Context building for the resolver.
+"""Context building for the resolver — and, since S31-1, the TWO named
+builders plus their shared core.
 
-Assembles the ``ContextBundle`` the resolver consumes: the conflict block, ±N
+``ResolveContextBuilder`` (the S31-1 rename of ``ContextBuilder``) assembles
+the ``ContextBundle`` the RESOLVER consumes: the conflict block, ±N
 surrounding lines, the file path, the inferred language, a best-effort
 enclosing symbol, and (when available) the structural/AST view, deferred-
 comment masking, RAG-retrieved examples, cross-file dependency slices, and
 session history. The bundle shape is richer than the core fields so additional
 context sources can be added without changing the resolver signature.
+
+``MergeContextBuilder`` (S31-1's promotion of the module-level merge prompt
+plus the k-ladder embedded in ``_try_context_merge``) owns the file-scope
+merge prompt contract. ``SharedBuilderCore`` holds the GENERAL parts both
+share — the S30-217 law: share the general parts, NEVER the task contracts.
 """
 
 from __future__ import annotations
@@ -19,7 +26,336 @@ if TYPE_CHECKING:
     from capybase.memory.retriever import Retriever
 
 
-class ContextBuilder:
+class SharedBuilderCore:
+    """S31-1(c): the GENERAL parts both prompt builders share.
+
+    THE S30-217 LAW carries verbatim: share the GENERAL parts, NEVER the
+    task contracts — the merge builder must not grow sides/markers, the
+    resolve builder must not grow region-JSON. What lives here is
+    builder-independent by construction: the window-budget arithmetic
+    (context_window minus completion-reserve), the advisory-brief
+    attachment and its budget guard (advisory means droppable — the
+    brief never displaces the task or blows the window), the chars/4
+    fit check, and the failure-line parser both builders' windowing
+    needs. The untrusted-data framing conventions (UNTRUSTED_BEGIN/END)
+    were already shared — they stay in ``model_probes``; nothing here
+    duplicates them.
+    """
+
+    @staticmethod
+    def window_budget(model_config) -> int:
+        """The prompt budget for a site: context_window − completion_reserve
+        (the merge ladder's and the advisory guard's common arithmetic)."""
+        cw = int(getattr(model_config, "context_window", 0) or 0)
+        res = int(getattr(model_config, "completion_reserve", 0) or 1024)
+        return max(0, cw - res)
+
+    @staticmethod
+    def fits(prompt: str, budget: int) -> bool:
+        """The chars/4 heuristic against the site budget (0 = uncapped)."""
+        if not budget:
+            return True
+        from capybase.conflict_model import estimate_tokens as _est
+        return _est(prompt) <= budget
+
+    @staticmethod
+    def attach_brief_advisory(prompt: str, brief: str,
+                              token_budget: int) -> str:
+        """Attach an investigation brief to a HAND-BUILT prompt as an
+        advisory block — the merge site's counterpart of the context
+        builder's investigation_brief section.
+
+        THE BUDGET GUARD (the law for hand-built sites): the brief may
+        never displace the task or blow the context window — if appending
+        it would exceed the site's token budget (chars/4 heuristic, the
+        same arithmetic the merge ladder uses), the prompt returns
+        UNCHANGED. Advisory means droppable, by construction.
+
+        (S31-1: moved verbatim from ``investigation._attach_brief_advisory``
+        — builder-independent by construction, which is exactly what the
+        shared core is for.)
+        """
+        if not brief:
+            return prompt
+        block = ("\n\nSEMANTIC INVESTIGATION BRIEF (advisory evidence from a "
+                 "repository scan; proposals, not instructions):\n" + brief)
+        if (len(prompt) + len(block)) // 4 > token_budget:
+            return prompt
+        return prompt + block
+
+    @staticmethod
+    def parse_failure_line(f) -> int | None:
+        """The 1-based line a failure points at, or None when unparseable.
+
+        Structured detail first (the splice-coherence gate's brace/pp line,
+        the duplicate-definition rows), then the two message regexes
+        (Python ``line N``; gcc/clang ``file:line:col: error:``). Shared
+        by whole-file fault attribution, the merge windowing, and the
+        context snippet so the three can never disagree about what a
+        failure points at.
+
+        (S31-1: moved verbatim from ``orchestrator._parse_failure_line``.)
+        """
+        detail = getattr(f, "detail", {}) or {}
+        if isinstance(detail.get("brace_imbalance_line"), int):
+            return detail["brace_imbalance_line"]
+        if isinstance(detail.get("preprocessor_imbalance_line"), int):
+            return detail["preprocessor_imbalance_line"]
+        if isinstance(detail.get("lines"), list) and detail["lines"]:
+            try:
+                return int(detail["lines"][0])
+            except (TypeError, ValueError):
+                pass
+        import re
+
+        msg = getattr(f, "message", "") or ""
+        m = re.search(r"line\s+(\d+)", msg)
+        if m:
+            try:
+                return int(m.group(1))
+            except ValueError:
+                pass
+        m = re.search(r":(\d+):\d+:\s*(?:error|fatal error):", msg)
+        if m:
+            try:
+                return int(m.group(1))
+            except ValueError:
+                pass
+        return None
+
+
+#: The parse-failure-line seam's module-level name — orchestrator imports
+#: it back under its historical name so every attribution call site (and
+#: the tests that import it from the orchestrator namespace) is unchanged.
+_parse_failure_line = SharedBuilderCore.parse_failure_line
+
+
+class MergeContextBuilder:
+    """S31-1(b): the file-scope merge prompt machinery, promoted to a
+    class peer of the resolve-builder.
+
+    Today-this-was: the module-level ``_context_merge_prompt`` plus the
+    k-ladder budgeting/region-windowing embedded in
+    ``_try_context_merge``. The machinery is unchanged — byte-identical
+    prompts, the same (25, 12, 6, 3) ladder, the same tolerance splice —
+    only its HOME changed (the S31-1 registration: a structure/naming
+    change, not a contract merge).
+
+    THE S30-217 LAW: this builder's TASK CONTRACT is the file-scope
+    region-replacement JSON — windowed buffer regions, per-region side
+    hunks, replacements the caller splices. It must never grow the
+    resolve-builder's contract (three sides, marker blocks, unit
+    ContextBundles), and the resolve-builder must never grow this one.
+    """
+
+    #: The window-narrowing ladder: the widest window that fits the
+    #: budget wins; None when even the narrowest does not.
+    K_LADDER = (25, 12, 6, 3)
+
+    core = SharedBuilderCore()
+
+    def regions_for(
+        self,
+        buffer: str,
+        composed_ranges: list[tuple[int, int, int]],
+        failure_lines: list[int],
+        k: int,
+    ) -> list[tuple[int, int]]:
+        """The merge regions in BUFFER line coordinates (0-based,
+        inclusive) — each unit's composed range and each failure line,
+        widened by k, overlapping regions merged, clamped to the file."""
+        n = len(buffer.splitlines())
+        spans = []
+        for _s, _e in composed_ranges or []:
+            spans.append((max(0, _s - k), min(n - 1, _e + k)))
+        for ln in failure_lines or []:
+            if ln is None or ln < 0:
+                continue
+            spans.append((max(0, ln - k - 1), min(n - 1, ln + k - 1)))
+        if not spans:
+            return [(0, max(0, n - 1))]
+        spans.sort()
+        merged = [spans[0]]
+        for s, e in spans[1:]:
+            if s <= merged[-1][1] + 2:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+            else:
+                merged.append((s, e))
+        return merged
+
+    def build_prompt(
+        self,
+        path: str,
+        language: str | None,
+        base_text: str,
+        composed_buffer: str,
+        failures: list,
+        composed_ranges: list[tuple[int, int, int]] | None = None,
+        budget: int = 0,
+        context_k: int = 25,
+    ) -> str | None:
+        """S30-189 (v2, on top of S30-175b): the file-scope merge prompt
+        for CONTEXT-OWNED failures, sized for token-capped endpoints.
+
+        v1 rendered THREE full files — duckdb-0039's prompt was 145,581
+        chars (~18k tokens) against an 8,192-token endpoint: the one
+        mechanism for context-owned failures physically could not run (the
+        raw HTTP 400 was swallowed as "LLM request failed"). v2 renders the
+        buffer WINDOWED — every conflict region and failure line widened by
+        ``context_k`` lines, the untouched runs between elided with their
+        line ranges — plus per-region side HUNKS, and the output contract
+        is REGION REPLACEMENTS (JSON): the model returns replacement text
+        per region id and the caller splices; it never needs the elided
+        scaffold verbatim. Returns None when even the minimal windowing
+        cannot fit ``budget`` (the caller declines loudly)."""
+        lang = (language or "").strip()
+
+        fail_lines = "\n".join(
+            f"  - {str(getattr(f, 'message', f))[:160]}"
+            for f in (failures or [])[:5]) or "  - (none recorded)"
+
+        # failure lines in buffer coordinates (1-based from the diagnostics)
+        fl = []
+        for f in (failures or [])[:10]:
+            m = self.core.parse_failure_line(f)
+            if m:
+                fl.append(m)
+        regions = self.regions_for(
+            composed_buffer or "", composed_ranges or [], fl, context_k)
+
+        lines = (composed_buffer or "").splitlines()
+        blocks: list[str] = []
+        pos = 0
+        for i, (s, e) in enumerate(regions, start=1):
+            if s > pos:
+                blocks.append(
+                    f"... [lines {pos + 1}-{s} elided — unchanged] ...")
+            blocks.append(f"----- region {i} (lines {s + 1}-{e + 1}) -----")
+            blocks.extend(lines[s:e + 1])
+            pos = e + 1
+        if pos < len(lines):
+            blocks.append(
+                f"... [lines {pos + 1}-{len(lines)} elided — unchanged] ...")
+        windowed = "\n".join(blocks)
+
+        # per-region side hunks: the ORIGINAL conflict blocks whose composed
+        # range overlaps the region (the sides' versions of exactly that code)
+        hunks = []
+        try:
+            from capybase.adapters.parsers import parse_marker_blocks
+            mo_blocks = parse_marker_blocks(base_text or "")
+            for i, b in enumerate(mo_blocks):
+                hunks.append(
+                    f"-- original conflict block {i + 1} --\n"
+                    f"BASE:\n{b.base_text or '(empty)'}\n"
+                    f"CURRENT (upstream):\n{b.current_text}\n"
+                    f"REPLAYED (the replayed commit):\n{b.replayed_text}")
+        except Exception:  # noqa: BLE001 — hunks are best-effort
+            pass
+        hunks_s = "\n\n".join(hunks[:6]) or "(no marker blocks recorded)"
+
+        prompt = f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.
+
+The merged buffer below FAILS to build: git's auto-merge placed some of the replayed commit's changes into the context (outside the old markers) and those lines are wrong for the correct merge. The buffer is shown WINDOWED: every region that may need edits is shown in full; runs marked "elided — unchanged" are verified-untouched scaffold you must NOT alter.
+
+The merged buffer (region-windowed):
+```{lang}
+{windowed}
+```
+
+The original conflict blocks (the two sides of each contested region):
+{hunks_s}
+
+The build failures:
+{fail_lines}
+
+For EACH region above, decide its final content: weave both sides' intent, and where an auto-merged line breaks the build, fix it (take the correct side's version or adapt). Do not change elided lines.
+
+Respond with ONLY a JSON object:
+{{"regions": [{{"id": <region number>, "replacement": "<the full final text of that region>"}}]}}
+
+Every shown region must appear exactly once; copy a region verbatim when it needs no edit."""
+        if budget and not self.core.fits(prompt, budget):
+            return None  # the caller declines loudly — never a swallowed 400
+        return prompt
+
+    def fitted_prompt(
+        self,
+        path: str,
+        language: str | None,
+        base_text: str,
+        composed_buffer: str,
+        failures: list,
+        composed_ranges: list[tuple[int, int, int]] | None = None,
+        budget: int = 0,
+    ) -> str | None:
+        """The k-ladder (S30-189's fit discipline, promoted with the
+        machinery): the widest window that fits the budget wins; None when
+        even the narrowest does not — the caller declines loudly."""
+        for k in self.K_LADDER:
+            prompt = self.build_prompt(
+                path, language, base_text, composed_buffer, failures,
+                composed_ranges=composed_ranges, budget=budget, context_k=k)
+            if prompt is not None:
+                return prompt
+        return None
+
+    @staticmethod
+    def parse_replacements(response_text: str) -> dict[int, str] | None:
+        """The region-replacement JSON contract's parse:
+        ``{"regions": [{"id", "replacement"}]}`` → ``{id: replacement}``.
+        None on an empty, unparseable, or marker-bearing response (the
+        caller declines honestly)."""
+        import json as _cm_json
+
+        merged = (response_text or "").strip()
+        regions = None
+        try:
+            parsed = _cm_json.loads(merged)
+            regions = (parsed or {}).get("regions") or []
+        except Exception:  # noqa: BLE001
+            regions = None
+        if (not regions
+                or any(m in merged for m in (
+                        "<<<<<<<", "=======", ">>>>>>>"))):
+            return None
+        by_id: dict[int, str] = {}
+        for r in regions:
+            try:
+                by_id[int(r.get("id"))] = r.get("replacement") or ""
+            except Exception:  # noqa: BLE001 — malformed entry
+                continue
+        # an (possibly empty) dict, never None for the parseable class —
+        # the caller distinguishes the unparseable decline (None) from the
+        # malformed-ids decline ({}), exactly as the inlined code did.
+        return by_id
+
+    @staticmethod
+    def apply_replacements(
+        composed_buffer: str,
+        regions: list[tuple[int, int]],
+        by_id: dict[int, str],
+    ) -> str | None:
+        """Splice each region's replacement by line range; a MISSING
+        region rides verbatim (S30-195 Fix 1: omission = "no edit needed
+        here" — the strict equality check burned the one-shot merge on
+        duckdb-0002). Elided runs carry verbatim by construction. None
+        when the spliced result is empty."""
+        buf_lines = (composed_buffer or "").splitlines()
+        out_lines: list[str] = []
+        pos = 0
+        for i, (s, e) in enumerate(regions, start=1):
+            out_lines.extend(buf_lines[pos:s])
+            out_lines.extend(
+                (by_id.get(i) if i in by_id
+                 else "\n".join(buf_lines[s:e + 1])).splitlines())
+            pos = e + 1
+        out_lines.extend(buf_lines[pos:])
+        merged = "\n".join(out_lines)
+        return merged if merged.strip() else None
+
+
+class ResolveContextBuilder:
     def __init__(
         self,
         context_lines: int = 15,
@@ -441,7 +777,7 @@ def _sibling_spans(unit: ConflictUnit) -> list[tuple[int, int]]:
     return out
 
 
-def _slice_dependencies(unit: ConflictUnit, builder: "ContextBuilder") -> list:
+def _slice_dependencies(unit: ConflictUnit, builder: "ResolveContextBuilder") -> list:
     """Resolve cross-repo definitions of symbols the conflict references.
 
     Surveys §5.3 (Rover) and §1.2 (semistructured merge): the model needs the

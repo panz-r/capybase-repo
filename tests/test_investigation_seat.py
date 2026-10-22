@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from capybase.conflict_model import ContextBundle
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.decisions import SystemOneClient
 from capybase.config import SystemOneConfig
 from capybase.investigation import _seed_symbol, investigation_seat
@@ -246,11 +246,11 @@ def test_builder_wires_the_investigator_best_effort(repo):
     def _ok(u):
         return "OBJECTIVE: x"
 
-    built_boom = ContextBuilder(2, investigator=_investigator).build(unit)
+    built_boom = ResolveContextBuilder(2, investigator=_investigator).build(unit)
     assert built_boom.investigation_brief == ""  # never fatal
-    built_ok = ContextBuilder(2, investigator=_ok).build(unit)
+    built_ok = ResolveContextBuilder(2, investigator=_ok).build(unit)
     assert built_ok.investigation_brief == "OBJECTIVE: x"
-    plain = ContextBuilder(2).build(unit)
+    plain = ResolveContextBuilder(2).build(unit)
     assert plain.investigation_brief == ""
 
 

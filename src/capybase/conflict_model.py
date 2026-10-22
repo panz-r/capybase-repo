@@ -266,7 +266,7 @@ class ContextBundle(BaseModel):
     # these hints" rule).
     high_trust_constraints: list[str] = Field(default_factory=list)
     # FR1c flight recorder: the masked primary context (deferred comments
-    # blanked) the code model actually saw. Populated by ContextBuilder.build
+    # blanked) the code model actually saw. Populated by ResolveContextBuilder.build (the S31-1 rename)
     # when mask_deferred_comments is on. The code-model PROMPT (already stored
     # via journal.store_prompt) contains the masked sides; this field captures
     # the masked primary window so the flight recorder has the complete masked

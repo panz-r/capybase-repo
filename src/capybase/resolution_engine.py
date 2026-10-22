@@ -78,6 +78,19 @@ PROMPT_INTENT = "intent.v1"
 PROMPT_CODE = "code_from_intent.v1"
 # Targeted repair (Step 4): send back the broken candidate for surgical fixing.
 PROMPT_REPAIR = "cegis_repair.v2"
+
+#: S31-6 (S30-152's registered mitigation): the repair-prompt size cap.
+#: Three cliff sightings on the provider — the repair tier at ~16K chars
+#: returning tokens=0/unparseable, the comment reconciliation at 28.5K
+#: drawing HTTP 400 outright — while every STORED flight prompt ≤16K
+#: parses clean (92 pairs, 3% degenerate with no size correlation under
+#: the cap: the cliff lives ABOVE it). The repair prompt's ``budget``
+#: trims nothing (the sides and candidate are protected by design), so
+#: an oversized repair prompt rode to the provider verbatim and died
+#: there. Above the cap the repair routes to the SHATTERED variant —
+#: the existing diff-only window, inherently small — tagged ``#size``
+#: for offline attribution.
+REPAIR_PROMPT_CHAR_CAP = 14_000
 # Block-capture (large modify/delete): the model picks keep/accept_deletion/
 # needs_human; the chosen side's text is spliced mechanically — the model never
 # reproduces the (large) block, eliminating escaping + placeholder-collapse.
@@ -4473,6 +4486,15 @@ class ResolutionEngine:
                     unit, context, prev_candidate, failures, attempt=attempt,
                     prior_attempt_summaries=prior_summaries or None, budget=_budget,
                     anti_reroll_repeats=_anti_reroll_n)
+                # S31-6 (S30-152): the size-cap route — an oversized
+                # repair prompt (the sides/candidate are protected from
+                # trimming by design) never rides to a provider that
+                # 400s/unparseables past the cliff; the SHATTERED
+                # diff-window variant goes instead, tagged #size.
+                if len(prompt) > REPAIR_PROMPT_CHAR_CAP:
+                    prompt = build_shattered_repair_prompt(
+                        unit, prev_candidate, list(failures or []))
+                    return prompt, "shattered_repair.v1#size", prompt_trims
                 prof_tag = active_profile().tag()
                 if prof_tag:
                     pv = PROMPT_REPAIR + prof_tag

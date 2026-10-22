@@ -38,7 +38,11 @@ from capybase.conflict_model import (
     VerificationWarning,
     estimate_tokens,
 )
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import (
+    MergeContextBuilder,
+    ResolveContextBuilder,
+    _parse_failure_line,
+)
 from capybase.escalation import write_review_bundle
 from capybase.git_backend import GitBackend, GitError, GitResult
 import time as _cr_time
@@ -327,6 +331,23 @@ def _churn_near_tie(cur_churn: float, rep_churn: float) -> bool:
     side (redis-0049: 11115 vs 11109)."""
     mx = max(cur_churn, rep_churn)
     return mx == 0 or abs(cur_churn - rep_churn) / mx < 0.35
+
+
+def _era_vote_conflicts(era_vote: dict | None, winning_side: str) -> bool:
+    """S30-166 (the third consumer gap): a DECISIVE file-era vote against
+    the whole-file promotion's winner. The vote is the auto-merged
+    majority's API-era evidence (redis-0049's class); absent, tied, or
+    agreeing evidence never conflicts — and a conflict is EVIDENCE the
+    consumer reads (a double coverage margin still wins), never a veto.
+    """
+    if not era_vote or era_vote.get("vote") not in ("current", "replayed"):
+        return False
+    try:
+        if _churn_near_tie(era_vote["cur_churn"], era_vote["rep_churn"]):
+            return False
+    except Exception:  # noqa: BLE001 — advisory evidence
+        return False
+    return era_vote["vote"] != winning_side
 
 
 def _file_era_evidence(git_backend, path: str, units: list,
@@ -2428,6 +2449,7 @@ def _try_whole_file_portfolio(
     true_sides: tuple[dict[str, str], str] | None = None,
     retain_choice_points: bool = False,
     replay_item: str = "",
+    era_vote: dict | None = None,
 ) -> tuple[list, dict] | None:
     """Generate whole-file side candidates and pick the best by coverage.
 
@@ -2547,6 +2569,29 @@ def _try_whole_file_portfolio(
     if _best is None:
         return None
     _ic, _side, _cand_list = _best
+    # S30-166 (the third consumer gap, closed): the promotion is no
+    # longer ERA-BLIND. The file-era vote (the auto-merged majority's
+    # API era — redis-0049's class of evidence) is now read HERE too:
+    # the per-unit portfolio orders by it and the prompts carry it, but
+    # this whole-file takeover used to promote a side on intent
+    # coverage ALONE — scoring the model's opposite-era weave above the
+    # era-coherent side-take. A DECISIVE vote against the winner now
+    # demands double the coverage margin; the vote is evidence the
+    # consumer reads, never a veto (a decisive margin still wins).
+    if (_era_vote_conflicts(era_vote, _side)
+            and _ic < _ic_per + 0.10 and not force):
+        if journal:
+            journal.emit(
+                "whole_file_portfolio_era_decline",
+                {"path": path,
+                 "winning_side": _side,
+                 "era_vote": era_vote.get("vote"),
+                 "ic_whole_file": round(_ic, 4),
+                 "ic_per_unit": round(_ic_per, 4),
+                 "required_margin": 0.10},
+                step_index=step_index, path=path,
+            )
+        return None
     if retain_choice_points and journal is not None:
         # the retention NEVER blocks the merge (the
         # telemetry-never-blocks law)
@@ -3396,133 +3441,6 @@ neither     — the correct merge must weave BOTH sides' changes; the compile fa
 {_json_decision_footer('{"choice": "current" or "replayed" or "neither", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
 
 
-def _context_merge_regions(
-    buffer: str,
-    composed_ranges: list[tuple[int, int, int]],
-    failure_lines: list[int],
-    k: int,
-) -> list[tuple[int, int]]:
-    """S30-189: the merge regions in BUFFER line coordinates (0-based,
-    inclusive) — each unit's composed range and each failure line,
-    widened by k, overlapping regions merged, clamped to the file."""
-    n = len(buffer.splitlines())
-    spans = []
-    for _s, _e in composed_ranges or []:
-        spans.append((max(0, _s - k), min(n - 1, _e + k)))
-    for ln in failure_lines or []:
-        if ln is None or ln < 0:
-            continue
-        spans.append((max(0, ln - k - 1), min(n - 1, ln + k - 1)))
-    if not spans:
-        return [(0, max(0, n - 1))]
-    spans.sort()
-    merged = [spans[0]]
-    for s, e in spans[1:]:
-        if s <= merged[-1][1] + 2:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
-        else:
-            merged.append((s, e))
-    return merged
-
-
-def _context_merge_prompt(
-    path: str,
-    language: str | None,
-    base_text: str,
-    composed_buffer: str,
-    failures: list,
-    composed_ranges: list[tuple[int, int, int]] | None = None,
-    budget: int = 0,
-    context_k: int = 25,
-) -> str | None:
-    """S30-189 (v2, on top of S30-175b): the file-scope merge prompt for
-    CONTEXT-OWNED failures, sized for token-capped endpoints.
-
-    v1 rendered THREE full files — duckdb-0039's prompt was 145,581
-    chars (~18k tokens) against an 8,192-token endpoint: the one
-    mechanism for context-owned failures physically could not run (the
-    raw HTTP 400 was swallowed as "LLM request failed"). v2 renders the
-    buffer WINDOWED — every conflict region and failure line widened by
-    ``context_k`` lines, the untouched runs between elided with their
-    line ranges — plus per-region side HUNKS, and the output contract
-    is REGION REPLACEMENTS (JSON): the model returns replacement text
-    per region id and the caller splices; it never needs the elided
-    scaffold verbatim. Returns None when even the minimal windowing
-    cannot fit ``budget`` (the caller declines loudly)."""
-    lang = (language or "").strip()
-    from capybase.conflict_model import estimate_tokens as _est
-
-    fail_lines = "\n".join(
-        f"  - {str(getattr(f, 'message', f))[:160]}"
-        for f in (failures or [])[:5]) or "  - (none recorded)"
-
-    # failure lines in buffer coordinates (1-based from the diagnostics)
-    fl = []
-    for f in (failures or [])[:10]:
-        # S30-195: the failure OBJECT (see _try_context_merge's fl)
-        m = _parse_failure_line(f)
-        if m:
-            fl.append(m)
-    regions = _context_merge_regions(
-        composed_buffer or "", composed_ranges or [], fl, context_k)
-
-    lines = (composed_buffer or "").splitlines()
-    blocks, region_ids = [], []
-    pos = 0
-    for i, (s, e) in enumerate(regions, start=1):
-        region_ids.append(i)
-        if s > pos:
-            blocks.append(
-                f"... [lines {pos + 1}-{s} elided — unchanged] ...")
-        blocks.append(f"----- region {i} (lines {s + 1}-{e + 1}) -----")
-        blocks.extend(lines[s:e + 1])
-        pos = e + 1
-    if pos < len(lines):
-        blocks.append(
-            f"... [lines {pos + 1}-{len(lines)} elided — unchanged] ...")
-    windowed = "\n".join(blocks)
-
-    # per-region side hunks: the ORIGINAL conflict blocks whose composed
-    # range overlaps the region (the sides' versions of exactly that code)
-    hunks = []
-    try:
-        from capybase.adapters.parsers import parse_marker_blocks
-        mo_blocks = parse_marker_blocks(base_text or "")
-        for i, b in enumerate(mo_blocks):
-            hunks.append(
-                f"-- original conflict block {i + 1} --\n"
-                f"BASE:\n{b.base_text or '(empty)'}\n"
-                f"CURRENT (upstream):\n{b.current_text}\n"
-                f"REPLAYED (the replayed commit):\n{b.replayed_text}")
-    except Exception:  # noqa: BLE001 — hunks are best-effort
-        pass
-    hunks_s = "\n\n".join(hunks[:6]) or "(no marker blocks recorded)"
-
-    prompt = f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.
-
-The merged buffer below FAILS to build: git's auto-merge placed some of the replayed commit's changes into the context (outside the old markers) and those lines are wrong for the correct merge. The buffer is shown WINDOWED: every region that may need edits is shown in full; runs marked "elided — unchanged" are verified-untouched scaffold you must NOT alter.
-
-The merged buffer (region-windowed):
-```{lang}
-{windowed}
-```
-
-The original conflict blocks (the two sides of each contested region):
-{hunks_s}
-
-The build failures:
-{fail_lines}
-
-For EACH region above, decide its final content: weave both sides' intent, and where an auto-merged line breaks the build, fix it (take the correct side's version or adapt). Do not change elided lines.
-
-Respond with ONLY a JSON object:
-{{"regions": [{{"id": <region number>, "replacement": "<the full final text of that region>"}}]}}
-
-Every shown region must appear exactly once; copy a region verbatim when it needs no edit."""
-    if budget and _est(prompt) > budget:
-        return None  # the caller declines loudly — never a swallowed 400
-    return prompt
-
 
 def _classify_build_error_lines(
     error_lines: list[str], path: str,
@@ -3844,41 +3762,6 @@ def _try_majority_side_rescue(
         )))
     return rescued if rescued else None
 
-
-def _parse_failure_line(f) -> int | None:
-    """The 1-based line a failure points at, or None when unparseable.
-
-    Structured detail first (the splice-coherence gate's brace/pp line, the
-    duplicate-definition rows), then the two message regexes (Python
-    ``line N``; gcc/clang ``file:line:col: error:``). Shared by whole-file
-    fault attribution and the S30-173 out-of-span detector so the two can
-    never disagree about what a failure points at."""
-    detail = getattr(f, "detail", {}) or {}
-    if isinstance(detail.get("brace_imbalance_line"), int):
-        return detail["brace_imbalance_line"]
-    if isinstance(detail.get("preprocessor_imbalance_line"), int):
-        return detail["preprocessor_imbalance_line"]
-    if isinstance(detail.get("lines"), list) and detail["lines"]:
-        try:
-            return int(detail["lines"][0])
-        except (TypeError, ValueError):
-            pass
-    import re
-
-    msg = getattr(f, "message", "") or ""
-    m = re.search(r"line\s+(\d+)", msg)
-    if m:
-        try:
-            return int(m.group(1))
-        except ValueError:
-            pass
-    m = re.search(r":(\d+):\d+:\s*(?:error|fatal error):", msg)
-    if m:
-        try:
-            return int(m.group(1))
-        except ValueError:
-            pass
-    return None
 
 
 def _failure_lines_out_of_span(
@@ -7270,6 +7153,13 @@ def _repair_registry_path_for(session_root) -> Path:
 
 
 class Orchestrator:
+    # S31-1(b): the merge machinery's promoted home — the file-scope
+    # merge prompt, the k-ladder, and the region splice (byte-identical
+    # to the module functions it replaced; the S30-217 law pins the
+    # contracts apart). Stateless: a CLASS-level default, so bare
+    # object.__new__ constructions (the repair-loop tests) see it too.
+    merge_context_builder = MergeContextBuilder()
+
     def __init__(
         self,
         config: Config,
@@ -7446,7 +7336,7 @@ class Orchestrator:
                 return self._m15_unit_brief(unit)
 
             investigator = _investigator
-        self.context_builder = ContextBuilder(
+        self.context_builder = ResolveContextBuilder(
             config.policy.context_lines,
             retriever=retriever,
             retriever_k=config.memory.retriever_k,
@@ -8481,7 +8371,7 @@ class Orchestrator:
             return essential > available, essential, available
         # Essential content = the text the prompt ACTUALLY sends to the model.
         # The context_builder sends a windowed slice: lines[marker_start - ctx :
-        # marker_end + ctx], where ctx = ContextBuilder.context_lines (default
+        # marker_end + ctx], where ctx = ResolveContextBuilder.context_lines (default
         # 15). It does NOT send the full file. For a large file with a small
         # conflict (e.g. a 1-line version bump in a 766-line file = 561 tokens
         # of conflict), the prompt sends ~67 lines, not 766. Measuring the full
@@ -17303,18 +17193,11 @@ class Orchestrator:
                     _ranges = [r for _s, r in _entries]
             except Exception:  # noqa: BLE001 — ranges are best-effort
                 _ranges = []
-            _cw = int(getattr(self.config.model, "context_window", 0) or 0)
-            _res = int(getattr(
-                self.config.model, "completion_reserve", 0) or 1024)
-            _budget = max(0, _cw - _res)
-            prompt = None
-            for _k in (25, 12, 6, 3):
-                prompt = _context_merge_prompt(
-                    path, language, base_text or "", buffer or "",
-                    failures, composed_ranges=_ranges,
-                    budget=_budget, context_k=_k)
-                if prompt is not None:
-                    break
+            _budget = self.merge_context_builder.core.window_budget(
+                self.config.model)
+            prompt = self.merge_context_builder.fitted_prompt(
+                path, language, base_text or "", buffer or "",
+                failures, composed_ranges=_ranges, budget=_budget)
             if prompt is None:
                 self.journal.emit(
                     "context_merge_declined",
@@ -17332,14 +17215,12 @@ class Orchestrator:
             # blows the window — advisory means droppable).
             if getattr(self, "_m15_investigator", None) is not None:
                 try:
-                    from capybase.investigation import (
-                        _attach_brief_advisory)
                     _seed_u = next(
                         (u for u, _c in (accepted or [])
                          if getattr(u, "path", "") == path), None)
                     _brief = self._m15_merge_brief(path, _seed_u)
-                    prompt = _attach_brief_advisory(
-                        prompt, _brief, _budget)
+                    prompt = self.merge_context_builder.core.\
+attach_brief_advisory(prompt, _brief, _budget)
                 except Exception:  # noqa: BLE001 - advisory, never fatal
                     pass
             resp = self.resolution_engine.raw_complete(
@@ -17351,16 +17232,11 @@ class Orchestrator:
             # S30-189: the region-replacement contract — parse the JSON,
             # splice each region's replacement by line range into the
             # buffer. Elided runs are carried verbatim by construction.
-            import json as _cm_json
-            regions = None
-            try:
-                parsed = _cm_json.loads(merged)
-                regions = (parsed or {}).get("regions") or []
-            except Exception:  # noqa: BLE001
-                regions = None
-            if (not regions
-                    or any(m in merged for m in (
-                        "<<<<<<<", "=======", ">>>>>>>"))):
+            # S31-1: the parse lives on the builder now (the response
+            # contract's other half); the declines and journals stay HERE —
+            # the orchestrator owns the flow, the builder the contract.
+            by_id = self.merge_context_builder.parse_replacements(merged)
+            if by_id is None:
                 self.journal.emit(
                     "context_merge_declined",
                     {"path": path,
@@ -17372,17 +17248,11 @@ class Orchestrator:
                 # S30-195: the failure OBJECT (stringifying first made
                 # _parse_failure_line read .message off a str -> None —
                 # the failure windows never contributed regions)
-                m = _parse_failure_line(f)
+                m = self.merge_context_builder.core.parse_failure_line(f)
                 if m:
                     fl.append(m)
-            _regions_idx = _context_merge_regions(
+            _regions_idx = self.merge_context_builder.regions_for(
                 buffer or "", _ranges, fl, 25)
-            by_id = {}
-            for r in regions:
-                try:
-                    by_id[int(r.get("id"))] = r.get("replacement") or ""
-                except Exception:  # noqa: BLE001 — malformed entry
-                    continue
             # S30-195 Fix 1: REGION TOLERANCE — a MISSING region splices
             # as VERBATIM (omission = the model saying "no edit needed
             # here"). The strict equality check burned the one-shot merge
@@ -17398,19 +17268,9 @@ class Orchestrator:
                      "reason": "malformed region ids",
                      "ids": sorted(set(by_id))[:6]})
                 return None
-            buf_lines = (buffer or "").splitlines()
-            out_lines: list[str] = []
-            pos = 0
-            for i, (s, e) in enumerate(_regions_idx, start=1):
-                out_lines.extend(buf_lines[pos:s])
-                # a missing region rides verbatim (tolerance)
-                out_lines.extend(
-                    (by_id.get(i) if i in by_id
-                     else "\n".join(buf_lines[s:e + 1])).splitlines())
-                pos = e + 1
-            out_lines.extend(buf_lines[pos:])
-            merged = "\n".join(out_lines)
-            if not merged.strip():
+            merged = self.merge_context_builder.apply_replacements(
+                buffer or "", _regions_idx, by_id)
+            if merged is None:
                 self.journal.emit(
                     "context_merge_declined",
                     {"path": path,
@@ -18185,6 +18045,8 @@ class Orchestrator:
                 journal=self.journal, step_index=result.step_index,
                 path=path, true_sides=_wf_true,
                 retain_choice_points=_wf_retain,
+                era_vote=(getattr(self, "_step_file_era", {})
+                          or {}).get(path),
                 # the pick identity is a git subprocess — read ONLY
                 # when the retention can actually fire (the S30-82b
                 # review: it was paid on every portfolio call,

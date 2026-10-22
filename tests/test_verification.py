@@ -553,12 +553,12 @@ def test_verifier_prompt_contains_all_sides_and_candidate():
     """The critic prompt must show all three sides and the candidate resolution
     so the judge has the full intent-preservation context."""
     from capybase.resolution_engine import build_verifier_prompt
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
 
     worktree = "def f():\n<<<<<<< H\n    return 1\n=======\n    return 2\n>>>>>>> b\n"
     unit = _unit("def f():\n    pass", "    return 1", "    return 2", worktree)
     cand = _candidate("    return 1 + 2")
-    prompt = build_verifier_prompt(unit, cand, ContextBuilder().build(unit))
+    prompt = build_verifier_prompt(unit, cand, ResolveContextBuilder().build(unit))
     assert "CURRENT_UPSTREAM_SIDE" in prompt
     assert "REPLAYED_COMMIT_SIDE" in prompt
     assert "BASE" in prompt
@@ -576,12 +576,12 @@ def test_conflict_critic_prompt_uses_complementary_focus():
         build_verifier_prompt,
         build_verifier_prompt_conflict,
     )
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
 
     worktree = "def f():\n<<<<<<< H\n    return 1\n=======\n    return 2\n>>>>>>> b\n"
     unit = _unit("def f():\n    pass", "    return 1", "    return 2", worktree)
     cand = _candidate("    return 1 + 2")
-    ctx = ContextBuilder().build(unit)
+    ctx = ResolveContextBuilder().build(unit)
     preservation = build_verifier_prompt(unit, cand, ctx)
     conflict = build_verifier_prompt_conflict(unit, cand, ctx)
     # Both carry the same sides + candidate + JSON schema.

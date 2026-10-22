@@ -381,7 +381,7 @@ def test_extractor_inert_when_structural_disabled():
 def test_context_builder_surfaces_enclosing_node():
     from capybase.config import StructuralConfig
     from capybase.conflict_extractor import ConflictExtractor
-    from capybase.context_builder import ContextBuilder
+    from capybase.context_builder import ResolveContextBuilder
 
     base = "def greet():\n    return 'hi'\n\ndef farewell():\n    return 'bye'\n"
     worktree = (
@@ -396,7 +396,7 @@ def test_context_builder_surfaces_enclosing_node():
         _FakeGit(base, worktree), structural_config=StructuralConfig(), structural_context=True
     )
     unit = ex.extract_file_units("app.py", 1, "s")[0]
-    ctx = ContextBuilder(context_lines=5).build(unit)
+    ctx = ResolveContextBuilder(context_lines=5).build(unit)
     assert ctx.structural_view.get("enclosing_node_type") == "function"
     assert ctx.structural_view.get("enclosing_node_signature") == "def greet():"
 

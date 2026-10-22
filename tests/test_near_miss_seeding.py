@@ -38,7 +38,7 @@ def _no_patch_map(monkeypatch):
 from capybase.conflict_model import (
     CandidateResolution, ConflictSide, ConflictUnit, VerificationFailure,
 )
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.resolution_engine import (
     PROMPT_REPAIR, PROMPT_RESOLVE, PROMPT_RETRY, ResolutionEngine,
     _NM_MARKER, _fit_to_budget, _near_miss_block, build_code_prompt,
@@ -77,7 +77,7 @@ def _unit(with_stash: bool = True) -> ConflictUnit:
 
 
 def _ctx() -> ContextBundle:
-    return ContextBuilder().build(_unit())
+    return ResolveContextBuilder().build(_unit())
 
 
 def _engine() -> ResolutionEngine:
@@ -573,3 +573,27 @@ def test_wholesale_floor_event_carries_unit_id():
     assert "unit_id=unit.unit_id" in src, (
         "the wholesale_winner_floor journal event must carry the synthetic "
         "unit's unit_id (S28-130)")
+
+
+# ---------------------------------------------------------------------------
+# S31-6 (S30-152): the repair-prompt size cap — the #size shattered route
+# ---------------------------------------------------------------------------
+
+def test_oversized_repair_routes_to_shattered_size():
+    """The provider cliff (three sightings: repair-tier ~16K chars
+    unparseable, comment pass 28.5K HTTP 400; every stored flight
+    prompt ≤16K parses clean) — an oversized repair prompt never rides
+    to the provider: the SHATTERED diff-window variant goes instead,
+    tagged #size for offline attribution."""
+    from capybase.resolution_engine import REPAIR_PROMPT_CHAR_CAP
+    huge = _cand("x = 1\n" * 6000)  # ~36K chars once embedded
+    prompt, pv, _ = _engine().build_attempt_prompt(
+        _unit(), _ctx(), failures=[_failure()], prev_candidate=huge)
+    assert pv == "shattered_repair.v1#size", pv
+    assert len(prompt) <= REPAIR_PROMPT_CHAR_CAP, len(prompt)
+
+    # the normal-size repair path is UNCHANGED (no size route)
+    prompt2, pv2, _ = _engine().build_attempt_prompt(
+        _unit(), _ctx(), failures=[_failure()], prev_candidate=_cand())
+    assert pv2.startswith(PROMPT_REPAIR), pv2
+    assert len(prompt2) <= REPAIR_PROMPT_CHAR_CAP

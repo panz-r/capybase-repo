@@ -22,7 +22,7 @@ needs_ts = pytest.mark.skipif(
 
 from capybase.adapters import structural as S
 from capybase.conflict_model import ConflictSide, ContextBundle, ConflictUnit
-from capybase.context_builder import ContextBuilder
+from capybase.context_builder import ResolveContextBuilder
 from capybase.resolution_engine import build_resolve_prompt
 
 
@@ -157,7 +157,7 @@ def test_context_builder_surfaces_siblings():
     """ContextBundle.structural_view carries sibling_entities when present."""
     unit = _unit()
     unit.structural_metadata["sibling_entities"] = ["def load(self, k):", "def close(self):"]
-    ctx = ContextBuilder().build(unit)
+    ctx = ResolveContextBuilder().build(unit)
     assert "sibling_entities" in ctx.structural_view
     assert "def load(self, k):" in ctx.structural_view["sibling_entities"]
 
@@ -165,7 +165,7 @@ def test_context_builder_surfaces_siblings():
 def test_context_builder_omits_siblings_when_absent():
     """No sibling_entities → key absent from structural_view (unchanged shape)."""
     unit = _unit()
-    ctx = ContextBuilder().build(unit)
+    ctx = ResolveContextBuilder().build(unit)
     assert "sibling_entities" not in ctx.structural_view
 
 

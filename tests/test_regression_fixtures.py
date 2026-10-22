@@ -77,7 +77,7 @@ def test_resolved_fixture(case):
         # spliceable resolution the engine accepts.
         from capybase.adapters.llm_openai import LLMResponse
         from capybase.config import ModelConfig
-        from capybase.context_builder import ContextBuilder
+        from capybase.context_builder import ResolveContextBuilder
         from capybase.resolution_engine import ResolutionEngine
 
         class _Client:
@@ -88,7 +88,7 @@ def test_resolved_fixture(case):
                 }))
 
         engine = ResolutionEngine(ModelConfig(model="fake"), client=_Client())
-        candidates = engine.propose(unit, ContextBuilder().build(unit), n_samples=1)
+        candidates = engine.propose(unit, ResolveContextBuilder().build(unit), n_samples=1)
         assert candidates, f"{case.id}: engine produced no candidate"
         assert _is_correct(candidates[0].resolved_text, case.expected_resolved), (
             f"{case.id}: engine candidate did not match expected.\n"
