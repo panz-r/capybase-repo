@@ -4530,7 +4530,13 @@ def _try_identical_block_dedup(
         return getattr(f, "message", "") or str(f)
 
     msgs = "\n".join(_msg(f) for f in (failures or []))
-    if not _re.search(r"redefinition|redefine|duplicate", msgs, _re.I):
+    # S31T4-IMPROVE α2a (libuv-0056's find): clang says "defined more
+    # than once" where gcc says "redefinition" — the old trigger
+    # missed the clang wording entirely, so the rung declined on
+    # failures it was built to repair.
+    if not _re.search(
+            r"redefinition|redefine|duplicate|"
+            r"defined more than once|already defined", msgs, _re.I):
         return None, "not_redefinition"
     # S28-206 redesign (the pilot's FAIL): the duplicated block must
     # carry the redefinition's NAMED symbol — parse "redefinition of
@@ -4550,6 +4556,14 @@ def _try_identical_block_dedup(
     # failure, and it declines rather than guessing which duplicate
     # is the echo.
     named = _re.search(r"redefinition of ['\u2018]([^'\u2019]+)['\u2019]", msgs)
+    if not named:
+        # α2a: the clang/gcc sibling wordings — the quoted name BEFORE
+        # the phrase ("function 'X' defined more than once", "'X' has
+        # already been defined", "'X' redefined").
+        named = _re.search(
+            r"['\u2018]([A-Za-z_][\w:.]*)['\u2019][^.\n]{0,40}"
+            r"(?:defined more than once|already been defined|redefined)",
+            msgs)
     if not named:
         return None, "no_named_symbol"
     tokens = [t for t in named.group(1).replace("::", "_").split("_")
@@ -9563,6 +9577,29 @@ class Orchestrator:
     _FORK_HONOR = "honor_regional_deletion"
     _FORK_KEEP = "keep_surviving_side"
 
+    @staticmethod
+    def _subject_note(subject: str, path: str) -> str:
+        """S31T4-IMPROVE α1: the applied commit's subject rides BOTH
+        forks' state — annotated for relatedness when it names files
+        none of which is the conflict file (libuv-0056's sighting:
+        'fix ... in signal.c' over-weighted on a fsevents.c conflict).
+        HONEST ENRICHMENT, never removal: the model sees the subject
+        AND the fact of its unrelatedness. Empty when no filename-like
+        token appears (nothing to relate) or one matches (related)."""
+        import re as _sr
+        if not subject:
+            return ""
+        files = _sr.findall(
+            r"\b[\w-]+\.(?:c|h|cc|cpp|hpp|hh|py|rs|ts|js|go|java|rb)\b",
+            subject)
+        if not files:
+            return ""
+        stem = (path.rsplit("/", 1)[-1].rsplit(".", 1)[0]).lower()
+        for f in files:
+            if f.rsplit(".", 1)[0].lower() == stem:
+                return ""
+        return (f" (names other files: {files[0]} — not this file)")
+
     def _empty_side_decision_fork(self, unit, other_block,
                                   deleting_is_current, best_j,
                                   region_base, region_survivor):
@@ -9676,6 +9713,27 @@ class Orchestrator:
                 step_index=self.step, path=unit.path,
                 unit_id=unit.unit_id)
             return None
+        # S31T4 (libuv-0056's sighting): a survivor that GREW the
+        # region >=20% is extending it, not lightly editing it — the
+        # census's growth band (survivor >= 1.2x base, n=36) leans 83%
+        # AWAY from deletion (10 kept / 20 partial / 6 deleted) vs 48%
+        # deleted in the flat band. The 427-over-340, 60%-churn honor
+        # shipped a 0.42 escalation; the shape is now declined.
+        if ev["survivor_lines"] >= 1.2 * max(ev["base_lines"], 1):
+            unit.structural_metadata["_empty_side_fork_reason"] = (
+                "declined_growth")
+            self.journal.emit(
+                "empty_side_decision",
+                {"outcome": "declined_growth",
+                 "survivor_lines": ev["survivor_lines"],
+                 "base_lines": ev["base_lines"],
+                 "changed_lines": ev["changed"],
+                 "best_j": round(best_j or 0.0, 3),
+                 "deleting_side": ("current" if deleting_is_current
+                                   else "replayed")},
+                step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id)
+            return None
         deleting_side = "current" if deleting_is_current else "replayed"
         survivor_side = "replayed" if deleting_is_current else "current"
         state = [
@@ -9726,7 +9784,9 @@ class Orchestrator:
                 "future obligations naming symbols defined in the "
                 "region: 0")
         if ev["subject"]:
-            state.append(f"applied commit subject: {ev['subject']}")
+            state.append(
+                "applied commit subject: " + ev["subject"]
+                + self._subject_note(ev["subject"], unit.path))
 
         honor = self._FORK_HONOR
         keep = self._FORK_KEEP
@@ -21905,6 +21965,156 @@ attach_brief_advisory(prompt, _brief, _budget)
             return None
         return None
 
+    def _stall_multi_frame_probe(self, result, path, single_probes,
+                                  entry_errors):
+        """S31T4-IMPROVE β2: the multi-file frame probe.
+
+        When neither single-file frame is tree-feasible, the errors
+        may implicate NON-merged files whose content must follow the
+        frame (the jsonc-0004 shape: json_object.c's struct usage
+        follows whichever json_util.c convention governs). For each
+        side: write the side's blob (HEAD=current /
+        REBASE_HEAD=replayed) for every error-implicated tree file
+        (<= 4, excluding the attributed path — it is written by the
+        take) plus the frame itself, run the SAME gate, restore all.
+        A side whose blob is MISSING for any implicated file declines
+        (all-or-nothing: a mixed frame is not a frame). Exactly one
+        clean multi-frame is taken DETERMINISTICALLY (staged, the
+        micro-CEGIS doctrine); both clean is deferred to a tie wire
+        by the caller; neither -> None (the escalation stands).
+        """
+        try:
+            from capybase.verification import _parse_cc_error_location
+            # the ENTRY diagnostics (the stalled composition's own
+            # errors), snapshotted by the caller BEFORE any probe ran
+            errors = list(entry_errors or [])
+            repo = Path(self.git.repo)
+            implicated = []
+            for ln in errors:
+                stem, _ = _parse_cc_error_location(ln)
+                if not stem:
+                    continue
+                # locate the tree file for the stem (first match in
+                # the tree walk; the loop breaks at the cap below)
+                found = None
+                for p in (repo.rglob(stem + ".*")):
+                    rel = p.relative_to(repo).as_posix()
+                    if rel == path or "/.git/" in rel:
+                        continue
+                    found = rel
+                    break
+                if found and found not in implicated:
+                    implicated.append(found)
+                if len(implicated) >= 4:
+                    break
+            if not implicated:
+                return None
+        except Exception:  # noqa: BLE001 — detection is best-effort
+            return None
+
+        ref_of = {"current": "HEAD", "replayed": "REBASE_HEAD"}
+        repo = Path(self.git.repo)
+
+        def _blobs(side):
+            out = {}
+            for rel in implicated:
+                raw = self.git.read_blob(ref_of[side], rel)
+                if raw is None:
+                    return None          # all-or-nothing per side
+                out[rel] = raw.decode(
+                    "utf-8", errors="replace").replace("\r\n", "\n")
+            return out
+
+        frame_text = {"current": None, "replayed": None}
+        sides = self._stall_stage_sides(path) or {}
+        frame_text["current"] = sides.get("current") or ""
+        frame_text["replayed"] = sides.get("replayed") or ""
+
+        snapshots = {}
+        try:
+            for rel in implicated + [path]:
+                snapshots[rel] = (repo / rel).read_text(
+                    encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+        def _write_all(texts):
+            for rel, text in texts.items():
+                (repo / rel).write_text(text, encoding="utf-8")
+
+        def _restore_all():
+            for rel, text in snapshots.items():
+                try:
+                    (repo / rel).write_text(text, encoding="utf-8")
+                except OSError:
+                    pass
+
+        import time as _mp_t
+        multi = {}
+        for side in ("current", "replayed"):
+            blobs = _blobs(side)
+            if blobs is None:
+                multi[side] = None               # declined side
+                continue
+            texts = dict(blobs)
+            texts[path] = frame_text[side]
+            _t0 = _mp_t.monotonic()
+            _write_all(texts)
+            try:
+                ok = bool(self._micro_re_gate(result))
+            except Exception:  # noqa: BLE001 — not-proven
+                ok = False
+            _restore_all()
+            multi[side] = ok
+            self.journal.emit(
+                "stall_frame_probe",
+                {"side": side, "passed": ok, "multi": True,
+                 "files": implicated,
+                 "duration_s": round(_mp_t.monotonic() - _t0, 1)},
+                step_index=self.step, path=path)
+
+        clean = [s for s, ok in multi.items() if ok]
+        if len(clean) == 1:
+            side = clean[0]
+            texts = dict(_blobs(side))
+            texts[path] = frame_text[side]
+            if getattr(self, "_micro_patched_paths", None) is None:
+                self._micro_patched_paths = []
+            self._micro_patched_paths.extend(
+                implicated + [path])
+            _write_all(texts)
+            try:
+                ok = bool(self._micro_re_gate(result))
+            except Exception:  # noqa: BLE001
+                ok = False
+            if ok:
+                self.journal.emit(
+                    "stall_coherence_decision",
+                    {"phase": "multi_deterministic",
+                     "outcome": f"frame_{side}", "files": implicated,
+                     **{f"{k}_single": v for k, v in
+                        single_probes.items()}},
+                    step_index=self.step, path=path)
+                return True
+            _restore_all()
+            self.journal.emit(
+                "stall_coherence_decision",
+                {"phase": "multi_deterministic", "outcome":
+                 "regate_failed", "files": implicated},
+                step_index=self.step, path=path)
+            return False
+        if len(clean) == 2:
+            # both multi-frames clean: the tie wire is NOT wired at
+            # the multi level yet (v1 registers the shape; the caller
+            # labels its own outcome) — decline, escalate.
+            self.journal.emit(
+                "stall_coherence_decision",
+                {"phase": "multi_tie", "outcome": "deferred",
+                 "files": implicated},
+                step_index=self.step, path=path)
+            return "multi_tie"
+        return None
+
     def _try_stall_frame_fork(self, result) -> bool:
         """S31-DESIGN3 (T1-T3): the stall frame fork.
 
@@ -21966,6 +22176,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         errors="replace")
         except OSError:
             return _decline("declined_unreadable_buffer", path)
+        # S31-IMPROVE-R (the review's catch): snapshot the ENTRY
+        # diagnostics BEFORE any probe — every probe's re-gate
+        # OVERWRITES the stash with its own tree's errors, so the
+        # multi-probe reading it post-hoc would implicate files from
+        # the WRONG tree (the last single-file probe's, not the
+        # stalled composition's).
+        _entry_errors = (
+            list(getattr(self, "_last_gate_new_diagnostics", None) or [])
+            or list(getattr(self, "_last_attributed_merge_errors",
+                            []) or []))
 
         def _write_and_gate(text: str) -> bool:
             file_p.write_text(text, encoding="utf-8")
@@ -22063,8 +22283,29 @@ attach_brief_advisory(prompt, _brief, _budget)
                 step_index=self.step, path=path)
             return False
 
-        # Neither feasible: the escalation stands (no wire).
+        # Neither feasible at the single-file level: THE MULTI-FILE
+        # FRAME PROBE (S31T4-IMPROVE β2, the jsonc-0004 conversion's
+        # home): the errors may implicate NON-merged tree files whose
+        # content must follow the frame (json_object.c's struct usage
+        # follows whichever json_util.c convention governs). Probe
+        # again writing the side's blobs (HEAD/REBASE_HEAD) for the
+        # error-implicated files TOO; all-or-nothing per side (a
+        # missing blob declines that side — a mixed frame is not a
+        # frame).
         if not (probes["current"] and probes["replayed"]):
+            multi = self._stall_multi_frame_probe(
+                result, path, probes, _entry_errors)
+            if multi is True:
+                return True
+            if multi is False:
+                return False           # regate-failed (journaled inside)
+            if multi == "multi_tie":
+                self.journal.emit(
+                    "stall_coherence_decision",
+                    {"phase": "probe", "outcome": "multi_tie_deferred",
+                     **probes},
+                    step_index=self.step, path=path)
+                return False
             self.journal.emit(
                 "stall_coherence_decision",
                 {"phase": "probe", "outcome": "neither_feasible",
@@ -22126,7 +22367,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                 state.append(
                     "future obligations naming symbols in this file: 0")
             if ev["subject"]:
-                state.append(f"applied commit subject: {ev['subject']}")
+                state.append(
+                    "applied commit subject: " + ev["subject"]
+                    + self._subject_note(ev["subject"], path))
             question = DecisionQuestion(
                 text=(
                     "A rebase's merged file failed its build and the "

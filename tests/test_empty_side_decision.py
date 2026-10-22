@@ -98,6 +98,7 @@ class _FakeOrch:
     _FORK_HONOR = Orchestrator._FORK_HONOR
     _FORK_KEEP = Orchestrator._FORK_KEEP
     step = 1
+    _subject_note = staticmethod(Orchestrator._subject_note)
 
     def __init__(self, *, flag: bool = True, era=None,
                  subject: str = "") -> None:
@@ -253,6 +254,36 @@ def test_rewrite_shape_declines_the_fork():
     (name, payload), = fake.journal.events
     assert payload["outcome"] == "declined_rewrite"
     assert payload["changed_lines"] > payload["base_lines"]
+
+
+def test_growth_shape_declines_the_fork():
+    """S31T4 (libuv-0056): a survivor that GREW the region >=20% is
+    extending it — the census's growth band leans 83% away from
+    deletion; declined BEFORE the wire (the 427/340 sighting shipped a
+    0.42 escalation)."""
+    fake = _FakeOrch()
+    client = _Client(_outcome(HONOR))
+    fake._empty_side_client = client
+    # a 100-line base whose survivor grew to 130 lines (>=1.2x)
+    base = "\n".join(f"line {i}" for i in range(100)) + "\n"
+    survivor = base + "\n".join(f"added {i}" for i in range(30)) + "\n"
+    unit, _, _ = _scikit_shape_unit()
+    out = Orchestrator._empty_side_decision_fork(
+        fake, unit, survivor, False, 0.9, base, survivor)
+    assert out is None
+    assert client.asks == []
+    (name, payload), = fake.journal.events
+    assert payload["outcome"] == "declined_growth"
+    assert payload["survivor_lines"] >= 1.2 * payload["base_lines"]
+    # a FLAT survivor (the ordinary fork shape) still asks
+    fake2 = _FakeOrch()
+    client2 = _Client(_outcome(HONOR))
+    unit2, base2, surv2 = _scikit_shape_unit()   # 1380/1379: flat
+    fake2._empty_side_client = client2
+    out2 = Orchestrator._empty_side_decision_fork(
+        fake2, unit2, surv2, False, 0.9, base2, surv2)
+    assert out2 == ("accepted-outcome",)
+    assert len(client2.asks) == 1
 
 
 # ---------------------------------------------------------------------------

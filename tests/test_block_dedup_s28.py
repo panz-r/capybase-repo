@@ -387,3 +387,16 @@ def test_s30_157_honest_declines(tmp_path, monkeypatch):
         _fail("t.cpp:1:1: error: redefinition of 'X'"), "o", _accepted(),
         repo_root=str(tmp_path))
     assert d3 == (None, "no_local_definitions")
+
+
+def test_dedup_arms_on_the_clang_wording():
+    """S31T4-IMPROVE α2a (libuv-0056's find): clang says "defined more
+    than once" where gcc says "redefinition" — the old trigger missed
+    the wording and the rung declined on failures it was built to
+    repair. The quoted-name parse handles the name-BEFORE-phrase form."""
+    trig = _try_identical_block_dedup(
+        _fail("line 271: function 'uv__fsevents_init' defined more "
+              "than once in the same scope (at lines 21, 271)"),
+        "o", _accepted())
+    assert trig != (None, "not_redefinition")   # the trigger now arms
+    assert trig != (None, "no_named_symbol")    # and the name parses

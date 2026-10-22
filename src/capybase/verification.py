@@ -6805,7 +6805,14 @@ _CC_ERROR_LINE_RE = re.compile(r":(\d+):\d+:\s*(?:error|warning):")
 # (e.g. ``src/delete.c``, ``tool/lemon.c``, ``/tmp/tmpXXX.c``). This regex
 # captures the file component so the build gate can determine whether an error
 # is in the conflict file or a sibling file the merge didn't touch.
-_CC_ERROR_FILE_RE = re.compile(r"([^\s:][^\s:]*?)\.([chp]+)(?:\+\+)?:\d+:\d+:\s*(?:fatal\s+)?(?:error|warning):", re.IGNORECASE)
+# S31T4-IMPROVE β1 (the jsonc-0004 family's find): the severity token
+# is OPTIONAL — the harness's diagnostic extraction can strip it
+# (``json_object.c:450:26: 'struct json_object' has no member...``),
+# and a severity-less line parsed to NOTHING starved micro-CEGIS's
+# stages and both forks' attribution. Warnings were already accepted;
+# this only adds the no-severity shape, and the callers feed
+# diagnostic lines only.
+_CC_ERROR_FILE_RE = re.compile(r"([^\s:][^\s:]*?)\.([chp]+)(?:\+\+)?:\d+:\d+:(?:(?:\s*(?:fatal\s+)?(?:error|warning))?:|\s)", re.IGNORECASE)
 
 # Detects gcc/clang -Werror warning promotions: ``error: ... [-Werror=category]``
 # and ``error: ... [-Wcategory]`` — under plain -Werror, gcc 15 renders the

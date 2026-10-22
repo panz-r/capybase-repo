@@ -47,6 +47,10 @@ class _Client:
 @dataclass
 class _Git:
     repo: Path
+    _blobs: dict = field(default_factory=dict)
+
+    def read_blob(self, ref, path):
+        return self._blobs.get((ref, path))
 
 
 @dataclass
@@ -66,6 +70,15 @@ class _FakeOrch:
     step = 1
     _STALL_FRAME_CURRENT = Orchestrator._STALL_FRAME_CURRENT
     _STALL_FRAME_REPLAYED = Orchestrator._STALL_FRAME_REPLAYED
+    _subject_note = staticmethod(Orchestrator._subject_note)
+    # the multi-probe seam: records consultation; None = declined
+    def _stall_multi_frame_probe(self, result, path, single_probes,
+                                  entry_errors=()):
+        if not hasattr(self, "multi_calls"):
+            self.multi_calls = []
+        self.multi_calls.append((path, dict(single_probes),
+                                 list(entry_errors)))
+        return None
 
     def __init__(self, *, flag=True, clean_texts=(), diagnostics=(),
                  multi_file=False) -> None:
@@ -361,3 +374,144 @@ def test_jsonc_0004_tie_packet_numbers():
     b = len(_n(case["replayed"]) - _n(case["current"]))
     assert f"keeps {a} lines only current's file has" in state
     assert f"drops {b} lines only replayed's file has" in state
+
+
+# ---------------------------------------------------------------------------
+# β2: the multi-file frame probe (the jsonc-0004 conversion's home)
+# ---------------------------------------------------------------------------
+
+
+class _MultiFake(_FakeOrch):
+    """Drives the REAL multi-probe: diagnostics implicate pkg/other.c;
+    the gate passes iff EVERY file of interest matches its allowed
+    frame texts (clean_map)."""
+
+    def __init__(self, *, blobs=None, clean_map=None, gate_ok=None):
+        super().__init__()
+        # the implicated non-merged file exists in the repo
+        (self.repo / "pkg/other.c").write_text("int old_other;\n",
+                                               encoding="utf-8")
+        self.git._blobs = dict(blobs or {})
+        self.clean_map = clean_map or {}
+        self._gate_ok = gate_ok
+        self.gate_calls = []
+
+    def _micro_re_gate(self, result):
+        self.gate_calls.append(
+            (self.repo / self.path).read_text(encoding="utf-8").strip()
+            + "|" + (self.repo / "pkg/other.c").read_text(
+                encoding="utf-8").strip())
+        if self._gate_ok is not None:
+            return self._gate_ok
+        for rel, allowed in self.clean_map.items():
+            if (self.repo / rel).read_text(encoding="utf-8").strip() \
+                    not in allowed:
+                return False
+        return True
+
+
+def _run_multi(fake):
+    # the fork calls the multi-probe when neither single frame is clean
+    fake._stall_multi_frame_probe = (
+        Orchestrator._stall_multi_frame_probe.__get__(fake))
+    return Orchestrator._try_stall_frame_fork(fake, fake.result)
+
+
+def test_multi_frame_deterministic_take():
+    """Neither single frame clean; the CURRENT multi-frame (frame +
+    implicated file from HEAD) gates clean -> taken and staged."""
+    fake = _MultiFake(
+        blobs={("HEAD", "pkg/other.c"): b"int cur_other;\n",
+               ("REBASE_HEAD", "pkg/other.c"): b"int rep_other;\n"},
+        clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
+                   "pkg/other.c": {"int cur_other;"}},
+    )
+    fake._last_gate_new_diagnostics = [
+        "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    out = _run_multi(fake)
+    assert out is True
+    assert (fake.repo / "pkg/other.c").read_text().strip() == \
+        "int cur_other;"
+    assert fake.path in (fake._micro_patched_paths or [])
+    decs = [p for n, p in fake.journal.events
+            if n == "stall_coherence_decision"]
+    assert decs[-1]["phase"] == "multi_deterministic"
+    assert decs[-1]["outcome"] == "frame_current"
+    assert "pkg/other.c" in decs[-1]["files"]
+
+
+def test_multi_frame_missing_blob_declines_that_side():
+    """REBASE_HEAD lacks the implicated file -> the replayed multi-
+    frame declines (all-or-nothing); current clean -> taken."""
+    fake = _MultiFake(
+        blobs={("HEAD", "pkg/other.c"): b"int cur_other;\n"},
+        clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
+                   "pkg/other.c": {"int cur_other;"}},
+    )
+    fake._last_gate_new_diagnostics = [
+        "pkg/other.c:10:1: 'X' undeclared"]
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    assert _run_multi(fake) is True
+
+
+def test_multi_frame_neither_clean_declines_and_restores():
+    fake = _MultiFake(
+        blobs={("HEAD", "pkg/other.c"): b"int cur_other;\n",
+               ("REBASE_HEAD", "pkg/other.c"): b"int rep_other;\n"},
+        gate_ok=False)
+    fake._last_gate_new_diagnostics = ["pkg/other.c:10:1: 'X' undeclared"]
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    assert _run_multi(fake) is False
+    # byte-identical restore of BOTH files
+    assert (fake.repo / "pkg/other.c").read_text() == "int old_other;\n"
+    assert (fake.repo / fake.path).read_text() == fake.merged_text
+
+
+def test_multi_frame_no_implicated_files_declines():
+    fake = _MultiFake(blobs={}, gate_ok=True)
+    fake._last_gate_new_diagnostics = []       # nothing to implicate
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    assert _run_multi(fake) is False
+    # only the TWO single-file probes gated; the multi-probe declined
+    # before any write (no implicated files)
+    assert len(fake.gate_calls) == 2
+
+
+def test_multi_probe_receives_the_entry_diagnostics():
+    """S31-IMPROVE-R (the review's catch): every probe's re-gate
+    OVERWRITES the stash with its own tree's errors — the multi-probe
+    must receive the ENTRY snapshot, not the post-probe stash."""
+    fake = _FakeOrch()
+    fake.clean_texts = set()
+    fake._last_gate_new_diagnostics = [
+        "pkg/other.c:10:1: 'X' undeclared"]        # the ENTRY state
+    # simulate the probes' contamination: the gate mutates the stash
+    def _contaminating_gate(result):
+        fake._last_gate_new_diagnostics = [
+            "somewhere_else.c:9:9: 'Y' undeclared"]
+        return False
+    fake._micro_re_gate = _contaminating_gate
+    Orchestrator._try_stall_frame_fork(fake, fake.result)
+    (p, probes, entry), = fake.multi_calls
+    assert entry == ["pkg/other.c:10:1: 'X' undeclared"]
+
+
+def test_multi_tie_gets_its_own_label():
+    """The multi_tie shape must not be mislabelled neither_feasible
+    by the caller (the census reads these outcomes)."""
+    fake = _FakeOrch()
+    fake.clean_texts = set()
+
+    def _tie(result, path, single_probes, entry_errors=()):
+        return "multi_tie"
+    fake._stall_multi_frame_probe = _tie
+    assert Orchestrator._try_stall_frame_fork(
+        fake, fake.result) is False
+    decs = [p for n, p in fake.journal.events
+            if n == "stall_coherence_decision"]
+    assert decs[-1]["outcome"] == "multi_tie_deferred"

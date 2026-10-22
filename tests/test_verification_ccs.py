@@ -1251,3 +1251,19 @@ def test_verify_file_c_build_runs_unbounded(tmp_path):
         assert seen["timeout"] is None       # UNBOUNDED — the new law
     finally:
         V._run_shell_tree = orig
+
+
+def test_cc_error_location_accepts_severity_less_lines():
+    """S31T4-IMPROVE β1 (the jsonc-0004 family): the harness's
+    diagnostic extraction can strip the severity token — a
+    severity-less line parsed to NOTHING, starving micro-CEGIS's
+    stages and both forks' attribution. Warnings were already
+    accepted; this adds the no-severity shape."""
+    from capybase.verification import _parse_cc_error_location as loc
+    assert loc("json_object.c:450:26: ‘struct json_object’ has no "
+               "member named ‘o’") == ("json_object", 450)
+    assert loc("json_object.c:106:1: no return statement in function "
+               "returning non-void [-Werror=return-type]") == (
+               "json_object", 106)
+    assert loc("src/foo.c:12:3: error: x")[0] == "foo"
+    assert loc("random prose with no location") == (None, None)
