@@ -390,6 +390,8 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # stage (the escalation itself is the outcome)
         "zero_resolution_file_round_rescued",  # S30-161c: the rescue
         # surfaces through the ship gate and the case row, not a stage
+        "post_stop_model_round_declined",  # S31-C1: the round's honest
+        # decline (gate or repair) — the escalation is the outcome
         "context_merge_declined",  # S30-175b: the leg's honest decline —
         # admission telemetry; the escalation is the outcome, not a stage
         "context_merge_applied",  # S30-175b: the landing surfaces through

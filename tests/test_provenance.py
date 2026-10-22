@@ -67,6 +67,7 @@ def test_provenance_values_match_spec():
         "deterministic_preprocessor_repair",
         "deterministic_symbol_injection",
         "deterministic_block_dedup",
+        "deterministic_include_local_dedup",
         "deterministic_use_dedup",
         "deterministic_source_current_only",
         "deterministic_source_replayed_only",

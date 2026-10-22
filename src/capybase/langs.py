@@ -171,6 +171,7 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "combination_search": SafetyClass.HEURISTIC,
     "deterministic_symbol_injection": SafetyClass.HEURISTIC,
     "deterministic_block_dedup": SafetyClass.HEURISTIC,
+    "deterministic_include_local_dedup": SafetyClass.HEURISTIC,
     "deterministic_brace_repair": SafetyClass.HEURISTIC,
     "deterministic_pystring_repair": SafetyClass.HEURISTIC,
     "deterministic_boundary_glue": SafetyClass.HEURISTIC,

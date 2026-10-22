@@ -413,14 +413,12 @@ class SystemOneClient:
             return DecisionOutcome(
                 ok=False, error=ERR_TOO_MUCH_CONTEXT,
                 error_detail=str(len(question.context)), question=question)
+        refusal = self._local_size_refusal(question)
+        if refusal is not None:
+            return refusal
+
         body = json.dumps(
             question.to_body(model=self.config.model)).encode("utf-8")
-        if len(body) > self.config.max_packet_chars:
-            return DecisionOutcome(
-                ok=False, error=ERR_PACKET_TOO_LARGE,
-                error_detail=f"{len(body)}>{self.config.max_packet_chars}",
-                question=question)
-
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -494,6 +492,101 @@ class SystemOneClient:
         return probs
 
     # --- packets ----------------------------------------------------------
+    def _local_size_refusal(
+            self, question: DecisionQuestion) -> DecisionOutcome | None:
+        """The per-question size guard (S31-C4: extracted so the batch
+        path applies the SAME local refusal — a question too large for
+        one request is too large for a batch slot; locally refused
+        questions never reach the wire and never spend)."""
+        body = json.dumps(
+            question.to_body(model=self.config.model)).encode("utf-8")
+        if len(body) > self.config.max_packet_chars:
+            return DecisionOutcome(
+                ok=False, error=ERR_PACKET_TOO_LARGE,
+                error_detail=f"{len(body)}>{self.config.max_packet_chars}",
+                question=question)
+        return None
+
+    def ask_batch(self, questions: list[DecisionQuestion],
+                  *, unit_key: str = "session",
+                  ) -> list[DecisionOutcome] | None:
+        """S31-C4 (the M15-2 docs' first-class shape): ONE wire request
+        for N questions — the state is processed once, the questions
+        ride as a named map, each answer returns under its name.
+
+        Batchability: homogeneous non-claim questions only (a claim's
+        state carries its own claim/evidence block — batching it with
+        choice states muddies both). The shared state is the questions'
+        contexts UNIONED in order (deduped) — every question's evidence
+        rides, nothing is trimmed. Returns None when the batch cannot go
+        (heterogeneous, empty, or the combined body exceeds the packet
+        budget) — the caller falls back to per-question asks, never
+        worse than today. A per-name parse failure yields that
+        question's outcome only; a transport failure returns None (the
+        caller's fallback spends per-question as today).
+        """
+        if len(questions) < 2:
+            return None
+        if any(q.kind == "claim" for q in questions):
+            return None
+        import json as _json_c4
+
+        state_lines: list[str] = []
+        seen_lines: set[str] = set()
+        qmap: dict[str, dict[str, Any]] = {}
+        names: list[str] = []
+        for i, q in enumerate(questions):
+            for ln in q.context:
+                if ln not in seen_lines:
+                    seen_lines.add(ln)
+                    state_lines.append(ln)
+            name = q.key or f"q{i + 1}"
+            while name in qmap:  # key collision — disambiguate
+                name += "_"
+            names.append(name)
+            crit = {o: q.criteria_descriptions.get(o, o)
+                    for o in q.options}
+            if q.allow_none:
+                crit[NONE_OF_THE_ABOVE] = _NONE_DESCRIPTION
+            qmap[name] = {
+                "type": "choice",
+                "instructions": q.text,
+                "criteria": crit,
+            }
+        body = {
+            "model": self.config.model,
+            "state": "\n".join(state_lines) or "(no additional context)",
+            "questions": qmap,
+        }
+        wire = _json_c4.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if self.config.api_key:
+            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        try:
+            payload = self._transport(
+                self.endpoint(), wire, headers,
+                self.config.request_timeout_seconds)
+        except TransportError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        answers = payload.get("answers")
+        if not isinstance(answers, dict):
+            return None
+        out: list[DecisionOutcome] = []
+        for q, name in zip(questions, names):
+            inner = answers.get(name, {})
+            answer, err, detail = _parse_answer(
+                inner, q.allowed_answers())
+            if err is None:
+                out.append(DecisionOutcome(
+                    ok=True, answer=answer, attempts=1, question=q))
+            else:
+                out.append(DecisionOutcome(
+                    ok=False, error=err, error_detail=detail,
+                    attempts=1, question=q))
+        return out
+
     def ask_packet(self, packet: QuestionPacket) -> PacketResult:
         """Ask every question in a packet, one per request (measured
         questions_per_request = 1), with a SHARED total-char budget.
@@ -506,6 +599,40 @@ class SystemOneClient:
         """
         results: list[DecisionOutcome] = []
         spent = 0
+        # S31-C4: the batch first — ONE wire call for the packet's
+        # questions (the docs' first-class shape; ~1% cost recovered).
+        # The per-question LOCAL guards run BEFORE any wire attempt (a
+        # locally refused question never reaches the wire and never
+        # spends — the budget law); the packet budget guards the
+        # COMBINED body; any batch-level miss (heterogeneous, oversize,
+        # transport) falls back to the per-question path — never worse
+        # than today.
+        _refusals: dict[int, DecisionOutcome] = {}
+        _sendable: list[DecisionQuestion] = []
+        for _i, _q in enumerate(packet.questions):
+            _ref = self._local_size_refusal(_q)
+            if _ref is not None:
+                _refusals[_i] = _ref
+            else:
+                _sendable.append(_q)
+        if _refusals and _sendable:
+            _sub = QuestionPacket(
+                questions=_sendable, purpose=packet.purpose,
+                max_total_chars=packet.max_total_chars)
+            _sub_res = self.ask_packet(_sub)
+            _outs = list(_sub_res.outcomes)
+            for _i in sorted(_refusals):
+                _outs.insert(_i, _refusals[_i])
+            return PacketResult(packet=packet, outcomes=_outs)
+        if not _refusals:
+            try:
+                combined = sum(q.packet_chars() for q in packet.questions)
+                if combined <= packet.max_total_chars:
+                    batched = self.ask_batch(packet.questions)
+                    if batched is not None:
+                        return PacketResult(packet=packet, outcomes=batched)
+            except Exception:  # noqa: BLE001 — batch is best-effort
+                pass
         for q in packet.questions:
             need = q.packet_chars()
             if spent + need > packet.max_total_chars:

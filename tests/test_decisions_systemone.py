@@ -466,10 +466,14 @@ def test_packet_locally_refused_question_never_touches_wire():
 
 
 def test_packet_by_key_and_ok_count():
-    t = StubTransport(payloads=[{"choice": "a"}, {"choice": "b"}])
+    # S31-C4: the packet rides ONE batched request — the stub answers
+    # both named questions in one payload (the docs' first-class shape)
+    t = StubTransport(payloads=[{"answers": {
+        "first": {"choice": "a"}, "second": {"choice": "b"}}}])
     res = _client(t).ask_packet(QuestionPacket(
         questions=[_q(key="first"), _q(key="second", options=["b", "c"])]))
     assert res.ok_count == 2
+    assert len(t.calls) == 1
     by = res.by_key()
     assert by["first"].answer.choice == "a"
     assert by["second"].answer.choice == "b"

@@ -89,6 +89,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "deterministic_preprocessor_repair",
     "deterministic_symbol_injection",
     "deterministic_block_dedup",
+    "deterministic_include_local_dedup",
     "deterministic_use_dedup",
     "deterministic_source_current_only",
     "deterministic_source_replayed_only",
@@ -151,6 +152,9 @@ PROVENANCE_LABELS: dict[str, str] = {
     "deterministic_preprocessor_repair": "deterministic preprocessor repair",
     "deterministic_symbol_injection": "deterministic symbol injection (C1)",
     "deterministic_block_dedup": "identical-block dedup (S28-206: splice echo removal)",
+    "deterministic_include_local_dedup": (
+        "include-vs-local adjudication (S30-157: the cross-file duplicate "
+        "class — the added include dropped, local definitions kept)"),
     "deterministic_use_dedup": "deterministic use-statement dedup (R2)",
     "deterministic_source_current_only": "source portfolio (current only)",
     "deterministic_source_replayed_only": "source portfolio (replayed only)",

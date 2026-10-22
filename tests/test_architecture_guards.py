@@ -255,3 +255,18 @@ def test_file_era_vote_precedes_the_phase1_fast_path():
     # and exactly one vote site in the step loop (no duplicate from the move)
     assert src.count("era_file_vote") >= 1
     assert src.count("S30-161b: the file-era evidence, computed ONCE") == 1
+
+
+def test_s31_c3_micro_prompt_sites_consult_the_investigator():
+    """S31-C3 (the registered WF oversized-path micro-prompt + the
+    micro-CEGIS site): every hand-built code site gets the investigator
+    consult — the file-level advisory brief via the S31-1 core's
+    attach_brief_advisory, budget-guarded and droppable. The context
+    merge (S30-217) and the resolver seat were already wired; these two
+    were the registered remainder."""
+    src = (SRC / "orchestrator.py").read_text()
+    # three consult sites: the context merge (S30-217) + the two micro
+    # prompts (S31-C3)
+    assert src.count("attach_brief_advisory") >= 3
+    # each micro site guards on the investigator's presence (inert law)
+    assert src.count('getattr(self, "_m15_investigator", None) is not None') >= 3

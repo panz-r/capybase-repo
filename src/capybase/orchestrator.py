@@ -21686,6 +21686,31 @@ attach_brief_advisory(prompt, _brief, _budget)
                   "as JSON: {\"edits\": [{\"search\": \"<verbatim lines from "
                   "the merged file>\", \"replace\": \"<replacement lines>\"}]}"
             )
+            # S31-C3 (the registered micro-CEGIS site): the investigator
+            # consult — the file-level advisory brief, budget-guarded and
+            # droppable; inert without an investigator, and (the helper's
+            # own no-dispatch law) without a seed unit for the path —
+            # this loop iterates stems, not units, so the consult fires
+            # only when the step's units are reachable for the path.
+            _u_mc = None
+            try:
+                for _pus in ((getattr(self, "_active_step_result", None)
+                              or type("R", (), {"units_by_path": {}})()
+                              ).units_by_path or {}).get(path, []):
+                    _u_mc = _pus
+                    break
+            except Exception:  # noqa: BLE001 — advisory lookup
+                _u_mc = None
+            if getattr(self, "_m15_investigator", None) is not None:
+                try:
+                    _brief = self._m15_merge_brief(path, _u_mc)
+                    prompt = self.merge_context_builder.core.\
+attach_brief_advisory(
+                        prompt, _brief,
+                        int(getattr(self.config.model,
+                                    "context_window", 0) or 0))
+                except Exception:  # noqa: BLE001 — advisory, never fatal
+                    pass
             try:
                 resp = self.resolution_engine.raw_complete(
                     prompt, json_mode=True,
@@ -24691,6 +24716,18 @@ attach_brief_advisory(prompt, _brief, _budget)
         _window = int(getattr(self.config.model, "context_window", 0) or 0)
         if _window > 0 and estimate_tokens(prompt) > _window * 0.9:
             return None  # even the micro prompt doesn't fit — escalate
+        # S31-C3 (the registered WF oversized-path micro-prompt site): a
+        # HAND-BUILT code site gets the investigator consult — the
+        # file-level advisory brief, budget-guarded and droppable (the
+        # S30-217 law; the S31-1 core). Inert without an investigator.
+        if getattr(self, "_m15_investigator", None) is not None:
+            try:
+                _brief = self._m15_merge_brief(
+                    getattr(u, "path", "") if u else "", u)
+                prompt = self.merge_context_builder.core.\
+attach_brief_advisory(prompt, _brief, _window)
+            except Exception:  # noqa: BLE001 — advisory, never fatal
+                pass
         try:
             resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
         except Exception:  # noqa: BLE001 - endpoint failure → escalate
