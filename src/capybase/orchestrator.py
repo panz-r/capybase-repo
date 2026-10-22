@@ -33942,6 +33942,19 @@ attach_brief_advisory(prompt, _brief, _budget)
                     "duration_s": round(
                         _time.monotonic() - _gate_started, 1),
                     "attributed_files": _attributed_paths,
+                    # S31-B1 (the pre-continue staleness observation,
+                    # detector half): a sub-50ms PASSING build gate may
+                    # have rebuilt NOTHING — the vacuous class reproduced
+                    # mechanically (a source whose mtime is not newer than
+                    # its object → make: nothing to be done, exit 0). The
+                    # known discriminant (redis-0032): 0.0s pass +
+                    # session-gate-pass = honest; the anomaly pairs with
+                    # cross-boundary disagreement. The flag turns the next
+                    # live sighting into an immediate diagnosis; it never
+                    # gates anything.
+                    "vacuous_pass_possible": bool(
+                        run.passed
+                        and (_time.monotonic() - _gate_started) < 0.05),
                 },
                 step_index=self.step,
             )
