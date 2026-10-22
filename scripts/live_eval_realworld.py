@@ -2071,6 +2071,16 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
               "regional-deletion decision fork is ON for this run "
               "(one choice question at the ambiguous arm; the accept "
               "stack stays the authority).")
+    # S31-DESIGN3: the stall frame fork — same opt-in discipline.
+    # Fail-open: every decline leaves the honest escalation unchanged;
+    # the stall_frame_probe/stall_coherence_decision events are the
+    # audit trail.
+    cfg.features.stall_frame_decision = (
+        os.environ.get("CAPYBASE_STALL_FRAME_DECISION", "") == "1")
+    if cfg.features.stall_frame_decision:
+        print("!! CAPYBASE_STALL_FRAME_DECISION=1: the stall frame fork "
+              "is ON for this run (feasibility probes; the wire only "
+              "on the both-clean tie; the gate stays the authority).")
     if cfg.features.semantic_investigation:
         print("!! CAPYBASE_SEMANTIC_INVESTIGATION=1: the M15 resolve-seat "
               "investigation is ON for this run (advisory briefs; "

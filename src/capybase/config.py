@@ -1197,6 +1197,17 @@ class FeaturesConfig(BaseModel):
     # the arm — _accept_empty_side_winner + the ship gate stay the
     # acceptance authority (decisions are evidence, never authority).
     empty_side_decision: bool = False
+    # S31-DESIGN3 (T1-T3): the stall frame fork — when the pre-continue
+    # build fails with compiler authority and the repair loop cannot
+    # clear it, TWO pristine-side feasibility probes (write the side's
+    # whole file, run the same gate, restore) decide: exactly one
+    # clean frame is taken DETERMINISTICALLY (no wire); BOTH clean is
+    # the semantic tie, and only there does ONE SystemOne choice
+    # question arbitrate which frame governs. Default OFF. Fail-open
+    # by construction: every decline (neither feasible, abstention,
+    # endpoint down, multi-file attribution) leaves the honest
+    # escalation byte-identical; the gate stays the authority.
+    stall_frame_decision: bool = False
     # RAG experience replay (few-shot retrieval from past accepted merges).
     # Default ON (sprint-21 golden path); retrieval is inert until the
     # store holds min_examples_for_retrieval examples. Single gate: the old

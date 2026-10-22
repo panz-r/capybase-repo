@@ -17101,6 +17101,16 @@ class Orchestrator:
                     # when the same gate genuinely passes, so it can
                     # never weaken the required policy.
                     test_ok = True
+                elif (getattr(self.config.features,
+                              "stall_frame_decision", False)
+                      and self._try_stall_frame_fork(result)):
+                    # S31-DESIGN3: the stall frame fork — feasibility
+                    # probes + (only on the both-clean tie) ONE intent
+                    # question. Returns True only when the SAME gate
+                    # genuinely passes on the taken frame (the
+                    # micro-CEGIS contract); every decline falls to the
+                    # honest escalation below, unchanged.
+                    test_ok = True
                 else:
                     result.escalated = True
                     result.reason = (
@@ -21815,6 +21825,373 @@ attach_brief_advisory(prompt, _brief, _budget)
         if not ts:
             return {}, ""
         return ts[0], ts[1]
+
+    _STALL_FRAME_CURRENT = "govern_current_frame"
+    _STALL_FRAME_REPLAYED = "govern_replayed_frame"
+
+    def _stall_stage_sides(self, path):
+        """The attributed file's pristine stage texts (the probe inputs)."""
+        try:
+            sides, _base = _true_stage_sides(self.git, path)
+            return sides
+        except Exception:  # noqa: BLE001 — unreadable stages decline
+            return None
+
+    def _stall_attributed_path(self, result):
+        """The SINGLE merged file the failed gate's errors attribute to.
+
+        v1.1 (the live run's find): the journaled gcc diagnostics carry
+        no ``error:`` token, so the location parser returns nothing,
+        AND the specimen's errors point at a NON-merged downstream
+        file (json_object.c's struct errors surface the wrong
+        convention merged into json_util.c). Fallback: when nothing
+        parses/maps, a step with EXACTLY ONE merged path arms on it —
+        the errors are downstream of the single merged file, and the
+        feasibility probes are the safety (neither frame clears them
+        -> decline). Multi-file or unattributable -> None.
+        """
+        try:
+            merged_paths = list(getattr(result, "units_by_path", {}) or {})
+            if not merged_paths:
+                return None
+            if len(merged_paths) == 1:
+                # the parse/map attempt first (a positive attribution
+                # is still preferred when it exists); a single-path
+                # step needs no attribution to be unambiguous
+                return merged_paths[0]
+            from capybase.verification import _parse_cc_error_location
+            errors = (list(getattr(self, "_last_gate_new_diagnostics",
+                                   None) or [])
+                      or list(getattr(self, "_last_attributed_merge_errors",
+                                      []) or []))
+            paths = set()
+            for ln in errors:
+                stem, _ = _parse_cc_error_location(ln)
+                if not stem:
+                    continue
+                p = self._micro_path_for_stem(merged_paths, stem)
+                if p:
+                    paths.add(p)
+            if len(paths) == 1:
+                return paths.pop()
+        except Exception:  # noqa: BLE001 — attribution is best-effort
+            return None
+        return None
+
+    def _try_stall_frame_fork(self, result) -> bool:
+        """S31-DESIGN3 (T1-T3): the stall frame fork.
+
+        At the compiler-authority seam (micro-CEGIS and the causal
+        repair both declined), TWO pristine-side feasibility probes
+        decide: write the side's whole stage file, run the SAME gate,
+        restore. Exactly one clean frame is taken DETERMINISTICALLY;
+        BOTH clean is the semantic tie and only there does ONE
+        SystemOne choice question arbitrate which frame governs (the
+        empty_side lesson generalized: the gate decides feasibility,
+        the model decides intent, the escalation bounds everything).
+
+        THE CONTRACT: True only when the same gate genuinely passes on
+        the taken frame (the probe already proved it; the take re-gates
+        via the micro-CEGIS staging doctrine so ``rebase --continue``
+        commits the taken frame). Every decline (neither feasible,
+        abstention, endpoint down, multi-file attribution, unreadable
+        stages) returns False and the honest escalation fires
+        byte-identically. The probes restore the buffer around every
+        write; an infra-errored probe reads as NOT-PROVEN.
+        """
+        if not getattr(self.config.features, "stall_frame_decision",
+                       False):
+            return False
+
+        def _decline(outcome: str) -> bool:
+            # the live run's find: the early gates declined SILENTLY —
+            # three stalls, zero events, no way to tell why. Every
+            # decline now names itself.
+            self.journal.emit(
+                "stall_coherence_decision",
+                {"phase": "gate", "outcome": outcome},
+                step_index=self.step)
+            return False
+
+        path = self._stall_attributed_path(result)
+        if path is None:
+            return _decline("declined_attribution")
+        latch = getattr(self, "_stall_frame_used", None)
+        if latch is None:
+            latch = self._stall_frame_used = set()
+        key = (self.step, path)
+        if key in latch:
+            return _decline("declined_latch")
+        latch.add(key)
+
+        sides = self._stall_stage_sides(path)
+        if not sides:
+            return _decline("declined_stages")
+        cur_text = sides.get("current") or ""
+        rep_text = sides.get("replayed") or ""
+        if not cur_text.strip() or not rep_text.strip():
+            return _decline("declined_empty_side")
+        merged_paths = list(getattr(result, "units_by_path", {}) or {})
+        file_p = Path(self.git.repo) / path
+        try:
+            snapshot = file_p.read_text(encoding="utf-8",
+                                        errors="replace")
+        except OSError:
+            return _decline("declined_unreadable_buffer")
+
+        def _write_and_gate(text: str) -> bool:
+            file_p.write_text(text, encoding="utf-8")
+            try:
+                return bool(self._micro_re_gate(result))
+            except Exception:  # noqa: BLE001 — a broken gate is not-proven
+                return False
+
+        def _restore():
+            try:
+                file_p.write_text(snapshot, encoding="utf-8")
+            except OSError:
+                pass
+
+        # T1: the feasibility probes — both sides, both restored; the
+        # pair is journaled at EVERY armed stall (the split census).
+        import time as _st_t
+        probes: dict[str, bool] = {}
+        for side, text in (("current", cur_text), ("replayed", rep_text)):
+            _t0 = _st_t.monotonic()
+            ok = _write_and_gate(text)
+            _restore()
+            probes[side] = ok
+            self.journal.emit(
+                "stall_frame_probe",
+                {"side": side, "passed": ok,
+                 "duration_s": round(_st_t.monotonic() - _t0, 1)},
+                step_index=self.step, path=path)
+
+        def _evidence() -> dict:
+            import difflib as _dl
+            _n = lambda t: {" ".join(l.split())
+                            for l in (t or "").splitlines() if l.strip()}
+            cur_l, rep_l = _n(cur_text), _n(rep_text)
+            era = ((getattr(self, "_step_file_era", None) or {})
+                   .get(path))
+            obls = None
+            try:
+                units = (getattr(result, "units_by_path", {})
+                         or {}).get(path) or []
+                if units:
+                    obls = self._future_obligations_for(units[0])
+            except Exception:  # noqa: BLE001 — advisory
+                obls = None
+            subject = ""
+            try:
+                _msg = Path(str(self.git.repo)) / ".git" / \
+                    "rebase-merge" / "message"
+                if _msg.is_file():
+                    for _ln in _msg.read_text(
+                            encoding="utf-8", errors="replace").splitlines():
+                        if _ln.strip():
+                            subject = _ln.strip()[:120]
+                            break
+            except Exception:  # noqa: BLE001 — advisory
+                subject = ""
+            return {
+                "cur_lines": len(cur_text.splitlines()),
+                "rep_lines": len(rep_text.splitlines()),
+                "uniq_cur": len(cur_l - rep_l),
+                "uniq_rep": len(rep_l - cur_l),
+                "regions": len((getattr(result, "units_by_path", {})
+                                or {}).get(path) or []),
+                "other_files": max(0, len(merged_paths) - 1),
+                "era": era, "obls": obls, "subject": subject,
+            }
+
+        def _take(side: str) -> bool:
+            """Write the frame + re-gate (the micro-CEGIS staging
+            doctrine: the taken path joins _micro_patched_paths so the
+            continue commits IT); restore on any failure."""
+            text = cur_text if side == "current" else rep_text
+            if getattr(self, "_micro_patched_paths", None) is None:
+                self._micro_patched_paths = []
+            self._micro_patched_paths.append(path)
+            if not _write_and_gate(text):
+                _restore()
+                return False
+            return True
+
+        # T2: the deterministic path — exactly one clean frame.
+        if probes["current"] != probes["replayed"]:
+            side = ("current" if probes["current"] else "replayed")
+            if _take(side):
+                self.journal.emit(
+                    "stall_coherence_decision",
+                    {"phase": "deterministic",
+                     "outcome": f"frame_{side}", **probes},
+                    step_index=self.step, path=path)
+                return True
+            self.journal.emit(
+                "stall_coherence_decision",
+                {"phase": "deterministic", "outcome": "regate_failed",
+                 **probes},
+                step_index=self.step, path=path)
+            return False
+
+        # Neither feasible: the escalation stands (no wire).
+        if not (probes["current"] and probes["replayed"]):
+            self.journal.emit(
+                "stall_coherence_decision",
+                {"phase": "probe", "outcome": "neither_feasible",
+                 **probes},
+                step_index=self.step, path=path)
+            return False
+
+        # T3: the tie wire — BOTH frames probed clean; the build cannot
+        # choose; the choice is intent.
+        ev = _evidence()
+        cur_opt = self._STALL_FRAME_CURRENT
+        rep_opt = self._STALL_FRAME_REPLAYED
+        chosen = None
+        outcome = None
+        wire_error = None
+        question = None
+        try:
+            from capybase.decisions import (
+                DecisionQuestion, ask_question, build_client)
+            state = [
+                "fork: a merged file failed its build after the repair "
+                "loop could not clear it; both sides' whole files "
+                "build clean against this tree",
+                f"file: {path}; conflict regions: {ev['regions']}",
+                "sides: the replayed side is the commit being applied "
+                "(the work the rebase is replaying); the current side "
+                "is the upstream target it is being applied onto",
+                f"the current frame: {ev['cur_lines']} lines, build "
+                f"probed clean; the replayed frame: {ev['rep_lines']} "
+                f"lines, build probed clean",
+                f"taking current keeps {ev['uniq_cur']} lines only "
+                f"current's file has and drops {ev['uniq_rep']} lines "
+                f"only replayed's file has; taking replayed is the "
+                f"mirror",
+                f"this step also merged {ev['other_files']} other files",
+            ]
+            if ev["era"]:
+                _e = ev["era"]
+                state.append(
+                    f"era vote (file-level): winner={_e.get('vote')}; "
+                    f"current-era hits {_e.get('cur_hits')}, "
+                    f"replayed-era hits {_e.get('rep_hits')}; current "
+                    f"churn {_e.get('cur_churn')} lines, replayed "
+                    f"churn {_e.get('rep_churn')} lines")
+            else:
+                state.append(
+                    "era vote (file-level): none (no decisive era "
+                    "signal)")
+            _req = (ev["obls"].required_symbols
+                    if ev["obls"] is not None else set())
+            state.append(
+                "future obligations naming symbols in this file: "
+                f"{len(_req)}" + (f" ({', '.join(sorted(_req))[:120]})"
+                                  if _req else ""))
+            if ev["subject"]:
+                state.append(f"applied commit subject: {ev['subject']}")
+            question = DecisionQuestion(
+                text=(
+                    "A rebase's merged file failed its build and the "
+                    "repair loop could not clear it. Both sides' whole "
+                    "files build clean individually — the build cannot "
+                    "choose between them; the choice is intent. Choose "
+                    "which side's whole file governs this file. Judge "
+                    "from the state: what each frame keeps and drops, "
+                    "the era evidence, whether later work depends on "
+                    "either frame's content, the applied commit's "
+                    "stated intent, and what else this step merged. If "
+                    "the right resolution requires genuinely merging "
+                    "the two sides' changes rather than taking either "
+                    "whole file, answer NONE_OF_THE_ABOVE — a merge is "
+                    "not expressible at this fork; the human owns it."),
+                options=[cur_opt, rep_opt],
+                criteria_descriptions={
+                    cur_opt: (
+                        f"Write the current side's whole file "
+                        f"({ev['cur_lines']} lines) as this file's "
+                        f"resolution — every change the applied commit "
+                        f"made to this file ({ev['uniq_rep']} unique "
+                        f"lines) is dropped. This frame's build was "
+                        f"probed clean moments ago; the same gate "
+                        f"re-judges immediately after the take; on any "
+                        f"failure the pre-fork buffer is restored and "
+                        f"the conflict escalates to the human exactly "
+                        f"as now."),
+                    rep_opt: (
+                        f"Write the replayed side's whole file "
+                        f"({ev['rep_lines']} lines) as this file's "
+                        f"resolution — every change the upstream target "
+                        f"made to this file ({ev['uniq_cur']} unique "
+                        f"lines) is dropped. This frame's build was "
+                        f"probed clean moments ago; the same gate "
+                        f"re-judges immediately after the take; on any "
+                        f"failure the pre-fork buffer is restored and "
+                        f"the conflict escalates to the human exactly "
+                        f"as now."),
+                },
+                context=state,
+                allow_none=True,
+                key="stall_frame_fork",
+            )
+            client = getattr(self, "_stall_frame_client", None)
+            if client is None:
+                client = self._stall_frame_client = build_client(
+                    getattr(self.config, "systemone", None))
+            out = ask_question(client, question, unit_key=f"{path}:stall")
+            if (out is not None and out.ok and out.answer is not None
+                    and out.answer.choice in question.allowed_answers()):
+                chosen = out.answer.choice
+            elif out is not None:
+                wire_error = out.error or "malformed_answer"
+        except Exception as _sf:  # noqa: BLE001 — never break the skip
+            wire_error = f"{type(_sf).__name__}"
+
+        _common = {
+            "phase": "tie", **probes,
+            "uniq_cur": ev["uniq_cur"], "uniq_rep": ev["uniq_rep"],
+            "era_vote": (ev["era"] or {}).get("vote"),
+            "obligations": (len(ev["obls"].required_symbols)
+                            if ev["obls"] is not None else 0),
+            "commit_subject": ev["subject"],
+        }
+        if chosen == cur_opt:
+            if _take("current"):
+                self.journal.emit(
+                    "stall_coherence_decision",
+                    {"outcome": "frame_current", "chosen": chosen,
+                     **_common},
+                    step_index=self.step, path=path)
+                return True
+            self.journal.emit(
+                "stall_coherence_decision",
+                {"outcome": "frame_current", "chosen": chosen,
+                 "regate_failed": True, **_common},
+                step_index=self.step, path=path)
+            return False
+        if chosen == rep_opt:
+            if _take("replayed"):
+                self.journal.emit(
+                    "stall_coherence_decision",
+                    {"outcome": "frame_replayed", "chosen": chosen,
+                     **_common},
+                    step_index=self.step, path=path)
+                return True
+            self.journal.emit(
+                "stall_coherence_decision",
+                {"outcome": "frame_replayed", "chosen": chosen,
+                 "regate_failed": True, **_common},
+                step_index=self.step, path=path)
+            return False
+        self.journal.emit(
+            "stall_coherence_decision",
+            {"outcome": ("abstained" if chosen else "unavailable"),
+             "chosen": chosen, "wire_error": wire_error, **_common},
+            step_index=self.step, path=path)
+        return False
 
     def _try_micro_cegis(self, result) -> bool:
         """Sprint-20 S20.6: bounded micro-repair before a compiler-authority
