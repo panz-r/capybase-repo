@@ -119,6 +119,15 @@ def main() -> int:
             fork = (kind == "modified" and best_j is not None
                     and best_j >= 0.6)
             disp, share = _disposition(survivor, oracle)
+            # FU-1 (S31-IMPROVE-R): the REAL per-region changed lines
+            # (both directions, the fork's own measure) — β3's honest
+            # window-fit gate and the shape guards' boundary re-check.
+            import difflib as _dl
+            _mm = _dl.SequenceMatcher(
+                None, bt.splitlines(), survivor.splitlines())
+            changed = sum((i2 - i1) + (j2 - j1)
+                          for tag, i1, i2, j1, j2 in _mm.get_opcodes()
+                          if tag != "equal")
             rows.append({
                 "case": case.get("id", f.stem), "dataset": case.get("dataset"),
                 "language": case.get("language"),
@@ -126,6 +135,7 @@ def main() -> int:
                 "kind": kind, "best_j": round(best_j or 0.0, 3),
                 "base_lines": len(bt.splitlines()),
                 "survivor_lines": len(survivor.splitlines()),
+                "changed_lines": changed,
                 "fork": fork, "oracle": disp, "survivor_share": round(share, 3),
             })
 
