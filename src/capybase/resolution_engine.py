@@ -348,7 +348,39 @@ def _prompt_sides(unit: ConflictUnit) -> tuple[str, str, str]:
                 base = "(base file too large for local context; omitted — resolve from current/replayed sides)"
     if _MASK_DEFERRED_COMMENTS:
         cur, base, rep = _mask_sides_deferred(unit, cur, base, rep)
+    # S31T4-IMPROVE β3 (FU-1: 6 of 16 over-window fork rows fit, ALL
+    # oracle=deleted): the ONE-SIDE-EMPTY class carries the base
+    # ~TWICE — the survivor IS the base plus its edits, so the full
+    # three-sided embed spends the window on near-duplicate text.
+    # Render the base AS A DIFF against the survivor instead —
+    # information-lossless by construction (base = survivor − diff),
+    # the splice contract untouched (base is informational input
+    # only). Applied when one side is empty, the base is substantial,
+    # and the diff is strictly SMALLER (the win condition); every
+    # other shape byte-identical.
+    if (not cur.strip()) != (not rep.strip()):
+        survivor = rep if not cur.strip() else cur
+        side_name = "REPLAYED" if not cur.strip() else "CURRENT"
+        if len(base) > 2_000:
+            base = _base_as_delta(base, survivor, side_name)
     return cur, base, rep
+
+
+def _base_as_delta(base: str, survivor: str, side_name: str) -> str:
+    """β3's renderer: the base as a unified diff against the survivor
+    (annotated so the model knows what it is reading and that the
+    base is derivable). Falls back to the full base when the diff is
+    NOT smaller (the lossless-but-pointless shape)."""
+    import difflib as _dl
+    diff = list(_dl.unified_diff(
+        base.splitlines(), survivor.splitlines(),
+        fromfile="BASE", tofile=side_name, lineterm=""))
+    if not diff or sum(len(l) + 1 for l in diff) >= len(base):
+        return base
+    return (
+        f"BASE, rendered as a diff against the {side_name} side "
+        "(the base is that side's text MINUS this diff):\n"
+        + "\n".join(diff))
 
 
 #: Module-level toggle for deferred-comment masking in the prompt. Mirrors the
