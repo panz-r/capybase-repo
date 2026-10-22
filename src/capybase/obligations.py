@@ -185,11 +185,23 @@ def obligations_satisfied(
     present = {ln.strip() for ln in resolved_lines if ln.strip()}
     dropped: list[str] = []
 
+    # S31-A4 (the S30-146-era review, decided): LINE NOISE is never a
+    # load-bearing obligation. A side whose diff adds only punctuation/
+    # brace lines (`}`, `);`, blanks) records them as obligations, and a
+    # restructured resolution that places its braces differently then
+    # trips the strict-mode veto on "dropped a side obligation" — noise
+    # presented as load-bearing. A line with NO identifier character
+    # carries no obligation; the counts stay visible in the prompt block
+    # (telemetry), only the satisfied-check excludes them.
+    import re as _re_noise
+    _has_ident = _re_noise.compile(r"[A-Za-z0-9_]")
+
     for label, side in (("CURRENT", obligations.current), ("REPLAYED", obligations.replayed)):
         # ADDED content: a whole new line the side introduced must appear in the
         # resolution (a relocated-but-present line still satisfies it).
         for ln in side.added:
-            if ln.strip() and ln.strip() not in present:
+            if (ln.strip() and ln.strip() not in present
+                    and _has_ident.search(ln)):
                 dropped.append(f"{label} added: {_trunc(ln)}")
         # CHANGED content: a base line the side edited must NOT still be the old
         # base line in the resolution (that would mean the edit was silently
@@ -198,9 +210,12 @@ def obligations_satisfied(
         # synthesis of both edits (neither side's exact line), and that synthesis
         # is correct as long as it didn't revert to base. This catches the
         # failure mode the token-set heuristics miss (a modification reverted)
-        # without penalizing a valid combined merge.
+        # without penalizing a valid combined merge. A pair where NEITHER
+        # side carries an identifier is the same line-noise class.
         for old, new in side.changed:
-            if old.strip() and old.strip() in present and new.strip() not in present:
+            if (old.strip() and old.strip() in present
+                    and new.strip() not in present
+                    and (_has_ident.search(old) or _has_ident.search(new))):
                 dropped.append(f"{label} changed (reverted to base): {_trunc(old)} -> {_trunc(new)}")
 
     return (not dropped, dropped)

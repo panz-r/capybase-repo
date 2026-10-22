@@ -238,3 +238,20 @@ class TestCrossLanguageAlgebra:
         for codec in (ManifestArrayCodec(), AttributeCodec()):
             result = self._run(codec, None, [])
             assert result is not None  # graceful, not a crash
+
+
+def test_file_era_vote_precedes_the_phase1_fast_path():
+    """S31-A2 (the S30-167b note's fix): the file-era vote's site sits
+    BEFORE the Phase-1 fast path in the step loop — a fast-pathed file
+    used to skip the vote entirely (no era_file_vote row, no
+    _step_file_era entry, no era note, no era-aware promotion). The
+    ordering IS the fix; this guard keeps it."""
+    src = (SRC / "orchestrator.py").read_text()
+    vote = src.index("S30-161b: the file-era evidence, computed ONCE per path")
+    fast = src.index("# Phase-1 whole-file fast path (wholesale-rewrite files)")
+    assert vote < fast, (
+        "the file-era vote must be computed before the Phase-1 fast path "
+        "pre-empts its site (S31-A2)")
+    # and exactly one vote site in the step loop (no duplicate from the move)
+    assert src.count("era_file_vote") >= 1
+    assert src.count("S30-161b: the file-era evidence, computed ONCE") == 1

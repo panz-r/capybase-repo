@@ -5083,10 +5083,18 @@ def main():
                 return _trow
             # Worker finished — safe to clean up the temp dir now.
             shutil.rmtree(_td, ignore_errors=True)
-            return _holder[0] if _holder else CaseResult(
+            if _holder:
+                return _holder[0]
+            # S31-A1 (the runner-0.0s observation's unstamped tail): the
+            # no-result fallback returned a fresh row with the default
+            # elapsed=0.0 — the S28-169 timeout fix's sibling path, with
+            # the same blindness. The real wall clock rides the row.
+            _frow = CaseResult(
                 id=case.id, language=case.language, dataset=case.dataset,
                 escalated=True, conflict_region_count=case.marker_original.count("<<<<<<<"),
                 reason="worker produced no result")
+            _frow.elapsed = time.time() - _case_t0
+            return _frow
 
         def _verdict_for(res: CaseResult) -> str:
             """Delegate to the module-level chain (kept as a closure for the

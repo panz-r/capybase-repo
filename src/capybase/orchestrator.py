@@ -17604,6 +17604,32 @@ attach_brief_advisory(prompt, _brief, _budget)
                         "move_edit_candidate",
                         {"candidates": _me["candidates"]},
                         step_index=self.step, path=path)
+            # S30-161b: the file-era evidence, computed ONCE per path
+            # BEFORE any unit resolves — and (S31-A2, the S30-167b note's
+            # fix) BEFORE the Phase-1 fast path: a fast-pathed file used
+            # to skip the vote's site entirely (no era_file_vote row, no
+            # _step_file_era entry, no era note, no era-aware promotion).
+            # The auto-merged majority's API era plus the file-level churn
+            # pair; the source portfolio's near-tie consult reads it (the
+            # cache lives one step; advisory only).
+            try:
+                _fe = getattr(self, "_step_file_era", None)
+                if _fe is None:
+                    _fe = self._step_file_era = {}
+                if path not in _fe and units:
+                    _evd = _file_era_evidence(self.git, path, units)
+                    if _evd is not None:
+                        _fe[path] = _evd
+                        self.journal.emit(
+                            "era_file_vote",
+                            {"path": path, "vote": _evd["vote"],
+                             "cur_hits": _evd["cur_hits"],
+                             "rep_hits": _evd["rep_hits"],
+                             "cur_churn": round(_evd["cur_churn"], 1),
+                             "rep_churn": round(_evd["rep_churn"], 1)},
+                            step_index=self.step, path=path)
+            except Exception:  # noqa: BLE001 — S28-372: advisory telemetry
+                pass
             # Phase-1 whole-file fast path (wholesale-rewrite files): when
             # the full-file context says one side rewrote the file, take
             # that side's pristine stage file BEFORE the per-unit cascade —
@@ -17669,28 +17695,6 @@ attach_brief_advisory(prompt, _brief, _budget)
             # (not accepted) so the retry-relaxation can check "is this the
             # ONLY failing unit?" before granting an extra retry.
             self._file_failing_unit_count = 0
-            # S30-161b: the file-era evidence, computed ONCE per path before
-            # any unit resolves — the auto-merged majority's API era plus
-            # the file-level churn pair. The source portfolio's near-tie
-            # consult reads it (the cache lives one step; advisory only).
-            try:
-                _fe = getattr(self, "_step_file_era", None)
-                if _fe is None:
-                    _fe = self._step_file_era = {}
-                if path not in _fe and units:
-                    _evd = _file_era_evidence(self.git, path, units)
-                    if _evd is not None:
-                        _fe[path] = _evd
-                        self.journal.emit(
-                            "era_file_vote",
-                            {"path": path, "vote": _evd["vote"],
-                             "cur_hits": _evd["cur_hits"],
-                             "rep_hits": _evd["rep_hits"],
-                             "cur_churn": round(_evd["cur_churn"], 1),
-                             "rep_churn": round(_evd["rep_churn"], 1)},
-                            step_index=self.step, path=path)
-            except Exception:  # noqa: BLE001 — S28-372: advisory telemetry
-                pass
             for unit in units:
                 # M10-1: the step stashes the bracket reads (set
                 # once — the first file's loop initializes them)

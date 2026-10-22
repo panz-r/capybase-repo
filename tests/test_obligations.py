@@ -245,3 +245,48 @@ def test_prompt_side_intent_block_includes_obligations():
     block = _side_intent_block(unit)
     assert "must preserve" in block
     assert "scheduler" in block and "reloader" in block
+
+
+# ---------------------------------------------------------------------------
+# S31-A4: LINE NOISE is never a load-bearing obligation
+# ---------------------------------------------------------------------------
+
+def test_s31_a4_line_noise_never_trips_the_obligation_check():
+    """The S30-146-era review, decided: a side whose diff adds only
+    brace/punctuation lines (`}`, `);`, blanks) must not trip the
+    satisfied-check — a restructured resolution places braces differently
+    and the strict-mode veto fired on noise ('added }' as a dropped side
+    obligation). Identifier-bearing lines stay fully load-bearing."""
+    from capybase.obligations import Obligations, SideObligations, obligations_satisfied
+
+    # noise-only additions: never dropped
+    noise = Obligations(
+        current=SideObligations(added=["}", ");", "", "{"], changed=[],
+                                removed=[]),
+        replayed=SideObligations(added=[], changed=[], removed=[]))
+    ok, dropped = obligations_satisfied(noise, "int x;\n")
+    assert ok and dropped == []
+
+    # a noise-only CHANGED pair (brace move): never dropped
+    noise2 = Obligations(
+        current=SideObligations(added=[], changed=[("}", ");")], removed=[]),
+        replayed=SideObligations(added=[], changed=[], removed=[]))
+    ok2, dropped2 = obligations_satisfied(noise2, "int x;\n")
+    assert ok2 and dropped2 == []
+
+    # identifier-bearing additions: STILL load-bearing (the real veto)
+    real = Obligations(
+        current=SideObligations(added=["  return cache_lookup(key);"],
+                                changed=[], removed=[]),
+        replayed=SideObligations(added=[], changed=[], removed=[]))
+    ok3, dropped3 = obligations_satisfied(real, "int x;\n")
+    assert not ok3 and any("cache_lookup" in d for d in dropped3)
+
+    # an identifier-bearing changed line reverted to base: still flagged
+    real2 = Obligations(
+        current=SideObligations(
+            added=[], changed=[("int a = old();", "int a = new();")],
+            removed=[]),
+        replayed=SideObligations(added=[], changed=[], removed=[]))
+    ok4, dropped4 = obligations_satisfied(real2, "int a = old();\n")
+    assert not ok4 and any("reverted to base" in d for d in dropped4)

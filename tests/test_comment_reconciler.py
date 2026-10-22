@@ -821,3 +821,53 @@ def test_prompt_seals_repo_text_and_redacts_markers():
     assert "fn foo()" in prompt
     assert "You are reconciling comments" in prompt
     assert "preserve_verbatim" in prompt
+
+
+# ---------------------------------------------------------------------------
+# S31-A3: the reconciliation prompt's size cap (the 28.5K HTTP-400 site)
+# ---------------------------------------------------------------------------
+
+def test_s31_a3_oversized_comment_prompt_windows_to_the_frontier():
+    """The zenodo-0037 class: the resolved file at 28.5K chars drew HTTP
+    400 outright. Above COMMENT_RECONCILE_CHAR_CAP the file rides
+    WINDOWED to the comment frontier (anchors ±K, untouched runs elided
+    with line ranges); small files stay byte-identical."""
+    from capybase.comment_reconciler import (
+        COMMENT_RECONCILE_CHAR_CAP, build_comment_reconcile_prompt,
+        _window_resolved_text)
+    from capybase.adapters.comment_classifier import CommentClass
+    from capybase.comment_reconciler import LedgerEntry
+
+    def _entry(text):
+        return LedgerEntry(
+            lineage_id="LC1", version="base", text=text,
+            cls=CommentClass.DEFERRED, start=0, end=len(text))
+
+    big = "\n".join(
+        [f"int important_function_{i}(int arg_a, int arg_b) {{ return arg_a + {i}; }}"
+         for i in range(200)]
+        + ["// the frontier comment lives here"]
+        + [f"int important_function_{i}(int arg_a, int arg_b) {{ return arg_a + {i}; }}"
+         for i in range(200, 600)])
+    assert len(big) > COMMENT_RECONCILE_CHAR_CAP
+    frontier = [_entry(text="the frontier comment lives here")]
+    p = build_comment_reconcile_prompt(
+        frontier, big, base=big, current=big, replayed=big, lang="cpp")
+    assert len(p) < COMMENT_RECONCILE_CHAR_CAP, len(p)
+    assert "lines elided" in p
+    assert "the frontier comment lives here" in p   # the frontier rides
+
+    # small file: byte-identical to the uncapped shape (no elision text)
+    small = "int a;\n// note\nint b;\n"
+    p2 = build_comment_reconcile_prompt(
+        [_entry(text="note")], small, base=small, current=small,
+        replayed=small, lang="cpp")
+    assert "lines elided" not in p2
+    assert small in p2
+
+    # the pure window: anchors kept ±K, others elided, order preserved
+    w = _window_resolved_text(big, ["the frontier comment lives here"])
+    assert "the frontier comment lives here" in w
+    assert "code line 599" not in w and "code line 3" not in w
+    # no-anchor and everything-anchor degeneracies return the full text
+    assert _window_resolved_text(big, ["zzz-no-such-comment"]) == big
