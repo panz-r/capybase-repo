@@ -617,3 +617,15 @@ def test_s31_d2_conflict_content_metrics():
     # degenerate: no side content; an all-scaffold output reads 0.0
     assert conflict_union_presence("x\n", "x\n") is None
     assert conflict_excess_share("x\n", "x\n") == 0.0
+    # THE REVIEW CATCH (the concatenation bug): a line BOTH sides carry
+    # is ONE union occurrence (per-line MAX, never the sum) — an output
+    # holding it once earns FULL credit
+    mk_shared = ("<<<<<<< A\n"
+                 "shared();\n"
+                 "x();\n"
+                 "=======\n"
+                 "shared();\n"
+                 "y();\n"
+                 ">>>>>>> B\n")
+    assert conflict_union_presence(
+        mk_shared, "shared();\nx();\ny();\n") == 1.0

@@ -1740,7 +1740,26 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
     _git(repo, "checkout", "-q", "-b", "replayed")
     (repo / case.path).write_text(case.replayed)
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "replayed")
+    # S31-DESIGN-R3: stamp the synthetic commit with the MINED original
+    # subject (merge_sha^2 in the crate source) instead of the constant
+    # "replayed" — a human rebasing sees the applied commit's subject
+    # (git's "applying:" line, .git/rebase-merge/message), and the
+    # fork's decision state reads the same; the constant carried zero
+    # signal. Best-effort: unmineable -> the legacy constant.
+    _subj = "replayed"
+    try:
+        _ms = getattr(case, "merge_sha", "") or ""
+        if _ms and crate_source is not None:
+            _q = _sp.run(["git", "-C", str(crate_source), "log",
+                          "--format=%s", "-1", f"{_ms}^2"],
+                         capture_output=True, text=True)
+            if _q.returncode == 0:
+                _first = (_q.stdout or "").strip().splitlines()
+                if _first and _first[0].strip():
+                    _subj = _first[0].strip()[:200]
+    except Exception:  # noqa: BLE001 — subject is best-effort
+        pass
+    _git(repo, "commit", "-q", "-m", _subj)
     # Drive the rebase onto current; expect a conflict.
     _git(repo, "checkout", "-q", "replayed")
     r = _git(repo, "rebase", "current", check=False)
@@ -2041,6 +2060,17 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # the `semantic_investigation` journal event is the audit trail.
     cfg.features.semantic_investigation = (
         os.environ.get("CAPYBASE_SEMANTIC_INVESTIGATION", "") == "1")
+    # S31-DESIGN: the empty_side regional-deletion decision fork —
+    # same opt-in discipline. Fail-open: with no systemone endpoint
+    # (or a refusal/abstention) the arm's honest skip is byte-identical;
+    # the `empty_side_decision` journal event is the audit trail.
+    cfg.features.empty_side_decision = (
+        os.environ.get("CAPYBASE_EMPTY_SIDE_DECISION", "") == "1")
+    if cfg.features.empty_side_decision:
+        print("!! CAPYBASE_EMPTY_SIDE_DECISION=1: the empty_side "
+              "regional-deletion decision fork is ON for this run "
+              "(one choice question at the ambiguous arm; the accept "
+              "stack stays the authority).")
     if cfg.features.semantic_investigation:
         print("!! CAPYBASE_SEMANTIC_INVESTIGATION=1: the M15 resolve-seat "
               "investigation is ON for this run (advisory briefs; "
@@ -4539,15 +4569,21 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 case.marker_original, content)
             res.scaffold_share_full = _scaffold_presence_fullfile(
                 case.marker_original, content)
+        except Exception:  # noqa: BLE001 — the stamp never breaks scoring
+            res.scaffold_share = None
+            res.scaffold_share_full = None
+        # S31-D2 (review: its OWN guard — a conflict-metric failure must
+        # never blank the scaffold stamps beside it)
+        try:
             from capybase.merge_intent import (
                 conflict_excess_share, conflict_union_presence)
             res.conflict_union_presence = conflict_union_presence(
                 case.marker_original, content)
             res.conflict_excess_share = conflict_excess_share(
                 case.marker_original, content)
-        except Exception:  # noqa: BLE001 — the stamp never breaks scoring
-            res.scaffold_share = None
-            res.scaffold_share_full = None
+        except Exception:  # noqa: BLE001 — advisory, never breaks scoring
+            res.conflict_union_presence = None
+            res.conflict_excess_share = None
     # S28-167: order-sensitive secondary metrics (EVAL ONLY — never a
     # gate). Recorded on every row; the harvest cross-tabs sim-high /
     # order-low PASS rows as the reorder-audit population and reads the

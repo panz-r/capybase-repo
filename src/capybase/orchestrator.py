@@ -9428,6 +9428,10 @@ class Orchestrator:
         # 216-line JSON rewrite: 0.26 — emptying it regressed PASS->NEAR).
         _unit_other = _toks(other_block)
         best_j = None
+        # S31-DESIGN: the fork's state needs the MATCHED region's base
+        # and survivor texts (the counts ride the decision packet);
+        # captured alongside the score the loop already computes.
+        best_blk_base = best_blk_other = ""
         for blk in diff3_blocks:
             blk_other = blk.replayed_text if deleting_is_current else blk.current_text
             bt = _toks(blk_other)
@@ -9437,7 +9441,10 @@ class Orchestrator:
                 continue  # not this unit's region
             r = _toks(blk.base_text)
             j = (len(bt & r) / len(bt | r)) if (bt | r) else 1.0
-            best_j = j if best_j is None else max(best_j, j)
+            if best_j is None or j > best_j:
+                best_j = j
+                best_blk_base = blk.base_text or ""
+                best_blk_other = blk_other or ""
         # Absorbed-side check (s27-59, duckdb-0013's
         # generate_extensions_function.py): the non-empty side's text may
         # ALREADY exist verbatim in the pristine region outside the marker
@@ -9530,13 +9537,307 @@ class Orchestrator:
             winner = other_block or ""
             why = "insertion conflict (empty side incidental); other side wins"
         else:
+            # S31-DESIGN (+R): the regional-deletion decision fork — the
+            # doctrine gap (a light edit of deleted content is
+            # contingent, but the wiring can only apply that at file
+            # level). The fork arbitrates HERE; flag-off or any
+            # fail-open shape returns None and the arm's honest skip
+            # fires exactly as before.
+            _fork = self._empty_side_decision_fork(
+                unit, other_block, deleting_is_current, best_j,
+                best_blk_base, best_blk_other)
+            if _fork is not None:
+                return _fork
+            _sub = unit.structural_metadata.pop(
+                "_empty_side_fork_reason", None)
             self._record_resolution_attempt(
                 UnitOutcome(unit=unit), mechanism="empty_side",
                 decision="skip",
-                reason=f"empty side's file-level kind={kind} (ambiguous)",
+                reason=(f"empty side's file-level kind={kind} (ambiguous"
+                        + (f"; decision fork: {_sub}" if _sub else "")
+                        + ")"),
             )
             return None
         return self._accept_empty_side_winner(unit, winner, why, deleting_is_current)
+
+    _FORK_HONOR = "honor_regional_deletion"
+    _FORK_KEEP = "keep_surviving_side"
+
+    def _empty_side_decision_fork(self, unit, other_block,
+                                  deleting_is_current, best_j,
+                                  region_base, region_survivor):
+        """S31-DESIGN (+R): the regional-deletion decision fork.
+
+        The arm's doctrine holds that a light edit of deliberately-
+        deleted content is contingent — but the wiring can apply that
+        only at file level (kind=deleted); the regional shape (kind=
+        modified) hard-skips with the light-edit score computed and
+        unused. The census (S31-CENSUS): the class is 165 regions/
+        139 cases and the oracle splits 40/30/30 delete/keep/partial —
+        no single signal decides it, which is exactly the shape a
+        decision model must earn.
+
+        ONE choice question (honor / keep / NONE) through the
+        budgeted, cached, breaker-guarded chokepoint. THE LAW: the
+        decision chooses the ARM — ``_accept_empty_side_winner`` plus
+        the verification/ship-gate stack stay the acceptance
+        authority. Every fail-open shape (flag off, endpoint down,
+        budget refusal, abstention, malformed echo, error) returns
+        None and the arm's honest skip fires byte-identically; the
+        skip's reason carries the fork's sub-reason via the
+        ``_empty_side_fork_reason`` stash.
+        """
+        if not getattr(self.config.features,
+                       "empty_side_decision", False):
+            return None
+        latch = getattr(self, "_empty_side_fork_used", None)
+        if latch is None:
+            latch = self._empty_side_fork_used = set()
+        if unit.unit_id in latch:
+            return None
+        latch.add(unit.unit_id)
+
+        def _evidence() -> dict:
+            lang = (unit.language or "").lower()
+            base_lines = len((region_base or "").splitlines())
+            survivor_lines = len((region_survivor or "").splitlines())
+            import difflib as _dl
+            _mm = _dl.SequenceMatcher(
+                None, (region_base or "").splitlines(),
+                (region_survivor or "").splitlines())
+            changed = sum((i2 - i1) + (j2 - j1)
+                          for tag, i1, i2, j1, j2 in _mm.get_opcodes()
+                          if tag != "equal")
+            try:
+                from capybase.resolution_engine import (
+                    _top_level_definition_names)
+                def_names = {d["name"] for d in
+                             _top_level_definition_names(
+                                 region_survivor or "", lang)}
+            except Exception:  # noqa: BLE001 — advisory count
+                def_names = set()
+            era = ((getattr(self, "_step_file_era", None) or {})
+                   .get(unit.path))
+            obls = None
+            try:
+                obls = self._future_obligations_for(unit)
+            except Exception:  # noqa: BLE001 — advisory
+                obls = None
+            req = (obls.required_symbols if obls is not None else set())
+            obliged = sorted(req & def_names)
+            subject = ""
+            try:
+                _msg = Path(str(self.git.repo)) / ".git" / \
+                    "rebase-merge" / "message"
+                if _msg.is_file():
+                    for _ln in _msg.read_text(
+                            encoding="utf-8", errors="replace").splitlines():
+                        if _ln.strip():
+                            subject = _ln.strip()[:120]
+                            break
+            except Exception:  # noqa: BLE001 — advisory
+                subject = ""
+            return {
+                "lang": lang, "base_lines": base_lines,
+                "survivor_lines": survivor_lines, "changed": changed,
+                "def_count": len(def_names), "siblings": len(
+                    unit.structural_metadata.get("sibling_units") or []),
+                "era": era, "obligated": obliged, "subject": subject,
+            }
+
+        ev = _evidence()
+        # S31-FORK-LIVE (scikit-0017's sighting): a survivor that
+        # changed MORE than the base's size REWROTE the region — the
+        # doctrine's own boundary ("a rewrite carries new intent and
+        # belongs to the keep-block/prune machinery"). Token jaccard
+        # overstates lightness on small regions (all lines touched,
+        # tokens mostly shared, j=0.71 with chg 14 over base 11), so
+        # the gate alone admits rewrites there — decline the fork and
+        # let the arm's honest skip route them on.
+        if ev["changed"] > ev["base_lines"]:
+            unit.structural_metadata["_empty_side_fork_reason"] = (
+                "declined_rewrite")
+            self.journal.emit(
+                "empty_side_decision",
+                {"outcome": "declined_rewrite",
+                 "changed_lines": ev["changed"],
+                 "base_lines": ev["base_lines"],
+                 "best_j": round(best_j or 0.0, 3),
+                 "deleting_side": ("current" if deleting_is_current
+                                   else "replayed")},
+                step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id)
+            return None
+        deleting_side = "current" if deleting_is_current else "replayed"
+        survivor_side = "replayed" if deleting_is_current else "current"
+        state = [
+            "fork: one conflict-region side empty (a deletion), the "
+            "other an edited keeper of the deleted content",
+            f"file: {unit.path} ({ev['lang']}); the region's diff3 "
+            f"base is {ev['base_lines']} lines; the region defines "
+            f"{ev['def_count']} named definitions; this file has "
+            f"{ev['siblings']} other unresolved conflict regions",
+            "sides: the replayed side is the commit being applied "
+            "(the work the rebase is replaying); the current side is "
+            "the upstream target it is being applied onto",
+        ]
+        if deleting_is_current:
+            state.append(
+                "deleting side: current — the upstream target removed "
+                "the entire region")
+        else:
+            state.append(
+                "deleting side: replayed — the applied commit removed "
+                "the entire region")
+        state.append(
+            f"surviving side: {survivor_side} — the surviving block "
+            f"is {ev['survivor_lines']} lines, {ev['changed']} "
+            f"differing from the region's base")
+        state.append(
+            f"edit score: survivor-vs-base token jaccard "
+            f"{(best_j or 0.0):.2f} (1.0 = the survivor changed "
+            f"nothing; lower = heavier edit)")
+        if ev["era"]:
+            _e = ev["era"]
+            state.append(
+                f"era vote (file-level): winner={_e.get('vote')}; "
+                f"current-era hits {_e.get('cur_hits')}, "
+                f"replayed-era hits {_e.get('rep_hits')}; current "
+                f"churn {_e.get('cur_churn')} lines, replayed churn "
+                f"{_e.get('rep_churn')} lines")
+        else:
+            state.append(
+                "era vote (file-level): none (no decisive era signal)")
+        if ev["obligated"]:
+            state.append(
+                "future obligations naming symbols defined in the "
+                f"region: {len(ev['obligated'])} "
+                f"({', '.join(ev['obligated'][:6])})")
+        else:
+            state.append(
+                "future obligations naming symbols defined in the "
+                "region: 0")
+        if ev["subject"]:
+            state.append(f"applied commit subject: {ev['subject']}")
+
+        honor = self._FORK_HONOR
+        keep = self._FORK_KEEP
+        question = None
+        outcome = None
+        chosen = None
+        wire_error = None
+        try:
+            from capybase.decisions import (
+                DecisionQuestion, QuestionPacket)
+            question = DecisionQuestion(
+                text=(
+                    f"A rebase conflict: one side of a conflict region "
+                    f"is empty (it deletes the region's "
+                    f"{ev['base_lines']} lines), the other side kept "
+                    f"the region with edits ({ev['changed']} lines "
+                    f"differ from the region's base). The two intents "
+                    f"are irreconcilable — choose which one governs "
+                    f"the region. Judge from the state: which side "
+                    f"deleted (the rebase's applied commit, or the "
+                    f"side being rebased onto), the era evidence, how "
+                    f"heavy the survivor's edits are, whether later "
+                    f"work depends on the region's content, and the "
+                    f"applied commit's stated intent. If the right "
+                    f"resolution requires keeping PART of the region "
+                    f"(a real merge), answer NONE_OF_THE_ABOVE — a "
+                    f"merge is not expressible at this fork; the "
+                    f"resolver's model leg or the human owns merges."),
+                options=[honor, keep],
+                criteria_descriptions={
+                    honor: (
+                        f"Resolve the region to EMPTY: the "
+                        f"{ev['base_lines']}-line region is removed "
+                        f"from the file, and the surviving side's "
+                        f"{ev['changed']} changed lines are removed "
+                        f"with it. The take then walks the resolver's "
+                        f"normal acceptance machinery (verification, "
+                        f"then the build/test ship gate); a gate "
+                        f"refusal retries or escalates as usual."),
+                    keep: (
+                        f"Resolve the region to the surviving side's "
+                        f"block: the {ev['base_lines']}-line region "
+                        f"stays, carrying its {ev['changed']} changed "
+                        f"lines; the deletion is discarded entirely. "
+                        f"The same acceptance machinery judges it "
+                        f"after the take."),
+                },
+                context=state,
+                allow_none=True,
+                key="empty_side_regional_deletion",
+            )
+            client = getattr(self, "_empty_side_client", None)
+            if client is None:
+                from capybase.decisions import build_client
+                client = self._empty_side_client = build_client(
+                    getattr(self.config, "systemone", None))
+            result = client.ask_packet(QuestionPacket(
+                [question],
+                purpose="empty_side regional-deletion fork"))
+            outcome = result.outcomes[0] if result.outcomes else None
+            if (outcome is not None and outcome.ok
+                    and outcome.answer is not None
+                    and outcome.answer.choice
+                    in question.allowed_answers()):
+                chosen = outcome.answer.choice
+            elif outcome is not None:
+                wire_error = outcome.error or "malformed_answer"
+        except Exception as _fk:  # noqa: BLE001 — never break the skip
+            wire_error = f"{type(_fk).__name__}"
+
+        if chosen == honor:
+            self.journal.emit(
+                "empty_side_decision",
+                {"outcome": "honor", "chosen": chosen,
+                 "best_j": round(best_j or 0.0, 3),
+                 "deleting_side": deleting_side,
+                 "base_lines": ev["base_lines"],
+                 "survivor_lines": ev["survivor_lines"],
+                 "changed_lines": ev["changed"],
+                 "era_vote": (ev["era"] or {}).get("vote"),
+                 "obligations": len(ev["obligated"]),
+                 "commit_subject": ev["subject"]},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+            return self._accept_empty_side_winner(
+                unit, "", "regional deletion honored (decision fork)",
+                deleting_is_current)
+        if chosen == keep:
+            self.journal.emit(
+                "empty_side_decision",
+                {"outcome": "keep", "chosen": chosen,
+                 "best_j": round(best_j or 0.0, 3),
+                 "deleting_side": deleting_side,
+                 "base_lines": ev["base_lines"],
+                 "survivor_lines": ev["survivor_lines"],
+                 "changed_lines": ev["changed"],
+                 "era_vote": (ev["era"] or {}).get("vote"),
+                 "obligations": len(ev["obligated"]),
+                 "commit_subject": ev["subject"]},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+            return self._accept_empty_side_winner(
+                unit, other_block, "survivor kept (decision fork)",
+                deleting_is_current)
+        unit.structural_metadata["_empty_side_fork_reason"] = (
+            "abstained" if chosen else
+            (wire_error or "unavailable"))
+        self.journal.emit(
+            "empty_side_decision",
+            {"outcome": ("abstained" if chosen else "unavailable"),
+             "chosen": chosen, "wire_error": wire_error,
+             "best_j": round(best_j or 0.0, 3),
+             "deleting_side": deleting_side,
+             "base_lines": ev["base_lines"],
+             "survivor_lines": ev["survivor_lines"],
+             "changed_lines": ev["changed"],
+             "era_vote": (ev["era"] or {}).get("vote"),
+             "obligations": len(ev["obligated"]),
+             "commit_subject": ev["subject"]},
+            step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+        return None
 
     def _accept_empty_side_winner(
         self, unit: ConflictUnit, winner: str, why: str,

@@ -1186,6 +1186,17 @@ class FeaturesConfig(BaseModel):
     # deterministic B-mode; a declined investigation leaves the prompt
     # unchanged.
     semantic_investigation: bool = False
+    # S31-DESIGN (+R): the empty_side regional-deletion decision fork —
+    # when a conflict region's one side is empty (a deletion) and the
+    # survivor lightly edited the deleted content in a file that
+    # survives (kind=modified), ONE SystemOne choice question
+    # (honor_deletion / keep_survivor / NONE) arbitrates the intent
+    # fork. Default OFF (the A/B/C discipline). Fail-open by
+    # construction: no endpoint, budget refusal, or abstention leaves
+    # the arm's honest skip byte-identical; the decision only chooses
+    # the arm — _accept_empty_side_winner + the ship gate stay the
+    # acceptance authority (decisions are evidence, never authority).
+    empty_side_decision: bool = False
     # RAG experience replay (few-shot retrieval from past accepted merges).
     # Default ON (sprint-21 golden path); retrieval is inert until the
     # store holds min_examples_for_retrieval examples. Single gate: the old

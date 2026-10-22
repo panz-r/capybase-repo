@@ -713,16 +713,23 @@ def conflict_union_presence(conflict_text: str,
     """
     from collections import Counter as _CounterD2
 
-    sides: list[str] = []
+    cur: _CounterD2 = _CounterD2()
+    rep: _CounterD2 = _CounterD2()
     try:
         from capybase.adapters.parsers import parse_marker_blocks
         for b in parse_marker_blocks(conflict_text or ""):
-            sides.extend((b.current_text or "").splitlines())
-            sides.extend((b.replayed_text or "").splitlines())
+            cur.update(ln.strip() for ln in
+                       (b.current_text or "").splitlines() if ln.strip())
+            rep.update(ln.strip() for ln in
+                       (b.replayed_text or "").splitlines() if ln.strip())
     except Exception:  # noqa: BLE001 — advisory metric
         return None
-    want = _CounterD2(
-        ln.strip() for ln in sides if ln.strip())
+    # THE REVIEW CATCH (the concatenation bug): a multiset UNION is the
+    # per-line MAX across the two sides, never the sum — a line both
+    # sides carry is ONE union occurrence (an output holding it once
+    # earns full credit), not two half-credits.
+    want = _CounterD2({k: max(cur[k], rep[k])
+                       for k in set(cur) | set(rep)})
     if not want:
         return None
     got = _CounterD2(
