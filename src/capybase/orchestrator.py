@@ -21881,9 +21881,10 @@ attach_brief_advisory(prompt, _brief, _budget)
             if not merged_paths:
                 return None
             if len(merged_paths) == 1:
-                # the parse/map attempt first (a positive attribution
-                # is still preferred when it exists); a single-path
-                # step needs no attribution to be unambiguous
+                # with ONE merged path there is nothing to
+                # disambiguate — a positive attribution could only
+                # name this same path, and downstream-error shapes
+                # (the specimen) attribute to no merged path at all
                 return merged_paths[0]
             from capybase.verification import _parse_cc_error_location
             errors = (list(getattr(self, "_last_gate_new_diagnostics",
@@ -21929,14 +21930,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                        False):
             return False
 
-        def _decline(outcome: str) -> bool:
+        def _decline(outcome: str, _path=None) -> bool:
             # the live run's find: the early gates declined SILENTLY —
             # three stalls, zero events, no way to tell why. Every
-            # decline now names itself.
+            # decline now names itself (the path rides the event
+            # wherever the decline site knows it).
             self.journal.emit(
                 "stall_coherence_decision",
                 {"phase": "gate", "outcome": outcome},
-                step_index=self.step)
+                step_index=self.step, path=_path)
             return False
 
         path = self._stall_attributed_path(result)
@@ -21947,23 +21949,23 @@ attach_brief_advisory(prompt, _brief, _budget)
             latch = self._stall_frame_used = set()
         key = (self.step, path)
         if key in latch:
-            return _decline("declined_latch")
+            return _decline("declined_latch", path)
         latch.add(key)
 
         sides = self._stall_stage_sides(path)
         if not sides:
-            return _decline("declined_stages")
+            return _decline("declined_stages", path)
         cur_text = sides.get("current") or ""
         rep_text = sides.get("replayed") or ""
         if not cur_text.strip() or not rep_text.strip():
-            return _decline("declined_empty_side")
+            return _decline("declined_empty_side", path)
         merged_paths = list(getattr(result, "units_by_path", {}) or {})
         file_p = Path(self.git.repo) / path
         try:
             snapshot = file_p.read_text(encoding="utf-8",
                                         errors="replace")
         except OSError:
-            return _decline("declined_unreadable_buffer")
+            return _decline("declined_unreadable_buffer", path)
 
         def _write_and_gate(text: str) -> bool:
             file_p.write_text(text, encoding="utf-8")
@@ -22113,10 +22115,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                     "signal)")
             _req = (ev["obls"].required_symbols
                     if ev["obls"] is not None else set())
-            state.append(
-                "future obligations naming symbols in this file: "
-                f"{len(_req)}" + (f" ({', '.join(sorted(_req))[:120]})"
-                                  if _req else ""))
+            if _req:
+                _names = ", ".join(sorted(_req))
+                _shown = _names[:120]
+                state.append(
+                    "future obligations naming symbols in this file: "
+                    f"{len(_req)} ({_shown}"
+                    + ("…" if _shown != _names else "") + ")")
+            else:
+                state.append(
+                    "future obligations naming symbols in this file: 0")
             if ev["subject"]:
                 state.append(f"applied commit subject: {ev['subject']}")
             question = DecisionQuestion(

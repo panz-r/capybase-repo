@@ -157,8 +157,7 @@ def test_flag_off_is_inert():
 
 
 def test_latch_once_per_step_path():
-    fake = _FakeOrch(clean_texts=(fake.cur_text if False else "",)) \
-        if False else _FakeOrch()
+    fake = _FakeOrch()
     fake.clean_texts = set()
     _fork(fake)
     calls = fake._gate_calls
@@ -176,8 +175,7 @@ def test_latch_once_per_step_path():
 
 
 def test_deterministic_current_frame():
-    fake = _FakeOrch(clean_texts=(fake_cur := None,)) if False else \
-        _FakeOrch()
+    fake = _FakeOrch()
     fake.clean_texts = {fake.cur_text}
     out = _fork(fake)
     assert out is True
