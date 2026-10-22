@@ -578,4 +578,4 @@ def test_s31_d5_store_round_trip(tmp_path):
     back = Fabric.load(str(p))
     assert len(back.records) == len(fab.records) == 1
     assert len(back.claims) == len(fab.claims) == 1
-    assert next(iter(back.records.values())).assertion == "moved"
+    assert back.records[0].assertion == "moved"  # the tuple view
