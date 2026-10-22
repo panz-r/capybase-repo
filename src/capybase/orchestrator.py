@@ -17321,6 +17321,93 @@ attach_brief_advisory(prompt, _brief, _budget)
                 {"path": path, "reason": f"error: {exc}"[:160]})
             return None
 
+    def _post_stop_spend_gate(self, path: str) -> tuple[bool, dict]:
+        """S31-C1: the evidence gate for the post-stop model round.
+
+        The spend policy reads the learned snapshot's composition class
+        (source_candidate_portfolio — the deterministic portfolio that
+        produced the floored buffer), preferring the per-language-context
+        entry for this path. The round is SKIPPED when the composition
+        class reliably owns this shape (solve_rate >= 0.80 with n >= 5 —
+        composition works, do not spend) or when the evidence is too thin
+        to trust (n < 5 everywhere). Missing/unreadable snapshot: the
+        round is granted (the round is one bounded attempt; the
+        zero-resolution precedent grants without a snapshot too).
+        """
+        snap = getattr(self, "_v1_snapshot", None)
+        if not snap:
+            # The round is the POLICY's completion — it is active exactly
+            # where the learned policy is (the shipped snapshot loads by
+            # default in production; policy-less configs keep today's
+            # floor behavior untouched).
+            return False, {"gate_reason": "no_snapshot",
+                           "solve_rate": None, "n": None}
+        try:
+            entry = (snap.get("mechanisms") or {}).get(
+                "source_candidate_portfolio") or {}
+            ext = (path.rsplit(".", 1)[-1] if "." in path else "").lower()
+            ctx = (entry.get("contexts") or {}).get(ext) or {}
+            sr = float(ctx.get("solve_rate", entry.get("solve_rate", 0.0))
+                       or 0.0)
+            n = int(ctx.get("n", entry.get("n", 0)) or 0)
+        except Exception:  # noqa: BLE001 — fail-open to the grant
+            return True, {"gate_reason": "snapshot_unreadable"}
+        if n < 5:
+            return False, {"gate_reason": "thin_evidence",
+                           "solve_rate": round(sr, 3), "n": n}
+        if sr >= 0.80:
+            return False, {"gate_reason": "composition_reliable",
+                           "solve_rate": round(sr, 3), "n": n}
+        return True, {"gate_reason": "composition_unreliable",
+                      "solve_rate": round(sr, 3), "n": n}
+
+    def _try_post_stop_model_round(self, path, accepted, original):
+        """S31-C1 (0124's sighting — the solve-rate policy completed):
+        ONE model-armed whole-file repair before the scaffold floor's
+        honest escalation stands.
+
+        The sighting: the deterministic composition kept 74.3% of the
+        scaffold, the floor refused (correctly), the resolver took the
+        stop — and the model leg was never routed: nothing between the
+        floor and the escalation consults one. This round is that
+        consultation, EVIDENCE-GATED (the spend gate above — the learned
+        composition solve-rate decides whether the deterministic class
+        has earned the exclusive on this shape), latched once per path,
+        and never a bypass: a rescue re-enters the ship gate (the floor
+        re-judges the repaired buffer; the latch bounds recursion), a
+        decline leaves the honest escalation untouched.
+        """
+        latch = getattr(self, "_post_stop_round_used", None) or {}
+        if path in latch:
+            return None
+        latch[path] = True
+        self._post_stop_round_used = latch
+        grant, gate_evd = self._post_stop_spend_gate(path)
+        if not grant:
+            self.journal.emit(
+                "post_stop_model_round_declined",
+                {"path": path, **gate_evd},
+                step_index=self.step, path=path)
+            return None
+        self.journal.emit(
+            "post_stop_model_round",
+            {"path": path, "engaged": True, **gate_evd},
+            step_index=self.step, path=path)
+        try:
+            outcome = self._whole_file_repair(
+                path, accepted, original, [],
+                deterministic_only=False)
+        except Exception:  # noqa: BLE001 — the round must never break the
+            # honest escalation
+            outcome = None
+        if outcome is None:
+            self.journal.emit(
+                "post_stop_model_round_declined",
+                {"path": path, "gate_reason": "repair_declined"},
+                step_index=self.step, path=path)
+            return None
+        return outcome
+
     def _try_zero_resolution_round(
         self, path, accepted, original, file_validation, wall_deadline,
     ):
@@ -29868,6 +29955,28 @@ attach_brief_advisory(prompt, _brief, _budget)
                             path, _cm_buffer, result,
                             accepted=_cm_accepted)
                         return
+                # S31-C1 (0124's sighting): THE POST-STOP MODEL ROUND —
+                # the context-merge branch above serves the
+                # context-owned shape; every OTHER floored composition
+                # used to escalate with the model leg never consulted.
+                # One evidence-gated, latched round; a rescue re-enters
+                # the ship gate (the floor re-judges; the latch bounds
+                # recursion), a decline keeps this honest escalation.
+                _ps = None
+                _ps_original = (accepted[0][0].original_worktree_text
+                                or "")
+                try:
+                    _ps = self._try_post_stop_model_round(
+                        path, accepted, _ps_original)
+                except Exception:  # noqa: BLE001 — never break the floor
+                    _ps = None
+                if _ps is not None:
+                    _ps_accepted = _ps          # the replacement accepted
+                    _ps_buffer = _resolved_buffer(
+                        _ps_original, _ps_accepted)
+                    self._write_and_stage(
+                        path, _ps_buffer, result, accepted=_ps_accepted)
+                    return
                 _trips = getattr(self, "_scaffold_floor_trips", None)
                 if _trips is None:
                     _trips = set()

@@ -145,7 +145,12 @@ def _orch(tmp_path, name):
     cfg = Config()
     cfg.model.model = "fake"
     cfg.journal.store_snapshots = False
-    return Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    # S31-C1: these tests pin THE FLOOR's law; the post-stop model round
+    # (a policy-world mechanism — it grants under the shipped snapshot)
+    # is inert here by intent and pinned in its own tests below.
+    orch._v1_snapshot = None
+    return orch
 
 
 def _unit():
@@ -489,3 +494,91 @@ def _in_window(marker_text: str, line: str, context_lines: int = 25) -> bool:
                             _relevant_scaffold_lines(marker_text,
                                                      context_lines)
                             if l.strip()}
+
+
+# ---------------------------------------------------------------------------
+# S31-C1: the post-stop model round (0124's sighting — solve-rate gated)
+# ---------------------------------------------------------------------------
+
+class _Boom:
+    def complete(self, *a, **k):
+        raise AssertionError("the spend gate declined — no model call")
+
+
+def test_s31_c1_spend_gate_reads_the_composition_class(tmp_path):
+    """The gate: composition-reliable (>=0.80 with n>=5) declines; thin
+    evidence (n<5) declines; unreliable composition grants; no snapshot
+    grants. The per-language context entry is preferred."""
+    from capybase.orchestrator import Orchestrator
+    orch = object.__new__(Orchestrator)
+    orch._v1_snapshot = {"mechanisms": {"source_candidate_portfolio": {
+        "solve_rate": 0.58, "n": 1029,
+        "contexts": {"cpp": {"solve_rate": 0.56, "n": 217,
+                             "backoff": None},
+                     "h": {"solve_rate": 0.85, "n": 39}}}}}
+    grant, evd = orch._post_stop_spend_gate("src/x.cpp")
+    assert grant and evd["gate_reason"] == "composition_unreliable"
+    assert evd["solve_rate"] == 0.56 and evd["n"] == 217  # the CONTEXT won
+    grant2, evd2 = orch._post_stop_spend_gate("src/x.h")
+    assert not grant2 and evd2["gate_reason"] == "composition_reliable"
+    thin = object.__new__(Orchestrator)
+    thin._v1_snapshot = {"mechanisms": {"source_candidate_portfolio": {
+        "solve_rate": 0.5, "n": 3, "contexts": {}}}}
+    grant3, evd3 = thin._post_stop_spend_gate("a.rs")
+    assert not grant3 and evd3["gate_reason"] == "thin_evidence"
+    nosnap = object.__new__(Orchestrator)
+    grant4, evd4 = nosnap._post_stop_spend_gate("a.rs")
+    assert not grant4 and evd4["gate_reason"] == "no_snapshot"
+
+
+def test_s31_c1_the_round_is_latched_and_gated(tmp_path):
+    """The round: latch once per path; a declined gate journals and
+    never calls the model; a granted gate runs the whole-file repair
+    exactly once."""
+    from capybase.orchestrator import Orchestrator
+    from tests.test_micro_cegis import _FakeGit, _RecJournal
+
+    calls = []
+
+    class _Rec:
+        def __init__(self, *, outcome):
+            self._outcome = outcome
+
+        def __call__(self, *a, **k):
+            calls.append(a)
+            return self._outcome
+
+    def _orch(outcome, snapshot):
+        orch = object.__new__(Orchestrator)
+        orch.journal = _RecJournal()
+        orch.step = 1
+        orch._v1_snapshot = snapshot
+        orch._whole_file_repair = _Rec(outcome=outcome)
+        return orch
+
+    units = _FakeGit.__new__  # unused; accepted can be a bare list
+    accepted, original = [("u", "c")], "orig"
+    snap_reliable = {"mechanisms": {"source_candidate_portfolio": {
+        "solve_rate": 0.9, "n": 100, "contexts": {}}}}
+    o1 = _orch(None, snap_reliable)
+    assert o1._try_post_stop_model_round("f.cpp", accepted, original) is None
+    assert not calls                                   # the gate declined
+    kinds = [e[0] for e in o1.journal.events]
+    assert "post_stop_model_round_declined" in kinds
+    assert "post_stop_model_round" not in kinds
+
+    snap_low = {"mechanisms": {"source_candidate_portfolio": {
+        "solve_rate": 0.5, "n": 100, "contexts": {}}}}
+    o2 = _orch(None, snap_low)
+    assert o2._try_post_stop_model_round("f.cpp", accepted, original) is None
+    assert len(calls) == 1                             # the repair ran
+    kinds2 = [e[0] for e in o2.journal.events]
+    assert "post_stop_model_round" in kinds2
+    assert "post_stop_model_round_declined" in kinds2  # repair declined
+    # the latch: a second call on the same path does nothing
+    assert o2._try_post_stop_model_round("f.cpp", accepted, original) is None
+    assert len(calls) == 1
+
+    o3 = _orch(["accepted2"], snap_low)
+    got = o3._try_post_stop_model_round("g.cpp", accepted, original)
+    assert got == ["accepted2"]  # the rescue returns the accepted list
