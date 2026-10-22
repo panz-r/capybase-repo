@@ -749,6 +749,20 @@ class CachedClient:
             self._cache[key] = out
         return out
 
+    def ask_packet(self, packet: "QuestionPacket") -> "PacketResult":
+        """S31-C4 review catch: the CHOKEPOINT's packet path. Every
+        question passes through the cached, budgeted ``ask`` (the
+        six-limit Budget, the cache, the circuit breaker, the ask-wall)
+        — the batch stays a capability of the INNER client for direct
+        holders. Without this override, a cached holder calling
+        ask_packet raised AttributeError (and handing it the inner
+        client would have bypassed the budget entirely on batched wire
+        calls)."""
+        return PacketResult(
+            packet=packet,
+            outcomes=[self.ask(q, unit_key="session")
+                      for q in packet.questions])
+
 
 # --- M15-9: budgets, the four failure outcomes, the circuit breaker -------------
 

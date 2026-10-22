@@ -72,3 +72,33 @@ def test_s31_c4_claims_never_batch():
     c = _client({}, [])
     assert c.ask_batch([claim_q, _q("q2", "?")]) is None
     assert c.ask_batch([_q("q1", "?")]) is None
+
+
+def test_s31_c4_review_cached_holder_packet_flows_the_chokepoint():
+    """The review catch: CachedClient had NO ask_packet — a cached
+    holder (the investigator's own client shape) raised AttributeError,
+    and handing it the inner client would bypass the six-limit Budget on
+    batched wire calls. The chokepoint's packet path routes every
+    question through the cached, budgeted ask."""
+    from capybase.decisions import CachedClient
+
+    calls: list = []
+
+    def transport(url, body, headers, timeout):
+        calls.append(json.loads(body.decode("utf-8")))
+        name = next(iter(body and json.loads(body.decode("utf-8"))
+                         .get("questions", {})))
+        return {"answers": {name: {"choice": "a"}}}
+
+    inner = SystemOneClient(
+        SystemOneConfig(base_url="http://d:1/v1", model="m",
+                        retry_attempts=1), transport=transport)
+    cached = CachedClient(inner)
+    pkt = QuestionPacket(questions=[_q("q1", "first?"), _q("q2", "second?")])
+    res = cached.ask_packet(pkt)                      # no AttributeError
+    assert [o.ok for o in res.outcomes] == [True, True]
+    assert cached.wire_calls == 2                     # the chokepoint saw both
+    # the cache: a second identical packet spends NOTHING on the wire
+    res2 = cached.ask_packet(pkt)
+    assert [o.ok for o in res2.outcomes] == [True, True]
+    assert cached.wire_calls == 2 and cached.cache_hits >= 2
