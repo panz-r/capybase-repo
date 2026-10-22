@@ -21830,11 +21830,37 @@ attach_brief_advisory(prompt, _brief, _budget)
     _STALL_FRAME_REPLAYED = "govern_replayed_frame"
 
     def _stall_stage_sides(self, path):
-        """The attributed file's pristine stage texts (the probe inputs)."""
+        """The attributed file's pristine side texts (the probe inputs).
+
+        The merge-index stages first (mid-resolution). AT THE
+        PRE-CONTINUE SEAM the conflict is already staged-resolved —
+        no :1:/:2:/:3: blobs survive (the v1.1 retest's
+        declined_stages find) — so fall back to the REBASE'S OWN REFS:
+        HEAD is the upstream (the current side), REBASE_HEAD the
+        commit being applied (the replayed side) — the
+        production-correct source mid-rebase.
+        """
         try:
-            sides, _base = _true_stage_sides(self.git, path)
-            return sides
-        except Exception:  # noqa: BLE001 — unreadable stages decline
+            staged = _true_stage_sides(self.git, path)
+            if staged is not None:
+                sides, _ = staged
+                if ((sides.get("current") or "").strip()
+                        and (sides.get("replayed") or "").strip()):
+                    return sides
+        except Exception:  # noqa: BLE001 — fall through to the refs
+            pass
+        try:
+            cur = self.git.read_blob("HEAD", path)
+            rep = self.git.read_blob("REBASE_HEAD", path)
+            if cur is None or rep is None:
+                return None
+            return {
+                "current": cur.decode(
+                    "utf-8", errors="replace").replace("\r\n", "\n"),
+                "replayed": rep.decode(
+                    "utf-8", errors="replace").replace("\r\n", "\n"),
+            }
+        except Exception:  # noqa: BLE001 — unreadable refs decline
             return None
 
     def _stall_attributed_path(self, result):
