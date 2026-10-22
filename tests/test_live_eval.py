@@ -794,3 +794,22 @@ def test_case_timeout_default_is_2300():
     src = Path(spec.origin).read_text()
     mm = re.search(r'"--case-timeout", type=int, default=(\d+)', src)
     assert mm and int(mm.group(1)) == 2300
+
+
+def test_s31_d3_selection_pre_filter_drops_the_known_non_case():
+    """S30-244's registration: selections pre-filter corpus non-cases —
+    the redis-0001 SAFE_SKIP class burns a trial slot to discover what
+    a seconds-long materialization probe knows. The validator's probe:
+    the known non-case reads no_conflict; a real case reads ok."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent
+                            / "scripts"))
+    from live_eval_realworld import load_cases
+    from validate_selection import probe
+    cases = {c.id: c for c in load_cases(case_ids=[
+        "redis-history-0001", "axum-history-0002"])}
+    v1, _ = probe(cases["redis-history-0001"])
+    assert v1 == "no_conflict", v1
+    v2, _ = probe(cases["axum-history-0002"])
+    assert v2 == "ok", v2
