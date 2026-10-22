@@ -9593,9 +9593,17 @@ class Orchestrator:
         latch = getattr(self, "_empty_side_fork_used", None)
         if latch is None:
             latch = self._empty_side_fork_used = set()
-        if unit.unit_id in latch:
+        # S31-FORK-R (review): the latch is PER-STEP, not session-
+        # persistent — a series rebase re-extracts the same unit_id in
+        # later steps with CHANGED sides, and the once-per-state law
+        # (M10-2) permits the re-ask there (identical wire bodies are
+        # still deduped by the M15-8 replay cache). The per-step key
+        # mirrors _stage_sides_memo / the obligations cache's reset
+        # discipline.
+        _latch_key = (self.step, unit.unit_id)
+        if _latch_key in latch:
             return None
-        latch.add(unit.unit_id)
+        latch.add(_latch_key)
 
         def _evidence() -> dict:
             lang = (unit.language or "").lower()

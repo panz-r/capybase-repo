@@ -129,21 +129,11 @@ def _outcome(choice: str | None = None, *, ok: bool = True,
         answer=(DecisionAnswer(choice=choice) if choice else None))
 
 
-def _drive(fake, client=None, unit=None, best_j=0.9):
-    unit, base, survivor = (
-        unit, *_()) if unit is None else (unit, None, None)
-    if base is None:
-        base, survivor = _scikit_shape_unit()[1:]
-    fake._empty_side_client = client
-    return Orchestrator._empty_side_decision_fork(
-        fake, unit, survivor, False, best_j, base, survivor)
-
-
 def _drive_full(fake, client, best_j=0.9, **unit_kw):
     unit, base, survivor = _scikit_shape_unit(**unit_kw)
     fake._empty_side_client = client
     return Orchestrator._empty_side_decision_fork(
-        fake, unit, survivor, False, best_j, base, survivor)
+        fake, unit, survivor, False, best_j, base, survivor), unit
 
 
 # ---------------------------------------------------------------------------
@@ -155,17 +145,18 @@ def _drive_full(fake, client, best_j=0.9, **unit_kw):
 def test_flag_off_returns_none_no_wire():
     fake = _FakeOrch(flag=False)
     client = _Client(_outcome(HONOR))
-    out = _drive_full(fake, client)
+    out, unit = _drive_full(fake, client)
     assert out is None
     assert client.asks == []            # zero packets — flag off is inert
     assert fake.journal.events == []
-    assert "_empty_side_fork_reason" not in {}  # no stash on unit below
+    # no stash — the arm's skip reason stays byte-identical
+    assert "_empty_side_fork_reason" not in unit.structural_metadata
 
 
 def test_honor_routes_the_empty_splice():
     fake = _FakeOrch()
     client = _Client(_outcome(HONOR))
-    out = _drive_full(fake, client)
+    out, unit = _drive_full(fake, client)
     assert out == ("accepted-outcome",)
     winner, why, deleting_is_current = fake._accepts[0]
     assert winner == ""                 # the region resolves to EMPTY
@@ -176,6 +167,7 @@ def test_honor_routes_the_empty_splice():
     assert payload["outcome"] == "honor"
     assert payload["deleting_side"] == "replayed"
     assert payload["base_lines"] > 400
+    assert "_empty_side_fork_reason" not in unit.structural_metadata
 
 
 def test_keep_routes_the_survivor_splice():
@@ -194,31 +186,28 @@ def test_keep_routes_the_survivor_splice():
 def test_none_is_the_abstention():
     fake = _FakeOrch()
     client = _Client(_outcome("NONE_OF_THE_ABOVE"))
-    out = _drive_full(fake, client)
+    out, unit = _drive_full(fake, client)
     assert out is None                  # the honest skip fires after
     assert fake._accepts == []
-    unit_reason = None
     (name, payload), = fake.journal.events
     assert payload["outcome"] == "abstained"
-    # the stash carries the sub-reason for the arm's skip line
-    unit, base, survivor = _scikit_shape_unit()
-    # (the stash lives on the unit the fork saw; re-drive to inspect)
-    fake2 = _FakeOrch()
-    Orchestrator._empty_side_decision_fork(
-        fake2, unit, survivor, False, 0.9, base, survivor
-    ) if False else None
     assert payload["chosen"] == "NONE_OF_THE_ABOVE"
+    # the stash carries the sub-reason into the arm's skip line
+    assert (unit.structural_metadata.get("_empty_side_fork_reason")
+            == "abstained")
 
 
 def test_not_ready_is_unavailable():
     fake = _FakeOrch()
     client = _Client(_outcome(None, ok=False, error="not_ready"))
-    out = _drive_full(fake, client)
+    out, unit = _drive_full(fake, client)
     assert out is None
     assert fake._accepts == []
     (name, payload), = fake.journal.events
     assert payload["outcome"] == "unavailable"
     assert payload["wire_error"] == "not_ready"
+    assert (unit.structural_metadata.get("_empty_side_fork_reason")
+            == "not_ready")
 
 
 def test_latch_one_ask_per_unit():
@@ -232,6 +221,14 @@ def test_latch_one_ask_per_unit():
         fake, unit, survivor, False, 0.9, base, survivor)
     assert again is None
     assert len(client.asks) == 1        # the latch suppressed the re-ask
+    # S31-FORK-R (review): a NEW step re-extracts the unit — the re-ask
+    # is permitted there (changed state; an identical wire body still
+    # dedupes on the M15-8 replay cache at the real chokepoint).
+    fake.step = 2
+    third = Orchestrator._empty_side_decision_fork(
+        fake, unit, survivor, False, 0.9, base, survivor)
+    assert third == ("accepted-outcome",)
+    assert len(client.asks) == 2
 
 
 def test_rewrite_shape_declines_the_fork():
