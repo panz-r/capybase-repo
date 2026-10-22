@@ -300,3 +300,90 @@ def test_revalidation_gate_declines_a_broken_dedup(tmp_path):
     val = [e for e in good.journal.events if e[0] == "candidate_validated"]
     assert val and val[0][1].get("revalidated") is True
     monkeypatch.undo()
+
+
+# ---------------------------------------------------------------------------
+# S30-157: THE INCLUDE-VS-LOCAL ADJUDICATION (duckdb-0143's cross-file twin)
+# ---------------------------------------------------------------------------
+
+def _inclocal_world(tmp_path, *, fwd_only=False):
+    """A repo with a header declaring Foo/Bar and a buffer that ADDS the
+    include while defining the same classes locally (the 0143 shape)."""
+    (tmp_path / "dep").mkdir()
+    (tmp_path / "dep" / "widgets.hpp").write_text(
+        "#pragma once\n"
+        "class Foo {\n  int f();\n};\n"
+        "class Bar {\n  int b();\n};\n")
+    base = "int main() { return 0; }\n"
+    local = ("class Foo;  // fwd\n" if fwd_only else
+             "class Foo {\n public:\n  int f();\n};\n")
+    buffer = ("#include \"dep/widgets.hpp\"\n" + local +
+              "int main() { return 0; }\n")
+    return base, buffer
+
+
+def test_s30_157_include_vs_local_drops_the_added_include(tmp_path,
+                                                           monkeypatch):
+    """The 0143 shape: the merge adds the include AND defines Foo
+    locally; the header declares Foo too; redefinition failures name the
+    collision. The LOCAL definition is the resolution's own content —
+    the ADDED include is dropped, evidenced."""
+    import capybase.orchestrator as orch_mod
+    from capybase.orchestrator import _try_include_local_dedup
+    base, buffer = _inclocal_world(tmp_path)
+    monkeypatch.setattr(
+        orch_mod, "_resolved_buffer",
+        lambda original, accepted: buffer)
+    det, diag = _try_include_local_dedup(
+        _fail("t.cpp:3:1: error: redefinition of 'Foo'"),
+        "orig", _accepted(), repo_root=str(tmp_path))
+    assert det is not None and diag == "include_local"
+    text = det[0][1].resolved_text
+    assert '#include "dep/widgets.hpp"' not in text   # the include dropped
+    assert "class Foo" in text                          # the LOCAL def stays
+    assert "re-declares classes" in det[0][1].explanation
+
+
+def test_s30_157_forward_decl_only_keeps_the_include(tmp_path,
+                                                      monkeypatch):
+    """The exception: the buffer's occurrence is a bare FORWARD
+    DECLARATION while the header fully declares — the include is the
+    richer form and STAYS."""
+    import capybase.orchestrator as orch_mod
+    from capybase.orchestrator import _try_include_local_dedup
+    base, buffer = _inclocal_world(tmp_path, fwd_only=True)
+    monkeypatch.setattr(
+        orch_mod, "_resolved_buffer",
+        lambda original, accepted: buffer)
+    det, diag = _try_include_local_dedup(
+        _fail("t.cpp:2:1: error: redefinition of 'Foo'"),
+        "orig", _accepted(), repo_root=str(tmp_path))
+    # declined at the EARLIEST honest gate: no full local definitions
+    # exist to defend — nothing is removed
+    assert det is None and diag == "no_local_definitions"
+
+
+def test_s30_157_honest_declines(tmp_path, monkeypatch):
+    """Not-redefinition failures, no repo root, and no local definitions
+    each decline with their named reason."""
+    import capybase.orchestrator as orch_mod
+    from capybase.orchestrator import _try_include_local_dedup
+    base, buffer = _inclocal_world(tmp_path)
+    monkeypatch.setattr(
+        orch_mod, "_resolved_buffer",
+        lambda original, accepted: buffer)
+    d1 = _try_include_local_dedup(
+        _fail("t.cpp:1:1: error: something else"), "o", _accepted(),
+        repo_root=str(tmp_path))
+    assert d1 == (None, "not_redefinition")
+    d2 = _try_include_local_dedup(
+        _fail("t.cpp:1:1: error: redefinition of 'X'"), "o", _accepted(),
+        repo_root=None)
+    assert d2 == (None, "no_repo_root")
+    monkeypatch.setattr(
+        orch_mod, "_resolved_buffer",
+        lambda original, accepted: "int x;\n")  # no local defs at all
+    d3 = _try_include_local_dedup(
+        _fail("t.cpp:1:1: error: redefinition of 'X'"), "o", _accepted(),
+        repo_root=str(tmp_path))
+    assert d3 == (None, "no_local_definitions")

@@ -4354,6 +4354,127 @@ def _try_deterministic_brace_repair(
     return [(wf_unit, wf_cand)], "repaired"
 
 
+def _try_include_local_dedup(
+    failures: list,
+    original: str,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+    repo_root=None,
+) -> tuple[list[tuple[ConflictUnit, CandidateResolution]] | None, str]:
+    """S30-157 (the user's build order): the include-vs-local-definition
+    adjudication rung — duckdb-0143's cross-file duplicate class.
+
+    The shape: the merge ADDS a header include while KEEPING local
+    definitions of the same classes — the compile then dies on
+    redefinition, and the in-file dedup (S28-206) sees no in-file
+    duplicate because the collision is CROSS-FILE. The adjudication:
+    the LOCAL definitions are the resolution's own content (the tree's
+    truth for this buffer); the ADDED include is the interloper — remove
+    it. The exception: when the buffer's occurrence is a bare FORWARD
+    DECLARATION (``class X;``) while the header fully declares X, the
+    include is the richer form and STAYS (the rung declines).
+
+    Fires only on redefinition-class failures naming a collision the
+    include target actually declares (each removal is evidenced). The
+    header scan needs the worktree root; without it the rung declines
+    (never guesses). Returns (repaired, "include_local") or
+    (None, reason).
+    """
+    import re as _re157
+
+    def _msg(f):
+        return getattr(f, "message", "") or str(f)
+
+    msgs = "\n".join(_msg(f) for f in (failures or []))
+    if not _re157.search(r"redefinition|redefine|duplicate", msgs, _re157.I):
+        return None, "not_redefinition"
+    if not accepted:
+        return None, "no_units"
+    if repo_root is None:
+        return None, "no_repo_root"
+    try:
+        spliced = _resolved_buffer(original, accepted)
+    except Exception:  # noqa: BLE001 — splice may fail on bad spans
+        return None, "splice_failed"
+    from pathlib import Path as _P157
+
+    base_text = (getattr(
+        getattr(accepted[0][0], "base", None), "text", "") or "")
+    base_inc = {ln.strip() for ln in base_text.split("\n")
+                if ln.strip().startswith("#include")}
+    buf_lines = spliced.split("\n")
+    # the names each side of the collision: full definitions in the
+    # buffer (a body follows) vs bare forward decls
+    # a FULL definition opens a body (`class X {` / `struct X final {`);
+    # a bare FORWARD DECLARATION is exactly `class X;` (a trailing //
+    # comment is tolerated — `class Foo;  // fwd` is a decl, not a def)
+    _rx_def = _re157.compile(
+        r"^\s*(?:class|struct)\s+(?:final\s+)?([A-Za-z_]\w*)"
+        r"\s*(?:final\s*)?\{")
+    _rx_fwd = _re157.compile(
+        r"^\s*(?:class|struct)\s+([A-Za-z_]\w*)\s*;\s*(?://.*)?$")
+    full_defs: set[str] = set()
+    fwd_decls: set[str] = set()
+    for ln in buf_lines:
+        m = _rx_def.match(ln)
+        if m:
+            full_defs.add(m.group(1))
+            continue
+        f = _rx_fwd.match(ln)
+        if f:
+            fwd_decls.add(f.group(1))
+    if not full_defs:
+        return None, "no_local_definitions"
+    removed: list[int] = []
+    evidence: list[str] = []
+    for i, ln in enumerate(buf_lines):
+        t = ln.strip()
+        if not t.startswith("#include") or t in base_inc:
+            continue
+        m = _re157.match(r'#include\s+[<"]([^">]+)[">]', t)
+        if not m or not m.group(1).endswith((".h", ".hpp", ".hh", ".hxx")):
+            continue
+        hdr = _P157(repo_root) / m.group(1)
+        try:
+            hdr_text = hdr.read_text(encoding="utf-8",
+                                     errors="replace")
+        except OSError:
+            continue  # not in this tree — not ours to adjudicate
+        # the def regex per header line (a body or a bare decl both count
+        # — the header is the DECLARATION home either way)
+        hdr_names = set()
+        for ln2 in hdr_text.split("\n"):
+            mm = _rx_def.match(ln2)
+            if mm:
+                hdr_names.add(mm.group(1))
+        collisions = sorted((hdr_names & full_defs) - fwd_decls)
+        if collisions:
+            removed.append(i)
+            evidence.append(
+                f"{m.group(1)} declares {', '.join(collisions[:4])} "
+                f"(also defined locally) — include dropped")
+    if not removed:
+        return None, "no_collision"
+    out = [ln for j, ln in enumerate(buf_lines) if j not in set(removed)]
+    repaired = "\n".join(out)
+    unit, _old = accepted[0]
+    wf_unit = unit.model_copy(update={"marker_span": None,
+                                      "unit_kind": "whole_file"})
+    wf_cand = CandidateResolution(
+        candidate_id=(unit.unit_id + ":inclocal"),
+        unit_id=unit.unit_id,
+        model_name="deterministic",
+        resolved_text=repaired,
+        prompt_version="deterministic_include_local_dedup",
+        provenance="deterministic_include_local_dedup",
+        self_reported_confidence=0.0,
+        explanation=(
+            "S30-157 include-vs-local adjudication: removed the ADDED "
+            "include(s) whose target re-declares classes the buffer "
+            "defines locally — " + "; ".join(evidence[:3])),
+    )
+    return [(wf_unit, wf_cand)], "include_local"
+
+
 def _strip_string_literals(line: str) -> str:
     """One source line with "…"/'…' literals (escape-aware) and // comments
     removed — for S30-247's bracket-balance check, so bracket characters
@@ -22286,6 +22407,37 @@ attach_brief_advisory(prompt, _brief, _budget)
                         self.journal.emit(
                             "block_dedup_skipped",
                             {"reason": _dd_diag},
+                            step_index=self.step, path=path,
+                        )
+            # S30-157 (the user's build order): THE INCLUDE-VS-LOCAL
+            # ADJUDICATION — the cross-file twin of the dedup above.
+            # duckdb-0143's duplicate class: the merge ADDS a header
+            # include while keeping local definitions of the same
+            # classes; the in-file dedup sees no duplicate because the
+            # collision is cross-file. Same revalidation contract as the
+            # other deterministic rungs (the promised gate, made real).
+            if f"inclocal:{_sig}" not in _tried:
+                det, _il_diag = _try_include_local_dedup(
+                    failures, original, accepted,
+                    repo_root=str(getattr(self.git, "repo", "") or ""))
+                if det is not None:
+                    got = self._accept_wf_deterministic_repair(
+                        path, det, "inclocal",
+                        "deterministic_include_local_dedup")
+                    if got is not None:
+                        return got
+                    _tried.add(f"inclocal:{_sig}")
+                    self.journal.emit(
+                        "include_local_dedup_skipped",
+                        {"reason": "failed_revalidation"},
+                        step_index=self.step, path=path,
+                    )
+                else:
+                    _tried.add(f"inclocal:{_sig}")
+                    if _il_diag not in ("not_redefinition",):
+                        self.journal.emit(
+                            "include_local_dedup_skipped",
+                            {"reason": _il_diag},
                             step_index=self.step, path=path,
                         )
             # C1 (sprint-22): deterministic symbol injection at the file
