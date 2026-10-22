@@ -639,6 +639,16 @@ class CaseResult:
     #: scaffold_share (the gating number is the WINDOWED share), for
     #: comparability across the redesign; never a gate
     scaffold_share_full: float | None = None
+    # S31-D2 (S30-243's registered closer, the RECORDED half): the
+    # conflict-region CONTENT the scaffold guard never measured — the
+    # side-union presence (recall: how much of the two sides' contested
+    # content the resolution kept) and the alien-excess share (among the
+    # non-scaffold output lines, how much comes from neither side).
+    # Production-legal inputs (the marker file's own sides — never the
+    # oracle); RECORDED, never gating — the bar is a user decision on
+    # the calibration table.
+    conflict_union_presence: float | None = None
+    conflict_excess_share: float | None = None
     # S28-167: order-sensitive secondary metrics vs the oracle (EVAL ONLY
     # — never a gate). The token-Jaccard sim is order-blind — identical
     # token multisets score 1.0 in ANY line order — so a scrambled merge
@@ -4528,6 +4538,12 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             res.scaffold_share = scaffold_presence(
                 case.marker_original, content)
             res.scaffold_share_full = _scaffold_presence_fullfile(
+                case.marker_original, content)
+            from capybase.merge_intent import (
+                conflict_excess_share, conflict_union_presence)
+            res.conflict_union_presence = conflict_union_presence(
+                case.marker_original, content)
+            res.conflict_excess_share = conflict_excess_share(
                 case.marker_original, content)
         except Exception:  # noqa: BLE001 — the stamp never breaks scoring
             res.scaffold_share = None

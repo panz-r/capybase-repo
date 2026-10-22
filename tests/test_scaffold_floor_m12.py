@@ -582,3 +582,38 @@ def test_s31_c1_the_round_is_latched_and_gated(tmp_path):
     o3 = _orch(["accepted2"], snap_low)
     got = o3._try_post_stop_model_round("g.cpp", accepted, original)
     assert got == ["accepted2"]  # the rescue returns the accepted list
+
+
+def test_s31_d2_conflict_content_metrics():
+    """The recorded half of S30-243's registered closer: side-union
+    presence (recall over the two sides' contested content) and the
+    alien-excess share (non-scaffold output lines from neither side).
+    The calibration REFUTED them as gates — legitimate resolutions span
+    the full range (designed one-side takes read low presence;
+    legitimate rewrites read high excess) — so they ship RECORDED,
+    never gating (the user's decision answered by the data)."""
+    from capybase.merge_intent import (
+        conflict_excess_share, conflict_union_presence)
+
+    mk = ("int a;\n"
+          "<<<<<<< A\n"
+          "int side_one();\n"
+          "=======\n"
+          "int side_two();\n"
+          ">>>>>>> B\n"
+          "int z;\n")
+    # a union merge keeps both sides: presence 1.0, no alien excess
+    both = "int a;\nint side_one();\nint side_two();\nint z;\n"
+    assert conflict_union_presence(mk, both) == 1.0
+    assert conflict_excess_share(mk, both) == 0.0
+    # a one-side take: the taken side's share, still no alien content
+    one = "int a;\nint side_two();\nint z;\n"
+    assert 0.0 < conflict_union_presence(mk, one) < 1.0
+    assert conflict_excess_share(mk, one) == 0.0
+    # a rewritten region: presence low, excess high (alien lines)
+    alien = "int a;\nint brand_new();\nint z;\n"
+    assert conflict_union_presence(mk, alien) == 0.0
+    assert conflict_excess_share(mk, alien) == 1.0
+    # degenerate: no side content; an all-scaffold output reads 0.0
+    assert conflict_union_presence("x\n", "x\n") is None
+    assert conflict_excess_share("x\n", "x\n") == 0.0

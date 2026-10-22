@@ -696,6 +696,76 @@ def _relevant_scaffold_lines(conflict_text: str,
     return out
 
 
+def conflict_union_presence(conflict_text: str,
+                             output_text: str) -> "float | None":
+    """S31-D2 (S30-243's registered closer, the RECORDED half): the
+    share of the conflict regions' side-union content the output
+    preserves — production-legal (the marker file's two sides, never
+    the oracle).
+
+    The union is current-side ∪ replayed-side line multisets over every
+    hunk (a union merge keeps both sides; a legitimate one-side take
+    keeps the taken side's share). The complement direction — the
+    output's excess beyond the union — is :func:`conflict_excess_share`
+    below; together they measure the conflict-region CONTENT the
+    scaffold guard never saw. Whitespace-normalized like every line
+    judge; None when the conflict has no side content.
+    """
+    from collections import Counter as _CounterD2
+
+    sides: list[str] = []
+    try:
+        from capybase.adapters.parsers import parse_marker_blocks
+        for b in parse_marker_blocks(conflict_text or ""):
+            sides.extend((b.current_text or "").splitlines())
+            sides.extend((b.replayed_text or "").splitlines())
+    except Exception:  # noqa: BLE001 — advisory metric
+        return None
+    want = _CounterD2(
+        ln.strip() for ln in sides if ln.strip())
+    if not want:
+        return None
+    got = _CounterD2(
+        ln.strip() for ln in (output_text or "").splitlines() if ln.strip())
+    return sum(min(n, got[ln]) for ln, n in want.items()) / sum(
+        want.values())
+
+
+def conflict_excess_share(conflict_text: str,
+                          output_text: str) -> "float | None":
+    """The complement: among the output's lines that are NOT undisputed
+    scaffold, the share that come from NOWHERE in either side — alien
+    content relative to the file's own vocabulary. A verbatim side take
+    or a union merge reads ~0; a rewritten-from-scratch region reads
+    toward 1. Bounded to the region-like content (the file's clean
+    majority never enters either numerator or denominator). None when
+    nothing outside the scaffold remains.
+    """
+    union: set[str] = set()
+    scaffold: set[str] = set()
+    try:
+        from capybase.adapters.parsers import parse_marker_blocks
+        blocks = parse_marker_blocks(conflict_text or "")
+        hunk_idx: set[int] = set()
+        for b in blocks:
+            hunk_idx.update(range(b.span[0], b.span[1] + 1))
+            for side in (b.current_text, b.replayed_text):
+                for ln in (side or "").splitlines():
+                    if ln.strip():
+                        union.add(ln.strip())
+        for i, ln in enumerate((conflict_text or "").splitlines()):
+            if i not in hunk_idx and ln.strip():
+                scaffold.add(ln.strip())
+    except Exception:  # noqa: BLE001 — advisory metric
+        return None
+    region_like = [ln.strip() for ln in (output_text or "").splitlines()
+                   if ln.strip() and ln.strip() not in scaffold]
+    if not region_like:
+        return 0.0
+    alien = sum(1 for ln in region_like if ln not in union)
+    return alien / len(region_like)
+
+
 def scaffold_presence(conflict_text: str, output_text: str, *,
                       context_lines: int = 25) -> "float | None":
     """Share of the RELEVANT REGION's undisputed scaffold the output

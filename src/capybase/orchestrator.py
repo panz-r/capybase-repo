@@ -30207,6 +30207,23 @@ attach_brief_advisory(prompt, _brief, _window)
             step_index=self.step,
             path=path,
         )
+        # S31-D2: the conflict-content telemetry — the side-union
+        # presence of the accepted buffer (production-legal: the unit's
+        # own marker file; RECORDED, never gating). Best-effort beside
+        # the census events.
+        try:
+            from capybase.merge_intent import conflict_union_presence
+            _cup = conflict_union_presence(
+                getattr(accepted[0][0], "original_worktree_text", "")
+                or "", buffer)
+            if _cup is not None:
+                self.journal.emit(
+                    "conflict_union_presence",
+                    {"path": path, "share": round(_cup, 4)},
+                    step_index=self.step, path=path,
+                )
+        except Exception:  # noqa: BLE001 — telemetry, never fatal
+            pass
         # M12-4 step 2: THE MINIMAL-CHANGE SHADOW — the accepted
         # buffer's scorer numbers against the two source histories,
         # journaled for the offline tie-break evaluation ONLY. Never a
