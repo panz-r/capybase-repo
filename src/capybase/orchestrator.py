@@ -20591,6 +20591,22 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     step_index=self.step, path=path)
                         except Exception:  # noqa: BLE001 — routing is
                             pass               # best-effort
+                        # S31T8 (the live read's find): at THIS site the
+                        # failure text lives in file_validation (the
+                        # coherence/compiler messages) — the seam
+                        # snapshot and the gate stash may both be empty
+                        # here. Seed the entry diagnostics from the
+                        # validation so the round sees its evidence.
+                        try:
+                            if not (getattr(self, "_seam_entry_diagnostics",
+                                            None) or []) \
+                                    and file_validation is not None:
+                                self._seam_entry_diagnostics = [
+                                    getattr(f, "message", "") or str(f)
+                                    for f in
+                                    (file_validation.hard_failures or [])]
+                        except Exception:  # noqa: BLE001 — best-effort
+                            pass
                         # S31T7-F1 (FU-2, polars-0008's orphaned
                         # signal): the context round runs HERE TOO —
                         # the whole-file-validation escalation path is
