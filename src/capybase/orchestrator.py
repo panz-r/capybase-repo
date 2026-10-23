@@ -1301,6 +1301,19 @@ def _obligation_suffix(unit, cand) -> str:
         return ""
 
 
+def _normalized_line_share(cand: str, side: str) -> float:
+    """F2's share: the fraction of the candidate's normalized non-blank
+    lines that appear in the side's text (the established line-share
+    measure; 1.0 = the candidate is entirely side content)."""
+    _c = {" ".join(x.split()) for x in (cand or "").splitlines()
+          if x.strip()}
+    _s = {" ".join(x.split()) for x in (side or "").splitlines()
+          if x.strip()}
+    if not _c or not _s:
+        return 0.0
+    return len(_c & _s) / len(_c)
+
+
 def _resolved_buffer(
     original: str, accepted: list[tuple[ConflictUnit, CandidateResolution]]
 ) -> str:
@@ -29241,28 +29254,75 @@ attach_brief_advisory(prompt, _brief, _window)
                     if w.validator not in _ADVISORY
                 ]
                 if blocking and not non_advisory:
-                    # The ONLY blockers are advisory warnings on a cycling,
-                    # compiled candidate. Accept it.
-                    blocker_names = sorted({w.validator for w in blocking})
-                    # Run intent-coverage repair BEFORE accepting — the escape
-                    # hatch returns before the normal accept path (line ~9606)
-                    # where _try_intent_coverage_repair runs. Without this,
-                    # escape-hatch-accepted candidates never get dropped lines
-                    # restored, leaving the 0.94→0.95 gap unbridged.
-                    cand = self._try_intent_coverage_repair(unit, cand)
-                    outcome.accepted = cand
-                    outcome.validation = validation
-                    outcome.reason = (
-                        f"convergence escape hatch: accepted cycling candidate "
-                        f"(compiled, advisory-only blockers {blocker_names}, "
-                        f"seen {outcome._seen_normalized_hashes[norm_hash]}×)"
-                    )
-                    self._record_resolution_attempt(
-                        outcome, mechanism="convergence_escape_hatch",
-                        candidate=cand, validation=validation,
-                        decision="accept", reason=outcome.reason,
-                    )
-                    return outcome
+                    # S31T7-F2 (polars-0014's 0.03): THE SECOND BAR —
+                    # compiled is NOT close. A cycling compiled
+                    # candidate must ALSO carry majority content from
+                    # SOME side: max normalized-line share vs the
+                    # pristine sides >= 0.5 (a resolution must look
+                    # like some side's content; polars-0014's accepted
+                    # candidate sat at 0.38/0.29 — 97% wrong). Below
+                    # the bar the hatch DECLINES: the cycle continues
+                    # and the honest path (the escalation at the
+                    # pre-hatch buffer) stands. Heuristic by design —
+                    # its misses fall toward the honest escalation.
+                    _hatch_share = 1.0
+                    _sides = (unit.structural_metadata.get(
+                        "whole_file_sides") or {})
+                    _hs_cur = _sides.get("current") or ""
+                    _hs_rep = _sides.get("replayed") or ""
+                    if (not _hs_cur.strip() or not _hs_rep.strip()) \
+                            and unit.marker_span is not None:
+                        try:
+                            _st, _ = _true_stage_sides(self.git, unit.path)
+                            _hs_cur = _hs_cur or (_st.get("current") or "")
+                            _hs_rep = _hs_rep or (_st.get("replayed") or "")
+                        except Exception:  # noqa: BLE001 — best-effort
+                            pass
+
+                    if _hs_cur.strip() and _hs_rep.strip():
+                        _hatch_share = max(
+                            _normalized_line_share(
+                                cand.resolved_text, _hs_cur),
+                            _normalized_line_share(
+                                cand.resolved_text, _hs_rep))
+                    if _hatch_share < 0.5:
+                        self._record_resolution_attempt(
+                            outcome, mechanism="convergence_escape_hatch",
+                            candidate=cand, validation=validation,
+                            decision="skip",
+                            reason=(
+                                f"convergence escape hatch declined: "
+                                f"side-share {_hatch_share:.2f} < 0.5 "
+                                "(compiled but not close to either "
+                                "side — the cycle continues)"),
+                        )
+                    else:
+                        # The ONLY blockers are advisory warnings on a
+                        # cycling, compiled, side-close candidate.
+                        # Accept it.
+                        blocker_names = sorted({w.validator for w in blocking})
+                        # Run intent-coverage repair BEFORE accepting — the
+                        # escape hatch returns before the normal accept path
+                        # (line ~9606) where _try_intent_coverage_repair
+                        # runs. Without this, escape-hatch-accepted
+                        # candidates never get dropped lines restored,
+                        # leaving the 0.94→0.95 gap unbridged.
+                        cand = self._try_intent_coverage_repair(unit, cand)
+                        outcome.accepted = cand
+                        outcome.validation = validation
+                        outcome.reason = (
+                            f"convergence escape hatch: accepted cycling "
+                            f"candidate (compiled, side-share "
+                            f"{_hatch_share:.2f}, advisory-only blockers "
+                            f"{blocker_names}, seen "
+                            f"{outcome._seen_normalized_hashes[norm_hash]}×)"
+                        )
+                        self._record_resolution_attempt(
+                            outcome, mechanism="convergence_escape_hatch",
+                            candidate=cand, validation=validation,
+                            decision="accept", reason=outcome.reason,
+                        )
+                        return outcome
 
             # Header file CEGIS cap: headers have no per-unit compile gate,
             # so retries are blind. Allow 1 retry (to act on risk feedback),

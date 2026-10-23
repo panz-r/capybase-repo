@@ -2920,3 +2920,26 @@ def test_cascade_mechanism_error_contains_and_journals(repo):
               if e.event_type == "cascade_mechanism_error"]
     assert events and events[-1].payload["mechanism"] == "step_shape_reuse"
     assert "RuntimeError" in events[-1].payload["error"]
+
+
+def test_escape_hatch_second_bar_share():
+    """S31T7-F2 (polars-0014's 0.03): the hatch's second-bar share —
+    compiled is NOT close. The accept path is proven end-to-end by
+    test_escape_hatch_accepts_advisory_cycling_candidate; this pins
+    the share arithmetic that decides (the polars-0014 shape: a
+    0.38/0.29 candidate declines; a majority-side candidate passes)."""
+    from capybase.orchestrator import _normalized_line_share
+    cur = "def process():\n    setup()\n    validate()\n"
+    rep = "def process():\n    setup()\n    teardown()\n"
+    # the polars-0014 shape: mostly-novel — max share 0.4 < 0.5
+    low = ("    setup()\n    validate()\n    novel_one()\n"
+           "    novel_two()\n    novel_three()\n")
+    assert max(_normalized_line_share(low, cur),
+               _normalized_line_share(low, rep)) == 0.4
+    # a majority-side candidate: share 1.0
+    high = "    setup()\n    validate()\n"
+    assert max(_normalized_line_share(high, cur),
+               _normalized_line_share(high, rep)) == 1.0
+    # empty sides/candidates are safe-zero
+    assert _normalized_line_share("", cur) == 0.0
+    assert _normalized_line_share(high, "") == 0.0
