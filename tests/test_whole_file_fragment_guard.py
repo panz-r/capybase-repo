@@ -44,6 +44,10 @@ class _FakeOrch:
         self.repo = Path(".")
         self.git = _Git(self.repo)
         self._sides = sides
+        self._whole_file_scale_lines = (
+            Orchestrator._whole_file_scale_lines.__get__(self))
+        self._synthetic_unit_mechanism = (
+            Orchestrator._synthetic_unit_mechanism.__get__(self))
 
 
 def _unit(*, marker_span=None, sides=None) -> ConflictUnit:
@@ -174,3 +178,22 @@ def test_wrapper_guards_the_loop_exit():
     assert out.escalated is True
     assert [n for n, _ in fake.journal.events] == [
         "whole_file_fragment_declined"]
+
+
+def test_synthetic_mechanism_units_exempt():
+    """S31F-REVIEW2 (zenodo-hdiff-0057, the regression find): synthetic
+    mechanism units (`:true_side_stage` and kin) carry marker_span=None
+    with mechanism-INTERNAL semantics — the model-leg accepts are the
+    mechanism's own validation artifacts and never verbatim-ship (0057:
+    the portfolio shipped the deterministic 168-line side swap while the
+    stage's hatch-accepted 17-line fragment rode the outcomes; PASS 1.0).
+    Guarding them would escalate a passing flow."""
+    fake = _FakeOrch(sides={"current": "a" * 40 + "\n" * 40,
+                            "replayed": _SURVIVOR})
+    unit = _unit(sides={"current": "a" * 40 + "\n" * 40,
+                        "replayed": _SURVIVOR})
+    unit.unit_id = "src/big.rs:true_side_stage"
+    out = Orchestrator._guard_whole_file_outcome(
+        fake, unit, _outcome(unit, _cand(_FRAGMENT)))
+    assert out.accepted is not None  # exempt: never guarded
+    assert fake.journal.events == []

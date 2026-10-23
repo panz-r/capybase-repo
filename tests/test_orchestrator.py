@@ -7,6 +7,7 @@ full M3 loop — extract → propose → verify → risk → splice → stage �
 
 from __future__ import annotations
 
+import inspect
 import json
 from pathlib import Path
 
@@ -2986,3 +2987,21 @@ def test_hatch_share_terms_coverage():
     # empty sets are safe-pass
     assert _hatch_share_terms("", cur, rep, True) == (1.0, None)
     assert _hatch_share_terms(frag, "", "", True) == (1.0, None)
+
+
+def test_hatch_coverage_synthetic_units_exempt():
+    """S31F-REVIEW2: the zenodo-0057 hatch accept — a 17-line cycling
+    fragment on a `:true_side_stage` unit whose sides were 168/974 —
+    was mechanism-internal (the deterministic side swap shipped; the
+    case PASSED 1.0). The coverage term must not compute for synthetic
+    mechanism units."""
+    from capybase.orchestrator import _hatch_share_terms, Orchestrator
+    body = "\n".join(f"line {i}" for i in range(100))
+    frag = "\n".join(f"line {i}" for i in range(17, 34))
+    # the wiring: the hatch passes whole_file=False for synthetic units
+    src = inspect.getsource(Orchestrator)
+    assert "_synthetic_unit_mechanism(unit)" in src[
+        src.index("_hatch_share_terms"):src.index("_hatch_share_terms") + 400]
+    # and the arithmetic: with whole_file=False the term is None
+    nov, cov = _hatch_share_terms(frag, body, body, whole_file=False)
+    assert cov is None and nov > 0.5

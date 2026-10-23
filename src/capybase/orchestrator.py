@@ -26146,6 +26146,34 @@ attach_brief_advisory(
                 f"region repair at line {err_line}: "
                 f"{(err_msgs[0] if err_msgs else '')[:120]}"),
         )
+        # S31F-review: this round returns from _whole_file_repair
+        # directly — it never crosses the _resolve_unit fragment
+        # guard, so it must clear the SAME bar itself. Without this,
+        # the verbatim arm (≥0.8×base) admits a shrinking drift: each
+        # round's answer becomes the next base (0.8 × 0.5×survivor =
+        # 0.4×survivor — the fragment class at reduced severity).
+        # Synthetic mechanism units are exempt (S31F-REVIEW2): their
+        # accepts are mechanism-internal and never verbatim-ship.
+        _ratio_wf = float(getattr(
+            getattr(self.config, "policy", None),
+            "whole_file_fragment_ratio", 0.5) or 0.0)
+        _scale_wf = self._whole_file_scale_lines(unit)
+        _new_lines_wf = len(new_buffer.split("\n"))
+        if _ratio_wf > 0 and _scale_wf >= 40 \
+                and _new_lines_wf < _ratio_wf * _scale_wf \
+                and self._synthetic_unit_mechanism(unit) is None:
+            self.journal.emit(
+                "whole_file_fragment_declined",
+                {"path": path,
+                 "candidate_id": wf_cand.candidate_id,
+                 "cand_lines": _new_lines_wf,
+                 "survivor_lines": _scale_wf,
+                 "ratio": round(_new_lines_wf / _scale_wf, 3),
+                 "bar": _ratio_wf,
+                 "site": "region_round"},
+                step_index=self.step, path=path,
+            )
+            return None
         self.journal.emit(
             "whole_file_region_round",
             {"path": path, "candidate_id": wf_cand.candidate_id,
@@ -27148,6 +27176,30 @@ attach_brief_advisory(prompt, _brief, _window)
             pass
         return None
 
+    def _whole_file_scale_lines(self, unit: ConflictUnit) -> int:
+        """S31F-1's scale reference: the larger whole-file side's line
+        count (the survivor, by construction, for the empty_side shape).
+        Stash first (the WF path stashes at repair entry), the merge
+        index's stage blobs as the fallback, 0 when unknowable. Shared
+        by the fragment guard and the region round (whose own output
+        must clear the SAME bar — it returns from _whole_file_repair
+        directly and never crosses the _resolve_unit guard)."""
+        def _scale_of(sv: dict) -> int:
+            return max(
+                (len(((sv.get(k) or "").strip("\n")).splitlines())
+                 for k in ("current", "replayed")),
+                default=0)
+
+        scale_lines = _scale_of(
+            (unit.structural_metadata or {}).get("whole_file_sides") or {})
+        if scale_lines < 40:
+            try:
+                _st, _ = _true_stage_sides(self.git, unit.path)
+                scale_lines = max(scale_lines, _scale_of(_st or {}))
+            except Exception:  # noqa: BLE001 — fail-open
+                pass
+        return scale_lines
+
     def _guard_whole_file_outcome(
         self, unit: ConflictUnit, outcome: UnitOutcome,
     ) -> UnitOutcome:
@@ -27178,27 +27230,21 @@ attach_brief_advisory(prompt, _brief, _window)
         if ratio <= 0 or outcome.accepted is None \
                 or unit.marker_span is not None:
             return outcome
+        # S31F-REVIEW2 (zenodo-hdiff-0057, the review's regression find):
+        # SYNTHETIC mechanism units (`:true_side_stage` and kin) carry
+        # marker_span=None with mechanism-INTERNAL semantics — their
+        # model-leg accepts are the mechanism's own validation/repair
+        # artifacts and do NOT verbatim-ship as the file (0057: the
+        # portfolio shipped the deterministic 168-line side swap while
+        # the stage unit's hatch-accepted 17-line fragment rode the
+        # outcomes; the case PASSED 1.0). Guarding them would escalate
+        # a passing flow on a shape that never ships.
+        if self._synthetic_unit_mechanism(unit) is not None:
+            return outcome
         text = (outcome.accepted.resolved_text or "").strip("\n")
         if not text:
             return outcome  # the delete class owns empties
-        sides = (unit.structural_metadata or {}).get(
-            "whole_file_sides") or {}
-
-        def _scale_of(sv: dict) -> int:
-            return max(
-                (len(((sv.get(k) or "").strip("\n")).splitlines())
-                 for k in ("current", "replayed")),
-                default=0)
-
-        scale_lines = _scale_of(sides)
-        if scale_lines < 40:
-            # The stash is a WF-path convenience; the direct unit-loop
-            # path doesn't stash. The stage blobs are the same truth.
-            try:
-                _st, _ = _true_stage_sides(self.git, unit.path)
-                scale_lines = max(scale_lines, _scale_of(_st))
-            except Exception:  # noqa: BLE001 — fail-open
-                pass
+        scale_lines = self._whole_file_scale_lines(unit)
         if scale_lines < 40:
             return outcome  # tiny (or unknowable) scale: stay inert
         cand_lines = len(text.splitlines())
@@ -29675,10 +29721,15 @@ attach_brief_advisory(prompt, _brief, _window)
                         # the UNION share — a resolution must be BUILT
                         # FROM the sides' content, not look like ONE
                         # side (a merge combines both; a hallucination
-                        # is mostly novel).
+                        # is mostly novel). S31F-REVIEW2: synthetic
+                        # mechanism units are exempt from the coverage
+                        # term (their accepts are mechanism-internal —
+                        # zenodo-0057's stage fragment never shipped).
                         _hatch_share, _hatch_cov = _hatch_share_terms(
                             cand.resolved_text or "", _hs_cur, _hs_rep,
-                            unit.marker_span is None)
+                            unit.marker_span is None
+                            and self._synthetic_unit_mechanism(unit)
+                            is None)
                     _cov_note = (f", coverage {_hatch_cov:.2f}"
                                  if _hatch_cov is not None else "")
                     if _hatch_share < 0.5 or (

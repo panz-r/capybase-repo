@@ -56,6 +56,8 @@ class _FakeOrch:
         self.repo = Path(".")
         self.engine = _Engine(response, error)
         self.resolution_engine = self.engine
+        self._whole_file_scale_lines = (
+            Orchestrator._whole_file_scale_lines.__get__(self))
 
 
 def _base(n: int = 100) -> str:
@@ -187,3 +189,35 @@ def test_wiring_the_round_precedes_the_legacy_re_resolve():
     i_legacy = src.index("seed_cand = _old_cand")
     assert i_gate < i_round < i_legacy
     assert "unit.marker_span is None" in src[i_round - 400:i_round]
+
+
+def test_verbatim_arm_clears_the_survivor_bar_not_the_base_bar():
+    """S31F-review (the shrinking-drift hole): the round returns from
+    _whole_file_repair directly — it never crosses the _resolve_unit
+    fragment guard. A verbatim answer of 0.8×base where base is itself
+    0.5×survivor would ship 0.4×survivor — the fragment class at
+    reduced severity. The round must clear the SURVIVOR bar itself."""
+    unit = _unit()
+    # base = 50 lines; survivor = 100 (base is itself half-scale)
+    base = "\n".join(
+        ["fn broken( -> i32 {"] +
+        [f"fn f{i}() -> i32 {{ {i} }}" for i in range(1, 50)])
+    survivor = "\n".join(
+        f"fn s{i}() -> i32 {{ {i} }}" for i in range(100))
+    unit.structural_metadata["whole_file_sides"] = {
+        "current": "", "replayed": survivor}
+    fake = _FakeOrch(response=_json(base.replace(
+        "fn broken( -> i32 {", "fn ok() -> i32 { 0 }")))
+    acc = _accepted(unit, base)
+    out = _round(fake, acc, [_Fail(_ERR)])
+    # the answer is 50 lines = 1.0×base (verbatim arm) but only
+    # 0.5×survivor == the bar — a 40-line answer must DECLINE
+    assert out is not None  # 50 == 0.5×100: at the bar, passes
+    shrunk = "\n".join(base.split("\n")[:40])
+    fake2 = _FakeOrch(response=_json(shrunk.replace(
+        "fn broken( -> i32 {", "fn ok() -> i32 { 0 }")))
+    out2 = _round(fake2, acc, [_Fail(_ERR)])
+    assert out2 is None  # 40 < 0.5×100: declined at the survivor bar
+    names = [n for n, _ in fake2.journal.events]
+    assert names == ["whole_file_fragment_declined"]
+    assert fake2.journal.events[0][1]["site"] == "region_round"
