@@ -58,6 +58,8 @@ class _FakeOrch:
         self.resolution_engine = self.engine
         self._whole_file_scale_lines = (
             Orchestrator._whole_file_scale_lines.__get__(self))
+        self._synthetic_unit_mechanism = (
+            Orchestrator._synthetic_unit_mechanism.__get__(self))
 
 
 def _base(n: int = 100) -> str:
@@ -221,3 +223,29 @@ def test_verbatim_arm_clears_the_survivor_bar_not_the_base_bar():
     names = [n for n, _ in fake2.journal.events]
     assert names == ["whole_file_fragment_declined"]
     assert fake2.journal.events[0][1]["site"] == "region_round"
+
+
+def test_echoed_prefixes_strip_only_on_the_echo_signature():
+    """S31F-REVIEW4: the number-prefix strip fires ONLY when the
+    answer's first line echoes the window's first number — a verbatim
+    answer whose content legitimately starts with 'N:' lines (YAML
+    keys, map literals) must survive unmangled."""
+    # an ECHOED answer: every line carries our numbering (window
+    # starts at line 38) — stripped, splices clean
+    echoed = "\n".join(
+        f"{38 + k}: {ln}" for k, ln in enumerate(_FIXED_WINDOW.split("\n")))
+    fake = _FakeOrch(response=_json(echoed))
+    unit = _unit()
+    out = _round(fake, _accepted(unit, _base()), [_Fail(_ERR)])
+    assert out is not None
+    new_lines = out[0][1].resolved_text.split("\n")
+    assert len(new_lines) == 100
+    assert new_lines[49] == "fn fixed() -> i32 { 49 }"
+    # a LEGITIMATE numbered answer: the file's own content starts with
+    # '2023:' keys (not our window's 38) — nothing is stripped
+    yamlf = "\n".join(
+        f"2023: value {i}" for i in range(80))  # ≥0.8×base: verbatim arm
+    fake2 = _FakeOrch(response=_json(yamlf))
+    out2 = _round(fake2, _accepted(unit, _base()), [_Fail(_ERR)])
+    assert out2 is not None
+    assert out2[0][1].resolved_text.split("\n")[0] == "2023: value 0"

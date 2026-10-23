@@ -26106,10 +26106,16 @@ attach_brief_advisory(
                 return None
         if not answer:
             return None
-        ans_lines = [
-            _re_wf.sub(r"^\s*\d+:\s?", "", ln)
-            for ln in answer.split("\n")
-        ]
+        ans_lines = answer.split("\n")
+        # Strip echoed line-number prefixes ONLY when the answer's
+        # first line echoes the window's first number — a verbatim
+        # answer whose content lines legitimately start with "N:"
+        # (YAML keys, map literals) must not be mangled.
+        if ans_lines and _re_wf.match(
+                rf"\s*{win_start + 1}:\s", ans_lines[0]):
+            ans_lines = [
+                _re_wf.sub(r"^\s*\d+:\s?", "", ln) for ln in ans_lines
+            ]
         # Dual-shape handler: a region-scale answer splices back into the
         # window; a full-file-scale answer (a model that ignored the frame
         # and fixed everything) is taken verbatim — either way the result
