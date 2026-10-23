@@ -1,0 +1,255 @@
+"""S31-DESIGN5 (α2b): the context-owned-fault round.
+
+A fault at composed coordinates OUTSIDE every unit span (the
+composition itself created it — libuv-0056's non-identical duplicate)
+skips the model leg by the attribution policy; this round is ONE
+bounded json-mode SEARCH/REPLACE repair of the auto-merged context
+(the unit resolutions stand), re-gated by the SAME gate. Every
+decline leaves the honest escalation unchanged.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from capybase.config import Config
+from capybase.orchestrator import Orchestrator
+
+
+class _Journal:
+    def __init__(self) -> None:
+        self.events = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, payload))
+
+
+class _Engine:
+    def __init__(self, response=None, error=None):
+        self.response = response
+        self.error = error
+        self.config = type("C", (), {"max_tokens": 1024})()
+        self.prompts = []
+
+    def raw_complete(self, prompt, **kw):
+        self.prompts.append(prompt)
+        if self.error:
+            raise self.error
+        return type("R", (), {"text": self.response})()
+
+
+@dataclass
+class _Git:
+    repo: Path
+    staged: list = field(default_factory=list)
+
+    def stage_paths(self, paths):
+        self.staged.extend(paths)
+
+
+@dataclass
+class _Result:
+    units_by_path: dict = field(default_factory=dict)
+
+
+class _FakeOrch:
+    step = 1
+
+    def __init__(self, *, flag=True, signal=True):
+        self.config = Config()
+        self.config.features.context_fault_round = flag
+        self.journal = _Journal()
+        self.repo = Path(tempfile.mkdtemp(prefix="cfr-"))
+        self.git = _Git(repo=self.repo)
+        self.path = "src/f.c"
+        # the composed buffer with a DUPLICATED definition (the
+        # libuv-0056 shape: the merge echoed a definition)
+        self.buffer = (
+            "int dup_fn(void) { return 1; }\n"
+            "int mid(void) { return 2; }\n"
+            "int dup_fn(void) { return 1; }\n"
+            "int tail(void) { return 3; }\n")
+        (self.repo / self.path).parent.mkdir(parents=True,
+                                              exist_ok=True)
+        (self.repo / self.path).write_text(self.buffer,
+                                           encoding="utf-8")
+        self._last_context_owned_skip = (
+            (1, self.path) if signal else None)
+        self._last_gate_new_diagnostics = [
+            "src/f.c:3:5: error: redefinition of 'dup_fn'"]
+        # the seam snapshot (the R4 discipline: the seam captures
+        # once, the forks prefer it over the mutable stash)
+        self._seam_entry_diagnostics = [
+            "src/f.c:3:5: error: redefinition of 'dup_fn'"]
+        self._micro_patched_paths = None
+        self._gate_passes = None
+        self.gate_calls = 0
+        self.writes = []
+        self.engine = _Engine()
+        self.resolution_engine = self.engine
+
+    def _micro_re_gate(self, result):
+        self.gate_calls += 1
+        if self._gate_passes is None:
+            # pass iff the duplicate is GONE (the repaired tree)
+            text = (self.repo / self.path).read_text(encoding="utf-8")
+            return text.count("int dup_fn") == 1
+        return self._gate_passes
+
+    def _write_worktree_only(self, path, text, accepted=None):
+        self.writes.append(text)
+        (self.repo / path).write_text(text, encoding="utf-8")
+
+
+GOOD_EDITS = ('{"edits": [{"search": "int dup_fn(void) { return 1; }\\n'
+              'int mid(void) { return 2; }\\n'
+              'int dup_fn(void) { return 1; }", '
+              '"replace": "int dup_fn(void) { return 1; }\\n'
+              'int mid(void) { return 2; }"}]}')
+
+BAD_EDITS = ('{"edits": [{"search": "NOT PRESENT", '
+             '"replace": "x"}]}')
+
+
+def _round(fake):
+    return Orchestrator._try_context_fault_round(fake, fake.result) \
+        if hasattr(fake, "result") else \
+        Orchestrator._try_context_fault_round(
+            fake, _Result(units_by_path={}))
+
+
+def _ev(fake):
+    return [p for n, p in fake.journal.events
+            if n == "context_fault_round"]
+
+
+def test_flag_off_is_inert():
+    fake = _FakeOrch(flag=False)
+    assert _round(fake) is False
+    assert fake.journal.events == []
+    assert fake.engine.prompts == []
+
+
+def test_no_signal_declines():
+    fake = _FakeOrch(signal=False)
+    assert _round(fake) is False
+    assert _ev(fake) == []
+
+
+def test_repaired_round_passes_the_gate():
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+    assert _round(fake) is True
+    # the prompt carries the contract: resolutions FINAL, repair the
+    # context, the duplicate rule, the JSON edit format
+    p = fake.engine.prompts[0]
+    assert "FINAL" in p and "duplicated" in p
+    assert "edits" in p
+    # the repaired tree (one duplicate removed) re-gated clean
+    assert (fake.repo / fake.path).read_text().count(
+        "int dup_fn") == 1
+    assert fake.path in fake._micro_patched_paths
+    evs = _ev(fake)
+    assert len(evs) == 1, fake.journal.events
+    e = evs[0]
+    assert e["outcome"] == "repaired" and e["edits"] == 1
+
+
+def test_regate_failure_restores_the_buffer():
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+    fake._gate_passes = False        # the gate refuses the repair
+    assert _round(fake) is False
+    assert (fake.repo / fake.path).read_text() == fake.buffer
+    evs = _ev(fake)
+    assert len(evs) == 1, fake.journal.events
+    assert evs[0]["outcome"] == "regate_failed"
+
+
+def test_unparseable_declines():
+    fake = _FakeOrch()
+    fake.engine.error = ValueError("bad json")
+    assert _round(fake) is False
+    evs = _ev(fake)
+    assert len(evs) == 1, fake.journal.events
+    assert evs[0]["outcome"] == "unparseable"
+
+
+def test_no_applicable_edits_declines():
+    fake = _FakeOrch()
+    fake.engine.response = BAD_EDITS
+    assert _round(fake) is False
+    evs = _ev(fake)
+    assert len(evs) == 1, fake.journal.events
+    assert evs[0]["outcome"] == "no_applicable_edits"
+    assert (fake.repo / fake.path).read_text() == fake.buffer
+
+
+def test_seam_snapshot_wins_over_the_contaminated_stash():
+    """R4: the round reads the SEAM capture; the stash may hold a
+    LATER repair's intermediate-tree errors by the time it runs."""
+    fake = _FakeOrch()
+    fake._seam_entry_diagnostics = [
+        "src/f.c:3:5: error: redefinition of 'dup_fn'"]
+    # the stash contaminated by some intermediate gate run
+    fake._last_gate_new_diagnostics = [
+        "other.c:1:1: error: something else entirely"]
+    fake.engine.response = GOOD_EDITS
+    assert _round(fake) is True
+    assert "src/f.c:3:5" in fake.engine.prompts[0]
+    assert "other.c" not in fake.engine.prompts[0]
+
+
+def test_stale_signal_declines_and_latch():
+    fake = _FakeOrch()
+    fake._last_context_owned_skip = (0, fake.path)   # an old step
+    assert _round(fake) is False
+    assert _ev(fake) == []
+    # the latch: the signal consumed -> a second round declines
+    # AND journals (the named-decline discipline)
+    fake2 = _FakeOrch()
+    fake2.engine.response = GOOD_EDITS
+    assert _round(fake2) is True
+    assert fake2.gate_calls == 1
+    # a SECOND context-owned skip in the same step re-arms the
+    # signal — the latch (not the signal) declines, and journals
+    fake2._last_context_owned_skip = (1, fake2.path)
+    assert Orchestrator._try_context_fault_round(
+        fake2, _Result(units_by_path={})) is False
+    assert fake2.gate_calls == 1
+    assert _ev(fake2)[-1]["outcome"] == "declined_latch"
+
+
+def test_custom_revalidate_flavor_stages_on_pass():
+    """F1's second flavor: the caller's revalidate (verify_file) is
+    the criterion; staging is explicit; the gate helper is UNUSED."""
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+    fake.gate_calls = 999       # would fail loudly if used
+    calls = {"n": 0}
+
+    def _rv(text):
+        calls["n"] += 1
+        return text.count("int dup_fn") == 1
+
+    assert Orchestrator._try_context_fault_round(
+        fake, _Result(units_by_path={}), revalidate=_rv) is True
+    assert calls["n"] == 1
+    assert fake.gate_calls == 999          # the gate never ran
+    assert fake.git.staged == [fake.path]  # explicit staging
+
+
+def test_custom_revalidate_failure_restores():
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+
+    def _rv(text):
+        return False
+
+    assert Orchestrator._try_context_fault_round(
+        fake, _Result(units_by_path={}), revalidate=_rv) is False
+    assert (fake.repo / fake.path).read_text() == fake.buffer
+    evs = _ev(fake)
+    assert evs[-1]["outcome"] == "regate_failed"

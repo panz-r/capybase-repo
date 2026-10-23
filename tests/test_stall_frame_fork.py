@@ -488,8 +488,10 @@ def test_multi_probe_receives_the_entry_diagnostics():
     must receive the ENTRY snapshot, not the post-probe stash."""
     fake = _FakeOrch()
     fake.clean_texts = set()
+    fake._seam_entry_diagnostics = [
+        "pkg/other.c:10:1: 'X' undeclared"]        # the SEAM capture
     fake._last_gate_new_diagnostics = [
-        "pkg/other.c:10:1: 'X' undeclared"]        # the ENTRY state
+        "stale.c:1:1: 'Y' undeclared"]             # a contaminated stash
     # simulate the probes' contamination: the gate mutates the stash
     def _contaminating_gate(result):
         fake._last_gate_new_diagnostics = [

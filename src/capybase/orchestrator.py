@@ -17131,6 +17131,20 @@ class Orchestrator:
                     self.config.tests.required
                     or getattr(self, "_last_tests_compiler_indictment",
                                False)):
+                # S31-IMPROVE-R4 (the review's catch): the SEAM-LEVEL
+                # entry diagnostics — captured ONCE before ANY repair
+                # attempt. Every downstream re-gate (micro-CEGIS, the
+                # causal loop, the context-fault round, the frame
+                # probes) OVERWRITES the stash with its own tree's
+                # errors; the seam's forks must reason about the
+                # composition that STALLED, not the last repair's
+                # intermediate state.
+                self._seam_entry_diagnostics = (
+                    list(getattr(self, "_last_gate_new_diagnostics",
+                                 None) or [])
+                    or list(getattr(self,
+                                    "_last_attributed_merge_errors",
+                                    []) or []))
                 # Sprint-19 P4: a positively-attributed in-file compile
                 # error escalates even under advisory gates (compiler
                 # authority); unattributable failures keep the advisory
@@ -17160,6 +17174,15 @@ class Orchestrator:
                     # under REQUIRED gates too: it returns True only
                     # when the same gate genuinely passes, so it can
                     # never weaken the required policy.
+                    test_ok = True
+                elif (getattr(self.config.features,
+                              "context_fault_round", False)
+                      and self._try_context_fault_round(result)):
+                    # S31-DESIGN5 (α2b): the context-owned-fault round
+                    # — the composition itself created the fault; ONE
+                    # bounded SEARCH/REPLACE round repairs the context
+                    # (the unit resolutions stand); True only when the
+                    # SAME gate genuinely passes on the repaired tree.
                     test_ok = True
                 elif (getattr(self.config.features,
                               "stall_frame_decision", False)
@@ -20496,48 +20519,85 @@ attach_brief_advisory(prompt, _brief, _budget)
                             spans_and_texts = [
                                 (u.marker_span, c.resolved_text)
                                 for u, c in accepted]
-                        # S31-DESIGN4 γ2-v2 (nlohmann-0005's find): when
-                        # the validated file is a GENERATED ARTIFACT,
-                        # regeneration beats repair — one rung attempt
-                        # BEFORE the escalation; on success the buffer
-                        # refreshes to the product and the S28-239.1
-                        # ship-gate probe below re-judges it (a pass
-                        # flips the escalation; the gate stays the
-                        # authority).
-                        _regen_ok = False
+                        # S31T7-F1 (FU-2, polars-0008's orphaned
+                        # signal): the context round runs HERE TOO —
+                        # the whole-file-validation escalation path is
+                        # where the context-owned signal was being set
+                        # and orphaned (the round's only consumer was
+                        # the pre-continue seam this flow never
+                        # passes). FIRST at this site (signal-driven,
+                        # the specific diagnosis), before the regen.
+                        # Its revalidation is verify_file on the
+                        # repaired buffer — language-INDEPENDENT (the
+                        # c/cpp-only ship-gate probe below cannot
+                        # judge rust; polars-0008 was exactly that).
+                        _cfr_ok = False
                         if getattr(self.config.features,
-                                   "artifact_regeneration", False):
+                                   "context_fault_round", False):
                             try:
-                                if self._try_artifact_regeneration(
-                                        path,
-                                        list((getattr(
-                                            result, "units_by_path", {})
-                                            or {}).keys())):
-                                    buffer = (Path(self.git.repo)
-                                              / path).read_text(
-                                        encoding="utf-8",
-                                        errors="replace")
-                                    spans_and_texts = []
-                                    _regen_ok = True
+                                _cfr_ok = self._try_context_fault_round(
+                                    result,
+                                    revalidate=lambda t: bool(
+                                        getattr(
+                                            self.verification.verify_file(
+                                                path, language, original,
+                                                [], repo_root=str(
+                                                    self.git.repo),
+                                                whole_text=t,
+                                            ), "passed", False)))
                             except Exception:  # noqa: BLE001 — never
-                                pass                  # break the escalate
-                        if _regen_ok:
-                            result.escalated = True
-                            result.reason = (
-                                f"{path} regenerated by the tree's own "
-                                "generator; the ship-gate probe re-judges "
-                                "the product")
-                        elif file_validation is None:
-                            result.escalated = True
-                            result.reason = (
-                                f"whole-file repair could not re-resolve a unit in {path}"
-                            )
+                                _cfr_ok = False   # break the escalate
+                        if _cfr_ok:
+                            # repaired + staged + verify_file-passed:
+                            # the buffer refreshes, the escalation
+                            # NEVER SETS (the flow continues to the
+                            # probe, which for c/cpp merely re-proves)
+                            buffer = (Path(self.git.repo) / path).read_text(
+                                encoding="utf-8", errors="replace")
+                            spans_and_texts = []
                         else:
-                            result.escalated = True
-                            result.reason = (
-                                f"whole-file validation failed for {path}: "
-                                + "; ".join(f.message for f in file_validation.hard_failures)
-                            )
+                            # S31-DESIGN4 γ2-v2 (nlohmann-0005's find): when
+                            # the validated file is a GENERATED ARTIFACT,
+                            # regeneration beats repair — one rung attempt
+                            # BEFORE the escalation; on success the buffer
+                            # refreshes to the product and the S28-239.1
+                            # ship-gate probe below re-judges it (a pass
+                            # flips the escalation; the gate stays the
+                            # authority).
+                            _regen_ok = False
+                            if getattr(self.config.features,
+                                       "artifact_regeneration", False):
+                                try:
+                                    if self._try_artifact_regeneration(
+                                            path,
+                                            list((getattr(
+                                                result, "units_by_path", {})
+                                                or {}).keys())):
+                                        buffer = (Path(self.git.repo)
+                                                  / path).read_text(
+                                            encoding="utf-8",
+                                            errors="replace")
+                                        spans_and_texts = []
+                                        _regen_ok = True
+                                except Exception:  # noqa: BLE001 — never
+                                    pass              # break the escalate
+                            if _regen_ok:
+                                result.escalated = True
+                                result.reason = (
+                                    f"{path} regenerated by the tree's own "
+                                    "generator; the ship-gate probe re-judges "
+                                    "the product")
+                            elif file_validation is None:
+                                result.escalated = True
+                                result.reason = (
+                                    f"whole-file repair could not re-resolve a unit in {path}"
+                                )
+                            else:
+                                result.escalated = True
+                                result.reason = (
+                                    f"whole-file validation failed for {path}: "
+                                    + "; ".join(f.message for f in file_validation.hard_failures)
+                                )
                         # S28-239.1 (queue item 1, pilot-gated): BUILD-WHAT-
                         # YOU-SHIP — the escalation cites the LAST whole-file
                         # validation, which may predate the buffer's final
@@ -22146,6 +22206,161 @@ attach_brief_advisory(prompt, _brief, _budget)
             return "multi_tie"
         return None
 
+    def _try_context_fault_round(self, result,
+                                 revalidate=None) -> bool:
+        """S31-DESIGN5 (α2b) + S31T7-F1: ONE bounded model round for
+        CONTEXT-OWNED faults — errors at composed coordinates OUTSIDE
+        every unit span, where the attribution policy skips the model
+        leg and no deterministic arm operates (libuv-0056's
+        non-identical duplicate: the composition itself created the
+        fault).
+
+        The whole composed file is the repair surface; the unit spans'
+        resolutions STAND (the prompt says so). ONE json-mode
+        SEARCH/REPLACE call (the micro-CEGIS stage-2 pattern), edits
+        applied, and re-validated — by ``_micro_re_gate`` (the
+        pre-continue seam's flavor, the default) or by the CALLER'S
+        ``revalidate(text) -> bool`` callable (the whole-file-
+        validation site's flavor: verify_file on the repaired buffer,
+        language-INDEPENDENT — the c/cpp-only ship-gate probe cannot
+        judge rust). Staging follows the build-what-you-ship law on
+        either flavor. Every decline leaves the honest escalation
+        byte-identual.
+        """
+        if not getattr(self.config.features, "context_fault_round",
+                       False):
+            return False
+        sig = getattr(self, "_last_context_owned_skip", None)
+        if sig is None:
+            return False
+        step, path = sig
+        if step != self.step:
+            return False              # a stale signal from an earlier step
+        self._last_context_owned_skip = None
+        latch = getattr(self, "_context_fault_used", None)
+        if latch is None:
+            latch = self._context_fault_used = set()
+        if (self.step, path) in latch:
+            self.journal.emit(
+                "context_fault_round",
+                {"path": path, "outcome": "declined_latch"},
+                step_index=self.step, path=path)
+            return False
+        latch.add((self.step, path))
+
+        def _decline(outcome: str, **kw) -> bool:
+            self.journal.emit(
+                "context_fault_round",
+                {"path": path, "outcome": outcome, **kw},
+                step_index=self.step, path=path)
+            return False
+
+        try:
+            file_p = Path(self.git.repo) / path
+            buffer = file_p.read_text(encoding="utf-8",
+                                      errors="replace")
+        except OSError:
+            return _decline("declined_unreadable_buffer")
+        errors = list(getattr(self, "_seam_entry_diagnostics", None)
+                      or [])
+        if not errors:
+            errors = (list(getattr(self, "_last_gate_new_diagnostics",
+                                   None) or [])
+                      or list(getattr(self,
+                                      "_last_attributed_merge_errors",
+                                      []) or []))
+        if not errors:
+            return _decline("declined_no_diagnostics")
+
+        # the windowed context: ±15 lines around each diagnostic's
+        # line, capped (the whole file cannot ride the window)
+        from capybase.verification import _parse_cc_error_location
+        lines = buffer.split("\n")
+        centers = []
+        for ln in errors:
+            _, lineno = _parse_cc_error_location(ln)
+            if lineno:
+                centers.append(lineno)
+        if not centers:
+            centers = [max(1, len(lines) // 2)]
+        keep: set = set()
+        for c in centers[:3]:
+            keep.update(range(max(0, c - 16), min(len(lines), c + 15)))
+        if len(keep) > 130:
+            keep = set(sorted(keep)[:130])
+        ctx = "\n".join(
+            f"{i + 1}: {lines[i]}" for i in sorted(keep))
+        prompt = (
+            f"The file {path} is a git-rebase merge composition that "
+            f"fails its build. The failing errors are at lines OUTSIDE "
+            f"the resolved conflict regions — the AUTO-MERGED context "
+            f"around them is inconsistent (a definition duplicated by "
+            f"the merge, a convention mixed between two sides). The "
+            f"conflict regions' resolutions are FINAL — do not change "
+            f"them; repair only the surrounding context.\n\nErrors:\n"
+            + "\n".join(errors[:10])
+            + "\n\nFile context (line numbers shown; elided elsewhere):\n"
+            + ctx
+            + "\n\nProduce the MINIMAL patch that makes the file build "
+              "(for a duplicated definition: delete ONE copy, keeping "
+              "the copy consistent with its uses). Respond as JSON: "
+              '{"edits": [{"search": "<verbatim lines from the file>", '
+              '"replace": "<replacement lines>"}]}'
+        )
+        try:
+            resp = self.resolution_engine.raw_complete(
+                prompt, json_mode=True,
+                max_tokens=max(2048, self.resolution_engine.config
+                               .max_tokens))
+            raw = resp.text if hasattr(resp, "text") else str(resp)
+            import json as _json
+            edits = (_json.loads(raw).get("edits") or [])
+        except Exception as _cf:  # noqa: BLE001 — unparseable output
+            return _decline("unparseable",
+                            error=f"{type(_cf).__name__}")
+        if not edits:
+            return _decline("no_edits")
+        from capybase.resolution_engine import apply_search_replace
+        new_text, warnings = apply_search_replace(buffer, edits)
+        if not new_text or new_text == buffer:
+            return _decline("no_applicable_edits",
+                            warnings=(warnings or [])[:3])
+        self._write_worktree_only(path, new_text, accepted=None)
+        if getattr(self, "_micro_patched_paths", None) is None:
+            self._micro_patched_paths = []
+        self._micro_patched_paths.append(path)
+        if revalidate is not None:
+            # F1's second flavor: the caller's criterion (verify_file
+            # on the repaired buffer — language-independent); staging
+            # is explicit here (no _micro_re_gate to do it).
+            try:
+                ok = bool(revalidate(new_text))
+            except Exception:  # noqa: BLE001 — a broken check declines
+                ok = False
+            if ok:
+                try:
+                    self.git.stage_paths([path])
+                except Exception:  # noqa: BLE001 — staging best-effort
+                    pass
+        else:
+            try:
+                ok = bool(self._micro_re_gate(result))
+            except Exception:  # noqa: BLE001 — a broken gate declines
+                ok = False
+        if not ok:
+            # restore: the honest escalation judges the pre-round tree
+            try:
+                file_p.write_text(buffer, encoding="utf-8")
+            except OSError:
+                pass
+            return _decline("regate_failed")
+        self.journal.emit(
+            "context_fault_round",
+            {"path": path, "outcome": "repaired",
+             "edits": len(edits)},
+            step_index=self.step, path=path)
+        return True
+
     def _try_stall_frame_fork(self, result) -> bool:
         """S31-DESIGN3 (T1-T3): the stall frame fork.
 
@@ -22207,16 +22422,20 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         errors="replace")
         except OSError:
             return _decline("declined_unreadable_buffer", path)
-        # S31-IMPROVE-R (the review's catch): snapshot the ENTRY
-        # diagnostics BEFORE any probe — every probe's re-gate
-        # OVERWRITES the stash with its own tree's errors, so the
-        # multi-probe reading it post-hoc would implicate files from
-        # the WRONG tree (the last single-file probe's, not the
-        # stalled composition's).
-        _entry_errors = (
-            list(getattr(self, "_last_gate_new_diagnostics", None) or [])
-            or list(getattr(self, "_last_attributed_merge_errors",
-                            []) or []))
+        # S31-IMPROVE-R + R4: the SEAM-LEVEL entry diagnostics (the
+        # composition that stalled), captured once before ANY repair
+        # attempt — downstream re-gates (the context-fault round's own
+        # gate included) overwrite the stash with their intermediate
+        # trees' errors, and the multi-probe must never implicate
+        # files from those.
+        _entry_errors = list(
+            getattr(self, "_seam_entry_diagnostics", None) or [])
+        if not _entry_errors:
+            _entry_errors = (
+                list(getattr(self, "_last_gate_new_diagnostics",
+                             None) or [])
+                or list(getattr(self, "_last_attributed_merge_errors",
+                                []) or []))
 
         def _write_and_gate(text: str) -> bool:
             file_p.write_text(text, encoding="utf-8")
@@ -23590,6 +23809,11 @@ attach_brief_advisory(
                                      else None)},
                     step_index=self.step, path=path,
                 )
+                if _context_owned:
+                    # S31-DESIGN5 (α2b): the context-owned signal —
+                    # the compiler-authority seam's context-fault
+                    # round consumes it as its arming fact.
+                    self._last_context_owned_skip = (self.step, path)
                 _skip_model_re_resolve = True
             else:
                 _skip_model_re_resolve = False

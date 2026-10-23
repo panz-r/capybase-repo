@@ -1215,6 +1215,14 @@ class FeaturesConfig(BaseModel):
     # gate judges the product. Default OFF; every decline leaves the
     # honest skip unchanged.
     artifact_regeneration: bool = False
+    # S31-DESIGN5 (α2b): the context-owned-fault round — when the
+    # whole-file repair's attribution finds the fault at composed
+    # coordinates OUTSIDE every unit span (the composition itself
+    # created it), ONE bounded json-mode SEARCH/REPLACE model round
+    # repairs the auto-merged context (the unit resolutions stand) and
+    # the SAME gate re-judges. Default OFF; every decline leaves the
+    # honest escalation unchanged.
+    context_fault_round: bool = False
     # RAG experience replay (few-shot retrieval from past accepted merges).
     # Default ON (sprint-21 golden path); retrieval is inert until the
     # store holds min_examples_for_retrieval examples. Single gate: the old
