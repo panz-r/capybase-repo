@@ -31790,6 +31790,26 @@ attach_brief_advisory(prompt, _brief, _window)
             # s27-73: precedes the seed skip — the observation's contract is
             # every-outcome-unconditional.
             self._record_conflict_observation(unit, accepted is None)
+            # FU-S31F.3 (S31F-REVIEW2's find): synthetic mechanism units
+            # (:true_side_stage and kin) are mechanism SCAFFOLDING, not
+            # conflict outcomes — their accepts are the mechanism's own
+            # validation/repair artifacts (zenodo-0057: a 17-line stage
+            # fragment rode the outcomes as a POSITIVE merge example while
+            # the deterministic side swap shipped and the case passed).
+            # The superseded-skip precedent applies: never merge examples.
+            # The conflict observation above still counts them (its
+            # every-outcome contract).
+            _mech = self._synthetic_unit_mechanism(unit)
+            if _mech is not None:
+                self.journal.emit(
+                    "memory_skip",
+                    {"unit_id": unit.unit_id, "mechanism": _mech,
+                     "why": "synthetic mechanism unit — internal "
+                            "artifact, not a merge example"},
+                    step_index=self.step, path=unit.path,
+                    unit_id=unit.unit_id,
+                )
+                continue
             if accepted is not None:
                 resolved = accepted.resolved_text
                 outcome_label = "accepted"
