@@ -1314,6 +1314,37 @@ def _normalized_line_share(cand: str, side: str) -> float:
     return len(_c & _s) / len(_c)
 
 
+def _hatch_share_terms(cand: str, cur: str, rep: str, whole_file: bool):
+    """S31F-3: the hatch second bar's two terms against the sides' union.
+
+    Novelty (always): |cand ∩ union| / |cand| — the F2b union share; a
+    resolution must be BUILT FROM the sides' content, not hallucinated.
+
+    Coverage (whole-file units only): |cand ∩ union| / |union| — the
+    recall direction. The novelty term SATURATES for marker_span=None
+    units (polars-0014: the union IS the shared file body, so any
+    snippet of unchanged content scored 0.93 while dropping the
+    conflict's entire content) — coverage is the term that declines a
+    fragment. Marker-span units never compute it: their novel-but-
+    correct rewrite class is the F2b false-positive fixture, and a
+    legitimate rewrite need not carry every side line.
+
+    Returns (novelty, coverage | None). Empty sets are safe-pass
+    (1.0, None) — the bar declines, it never invents evidence.
+    """
+    _hc = {" ".join(x.split()) for x in (cand or "").splitlines()
+           if x.strip()}
+    _hu = ({" ".join(x.split()) for x in (cur or "").splitlines()
+            if x.strip()}
+           | {" ".join(x.split()) for x in (rep or "").splitlines()
+              if x.strip()})
+    if not _hc or not _hu:
+        return 1.0, None
+    _inter = len(_hc & _hu)
+    return _inter / len(_hc), (
+        _inter / len(_hu) if whole_file else None)
+
+
 def _brace_delta(text: str) -> int:
     """F3's raw net brace delta (heuristic router input; comments and
     string literals can confound it — the router errs toward EDGE,
@@ -29622,6 +29653,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     # semantic-stage fixture); default OFF, armed in
                     # trials until a loss-based refinement earns it.
                     _hatch_share = 1.0
+                    _hatch_cov: float | None = None
                     _bar_armed = bool(getattr(
                         self.config.features, "hatch_side_share_bar",
                         False))
@@ -29643,26 +29675,24 @@ attach_brief_advisory(prompt, _brief, _window)
                         # FROM the sides' content, not look like ONE
                         # side (a merge combines both; a hallucination
                         # is mostly novel).
-                        _hc = {" ".join(x.split()) for x in
-                               (cand.resolved_text or "").splitlines()
-                               if x.strip()}
-                        _hu = ({" ".join(x.split()) for x in
-                                _hs_cur.splitlines() if x.strip()}
-                               | {" ".join(x.split()) for x in
-                                  _hs_rep.splitlines() if x.strip()})
-                        _hatch_share = (
-                            len(_hc & _hu) / len(_hc)
-                            if _hc and _hu else 1.0)
-                    if _hatch_share < 0.5:
+                        _hatch_share, _hatch_cov = _hatch_share_terms(
+                            cand.resolved_text or "", _hs_cur, _hs_rep,
+                            unit.marker_span is None)
+                    _cov_note = (f", coverage {_hatch_cov:.2f}"
+                                 if _hatch_cov is not None else "")
+                    if _hatch_share < 0.5 or (
+                            _hatch_cov is not None and _hatch_cov < 0.5):
                         self._record_resolution_attempt(
                             outcome, mechanism="convergence_escape_hatch",
                             candidate=cand, validation=validation,
                             decision="skip",
                             reason=(
                                 f"convergence escape hatch declined: "
-                                f"side-share {_hatch_share:.2f} < 0.5 "
-                                "(compiled but not close to either "
-                                "side — the cycle continues)"),
+                                f"side-share {_hatch_share:.2f}"
+                                + _cov_note
+                                + " < 0.5 "
+                                "(compiled but not close to the sides"
+                                " — the cycle continues)"),
                         )
                     else:
                         # The ONLY blockers are advisory warnings on a
@@ -29681,7 +29711,8 @@ attach_brief_advisory(prompt, _brief, _window)
                         outcome.reason = (
                             f"convergence escape hatch: accepted cycling "
                             f"candidate (compiled, side-share "
-                            f"{_hatch_share:.2f}, advisory-only blockers "
+                            f"{_hatch_share:.2f}" + _cov_note
+                            + f", advisory-only blockers "
                             f"{blocker_names}, seen "
                             f"{outcome._seen_normalized_hashes[norm_hash]}×)"
                         )

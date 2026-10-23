@@ -2950,3 +2950,39 @@ def test_escape_hatch_second_bar_share():
     # empty sides/candidates are safe-zero
     assert _normalized_line_share("", cur) == 0.0
     assert _normalized_line_share(high, "") == 0.0
+
+
+def test_hatch_share_terms_coverage():
+    """S31F-3 (the polars-0014 red herring, retired by arithmetic): the
+    hatch bar's novelty term (|cand ∩ union| / |cand|) saturates for
+    whole-file units — the union IS the shared file body, so a fragment
+    of unchanged content scored 0.93. Coverage (|cand ∩ union| /
+    |union|) is the recall direction that declines it — computed for
+    marker_span=None units ONLY (marker-span novel-but-correct rewrites
+    are the F2b false-positive fixture and stay untouched)."""
+    from capybase.orchestrator import _hatch_share_terms
+    # the shared file body (both sides carry most of it)
+    body = [f"fn f{i}() -> i32 {{ {i} }}" for i in range(50)]
+    cur = "\n".join(body)                       # the survivor side
+    rep = "\n".join(body[:25] + ["fn changed() {}"] + body[26:])
+    # the polars-0014 fragment: a slice of unchanged body — novelty
+    # ~1.0 (VACUOUS), coverage ~0.1 (the truth)
+    frag = "\n".join(body[20:25])
+    nov, cov = _hatch_share_terms(frag, cur, rep, whole_file=True)
+    assert nov == 1.0
+    assert cov < 0.2
+    # the same fragment on a MARKER-SPAN unit: coverage not computed
+    nov2, cov2 = _hatch_share_terms(frag, cur, rep, whole_file=False)
+    assert nov2 == 1.0 and cov2 is None
+    # a correct full-file keep: both terms high
+    keep = cur
+    nov3, cov3 = _hatch_share_terms(keep, cur, rep, whole_file=True)
+    assert nov3 == 1.0 and cov3 > 0.9
+    # a merge-shaped candidate on a marker-span unit (the F2b class):
+    # novelty is the only term — a legitimate novel line doesn't trip it
+    merge = "\n".join(body[:10] + ["fn brand_new() {}"] + body[11:20])
+    nov4, cov4 = _hatch_share_terms(merge, cur, rep, whole_file=False)
+    assert nov4 > 0.9 and cov4 is None
+    # empty sets are safe-pass
+    assert _hatch_share_terms("", cur, rep, True) == (1.0, None)
+    assert _hatch_share_terms(frag, "", "", True) == (1.0, None)
