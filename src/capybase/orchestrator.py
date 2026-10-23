@@ -21274,6 +21274,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                 plan=outcome.final_plan, succeeded=outcome.succeeded,
                 last_feedback=outcome.last_feedback or None,
                 attempts=outcome.attempts_made,
+                skipped_actions=getattr(
+                    outcome, "skipped_actions", None) or None,
             )
             self.journal.emit(
                 "comment_reconciliation_report",

@@ -101,7 +101,8 @@ def test_apply_rewrite_updates_comment_preserves_code():
         CommentAction(lineage_id=lid, operation="rewrite",
                       text="new comment after rename", confidence=0.9),
     ])
-    result = apply_comment_plan(resolved, frontier, plan, "rust")
+    result, skipped = apply_comment_plan(resolved, frontier, plan, "rust")
+    assert skipped == []
     assert "new comment after rename" in result
     assert "old comment" not in result
     assert "fn foo()" in result
@@ -123,7 +124,8 @@ def test_apply_delete_blanks_comment_preserves_code():
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="delete", confidence=0.95),
     ])
-    result = apply_comment_plan(resolved, frontier, plan, "rust")
+    result, skipped = apply_comment_plan(resolved, frontier, plan, "rust")
+    assert skipped == []
     assert "stale comment" not in result
     assert "fn foo()" in result
     assert "let x = 1;" in result
@@ -148,7 +150,7 @@ def test_apply_raises_if_code_changed():
                       text="comment\n    let y = 2; // injected", confidence=0.5),
     ])
     try:
-        result = apply_comment_plan(resolved, frontier, plan, "rust")
+        result, _sk = apply_comment_plan(resolved, frontier, plan, "rust")
         # If it didn't raise, verify the code IS still preserved (the invariant
         # might pass if the injected code's tokens happen to match — unlikely but
         # the invariant is the safety net).
@@ -170,7 +172,7 @@ def test_apply_keep_is_noop():
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="keep"),
     ])
-    result = apply_comment_plan(resolved, frontier, plan, "rust")
+    result, _sk = apply_comment_plan(resolved, frontier, plan, "rust")
     assert result == resolved  # unchanged
 
 
@@ -352,7 +354,7 @@ def test_apply_comment_plan_works_for_python_hash_comment():
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="rewrite", text="uses Z"),
     ])
-    result = apply_comment_plan(resolved, frontier, plan, "python")
+    result, _sk = apply_comment_plan(resolved, frontier, plan, "python")
     assert "# uses Z" in result
     assert "return 1" in result  # code unchanged
 
@@ -372,7 +374,7 @@ def test_apply_comment_plan_works_for_javascript_line_comment():
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="rewrite", text="uses Z"),
     ])
-    result = apply_comment_plan(resolved, frontier, plan, "javascript")
+    result, _sk = apply_comment_plan(resolved, frontier, plan, "javascript")
     assert "// uses Z" in result
     assert "return 1;" in result  # code unchanged
 
@@ -871,3 +873,84 @@ def test_s31_a3_oversized_comment_prompt_windows_to_the_frontier():
     assert "code line 599" not in w and "code line 3" not in w
     # no-anchor and everything-anchor degeneracies return the full text
     assert _window_resolved_text(big, ["zzz-no-such-comment"]) == big
+
+
+def test_oversized_region_delete_is_skipped_not_applied():
+    """S31F-FU4 (zenodo-hdiff-0078): a STALE_NARRATION delete on the
+    module-docstring lineage blanked 160 lines to spaces — the token
+    invariant is blind to strings BY DESIGN, the post-comment verify
+    passes (blank lines are valid Python), and only the scaffold floor
+    caught it, at the cost of the case. A mutating action whose region
+    exceeds COMMENT_ACTION_MAX_LINES is now SKIPPED (kept in place,
+    journaled by the caller) — deleting big documentation is exactly
+    the wrong-disposition class."""
+    from capybase.comment_reconciler import (
+        build_comment_ledger, select_comment_frontier,
+        CommentPlan, CommentAction, apply_comment_plan,
+        COMMENT_ACTION_MAX_LINES,
+    )
+    docstring = '"""' + "\n".join(
+        f"doc line {i}" for i in range(COMMENT_ACTION_MAX_LINES + 10)) + '"""'
+    resolved = f"{docstring}\n\ndef foo():\n    return 1\n"
+    base_diff = '"""different doc"""\n\ndef foo():\n    return 1\n'
+    ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "python")
+    frontier = select_comment_frontier(ledger)
+    resolved_entries = [e for e in frontier if e.version == "resolved"]
+    assert resolved_entries
+    lid = resolved_entries[0].lineage_id
+    plan = CommentPlan(actions=[
+        CommentAction(lineage_id=lid, operation="delete",
+                      reason_code="STALE_NARRATION", confidence=0.9),
+    ])
+    result, skipped = apply_comment_plan(resolved, frontier, plan, "python")
+    assert result == resolved  # the docstring SURVIVES
+    assert len(skipped) == 1
+    assert skipped[0][0] == lid and skipped[0][1] == "delete"
+    assert skipped[0][2] > COMMENT_ACTION_MAX_LINES
+
+
+def test_small_comment_delete_still_applies():
+    """The cap is on blast radius, not on the delete operation: a
+    small stale comment still blanks (the pre-FU4 behavior)."""
+    from capybase.comment_reconciler import (
+        build_comment_ledger, select_comment_frontier,
+        CommentPlan, CommentAction, apply_comment_plan,
+    )
+    resolved = "# stale note\ndef foo():\n    return 1\n"
+    base_diff = "# DIFFERENT\ndef foo():\n    return 1\n"
+    ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "python")
+    frontier = select_comment_frontier(ledger)
+    lid = [e for e in frontier if e.version == "resolved"][0].lineage_id
+    result, skipped = apply_comment_plan(resolved, frontier, CommentPlan(
+        actions=[CommentAction(lineage_id=lid, operation="delete",
+                               confidence=0.9)]), "python")
+    assert skipped == []
+    assert "stale note" not in result
+    assert "def foo()" in result
+
+
+def test_report_counts_what_actually_happened():
+    """S31F-FU4 review: the §13 report must not claim a delete the cap
+    declined to apply — the tallies subtract skipped mutations and the
+    skip renders as its own decision line."""
+    from capybase.comment_reconciler import (
+        CommentPlan, CommentAction, render_reconciliation_report,
+        COMMENT_ACTION_MAX_LINES,
+    )
+    plan = CommentPlan(actions=[
+        CommentAction(lineage_id="LC1", operation="keep"),
+        CommentAction(lineage_id="LC5", operation="delete",
+                      reason_code="STALE_NARRATION"),
+    ])
+    report = render_reconciliation_report(
+        plan=plan, succeeded=True, attempts=1,
+        skipped_actions=[("LC5", "delete", COMMENT_ACTION_MAX_LINES + 100)])
+    assert "Deleted: 0" in report
+    assert "Kept unchanged: 2" in report  # LC1 + the skipped delete
+    assert "Skipped (oversized region): 1" in report
+    assert "LC5 delete SKIPPED" in report
+    assert "STALE_NARRATION" not in report.split("Skipped by the blast-radius cap")[0]
+    # no skips → byte-identical shape to before (no skip lines at all)
+    clean = render_reconciliation_report(plan=plan, succeeded=True, attempts=1)
+    assert "Skipped" not in clean
+    assert "Deleted: 1" in clean

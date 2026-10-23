@@ -517,12 +517,25 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
     return new_text
 
 
+#: S31F-FU4 (zenodo-hdiff-0078): a single comment disposition must not
+#: be able to destroy a large region. The model's STALE_NARRATION
+#: delete on the module-docstring lineage blanked 160 lines to spaces;
+#: the executable-token invariant is blind to strings BY DESIGN and
+#: the post-comment verify passes (blank lines are valid Python) —
+#: only the scaffold floor caught it, at the cost of the case. A
+#: mutating action whose region exceeds this many lines is skipped
+#: (the content stays; the skip is journaled) — deleting big
+#: documentation is exactly the wrong-disposition class, and a kept
+#: comment costs nothing.
+COMMENT_ACTION_MAX_LINES = 40
+
+
 def apply_comment_plan(
     resolved_text: str,
     frontier: list[LedgerEntry],
     plan: CommentPlan,
     lang: str,
-) -> str:
+) -> "tuple[str, list[tuple[str, str, int]]]":
     """Apply a CommentPlan to the resolved text, deterministically.
 
     Each action operates on the RESOLVED version's comment spans (byte offsets
@@ -533,6 +546,11 @@ def apply_comment_plan(
 
     The LLM NEVER directly edits executable text — this function is the sole
     splice point, and it enforces the invariant.
+
+    Returns ``(result, skipped)`` — skipped lists
+    ``(lineage_id, operation, region_lines)`` for mutating actions whose
+    region exceeds :data:`COMMENT_ACTION_MAX_LINES` (S31F-FU4): these are
+    treated as keeps, and the caller journals them.
     """
     # Build a lookup: lineage_id → resolved-version entry.
     by_lineage: dict[str, LedgerEntry] = {}
@@ -543,12 +561,19 @@ def apply_comment_plan(
     # Collect all (start, end, replacement_text) edits, sorted by start (descending
     # so earlier offsets aren't shifted by later edits).
     edits: list[tuple[int, int, str]] = []
+    skipped: list[tuple[str, str, int]] = []
     for action in plan.actions:
         entry = by_lineage.get(action.lineage_id)
         if entry is None:
             continue  # action targets a non-resolved entry (deleted comment) — skip
         if action.operation == "keep" or action.operation == "preserve_verbatim":
             continue  # no-op
+        _region_lines = (
+            resolved_text[entry.start:entry.end].count("\n") + 1)
+        if _region_lines > COMMENT_ACTION_MAX_LINES:
+            skipped.append((action.lineage_id, action.operation,
+                            _region_lines))
+            continue
         if action.operation == "delete":
             # Blank the comment region (replace with spaces, preserve newlines).
             replacement = "\n".join(
@@ -570,7 +595,7 @@ def apply_comment_plan(
             edits.append((entry.start, entry.end, new_full))
 
     if not edits:
-        return resolved_text  # no edits → no change
+        return resolved_text, skipped  # no edits → no change
 
     # Apply edits in DESCENDING start order (so earlier offsets aren't shifted).
     edits.sort(key=lambda e: e[0], reverse=True)
@@ -588,7 +613,7 @@ def apply_comment_plan(
             f"comment plan changed executable tokens "
             f"(frozen={frozen_tokens[:80]!r}... vs result={result_tokens[:80]!r}...)"
         )
-    return result
+    return result, skipped
 
 
 # ---------------------------------------------------------------------------
@@ -790,6 +815,7 @@ def render_reconciliation_report(
     succeeded: bool = True,
     last_feedback: list | None = None,
     attempts: int = 0,
+    skipped_actions: list | None = None,
 ) -> str:
     """Render the §13 compact reconciliation report.
 
@@ -803,12 +829,22 @@ def render_reconciliation_report(
     header tone. ``attempts`` is the CEGIS iteration count.
     """
     actions = (plan.actions if plan else [])
+    # S31F-FU4: the report counts what ACTUALLY happened — cap-skipped
+    # mutations (kept in place) move from their operation's tally to the
+    # kept tally and render as their own skip lines.
+    _skipped = [s for s in (skipped_actions or [])
+                if isinstance(s, (tuple, list)) and len(s) == 3]
+    _skip_ids = {s[0] for s in _skipped}
+    _skip_by_op: dict[str, int] = {}
+    for _lid, _op, _rln in _skipped:
+        _skip_by_op[_op] = _skip_by_op.get(_op, 0) + 1
     # Tally dispositions.
     kept = sum(1 for a in actions if a.operation in ("keep", "preserve_verbatim"))
-    rewritten = sum(1 for a in actions if a.operation == "rewrite")
-    moved = sum(1 for a in actions if a.operation == "move")
-    merged = sum(1 for a in actions if a.operation == "merge")
-    deleted = sum(1 for a in actions if a.operation == "delete")
+    rewritten = sum(1 for a in actions if a.operation == "rewrite") - _skip_by_op.get("rewrite", 0)
+    moved = sum(1 for a in actions if a.operation == "move") - _skip_by_op.get("move", 0)
+    merged = sum(1 for a in actions if a.operation == "merge") - _skip_by_op.get("merge", 0)
+    deleted = sum(1 for a in actions if a.operation == "delete") - _skip_by_op.get("delete", 0)
+    kept += len(_skipped)  # a skipped mutation is a keep in effect
     preserved = sum(1 for a in actions if a.operation == "preserve_verbatim")
 
     lines: list[str] = ["## Comment reconciliation"]
@@ -830,11 +866,24 @@ def render_reconciliation_report(
         lines.append(f"- Unresolved: {len(last_feedback)}")
     else:
         lines.append("- Unresolved: 0")
+    if _skipped:
+        lines.append(f"- Skipped (oversized region): {len(_skipped)}")
     lines.append("")
+
+    # S31F-FU4: skipped mutations render as their own decisions (a skip
+    # IS the notable decision — the disposition was declined).
+    if _skipped:
+        lines.append("Skipped by the blast-radius cap (kept in place):")
+        for _lid, _op, _rln in _skipped:
+            lines.append(
+                f"- {_lid} {_op} SKIPPED ({_rln} lines > "
+                f"{COMMENT_ACTION_MAX_LINES}-line cap)")
+        lines.append("")
 
     # Notable decisions: each non-keep action with a reason_code.
     notable = [a for a in actions
-               if a.operation not in ("keep", "preserve_verbatim") and a.lineage_id]
+               if a.operation not in ("keep", "preserve_verbatim")
+               and a.lineage_id and a.lineage_id not in _skip_ids]
     if notable:
         lines.append("Notable decisions:")
         for a in notable:
@@ -992,6 +1041,10 @@ class ReconcileOutcome:
     last_feedback: list = field(default_factory=list)
     attempts_made: int = 0
     final_plan: CommentPlan | None = None
+    # S31F-FU4: mutating actions the blast-radius cap declined to apply
+    # — (lineage_id, operation, region_lines); carried so the §13
+    # report counts what ACTUALLY happened, not what the plan claimed.
+    skipped_actions: list = field(default_factory=list)
     # §10 code-reopening: when the pass fails AND the frontier contained
     # high-trust deferred comments whose reconciliation failed, this carries
     # synthesized VerificationFailures for the OUTER code CEGIS loop. Each
@@ -1153,7 +1206,8 @@ def run_comment_cegis(
         events.append(("comment_plan_generated",
                        {"actions": len(plan.actions), "attempt": attempt}))
         try:
-            result = apply_comment_plan(current_buffer, frontier, plan, lang)
+            result, _skipped_actions = apply_comment_plan(
+                current_buffer, frontier, plan, lang)
         except ApplyError as exc:
             feedback = [_failure(
                 "EXECUTABLE_TOKEN_DIFF", "",
@@ -1214,7 +1268,7 @@ def run_comment_cegis(
                 CommentAction(lineage_id=lid, operation="keep")
                 for lid in _defaulted])
             try:
-                _result2 = apply_comment_plan(
+                _result2, _skipped2 = apply_comment_plan(
                     current_buffer, frontier, _extended, lang)
                 _remaining = (verify_comment_plan(
                     _extended, frontier, _result2, lang)
@@ -1223,6 +1277,7 @@ def run_comment_cegis(
                 _remaining = failures  # fall through to the reject path
             if not _remaining:
                 plan, result = _extended, _result2
+                _skipped_actions = _skipped2
                 # PARTIAL, never a clean reconciliation: the success path
                 # emits `comment_reconciled_partial` (not
                 # `comment_reconciled`) so every census/statistic counting
@@ -1254,12 +1309,26 @@ def run_comment_cegis(
                 }))
                 break
             continue
-        # Success.
+        # Success. S31F-FU4: skipped oversized actions (kept in place)
+        # are journaled and excluded from the applied tallies — the
+        # report must not claim a delete that did not happen.
+        for _lid, _op, _rln in _skipped_actions:
+            events.append(("comment_action_skipped", {
+                "lineage_id": _lid, "operation": _op,
+                "region_lines": _rln,
+                "reason": (
+                    f"region exceeds COMMENT_ACTION_MAX_LINES "
+                    f"({COMMENT_ACTION_MAX_LINES}) — kept in place"),
+            }))
+        _skip_by_op: dict[str, int] = {}
+        for _lid, _op, _rln in _skipped_actions:
+            _skip_by_op[_op] = _skip_by_op.get(_op, 0) + 1
         kept = sum(1 for a in plan.actions if a.operation in ("keep", "preserve_verbatim"))
-        rewritten = sum(1 for a in plan.actions if a.operation == "rewrite")
-        moved = sum(1 for a in plan.actions if a.operation == "move")
-        merged = sum(1 for a in plan.actions if a.operation == "merge")
-        deleted = sum(1 for a in plan.actions if a.operation == "delete")
+        rewritten = sum(1 for a in plan.actions if a.operation == "rewrite") - _skip_by_op.get("rewrite", 0)
+        moved = sum(1 for a in plan.actions if a.operation == "move") - _skip_by_op.get("move", 0)
+        merged = sum(1 for a in plan.actions if a.operation == "merge") - _skip_by_op.get("merge", 0)
+        deleted = sum(1 for a in plan.actions if a.operation == "delete") - _skip_by_op.get("delete", 0)
+        kept += len(_skipped_actions)  # a skipped mutation is a keep in effect
         counts = {
             "kept": kept, "rewritten": rewritten, "moved": moved,
             "merged": merged, "deleted": deleted, "attempts": attempts_made,
@@ -1278,6 +1347,7 @@ def run_comment_cegis(
         return ReconcileOutcome(
             buffer=result, succeeded=True, events=events,
             attempts_made=attempts_made, final_plan=plan, trace=trace,
+            skipped_actions=_skipped_actions,
         )
     # Exhausted / converged / model-unavailable → escalate.
     feedback_summary = "; ".join(

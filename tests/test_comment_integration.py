@@ -44,7 +44,7 @@ def test_stale_comment_after_identifier_rename():
         CommentAction(lineage_id=lid, operation="rewrite",
                       text="uses RETRY_COUNT for the loop"),
     ])
-    result = apply_comment_plan(resolved, frontier, plan, "rust")
+    result, _sk = apply_comment_plan(resolved, frontier, plan, "rust")
     assert "RETRY_COUNT" in result
     assert "let x = 2;" in result  # code unchanged
     assert "fn process()" in result
@@ -405,7 +405,7 @@ def test_python_docstring_reconciliation():
         CommentAction(lineage_id=lid, operation="rewrite",
                       text="Uses NEW_NAME for the lookup."),
     ])
-    result = apply_comment_plan(resolved, frontier, plan, "python")
+    result, _sk = apply_comment_plan(resolved, frontier, plan, "python")
     # The docstring is rewritten to reference NEW_NAME.
     assert '"""Uses NEW_NAME for the lookup."""' in result
     assert "Uses OLD_NAME" not in result
