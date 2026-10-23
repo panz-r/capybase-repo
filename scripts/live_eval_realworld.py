@@ -2096,6 +2096,13 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         print("!! CAPYBASE_CONTEXT_FAULT_ROUND=1: context-owned "
               "composition faults get one bounded repair round before "
               "the escalation (the gate judges the product).")
+    # S31T7-F2b: the hatch's side-share bar (flag-gated).
+    cfg.features.hatch_side_share_bar = (
+        os.environ.get("CAPYBASE_HATCH_SIDE_SHARE_BAR", "") == "1")
+    if cfg.features.hatch_side_share_bar:
+        print("!! CAPYBASE_HATCH_SIDE_SHARE_BAR=1: the convergence "
+              "hatch accepts cycling candidates only when built from "
+              "the sides' content (union share >= 0.5).")
     if cfg.features.semantic_investigation:
         print("!! CAPYBASE_SEMANTIC_INVESTIGATION=1: the M15 resolve-seat "
               "investigation is ON for this run (advisory briefs; "

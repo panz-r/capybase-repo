@@ -2931,11 +2931,18 @@ def test_escape_hatch_second_bar_share():
     from capybase.orchestrator import _normalized_line_share
     cur = "def process():\n    setup()\n    validate()\n"
     rep = "def process():\n    setup()\n    teardown()\n"
-    # the polars-0014 shape: mostly-novel — max share 0.4 < 0.5
+    # the polars-0014 shape: mostly-novel — union share 0.4 < 0.5
     low = ("    setup()\n    validate()\n    novel_one()\n"
            "    novel_two()\n    novel_three()\n")
-    assert max(_normalized_line_share(low, cur),
-               _normalized_line_share(low, rep)) == 0.4
+    _u = ({x for x in cur.splitlines() if x.strip()}
+          | {x for x in rep.splitlines() if x.strip()})
+    _c = {x for x in low.splitlines() if x.strip()}
+    assert len(_c & _u) / len(_c) == 0.4
+    # a MERGE-shaped candidate (lines from BOTH sides): union 1.0 —
+    # the gate's catch (the one-sided max wrongly blocked these)
+    merge = "    setup()\n    validate()\n    teardown()\n"
+    _m = {x for x in merge.splitlines() if x.strip()}
+    assert len(_m & _u) / len(_m) == 1.0
     # a majority-side candidate: share 1.0
     high = "    setup()\n    validate()\n"
     assert max(_normalized_line_share(high, cur),

@@ -1223,6 +1223,13 @@ class FeaturesConfig(BaseModel):
     # the SAME gate re-judges. Default OFF; every decline leaves the
     # honest escalation unchanged.
     context_fault_round: bool = False
+    # S31T7-F2b: the hatch's side-share bar — FLAG-GATED after the
+    # full gate caught its false-positive class (the semantic-stage
+    # fixture's novel-but-CORRECT rewrite: share 0.00, expected
+    # accepted). Side-content share cannot separate wrong-novel from
+    # right-novel candidates; the bar arms only in trials (where the
+    # polars-0014 class lives) until a loss-based refinement earns it.
+    hatch_side_share_bar: bool = False
     # RAG experience replay (few-shot retrieval from past accepted merges).
     # Default ON (sprint-21 golden path); retrieval is inert until the
     # store holds min_examples_for_retrieval examples. Single gate: the old

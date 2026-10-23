@@ -29313,18 +29313,18 @@ attach_brief_advisory(prompt, _brief, _window)
                     if w.validator not in _ADVISORY
                 ]
                 if blocking and not non_advisory:
-                    # S31T7-F2 (polars-0014's 0.03): THE SECOND BAR —
-                    # compiled is NOT close. A cycling compiled
-                    # candidate must ALSO carry majority content from
-                    # SOME side: max normalized-line share vs the
-                    # pristine sides >= 0.5 (a resolution must look
-                    # like some side's content; polars-0014's accepted
-                    # candidate sat at 0.38/0.29 — 97% wrong). Below
-                    # the bar the hatch DECLINES: the cycle continues
-                    # and the honest path (the escalation at the
-                    # pre-hatch buffer) stands. Heuristic by design —
-                    # its misses fall toward the honest escalation.
+                    # S31T7-F2/F2b (polars-0014's 0.03): THE SECOND
+                    # BAR — compiled is NOT close — FLAG-GATED: the
+                    # union share (a resolution must be BUILT FROM the
+                    # sides' content) >= 0.5, else the hatch declines.
+                    # The full gate caught the false-positive class
+                    # (novel-but-correct rewrites score 0 — the
+                    # semantic-stage fixture); default OFF, armed in
+                    # trials until a loss-based refinement earns it.
                     _hatch_share = 1.0
+                    _bar_armed = bool(getattr(
+                        self.config.features, "hatch_side_share_bar",
+                        False))
                     _sides = (unit.structural_metadata.get(
                         "whole_file_sides") or {})
                     _hs_cur = _sides.get("current") or ""
@@ -29338,12 +29338,21 @@ attach_brief_advisory(prompt, _brief, _window)
                         except Exception:  # noqa: BLE001 — best-effort
                             pass
 
-                    if _hs_cur.strip() and _hs_rep.strip():
-                        _hatch_share = max(
-                            _normalized_line_share(
-                                cand.resolved_text, _hs_cur),
-                            _normalized_line_share(
-                                cand.resolved_text, _hs_rep))
+                    if _bar_armed and _hs_cur.strip() and _hs_rep.strip():
+                        # the UNION share — a resolution must be BUILT
+                        # FROM the sides' content, not look like ONE
+                        # side (a merge combines both; a hallucination
+                        # is mostly novel).
+                        _hc = {" ".join(x.split()) for x in
+                               (cand.resolved_text or "").splitlines()
+                               if x.strip()}
+                        _hu = ({" ".join(x.split()) for x in
+                                _hs_cur.splitlines() if x.strip()}
+                               | {" ".join(x.split()) for x in
+                                  _hs_rep.splitlines() if x.strip()})
+                        _hatch_share = (
+                            len(_hc & _hu) / len(_hc)
+                            if _hc and _hu else 1.0)
                     if _hatch_share < 0.5:
                         self._record_resolution_attempt(
                             outcome, mechanism="convergence_escape_hatch",
