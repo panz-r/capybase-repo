@@ -92,6 +92,7 @@ def test_provenance_values_match_spec():
         "history_augmented_llm",
         "plain_llm",
         "micro_patch_repair",
+        "llm_whole_file_region",
         "manual",
     )
 

@@ -197,6 +197,7 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "deterministic_side_consistency_repair": SafetyClass.HEURISTIC,
     "deterministic_side_consensus_repair": SafetyClass.HEURISTIC,
     "micro_patch_repair": SafetyClass.HEURISTIC,
+    "llm_whole_file_region": SafetyClass.HEURISTIC,
 }
 
 

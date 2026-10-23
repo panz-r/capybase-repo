@@ -62,6 +62,7 @@ _FUNNEL_EVENTS = {
     "beam_assembly_pass", "beam_assembly_gate_declined",
     "typed_plan_engaged", "typed_plan_applied", "typed_plan_declined",
     "dup_eradication_declined",
+    "whole_file_fragment_declined",
     "triple_quote_applied", "triple_quote_declined",
     "rename_rung_applied", "rename_rung_declined",
     "expected_token_applied", "exptok_declined",

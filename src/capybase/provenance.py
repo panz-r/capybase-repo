@@ -114,6 +114,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "history_augmented_llm",
     "plain_llm",
     "micro_patch_repair",
+    "llm_whole_file_region",
     "manual",
 )
 
@@ -179,6 +180,9 @@ PROVENANCE_LABELS: dict[str, str] = {
     "history_augmented_llm": "history-augmented LLM",
     "plain_llm": "LLM",
     "micro_patch_repair": "LLM micro-patch (build-error window)",
+    "llm_whole_file_region": (
+        "LLM whole-file region round (S31F-2: repair-against-base, "
+        "region answer spliced back into the full file)"),
     "manual": "manual (human)",
     LEGACY_PROVENANCE: "(legacy)",
 }

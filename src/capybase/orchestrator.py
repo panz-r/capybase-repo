@@ -27173,7 +27173,8 @@ attach_brief_advisory(prompt, _brief, _window)
         guard failure must never manufacture an escalation.
         """
         ratio = float(getattr(
-            self.config.policy, "whole_file_fragment_ratio", 0.5) or 0.0)
+            getattr(self.config, "policy", None),
+            "whole_file_fragment_ratio", 0.5) or 0.0)
         if ratio <= 0 or outcome.accepted is None \
                 or unit.marker_span is not None:
             return outcome
