@@ -1,0 +1,189 @@
+"""S31F-2 (S31T8-FORENSICS, the root): the whole-file region round.
+
+For a marker_span=None unit the legacy model leg re-resolves from the
+region-scale sides display while demanding the complete file — an
+incoherent frame whose reasonable answer (a region) verbatim-ships as
+the entire file (polars-0014: 50 → 17 shrinking fragments, 0.034).
+This round repairs against the COMPOSED BUFFER: the failing region ±
+context, the corrected region back, SPLICED — resolved_text stays a
+full file and the prompt's splice promise is true by construction.
+"""
+
+from __future__ import annotations
+
+import inspect
+from pathlib import Path
+
+from capybase.config import Config
+from capybase.conflict_model import (
+    CandidateResolution, ConflictSide, ConflictUnit,
+)
+from capybase.orchestrator import Orchestrator
+
+
+class _Journal:
+    def __init__(self) -> None:
+        self.events = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, payload))
+
+
+class _Engine:
+    def __init__(self, response=None, error=None):
+        self.response = response
+        self.error = error
+        self.prompts = []
+
+    def raw_complete(self, prompt, **kw):
+        self.prompts.append(prompt)
+        if self.error:
+            raise self.error
+        return type("R", (), {"text": self.response})()
+
+
+class _Fail:
+    def __init__(self, message):
+        self.message = message
+
+
+class _FakeOrch:
+    step = 1
+
+    def __init__(self, response=None, error=None):
+        self.config = Config()
+        self.journal = _Journal()
+        self.repo = Path(".")
+        self.engine = _Engine(response, error)
+        self.resolution_engine = self.engine
+
+
+def _base(n: int = 100) -> str:
+    lines = [f"fn f{i}() -> i32 {{ {i} }}" for i in range(n)]
+    if n > 49:
+        lines[49] = "fn broken( -> i32 {"  # the defect at line 50
+    return "\n".join(lines)
+
+
+def _unit(sides=("cur side", "rep side")) -> ConflictUnit:
+    return ConflictUnit(
+        session_id="s", step_index=1, path="src/big.rs",
+        language="rust", unit_id="src/big.rs:1:0",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=sides[0]),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=sides[1]),
+        original_worktree_text="", marker_span=None,
+        unit_kind="whole_file",
+    )
+
+
+def _accepted(unit, text):
+    cand = CandidateResolution(
+        candidate_id="src/big.rs:1:0:seed", unit_id=unit.unit_id,
+        model_name="test", prompt_version="t", resolved_text=text,
+        provenance="empty_side")
+    return [(unit, cand)]
+
+
+def _round(fake, accepted, failures):
+    return Orchestrator._whole_file_region_round(
+        fake, "src/big.rs", "", accepted, failures, 0)
+
+
+_ERR = "src/big.rs:50:5: error: expected `}`"
+
+_FIXED_WINDOW = "\n".join(
+    [f"fn f{i}() -> i32 {{ {i} }}" for i in range(37, 49)]
+    + ["fn fixed() -> i32 { 49 }"]
+    + [f"fn f{i}() -> i32 {{ {i} }}" for i in range(50, 62)])
+
+
+def _json(text: str) -> str:
+    import json
+    return json.dumps({"resolved_text": text})
+
+
+def test_region_answer_splices_back_into_full_file():
+    fake = _FakeOrch(response=_json(_FIXED_WINDOW))
+    unit = _unit()
+    acc = _accepted(unit, _base())
+    out = _round(fake, acc, [_Fail(_ERR)])
+    assert out is not None
+    new_text = out[0][1].resolved_text
+    new_lines = new_text.split("\n")
+    assert len(new_lines) == 100  # still the whole file
+    assert new_lines[49] == "fn fixed() -> i32 { 49 }"
+    assert new_lines[0] == "fn f0() -> i32 { 0 }"
+    assert new_lines[99] == "fn f99() -> i32 { 99 }"
+    assert "llm_whole_file_region" == out[0][1].provenance
+    evt = [p for n, p in fake.journal.events
+           if n == "whole_file_region_round"][0]
+    assert evt["answer_shape"] == "region_splice"
+    assert evt["window"] == [38, 62]
+    # the prompt keeps its promises: the excerpt is numbered, the
+    # splice rule is stated, and the model is never shown the sides
+    # display that caused the fragment class
+    p = fake.engine.prompts[0]
+    assert "ERRORHERE>" in p
+    assert "REPLACES" in p and "ENTIRE file is then compiled" in p
+    assert "CURRENT_UPSTREAM_SIDE body" not in p
+
+
+def test_full_file_scale_answer_taken_verbatim():
+    full = "\n".join(
+        f"fn g{i}() -> i32 {{ {i} }}" for i in range(100))
+    fake = _FakeOrch(response=_json(full))
+    unit = _unit()
+    out = _round(fake, _accepted(unit, _base()), [_Fail(_ERR)])
+    assert out is not None
+    assert out[0][1].resolved_text == full
+    evt = [p for n, p in fake.journal.events
+           if n == "whole_file_region_round"][0]
+    assert evt["answer_shape"] == "full_file_verbatim"
+
+
+def test_declines_no_error_line_small_base_garbage_markers():
+    unit = _unit()
+    # no file:line in any failure
+    fake = _FakeOrch(response=_json(_FIXED_WINDOW))
+    assert _round(fake, _accepted(unit, _base()),
+                  [_Fail("cargo check: 7 new error(s)")]) is None
+    # base under 40 lines: the legacy frame is coherent there
+    assert _round(fake, _accepted(unit, _base(30)), [_Fail(_ERR)]) is None
+    # unparseable answer
+    fake2 = _FakeOrch(response="not json at all {{{")
+    assert _round(fake2, _accepted(unit, _base()), [_Fail(_ERR)]) is None
+    # the answer reintroduces conflict markers
+    bad = "\n".join(
+        ["<<<<<<< HEAD"] + _FIXED_WINDOW.split("\n") + ["======="])
+    fake3 = _FakeOrch(response=_json(bad))
+    assert _round(fake3, _accepted(unit, _base()), [_Fail(_ERR)]) is None
+    # endpoint failure
+    fake4 = _FakeOrch(error=RuntimeError("down"))
+    assert _round(fake4, _accepted(unit, _base()), [_Fail(_ERR)]) is None
+    # grossly different region shape (not a region fix)
+    shapey = "\n".join(["x"] * 3)
+    fake5 = _FakeOrch(response=_json(shapey))
+    assert _round(fake5, _accepted(unit, _base()), [_Fail(_ERR)]) is None
+
+
+def test_wall_deadline_passed_declines():
+    import time
+    fake = _FakeOrch(response=_json(_FIXED_WINDOW))
+    unit = _unit()
+    assert Orchestrator._whole_file_region_round(
+        fake, "src/big.rs", "", _accepted(unit, _base()), [_Fail(_ERR)],
+        0, wall_deadline=time.monotonic() - 1) is None
+
+
+def test_wiring_the_round_precedes_the_legacy_re_resolve():
+    # the wiring pin: _whole_file_repair routes marker_span=None units
+    # through the region round BEFORE the legacy _resolve_unit leg (and
+    # after the deterministic-only gate, so deterministic callers never
+    # pay a model call)
+    src = inspect.getsource(Orchestrator._whole_file_repair)
+    i_gate = src.index("deterministic_only or _skip_model_re_resolve")
+    i_round = src.index("_whole_file_region_round")
+    i_legacy = src.index("seed_cand = _old_cand")
+    assert i_gate < i_round < i_legacy
+    assert "unit.marker_span is None" in src[i_round - 400:i_round]

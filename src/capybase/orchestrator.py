@@ -25765,6 +25765,23 @@ attach_brief_advisory(
                     return None
         except Exception:  # noqa: BLE001 — routing is best-effort
             pass
+        # S31F-2 (S31T8-FORENSICS, the ROOT): a marker_span=None unit's
+        # re-resolve from the sides display is an INCOHERENT frame when
+        # the file is large — the display is region-scale, the demand is
+        # "the complete file", and a reasonable model answers region-
+        # scale (polars-0014: answers shrank 50 → 17 lines while the
+        # composed buffer verbatim-shipped each one). The region round
+        # below repairs against the COMPOSED BUFFER (the same text the
+        # gate judged — never a fragment, post-S31F-1) and splices the
+        # answer back, making the prompt's "your snippet is spliced
+        # into the full file" promise TRUE. On decline, the legacy
+        # re-resolve runs underneath the S31F-1 fragment guard.
+        if unit.marker_span is None:
+            _wf_region = self._whole_file_region_round(
+                path, original, accepted, failures, fault_idx,
+                wall_deadline=wall_deadline)
+            if _wf_region is not None:
+                return _wf_region
         # Enriched feedback: build a splice-context snippet (the resolved file
         # ±5 lines around the error) so PROMPT_REPAIR shows the model the actual
         # brace mismatch in context, not just the raw cargo message. The model
@@ -25934,6 +25951,181 @@ attach_brief_advisory(
             return [(wf_unit, wf_outcome.accepted)]
         accepted[fault_idx] = (unit, outcome.accepted)
         return accepted
+
+    def _whole_file_region_round(
+        self,
+        path: str,
+        original: str,
+        accepted: list[tuple[ConflictUnit, CandidateResolution]],
+        failures: list,
+        fault_idx: int,
+        *,
+        wall_deadline: float | None = None,
+    ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
+        """S31F-2 (S31T8-FORENSICS, the root fix): repair-against-base
+        for whole-file units — ONE region-framed model round.
+
+        The legacy model leg re-resolves the unit from its sides
+        display; for a marker_span=None unit whose file is large that
+        frame is incoherent (region-scale display, whole-file demand)
+        and the model's region-scale answer becomes the entire file by
+        verbatim composition. This round instead shows the model the
+        COMPOSED BUFFER's failing region (±12 lines, numbered) plus
+        the failures, asks for the corrected REGION, and splices the
+        answer back — so ``resolved_text`` stays a full file and the
+        prompt's splice promise is true by construction.
+
+        Declines (returning None → the caller's legacy path, guarded
+        by S31F-1) when: past the wall deadline, the buffer is empty
+        or under 40 lines (the legacy frame is coherent at that scale),
+        no failure carries a usable file:line, the model answer is
+        unparseable/garbage-shaped, or the splice leaves markers or
+        unbalanced braces. The ship gate remains the authority — the
+        caller re-splices and re-judges whatever this returns.
+        """
+        import re as _re_wf
+        import time as _time_wf
+        from capybase.conflict_model import CandidateResolution as _CR
+        from capybase.verification import _braces_balanced
+
+        if wall_deadline is not None and _time_wf.monotonic() > wall_deadline:
+            return None
+        try:
+            base = _resolved_buffer(original, accepted)
+        except Exception:  # noqa: BLE001 — splice may fail on bad spans
+            return None
+        lines = (base or "").split("\n")
+        if len(lines) < 40:
+            return None  # small file: the legacy whole-file frame is coherent
+        # The failures' line numbers are in composed-buffer coordinates;
+        # post-S31F-1 the buffer is never a fragment, so they are the
+        # base's own coordinates.
+        err_line = None
+        err_msgs: list[str] = []
+        for f in failures:
+            msg = getattr(f, "message", "") or ""
+            if msg.strip() and len(err_msgs) < 3:
+                err_msgs.append(msg.strip()[:400])
+            m = _re_wf.search(r"(\d+):(\d+):\s*(?:fatal\s+)?error:\s*(.+)", msg)
+            if m:
+                try:
+                    err_line = int(m.group(1))
+                except ValueError:
+                    continue
+                break
+        if err_line is None or not 1 <= err_line <= len(lines):
+            return None
+        idx = err_line - 1
+        win_start = max(0, idx - 12)
+        win_end = min(len(lines), idx + 13)
+        excerpt = lines[win_start:win_end]
+        # The unit's own sides, only when small enough to clarify rather
+        # than swamp (a whole-file unit's sides ARE the file — skip them
+        # when they would just repeat the base).
+        side_ctx = ""
+        try:
+            u0 = accepted[fault_idx][0]
+            for lab, txt in (("current", u0.current.text),
+                             ("replayed", u0.replayed.text)):
+                if txt and txt.strip() and 0 < len(txt.splitlines()) <= 40:
+                    side_ctx += (f"--- {lab} side (the pre-merge ground "
+                                 f"truth for this region) ---\n{txt}\n")
+        except Exception:  # noqa: BLE001 — context is advisory
+            pass
+        prompt = (
+            "The merged file below is almost correct, but the build fails "
+            "at one region. Fix ONLY the failing region — do not reformat, "
+            "reorder, or touch anything else in the file.\n\n"
+            f"file: {path}\n"
+            f"Failure diagnostics (line numbers are file coordinates):\n"
+            + "\n".join(f"  - {m}" for m in err_msgs[:3])
+            + f"\n\nThe failing region (lines {win_start + 1}-{win_end} of "
+            f"{len(lines)}; the error is on the line marked ERRORHERE):\n"
+            + "\n".join(
+                (f"{win_start + k + 1}: "
+                 + ("ERRORHERE> " if win_start + k == idx else "") + ln)
+                for k, ln in enumerate(excerpt))
+            + "\n" + side_ctx
+            + "\nHOW YOUR ANSWER IS USED: your corrected excerpt REPLACES "
+            f"lines {win_start + 1}-{win_end} of the full file, and the "
+            "ENTIRE file is then compiled. The rest of the file stays "
+            "exactly as it is — you are repairing a region, not "
+            "rewriting the file.\n"
+            'Return JSON: {"resolved_text": "<the corrected excerpt, '
+            'roughly the same number of lines, no line-number prefixes>"}'
+        )
+        try:
+            resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
+        except Exception:  # noqa: BLE001 — endpoint failure → legacy path
+            return None
+        raw = (getattr(resp, "text", "") or "").strip()
+        if not raw:
+            return None
+        answer = None
+        try:
+            import json as _json_wf
+            answer = (_json_wf.loads(raw).get("resolved_text") or ""
+                      ).strip("\n")
+        except Exception:  # noqa: BLE001
+            try:
+                from json_repair import repair_json as _rj_wf
+                answer = (_json_wf.loads(_rj_wf(raw))
+                          .get("resolved_text") or "").strip("\n")
+            except Exception:  # noqa: BLE001
+                return None
+        if not answer:
+            return None
+        ans_lines = [
+            _re_wf.sub(r"^\s*\d+:\s?", "", ln)
+            for ln in answer.split("\n")
+        ]
+        # Dual-shape handler: a region-scale answer splices back into the
+        # window; a full-file-scale answer (a model that ignored the frame
+        # and fixed everything) is taken verbatim — either way the result
+        # is a full file, and S31F-1's bar guards the verbatim arm.
+        if len(ans_lines) >= 0.8 * len(lines):
+            new_buffer = "\n".join(ans_lines)
+            shape = "full_file_verbatim"
+        else:
+            if abs(len(ans_lines) - len(excerpt)) > max(
+                    12, len(excerpt) // 2):
+                return None  # grossly different shape — not a region fix
+            new_buffer = "\n".join(
+                lines[:win_start] + ans_lines + lines[win_end:])
+            shape = "region_splice"
+        if "<<<<<<<" in new_buffer or ">>>>>>>" in new_buffer:
+            return None
+        unit, _old_cand = accepted[fault_idx]
+        lang = unit.language
+        if lang in ("c", "cpp", "c++", "rust", "java") \
+                and not _braces_balanced(new_buffer, lang):
+            return None
+        wf_unit = unit.model_copy(
+            update={"marker_span": None, "unit_kind": "whole_file"})
+        wf_cand = _CR(
+            candidate_id=(getattr(_old_cand, "candidate_id", unit.unit_id)
+                          or unit.unit_id) + ":wfregion",
+            unit_id=unit.unit_id,
+            model_name=(getattr(self.config.model, "model", "micro")
+                        or "micro"),
+            prompt_version="whole_file_region_round",
+            provenance="llm_whole_file_region",
+            resolved_text=new_buffer,
+            explanation=(
+                f"region repair at line {err_line}: "
+                f"{(err_msgs[0] if err_msgs else '')[:120]}"),
+        )
+        self.journal.emit(
+            "whole_file_region_round",
+            {"path": path, "candidate_id": wf_cand.candidate_id,
+             "error_line": err_line, "window": [win_start + 1, win_end],
+             "answer_shape": shape,
+             "base_lines": len(lines)},
+            step_index=self.step, path=path, unit_id=unit.unit_id,
+        )
+        out = list(accepted)
+        out[fault_idx] = (wf_unit, wf_cand)
+        return out
 
     def _micro_patch_repair(
         self,
