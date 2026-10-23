@@ -26925,7 +26925,99 @@ attach_brief_advisory(prompt, _brief, _window)
             pass
         return None
 
+    def _guard_whole_file_outcome(
+        self, unit: ConflictUnit, outcome: UnitOutcome,
+    ) -> UnitOutcome:
+        """S31F-1 (polars-0014's 0.03, the S31F-PLAN backstop): the
+        whole-file fragment guard.
+
+        A marker_span=None unit's accepted text IS the file
+        (``_resolved_buffer`` takes it verbatim) — so a region-scale
+        model answer ships as the entire file (polars-0014: a 17-line
+        "resolution" of a ~1000-line file, matches 0.034 while the
+        oracle built; sqlite-0128 documented the same class under the
+        preprocessor branch). This guard is the choke point EVERY model
+        accept of a whole-file unit crosses: the unit loop, the hatch,
+        the WF re-resolve, Layer 3, the post-stop round, and the
+        zero-resolution rescue all return through ``_resolve_unit``.
+
+        A non-empty resolution under ``whole_file_fragment_ratio`` × the
+        larger whole-file side's line count (the survivor, by
+        construction, for the empty_side shape) is declined — the
+        outcome escalates honestly instead of the file being replaced
+        by a fragment. Empty resolutions (the delete class) and sides
+        under 40 lines are never guarded. Fail-open on every error: a
+        guard failure must never manufacture an escalation.
+        """
+        ratio = float(getattr(
+            self.config.policy, "whole_file_fragment_ratio", 0.5) or 0.0)
+        if ratio <= 0 or outcome.accepted is None \
+                or unit.marker_span is not None:
+            return outcome
+        text = (outcome.accepted.resolved_text or "").strip("\n")
+        if not text:
+            return outcome  # the delete class owns empties
+        sides = (unit.structural_metadata or {}).get(
+            "whole_file_sides") or {}
+
+        def _scale_of(sv: dict) -> int:
+            return max(
+                (len(((sv.get(k) or "").strip("\n")).splitlines())
+                 for k in ("current", "replayed")),
+                default=0)
+
+        scale_lines = _scale_of(sides)
+        if scale_lines < 40:
+            # The stash is a WF-path convenience; the direct unit-loop
+            # path doesn't stash. The stage blobs are the same truth.
+            try:
+                _st, _ = _true_stage_sides(self.git, unit.path)
+                scale_lines = max(scale_lines, _scale_of(_st))
+            except Exception:  # noqa: BLE001 — fail-open
+                pass
+        if scale_lines < 40:
+            return outcome  # tiny (or unknowable) scale: stay inert
+        cand_lines = len(text.splitlines())
+        if cand_lines >= ratio * scale_lines:
+            return outcome
+        cand_id = outcome.accepted.candidate_id
+        self.journal.emit(
+            "whole_file_fragment_declined",
+            {"path": unit.path, "candidate_id": cand_id,
+             "cand_lines": cand_lines, "survivor_lines": scale_lines,
+             "ratio": round(cand_lines / scale_lines, 3),
+             "bar": ratio},
+            step_index=self.step, path=unit.path, unit_id=unit.unit_id,
+        )
+        outcome.accepted = None
+        outcome.escalated = True
+        outcome.reason = (
+            f"whole-file fragment guard: {cand_lines} lines vs the "
+            f"{scale_lines}-line surviving side "
+            f"({cand_lines / scale_lines:.0%} < {ratio:.0%}) — a "
+            "region-scale answer would ship as the entire file"
+        )
+        return outcome
+
     def _resolve_unit(
+        self, unit: ConflictUnit, *, seed_failures: list | None = None,
+        seed_candidate: "CandidateResolution | None" = None,
+        wall_deadline: float | None = None,
+        max_retries: int | None = None,
+    ) -> UnitOutcome:
+        """The raw resolution loop (``_resolve_unit_loop``) + the S31F-1
+        whole-file fragment guard at the single exit every caller
+        crosses. The guard is inert for marker-span units (their
+        resolutions get spliced into the file, so region-scale text is
+        coherent) and only ever declines — never rewrites — an outcome."""
+        outcome = self._resolve_unit_loop(
+            unit, seed_failures=seed_failures,
+            seed_candidate=seed_candidate,
+            wall_deadline=wall_deadline, max_retries=max_retries,
+        )
+        return self._guard_whole_file_outcome(unit, outcome)
+
+    def _resolve_unit_loop(
         self, unit: ConflictUnit, *, seed_failures: list | None = None,
         seed_candidate: "CandidateResolution | None" = None,
         wall_deadline: float | None = None,

@@ -202,6 +202,19 @@ class PolicyConfig(BaseModel):
     # cosmetically distinct but semantically identical. Default 2 (fires on the
     # 2nd normalized-duplicate); 0 = disabled (rely on exact-hash backstop only).
     cegis_convergence_threshold: int = 2
+    # S31F-1 (polars-0014's 0.03): the whole-file fragment guard's bar.
+    # For marker_span=None units (the whole-file modify/delete shape),
+    # a NON-EMPTY accepted resolution smaller than this fraction of the
+    # surviving side's line count is fragment-shaped — a region-scale
+    # model answer that verbatim composition would ship as the entire
+    # file. The guard declines the accept (honest escalation) instead.
+    # The scale reference is the LARGER whole-file side (the survivor by
+    # construction); sides under 40 lines are exempt (tiny files'
+    # legitimate shrinks). Known false-positive class: a correct
+    # resolution that legitimately deletes more than (1 - ratio) of the
+    # larger side — rare, journaled loudly, calibratable here.
+    # 0 disables the guard.
+    whole_file_fragment_ratio: float = 0.5
     # Separate retry budget for verifier-critic disagreements. A critic-driven
     # retry (the model produced a structurally-valid merge the LLM judge flagged
     # for dropped intent) consumes THIS budget, NOT max_retries_per_unit — so a
