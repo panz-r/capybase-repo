@@ -253,3 +253,25 @@ def test_custom_revalidate_failure_restores():
     assert (fake.repo / fake.path).read_text() == fake.buffer
     evs = _ev(fake)
     assert evs[-1]["outcome"] == "regate_failed"
+
+
+def test_splice_fault_attribution_routes_edges_to_the_round():
+    """F3: regions innocent (each resolution's brace delta matches its
+    base's) => EDGE-attributed — the sea-orm/polars shape — routing to
+    the context round's class; a deviating region is named."""
+    from capybase.orchestrator import _splice_fault_attribution
+    from types import SimpleNamespace as NS
+
+    def _u(base, resolved):
+        return (NS(base=NS(text=base)),
+                NS(resolved_text=resolved))
+    # both regions balanced-like-their-base: the imbalance is at the
+    # edges (an extra '}' lives in the CONTEXT between/around them)
+    edge = [_u("int a() {\n return 1;\n}\n", "int a() {\n return 2;\n}\n"),
+            _u("int b() {\n return 3;\n}\n", "int b() {\n return 4;\n}\n")]
+    assert _splice_fault_attribution("", edge) == ("edge", None)
+    # the second region's resolution lost a brace: region-attributed
+    region = [_u("int a() {\n return 1;\n}\n", "int a() {\n return 2;\n}\n"),
+              _u("int b() {\n return 3;\n}\n", "int b() {\n return 3;\n")]
+    kind, unit = _splice_fault_attribution("", region)
+    assert kind == "region" and unit is region[1][0]

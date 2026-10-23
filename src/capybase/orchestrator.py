@@ -1314,6 +1314,32 @@ def _normalized_line_share(cand: str, side: str) -> float:
     return len(_c & _s) / len(_c)
 
 
+def _brace_delta(text: str) -> int:
+    """F3's raw net brace delta (heuristic router input; comments and
+    string literals can confound it — the router errs toward EDGE,
+    which routes to the round, the safe side)."""
+    return (text or "").count("{") - (text or "").count("}")
+
+
+def _splice_fault_attribution(original, accepted):
+    """S31T7-F3: attribute a splice-coherence brace failure.
+
+    Coordinate-free: compare each region's resolution net brace delta
+    against its BASE's delta. A deviating region is region-attributed
+    (its candidate broke the balance); regions all innocent means the
+    imbalance lives at the splice EDGES / auto-merged context —
+    α2b's context-owned class (the round's prompt already says
+    'repair the surrounding context'). Returns ("edge", None) or
+    ("region", unit).
+    """
+    for u, c in (accepted or []):
+        resolved = getattr(c, "resolved_text", "") or ""
+        base = getattr(getattr(u, "base", None), "text", "") or ""
+        if _brace_delta(resolved) != _brace_delta(base):
+            return ("region", u)
+    return ("edge", None)
+
+
 def _resolved_buffer(
     original: str, accepted: list[tuple[ConflictUnit, CandidateResolution]]
 ) -> str:
@@ -20532,6 +20558,39 @@ attach_brief_advisory(prompt, _brief, _budget)
                             spans_and_texts = [
                                 (u.marker_span, c.resolved_text)
                                 for u, c in accepted]
+                        # S31T7-F3: the splice-coherence failure gets
+                        # ATTRIBUTED before the round runs — the two
+                        # sightings (sea-orm-0004 line 36, polars-0008
+                        # line 89) were both EDGE-class ('extra closing
+                        # brace, depth went negative' at composed
+                        # coordinates): regions innocent, the context
+                        # guilty — α2b's class, routed by SETTING the
+                        # signal the round below consumes. A
+                        # region-attributed break journals its unit
+                        # (v1: journal-only; no region sighting yet).
+                        try:
+                            _coh = any(
+                                "splice coherence" in (
+                                    getattr(f, "message", "") or "")
+                                or "unbalanced braces" in (
+                                    getattr(f, "message", "") or "")
+                                for f in (
+                                    file_validation.hard_failures
+                                    if file_validation is not None else []))
+                            if _coh:
+                                _kind, _unit = _splice_fault_attribution(
+                                    original, accepted)
+                                if _kind == "edge":
+                                    self._last_context_owned_skip = (
+                                        self.step, path)
+                                self.journal.emit(
+                                    "splice_fault_attribution",
+                                    {"path": path, "kind": _kind,
+                                     "unit": getattr(
+                                         _unit, "unit_id", None)},
+                                    step_index=self.step, path=path)
+                        except Exception:  # noqa: BLE001 — routing is
+                            pass               # best-effort
                         # S31T7-F1 (FU-2, polars-0008's orphaned
                         # signal): the context round runs HERE TOO —
                         # the whole-file-validation escalation path is
