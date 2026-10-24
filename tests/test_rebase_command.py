@@ -511,3 +511,41 @@ def _rebase_in_progress(repo) -> bool:
         return True
     r = git(repo, "rev-parse", "--git-path", "rebase-apply")
     return r.returncode == 0 and (repo / r.stdout.strip()).exists()
+
+
+def test_rr_f41_completed_escalation_rolls_the_branch_back(
+        py_repo_before_rebase, monkeypatch):
+    """RR-F-41: a POST-COMPLETION audit escalation (the resurrection scan /
+    cross-commit guardian run AFTER git finalized the rebase — the branch
+    ref moved, .git/rebase-merge gone) hit rebase()'s old guard
+    `... and rebase_in_progress()`, which is False exactly then: the
+    rollback was skipped entirely and the forbidden merged commit stayed
+    checked out on the user's branch (--in-place mode; candidate mode
+    isolates its scratch repo). The completed state now resets --hard to
+    the backup ref — the clean-rebase fast path's own rollback, mirrored."""
+    from capybase.orchestrator import StepResult
+    repo = py_repo_before_rebase["repo"]
+    start_head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    merged_block = py_repo_before_rebase["merged_block"]
+    engine = ResolutionEngine(
+        _config(repo).model, client=CyclingClient([_payload(merged_block)]))
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        out=lambda *_a, **_k: None,
+    )
+    # The conflict resolves, the rebase COMPLETES through run()'s loop,
+    # and the post-completion resurrection scan escalates (the stop
+    # policy) — after .git/rebase-merge is gone.
+    monkeypatch.setattr(
+        orch, "_run_resurrection_on_completion",
+        lambda: StepResult(step_index=1, escalated=True,
+                           reason="suspected silent resurrection"))
+    result = orch.rebase("main")
+    assert result.escalated
+    assert result.continued is False     # the rebase did NOT stand
+    assert not _rebase_in_progress(repo) # git had already finalized
+    # The branch is back at the pre-rebase HEAD (the completed-state
+    # rollback fired; the old code left the rebased tip checked out).
+    assert git(repo, "rev-parse", "HEAD").stdout.strip() == start_head
+    types = [e["event_type"] for e in _journal_events(orch)]
+    assert "rebase_aborted" in types

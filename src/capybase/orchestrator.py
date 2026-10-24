@@ -11702,8 +11702,25 @@ class Orchestrator:
         # 7. Abort-on-escalation: return the repo to start_oid if we couldn't
         #    finish. run() sets escalated and leaves the rebase stopped; abort
         #    rolls it all back so the developer is back where they started.
-        if result.escalated and abort_on_escalation and self.git.rebase_in_progress():
-            self.git.abort_rebase()
+        #    RR-F-41: an escalation can also arrive AFTER git finalized the
+        #    rebase — the post-completion audits (resurrection scan,
+        #    cross-commit guardian) run once .git/rebase-merge is gone, so
+        #    `rebase_in_progress()` is False exactly then, and the old guard
+        #    skipped the rollback entirely: the forbidden merged commit stayed
+        #    checked out on the user's branch (--in-place mode; candidate mode
+        #    isolates its scratch repo). The completed state now resets to the
+        #    backup ref — the same rollback the clean-rebase fast path already
+        #    performs — instead of skipping.
+        if result.escalated and abort_on_escalation:
+            if self.git.rebase_in_progress():
+                self.git.abort_rebase()
+            else:
+                # The rebase already completed and moved the branch: roll the
+                # branch back to the pre-rebase HEAD (the fast path's own
+                # rollback, mirrored). The rebase did NOT stand.
+                result.continued = False
+                self.git._run(  # noqa: SLF001 — the fast path's precedent
+                    ["reset", "--hard", backup_ref])
             self.journal.emit(
                 "rebase_aborted",
                 {"reason": result.reason, "start_oid": start_oid,
@@ -14399,12 +14416,14 @@ class Orchestrator:
 
         Called from run()'s loop when the rebase finishes cleanly (conflicts
         resolved and replayed). Reconstructs onto/start from the instance attrs
-        ``rebase()`` stashed (the rebase-merge state files are gone by now). On a
-        detection with the ``stop`` policy, returns an ESCALATED StepResult so
-        run() breaks and rebase()'s escalation handling (interactive fallback /
-        abort) runs — the rebase is still in-progress at this point, so the
-        existing abort-on-escalation restores the repo to start_oid. On ``warn``,
-        emits the warning and returns a non-escalated result (caller proceeds).
+        ``rebase()`` stashed (the rebase-merge state files are gone by now).
+        On a detection with the ``stop`` policy, returns an ESCALATED StepResult so
+        run() breaks and rebase()'s escalation handling runs — RR-F-41: by
+        this point git has FINALIZED the rebase (the branch ref moved,
+        .git/rebase-merge removed), so rebase()'s abort-on-escalation takes
+        the COMPLETED-state rollback (reset --hard to the backup ref), not
+        abort_rebase. On ``warn``, emits the warning and returns a
+        non-escalated result (caller proceeds).
         Returns None when there are no findings (nothing to do).
         """
         start_oid = getattr(self, "_rebase_start_oid", None)
