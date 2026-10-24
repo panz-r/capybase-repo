@@ -190,6 +190,29 @@ class HypothesisGraph:
             return None
         return min(self.hypotheses, key=lambda h: h.sort_key())
 
+    def best_for(self, symbol: str | None) -> EvolutionHypothesis | None:
+        """RR-F-09: the deterministic precedence pick among the hypotheses
+        whose claims involve ``symbol`` (subject or object). The
+        CentralInvestigator's graph is SHARED across every unit's
+        investigations — synthesizing unit N's brief from the global
+        ``best()`` hands unit N whatever story outranks its own symbol's
+        (a 2-claim Foo hypothesis beats a 1-claim Bar one and the Bar
+        unit's prompt gets Foo's migration instructions). ``None`` when
+        no hypothesis involves the symbol (or the graph is empty) — no
+        cross-symbol invention."""
+        if not self.hypotheses:
+            return None
+        if symbol is None:
+            return self.best()
+        scoped = [
+            h for h in self.hypotheses
+            if any(cv.claim.subject.symbol == symbol
+                   or cv.claim.obj.symbol == symbol
+                   for cv in h.claims)]
+        if not scoped:
+            return None
+        return min(scoped, key=lambda h: h.sort_key())
+
     def unresolved_differences(self) -> list[dict]:
         """The live claim groups the graph has NOT resolved (M15-4).
 

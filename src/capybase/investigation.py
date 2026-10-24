@@ -1301,6 +1301,9 @@ class SeatState:
     strategy: object | None = None
     brief: str = ""
     revisions: int = 0
+    # RR-F-09: the unit's seed symbol — scopes strategy (re-)synthesis
+    # to THIS unit's hypotheses (the graph itself is shared).
+    symbol: str | None = None
 
 
 def investigation_seat_revise(unit, failure_messages: list[str],
@@ -1763,14 +1766,18 @@ class CentralInvestigator:
                                 brief_rendered=True, seed=seed,
                                 gate={"anchor": anchor,
                                       "uncertainty": uncertainty})
-            state = SeatState(graph=self.graph, strategy=None, brief=brief)
+            state = SeatState(graph=self.graph, strategy=None, brief=brief,
+                               symbol=symbol)
             if unit_id is not None:
                 self.unit_states[unit_id] = state
             return brief
         try:
             from capybase.repair_strategy import (
                 STRATEGY_UNKNOWN, synthesize_from_graph)
-            strategy = synthesize_from_graph(self.graph)
+            # RR-F-09: symbol-scoped synthesis — the shared graph's
+            # global best() would hand this unit whatever OTHER unit's
+            # story outranks its own symbol's.
+            strategy = synthesize_from_graph(self.graph, symbol=symbol)
             if strategy is not None and strategy.kind != STRATEGY_UNKNOWN:
                 from capybase.repair_strategy import render_brief
                 brief = render_brief(strategy)
@@ -1812,7 +1819,8 @@ class CentralInvestigator:
                             brief_rendered=bool(brief), seed=seed,
                             gate={"anchor": anchor,
                                   "uncertainty": uncertainty})
-        state = SeatState(graph=self.graph, strategy=strategy, brief=brief)
+        state = SeatState(graph=self.graph, strategy=strategy, brief=brief,
+                               symbol=symbol)
         if unit_id is not None:
             self.unit_states[unit_id] = state
         return brief
@@ -1831,6 +1839,21 @@ class CentralInvestigator:
                 if (cv.claim.predicate == "MOVED_TO"
                         and (cv.claim.obj.repo_path,
                              cv.claim.obj.line) == site):
+                    # RR-F-09: the site is already composed — but THIS
+                    # unit's call site may carry arity facts the first
+                    # composition's probe never saw (the arity diff is
+                    # PER-SITE; the old early return dropped it). Compose
+                    # the NOVEL arity claims into the existing hypothesis.
+                    loop = InvestigationLoop(
+                        self.client, SearchExpander(self.worktree_root))
+                    _existing = {
+                        (cv2.claim.predicate, cv2.claim.obj.symbol)
+                        for cv2 in h.claims}
+                    for extra in loop._arity_claims(symbol, chosen):
+                        if ((extra.claim.predicate,
+                             extra.claim.obj.symbol)
+                                not in _existing):
+                            h.claims.append(extra)
                     return
         loop = InvestigationLoop(self.client,
                                  SearchExpander(self.worktree_root))
@@ -1950,17 +1973,21 @@ class CentralInvestigator:
         # every registry entry whose subject re-enters successor search.
         for reentry in revision.successor_reentry:
             self.registry.pop(reentry.get("subject"), None)
-        state.strategy = revise_strategy(state.strategy, revision,
-                                         graph=self.graph)
+        state.strategy = revise_strategy(
+            state.strategy, revision, graph=self.graph,
+            symbol=getattr(state, "symbol", None))
         state.brief = render_brief(state.strategy)
         # EVERY unit's brief re-renders from the shared graph (their
         # states hold the same graph object; only strategy/brief stale)
+        # — RR-F-09: each from ITS OWN symbol's hypotheses, not every
+        # unit's claims dumped into every brief.
         for other in self.unit_states.values():
             if other is state or other.strategy is None:
                 continue
             try:
                 other.strategy = revise_strategy(
-                    other.strategy, revision, graph=self.graph)
+                    other.strategy, revision, graph=self.graph,
+                    symbol=getattr(other, "symbol", None))
                 other.brief = render_brief(other.strategy)
             except Exception:  # noqa: BLE001 - never fatal
                 continue

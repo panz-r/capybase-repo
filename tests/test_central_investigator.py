@@ -1320,3 +1320,27 @@ def test_s31_5_generic_seeds_down_weighted():
                replayed=_Side("  x = options.size();\n"),
                current=_Side("  use(transformer.heap_based_parser);\n"))
     assert _unit_seed(u3).spelling == "heap_based_parser"
+
+
+def test_rr_f09_symbol_scoped_wiring():
+    """RR-F-09 wiring: the shared graph's synthesis/revision is scoped
+    to each unit's own symbol at every site — brief_for passes its seed
+    symbol, both SeatState constructions record it, the primary and the
+    every-other-unit revise calls pass the per-state symbol, and
+    _compose's already-composed early return still runs the per-site
+    arity claims (the old return dropped them)."""
+    import inspect
+    from capybase import investigation as inv_mod
+
+    src = inspect.getsource(inv_mod.CentralInvestigator.brief_for)
+    assert "synthesize_from_graph(self.graph, symbol=symbol)" in src
+    # the synthesize call + both SeatState constructions
+    assert src.count("symbol=symbol") == 3
+
+    rsrc = inspect.getsource(inv_mod.CentralInvestigator.revise)
+    assert rsrc.count("symbol=getattr(") == 2     # primary + others loop
+
+    csrc = inspect.getsource(inv_mod.CentralInvestigator._compose)
+    i_arity = csrc.index("_arity_claims(symbol, chosen)")
+    i_ret = csrc.index("return", i_arity)
+    assert i_arity < i_ret, "the arity claims run BEFORE the early return"

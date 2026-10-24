@@ -238,3 +238,27 @@ def test_declaration_definition_twins_compose_not_collapse():
     ]
     h = EvolutionHypothesis(twins)
     assert len(h.claims) == 2 and h.status == STATUS_CONFIRMED
+
+
+# --- RR-F-09: symbol-scoped precedence -----------------------------------
+
+
+def test_rr_f09_best_for_scopes_to_the_symbol():
+    """RR-F-09: the investigator's graph is SHARED across units; the
+    global best() hands a unit whatever OTHER unit's story outranks its
+    own symbol's. best_for(symbol) picks among that symbol's hypotheses
+    only — None when the symbol has none (no cross-symbol invention)."""
+    foo_h = EvolutionHypothesis(
+        [_cv("Foo", "MOVED_TO", "Foo2", VERDICT_SUPPORTED),
+         _cv("Foo", "ARGUMENT_ADDED", "size_t", VERDICT_SUPPORTED)],
+        label="correspondence:Foo")
+    bar_h = EvolutionHypothesis(
+        [_cv("Bar", "MOVED_TO", "Bar2", VERDICT_SUPPORTED)],
+        label="correspondence:Bar")
+    g = HypothesisGraph([foo_h, bar_h])
+    assert g.best() is foo_h            # the global pick is unchanged
+    assert g.best_for("Bar") is bar_h   # Bar's own story, not Foo's
+    assert g.best_for("Foo") is foo_h
+    assert g.best_for("Baz") is None    # no cross-symbol invention
+    assert g.best_for("Foo2") is foo_h  # the OBJECT symbol counts too
+    assert g.best_for(None) is foo_h    # None = the global pick

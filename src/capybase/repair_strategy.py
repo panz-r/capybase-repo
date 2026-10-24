@@ -212,10 +212,16 @@ def synthesize(hypothesis: EvolutionHypothesis,
                          "proposed": o.op} for o in ops])
 
 
-def synthesize_from_graph(graph: HypothesisGraph) -> RepairStrategy | None:
+def synthesize_from_graph(graph: HypothesisGraph,
+                          *, symbol: str | None = None) -> RepairStrategy | None:
     """Synthesize for the graph's deterministic-best hypothesis (None
-    when the graph is empty — no hypothesis, no strategy, no invention)."""
-    best = graph.best()
+    when the graph is empty — no hypothesis, no strategy, no invention).
+
+    RR-F-09: ``symbol`` scopes the pick to the hypotheses whose claims
+    involve that symbol — the investigator's graph is SHARED across
+    units, and the global best() would hand a unit whatever story
+    outranks its own symbol's."""
+    best = graph.best_for(symbol) if symbol is not None else graph.best()
     if best is None:
         return None
     return synthesize(best, label=best.label)
@@ -297,7 +303,8 @@ def render_brief(strategy: RepairStrategy) -> str:
 
 def revise_strategy(strategy: RepairStrategy,
                     revision: "RevisionResult",
-                    graph: "HypothesisGraph | None" = None) -> RepairStrategy:
+                    graph: "HypothesisGraph | None" = None,
+                    symbol: str | None = None) -> RepairStrategy:
     """The next attempt's strategy, REVISED from the counterexample —
     materially, not reworded.
 
@@ -321,7 +328,17 @@ def revise_strategy(strategy: RepairStrategy,
     if graph is not None:
         supporting = []
         unresolveds = []
-        for h in graph.hypotheses:
+        # RR-F-09: scope the live-graph snapshot to the unit's symbol —
+        # the shared graph carries EVERY unit's claims, and unfiltered
+        # iteration dumped unit 1's migration evidence into unit 2's
+        # revised brief.
+        _hs = graph.hypotheses
+        if symbol is not None:
+            _hs = [h for h in _hs
+                   if any(cv.claim.subject.symbol == symbol
+                          or cv.claim.obj.symbol == symbol
+                          for cv in h.claims)]
+        for h in _hs:
             for cv in h.claims:
                 if cv.verdict == VERDICT_CONTRADICTED:
                     continue

@@ -248,3 +248,54 @@ def test_label_rides_from_the_source_hypothesis():
     h = EvolutionHypothesis([_cv("MOVED_TO")], label="correspondence:Foo::bar")
     assert synthesize(h).label == "correspondence:Foo::bar"
     assert synthesize(EvolutionHypothesis([_cv("MOVED_TO")])).label == ""
+
+
+# --- RR-F-09: symbol-scoped synthesis and revision ------------------------
+
+
+def test_rr_f09_synthesize_scopes_to_the_symbol():
+    """RR-F-09: the shared graph's global best() would hand a unit
+    whatever other unit's story outranks its own symbol's — scoped
+    synthesis renders THIS symbol's objective, and an unknown symbol
+    synthesizes NOTHING (no cross-symbol invention)."""
+    from capybase.hypothesis import EvolutionHypothesis, HypothesisGraph
+
+    def _mk(subject, obj):
+        return EvolutionHypothesis([
+            ClaimVerdict(
+                claim=claim_from_strings(
+                    "src/old.cpp", subject, "MOVED_TO", "src/new.cpp",
+                    obj),
+                verdict=VERDICT_SUPPORTED)])
+
+    g = HypothesisGraph([_mk("Foo", "Foo2"), _mk("Bar", "Bar2")])
+    s = synthesize_from_graph(g, symbol="Bar")
+    assert s is not None and "Bar2" in s.objective and "Foo" not in s.objective
+    assert synthesize_from_graph(g, symbol="Baz") is None
+    # the unscoped call keeps its global behavior
+    assert synthesize_from_graph(g) is not None
+
+
+def test_rr_f09_revise_snapshots_only_the_symbols_claims():
+    """RR-F-09: revise_strategy with a live graph dumped EVERY unit's
+    claims into the revised brief's supporting evidence; symbol scoping
+    snapshots only the unit's own symbol's claims."""
+    from capybase.hypothesis import EvolutionHypothesis, HypothesisGraph
+
+    def _mk(subject, obj):
+        return EvolutionHypothesis([
+            ClaimVerdict(
+                claim=claim_from_strings(
+                    "src/old.cpp", subject, "MOVED_TO", "src/new.cpp",
+                    obj),
+                verdict=VERDICT_SUPPORTED)])
+
+    g = HypothesisGraph([_mk("Foo", "Foo2"), _mk("Bar", "Bar2")])
+    strat = synthesize_from_graph(g, symbol="Bar")
+    assert strat is not None
+    from capybase.revision import RevisionResult
+    from capybase.repair_strategy import revise_strategy
+    rev = revise_strategy(
+        strat, RevisionResult(revised=g), graph=g, symbol="Bar")
+    objs = {e.get("object") for e in rev.supporting_evidence}
+    assert objs == {"Bar2"}, f"only Bar's claims, got {objs}"
