@@ -157,7 +157,7 @@ class MergeContextBuilder:
     def regions_for(
         self,
         buffer: str,
-        composed_ranges: list[tuple[int, int, int]],
+        composed_ranges: list[tuple[int, int]],
         failure_lines: list[int],
         k: int,
     ) -> list[tuple[int, int]]:
@@ -190,7 +190,7 @@ class MergeContextBuilder:
         base_text: str,
         composed_buffer: str,
         failures: list,
-        composed_ranges: list[tuple[int, int, int]] | None = None,
+        composed_ranges: list[tuple[int, int]] | None = None,
         budget: int = 0,
         context_k: int = 25,
     ) -> str | None:
@@ -286,18 +286,25 @@ Every shown region must appear exactly once; copy a region verbatim when it need
         base_text: str,
         composed_buffer: str,
         failures: list,
-        composed_ranges: list[tuple[int, int, int]] | None = None,
+        composed_ranges: list[tuple[int, int]] | None = None,
         budget: int = 0,
-    ) -> str | None:
+    ) -> "tuple[str, int] | None":
         """The k-ladder (S30-189's fit discipline, promoted with the
         machinery): the widest window that fits the budget wins; None when
-        even the narrowest does not — the caller declines loudly."""
+        even the narrowest does not — the caller declines loudly.
+
+        RR-F-03: returns ``(prompt, k)`` — the winning k MUST ride back to
+        the caller. The prompt's regions are numbered at k; the model
+        answers by those ids; the splice must recompute the regions at the
+        SAME k (a hardcoded-mismatch recomputation either rejects valid ids
+        or splices narrow replacements over wide spans, silently deleting
+        the between-window context)."""
         for k in self.K_LADDER:
             prompt = self.build_prompt(
                 path, language, base_text, composed_buffer, failures,
                 composed_ranges=composed_ranges, budget=budget, context_k=k)
             if prompt is not None:
-                return prompt
+                return prompt, k
         return None
 
     @staticmethod

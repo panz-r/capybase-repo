@@ -95,16 +95,18 @@ def test_the_k_ladder_fit_discipline():
     buf = "\n".join(f"line {i}" for i in range(400))
     failures = [SimpleNamespace(message="f.c:200:1: error: boom")]
     # uncapped: the k=25 product, byte-identical to build_prompt(k=25)
-    assert mb.fitted_prompt("f.c", "c", base, buf, failures) == \
-        mb.build_prompt("f.c", "c", base, buf, failures, context_k=25)
+    # — and the winning k rides back (RR-F-03)
+    fit25 = mb.fitted_prompt("f.c", "c", base, buf, failures)
+    assert fit25 == (
+        mb.build_prompt("f.c", "c", base, buf, failures, context_k=25), 25)
     # a budget that kills k=25 but admits k=12: the fit narrows
     from capybase.conflict_model import estimate_tokens
     p25 = mb.build_prompt("f.c", "c", base, buf, failures, context_k=25)
     p12 = mb.build_prompt("f.c", "c", base, buf, failures, context_k=12)
     mid = (estimate_tokens(p25) + estimate_tokens(p12)) // 2  # token budget
-    fitted = mb.fitted_prompt(
+    fitted, fitted_k = mb.fitted_prompt(
         "f.c", "c", base, buf, failures, budget=mid)
-    assert fitted == p12 and len(fitted) < len(p25)
+    assert fitted == p12 and len(fitted) < len(p25) and fitted_k == 12
     # nothing fits: loud None
     assert mb.fitted_prompt("f.c", "c", base, buf, failures, budget=8) is None
 
@@ -134,3 +136,67 @@ def test_parse_and_apply_contract():
     # "empty spliced merge" class) — never an empty buffer lands
     assert mb.apply_replacements("x\ny\n", [(0, 1)], {1: ""}) is None
     assert mb.apply_replacements("", [(0, 0)], {}) is None
+
+
+def test_fitted_k_threads_to_the_splice_regions():
+    """RR-F-03 (REVIEW-REPORT): the model answers region ids numbered at
+    the FITTED k; the splice must recompute at the same k. A hardcoded
+    25 either rejected valid ids (k=25 merges more windows than a narrow
+    k) or spliced narrow replacements over wide spans — deleting the
+    between-window context."""
+    mb = MergeContextBuilder()
+    buf = "\n".join(f"line {i}" for i in range(200))
+    # two conflict ranges 30 lines apart: k=25 merges their windows into
+    # ONE region; k=3 keeps TWO separate regions
+    ranges = [(50, 55), (85, 90)]
+    n25 = mb.regions_for(buf, ranges, [], 25)
+    n3 = mb.regions_for(buf, ranges, [], 3)
+    assert len(n25) == 1 and len(n3) == 2  # the desync premise
+    # the fitted contract: the winning k is a ladder rung, and the
+    # prompt's RENDERED region count equals the splice's recomputed
+    # count at that k — the exact agreement the old hardcoded-25 flow
+    # broke (build_prompt renders regions via regions_for(k); the
+    # threaded recomputation calls the same function with the same k)
+    fit = mb.fitted_prompt(
+        "f.c", "c", "int a;\n", buf, [], composed_ranges=ranges)
+    assert fit is not None
+    prompt, k = fit
+    assert k in MergeContextBuilder.K_LADDER
+    rendered = prompt.count("----- region ")
+    assert rendered == len(mb.regions_for(buf, ranges, [], k))
+
+
+def test_the_deletion_the_hardcoded_25_splice_would_do():
+    """The money pin: with the k threaded, a model answering BOTH k=3
+    region ids splices each replacement over its OWN narrow span and the
+    between-region context SURVIVES; under the old hardcoded-25 spans the
+    same answer spliced two narrow replacements over one wide span and
+    DELETED the between-window lines."""
+    mb = MergeContextBuilder()
+    buf = "\n".join(f"line {i}" for i in range(200))
+    ranges = [(50, 55), (85, 90)]
+    regions3 = mb.regions_for(buf, ranges, [], 3)
+    assert len(regions3) == 2
+    by_id = {1: "fixed one", 2: "fixed two"}
+    merged = mb.apply_replacements(buf, regions3, by_id)
+    out = merged.splitlines()
+    # both replacements landed
+    assert "fixed one" in out and "fixed two" in out
+    # the between-region context (lines 56-84, outside both k=3 windows)
+    # SURVIVES the threaded splice...
+    assert "line 70" in out and "line 80" in out
+    # ...and the arithmetic of the old bug: the k=25 span covers them
+    (s25, e25), = mb.regions_for(buf, ranges, [], 25)
+    assert s25 <= 56 and e25 >= 84  # the wide window the old splice cut
+
+
+def test_the_merge_site_threads_the_fitted_k():
+    """The wiring pin: _try_context_merge's regions_for call names the
+    fitted k — no literal 25 at the splice recomputation."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator._try_context_merge)
+    i_unpack = src.index("prompt, used_k = _fit")
+    i_regions = src.index("regions_for", i_unpack)
+    call = src[i_regions:i_regions + 200]
+    assert "used_k" in call.split(")")[0] and "25" not in call.split(")")[0]

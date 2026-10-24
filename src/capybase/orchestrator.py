@@ -17794,10 +17794,10 @@ class Orchestrator:
                 _ranges = []
             _budget = self.merge_context_builder.core.window_budget(
                 self.config.model)
-            prompt = self.merge_context_builder.fitted_prompt(
+            _fit = self.merge_context_builder.fitted_prompt(
                 path, language, base_text or "", buffer or "",
                 failures, composed_ranges=_ranges, budget=_budget)
-            if prompt is None:
+            if _fit is None:
                 self.journal.emit(
                     "context_merge_declined",
                     {"path": path,
@@ -17805,6 +17805,12 @@ class Orchestrator:
                      "budget_tokens": _budget},
                     step_index=self.step, path=path)
                 return None
+            # RR-F-03: the winning k rides with the prompt — the model
+            # answers region ids numbered at THIS k, and the splice below
+            # recomputes the regions at the SAME k (a hardcoded mismatch
+            # rejected valid ids or spliced narrow replacements over wide
+            # spans, silently deleting the between-window context).
+            prompt, used_k = _fit
             # M15-10 wiring (the trial's find): the merge is a
             # HAND-BUILT prompt site — it has its own (correct) builder
             # and was therefore never served by the context-builder
@@ -17851,7 +17857,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                 if m:
                     fl.append(m)
             _regions_idx = self.merge_context_builder.regions_for(
-                buffer or "", _ranges, fl, 25)
+                buffer or "", _ranges, fl, used_k)
             # S30-195 Fix 1: REGION TOLERANCE — a MISSING region splices
             # as VERBATIM (omission = the model saying "no edit needed
             # here"). The strict equality check burned the one-shot merge
