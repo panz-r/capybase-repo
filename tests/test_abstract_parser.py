@@ -5113,3 +5113,65 @@ def test_conflict_marker_boundary_diff3_base_marker():
     # Live code outside the conflict still parses.
     names = [u.name for u in ir.units]
     assert "live_before" in names and "live_after" in names
+
+
+# ---------------------------------------------------------------------------
+# RR-F-38: clean one-sided deletions — stays deleted, never required
+# ---------------------------------------------------------------------------
+
+
+def test_rr_f38_clean_one_sided_deletion_not_required_and_visible():
+    """RR-F-38: one side deletes a unit, the other side never touched it —
+    git applies the deletion cleanly, so the unit is GONE. The old
+    UNCHANGED classification hid it from the change list while
+    required_units (which includes UNCHANGED) demanded it appear — the
+    prompt literally instructed the LLM to resurrect deleted code."""
+    base = "def keep():\n    return 1\n\ndef legacy_cleanup():\n    do()\n"
+    left = "def keep():\n    return 1\n"     # left deleted legacy_cleanup
+    right = base                              # right untouched
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    kind = {a.name: a.change_kind for a in diff.aligned}["legacy_cleanup"]
+    assert kind == "deleted_left_clean"
+    assert "legacy_cleanup" not in diff.required_units
+    ctx = sc.render_structural_context(diff)
+    assert "legacy_cleanup" in ctx          # VISIBLE as a change now
+    assert "CLEANLY deleted" in ctx and "do NOT resurrect" in ctx
+
+
+def test_rr_f38_mirror_clean_right_deletion():
+    """The mirror: replayed deleted it, current untouched."""
+    base = "def keep():\n    return 1\n\ndef stale():\n    do()\n"
+    left = base                               # left untouched
+    right = "def keep():\n    return 1\n"    # right deleted stale
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    kind = {a.name: a.change_kind for a in diff.aligned}["stale"]
+    assert kind == "deleted_right_clean"
+    assert "stale" not in diff.required_units
+
+
+def test_rr_f38_kept_modified_deletion_still_required():
+    """The doctrine that MUST survive: one side deletes, the other side
+    MODIFIED it (a genuine modify/delete conflict) — the keeping side's
+    version survives and stays required."""
+    base = "def cfg():\n    return 1\n\ndef util():\n    a()\n"
+    left = "def cfg():\n    return 1\n"                    # left deleted util
+    right = "def cfg():\n    return 1\n\ndef util():\n    b()\n"  # right modified
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    kind = {a.name: a.change_kind for a in diff.aligned}["util"]
+    assert kind == "deleted_left"
+    assert "util" in diff.required_units
+
+
+def test_rr_f38_clean_deleted_import_still_a_surface_survivor():
+    """The import surface's survivor-union doctrine is UNCHANGED by the
+    new kinds: a clean one-sided-deleted import falls through to the
+    generic remember (the keeper side is present), so the merged import
+    surface still unions it in."""
+    base = "import os\nimport sys\n"
+    left = "import os\n"          # left removed the sys import
+    right = "import os\nimport sys\nimport json\n"  # right untouched + adds
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    ctx = sc.render_structural_context(diff)
+    # the surface block renders (right's json addition); the union must
+    # still carry sys (the clean-deleted import, remembered via its keeper)
+    assert "json" in ctx and "sys" in ctx

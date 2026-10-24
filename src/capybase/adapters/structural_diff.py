@@ -75,6 +75,17 @@ _CHANGE_KIND_ADDED_BOTH = "added_both"
 _CHANGE_KIND_ADDED_BOTH_CONFLICT = "added_both_conflict"
 _CHANGE_KIND_DELETED_LEFT = "deleted_left"
 _CHANGE_KIND_DELETED_RIGHT = "deleted_right"
+#: RR-F-38: a CLEAN one-sided deletion — one side deleted the unit, the
+#: other side kept it UNCHANGED (``_bodies_differ(base, keeper)`` false).
+#: Git applies the deletion cleanly, so the unit does NOT survive the
+#: merge and MUST NOT be required (the pre-fix UNCHANGED classification
+#: hid the deletion from the change list while ``required_units`` — which
+#: includes UNCHANGED — demanded the deleted unit appear, instructing the
+#: LLM to resurrect deleted code). Distinct from plain ``deleted_*``
+#: (the keeper MODIFIED it — a modify/delete conflict, keeping-side-
+#: survives doctrine, still required).
+_CHANGE_KIND_DELETED_LEFT_CLEAN = "deleted_left_clean"
+_CHANGE_KIND_DELETED_RIGHT_CLEAN = "deleted_right_clean"
 _CHANGE_KIND_DELETED_BOTH = "deleted_both"
 _CHANGE_KIND_RENAMED = "renamed"
 
@@ -93,13 +104,21 @@ _ALL_CHANGE_KINDS = frozenset({
     _CHANGE_KIND_ADDED_BOTH_CONFLICT,
     _CHANGE_KIND_DELETED_LEFT,
     _CHANGE_KIND_DELETED_RIGHT,
+    _CHANGE_KIND_DELETED_LEFT_CLEAN,
+    _CHANGE_KIND_DELETED_RIGHT_CLEAN,
     _CHANGE_KIND_DELETED_BOTH,
     _CHANGE_KIND_RENAMED,
 })
-#: Change kinds whose unit SURVIVES in the merge (everything except
-#: ``deleted_both`` — the only case where the unit is truly gone). Drives
+#: Change kinds whose unit SURVIVES in the merge. ``deleted_both`` (both
+#: sides removed it) and the RR-F-38 CLEAN one-sided deletions (git
+#: applies the deletion cleanly; the keeper never touched the unit) are
+#: the cases where the unit is truly gone. Drives
 #: ``StructuralDiff3Way.required_units``.
-_SURVIVING_CHANGE_KINDS = _ALL_CHANGE_KINDS - {_CHANGE_KIND_DELETED_BOTH}
+_SURVIVING_CHANGE_KINDS = _ALL_CHANGE_KINDS - {
+    _CHANGE_KIND_DELETED_BOTH,
+    _CHANGE_KIND_DELETED_LEFT_CLEAN,
+    _CHANGE_KIND_DELETED_RIGHT_CLEAN,
+}
 #: Change kinds that count as a structural conflict (both sides touched the
 #: same unit, or both added the same name with incompatible bodies). Drives
 #: ``StructuralDiff3Way.structural_conflicts``.
@@ -140,7 +159,10 @@ class StructuralDiff3Way:
         deleted the unit but the OTHER side kept (and possibly modified) it —
         so the unit SURVIVES in the merge as the keeping side's version.
         Excluding them risked the LLM dropping a surviving unit. Only
-        ``deleted_both`` (both sides removed it) is truly absent from the merge.
+        ``deleted_both`` (both sides removed it) and the RR-F-38 CLEAN
+        one-sided deletions (``deleted_left_clean`` / ``deleted_right_clean``:
+        the keeper never touched the unit, so git applies the deletion
+        cleanly and the unit is gone) are truly absent from the merge.
 
         For ``added_both_conflict``, BOTH the left and right names are emitted
         (a divergent-name rename conflict has two distinct surviving names).
@@ -337,11 +359,20 @@ def _classify_alignment(
     if has_b and not has_l and not has_r:
         return _CHANGE_KIND_DELETED_BOTH
     if has_b and not has_l and has_r:
-        # Deleted by left, present in right (and base) — right kept it.
-        return _CHANGE_KIND_DELETED_LEFT if _bodies_differ(base, right, lang=lang) else _CHANGE_KIND_UNCHANGED
+        # Deleted by left, present in right (and base). Right MODIFIED it
+        # → a modify/delete conflict (the keeping-side-survives doctrine:
+        # DELETED_LEFT is required). Right kept it UNCHANGED → a CLEAN
+        # one-sided deletion: git applies the deletion cleanly, the unit
+        # does NOT survive, and requiring it resurrects deleted code (the
+        # RR-F-38 class: the prompt demanded the deleted unit appear).
+        if _bodies_differ(base, right, lang=lang):
+            return _CHANGE_KIND_DELETED_LEFT
+        return _CHANGE_KIND_DELETED_LEFT_CLEAN
     if has_b and has_l and not has_r:
-        # Deleted by right, present in left (and base) — left kept it.
-        return _CHANGE_KIND_DELETED_RIGHT if _bodies_differ(base, left, lang=lang) else _CHANGE_KIND_UNCHANGED
+        # Mirror: deleted by right; left kept it unchanged → clean.
+        if _bodies_differ(base, left, lang=lang):
+            return _CHANGE_KIND_DELETED_RIGHT
+        return _CHANGE_KIND_DELETED_RIGHT_CLEAN
     return _CHANGE_KIND_UNCHANGED
 
 
@@ -416,12 +447,20 @@ def _detect_renames(
     deleted_left_ids = {
         a.base.identity for a in aligned
         if a.base is not None and a.left is None
-        and a.change_kind != _CHANGE_KIND_UNCHANGED
+        and a.change_kind not in (
+            _CHANGE_KIND_UNCHANGED,
+            _CHANGE_KIND_DELETED_LEFT_CLEAN,
+            _CHANGE_KIND_DELETED_RIGHT_CLEAN,
+        )
     }
     deleted_right_ids = {
         a.base.identity for a in aligned
         if a.base is not None and a.right is None
-        and a.change_kind != _CHANGE_KIND_UNCHANGED
+        and a.change_kind not in (
+            _CHANGE_KIND_UNCHANGED,
+            _CHANGE_KIND_DELETED_LEFT_CLEAN,
+            _CHANGE_KIND_DELETED_RIGHT_CLEAN,
+        )
     }
 
     # Rename candidates on each side: units classified as added (no base) whose

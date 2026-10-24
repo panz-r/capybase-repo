@@ -27,7 +27,9 @@ from capybase.adapters.structural_diff import (
     _CHANGE_KIND_ADDED_RIGHT,
     _CHANGE_KIND_DELETED_BOTH,
     _CHANGE_KIND_DELETED_LEFT,
+    _CHANGE_KIND_DELETED_LEFT_CLEAN,
     _CHANGE_KIND_DELETED_RIGHT,
+    _CHANGE_KIND_DELETED_RIGHT_CLEAN,
     _CHANGE_KIND_MODIFIED_BOTH,
     _CHANGE_KIND_MODIFIED_LEFT,
     _CHANGE_KIND_MODIFIED_RIGHT,
@@ -47,6 +49,12 @@ _CHANGE_LABELS = {
     _CHANGE_KIND_ADDED_BOTH_CONFLICT: "ADDED BY BOTH SIDES (different bodies)",
     _CHANGE_KIND_DELETED_LEFT: "deleted by current/upstream",
     _CHANGE_KIND_DELETED_RIGHT: "deleted by replayed",
+    _CHANGE_KIND_DELETED_LEFT_CLEAN: (
+        "CLEANLY deleted by current/upstream (replayed untouched — stays "
+        "deleted; do NOT resurrect)"),
+    _CHANGE_KIND_DELETED_RIGHT_CLEAN: (
+        "CLEANLY deleted by replayed (current/upstream untouched — stays "
+        "deleted; do NOT resurrect)"),
     _CHANGE_KIND_DELETED_BOTH: "deleted by both",
     _CHANGE_KIND_RENAMED: "RENAMED",
 }
