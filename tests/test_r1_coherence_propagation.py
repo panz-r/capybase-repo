@@ -329,3 +329,31 @@ def test_cargo_path_not_reverted(tmp_path, monkeypatch):
     assert res.features.get("coherence_repair_reverted") is None, res.features
     assert not res.passed
     assert res.features.get("coherence_repair_unverified") is True
+
+
+def test_repair_damage_revert_never_reverses_a_project_build_failure(tmp_path):
+    """RR-F-02 (REVIEW-REPORT): a cc_build_command failure is the
+    AUTHORITATIVE oracle's verdict — the S30-151a revert must not
+    re-judge the pre-repair text with standalone gcc (whose tolerance
+    list counts missing-include fatals as pass) and return passed=True
+    for a file the project build rejected. The stamp (syntax_tool =
+    cc_build_command) excludes the arm by the same law as cargo."""
+    import shutil
+    if shutil.which("false") is None:
+        import pytest
+        pytest.skip("false not available")
+    from capybase.verification import VerificationEngine, ValidationConfig
+    eng = VerificationEngine.default(
+        ValidationConfig(cc_build_command="false"))
+    res = eng.verify_file(
+        "src/f.c", "c", _C_DEAD_BRANCH_ORIG,
+        [(_span(_C_DEAD_BRANCH_ORIG), "    return n + 1;\n")],
+        repo_root=str(tmp_path),
+    )
+    # the strong oracle ran and its marker is stamped
+    assert res.features.get("syntax_tool") == "cc_build_command", res.features
+    # the revert is EXCLUDED — no weak-oracle reversal
+    assert res.features.get("coherence_repair_reverted") is None, res.features
+    # the honest failure stands: not passed, no syntax-pass stamp
+    assert res.features.get("syntax_passed") is not True, res.features
+    assert not res.passed, [f.message for f in res.hard_failures]

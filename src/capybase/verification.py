@@ -7905,6 +7905,15 @@ class VerificationEngine:
                         target_path.parent.mkdir(parents=True, exist_ok=True)
                         target_path.write_text(whole, encoding="utf-8")
                         syntax_checked = True
+                        # RR-F-02: stamp the strong oracle. Without this,
+                        # syntax_tool stays unset after a project-build
+                        # failure, and the S30-151a Repair-Damage Revert
+                        # (gated only on != "cargo") would re-judge the
+                        # pre-repair text with STANDALONE gcc + its
+                        # out-of-context tolerances (missing-include fatals
+                        # included) — a weak-oracle pass reversing a
+                        # strong-oracle failure into passed=True.
+                        features["syntax_tool"] = "cc_build_command"
                         proc = None
                         # S28-345: sequenced syntax-first arbitration — a
                         # buffer that does not PARSE will not compile; the
@@ -8590,10 +8599,20 @@ class VerificationEngine:
         # The cargo arm is excluded in v1: its own repairs adopt only on
         # a compiler-verified recheck (S30-115), and standalone-rustc
         # evidence cannot adjudicate crate-path cargo failures.
+        # RR-F-02: the project-build arm is excluded by the same law —
+        # the build command is the AUTHORITATIVE oracle for header
+        # resolution and TU semantics (its own branch runs with no
+        # semantic filter, by design); standalone-gcc evidence with the
+        # out-of-context tolerance list (missing-include fatals among
+        # them) must not reverse a build failure into a pass. The
+        # standalone-fallback world stays covered: there the gate itself
+        # applies the identical tolerances to the repaired text, so the
+        # revert's mirror is symmetric and correct.
         if (features.get("coherence_repair_applied")
                 and features.get("syntax_checked")
                 and not features.get("syntax_passed")
-                and features.get("syntax_tool") != "cargo"):
+                and features.get("syntax_tool") not in (
+                    "cargo", "cc_build_command")):
             _pre_ok = False
             try:
                 if language == "python":
