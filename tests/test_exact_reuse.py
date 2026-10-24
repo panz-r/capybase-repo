@@ -309,3 +309,42 @@ def test_orchestrator_no_store_returns_none(repo):
     orch.memory_store = None
     unit = _unit("a", "b", "c")
     assert orch._try_exact_reuse(unit) is None
+
+
+def test_rr_f35_same_shape_same_path_different_content_never_matches(
+        tmp_path):
+    """RR-F-35: the shape hash is content-free (line counts only), so an
+    UNRELATED conflict in the same file with the same edit structure
+    collided on every condition — the stored resolution for def add was
+    spliced into def multiply's region (in-span, syntactically valid;
+    the token-set drop is only a soft warning, so the downstream
+    validators passed and it shipped). The preimage must match: exact
+    reuse is for the SAME conflict seen again, not same-shaped
+    strangers."""
+    # Stored: def add resolved by keeping both sides' 1-line additions.
+    add_base = "def add(a, b):\n    return a + b"
+    add_cur = add_base + "\n# current note"
+    add_rep = add_base + "\n# replayed note"
+    store = _store(tmp_path, [
+        _exp(add_base, add_cur, add_rep, "merged-add", path="src/utils.py"),
+    ])
+    # Query: def multiply — the SAME file, the SAME region kind, and the
+    # SAME shape (both sides +1 line) — but different code entirely.
+    mul_base = "def multiply(x, y):\n    return x * y"
+    mul_cur = mul_base + "\n# current note"
+    mul_rep = mul_base + "\n# replayed note"
+    assert conflict_shape_hash(
+        base=add_base, current=add_cur, replayed=add_rep) == \
+        conflict_shape_hash(
+            base=mul_base, current=mul_cur, replayed=mul_rep), \
+        "the fixture must collide on shape (the bug's precondition)"
+    unit = _unit(mul_base, mul_cur, mul_rep, path="src/utils.py")
+    reuse = find_exact_reuse(unit=unit, store=store, language="python",
+                             region_kind="function", path="src/utils.py")
+    # No full match — and the near-miss NAMES the content difference.
+    assert reuse is None or reuse.skip_reason
+    if reuse is not None:
+        assert any("different conflict content" in nm
+                   for nm in reuse.near_misses)
+    if reuse is not None and not reuse.skip_reason:
+        raise AssertionError("different code must never be reused")

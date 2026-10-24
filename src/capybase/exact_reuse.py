@@ -37,7 +37,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from capybase.memory.shape import conflict_shape_hash
+from capybase.memory.shape import _normalize, conflict_shape_hash
 
 if TYPE_CHECKING:
     from capybase.memory.store import Experience, ExperienceStore
@@ -149,6 +149,32 @@ def find_exact_reuse(
     for exp in store.accepted():
         # Condition 1: same conflict shape.
         if not exp.conflict_shape or exp.conflict_shape != target_shape:
+            continue
+        # Condition 1b (RR-F-35): same conflict PREIMAGE. The shape hash
+        # is content-free (per-side line counts only), so two UNRELATED
+        # conflicts in the same file with the same edit structure collide
+        # on every other condition — and the stored resolution for one
+        # spliced into the other's region obliterates it (def add's
+        # accepted resolution replayed into def multiply's span: same
+        # path, same region kind, both sides +1 line; the downstream
+        # validators pass — the wrong content is syntactically valid and
+        # in-span, the token-set drop is only a soft warning). The stored
+        # example carries the verbatim preimage; require normalized
+        # equality of all three sides (rerere semantics: EXACT reuse is
+        # for the SAME conflict seen again — a retried/replayed rebase —
+        # not for same-shaped strangers; those fall through to the
+        # structural/LLM resolvers like any novel conflict).
+        if (
+            _normalize(getattr(exp.example, "base", "") or "")
+            != _normalize(base)
+            or _normalize(getattr(exp.example, "current", "") or "")
+            != _normalize(current)
+            or _normalize(getattr(exp.example, "replayed", "") or "")
+            != _normalize(replayed)
+        ):
+            near_misses.append(
+                f"{exp.example.summary}: different conflict content "
+                f"(same shape)")
             continue
         # This prior matches the SHAPE — a candidate for near-miss recording.
         # Conditions 2-7 narrow it; each failure is a near-miss with a reason.
