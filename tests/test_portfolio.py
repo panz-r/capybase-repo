@@ -261,3 +261,32 @@ def test_m1_tie_model_chooses():
     assert len(apps) == 1
     assert "Alpha" in apps[0].new_text
     assert "Beta" not in apps[0].new_text
+
+
+def test_rr_f28_bridging_hypothesis_merges_groups():
+    """RR-F-28: H{f_a} + H{f_b} + a BRIDGING H{f_a,f_b} — the old
+    first-match partition appended the bridge to f_a's group and broke,
+    leaving f_b resolving independently; BOTH groups then produced
+    applications rewriting f_b (conflicting rewrites on one file).
+    Connected components: one merged group, one resolution, at most
+    one application per file."""
+    h_a = _hyp("m_a", "a.py", "A\n", (0,))
+    h_b = _hyp("m_b", "b.py", "B\n", (0,))
+    h_bridge = RepairHypothesis(
+        mechanism="m_bridge", kind="k", rank_key=(1,), evidence=("e",),
+        applications=[
+            RepairApplication(file="a.py", new_text="A2\n",
+                              mechanism="m_bridge", evidence=("e",),
+                              changed_lines=(1,), rewrites=(("o", "n"),)),
+            RepairApplication(file="b.py", new_text="B2\n",
+                              mechanism="m_bridge", evidence=("e",),
+                              changed_lines=(1,), rewrites=(("o", "n"),)),
+        ],
+        shape=("o", "n"))
+    apps = resolve_portfolio([h_a, h_b, h_bridge])
+    files = [a.file for a in apps]
+    # the bridge (unique top rank of the MERGED group) wins — each file
+    # rewritten exactly once (the old partition rewrote b.py twice)
+    assert sorted(files) == ["a.py", "b.py"]
+    assert len(files) == len(set(files))
+    assert {a.new_text for a in apps} == {"A2\n", "B2\n"}

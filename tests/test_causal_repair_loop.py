@@ -1111,3 +1111,105 @@ def test_wall_ceiling_stops_the_ladder(tmp_path, monkeypatch):
     # (round(elapsed, 1) read 0.1+ once in a full-suite run — the
     # promptness property is pinned, not the exact 0.0).
     assert stop and stop[0]["payload"]["elapsed_s"] <= 0.5
+
+
+def test_rr_f28_banked_mutation_restored_on_later_decline(
+        tmp_path, monkeypatch):
+    """RR-F-28: round 0 applies a plan and earns CONTINUE (progress);
+    round 1 declines. The old flow exited False with round 0's banked,
+    gate-failing mutation STAGED on disk and in the index — the caller
+    judged a mutated tree. The invocation-level snapshot restores the
+    pre-seam state byte/OID-identically at every decline exit."""
+    import capybase.cluster_repair as cr_mod
+    import capybase.coalesce as co_mod
+    import capybase.orchestrator as orch_mod
+    import capybase.repair_graph as rg_mod
+    import capybase.repair_loop as rl_mod
+    from types import SimpleNamespace as NS
+    from capybase.repair_loop import CONTINUE
+
+    repo = _golden_repo(tmp_path, "rr28-banked")
+    cfg = _config(repo, "true")
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+
+    _diag = NS(path="f.py", symbol="s", severity="error", message="e")
+    _cluster = NS(file_paths={"f.py"}, edits=[1], symbols=[])
+    monkeypatch.setattr(
+        co_mod, "coalesce_roots",
+        lambda keys, diagnostics, clusters: [
+            NS(keys=(k,), evidence=(), diagnostics=[d], cluster=_cluster)
+            for k, d in zip(keys, diagnostics)])
+    monkeypatch.setattr(rg_mod, "build_repair_graph",
+                        lambda *_a, **_k: NS(
+                            nodes={}, edges=[], expanded_tier=99,
+                            ensure_include_tier=lambda: None))
+    monkeypatch.setattr(rg_mod, "extract_repair_cluster",
+                        lambda *a, **k: _cluster)
+    monkeypatch.setattr(rg_mod, "edits_from_diffs",
+                        lambda *a, **k: [])
+    _app = NS(
+        file="manager.py",
+        new_text=("class DatabaseManager:\n"
+                  "    def Repaired(self):\n"
+                  "        return 'repaired'\n"),
+        mechanism="stub", evidence=("e",), changed_lines=(1,),
+        rewrites=(("HasDefaultDatabase", "Repaired"),))
+    _plan = NS(plan_id="p1", origin="model", operations=[_app],
+               expected_effect="eliminate D0", scope=("manager.py",))
+    monkeypatch.setattr(cr_mod, "attempt_cluster_repairs",
+                        lambda *a, **k: [])
+    monkeypatch.setattr(cr_mod, "build_repair_plan",
+                        lambda *a, **k: _plan)
+    monkeypatch.setattr(cr_mod, "verify_plan", lambda *a, **k: [])
+    monkeypatch.setattr(cr_mod, "repair_erases_edits",
+                        lambda a, e: [])
+
+    class _State:
+        def __init__(self):
+            self.rounds = 0
+            self.max_rounds = 2
+
+        def verdict(self, fp, n):
+            return "proceed"
+
+        def record(self, fp, key):
+            self.rounds += 1
+
+        def post_repair_verdict(self, *a, **k):
+            return CONTINUE
+    monkeypatch.setattr(rl_mod, "LoopState", _State)
+    monkeypatch.setattr(rl_mod, "candidate_fingerprint",
+                        lambda d: "fp")
+    monkeypatch.setattr(rl_mod, "delta_progress_key",
+                        lambda *a, **k: (0, 0))
+    monkeypatch.setattr(rl_mod, "lineage_progress_key",
+                        lambda *a, **k: (0, 0))
+    monkeypatch.setattr(orch_mod, "_run_shadows",
+                        lambda *a, **k: None)
+
+    model_calls = {"n": 0}
+
+    def _model_repair(cluster, graph, roots, cand, target):
+        model_calls["n"] += 1
+        return [_app] if model_calls["n"] == 1 else []
+    orch._causal_model_repair = _model_repair
+    orch._portfolio_chooser = lambda: None
+    orch._repair_registry = lambda: None
+    orch._run_tests = lambda label, result, causal_decides=False: False
+    orch._last_causal_delta = NS(root_new_diagnostics=[_diag])
+    orch._last_gate_cmd = "true"
+
+    before_tree = git(repo, "write-tree").stdout.strip()
+    before_bytes = (repo / "manager.py").read_bytes()
+    before_status = git(repo, "status", "--porcelain").stdout
+
+    out = orch._try_causal_repair(StepResult(step_index=1))
+    assert out is False
+    kinds = [e["event_type"] for e in _spin_journal_events(orch)]
+    assert "causal_repair_round" in kinds        # round 0 DID apply+stage
+    assert "causal_repair_declined" in kinds     # round 1 declined
+    assert "causal_repair_rolled_back" in kinds  # the invocation restore
+    # byte/OID identical to the pre-invocation state
+    assert (repo / "manager.py").read_bytes() == before_bytes
+    assert git(repo, "write-tree").stdout.strip() == before_tree
+    assert git(repo, "status", "--porcelain").stdout == before_status

@@ -35010,6 +35010,35 @@ attach_brief_advisory(prompt, _brief, _window)
         prev_key = delta_progress_key(delta, lineage=lineage)
         prev_scope: set[str] = set()
         cum_scope: set[str] = set()   # P67: the explosion guard's unit
+        # RR-F-28: the INVOCATION-level transaction. The per-round
+        # snapshot below only undoes its own round: a CONTINUE-verdict
+        # round banks its mutation as the next round's baseline, and a
+        # later round's decline (or plain round exhaustion) exited with
+        # the banked, gate-failing mutation staged on disk AND in the
+        # index — the caller's next arms and the honest escalation then
+        # judged a mutated tree. Every decline exit now hands back the
+        # PRE-SEAM state (the F-04 doctrine, at the causal seam). The
+        # files dict grows by FIRST-TOUCH capture: a later round may
+        # touch a path outside this initial set (a new diagnostic's
+        # file), and a file absent from the snapshot reads as
+        # attempt-created — capturing its bytes before its FIRST
+        # mutation (== its pre-invocation bytes; nothing else writes
+        # between) keeps the restore from deleting a pre-existing file.
+        _initial_paths = sorted(
+            set(list(getattr(result, "units_by_path", {}) or {}))
+            | {d.path for d in roots if d.path})
+        _initial_snapshot = self._snapshot_candidate_state(_initial_paths)
+        _causal_applied_files: set[str] = set()
+
+        def _restore_initial_if_applied() -> None:
+            # guarded: a decline BEFORE any apply restores nothing (the
+            # pre-apply stall contract — nothing to roll back)
+            if not _causal_applied_files:
+                return
+            self._restore_candidate_state(
+                _initial_snapshot,
+                sorted(set(_initial_paths) | _causal_applied_files))
+            self._last_causal_snapshot = None
         try:
             # P67: the range runs one BEYOND the default cap — the
             # third round executes only when post_repair_verdict
@@ -35125,6 +35154,7 @@ attach_brief_advisory(prompt, _brief, _window)
                              "problems_processed": _pi,
                              "banked": len(applications)},
                             step_index=self.step)
+                        _restore_initial_if_applied()
                         return False
                     if len(problem.keys) > 1:
                         self.journal.emit(
@@ -35206,6 +35236,7 @@ attach_brief_advisory(prompt, _brief, _window)
                          "reason": "no repair application "
                                    "(obligation guard)"},
                         step_index=self.step)
+                    _restore_initial_if_applied()
                     return False
                 # P55: BOTH paths produce the same bounded RepairPlan —
                 # deterministic and model output are mechanically
@@ -35231,6 +35262,7 @@ attach_brief_advisory(prompt, _brief, _window)
                          "reason": "plan construction declined "
                                    "(op count / scope)"},
                         step_index=self.step)
+                    _restore_initial_if_applied()
                     return False
                 # P57: the plan verifier — ONE pre-apply enforcement
                 # point (scope, preimage/no-op, spans, obligations,
@@ -35296,6 +35328,7 @@ attach_brief_advisory(prompt, _brief, _window)
                         {"round": state.rounds + 1,
                          "reasons": plan_reasons[:5]},
                         step_index=self.step)
+                    _restore_initial_if_applied()
                     return False
                 projected = dict(cand_texts)
                 for a in applications:
@@ -35307,6 +35340,7 @@ attach_brief_advisory(prompt, _brief, _window)
                         "causal_repair_stalled",
                         {"round": state.rounds + 1, "verdict": verdict},
                         step_index=self.step)
+                    _restore_initial_if_applied()
                     return False
                 # P66: the repair's own rewrites name the lineage's
                 # family — a revealed root using those old names is
@@ -35324,10 +35358,24 @@ attach_brief_advisory(prompt, _brief, _window)
                     [a.file for a in plan.operations])
                 self._last_causal_snapshot = snapshot   # the outer
                 # except-handler restores from this if apply explodes
+                # RR-F-28: first-touch capture into the INVOCATION
+                # snapshot — a path outside the initial set gets its
+                # pre-first-mutation (== pre-invocation) bytes recorded
+                # before this round mutates it, so the decline restore
+                # restores-or-deletes correctly.
+                for _op_file in (a.file for a in plan.operations):
+                    if _op_file not in _initial_snapshot["files"]:
+                        try:
+                            _initial_snapshot["files"][_op_file] = (
+                                Path(self.git.repo) / _op_file).read_bytes()
+                        except OSError:
+                            _initial_snapshot["files"][_op_file] = None
                 # apply + stage + re-gate the SAME command
                 for a in plan.operations:
                     self.git.write_worktree_file(
                         a.file, a.new_text.encode("utf-8"))
+                _causal_applied_files.update(
+                    a.file for a in plan.operations)
                 try:
                     self.git.stage_paths(
                         [a.file for a in plan.operations])
@@ -35483,8 +35531,13 @@ attach_brief_advisory(prompt, _brief, _window)
                          "unrelated": new_key[1]},
                         step_index=self.step)
                 if verdict2 != CONTINUE:
-                    self._restore_candidate_state(
-                        snapshot, [a.file for a in plan.operations])
+                    # RR-F-28: the INVOCATION restore replaces the old
+                    # per-round restore — the round's own snapshot post-
+                    # dates every earlier CONTINUE round's banked
+                    # mutation, so restoring it alone still handed the
+                    # caller a partially-mutated tree; the initial
+                    # snapshot predates every apply.
+                    _restore_initial_if_applied()
                     payload = {"round": state.rounds,
                                "verdict": verdict2,
                                "progress": [list(prev_key),
@@ -35506,6 +35559,10 @@ attach_brief_advisory(prompt, _brief, _window)
                     "root_new_diagnostics", []) or roots)
                 prev_key = new_key
                 prev_scope = scope
+            # RR-F-28: round exhaustion after a CONTINUE verdict — the
+            # last round's banked mutation never got a clean gate; hand
+            # the caller the pre-seam tree.
+            _restore_initial_if_applied()
             return False
         except Exception as exc:  # noqa: BLE001 — fail-open, always
             snap = getattr(self, "_last_causal_snapshot", None)
@@ -35515,6 +35572,13 @@ attach_brief_advisory(prompt, _brief, _window)
                         snap, sorted(snap.get("files", {})))
                 except Exception:  # noqa: BLE001 — restore is best-effort
                     pass
+            try:
+                # RR-F-28: the mid-air restore only undoes the LATEST
+                # round; the invocation restore closes the loop's own
+                # banked mutations too.
+                _restore_initial_if_applied()
+            except Exception:  # noqa: BLE001 — restore is best-effort
+                pass
             self.journal.emit(
                 "causal_repair_error",
                 {"error": str(exc)[:200]}, step_index=self.step)

@@ -574,3 +574,38 @@ def test_m3_declaration_injection_rust_live_shape():
     assert "use config::Cfg;" in inj[0].new_text
     assert inj[0].new_text.index("use config::Cfg;") < \
         inj[0].new_text.index("fn main")
+
+
+def test_rr_f28_coalesced_slice_diagnostic_still_matches():
+    """RR-F-28: the D{i} prefix is the diagnostic's index in the FULL
+    roots list; a coalesced problem's diagnostics slice re-numbers from
+    D0, so every root beyond the first could never match its own key —
+    the deterministic stage silently declined and the model task burned
+    the call. The matcher compares the STABLE path:symbol tail now."""
+    texts = {"manager.py": C_MANAGER, "caller.py": C_CALLER}
+    targets = {"manager.py": T_MANAGER, "caller.py": T_CALLER}
+    edit = CandidateEdit(
+        id="manager.py:2-2", file="manager.py", span=(2, 2),
+        before="    def HasDefaultDatabase(self):",
+        after="    def GetDefaultDatabase(self):",
+        provenance="resolver", obligation_ids=("PC-1",))
+    diag = Diagnostic(
+        tool="gcc",
+        message="'DatabaseManager' has no member 'HasDefaultDatabase'; "
+                "did you mean 'GetDefaultDatabase'?",
+        symbol="HasDefaultDatabase", path="caller.py", line=4)
+    other = Diagnostic(tool="gcc", message="unrelated", symbol="other",
+                       path="other.py", line=1)
+    # ROOTS order: [other, diag] — the graph indexes diagnostics by the
+    # D-prefix, so the D1 key names OUR diagnostic (roots[1])
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[edit], new_diagnostics=[other, diag])
+    cluster = extract_repair_cluster(
+        g, "D1:caller.py:HasDefaultDatabase", candidate_texts=texts)
+    # the coalesced problem's SLICE: diagnostics=[diag] alone — the
+    # production shape whose re-numbered D0 broke the old matcher
+    apps = attempt_cluster_repairs(
+        cluster, graph=g, candidate_texts=texts, target_texts=targets,
+        diagnostics=[diag])
+    assert apps, "the D1-prefixed key must still find its diagnostic"
+    assert "GetDefaultDatabase" in apps[0].new_text

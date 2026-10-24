@@ -209,13 +209,23 @@ def resolve_portfolio(hypotheses: list, *, chooser=None, emit=None) \
     groups: list[list] = []
     for h in hypotheses:
         hfiles = {a.file for a in h.applications}
-        for grp in groups:
+        matches = [
+            gi for gi, grp in enumerate(groups)
             if any(a.file in hfiles
-                   for other in grp for a in other.applications):
-                grp.append(h)
-                break
-        else:
+                   for other in grp for a in other.applications)]
+        if not matches:
             groups.append([h])
+            continue
+        first = matches[0]
+        groups[first].append(h)
+        # RR-F-28: a hypothesis BRIDGING groups merges them (connected
+        # components, not first-match): H{f_a,f_b} appended to H{f_a}'s
+        # group and breaking left H{f_b} resolving independently — both
+        # groups then rewrote f_b with conflicting applications.
+        for gi in matches[1:]:
+            groups[first].extend(groups[gi])
+        dropped = set(matches[1:])
+        groups = [grp for gi, grp in enumerate(groups) if gi not in dropped]
     resolved: list[RepairApplication] = []
     for grp in groups:
         resolved.extend(_resolve_portfolio_group(
@@ -299,9 +309,21 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
     ``registry`` is CX1's promoted-rule list (the flywheel's consumer
     side — None keeps the stage absent, the pre-CX1 behavior)."""
     apps: list[RepairApplication] = []
-    diag = next((d for i, d in enumerate(diagnostics)
-                 if f"D{i}:{d.path or '?'}:{(d.symbol or '')[:40]}"
-                 == cluster.diagnostic), None)
+    # RR-F-28: the D{i} prefix is the diagnostic's index in the FULL
+    # roots list — meaningless inside a coalesced problem's diagnostics
+    # slice, which re-numbers from D0 (every root beyond the first
+    # could never match its own key, so the deterministic stage
+    # silently declined and the model task burned the call). Match the
+    # key's STABLE tail — path + symbol[:40], regenerated identically
+    # on both sides; stripping only the FIRST segment leaves a path's
+    # own colons intact on both sides of the equality.
+    _want_tail = (cluster.diagnostic.split(":", 1)[1]
+                  if ":" in (cluster.diagnostic or "") else "")
+    diag = next(
+        (d for d in diagnostics
+         if getattr(d, "symbol", None)
+         and f"{d.path or '?'}:{(d.symbol or '')[:40]}" == _want_tail),
+        None)
     if diag is None or not diag.symbol:
         return apps
     old = diag.symbol
