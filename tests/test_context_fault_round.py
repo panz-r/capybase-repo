@@ -163,6 +163,10 @@ def test_regate_failure_restores_the_buffer():
     fake._gate_passes = False        # the gate refuses the repair
     assert _round(fake) is False
     assert (fake.repo / fake.path).read_text() == fake.buffer
+    # RR-F-04: the declined entry leaves _micro_patched_paths too — a
+    # stale entry would let a later staged re-gate git-add whatever the
+    # worktree held at ITS moment.
+    assert fake.path not in (fake._micro_patched_paths or [])
     evs = _ev(fake)
     assert len(evs) == 1, fake.journal.events
     assert evs[0]["outcome"] == "regate_failed"
@@ -239,6 +243,9 @@ def test_custom_revalidate_flavor_stages_on_pass():
     assert calls["n"] == 1
     assert fake.gate_calls == 999          # the gate never ran
     assert fake.git.staged == [fake.path]  # explicit staging
+    # RR-F-04: the ship consumes the list entry (this flavor bypasses
+    # _micro_re_gate's own staged-success clear)
+    assert fake.path not in (fake._micro_patched_paths or [])
 
 
 def test_custom_revalidate_failure_restores():
@@ -251,6 +258,7 @@ def test_custom_revalidate_failure_restores():
     assert Orchestrator._try_context_fault_round(
         fake, _Result(units_by_path={}), revalidate=_rv) is False
     assert (fake.repo / fake.path).read_text() == fake.buffer
+    assert fake.path not in (fake._micro_patched_paths or [])
     evs = _ev(fake)
     assert evs[-1]["outcome"] == "regate_failed"
 

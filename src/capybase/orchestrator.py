@@ -21962,7 +21962,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         )
         return pre_comment_buffer
 
-    def _micro_re_gate(self, result) -> bool:
+    def _micro_re_gate(self, result, *, stage: bool = True) -> bool:
         """Re-run the SAME pre_continue gate after a micro-patch.
 
         ``_run_tests`` resets ``_last_tests_compiler_indictment`` at entry,
@@ -21971,25 +21971,34 @@ attach_brief_advisory(prompt, _brief, _budget)
         (defect review 2026-08-20: Phase 2 already staged the pre-patch
         buffer; ``git rebase --continue`` commits the INDEX, so an
         unstaged patch would be silently dropped while the gate had
-        validated the worktree — a wrong merge shipped as success)."""
+        validated the worktree — a wrong merge shipped as success).
+
+        RR-F-04: ``stage=False`` is the READ-ONLY probe flavor — the
+        feasibility probes write a side's whole file to judge it, and a
+        passing probe must never ``git add`` the probed text (the restore
+        fixes only the worktree, the index would keep the probe). A staged
+        success CONSUMES the list: shipped entries are cleared so no later
+        seam's re-gate re-stages them."""
         try:
             ok = bool(self._run_tests("pre_continue", result))
         except Exception:  # noqa: BLE001 — a broken re-gate must not wedge the loop
             ok = False
         self.journal.emit(
             "micro_cegis_re_gate", {"passed": ok}, step_index=self.step)
-        if ok:
+        if ok and stage:
             # Stage every patched merged path so the continue commits the
             # repaired buffer, not the pre-patch splice.
-            for p in self._micro_patched_paths or []:
+            staged = list(self._micro_patched_paths or [])
+            for p in staged:
                 try:
                     self.git.stage_paths([p])
                 except Exception:  # noqa: BLE001 — staging is best-effort
                     pass
             self.journal.emit(
                 "micro_cegis_succeeded",
-                {"staged": list(self._micro_patched_paths or [])},
+                {"staged": staged},
                 step_index=self.step)
+            self._micro_patched_paths = []
         return ok
 
     def _micro_path_for_stem(self, merged_paths, stem) -> str | None:
@@ -22347,7 +22356,9 @@ attach_brief_advisory(prompt, _brief, _budget)
             _t0 = _mp_t.monotonic()
             _write_all(texts)
             try:
-                ok = bool(self._micro_re_gate(result))
+                # RR-F-04: read-only probe — no staging of the probed
+                # multi-frame (the take re-gates with staging).
+                ok = bool(self._micro_re_gate(result, stage=False))
             except Exception:  # noqa: BLE001 — not-proven
                 ok = False
             _restore_all()
@@ -22366,6 +22377,11 @@ attach_brief_advisory(prompt, _brief, _budget)
             texts[path] = frame_text[side]
             if getattr(self, "_micro_patched_paths", None) is None:
                 self._micro_patched_paths = []
+            # RR-F-04: track exactly what the take ADDS — on a failed
+            # re-gate remove only those (a pre-existing entry belongs
+            # to its own writer).
+            _added = [p for p in implicated + [path]
+                      if p not in self._micro_patched_paths]
             self._micro_patched_paths.extend(
                 implicated + [path])
             _write_all(texts)
@@ -22383,6 +22399,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                     step_index=self.step, path=path)
                 return True
             _restore_all()
+            for _p in _added:
+                if _p in self._micro_patched_paths:
+                    self._micro_patched_paths.remove(_p)
             self.journal.emit(
                 "stall_coherence_decision",
                 {"phase": "multi_deterministic", "outcome":
@@ -22537,6 +22556,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                     self.git.stage_paths([path])
                 except Exception:  # noqa: BLE001 — staging best-effort
                     pass
+                # RR-F-04: the ship consumes the list entry (the real
+                # gate's own staged-success clear, mirrored here — this
+                # flavor bypasses _micro_re_gate).
+                if path in self._micro_patched_paths:
+                    self._micro_patched_paths.remove(path)
         else:
             try:
                 ok = bool(self._micro_re_gate(result))
@@ -22548,6 +22572,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                 file_p.write_text(buffer, encoding="utf-8")
             except OSError:
                 pass
+            # RR-F-04: the declined entry must not ride as a stale
+            # _micro_patched_paths member — a later staged re-gate
+            # would git-add whatever the worktree held at ITS moment.
+            if path in self._micro_patched_paths:
+                self._micro_patched_paths.remove(path)
             return _decline("regate_failed")
         self.journal.emit(
             "context_fault_round",
@@ -22632,10 +22661,14 @@ attach_brief_advisory(prompt, _brief, _budget)
                 or list(getattr(self, "_last_attributed_merge_errors",
                                 []) or []))
 
-        def _write_and_gate(text: str) -> bool:
+        def _write_and_gate(text: str, *, stage: bool = True) -> bool:
             file_p.write_text(text, encoding="utf-8")
             try:
-                return bool(self._micro_re_gate(result))
+                # RR-F-04: the probes pass stage=False — a passing probe
+                # is feasibility evidence ONLY and must not git-add the
+                # probed text (the restore fixes the worktree, not the
+                # index); the take keeps the staging doctrine.
+                return bool(self._micro_re_gate(result, stage=stage))
             except Exception:  # noqa: BLE001 — a broken gate is not-proven
                 return False
 
@@ -22651,7 +22684,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         probes: dict[str, bool] = {}
         for side, text in (("current", cur_text), ("replayed", rep_text)):
             _t0 = _st_t.monotonic()
-            ok = _write_and_gate(text)
+            ok = _write_and_gate(text, stage=False)
             _restore()
             probes[side] = ok
             self.journal.emit(
@@ -22708,6 +22741,11 @@ attach_brief_advisory(prompt, _brief, _budget)
             self._micro_patched_paths.append(path)
             if not _write_and_gate(text):
                 _restore()
+                # RR-F-04: the failed take's entry is stale — remove it
+                # or a later seam's staged re-gate ships the restore-
+                # reverted buffer.
+                if path in self._micro_patched_paths:
+                    self._micro_patched_paths.remove(path)
                 return False
             return True
 
@@ -22949,16 +22987,54 @@ attach_brief_advisory(prompt, _brief, _budget)
             "micro_cegis_started", {"errors": errors}, step_index=self.step)
         merged_paths = list(getattr(result, "units_by_path", {}) or {})
         self._micro_patched_paths: list[str] = []
+        # RR-F-04: the entry snapshots — a stage whose re-gate fails (or
+        # raises mid-mutation) leaves UN-SHIPPED edits on disk; the next
+        # stage must judge its own edit on the PRISTINE buffer (the
+        # stages are alternatives, not a stack), and the decline must
+        # hand the honest escalation the pre-seam tree, byte-identical.
+        _entry_snapshots: dict[str, str | None] = {}
+        for _p in merged_paths:
+            try:
+                _entry_snapshots[_p] = (Path(self.git.repo) / _p).read_text(
+                    encoding="utf-8", errors="replace")
+            except OSError:
+                _entry_snapshots[_p] = None   # absent at entry (a delete)
+
+        def _rollback_unshipped() -> None:
+            for _p, _text in _entry_snapshots.items():
+                try:
+                    _fp = Path(self.git.repo) / _p
+                    if _text is None:
+                        if _fp.exists():
+                            _fp.unlink()
+                    else:
+                        _fp.write_text(_text, encoding="utf-8")
+                except OSError:
+                    pass
+            self._micro_patched_paths = []
+            self.journal.emit(
+                "micro_cegis_stage_rollback",
+                {"paths": list(_entry_snapshots)},
+                step_index=self.step)
+
+        # _dirty per stage: the stage wrote (or raised mid-mutation) and
+        # its edits are un-shipped — the rollback restores and resets it.
+        _dirty = False
         repaired = False
         try:
             repaired = self._micro_repair_duplicates(merged_paths, errors)
+            _dirty = bool(repaired)
         except Exception as exc:  # noqa: BLE001 — repair is best-effort
             self.journal.emit(
                 "micro_cegis_stage_failed",
                 {"stage": "duplicates", "error": str(exc)[:120]},
                 step_index=self.step)
+            _dirty = True
         if repaired and self._micro_re_gate(result):
             return True
+        if _dirty:
+            _rollback_unshipped()
+            _dirty = False
         # C1 (sprint-22): deterministic symbol injection BEFORE the model
         # micro-patch — the compiler names the missing symbol, the sides
         # carry its declaration (outside the conflict unit, invisible to
@@ -22969,24 +23045,33 @@ attach_brief_advisory(prompt, _brief, _budget)
         try:
             injected = self._micro_inject_missing_symbols(
                 merged_paths, errors)
+            _dirty = bool(injected)
         except Exception as exc:  # noqa: BLE001 — repair is best-effort
             self.journal.emit(
                 "micro_cegis_stage_failed",
                 {"stage": "symbol_inject", "error": str(exc)[:120]},
                 step_index=self.step)
+            _dirty = True
         if injected and self._micro_re_gate(result):
             return True
+        if _dirty:
+            _rollback_unshipped()
+            _dirty = False
         patched = False
         try:
             patched = self._micro_patch_missing_symbols(
                 merged_paths, errors)
+            _dirty = bool(patched)
         except Exception as exc:  # noqa: BLE001 — repair is best-effort
             self.journal.emit(
                 "micro_cegis_stage_failed",
                 {"stage": "missing_symbol", "error": str(exc)[:120]},
                 step_index=self.step)
+            _dirty = True
         if patched and self._micro_re_gate(result):
             return True
+        if _dirty:
+            _rollback_unshipped()
         self.journal.emit(
             "micro_cegis_declined",
             {"stage1_repaired": repaired, "stage2_patched": patched},

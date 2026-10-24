@@ -222,3 +222,110 @@ def test_micro_cegis_duplicate_stage_fires_deterministically(tmp_path):
     assert written["src/dup.cc"].count("int helper(") == 1
     kinds = [e for e in orch.journal.events if e[0] == "micro_cegis_patch"]
     assert kinds and kinds[0][1]["kind"] == "duplicate_delete"
+
+
+# ---------------------------------------------------------------------------
+# RR-F-04: the entry snapshots — un-shipped stage edits never persist
+# ---------------------------------------------------------------------------
+
+
+def _rollback_orch(tmp_path, *, gate_results):
+    """A disk-writing micro-CEGIS fixture: _write_worktree_only WRITES
+    (the rollback's restore must be observable on disk); the repo file
+    carries the base-verbatim duplicate the redefinition error names,
+    and replayed carries the missing symbol's declaration."""
+    from pathlib import Path as _P
+    orch = object.__new__(Orchestrator)
+    orch.resolution_engine = None
+    orch.journal = _RecJournal()
+    orch.step = 1
+    repo = tmp_path / "rr4"
+    (repo / "src").mkdir(parents=True)
+    _dup_buf = ("int helper(int x) { return x + 1; }\n"
+                "int ok_thing(void) { return 2; }\n"
+                "int helper(int x) { return x + 1; }\n")
+    (repo / "src" / "dup.cc").write_text(_dup_buf)
+    orch.git = _FakeGit(repo, {
+        1: "int helper(int x) { return x + 1; }\n"
+           "int ok_thing(void) { return 2; }\n",
+        2: "int helper(int x) { return x + 1; }\n"
+           "int ok_thing(void) { return 2; }\n",
+        3: "int ok_thing(void) { return 2; }\nTokenizer tokenizer_;\n",
+    })
+    orch.git.stage_paths = lambda ps: None
+    orch.verification = None
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(enable_micro_cegis=True))
+    orch._write_worktree_only = (
+        lambda path, buffer, accepted=None:
+        (repo / path).write_text(buffer, encoding="utf-8"))
+    gate_iter = iter(gate_results)
+    orch._run_tests = lambda label, result: next(gate_iter, False)
+    result = SimpleNamespace(units_by_path={"src/dup.cc": []})
+    return orch, result, repo, _dup_buf
+
+
+_DUP_ERR = "/rr4/src/dup.cc:3:5: error: redefinition of 'helper'"
+_MISSING_ERR = "/rr4/src/dup.cc:1:1: error: 'tokenizer_' does not name a type"
+
+
+def test_decline_restores_the_entry_tree_and_resets_the_list(tmp_path):
+    """RR-F-04 leg 1: the duplicate stage's edit lands on disk, its
+    re-gate FAILS, and the decline hands back the PRE-SEAM tree — the
+    failed deletion is undone and _micro_patched_paths is empty (the
+    old flow left the corrupted tree for every downstream arm)."""
+    orch, result, repo, dup_buf = _rollback_orch(
+        tmp_path, gate_results=[False])
+    orch._last_attributed_merge_errors = [_DUP_ERR]
+    assert orch._try_micro_cegis(result) is False
+    assert (repo / "src/dup.cc").read_text(encoding="utf-8") == dup_buf
+    assert orch._micro_patched_paths == []
+    names = [e[0] for e in orch.journal.events]
+    assert "micro_cegis_stage_rollback" in names
+    assert names.count("micro_cegis_stage_rollback") == 1  # at decline
+
+
+def test_stages_are_isolated_on_the_pristine_buffer(tmp_path):
+    """RR-F-04 leg 1: stage 1's failed edit must not ride into stage
+    1b's ship — the rollback hands the symbol-inject stage the ENTRY
+    buffer (both duplicate copies intact), and only ITS edit ships."""
+    orch, result, repo, _dup_buf = _rollback_orch(
+        tmp_path, gate_results=[False, True])
+    orch._last_attributed_merge_errors = [_DUP_ERR, _MISSING_ERR]
+    assert orch._try_micro_cegis(result) is True
+    text = (repo / "src/dup.cc").read_text(encoding="utf-8")
+    # the failed duplicate-deletion is GONE; the injection stands
+    assert text.count("int helper(") == 2
+    assert "Tokenizer tokenizer_;" in text
+
+
+def test_micro_re_gate_stage_flag_contract():
+    """RR-F-04 leg 3: the REAL gate — stage=True (default) stages and
+    CONSUMES the list; stage=False stages nothing and keeps the list
+    (the read-only probe flavor); a failed gate never stages."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _RecJournal()
+    orch.step = 1
+    staged: list[str] = []
+
+    class _G:
+        repo = "/x"
+
+        @staticmethod
+        def stage_paths(ps):
+            staged.extend(ps)
+
+    orch.git = _G()
+    orch._run_tests = lambda label, result: True
+    orch._micro_patched_paths = ["a"]
+    assert orch._micro_re_gate(None) is True
+    assert staged == ["a"]
+    assert orch._micro_patched_paths == []          # shipped = consumed
+    orch._micro_patched_paths = ["b"]
+    assert orch._micro_re_gate(None, stage=False) is True
+    assert staged == ["a"]                          # the probe staged nothing
+    assert orch._micro_patched_paths == ["b"]       # entries intact
+    orch._run_tests = lambda label, result: False
+    assert orch._micro_re_gate(None) is False
+    assert staged == ["a"]                          # failure never stages
+    assert orch._micro_patched_paths == ["b"]       # the caller owns cleanup

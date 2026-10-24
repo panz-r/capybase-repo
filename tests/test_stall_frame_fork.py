@@ -104,6 +104,7 @@ class _FakeOrch:
                 parents=True, exist_ok=True)
             (self.repo / "pkg/other.c").write_text("x\n")
         self._gate_calls = 0
+        self._gate_flags: list[bool] = []
 
     # -- the seams the fork touches (overridable surface) --
     def _stall_stage_sides(self, path):
@@ -112,8 +113,9 @@ class _FakeOrch:
     def _stall_attributed_path(self, result):
         return self.path
 
-    def _micro_re_gate(self, result):
+    def _micro_re_gate(self, result, *, stage=True):
         self._gate_calls += 1
+        self._gate_flags.append(stage)      # RR-F-04: probe vs take wire
         text = (self.repo / self.path).read_text(encoding="utf-8")
         return text in self.clean_texts
 
@@ -216,7 +218,7 @@ def test_deterministic_regate_failure_restores():
     real_gate = fake._micro_re_gate
     calls = {"n": 0}
 
-    def flaky(result):
+    def flaky(result, *, stage=True):
         calls["n"] += 1
         # pass the probe (first two calls), fail the take (third)
         return calls["n"] <= 2 and real_gate(result)
@@ -395,12 +397,14 @@ class _MultiFake(_FakeOrch):
         self.clean_map = clean_map or {}
         self._gate_ok = gate_ok
         self.gate_calls = []
+        self.gate_flags: list[bool] = []
 
-    def _micro_re_gate(self, result):
+    def _micro_re_gate(self, result, *, stage=True):
         self.gate_calls.append(
             (self.repo / self.path).read_text(encoding="utf-8").strip()
             + "|" + (self.repo / "pkg/other.c").read_text(
                 encoding="utf-8").strip())
+        self.gate_flags.append(stage)       # RR-F-04: probe vs take wire
         if self._gate_ok is not None:
             return self._gate_ok
         for rel, allowed in self.clean_map.items():
@@ -493,7 +497,7 @@ def test_multi_probe_receives_the_entry_diagnostics():
     fake._last_gate_new_diagnostics = [
         "stale.c:1:1: 'Y' undeclared"]             # a contaminated stash
     # simulate the probes' contamination: the gate mutates the stash
-    def _contaminating_gate(result):
+    def _contaminating_gate(result, *, stage=True):
         fake._last_gate_new_diagnostics = [
             "somewhere_else.c:9:9: 'Y' undeclared"]
         return False
@@ -517,3 +521,58 @@ def test_multi_tie_gets_its_own_label():
     decs = [p for n, p in fake.journal.events
             if n == "stall_coherence_decision"]
     assert decs[-1]["outcome"] == "multi_tie_deferred"
+
+
+# ---------------------------------------------------------------------------
+# RR-F-04: the seam's index integrity — probes never stage, takes do;
+# a failed take leaves no stale entry
+# ---------------------------------------------------------------------------
+
+
+def test_probes_gate_readonly_the_take_gates_staged():
+    """RR-F-04: the T1 probes re-gate with stage=False (a passing probe
+    is feasibility evidence ONLY — the old code git-added the probed
+    side into the index and _restore() fixed just the worktree); the
+    take re-gates with stage=True (the staging doctrine)."""
+    fake = _FakeOrch()
+    fake.clean_texts = {fake.cur_text}
+    assert _fork(fake) is True
+    # two probes (read-only) then the take (staged)
+    assert fake._gate_flags == [False, False, True]
+
+
+def test_failed_take_leaves_no_stale_entry():
+    """RR-F-04: the take's gate failure restores the buffer AND removes
+    its _micro_patched_paths entry — a stale entry would let a later
+    seam's staged re-gate ship the restore-reverted buffer."""
+    fake = _FakeOrch()
+    fake.clean_texts = {fake.cur_text}
+    real_gate = fake._micro_re_gate
+    calls = {"n": 0}
+
+    def flaky(result, *, stage=True):
+        calls["n"] += 1
+        return calls["n"] <= 2 and real_gate(result)
+
+    fake._micro_re_gate = flaky
+    assert _fork(fake) is False
+    assert (fake.repo / fake.path).read_text() == fake.merged_text
+    assert fake.path not in (fake._micro_patched_paths or [])
+
+
+def test_multi_probes_gate_readonly_the_take_gates_staged():
+    """RR-F-04: the multi-frame probes stage=False, the multi-take
+    stage=True (the single-probe wire, held at the multi level too)."""
+    fake = _MultiFake(
+        blobs={("HEAD", "pkg/other.c"): b"int cur_other;\n",
+               ("REBASE_HEAD", "pkg/other.c"): b"int rep_other;\n"},
+        clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
+                   "pkg/other.c": {"int cur_other;"}},
+    )
+    fake._last_gate_new_diagnostics = [
+        "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    assert _run_multi(fake) is True
+    # 2 single probes + 2 multi probes (read-only) then the take (staged)
+    assert fake.gate_flags == [False, False, False, False, True]
