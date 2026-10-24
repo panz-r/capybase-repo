@@ -181,9 +181,11 @@ class Cluster:
     def size(self) -> int:
         return len(self.members)
 
-    @property
-    def agreement(self) -> float:
-        return self.size / len(self.members) if self.members else 0.0
+    # RR-F-25: the old `agreement` property divided size by len(members)
+    # — 1.0 by construction (it had no N in scope to compute the
+    # documented size/N). Zero consumers in src or tests; deleted rather
+    # than fixed — ConsensusReport.agreement_score is the real metric
+    # (winner.size / n, computed where n is known).
 
     @property
     def representative(self) -> CandidateResolution | None:
@@ -280,8 +282,12 @@ def select(
     # s27-82 (ninth/twelfth follow-up): failed/empty candidates carry
     # default preserve-facts that dilute the pool — exclude them from the
     # FACT POOL (the empty-cluster guard already excludes them from voting).
+    # RR-F-25: the exclusion is by NORMALIZED content-freeness, not raw
+    # emptiness — a comment-only candidate ("// fix") has raw text but no
+    # content, and it diluted the pool exactly like an empty one.
     _voting = [c for c in candidates
-               if (getattr(c, "resolved_text", "") or "").strip()]
+               if normalize(getattr(c, "resolved_text", "") or "",
+                            language).strip()]
     fc = fact_consistency(_voting or candidates)
     # Tie-break among same-size clusters: fact-consistency desc, then confidence
     # desc, then length asc.
@@ -290,8 +296,13 @@ def select(
     # consistency and the length tie-break favors the empty text, so the
     # empty candidate became the consensus winner and corrupted the repair
     # loop's counterexample. Empty representatives are non-voting.
-    clusters_ = [c for c in clusters_
-                 if (c.representative.resolved_text or "").strip()]
+    # RR-F-25: the guard now tests the cluster's NORMALIZED key — the
+    # content-free bucket (parse-failed empties AND comment-only
+    # candidates, which normalize strips to "") never votes, never wins,
+    # never tie-breaks. The old raw-text guard let a comment-only cluster
+    # take an inflated majority (4 comment-identical samples vs 1 real
+    # resolution → the COMMENT won at 0.8).
+    clusters_ = [c for c in clusters_ if c.normalized.strip()]
     if not clusters_:
         # every sample empty/parse-failed: nothing sensible to elect
         return ConsensusReport(
@@ -314,7 +325,11 @@ def select(
     # Normalized Shannon entropy over cluster sizes: 0 = all samples agree
     # (one cluster), 1 = maximally split (every sample different). High entropy
     # means no candidate is trustworthy — the risk engine escalates.
-    entropy = _entropy([c.size for c in clusters_], n)
+    # RR-F-25: computed over the FULL partition (the original clusters,
+    # including the non-voting content-free bucket) — the disagreement a
+    # failure represents is real disagreement, and dropping its mass while
+    # dividing by n understated the entropy fed to calibration.
+    entropy = _entropy([c.size for c in original_clusters], n)
     return ConsensusReport(
         winner=winner_cluster.representative,
         clusters=clusters_,

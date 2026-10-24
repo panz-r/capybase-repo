@@ -670,3 +670,70 @@ def test_r39_php_hash_comments_stripped():
     assert normalize(with_hash, "php") == normalize(clean, "php"), (
         "PHP # comment not stripped → inconsistent clustering"
     )
+
+
+# ---------------------------------------------------------------------------
+# RR-F-25 (REVIEW-REPORT): the content-free class never wins — and the
+# metrics stop lying.
+# ---------------------------------------------------------------------------
+
+
+def _cand_r25(text, cid, confidence=0.5):
+    from capybase.conflict_model import CandidateResolution
+    return CandidateResolution(
+        candidate_id=cid, unit_id="u:1", model_name="t",
+        prompt_version="t", resolved_text=text, provenance="plain_llm",
+        self_reported_confidence=confidence)
+
+
+def test_comment_only_cluster_never_wins():
+    """4 comment-only-identical samples + 1 real resolution: the OLD flow
+    crowned the comment cluster (raw text non-empty → it passed the
+    guard) at an inflated 0.8 majority. The content-free bucket (which
+    normalize collapses with parse-failure empties) never votes."""
+    from capybase.consensus import select
+    real = _cand_r25("int add(int a, int b) {\n    return a + b;\n}\n", "r")
+    comments = [_cand_r25("// fixed the merge\n", f"c{i}") for i in range(4)]
+    rep = select(comments + [real], "c")
+    assert rep.winner is not None
+    assert "return a + b" in rep.winner.resolved_text
+    # the real vote: 1 of 5 (the comment bucket is non-voting mass)
+    assert rep.agreement_score == 0.2
+    assert not rep.has_majority
+
+
+def test_content_free_collapse_is_harmless():
+    """Empties + comment-only in ONE bucket (they normalize identically):
+    the bucket is non-voting either way; all-content-free elects nothing
+    (the s27-74 contract, extended to its actual class)."""
+    from capybase.consensus import select
+    mixed = ([_cand_r25("", "e1"), _cand_r25("// x\n", "e2")]
+             + [_cand_r25("int ok(void) { return 1; }\n", "r")])
+    rep = select(mixed, "c")
+    assert "int ok" in rep.winner.resolved_text
+    all_free = select([_cand_r25("", "e1"), _cand_r25("// y\n", "e2")], "c")
+    assert all_free.winner is None
+
+
+def test_entropy_counts_the_non_voting_disagreement():
+    """3 real+identical + 2 content-free: the honest partition [3,2]/5 has
+    strictly higher entropy than the old filtered [3]/5 understatement."""
+    import math
+    from capybase.consensus import select
+    real = "int f(void) { return 2; }\n"
+    rep = select([_cand_r25(real, "r1"), _cand_r25(real, "r2"),
+                  _cand_r25(real, "r3"),
+                  _cand_r25("", "e1"), _cand_r25("// z\n", "e2")], "c")
+    # honest: H([3,2])/log2(5)
+    h = -(0.6 * math.log2(0.6) + 0.4 * math.log2(0.4)) / math.log2(5)
+    assert abs(rep.entropy - h) < 1e-9
+    assert rep.entropy > 0.0  # the old [3]/5 computation returned 0.0
+
+
+def test_the_dead_agreement_property_is_gone():
+    """Cluster.agreement divided size by len(members) — 1.0 by
+    construction, zero consumers, a docstring promising size/N it could
+    never compute. Deleted; agreement_score (winner.size/n) is the
+    metric."""
+    from capybase.consensus import Cluster
+    assert not hasattr(Cluster, "agreement")
