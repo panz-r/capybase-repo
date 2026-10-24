@@ -120,10 +120,23 @@ def _apply_operations(texts, operations):
                            f"in the target tree")
             continue
         lo, hi = op.span
-        if lo < 1 or hi > len(texts[op.file]) or lo > hi:
+        # RR-F-43: the patch-map span convention — an EMPTY span
+        # (end == start - 1) is a PURE INSERTION before line `start`
+        # (patch_map.types.Span's documented form; the plan view copies
+        # it verbatim). The application slice below (lines[lo-1:hi])
+        # already implements it — only this guard rejected it, failing
+        # every plan carrying a pure-insertion transport (the commonest
+        # change class: added functions/imports). hi < lo - 1 stays
+        # malformed; an insertion may land at end-of-file
+        # (len+1, len) but never beyond.
+        _is_insertion = hi == lo - 1
+        _n_lines = len(texts[op.file])
+        if (lo < 1 or hi > _n_lines
+                or (lo > hi and not _is_insertion)
+                or (_is_insertion and lo > _n_lines + 1)):
             reasons.append(f"{op.obligation_id}: span ({lo}, {hi}) "
                            f"does not fit {op.file} "
-                           f"({len(texts[op.file])} lines)")
+                           f"({_n_lines} lines)")
             continue
         spans = [sp for (sp, _) in per_file.get(op.file, ())]
         if any(not (hi < a or b < lo) for a, b in spans):
