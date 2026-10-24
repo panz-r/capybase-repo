@@ -603,3 +603,87 @@ class TestUnverifiableInheritedPreservation:
                evidence_ids=[src.id], juror="provenance"),
             packet, ctx)
         assert isinstance(out, HumanReviewOutcome)
+
+
+# ---------------------------------------------------------------------------
+# RR-F-39: the human-review BLOCK must actually stop the merge. The None
+# the route returns is coalesced by the caller's `or buffer` (correctly,
+# for the pass's own skip/fail Nones) — the LATCH is the stop signal the
+# caller honors. These pins drive the orchestrator-side application layer.
+# ---------------------------------------------------------------------------
+
+
+class _JJournal:
+    def __init__(self) -> None:
+        self.events = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, payload))
+
+
+class _JFuture:
+    def __init__(self, blocks: bool):
+        self.jury_human_review_blocks = blocks
+        self.jury_comment_cegis_budget = 0
+
+
+class _JOrch:
+    step = 1
+
+    def __init__(self, blocks: bool = True):
+        from capybase.config import Config
+        self.config = Config()
+        self.config.future.jury_human_review_blocks = blocks
+        self.journal = _JJournal()
+
+    def _write_jury_review_bundle(self, path, outcomes):
+        self.bundled = (path, len(outcomes))
+
+
+def _hr_outcome() -> HumanReviewOutcome:
+    from capybase.jury_enforce import ReviewBundleSpec
+    return HumanReviewOutcome(
+        route="human_review", claim_id="C1", lineage_id="LC1",
+        effective_verdict="unknown", reason="test: unverifiable contract",
+        review_bundle=ReviewBundleSpec(session_id="s", reason="test"))
+
+
+def test_human_review_block_latches_the_stop_signal():
+    """The route returns None AND latches _jury_blocked_paths — the None
+    alone was coalesced by `or buffer` (F-39: the block was dead in
+    production; the merge staged and committed)."""
+    from capybase.orchestrator import Orchestrator
+    orch = _JOrch(blocks=True)
+    out = Orchestrator._apply_jury_enforcement(
+        orch, "src/f.py", "buf = 1\n", [], [], "python", "orig", [_hr_outcome()])
+    assert out is None
+    assert orch._jury_blocked_paths == {"src/f.py"}
+    assert hasattr(orch, "bundled")
+    assert [n for n, _ in orch.journal.events] == ["jury_enforce_blocked"]
+
+
+def test_observe_and_flag_deployment_does_not_latch():
+    """jury_human_review_blocks=False: the merge proceeds, the bundle is
+    advisory — no latch, no block event, the buffer returns."""
+    from capybase.orchestrator import Orchestrator
+    orch = _JOrch(blocks=False)
+    out = Orchestrator._apply_jury_enforcement(
+        orch, "src/f.py", "buf = 1\n", [], [], "python", "orig", [_hr_outcome()])
+    assert out == "buf = 1\n"
+    assert not hasattr(orch, "_jury_blocked_paths")
+    assert orch.journal.events == []
+
+
+def test_the_call_site_honors_the_latch_before_staging():
+    """The wiring pin: _resolve_step's post-comment region checks the
+    latch BEFORE the wholesale floor and _write_and_stage (the escalation
+    return's exact placement)."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator._resolve_step)
+    i_latch = src.index("_jury_blocked_paths")
+    i_floor = src.index("_wholesale_winner_floor", i_latch)
+    i_stage = src.index("self._write_and_stage", i_latch)
+    assert i_latch < i_floor < i_stage
+    # and the stop sets the escalation BEFORE returning
+    assert "comment jury: human review required" in src[i_latch:i_latch + 600]

@@ -20804,7 +20804,23 @@ attach_brief_advisory(prompt, _brief, _budget)
             pre_comment_buffer = buffer
             buffer = self._reconcile_comments(
                 path, buffer, accepted, originals[path], units, language,
-            ) or buffer                # §11 post-comment verify_file gate: defense-in-depth. The
+            ) or buffer
+            # RR-F-39: the jury's human-review block latched this path —
+            # the None it returned was coalesced above (correctly, for
+            # the pass's own skip/fail Nones), so the LATCH is the stop
+            # signal. Escalate before any staging: the frozen code stays
+            # unstaged (the honest human-review state), the jury bundle
+            # is already written, and the step's escalation is the
+            # designed stop. The side-collapse return's exact shape.
+            if path in getattr(self, "_jury_blocked_paths", set()):
+                result.escalated = True
+                result.reason = (
+                    "comment jury: human review required (enforce mode) — "
+                    "the jury review bundle carries the verdicts; the "
+                    "frozen code stays unstaged")
+                self._reconcile_and_record(result)
+                return result
+            # §11 post-comment verify_file gate: defense-in-depth. The
             # executable-token invariant in apply_comment_plan makes
             # comment-induced failures unlikely, but it's blind to
             # comment-INTERNAL structure (a malformed doc-comment code
@@ -21538,7 +21554,10 @@ attach_brief_advisory(prompt, _brief, _budget)
           counterexample → human_review. The jury never edits source.
         - ``human_review``: stop autonomous completion + preserve a review
           bundle (frozen code, candidate comments, ledger, verifier results,
-          juror verdicts). The terminal safe route.
+          juror verdicts). The terminal safe route. RR-F-39: the stop is
+          signalled by LATCHING ``self._jury_blocked_paths`` (the returned
+          None is coalesced by the caller's ``or buffer`` — the latch is the
+          channel the caller honors, escalating the step before staging).
         - ``code_reopen``: re-enter the code CEGIS for the affected unit (the
           existing ``_resolve_comment_contract_conflicts`` path), seeded with
           the contract the jury's witness established. Only reached when
@@ -21584,10 +21603,14 @@ attach_brief_advisory(prompt, _brief, _budget)
             ) or buffer
         # 3. human_review: write a review bundle + stop autonomous completion.
         #    When jury_human_review_blocks (the default + the brief's contract),
-        #    return None so the caller keeps the frozen code and the rebase
-        #    stops for this file — the human must review the bundle. When False
-        #    (an observe-and-flag deployment), the merge proceeds and the bundle
-        #    is advisory.
+        #    return None AND LATCH the path (RR-F-39: the None alone was
+        #    coalesced by the caller's `or buffer` — one return channel carried
+        #    both "pass skipped/failed, keep going" and "stop for human
+        #    review", so the block never actually stopped anything; the merge
+        #    staged and committed). The latch is the stop signal on a channel
+        #    the buffer cannot coalesce; the caller escalates the step before
+        #    any staging. When False (an observe-and-flag deployment), no
+        #    latch — the merge proceeds and the bundle is advisory.
         if has_human_review:
             self._write_jury_review_bundle(path, outcomes)
             if getattr(self.config.future, "jury_human_review_blocks", True):
@@ -21599,6 +21622,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                       if isinstance(o, HumanReviewOutcome)])},
                     step_index=self.step, path=path,
                 )
+                if not hasattr(self, "_jury_blocked_paths"):
+                    self._jury_blocked_paths: set[str] = set()
+                self._jury_blocked_paths.add(path)
                 return None  # block: keep frozen code, stop for human review
         return buffer
 
