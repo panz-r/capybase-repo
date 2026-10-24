@@ -335,7 +335,11 @@ def splice_all_resolutions(
     cursor = 0  # next raw line index to copy (inclusive)
     for start, end, text in spans:
         out.extend(lines[cursor:start])
-        out.append(text)
+        # RR-F-07: an EMPTY resolution (a whole-block delete) occupies
+        # ZERO lines — appending "" would insert a spurious blank line
+        # where the block was (splice_resolution's own `[]` convention).
+        if text:
+            out.append(text)
         cursor = end + 1
     out.extend(lines[cursor:])
     return "\n".join(out)
@@ -392,7 +396,12 @@ def splice_all_resolutions_with_ranges(
         pos += start - cursor
         text_lines = len(text.split("\n")) if text else 0
         composed_by_span[(start, end)] = (pos, pos + text_lines - 1)
-        out.append(text)
+        # RR-F-07: skip the append for "" — text_lines advances pos by 0,
+        # and appending "" would put ONE line in `out` (a spurious blank)
+        # while pos accounts none, desyncing every subsequent unit's
+        # composed_span by +1 per empty resolution.
+        if text:
+            out.append(text)
         pos += text_lines
         cursor = end + 1
     out.extend(lines[cursor:])

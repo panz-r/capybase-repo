@@ -1267,3 +1267,82 @@ def test_cc_error_location_accepts_severity_less_lines():
                "json_object", 106)
     assert loc("src/foo.c:12:3: error: x")[0] == "foo"
     assert loc("random prose with no location") == (None, None)
+
+
+@skip_no_gxx
+def test_rr_f07_sibling_composition_uses_batch_coordinates(tmp_path):
+    """RR-F-07 leg 1: the sibling-composed buffer must be ONE batch
+    splice. The old sequential loop spliced each sibling at its ORIGINAL
+    marker_span into an ALREADY-SHIFTED buffer: verifying the THIRD unit,
+    the first (line-shrinking) sibling shifted every later line, and the
+    second sibling then spliced at its ORIGINAL span — overwriting the
+    wrong lines and leaving ITS conflict markers in the composed buffer
+    (poisoning the compile verdict)."""
+    from capybase.adapters.parsers import parse_marker_blocks
+
+    worktree = (
+        '#include "answer.h"\n'
+        "int token_source();\n"
+        "<<<<<<< HEAD\n"
+        "int z0_current_a();\n"
+        "int z0_current_b();\n"
+        "int z0_current_c();\n"
+        "=======\n"
+        "int z0_replayed();\n"
+        ">>>>>>> R\n"
+        "int between_zero_and_one;\n"
+        "<<<<<<< HEAD\n"
+        "int u1_current();\n"
+        "=======\n"
+        "int u1_replayed();\n"
+        ">>>>>>> R\n"
+        "int between_one_and_two;\n"
+        "<<<<<<< HEAD\n"
+        "int u2_current();\n"
+        "=======\n"
+        "int u2_replayed();\n"
+        ">>>>>>> R\n"
+        "int use_both() { return token_source(); }\n"
+    )
+    blocks = parse_marker_blocks(worktree)
+    assert len(blocks) == 3
+    spans = [(b.start, b.end) for b in blocks]
+
+    def mk(i, span):
+        return ConflictUnit(
+            session_id="s", step_index=0, path="src/x.cpp", language="cpp",
+            conflict_type="UU", unit_id=f"u{i}",
+            unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text=""),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="X"),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="Y"),
+            original_worktree_text=worktree, marker_span=span,
+        )
+
+    u2 = mk(2, spans[2])
+    v = CcsSyntaxValidator()
+    # sibling 0 SHRINKS its 7-line block to 1 line (the shift source);
+    # sibling 1 replaces its block normally
+    v.set_sibling_resolutions("src/x.cpp", {
+        spans[0]: "int z0_kept();\n",
+        spans[1]: "int u1_kept();\n",
+    })
+    res = _verify(v, u2, _candidate("int u2_final() { return 9; }\n"))
+    composed = v._last_spliced
+    # both siblings' ACCEPTED texts ride the composed buffer, at lines
+    # that account for sibling 0's shrink
+    assert "int z0_kept();" in composed and "int u1_kept();" in composed
+    # the old sequential loop left the LATER sibling's markers behind
+    # (spliced at its pre-shift span, the block was never replaced)
+    assert "<<<<<<<" not in composed and "=======" not in composed
+    # the candidate's composed range covers its own text
+    lo, hi = v._last_candidate_range
+    cands = composed.split("\n")
+    assert lo <= _line_of(cands, "int u2_final") <= hi
+
+
+def _line_of(lines, needle):
+    for i, ln in enumerate(lines):
+        if needle in ln:
+            return i
+    raise AssertionError(f"{needle} not in buffer")

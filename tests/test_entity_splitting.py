@@ -750,3 +750,29 @@ def test_continuation_shape_detector_boundaries():
     assert not _is_continuation_shaped("anything\n", "python")
     # Leading comments before a case label still count (first MEANINGFUL line).
     assert _is_continuation_shaped("// fallthrough\ncase Y:\n  break;\n", "c")
+
+
+def test_rr_f07_empty_resolution_composes_zero_lines():
+    """RR-F-07: an EMPTY resolution (a whole-block delete) must occupy
+    ZERO lines — the old unconditional out.append("") inserted a
+    spurious blank line where the block was, and in the with_ranges
+    variant desynced `pos` from `out` (0-line accounting vs a 1-line
+    append), shifting every subsequent unit's composed_span by +1."""
+    from capybase.adapters.parsers import (
+        splice_all_resolutions,
+        splice_all_resolutions_with_ranges,
+    )
+    # lines: [L0,L1,L2]=block0 (deleted), F1,F2 filler, [L5,L6]=block1
+    original = "L0\nL1\nL2\nF1\nF2\nL5\nL6\nF3\n"
+    out = splice_all_resolutions(original, [((0, 2), ""), ((5, 6), "X")])
+    assert out == "F1\nF2\nX\nF3\n"        # no blank where block0 was
+    text, entries = splice_all_resolutions_with_ranges(
+        original, [((0, 2), ""), ((5, 6), "X")])
+    assert text == out
+    # the empty resolution's composed span is the documented inverted
+    # (pos, pos-1) — contains nothing
+    assert entries[0] == ((0, 2), (0, -1))
+    # the later unit's composed span points at X's ACTUAL line (the old
+    # desync said 0 while the spurious blank put X at line 1)
+    x_line = text.split("\n").index("X")
+    assert entries[1][1][0] == x_line and entries[1][1][1] == x_line

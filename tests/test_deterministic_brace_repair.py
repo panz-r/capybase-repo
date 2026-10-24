@@ -1107,10 +1107,13 @@ def test_splice_with_ranges_multi_unit_shift_arithmetic():
 
 
 def test_splice_with_ranges_empty_resolution_occupies_nothing():
+    """RR-F-07 tightened the contract: an empty resolution occupies ZERO
+    lines in the composed TEXT too (the old behavior kept one blank
+    line, desyncing later units' composed spans by +1 per empty)."""
     from capybase.adapters.parsers import splice_all_resolutions_with_ranges
     text, entries = splice_all_resolutions_with_ranges(
         "a\nM1\nM2\nb\n", [((1, 2), "")])
-    assert text == "a\n\nb\n"  # one empty line where the block was
+    assert text == "a\nb\n"    # zero lines where the block was
     assert entries[0][1] == (1, 0)  # inverted range: contains nothing
 
 

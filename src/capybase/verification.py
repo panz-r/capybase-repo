@@ -4572,11 +4572,6 @@ class _StandaloneSyntaxValidator:
             spliced = _blank_markers(
                 ctx.candidate.resolved_text, ctx.unit.language)
         else:
-            spliced = splice_resolution(
-                ctx.unit.original_worktree_text,
-                ctx.unit.marker_span,
-                ctx.candidate.resolved_text,
-            )
             # S30-188: SIBLING-COMPOSED buffer — when the orchestrator has
             # published the SAME path's already-accepted units, splice them
             # in too instead of leaving their marker blocks at the current
@@ -4588,47 +4583,52 @@ class _StandaloneSyntaxValidator:
             # its region (the check was unpassable by construction,
             # S30-187). Published siblings are the truth the file gate
             # will judge; un-published ones keep the current-side floor.
+            # RR-F-07: the composition is ONE batch call, not a sequential
+            # splice loop — the loop spliced each sibling at its ORIGINAL
+            # marker_span into an ALREADY-SHIFTED buffer (any earlier
+            # sibling that changed line counts moved every later line),
+            # overwriting the wrong lines and leaving the later siblings'
+            # conflict markers in the composed buffer. The batch splice
+            # applies all spans against the same original in one pass.
             _sibs = getattr(self, "_sibling_resolutions", None) or {}
-            if (ctx.unit.path and _sibs.get("path") == ctx.unit.path
-                    and _sibs.get("spans")):
-                for _span, _text in _sibs["spans"].items():
-                    if _span == ctx.unit.marker_span or _text is None:
-                        continue
-                    try:
-                        spliced = splice_resolution(spliced, _span, _text)
-                    except Exception:  # noqa: BLE001 — a bad span never blocks
-                        continue
-            spliced = _blank_markers(spliced, ctx.unit.language)
-        # S30-174: expose the spliced text to subclass stage-2 hooks (the
-        # per-unit real-TU semantics check needs exactly this buffer).
-        self._last_spliced = spliced
-        # S30-188b: the candidate's composed LINE range in that buffer —
-        # the line-scoped own-file verdict. An error at a line OUTSIDE
-        # the candidate's region (fixed context starving off a sibling's
-        # accepted text, duckdb-0137's ln 291) is the COMPOSITION's
-        # deficiency, not the candidate's: the file gate + the composed-
-        # range attribution own it. Best-effort — None keeps today's
-        # whole-file verdict.
-        self._last_candidate_range = None
-        if ctx.unit.marker_span is not None:
             try:
                 from capybase.adapters.parsers import (
                     splice_all_resolutions_with_ranges,
                 )
                 _pairs = [(ctx.unit.marker_span,
                            ctx.candidate.resolved_text)]
-                _sibs = getattr(self, "_sibling_resolutions", None) or {}
-                if _sibs.get("path") == ctx.unit.path:
+                if (ctx.unit.path and _sibs.get("path") == ctx.unit.path):
                     _pairs.extend(
-                        (sp, tx) for sp, tx in (_sibs.get("spans") or {}).items()
-                        if sp != ctx.unit.marker_span)
+                        (sp, tx)
+                        for sp, tx in (_sibs.get("spans") or {}).items()
+                        if sp != ctx.unit.marker_span and tx is not None
+                    )
                 _t, _entries = splice_all_resolutions_with_ranges(
                     ctx.unit.original_worktree_text, _pairs)
+                spliced = _blank_markers(_t, ctx.unit.language)
+                # S30-188b: the candidate's composed LINE range in that
+                # buffer — the line-scoped own-file verdict. An error at a
+                # line OUTSIDE the candidate's region (fixed context
+                # starving off a sibling's accepted text, duckdb-0137's
+                # ln 291) is the COMPOSITION's deficiency, not the
+                # candidate's: the file gate + the composed-range
+                # attribution own it.
                 self._last_candidate_range = next(
                     (r for sp, r in _entries
                      if sp == ctx.unit.marker_span), None)
-            except Exception:  # noqa: BLE001 — range is best-effort
+            except Exception:  # noqa: BLE001 — best-effort composition
+                spliced = _blank_markers(
+                    splice_resolution(
+                        ctx.unit.original_worktree_text,
+                        ctx.unit.marker_span,
+                        ctx.candidate.resolved_text,
+                    ),
+                    ctx.unit.language,
+                )
                 self._last_candidate_range = None
+        # S30-174: expose the spliced text to subclass stage-2 hooks (the
+        # per-unit real-TU semantics check needs exactly this buffer).
+        self._last_spliced = spliced
         if self._check_braces and not _braces_balanced(spliced, ctx.unit.language):
             return VerificationCheckResult(
                 name=self.name, passed=True,
