@@ -3005,3 +3005,39 @@ def test_hatch_coverage_synthetic_units_exempt():
     # and the arithmetic: with whole_file=False the term is None
     nov, cov = _hatch_share_terms(frag, body, body, whole_file=False)
     assert cov is None and nov > 0.5
+
+
+def test_rr_f01_the_exhaustion_tail_is_guarded():
+    """RR-F-01 Bug B: the exhaustion tail's reconcile/bundle/return runs
+    ONLY on an escalated result — rescued paths (_cfr_ok, _zm_clean, a
+    ship-gate flip) fall through to Phase 3 and staging; the old
+    unconditional return left the path UU and continue_rebase aborted."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator._resolve_step)
+    i_probe = src.index("ship_gate_final_probe")
+    i_guard = src.index("if result.escalated:", i_probe)
+    i_bundle = src.index("write_review_bundle", i_guard)
+    i_return = src.index("return result", i_bundle)
+    i_phase3 = src.index("pre_comment_buffer = buffer", i_return)
+    # ordering: probe → guard → bundle → return → phase 3 (the fall-through)
+    assert i_probe < i_guard < i_bundle < i_return < i_phase3
+    # the guard comment names the rescued classes it frees
+    assert "_zm_clean" in src[i_guard - 2000:i_guard]
+
+
+def test_rr_f01_the_rescue_is_rejudged_not_discarded():
+    """RR-F-01 Bug A: the _zm branch updates accepted_by_path (the swap
+    is visible downstream), re-runs the REAL gate on the rescued
+    composition, and a clean re-judge skips the escalation ladder (the
+    old flow cited the stale pre-rescue validation and only the C/C++
+    ship gate could flip it — Rust/Python rescues were discarded)."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator._resolve_step)
+    i_zm = src.index("_zm = self._try_zero_resolution_round")
+    i_byppath = src.index("accepted_by_path[path] = accepted", i_zm)
+    i_verify = src.index("self.verification.verify_file", i_byppath)
+    i_clean = src.index("_zm_clean = bool(", i_verify)
+    i_ladder = src.index("elif _zm_clean:", i_clean)
+    assert i_zm < i_byppath < i_verify < i_clean < i_ladder
