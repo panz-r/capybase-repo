@@ -461,3 +461,30 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
     assert missing == [], (
         f"result-pattern events missing from the funnel vocabulary (and "
         f"not allowlisted): {missing}")
+
+
+def test_stage_rollback_annotates_the_deterministic_node():
+    """RR-F-04-REVIEW: the seam's rollback event reaches the funnel —
+    rollbacks counted, snapshot scope carried (the live read for the
+    tree-integrity fix; a stage's un-shipped edits restored)."""
+    events = [
+        _ev(1, "step_started", step=1),
+        _ev(2, "tests_started", label="pre_continue", command="make"),
+        _ev(3, "tests_finished", **GATE_FAIL),
+        _ev(4, "micro_cegis_started", errors=["src/a.cpp:15:91: ..."]),
+        _ev(5, "micro_cegis_patch", kind="duplicate_delete",
+            path="src/a.cpp", symbol="X"),
+        _ev(6, "micro_cegis_stage_rollback", paths=["src/a.cpp",
+                                                    "src/b.cpp"]),
+        _ev(7, "micro_cegis_declined", stage1_repaired=True,
+            stage2_patched=False),
+    ]
+    fun = _f.build_funnel("synthetic-rr4", events)
+    det = fun["deterministic_repair"]
+    # the real shape: stage 1 WROTE (stage1_repaired=True), its re-gate
+    # failed, the rollback fired, the function declined — the funnel's
+    # own "declined" flag means "nothing repaired", so it is False here.
+    assert det["attempted"] and det["stage1_repaired"]
+    assert det["declined"] is False
+    assert det["rollbacks"] == 1
+    assert det["rollback_paths"] == 2

@@ -1106,4 +1106,8 @@ def test_wall_ceiling_stops_the_ladder(tmp_path, monkeypatch):
     assert calls == []  # stopped BEFORE the model path
     events = _spin_journal_events(real)
     stop = [e for e in events if e["event_type"] == "causal_repair_wall_stop"]
-    assert stop and stop[0]["payload"]["elapsed_s"] == 0.0
+    # RR-F-04-REVIEW: the ceiling is 0 so the FIRST check stops; the
+    # elapsed assert tolerates scheduler jitter under a loaded gate
+    # (round(elapsed, 1) read 0.1+ once in a full-suite run — the
+    # promptness property is pinned, not the exact 0.0).
+    assert stop and stop[0]["payload"]["elapsed_s"] <= 0.5

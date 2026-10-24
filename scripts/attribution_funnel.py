@@ -41,6 +41,7 @@ _FUNNEL_EVENTS = {
     "tests_started", "tests_finished", "compiler_authority_override",
     "causal_validation", "causal_authority_override", "causal_gate_continue",
     "micro_cegis_started", "micro_cegis_declined",
+    "micro_cegis_stage_rollback",
     "repair_clusters", "causal_repair_coalesced",
     "causal_repair_fillin", "causal_repair_model_rung",
     "causal_repair_model_declined", "causal_repair_round",
@@ -239,6 +240,15 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                 "stage2_patched": bool(p.get("stage2_patched")),
                 "declined": not (p.get("stage1_repaired")
                                  or p.get("stage2_patched"))})
+        elif et == "micro_cegis_stage_rollback":
+            # RR-F-04: a stage's un-shipped edits were rolled back (the
+            # pre-seam tree restored before the next stage / the decline)
+            # — the observable trace of the seam's tree-integrity fix.
+            if fun["deterministic_repair"] is None:
+                fun["deterministic_repair"] = {"attempted": True}
+            _dr = fun["deterministic_repair"]
+            _dr["rollbacks"] = _dr.get("rollbacks", 0) + 1
+            _dr["rollback_paths"] = len(p.get("paths") or [])
         elif et == "repair_clusters":
             fun["clusters"].append({
                 "seq": seq, "roots": p.get("roots"), "files": p.get("files"),
