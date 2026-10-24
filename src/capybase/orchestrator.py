@@ -26725,49 +26725,113 @@ attach_brief_advisory(prompt, _brief, _window)
             else:
                 _cur_text = unit.current.text or ""
                 _rep_text = unit.replayed.text or ""
-            _other = _rep_text if edited_text.strip() == _cur_text.strip() else _cur_text
-
             def _run_primitive(propose_fn, name, *, needs_other=False, **kwargs):
-                """Run one primitive, claim its obligations, update edited_text."""
-                nonlocal edited_text, provenance_suffix, _remaining, _other
-                from capybase.import_union import STATUS_APPLIED as _APPLIED
-                call_kwargs = dict(kwargs)
-                if needs_other:
-                    call_kwargs["other_side_text"] = _other
-                r = propose_fn(edited_text, _remaining, **call_kwargs)
-                if r.status != _APPLIED:
-                    # Skip-is-never-invisible (the cascade layers' doctrine):
-                    # record WHY each primitive declined so split-file units
-                    # debug without guessing (0007's flight showed silent
-                    # declines hiding whether per-unit derivation even
-                    # produced applicable obligations).
-                    self.journal.emit(
-                        "closure_declined",
-                        {"primitive": name,
-                         "reason": (r.certificate or {}).get("reason", ""),
-                         "n_remaining": len(_remaining)},
-                        step_index=self.step, path=unit.path,
-                        unit_id=unit.unit_id,
-                    )
-                if r.status == _APPLIED and r.text != edited_text:
-                    certificates.append((name, r.certificate))
-                    edited_text = r.text
-                    provenance_suffix += "+" + name
-                    # Claim: remove closed obligations from _remaining.
-                    closed_norms = set(r.certificate.get("closed_obligations", []))
-                    if closed_norms:
-                        _remaining = [
-                            ob for ob in _remaining
-                            if " ".join((getattr(ob, "line", "") or "").split())
-                            not in closed_norms
-                        ]
-                    self.journal.emit(
-                        name + "_applied",
-                        {"certificate": r.certificate,
-                         "candidate_id": cand.candidate_id},
-                        step_index=self.step, path=unit.path,
-                        unit_id=unit.unit_id,
-                    )
+                """Run one primitive, claim its obligations, update edited_text.
+
+                RR-F-31: ``other_side_text`` follows the remaining
+                obligations' ORIGIN sides (``ob.side`` — the branch that
+                introduced the missing content; that side's text is the
+                only one that CONTAINS it for context extraction). The
+                old copy-heuristic ternary handed every LLM-synthesized
+                candidate ``_cur_text`` unconditionally, so replayed-side
+                obligations searched a text that never carried them and
+                the closure declined 100% of them. Both verbatim-copy
+                shapes are subsumed (a copy of current leaves only
+                replayed obligations -> replayed text). A MIXED batch
+                runs one HOMOGENEOUS pass per side (block_insertion is
+                all-or-nothing per batch — one contiguous run — so the
+                passes are partitioned by ob.side; later passes see
+                earlier passes' edited_text and claimed-away
+                _remaining)."""
+                nonlocal edited_text, provenance_suffix, _remaining
+
+                def _once(other_text, obs):
+                    nonlocal edited_text, provenance_suffix, _remaining
+                    from capybase.import_union import STATUS_APPLIED as _APPLIED
+                    call_kwargs = dict(kwargs)
+                    if other_text is not None:
+                        call_kwargs["other_side_text"] = other_text
+                    r = propose_fn(edited_text, obs, **call_kwargs)
+                    if r.status != _APPLIED:
+                        # Skip-is-never-invisible (the cascade layers'
+                        # doctrine): record WHY each primitive declined so
+                        # split-file units debug without guessing (0007's
+                        # flight showed silent declines hiding whether
+                        # per-unit derivation even produced applicable
+                        # obligations).
+                        self.journal.emit(
+                            "closure_declined",
+                            {"primitive": name,
+                             "reason": (r.certificate or {}).get("reason", ""),
+                             "n_remaining": len(_remaining)},
+                            step_index=self.step, path=unit.path,
+                            unit_id=unit.unit_id,
+                        )
+                    if r.status == _APPLIED and r.text != edited_text:
+                        certificates.append((name, r.certificate))
+                        edited_text = r.text
+                        provenance_suffix += "+" + name
+                        # Claim: remove closed obligations from _remaining.
+                        closed_norms = set(r.certificate.get("closed_obligations", []))
+                        if closed_norms:
+                            _remaining = [
+                                ob for ob in _remaining
+                                if " ".join((getattr(ob, "line", "") or "").split())
+                                not in closed_norms
+                            ]
+                        self.journal.emit(
+                            name + "_applied",
+                            {"certificate": r.certificate,
+                             "candidate_id": cand.candidate_id},
+                            step_index=self.step, path=unit.path,
+                            unit_id=unit.unit_id,
+                        )
+
+                if not needs_other:
+                    _once(None, _remaining)
+                    return
+                _sides = {(getattr(ob, "side", "") or "")
+                          for ob in _remaining}
+                if _sides and _sides <= {"replayed"}:
+                    _passes = [(_rep_text, _remaining)]
+                elif _sides and _sides <= {"current"}:
+                    _passes = [(_cur_text, _remaining)]
+                elif _sides & {"current", "replayed"}:
+                    # Mixed: ONE HOMOGENEOUS PASS PER SIDE. The keyed
+                    # engines are per-item partial (a wrong-side item
+                    # rides `unresolved`), but block_insertion is
+                    # ALL-OR-NOTHING — one contiguous run of the WHOLE
+                    # batch in the other side — so a mixed batch finds
+                    # no run in either text and closes nothing; the
+                    # partition hands every primitive a single-side
+                    # batch in its own text. Unlabeled stragglers ride
+                    # the legacy-heuristic pass.
+                    _passes = []
+                    for _side_name, _side_text in (
+                            ("replayed", _rep_text),
+                            ("current", _cur_text)):
+                        _obs = [ob for ob in _remaining
+                                if getattr(ob, "side", "") == _side_name]
+                        if _obs:
+                            _passes.append((_side_text, _obs))
+                    _rest = [ob for ob in _remaining
+                             if getattr(ob, "side", "")
+                             not in ("current", "replayed")]
+                    if _rest:
+                        _passes.append((
+                            _rep_text
+                            if edited_text.strip() == _cur_text.strip()
+                            else _cur_text, _rest))
+                else:
+                    # unlabeled obligations: the legacy copy heuristic
+                    _passes = [(
+                        _rep_text
+                        if edited_text.strip() == _cur_text.strip()
+                        else _cur_text, _remaining)]
+                for _i, (_tx, _obs) in enumerate(_passes):
+                    if _i and not _remaining:
+                        break                    # everything already closed
+                    _once(_tx, _obs)
 
             # Precedence order (advice §primitive coordination):
             # 1. import_union    (additive import leaves)

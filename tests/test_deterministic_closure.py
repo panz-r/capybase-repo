@@ -221,3 +221,87 @@ class TestDeterministicClosureSafety:
         cand = _make_cand("fn a(){}", provenance="exact_history_reuse")
         result = _closure(unit, cand, tmp_path)
         assert result.provenance == "exact_history_reuse"
+
+
+class TestRRF31SideSelectedOtherText:
+    """RR-F-31: other_side_text follows the remaining obligations'
+    ORIGIN sides (ob.side) — the old copy-heuristic ternary handed
+    every LLM-synthesized candidate _cur_text, so replayed-side
+    obligations searched a text that never carried them and the
+    closure declined 100% of them (the existing pins all used the
+    verbatim-copy shape, where the ternary coincidentally agreed)."""
+
+    def test_synthesized_candidate_closes_replayed_obligation(
+            self, tmp_path):
+        """The finding's core: an LLM candidate that adopted current's
+        field but dropped replayed's (and is NOT a verbatim copy of
+        current) — replayed's field must still close."""
+        base = "struct Config {\n    timeout: u64,\n}\n"
+        cur = ("struct Config {\n    timeout: u64,\n"
+               "    retries: u32,\n}\n")
+        rep = ("struct Config {\n    timeout: u64,\n"
+               "    backlog: usize,\n}\n")
+        # synthesized: current's field + a cosmetic edit (≠ cur verbatim)
+        resolved = cur + "// tuned by the model\n"
+        unit = _make_unit(base, cur, rep)
+        cand = _make_cand(resolved)
+        result = _closure(unit, cand, tmp_path)
+        assert "backlog" in result.resolved_text
+        assert "+named_field_union" in (result.provenance or "")
+
+    def test_mixed_batch_runs_one_pass_per_side(self, tmp_path):
+        """Both sides' additions dropped: the mixed batch gets a pass
+        per side — the replayed pass closes replayed's field, the
+        current pass (on the updated text and claimed-away remaining)
+        closes current's. The old single-text call closed only the
+        current-side half."""
+        base = "struct Config {\n    timeout: u64,\n}\n"
+        cur = ("struct Config {\n    timeout: u64,\n"
+               "    retries: u32,\n}\n")
+        rep = ("struct Config {\n    timeout: u64,\n"
+               "    backlog: usize,\n}\n")
+        resolved = base + "// merged by the model\n"
+        unit = _make_unit(base, cur, rep)
+        cand = _make_cand(resolved)
+        result = _closure(unit, cand, tmp_path)
+        assert "backlog" in result.resolved_text
+        assert "retries" in result.resolved_text
+
+    def test_verbatim_replayed_copy_closes_current_obligation(
+            self, tmp_path):
+        """The subsumption pin: a verbatim copy of REPLAYED leaves only
+        current-side obligations — the side-based selection hands the
+        primitive current's text (the old ternary agreed here; the new
+        selection must too)."""
+        base = "struct Config {\n    timeout: u64,\n}\n"
+        cur = ("struct Config {\n    timeout: u64,\n"
+               "    backlog: usize,\n}\n")
+        rep = ("struct Config {\n    timeout: u64,\n"
+               "    retries: u32,\n}\n")
+        resolved = rep  # the model copied replayed wholesale
+        unit = _make_unit(base, cur, rep)
+        cand = _make_cand(resolved)
+        result = _closure(unit, cand, tmp_path)
+        assert "backlog" in result.resolved_text
+        assert "+named_field_union" in (result.provenance or "")
+
+    def test_mixed_block_batch_partitions_per_side(self, tmp_path):
+        """RR-F-31-REVIEW: block_insertion is ALL-OR-NOTHING per batch
+        (one contiguous run of the WHOLE batch in the other side), so a
+        mixed batch found no run in EITHER text and closed nothing —
+        the per-side passes are PARTITIONED by ob.side, handing every
+        primitive a single-side batch in its own text. Distinct-anchor
+        additions from both sides: current's emit_y() statement (block
+        class — a let-sharing anchor would flag exclusive, per
+        _anchor_of's design) + replayed's whole function (keyed
+        class)."""
+        base = "fn a() {\n    let x = 1;\n}\n"
+        cur = "fn a() {\n    let x = 1;\n    emit_y();\n}\n"
+        rep = "fn a() {\n    let x = 1;\n}\nfn helper() {\n    9\n}\n"
+        resolved = "fn a() {\n    let x = 1;\n}\n// merged\n"
+        unit = _make_unit(base, cur, rep)
+        cand = _make_cand(resolved)
+        result = _closure(unit, cand, tmp_path)
+        assert "emit_y();" in result.resolved_text
+        assert "fn helper" in result.resolved_text
+        assert "+block_insertion" in (result.provenance or "")
