@@ -411,3 +411,60 @@ def test_r43_copy_one_side_still_accepts_when_exhausted():
     )
     assert eng.decide(res, retry_count=99).action == "accept"
 
+
+
+# ---------------------------------------------------------------------------
+# RR-F-26: the exclusive-choice class accepts instead of escalating via
+# the content-loss fallthrough
+# ---------------------------------------------------------------------------
+
+
+def test_rr_f26_safe_exclusive_accepts_on_attempt_zero():
+    """RR-F-26: an exclusive scalar choice (SAFE_SCALAR proof) ALWAYS
+    drops the loser side's tokens, so the token-set warning is present
+    BY CONSTRUCTION (two independent validators: the proof rides
+    features from the preservation heuristic's PASS, the warning from
+    the token-set check's fail). The engine must ACCEPT the defensible
+    choice — the old flow skipped only the RETRY, then fell into the
+    content-loss escalation: 'persisted past the retry budget' on
+    attempt 0, a false message for a first-try correct resolution."""
+    eng = RiskEngine(max_retries_per_unit=2)
+    res = _result(
+        True,
+        {"exclusive_proof_class": "SAFE_SCALAR", "copied_one_side": True,
+         "dropped_a_side": True},
+        warnings=[VerificationWarning(
+            validator="both_sides_represented", message="drops 1.0.1")],
+    )
+    assert eng.decide(res, retry_count=0).action == "accept"
+
+
+def test_rr_f26_safe_exclusive_accepts_when_budget_exhausted():
+    """RR-F-26's second shape: past the retry budget the old outer
+    branch (warning in names AND retries < budget) was never entered,
+    so the proof-class pass never ran and the content-loss escalation
+    fired regardless — the discard is unconditional now, and the class
+    still accepts when exhausted."""
+    eng = RiskEngine(max_retries_per_unit=2)
+    res = _result(
+        True,
+        {"exclusive_proof_class": "GENERIC_EXCLUSIVE"},
+        warnings=[VerificationWarning(
+            validator="both_sides_represented", message="dropped")],
+    )
+    assert eng.decide(res, retry_count=99).action == "accept"
+
+
+def test_rr_f26_unsafe_exclusive_still_retries():
+    """The unsafe exclusive classes (DELETE_MODIFY, STRUCTURAL_CODE)
+    keep the warning — the retry contract for genuinely-dangerous
+    exclusive choices stands, and the r43 exhausted-budget escalation
+    for the UNCLASSIFIED class is pinned separately."""
+    eng = RiskEngine(max_retries_per_unit=2)
+    res = _result(
+        True,
+        {"exclusive_proof_class": "DELETE_MODIFY"},
+        warnings=[VerificationWarning(
+            validator="both_sides_represented", message="dropped")],
+    )
+    assert eng.decide(res, retry_count=0).action == "retry"

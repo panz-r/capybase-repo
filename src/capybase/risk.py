@@ -321,22 +321,28 @@ class RiskEngine:
         # to represent both sides; escalate if it keeps happening.
         # BUT: for exclusive choices (SAFE_SCALAR, GENERIC_EXCLUSIVE), picking
         # one side is defensible — retrying just oscillates between sides.
-        # Check the proof class before retrying.
+        # RR-F-26: the proof class and the warning come from TWO DIFFERENT
+        # validators — exclusive_proof_class rides result.features from the
+        # preservation heuristic's PASS, while both_sides_represented is the
+        # token-set validator's INDEPENDENT fail (an exclusive choice drops
+        # the loser side's tokens by construction, so the warning is present
+        # whenever the class is set — the old comment's "its warning is
+        # absent" confused the two validators). Discard it up front,
+        # UNCONDITIONALLY: the old flow skipped only the retry (inside this
+        # budget-gated branch), then fell into the content-loss escalation
+        # below — escalating on attempt 0 with "persisted past the retry
+        # budget" (false on attempt 0), and again at every exhausted budget
+        # (the pass branch was never even reached past the gate). For this
+        # class the warning is EXPECTED, not loss.
+        proof_class = result.features.get("exclusive_proof_class")
+        if proof_class in ("SAFE_SCALAR", "GENERIC_EXCLUSIVE"):
+            warning_names.discard("both_sides_represented")
         if "both_sides_represented" in warning_names and _total_retries < budget:
-            # Check if this is an exclusive choice that the preservation
-            # validator already classified as safe. The proof class is in
-            # result.features (not result.warnings) because the preservation
-            # validator returns passed=True when it sets exclusive_proof_class,
-            # so its warning is absent from result.warnings.
-            proof_class = result.features.get("exclusive_proof_class")
-            if proof_class in ("SAFE_SCALAR", "GENERIC_EXCLUSIVE"):
-                pass  # Don't retry — picking one side is defensible
-            else:
-                return RiskDecision(
-                    action="retry",
-                    reasons=soft or ["dropped a side's additions"],
-                    required_followups=soft,
-                )
+            return RiskDecision(
+                action="retry",
+                reasons=soft or ["dropped a side's additions"],
+                required_followups=soft,
+            )
         # Intent-coverage floor: the deterministic
         # coverage check found a side's added structural units were dropped
         # below the configured fraction — a hard, quantitative backstop that
