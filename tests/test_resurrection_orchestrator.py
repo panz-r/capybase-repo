@@ -46,10 +46,11 @@ def _make_resurrection_repo(repo: Path) -> dict:
     main_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
 
     # The replayed branch ALSO deletes dead() — so when the result tree
-    # re-adds it, the resurrection is explained by NEITHER side. (With the
-    # old shape the replayed branch still carried dead(), and the
-    # provenance downgrade correctly defuses the finding as replayed's
-    # explicit content — the stop policy never fired.)
+    # re-adds it, the resurrection is explained by NEITHER side.
+    # (RR-F-32: the old full-blob provenance check downgraded EVERY
+    # genuine resurrection of carried content — this fixture had to be
+    # written around that with the double deletion; the natural shape
+    # now has its own pin at the file's end.)
     git(repo, "checkout", "-q", "feat")
     (repo / "app.py").write_text("def useful():\n    return 1\n\n# replayed edit\n")
     git(repo, "add", "app.py")
@@ -277,3 +278,111 @@ def test_partial_resolution_keeps_hard_stop():
             findings, start_oid=ctx["base_oid"], backup_ref="capybase/backup/x"
         )
         assert result.escalated
+
+
+# ---------------------------------------------------------------------------
+# RR-F-32: the natural resurrection shape stops; replayed-AUTHORED content
+# never reaches the handler (the scan's convergent-add filter owns it).
+# ---------------------------------------------------------------------------
+
+
+def _natural_shape_repo(repo: Path) -> dict:
+    """The report's mechanism: onto deleted dead(); the replayed branch
+    forked BEFORE the cleanup, never touched dead(), and made only an
+    UNRELATED edit — its blob carries the dead code by definition."""
+    base = (
+        "def useful():\n    return 1\n\n"
+        "def dead():\n    do_thing()\n    cleanup()\n\n"
+    )
+    (repo / "app.py").write_text(base)
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "base")
+    git(repo, "branch", "feat")
+    (repo / "app.py").write_text("def useful():\n    return 1\n\n")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "main: delete dead() cleanup")
+    main_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "feat")
+    # replayed: UNRELATED edit only — dead() carried, never touched
+    (repo / "app.py").write_text(
+        "# header note\n" + base + "# footer note\n")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "replayed: unrelated edits")
+    start_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "app.py").write_text(
+        "# header note\n" + base + "# footer note\n"
+        "# dead() resurrected by the merge\n")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "result: silent resurrection")
+    result_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+    return {"base_oid": start_oid, "onto_oid": main_oid,
+            "result_oid": result_oid}
+
+
+def test_rr_f32_natural_carried_resurrection_stops():
+    """RR-F-32's core: the replayed blob carries the dead code by
+    definition (it forked before onto's cleanup), so the old full-blob
+    coverage check read ~1.0 and downgraded EVERY genuine clean-merge
+    resurrection to warn — the stop guard was dead for exactly the
+    class it exists to catch. The downgrade arm is removed; the natural
+    shape now escalates under the stop policy."""
+    with tempfile.TemporaryDirectory() as d:
+        repo = Path(d)
+        git(repo, "init", "-q", "-b", "main")
+        ctx = _natural_shape_repo(repo)
+        orch = _orch(repo, policy="stop")
+        findings = orch._resurrection_scan(
+            start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+            result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
+        )
+        assert findings, "the natural shape must still be flagged"
+        events = _emits(orch)
+        result = orch._handle_resurrections(
+            findings, start_oid=ctx["base_oid"],
+            backup_ref="capybase/backup/x")
+        assert result.escalated, (
+            "a carried-content resurrection is NOT replayed's explicit "
+            "choice — the stop policy must hold")
+        assert not [e for e in events if e[0] == "resurrection_downgrade"]
+
+
+def test_rr_f32_replayed_authored_content_never_reaches_handler():
+    """The other side of the contract: when the replayed side EXPLICITLY
+    carried the content as its own restructuring (dead() moved below
+    useful() — difflib marks its lines as ADDED relative to base), the
+    scan's convergent-add filter drops the block BEFORE a finding forms;
+    genuinely-replayed-authored content never reaches the handler at
+    all. (This is why the handler-side added-lines re-check the report
+    blueprint proposed would be dead code — the scan already owns the
+    rule, per block.)"""
+    with tempfile.TemporaryDirectory() as d:
+        repo = Path(d)
+        git(repo, "init", "-q", "-b", "main")
+        base = ("def dead():\n    do_thing()\n    cleanup()\n\n\n"
+                "def useful():\n    return 1\n")
+        (repo / "app.py").write_text(base)
+        git(repo, "add", "app.py")
+        git(repo, "commit", "-q", "-m", "base")
+        git(repo, "branch", "feat")
+        (repo / "app.py").write_text("def useful():\n    return 1\n")
+        git(repo, "add", "app.py")
+        git(repo, "commit", "-q", "-m", "main: delete dead()")
+        main_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+        git(repo, "checkout", "-q", "feat")
+        # replayed REORDERS: dead() now below useful() — its lines are
+        # difflib-ADDED relative to base (an explicit restructure)
+        (repo / "app.py").write_text(
+            "def useful():\n    return 1\n\n\n"
+            "def dead():\n    do_thing()\n    cleanup()\n")
+        git(repo, "add", "app.py")
+        git(repo, "commit", "-q", "-m", "replayed: restructure (move dead)")
+        start_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+        result_oid = start_oid  # the result IS replayed's restructured tree
+        orch = _orch(repo, policy="stop")
+        findings = orch._resurrection_scan(
+            start_oid=start_oid, onto_oid=main_oid,
+            result_oid=result_oid, backup_ref="capybase/backup/x",
+        )
+        assert findings == [], (
+            "replayed-AUTHORED content is convergent, not a resurrection "
+            "finding — the scan's own filter owns the explained class")

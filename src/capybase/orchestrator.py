@@ -11531,7 +11531,8 @@ class Orchestrator:
             )
             if findings:
                 outcome = self._handle_resurrections(
-                    findings, start_oid=start_oid, backup_ref=backup_ref
+                    findings, start_oid=start_oid,
+                    backup_ref=backup_ref
                 )
                 if outcome.escalated:
                     # stop policy: a clean rebase already finished (git is no
@@ -14293,52 +14294,36 @@ class Orchestrator:
             resurrections=findings,
             resume_hint=f"git rebase --continue  # after reviewing {backup_ref}",
         )
-        # Provenance-aware resurrection filtering: if ALL flagged blocks
-        # appear in the REPLAYED side's version of the file, the
-        # "resurrection" is an explicit merge choice (the replayed side
-        # deliberately provided a refactored replacement for content the
-        # upstream deleted), not a silent undo. Downgrade to WARNING so the
-        # rebase can complete.
-        #
-        # Safety (per reviewer feedback): true silent restorations — where
-        # the LLM hallucinated deleted code that the replayed side never had
-        # — will NOT match the replayed blob. The check uses the same
-        # _coverage_against metric as the resurrection detector itself.
+        # Provenance-aware resurrection filtering (the session-level
+        # downgrades). RR-F-32: the OLD third arm here compared every
+        # flagged block against the FULL replayed blob with min-similarity
+        # coverage and downgraded when all blocks "matched" — but the
+        # replayed branch forked BEFORE onto's cleanup, so its blob
+        # carries the dead code BY DEFINITION: coverage read ~1.0 for
+        # every genuine resurrection and the stop guard was disabled for
+        # exactly the class it exists to catch (scan_resurrections' own
+        # convergent-add comment states the law: a resurrection's block
+        # came from base, so it appears verbatim in any side that didn't
+        # touch it — checking the full blob wrongly classifies every
+        # genuine resurrection as convergent). The correct rule — the
+        # block's lines were EXPLICITLY ADDED by replayed relative to
+        # the merge base — is ALREADY ENFORCED per block, upstream, by
+        # the scan's convergent-add filter (100% non-blank membership in
+        # _added_lines(base, replayed); a block explained that way never
+        # becomes a finding). A handler-side re-implementation could
+        # never fire true on a surviving finding, so the arm is REMOVED,
+        # not re-metricized: every finding that reaches this handler
+        # has already failed the replayed-added test, and the two
+        # SESSION-provenance downgrades below (resolved-file, takeover)
+        # are the legitimate explicit-choice classes.
         _effective_policy = cfg.resurrection_policy
         if _effective_policy == "stop" and findings:
             _downgrade_reason: str | None = None
-            try:
-                from capybase.merge_intent import _coverage_against
-                _all_explained = True
-                for _finding in findings:
-                    _blob = self.git.blob_at(start_oid, _finding.path)
-                    if not _blob:
-                        _all_explained = False
-                        break
-                    _replayed_lines = _blob.decode(
-                        "utf-8", errors="replace"
-                    ).split("\n")
-                    for _block in _finding.blocks:
-                        _block_lines = _block.text.split("\n")
-                        _cov = _coverage_against(
-                            _block_lines, _replayed_lines
-                        )
-                        if _cov < cfg.resurrection_min_similarity:
-                            _all_explained = False
-                            break
-                    if not _all_explained:
-                        break
-                if _all_explained:
-                    _downgrade_reason = (
-                        "all findings explained by replayed side content "
-                        "(explicit merge choice)")
-            except Exception:  # noqa: BLE001 - never break on provenance check
-                pass
             # P5 v2 (sprint-22): resolved-file provenance — every flagged
             # path this session EXPLICITLY resolved and passed the full
             # validation gate (marker-free + compile) is an explicit merge
             # choice, not a silent undo: the content survived the gauntlet
-            # as part of a chosen resolution (tokio-0037/0042/0046,
+            # as part of a chosen resolution (tokyo-0037/0042/0046,
             # clickhouse-0020: near-oracle merges stopped here). Findings in
             # files the session never touched keep the hard stop — that is
             # the truly silent restoration class. Warn still surfaces the
@@ -14435,7 +14420,8 @@ class Orchestrator:
         if not findings:
             return None
         outcome = self._handle_resurrections(
-            findings, start_oid=start_oid, backup_ref=backup_ref
+            findings, start_oid=start_oid,
+            backup_ref=backup_ref
         )
         return outcome
 
