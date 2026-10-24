@@ -337,45 +337,21 @@ class ConflictExtractor:
                 min_sub_lines=fut.entity_split_min_sub_lines if fut else 8,
                 member_split=True,
             )
-            # Statement-level splitting: when entity splitting still leaves
-            # oversized sub-units (>80 non-blank lines inside a function body),
-            # split further at safe statement boundaries (lines ending with ;
-            # at body indent, outside nested blocks). This turns a 200-line
-            # LLM call into 5-10 tiny resolutions.
-            final_subs: list[ConflictUnit] = []
-            for sub in subs:
-                stmt_pts = _find_statement_split_points(sub)
-                if stmt_pts is None:
-                    final_subs.append(sub)
-                    continue
-                # Split the sub-unit at statement boundaries using the existing
-                # proportional sub-span infrastructure. Conservative: if any
-                # step fails, keep the original sub-unit.
-                try:
-                    n_stmt = len(stmt_pts) + 1
-                    s_start, s_end = sub.marker_span
-                    spans = _proportional_sub_spans(s_start, s_end, [1] * n_stmt)
-                    # Carry the entity split's parent-deletion metadata through
-                    # the statement split — a fresh meta dict here would drop
-                    # it, blinding parent_has_asymmetry consumers downstream.
-                    _stmt_parent_meta = {
-                        k: v
-                        for k, v in sub.structural_metadata.items()
-                        if k.startswith("parent_")
-                    }
-                    stmt_subs = [
-                        _build_sub_unit(
-                            sub, span, k, n_stmt,
-                            sub.current.text or "", sub.replayed.text or "",
-                            sub.base.text or "", n_stmt,
-                            parent_meta=_stmt_parent_meta or None,
-                        )
-                        for k, span in enumerate(spans)
-                    ]
-                    final_subs.extend(stmt_subs)
-                except Exception:  # noqa: BLE001
-                    final_subs.append(sub)
-            out.extend(final_subs)
+            # Statement-level splitting: RR-F-05 — the block that lived
+            # here was DEAD SINCE BIRTH (its _build_sub_unit call passed
+            # 8 positional args to a 7-param signature, mis-ordered; the
+            # blanket except swallowed the TypeError on every firing, so
+            # it never once produced a sub-unit), and the minimal arity
+            # fix would have awakened chunks carrying the FULL sub text
+            # over proportional slots — the same N-times duplication the
+            # member-split just lost — with split points that are
+            # region-relative indices into the marker-laden worktree
+            # text used only as a count (no side-text mapping). The
+            # redesign (points in a side-text coordinate space, texts
+            # sliced per chunk) is registered as FU-RR-F05; oversized
+            # subs stay intact here (the except path's old behavior,
+            # now explicit).
+            out.extend(subs)
         return out
 
     def _extract_whole_file_units(
@@ -1021,10 +997,27 @@ def _try_member_split_decline(
         k: v for k, v in unit.structural_metadata.items()
         if k.startswith("parent_")
     } or None
+    # RR-F-05: each sub-unit carries ITS member's texts — slice each side
+    # at its own member points (the entity splitter's cur_kept/rep_kept
+    # model), padding the shorter side's tail with "" (the empty_side
+    # shape, resolved deterministically by the fork), and fragment-or-
+    # empty the base instead of inheriting the parent's whole-file base
+    # (the entity splitter's 3-way-vs-add/add rationale at _fragment_base).
+    # The proportional spans are unchanged (the splice contract: cover the
+    # parent range exactly, no gaps or overlaps).
+    cur_chunks = _fragment_at_points(cur_text, cur_pts)
+    rep_chunks = _fragment_at_points(rep_text, rep_pts)
+    cur_chunks += [""] * (n - len(cur_chunks))
+    rep_chunks += [""] * (n - len(rep_chunks))
+    base_chunks = _fragment_base(
+        unit.base.text or "", lang, n, cur_pts, rep_pts,
+        bool(cur_pts), bool(rep_pts),
+    )
+    base_chunks += [""] * (n - len(base_chunks))
     return [
         _build_sub_unit(
             unit, k, span,
-            cur_text, rep_text, unit.base.text or "", n,
+            cur_chunks[k], rep_chunks[k], base_chunks[k], n,
             parent_meta=parent_meta,
         )
         for k, span in enumerate(spans)
