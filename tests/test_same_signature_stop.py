@@ -70,3 +70,40 @@ def test_stop_ends_loop_after_repeated_signature(conflicted_repo):
 
 
 
+
+
+def test_rr_f08_build_failure_interlude_neither_stops_nor_skips(
+        conflicted_repo):
+    """RR-F-08: the Phase-2 build-failure interlude. Round 0: verify_file
+    PASSES, the build check FAILS (merge-relevant) → repair. Round 1:
+    verify passes again. Bug A: the old code appended verify's EMPTY
+    frozenset signature on every round — [∅, ∅] read as 'identical
+    signature twice' and same_signature_stop broke the loop BEFORE the
+    pass-accept path (a repaired file thrown into the exhaustion
+    endgame). Bug B: _p2_build_checked stayed True, so the repaired
+    buffer was ACCEPTED without re-running the build that failed. The
+    pin: no stop fires, the build re-runs (2 calls), the run lands."""
+    repo = conflicted_repo["repo"]
+    good = "def greet():\n    return 'merged'\n"
+    engine = _CountingEngine([_cand(good, cid="good")])
+    orch = _orchestrator(repo, engine)
+    build_calls = {"n": 0}
+
+    def _fake_raw(cmd, *args, **kwargs):
+        if cmd == "P2BUILD":
+            build_calls["n"] += 1
+            if build_calls["n"] == 1:
+                return False, "app.c:5:5: error: use of undeclared thing"
+            return True, ""
+        return True, ""  # every other raw-test caller: pass-through
+
+    orch._resolve_per_file_build = lambda path: "P2BUILD"
+    orch._run_raw_test = _fake_raw
+    result = orch.run()
+    events = _events(orch)
+    assert not [1 for e, _ in events if e == "same_signature_stop"], (
+        "two PASSING verifies must not read as a repeated failure signature")
+    assert build_calls["n"] == 2, (
+        "the repaired buffer must RE-RUN the Phase-2 build "
+        f"(ran {build_calls['n']} times)")
+    assert not result.escalated, result.reason

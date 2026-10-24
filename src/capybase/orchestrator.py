@@ -19097,21 +19097,22 @@ attach_brief_advisory(prompt, _brief, _budget)
                         _det_unchanged = (
                             not _phase2_model_used and effect == "UNCHANGED"
                         )
-                    prev_failure_sig = cur_sig
-                    # S28-140 same-signature repetition stop: identical
-                    # hard-failure signatures across N consecutive repair
-                    # rounds mean the loop is producing zero new
-                    # information (nlohmann-json-0038: three candidates
-                    # rejected with the same "stray '@'" at ~the same
-                    # line). Requires a MODEL-drawn round inside the
-                    # repeated window — a deterministic-only repetition
-                    # must still let the model re-resolve have its chance
-                    # before the endgame claims the file.
-                    _ss_sigs.append(cur_sig)
-                    _ss_round_model.append(any(
-                        not str(getattr(c, "provenance", "") or "").startswith(
-                            "deterministic")
-                        for _u, c in accepted))
+                    # RR-F-08 (bug A): the signature ledger tracks FAILING
+                    # rounds only. A PASSING round's signature is the EMPTY
+                    # frozenset — appending it made two consecutive passes
+                    # (verify passed, the Phase-2 BUILD failed, repair, verify
+                    # passed again) read as "identical signature twice" and
+                    # the stop broke the loop BEFORE the pass-accept path,
+                    # throwing a repaired file into the exhaustion endgame.
+                    # prev_failure_sig likewise keeps the last FAILING sig so
+                    # the mechanism_effect classification stays meaningful.
+                    if not file_validation.passed and cur_sig:
+                        prev_failure_sig = cur_sig
+                        _ss_sigs.append(cur_sig)
+                        _ss_round_model.append(any(
+                            not str(getattr(c, "provenance", "") or "").startswith(
+                                "deterministic")
+                            for _u, c in accepted))
                     _ss_t = max(
                         2,
                         getattr(self.config.policy,
@@ -19186,6 +19187,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # s27-63: record the final truth for the
                             # end-of-step whole-file outcome reconciliation.
                             accepted_by_path[path] = accepted
+                            # RR-F-08: the swapped side is a NEW buffer —
+                            # its build test must re-run (the rung's
+                            # one-buffer doctrine).
+                            self._p2_build_checked = False
                             # Re-enter the loop: the next iteration
                             # re-splices from the swapped whole-file unit and
                             # revalidates (including the build test).
@@ -19210,6 +19215,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     accepted, buffer = _ts_acc, _ts_buf
                                     accepted_by_path[path] = accepted
                                     file_validation = _ts_val
+                                    # RR-F-08: new buffer — the build must
+                                    # re-run (not skipped on the stale flag).
+                                    self._p2_build_checked = False
                         # Structural validation passed (markers, splice,
                         # standalone syntax). Also run the build test —
                         # verify_file's per-unit gcc -fsyntax-only can't see
@@ -19426,6 +19434,26 @@ attach_brief_advisory(prompt, _brief, _budget)
                                             message=_msg,
                                         )],
                                     )
+                                    # RR-F-08 (bug B): the build failure IS
+                                    # this round's signature — record it in
+                                    # the ledger (the loop-top append skipped:
+                                    # verify_file PASSED) — and reset the
+                                    # once-per-buffer flag so the REPAIRED
+                                    # buffer re-runs the build instead of
+                                    # being accepted on the stale pass (the
+                                    # whole-side rung's own doctrine: the
+                                    # flag refers to one buffer, not one
+                                    # file).
+                                    cur_sig = _hard_failure_signature(
+                                        file_validation.hard_failures)
+                                    prev_failure_sig = cur_sig
+                                    _ss_sigs.append(cur_sig)
+                                    _ss_round_model.append(any(
+                                        not str(getattr(
+                                            c, "provenance", "") or ""
+                                        ).startswith("deterministic")
+                                        for _u, c in accepted))
+                                    self._p2_build_checked = False
                                     # Don't break — fall through to repair.
                                 else:
                                     break
