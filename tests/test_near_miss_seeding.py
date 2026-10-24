@@ -597,3 +597,84 @@ def test_oversized_repair_routes_to_shattered_size():
         _unit(), _ctx(), failures=[_failure()], prev_candidate=_cand())
     assert pv2.startswith(PROMPT_REPAIR), pv2
     assert len(prompt2) <= REPAIR_PROMPT_CHAR_CAP
+
+
+# ---------------------------------------------------------------------------
+# RR-F-06 (REVIEW-REPORT): the shattered answer is a WINDOW snippet — it
+# must splice back into the previous candidate, never ship as the entire
+# resolved_text (the S31T8 polars-0014 fragment chain's first step).
+# ---------------------------------------------------------------------------
+
+
+def _prev_cand(text, version="cegis_repair.v2"):
+    from capybase.conflict_model import CandidateResolution
+    return CandidateResolution(
+        candidate_id="u:1:a", unit_id="u:1", model_name="t",
+        prompt_version=version, resolved_text=text, provenance="plain_llm")
+
+
+def test_shattered_window_recovers_from_the_prompt():
+    from capybase.resolution_engine import _shattered_window_from_prompt
+    snippet = "\n".join(f"{i + 1:5d}| line {i}" for i in range(20, 37))
+    prompt = f"```\n{snippet}\n```\n"
+    assert _shattered_window_from_prompt(prompt) == (20, 37)  # [lo, hi)
+    assert _shattered_window_from_prompt("no window here") is None
+
+
+def test_shattered_answer_splices_back_not_replaces():
+    """THE deletion fixed: a 60-line previous candidate keeps its lines
+    outside the window; only the window changes."""
+    from capybase.resolution_engine import _apply_shattered_window
+    prev = "\n".join(f"prev {i}" for i in range(60))
+    snippet_prompt = "```\n" + "\n".join(
+        f"{i + 1:5d}| prev {i}" for i in range(20, 37)) + "\n```\n"
+    answer = "\n".join(f"fixed {i}" for i in range(20, 37))
+    cand = _prev_cand(answer).model_copy(update={
+        "prompt_version": "shattered_repair.v1#size"})
+    out = _apply_shattered_window(cand, _prev_cand(prev), snippet_prompt)
+    lines = out.resolved_text.split("\n")
+    assert len(lines) == 60  # full-size — the rest preserved
+    assert lines[0] == "prev 0" and lines[59] == "prev 59"
+    assert lines[20] == "fixed 20" and lines[36] == "fixed 36"
+    assert out.provenance.endswith("+shattered_splice")
+
+
+def test_shattered_prefix_echo_strips():
+    """A model echoing the snippet's N| prefixes splices clean."""
+    from capybase.resolution_engine import _apply_shattered_window
+    prev = "\n".join(f"p {i}" for i in range(40))
+    prompt = "```\n" + "\n".join(
+        f"{i + 1:5d}| p {i}" for i in range(10, 28)) + "\n```\n"
+    echoed = "\n".join(f"{i + 1:5d}| fixed {i}" for i in range(10, 28))
+    cand = _prev_cand(echoed)
+    out = _apply_shattered_window(cand, _prev_cand(prev), prompt)
+    lines = out.resolved_text.split("\n")
+    assert lines[10] == "fixed 10" and len(lines) == 40
+
+
+def test_shattered_unrecoverable_window_rides_as_is():
+    from capybase.resolution_engine import _apply_shattered_window
+    cand = _prev_cand("snippet only")
+    out = _apply_shattered_window(cand, _prev_cand("prev"), "no window")
+    assert out.resolved_text == "snippet only"
+
+
+def test_the_shattered_branch_is_wired_in_propose():
+    import inspect
+    from capybase.resolution_engine import ResolutionEngine
+    src = inspect.getsource(ResolutionEngine._propose_impl)
+    assert 'prompt_version.startswith("shattered_repair")' in src
+    assert "_apply_shattered_window" in src
+
+
+def test_shattered_window_ignores_caret_diagnostics_in_the_error():
+    """RR-F-06-REVIEW: rustc/gcc caret diagnostics ('123 | code') inside
+    a multi-line error message must not shift the recovered window —
+    the parse is scoped to the fenced snippet block."""
+    from capybase.resolution_engine import _shattered_window_from_prompt
+    err = ("error: bad thing\n"
+           "  42 | let x = broken(\n"
+           "     |          ^ missing argument")
+    snippet = "\n".join(f"{i + 1:5d}| line {i}" for i in range(20, 37))
+    prompt = f"error: {err}\n\n```\n{snippet}\n```\n"
+    assert _shattered_window_from_prompt(prompt) == (20, 37)

@@ -4859,6 +4859,16 @@ class ResolutionEngine:
                 or prompt_version.startswith(PROMPT_REPAIR + "#")) \
                 and prev_candidate and prev_candidate.resolved_text:
             candidates = [_apply_repair_edits(c, prev_candidate) for c in candidates]
+        # RR-F-06: the shattered route's answer is a WINDOW snippet ('the
+        # corrected version of ONLY the lines shown') — splice it back
+        # into the previous candidate instead of letting the ~17-line
+        # snippet ship as the entire resolved_text (the S31T8 polars
+        # fragment chain's first step; marker-span units lost everything
+        # outside the window intra-unit).
+        if prompt_version.startswith("shattered_repair") \
+                and prev_candidate and prev_candidate.resolved_text:
+            candidates = [_apply_shattered_window(c, prev_candidate, prompt)
+                          for c in candidates]
         return candidates
 
     def _sample_variants(
@@ -5474,6 +5484,57 @@ def _failed_candidate(
         parse_warnings=warnings or [reason],
         failure_kind=failure_kind,
     )
+
+
+def _shattered_window_from_prompt(prompt: str) -> "tuple[int, int] | None":
+    """RR-F-06: recover the shattered prompt's window from the prompt
+    itself — the snippet lines carry ``{n:5d}|`` numbers, so the first
+    and last numbered lines give the 0-based ``[lo, hi)`` line range of
+    the previous candidate the model was asked to correct. None when the
+    prompt carries no numbered window (the caller's honest as-is
+    fallback). RR-F-06-REVIEW: the parse is scoped to the FENCED block —
+    a multi-line error message can embed rustc/gcc caret diagnostics
+    ('123 | code'), and a whole-prompt scan would take those for window
+    edges."""
+    import re as _re
+    fence = _re.search(r"```.*?```", prompt or "", _re.S)
+    if fence is None:
+        return None
+    nums = [int(m.group(1)) for m in
+            _re.finditer(r"^\s*(\d{1,6})\|", fence.group(0), _re.M)]
+    if not nums:
+        return None
+    return nums[0] - 1, nums[-1]  # 1-based inclusive -> 0-based [lo, hi)
+
+
+def _apply_shattered_window(cand, prev_candidate, prompt: str):
+    """RR-F-06: splice the shattered answer back into the previous
+    candidate. The prompt asks for 'the corrected version of ONLY the
+    lines shown' — a ~17-line window — but the answer used to ship as
+    the ENTIRE resolved_text (the S31T8 polars-0014 fragment chain's
+    first step; marker-span units lost everything outside the window
+    intra-unit). The splice replaces the previous candidate's
+    ``[lo, hi)`` lines with the (prefix-stripped) answer: a full-size
+    candidate, exactly what 'Do NOT restructure anything outside the
+    error' promised. Unrecoverable window → the candidate rides
+    unchanged (the validators judge it honestly)."""
+    win = _shattered_window_from_prompt(prompt)
+    if win is None:
+        return cand
+    lo, hi = win
+    prev_lines = (prev_candidate.resolved_text or "").split("\n")
+    if not prev_lines or lo >= len(prev_lines):
+        return cand
+    hi = min(hi, len(prev_lines))
+    import re as _re
+    ans_lines = [
+        _re.sub(r"^\s*\d{1,6}\| ?", "", ln)
+        for ln in (cand.resolved_text or "").split("\n")]
+    new_text = "\n".join(prev_lines[:lo] + ans_lines + prev_lines[hi:])
+    return cand.model_copy(update={
+        "resolved_text": new_text,
+        "provenance": (cand.provenance or "plain_llm") + "+shattered_splice",
+    })
 
 
 def build_shattered_repair_prompt(
