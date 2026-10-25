@@ -1815,3 +1815,49 @@ def test_rr_f20_insertion_at_each_zone_boundary_survives():
         text = getattr(result, "text", result)
         assert inserted in text, (
             f"the {inserted!r} insertion was dropped from {text!r}")
+
+
+# ---------------------------------------------------------------------------
+# RR-F-19: the ambiguous branch's POSITIONAL lookups (cur_lines[i] with a
+# BASE index) — the sibling branch's own comment states the law: positional
+# indexing misaligns the moment a side inserted or deleted lines. The
+# ambiguous branch misattributed tails, appended spurious empties, and
+# dropped the inserted content.
+# ---------------------------------------------------------------------------
+
+def test_rr_f19_insertion_above_ambiguity_resolves_aligned():
+    """THE discriminator: current inserts two lines ABOVE the ambiguous
+    line (both sides changed l5) — the resolved text must carry the
+    insertions at the top, the deterministic tails verbatim, the
+    deferred core exactly (l5, C5, R5), and the offset must address
+    the core in the assembled text."""
+    from capybase.structural_resolver import _try_generalized_mini_conflict
+
+    base = "\n".join(f"l{i}" for i in range(12))
+    cur = "CUR1\nCUR2\n" + base.replace("l5", "C5", 1)
+    rep = base.replace("l5", "R5", 1).replace("l9", "R9", 1)
+    res = _try_generalized_mini_conflict(base, cur, rep)
+    assert res is not None and res.deferred_core is not None
+    assert res.deferred_core == ("l5", "C5", "R5")
+    expected = ("CUR1\nCUR2\nl0\nl1\nl2\nl3\nl4\nC5\n"
+                "l6\nl7\nl8\nR9\nl10\nl11")
+    assert res.text == expected
+    off = res.deferred_core_offset
+    assert res.text[off:off + len("C5")] == "C5"
+
+
+def test_rr_f19_deletion_above_ambiguity_declines():
+    """THE doctrine: the fate maps decline deletions and multi-line
+    replaces — the ambiguous branch declines with them (the LLM's
+    job), never a positional guess."""
+    from capybase.structural_resolver import _try_generalized_mini_conflict
+
+    base_lines = [f"l{i}" for i in range(12)]
+    base = "\n".join(base_lines)
+    cur_lines = base_lines[1:]                      # l0 deleted
+    cur_lines[5] = "C5"                             # (now-l6 slot) ambiguity
+    rep_lines = list(base_lines)
+    rep_lines[5] = "R5"
+    res = _try_generalized_mini_conflict(
+        base, "\n".join(cur_lines), "\n".join(rep_lines))
+    assert res is None

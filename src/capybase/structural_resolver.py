@@ -2361,42 +2361,58 @@ def _try_generalized_mini_conflict(
     if total_ambiguous >= n:
         return None
 
-    # Build the resolved text: deterministic tails + core markers.
-    # For each deterministic region (between ambiguous runs), resolve the lines.
-    resolved_tail_lines: list[str] = []
-    cur_pos = 0  # position in current/replayed for insert tracking
-    for run_idx, (amb_start, amb_end) in enumerate(amb_runs):
-        # Resolve the deterministic region before this ambiguous run
-        det_start = amb_runs[run_idx - 1][1] + 1 if run_idx > 0 else 0
-        det_end = amb_start  # exclusive
-        for i in range(det_start, det_end):
-            base_line = base_lines[i]
-            cur_line = cur_lines[i] if i < len(cur_lines) else ""
-            rep_line = rep_lines[i] if i < len(rep_lines) else ""
-            if _normalize(cur_line) != _normalize(base_line):
-                resolved_tail_lines.append(cur_line)
-            elif _normalize(rep_line) != _normalize(base_line):
-                resolved_tail_lines.append(rep_line)
-            else:
-                resolved_tail_lines.append(base_line)
-        # Extract the ambiguous core's 3-way text
-        core_base = "\n".join(base_lines[amb_start:amb_end + 1])
-        core_cur = "\n".join(cur_lines[amb_start:amb_end + 1]) if amb_end < len(cur_lines) else ""
-        core_rep = "\n".join(rep_lines[amb_start:amb_end + 1]) if amb_end < len(rep_lines) else ""
-        core_parts.append((core_base, core_cur, core_rep))
+    # RR-F-19: the extraction below resolved base lines by POSITIONAL
+    # lookup (cur_lines[i]) — misaligned the moment a side inserted or
+    # deleted lines (everything after shifts; the walk misattributes
+    # tails and drops the inserted content — the sibling branch's r40
+    # law, stated in its own comment). Use the fate maps. They decline
+    # on deletions and multi-line replaces — those shapes decline HERE
+    # too (the LLM's job), never a positional guess.
+    cur_fates = _side_line_fates(base_lines, cur_lines)
+    rep_fates = _side_line_fates(base_lines, rep_lines)
+    if cur_fates is None or rep_fates is None:
+        return None
+    cur_repl, cur_ins = cur_fates
+    rep_repl, rep_ins = rep_fates
 
-    # Resolve the deterministic region after the last ambiguous run
-    det_start = amb_runs[-1][1] + 1
-    for i in range(det_start, n):
-        base_line = base_lines[i]
-        cur_line = cur_lines[i] if i < len(cur_lines) else ""
-        rep_line = rep_lines[i] if i < len(rep_lines) else ""
-        if _normalize(cur_line) != _normalize(base_line):
-            resolved_tail_lines.append(cur_line)
-        elif _normalize(rep_line) != _normalize(base_line):
-            resolved_tail_lines.append(rep_line)
-        else:
-            resolved_tail_lines.append(base_line)
+    def _resolved(i: int) -> str:
+        if i in cur_repl:
+            return cur_repl[i]
+        if i in rep_repl:
+            return rep_repl[i]
+        return base_lines[i]
+
+    def _det_lines(lo: int, hi: int) -> list[str]:
+        """Resolved deterministic base range [lo, hi): both sides'
+        insertions at their anchors, then the resolved line (the
+        sibling walk's order)."""
+        out: list[str] = []
+        for i in range(lo, hi):
+            out.extend(cur_ins.get(i, []))
+            out.extend(rep_ins.get(i, []))
+            out.append(_resolved(i))
+        return out
+
+    def _core_side_lines(repl: dict, ins: dict, lo: int, hi: int) -> list[str]:
+        """One side's version of the ambiguous run [lo, hi]: in-run
+        insertions at their anchors + the 1:1 replacement (base
+        fallback). An insertion at the run's start anchor lands inside
+        the core (adjacent to contested content); one just past the
+        run rides the following tail."""
+        out: list[str] = []
+        for i in range(lo, hi):
+            out.extend(ins.get(i, []))
+            out.append(repl.get(i, base_lines[i]))
+        return out
+
+    # Build the cores: each ambiguous run's 3-way text (fate-based).
+    for amb_start, amb_end in amb_runs:
+        core_base = "\n".join(base_lines[amb_start:amb_end + 1])
+        core_cur = "\n".join(
+            _core_side_lines(cur_repl, cur_ins, amb_start, amb_end + 1))
+        core_rep = "\n".join(
+            _core_side_lines(rep_repl, rep_ins, amb_start, amb_end + 1))
+        core_parts.append((core_base, core_cur, core_rep))
 
     # If there's only one core, use it directly. If multiple, merge into one.
     if len(core_parts) == 1:
@@ -2410,21 +2426,10 @@ def _try_generalized_mini_conflict(
         merged_core_rep_parts = []
         for ci, (cb, cc, cr) in enumerate(core_parts):
             if ci > 0:
-                # Insert the deterministic tail lines between this core and the previous
+                # The deterministic tail between this core and the previous
                 prev_end = amb_runs[ci - 1][1] + 1
                 this_start = amb_runs[ci][0]
-                between = []
-                for i in range(prev_end, this_start):
-                    base_line = base_lines[i]
-                    cur_line = cur_lines[i] if i < len(cur_lines) else ""
-                    rep_line = rep_lines[i] if i < len(rep_lines) else ""
-                    if _normalize(cur_line) != _normalize(base_line):
-                        between.append(cur_line)
-                    elif _normalize(rep_line) != _normalize(base_line):
-                        between.append(rep_line)
-                    else:
-                        between.append(base_line)
-                sep = "\n".join(between)
+                sep = "\n".join(_det_lines(prev_end, this_start))
                 merged_core_base_parts.append(sep)
                 merged_core_cur_parts.append(sep)
                 merged_core_rep_parts.append(sep)
@@ -2435,36 +2440,9 @@ def _try_generalized_mini_conflict(
         merged_core_cur = "\n".join(merged_core_cur_parts)
         merged_core_rep = "\n".join(merged_core_rep_parts)
 
-    # Assemble the full resolved text: tails + core_cur (conservative default)
-    # The core will be replaced by the LLM via deferred_core.
-    # Find where the first core sits in the assembled text.
-    pre_core_lines: list[str] = []
-    first_amb_start = amb_runs[0][0]
-    for i in range(first_amb_start):
-        base_line = base_lines[i]
-        cur_line = cur_lines[i] if i < len(cur_lines) else ""
-        rep_line = rep_lines[i] if i < len(rep_lines) else ""
-        if _normalize(cur_line) != _normalize(base_line):
-            pre_core_lines.append(cur_line)
-        elif _normalize(rep_line) != _normalize(base_line):
-            pre_core_lines.append(rep_line)
-        else:
-            pre_core_lines.append(base_line)
-
-    # Assemble: pre_core + merged_core_cur + post_core
-    full_text_parts = []
-    if pre_core_lines:
-        full_text_parts.append("\n".join(pre_core_lines))
-    full_text_parts.append(merged_core_cur)
-    # post_core_lines are the resolved_tail_lines after the last ambiguous run
-    # (already computed above as the tail after the last run)
-    # We need to extract them from resolved_tail_lines
-    # Actually, resolved_tail_lines was built incrementally including all
-    # deterministic regions. Let's rebuild the full text properly.
-    # The simplest approach: assemble all resolved tails + core_cur interleaved
-    # at the right position.
-
     # Rebuild: walk all base lines, emitting resolved tail or core_cur marker
+    # (RR-F-19: fate-based — insertions at their anchors, replacements by
+    # fate, never positional side lookup)
     full_lines: list[str] = []
     amb_ranges_set = set()
     for s, e in amb_runs:
@@ -2483,15 +2461,11 @@ def _try_generalized_mini_conflict(
             # Skip individual ambiguous lines (they're in the core)
             continue
         # Deterministic line
-        base_line = base_lines[i]
-        cur_line = cur_lines[i] if i < len(cur_lines) else ""
-        rep_line = rep_lines[i] if i < len(rep_lines) else ""
-        if _normalize(cur_line) != _normalize(base_line):
-            full_lines.append(cur_line)
-        elif _normalize(rep_line) != _normalize(base_line):
-            full_lines.append(rep_line)
-        else:
-            full_lines.append(base_line)
+        full_lines.extend(cur_ins.get(i, []))
+        full_lines.extend(rep_ins.get(i, []))
+        full_lines.append(_resolved(i))
+    full_lines.extend(cur_ins.get(n, []))
+    full_lines.extend(rep_ins.get(n, []))
 
     full_text = "\n".join(full_lines)
 
@@ -2525,14 +2499,14 @@ def _try_generalized_mini_conflict(
     if tail_cov < 0.5:
         return None  # shrinking dropped side-specific additions from the tails
 
-    # Degenerate/fixpoint guards. The core extraction slices
-    # ``cur_lines``/``rep_lines`` with BASE indices — only aligned when the
-    # sides have no net insertions. On misaligned shapes the slices can
-    # produce an empty core or a core as large as the input. An empty core
-    # has nothing for the LLM to resolve; a non-shrinking core recurses
-    # forever (the orchestrator re-runs the full cascade on the core, which
-    # re-fires this rule): protobuf-0065 hit the Python recursion limit at
-    # 327 levels and wrote a 4.8x-ballooned file. Decline both.
+    # Degenerate/fixpoint guards (RR-F-19 made the extraction
+    # fate-based, so the old "slices with BASE indices" misalignment
+    # no longer produces these — the guards stay as belts: an empty
+    # core has nothing for the LLM to resolve; a non-shrinking core
+    # recurses forever (the orchestrator re-runs the full cascade on
+    # the core, which re-fires this rule): protobuf-0065 hit the
+    # Python recursion limit at 327 levels and wrote a 4.8x-ballooned
+    # file. Decline both.
     if not merged_core_cur.strip() and not merged_core_rep.strip():
         return StructuralResolution(rule="mini_conflict", text=full_text)
     _nb = lambda t: sum(  # noqa: E731 — local, used twice
