@@ -497,13 +497,20 @@ def test_future_obligations_gate_from_real_history(repo: Path):
         repo,
         base_files={"cfg.py": "def helper():\n    return 1\n\n\ndef worker():\n    return 1\n"},
         feat_commits=[
-            # Current commit: edits worker (conflicts with main). helper unchanged.
-            CommitEdit("feat: edit worker", {"cfg.py": "def helper():\n    return 1\n\n\ndef worker():\n    return 2\n"}),
-            # Future commit: references helper (a survival obligation).
-            CommitEdit("feat: use helper", {"cfg.py": "def helper():\n    return 1\n\n\ndef worker():\n    return 2\n\nx = helper()\n"}),
+            # Current commit: rewrites worker INCLUDING its def line
+            # (so the conflict hunk carries the definition — RR-F-40:
+            # the obligation region is HUNK-scoped, so a symbol is the
+            # region's to provide only when a hunk slice DEFINES it;
+            # helper sits outside the hunk, is preserved by the span
+            # splice, and is not the hunk's obligation — the original
+            # helper-referencing fixture asserted the whole-file-region
+            # semantics the finding removed).
+            CommitEdit("feat: rewrite worker", {"cfg.py": "def helper():\n    return 1\n\n\ndef worker(x=2):\n    return x\n"}),
+            # Future commit: references worker (a survival obligation).
+            CommitEdit("feat: use worker", {"cfg.py": "def helper():\n    return 1\n\n\ndef worker(x=2):\n    return x\n\nx = worker()\n"}),
         ],
         main_commits=[
-            CommitEdit("main: edit worker", {"cfg.py": "def helper():\n    return 1\n\n\ndef worker():\n    return 99\n"}),
+            CommitEdit("main: rewrite worker", {"cfg.py": "def helper():\n    return 1\n\n\ndef worker(x=99):\n    return x\n"}),
         ],
         stop_early=True,
     )
@@ -536,32 +543,35 @@ def test_future_obligations_gate_from_real_history(repo: Path):
         "expected future obligations derived from the real future commit"
     )
     required = obls.required_symbols
-    assert "helper" in required, (
-        f"expected 'helper' as a survival obligation (referenced by the future "
+    assert "worker" in required, (
+        f"expected 'worker' as a survival obligation (referenced by the future "
         f"commit); got required={required}"
     )
-    # A candidate that DROPS helper is rejected by the gate (sourced from real
-    # history). A candidate that keeps it passes.
+    # A candidate that DROPS the in-hunk symbol is rejected by the gate
+    # (sourced from real history); a MINIMAL hunk-scoped candidate — one
+    # that resolves only the conflict and carries nothing else — PASSES
+    # (RR-F-40: pre-fix such candidates were falsely rejected when the
+    # whole-file base minted obligations for out-of-hunk symbols).
     from capybase.conflict_model import CandidateResolution
     dropping = CandidateResolution(
         candidate_id="u:drop", unit_id=unit.unit_id, model_name="m",
         prompt_version="resolve_text_block.v5",
-        resolved_text="def worker():\n    return 2\n",  # helper gone
+        resolved_text="x = 0\n",  # worker's definition gone
         provenance="plain_llm",
     )
     ok, dropped = orch._future_obligations_check(unit, dropping)
-    assert not ok and "helper" in dropped, (
-        f"the gate must reject a helper-dropping candidate fed by real history; "
+    assert not ok and "worker" in dropped, (
+        f"the gate must reject a worker-dropping candidate fed by real history; "
         f"got ok={ok} dropped={dropped}"
     )
     keeping = CandidateResolution(
         candidate_id="u:keep", unit_id=unit.unit_id, model_name="m",
         prompt_version="resolve_text_block.v5",
-        resolved_text="def helper():\n    return 1\n\n\ndef worker():\n    return 2\n",
+        resolved_text="def worker(x=2):\n    return x\n",
         provenance="plain_llm",
     )
     ok2, _ = orch._future_obligations_check(unit, keeping)
-    assert ok2, "a candidate keeping helper must pass the gate"
+    assert ok2, "a minimal hunk-scoped candidate must pass the gate"
 
 
 # ===========================================================================

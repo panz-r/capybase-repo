@@ -190,3 +190,90 @@ def test_no_required_symbols_always_satisfied():
     )
     ok, dropped = obligations_satisfied(obls, "anything")
     assert ok and dropped == []
+
+
+# ---------------------------------------------------------------------------
+# RR-F-40: the future-obligations region must be HUNK-scoped. For
+# marker-block units the extractor pairs the WHOLE-FILE stage-1 base
+# with per-hunk current/replayed slices — feeding that base made every
+# symbol in the file look region-provided, and future commits touching
+# ANY of them minted obligations this hunk could never satisfy.
+# ---------------------------------------------------------------------------
+
+def _rr_f40_unit(marker_span, base_text, cur_text, rep_text, refined=None):
+    from types import SimpleNamespace as NS
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    meta = {}
+    if refined is not None:
+        meta["diff3_refined"] = refined
+    return ConflictUnit(
+        session_id="s", step_index=1, path="app.py", language="python",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base_text),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur_text),
+        replayed=ConflictSide(
+            label="REPLAYED_COMMIT_SIDE", text=rep_text),
+        original_worktree_text="wt",
+        marker_span=marker_span,
+        structural_metadata=meta,
+    )
+
+
+def _rr_f40_orch():
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+
+    o = Orchestrator.__new__(Orchestrator)
+    o._history_service = NS()
+    o._history_plan = NS()
+    o._history_context_for = lambda unit: NS(
+        future_source_commits_touching_region=[
+            NS(oid="C1", subject="touch both symbols")])
+    o.git = NS(commit_patch=lambda oid: (
+        b"@@ -1,2 +1,4 @@\n"
+        b" context\n"
+        b"+    process_order(x)\n"
+        b"+    helper(y)\n"))
+    return o
+
+
+_RR_F40_WHOLE_BASE = (
+    "def helper():\n    return 1\n"
+    "# ... 395 lines ...\n"
+    "def process_order():\n    return 2\n"
+)
+_RR_F40_HUNK = "def helper():\n    return 1\n"
+
+
+def test_rr_f40_marker_hunk_region_excludes_whole_file_base():
+    """THE discriminator (fallback path): the hunk defines helper; the
+    whole-file base also defines process_order (line 400). The future
+    commit references BOTH — only helper is the region's to provide."""
+    unit = _rr_f40_unit(
+        (0, 2), _RR_F40_WHOLE_BASE, _RR_F40_HUNK, _RR_F40_HUNK)
+    obls = _rr_f40_orch()._compute_future_obligations(unit)
+    syms = {o.symbol for o in obls.obligations if o.kind == "symbol_survival"}
+    assert syms == {"helper"}      # process_order was never the hunk's
+
+
+def test_rr_f40_refined_region_is_hunk_scoped():
+    """The refined path: diff3_refined sides are already hunk-scoped —
+    the refined BASE may carry helper's hunk lines, never the file."""
+    unit = _rr_f40_unit(
+        (0, 2), _RR_F40_WHOLE_BASE, _RR_F40_HUNK, _RR_F40_HUNK,
+        refined={"current": _RR_F40_HUNK, "base": _RR_F40_HUNK,
+                 "replayed": _RR_F40_HUNK})
+    obls = _rr_f40_orch()._compute_future_obligations(unit)
+    syms = {o.symbol for o in obls.obligations if o.kind == "symbol_survival"}
+    assert syms == {"helper"}
+
+
+def test_rr_f40_whole_file_unit_keeps_the_union():
+    """The no-regression guard: whole-file units (marker_span None —
+    the AU/UA shapes) keep the union — their region IS the file."""
+    unit = _rr_f40_unit(
+        None, _RR_F40_WHOLE_BASE, _RR_F40_HUNK, _RR_F40_HUNK)
+    obls = _rr_f40_orch()._compute_future_obligations(unit)
+    syms = {o.symbol for o in obls.obligations if o.kind == "symbol_survival"}
+    assert "process_order" in syms and "helper" in syms

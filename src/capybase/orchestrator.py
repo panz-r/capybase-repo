@@ -12287,14 +12287,47 @@ class Orchestrator:
                 extract_future_obligations,
             )
 
-            # The symbols the region PROVIDES = the union of all three sides.
-            # This is independent of the candidate, so the obligation set is
-            # stable across retries and a dropping candidate is correctly caught.
-            region_text = "\n".join(
-                t for t in (
-                    unit.base.text, unit.current.text, unit.replayed.text,
-                ) if t
-            )
+            # The symbols the region PROVIDES = the union of the sides —
+            # independent of the candidate, so the obligation set is
+            # stable across retries and a dropping candidate is caught.
+            # RR-F-40: the region must be HUNK-scoped. For marker-block
+            # units the extractor pairs the WHOLE-FILE stage-1 base with
+            # per-hunk current/replayed slices — feeding the whole-file
+            # base here made _defined_symbols see every symbol in the
+            # file, and any future commit touching ANY of them minted a
+            # symbol_survival obligation this hunk could never satisfy
+            # (false "dropped required symbols" reuse declines, risk
+            # warnings, and CEGIS prompts to reproduce functions that
+            # were never in the hunk). Hunk scope: the diff3-refined
+            # 3-way when recorded; else the sides' own hunk slices
+            # WITHOUT the whole-file base (no span mapping from the
+            # worktree marker span to base coordinates exists — a base
+            # the hunk slice can't name was never the region's to
+            # provide). Whole-file units (marker_span None: the AU/UA
+            # and whole-file shapes) keep the union — their region IS
+            # the file. Split sub-units carry sliced bases already and
+            # land in the fallback branch correctly scoped.
+            if unit.marker_span is not None:
+                _refined = unit.refined_sides
+                if _refined is not None:
+                    region_text = "\n".join(
+                        t for t in (
+                            _refined[1], _refined[0], _refined[2],
+                        ) if t
+                    )
+                else:
+                    region_text = "\n".join(
+                        t for t in (
+                            unit.current.text, unit.replayed.text,
+                        ) if t
+                    )
+            else:
+                region_text = "\n".join(
+                    t for t in (
+                        unit.base.text, unit.current.text,
+                        unit.replayed.text,
+                    ) if t
+                )
             patches = {}
             for c in ctx.future_source_commits_touching_region:
                 try:
