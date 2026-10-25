@@ -320,3 +320,96 @@ def test_non_stream_many_carries_per_choice_entropy(monkeypatch):
     assert abs(out[0].mean_token_entropy - 0.2) < 1e-6
     assert out[1].text == "second"
     assert out[1].mean_token_entropy is None
+
+
+def test_rr_f14_open_think_block_never_terminates(monkeypatch):
+    """RR-F-14: a reasoning model DRAFTS {'resolved_text': ...} inside
+    <think> — the draft may be revised or rejected; an unclosed think
+    block means still-thinking and must never terminate the stream."""
+    from capybase.adapters.llm_openai import _has_complete_answer
+    draft = 'Reasoning... {"resolved_text": "    return 1"} maybe not'
+    assert _has_complete_answer(f"<think>\n{draft}") is False
+    assert _has_complete_answer(
+        f"<think>\n{draft}\n</think>\nmore prose") is False, (
+        "a CLOSED think block's superseded draft must not terminate")
+
+
+def test_rr_f14_closed_think_draft_does_not_terminate_stream(monkeypatch):
+    """The stream shape: a closed think block whose INTERIOR drafted the
+    answer, then the REAL answer, then babble. Pre-fix the bare-scan
+    terminated on the DRAFT (wrong answer, real one never read)."""
+    think = ('<think>let me try {"resolved_text": "    return 1"} — no, '
+             'revise</think>\n')
+    real = '{"resolved_text": "    return 2", "needs_human": false}'
+    babble = "Trailing prose. " * 50
+    resp = FakeResp(_sse_chunks(think + real) + _sse_chunks(
+        babble, finish="stop"))
+    _patch_urlopen(monkeypatch, resp)
+    client = OpenAICompatibleClient(_cfg())
+    out = client.complete(
+        [{"role": "user", "content": "hi"}],
+        model="m", temperature=0.2, max_tokens=8192, json_mode=True,
+    )
+    assert "    return 2" in out.text          # the REAL answer read
+    assert babble not in out.text              # terminated at the answer
+    assert out.raw["_accumulated"]["early_terminated"] is True
+    assert "    return 1" not in out.text.replace(
+        think, ""), "the draft must not be the served answer"
+
+
+def test_rr_f14_bare_dict_with_fence_present_does_not_terminate(monkeypatch):
+    """RR-F-14(b): with a fence present the answer is fence-delimited —
+    a balanced dict in prose/merged code (a file embedding a
+    resolved_text literal) is CONTENT; the bare scan runs only with no
+    fence at all."""
+    from capybase.adapters.llm_openai import _has_complete_answer
+    prose = 'merged file says {"resolved_text": "embedded"} end\n```json\n{"partial'
+    assert _has_complete_answer(prose) is False
+    # no fence at all: a complete bare dict IS the streaming answer
+    assert _has_complete_answer('pre\n{"resolved_text": "ok"}') is True
+
+
+def test_rr_f14_complete_many_has_the_400_fallback(monkeypatch):
+    """RR-F-14: complete_many lacked complete's response_format-400
+    fallback — every consensus batch on a 400-rejecting server degraded
+    to N sequential completes, each burning its own 400. The first
+    request 400s; the retry carries no response_format and succeeds."""
+    import urllib.error
+    calls: list[dict] = []
+
+    ok_body = {"choices": [
+        {"message": {"content": "a"}, "finish_reason": "stop"},
+        {"message": {"content": "b"}, "finish_reason": "stop"},
+    ]}
+
+    def fake_urlopen(req, timeout=None):
+        body = json.loads(req.data.decode("utf-8"))
+        calls.append(body)
+        if "response_format" in body:
+            err = urllib.error.HTTPError(
+                req.full_url, 400,
+                "response_format not supported",
+                hdrs=None, fp=None)
+
+            class _R:
+                def read(self):
+                    return (b'{"error": {"message": '
+                            b'"response_format json_object unsupported"}}')
+            err.read = _R().read
+            raise err
+        return FakeResp([json.dumps(ok_body).encode()],
+                        content_type="application/json")
+
+    monkeypatch.setattr(
+        "capybase.adapters.llm_openai.urllib.request.urlopen",
+        fake_urlopen)
+    client = OpenAICompatibleClient(_cfg())
+    out = client.complete_many(
+        [{"role": "user", "content": "hi"}],
+        model="m", temperature=0.2, max_tokens=8192,
+        json_mode=True, n=2,
+    )
+    assert [r.text for r in out] == ["a", "b"]
+    assert len(calls) == 2
+    assert "response_format" not in calls[1], (
+        "the retry drops the rejected response_format")

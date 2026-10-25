@@ -376,12 +376,26 @@ class OpenAICompatibleClient:
         )
         # Same deadline + retry wrapping as complete(). _read_many doesn't need
         # the url, but _attempt normalizes the call arity, so pass it anyway.
-        return _with_retry(
-            lambda: self._attempt(req, url, self._read_many),
-            attempts=self.config.retry_attempts,
-            base_delay=self.config.retry_base_delay_seconds,
-            max_delay=self.config.retry_max_delay_seconds,
-        )
+        try:
+            return _with_retry(
+                lambda: self._attempt(req, url, self._read_many),
+                attempts=self.config.retry_attempts,
+                base_delay=self.config.retry_base_delay_seconds,
+                max_delay=self.config.retry_max_delay_seconds,
+            )
+        except RuntimeError as exc:
+            # RR-F-14: the same response_format-400 fallback `complete`
+            # carries — some servers (LM Studio) reject json_object with
+            # HTTP 400 permanently; without the fallback here every
+            # consensus batch degraded to N sequential completes, each
+            # burning one 400 before its own fallback. (_attempt wraps
+            # the HTTPError in RuntimeError; the matcher walks the chain.)
+            if json_mode and _is_response_format_400(exc):
+                return self.complete_many(
+                    messages, model=model, temperature=temperature,
+                    max_tokens=max_tokens, json_mode=False, n=n,
+                )
+            raise
 
     def _read_many(self, req: urllib.request.Request, url: str = "") -> list[LLMResponse]:
         """Non-streaming read returning one ``LLMResponse`` per choice.
@@ -593,8 +607,33 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
     complete response; running them on partial streaming text would corrupt it
     (the pre-processor would escape quotes in an incomplete string value). This
     returns True only when the accumulated text is already valid complete JSON.
+
+    RR-F-14: REASONING GUARDS. (a) Reasoning models DRAFT the answer inside
+    ``<think>`` blocks — a draft ``{"resolved_text": ...}`` mid-thinking is
+    not the final answer (the model may revise or reject it); an UNCLOSED
+    ``<think>`` means still-thinking → never terminate, and CLOSED think
+    blocks are stripped so a superseded draft inside them cannot terminate
+    either. (b) When a code fence is present the answer is fence-delimited —
+    a balanced ``{...}`` dict in prose or merged code (markdown_code answers
+    embedding files that CONTAIN such literals) is content, not the answer;
+    the bare balanced-object scan runs only when there is no fence at all
+    (bare-JSON streaming answers). Both guards only make the termination
+    MORE conservative — the worst case is reading a little more stream.
     """
     import json
+
+    # (a) strip CLOSED think blocks; bail on an UNCLOSED one.
+    stripped = text
+    while True:
+        _start = stripped.find("<think>")
+        if _start == -1:
+            break
+        _end = stripped.find("</think>", _start)
+        if _end == -1:
+            return {}, []          # still thinking — never terminate
+        stripped = (stripped[:_start]
+                    + stripped[_end + len("</think>"):])
+    text = stripped
 
     try:
         data = json.loads(text)
@@ -613,13 +652,18 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
                 return data, []
         except json.JSONDecodeError:
             pass
-    for cand in reversed(_find_balanced_objects(text)):
-        try:
-            data = json.loads(cand)
-            if isinstance(data, dict):
-                return data, []
-        except json.JSONDecodeError:
-            pass
+    elif "```" not in text:
+        # (b) NO fence marker anywhere: a bare JSON answer may be
+        # streaming — scan balanced objects. (Any fence — complete or
+        # still-open — means the answer is fence-delimited; dicts
+        # outside it are content: merged code, prose examples.)
+        for cand in reversed(_find_balanced_objects(text)):
+            try:
+                data = json.loads(cand)
+                if isinstance(data, dict):
+                    return data, []
+            except json.JSONDecodeError:
+                pass
     return {}, []
 
 
