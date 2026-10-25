@@ -160,30 +160,52 @@ def merge_keyed_collection(
         # text after the previous edit (matching the existing primitives'
         # behavior: later fields may depend on earlier insertions for
         # their destination location). The edits accumulate into ONE
-        # transaction against the ORIGINAL text via running offsets.
+        # transaction against the ORIGINAL text.
+        #
+        # RR-F-34: ORDER-CORRECT SPAN MAPPING. ``fresh`` arrives in
+        # OBLIGATION order, and the old scalar running_offset was only
+        # correct for ascending application — an item located ABOVE an
+        # earlier insertion recorded a span shifted backwards by the
+        # FULL cumulative offset (Field A at 800 first, Field B at 200
+        # recorded 160: the transaction record corrupted; re-application
+        # spliced the wrong site). The mapping below walks the prior
+        # edits' ORIGINAL-coordinate spans: only edits entirely below a
+        # position shift it (ascending orders reduce to the old scalar
+        # exactly). try_edit still fires exactly once per item — codecs
+        # are STATEFUL (the import codec accumulates closed paths), so a
+        # dry-run position probe would double-count.
+        prior_edits: list[tuple[int, int, int]] = []  # (orig_start, orig_end, delta)
+
+        def _run_to_orig(pos: int) -> int:
+            cum = 0
+            for ps, pe, delta in sorted(prior_edits):
+                if pos >= pe + cum:
+                    cum += delta
+                else:
+                    break
+            return pos - cum
+
         edits: list[TextEdit] = []
         closed: list[str] = []
         unresolved: list[str] = []
         running_text = resolved_text
-        running_offset = 0  # cumulative shift from prior edits
         for item in fresh:
             result = codec.try_edit(running_text, item, other_side_text)
             if result is None:
                 unresolved.append(item.strip()[:60])
                 continue
             start, end, replacement = result
-            # Record the edit against the ORIGINAL text coordinates by
-            # shifting back the running offset.
+            s0, e0 = _run_to_orig(start), _run_to_orig(end)
+            # Record the edit against the ORIGINAL text coordinates.
             edits.append(TextEdit(
-                span=SourceSpan(start - running_offset,
-                                end - running_offset),
+                span=SourceSpan(s0, e0),
                 replacement=replacement,
                 reason=f"insert: {item.strip()[:50]}"))
             closed.append(item.strip())
-            # Update the running text + offset for the next item.
+            prior_edits.append((s0, e0, len(replacement) - (end - start)))
+            # Update the running text for the next item.
             running_text = (running_text[:start] + replacement
                             + running_text[end:])
-            running_offset += len(replacement) - (end - start)
 
         if not closed:
             return PrimitiveResult(

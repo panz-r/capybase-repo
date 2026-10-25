@@ -270,3 +270,63 @@ def test_s31_c3_micro_prompt_sites_consult_the_investigator():
     assert src.count("attach_brief_advisory") >= 3
     # each micro site guards on the investigator's presence (inert law)
     assert src.count('getattr(self, "_m15_investigator", None) is not None') >= 3
+
+
+def test_rr_f34_out_of_order_edits_record_true_spans():
+    """RR-F-34: `fresh` arrives in OBLIGATION order; the scalar
+    running_offset arithmetic is only correct for ascending application
+    — an item located ABOVE a prior insertion recorded a span shifted
+    backwards by the FULL cumulative offset, corrupting the transaction
+    record (re-application spliced the wrong site or raised). The
+    landed fix keeps the obligation order (the codecs are STATEFUL —
+    a dry-run position probe would double-count) and maps running→
+    original positions over the prior edits' original-coordinate
+    spans: only edits entirely below a position shift it."""
+    from capybase.keyed_collection import merge_keyed_collection
+    from types import SimpleNamespace as NS
+
+    class DescendingCodec:
+        """Locates each item at a position INVERSE to its obligation
+        order — the first obligation lands LAST in the file."""
+        name = "descending"
+
+        def applicable_obligations(self, obligations):
+            return [getattr(o, "line", "") or str(o) for o in obligations]
+
+        def already_present(self, text, item):
+            return f"<{item.strip()}>" in text
+
+        def try_edit(self, text, item, other_side_text):
+            marker = f"<{item.strip()}>"
+            anchor = f"ANCHOR_{item.strip()}"
+            pos = text.find(anchor)
+            if pos == -1:
+                return None
+            return pos, pos, marker + "\n"
+
+        def local_validity(self, edited_text):
+            return True
+
+    text = ("head\nANCHOR_low\nmid\n"
+            + "x" * 100 + "\nANCHOR_high\ntail\n")
+    # obligation order: the HIGH-position item FIRST (the corruption
+    # shape — running_offset from the high insert shifted the low one)
+    obligations = [
+        NS(line="high", status="MISSING", side="replayed",
+           operation="added", exclusive=False),
+        NS(line="low", status="MISSING", side="replayed",
+           operation="added", exclusive=False),
+    ]
+    codec = DescendingCodec()
+    res = merge_keyed_collection(codec, text, obligations,
+                                 mechanism_id="rr34/v1")
+    assert res.status.name == "APPLIED", res.certificate
+    # the record's integrity: re-applying the recorded spans against the
+    # ORIGINAL text reproduces the authoritative candidate (pre-fix the
+    # low item's span was shifted back by the high item's shift —
+    # apply() spliced the wrong site)
+    tx = res.transaction
+    reapplied, _ = tx.apply(text)
+    assert reapplied == res.candidate, (
+        "the transaction record must reproduce the candidate")
+    assert "<low>" in res.candidate and "<high>" in res.candidate
