@@ -14245,6 +14245,7 @@ class Orchestrator:
                     "applies": probe_result.applies,
                     "mode": probe_mode,
                     "intervening_count": len(intervening),
+                    "intervening_applied": probe_result.intervening_applied,
                     "future_commit": probe_result.future_commit_subject,
                     "reason": probe_result.reason,
                     "unit_id": unit.unit_id,

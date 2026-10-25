@@ -426,3 +426,81 @@ def test_future_probe_throw_does_not_crash(repo, monkeypatch):
     # Should not raise.
     orch._run_future_apply_probe(result)
     assert not result.escalated  # no signal → no escalation
+
+
+# ---------------------------------------------------------------------------
+# RR-F-44: the sequence mode applied intervening commits with the result
+# DISCARDED — a failed intermediate left the tree at the bare resolution,
+# the probed commit failed for the SAME reason, and the probe reported a
+# FALSE "does not apply" that strict modes escalated.
+# ---------------------------------------------------------------------------
+
+def _rr_f44_chain(repo: Path) -> dict:
+    """base -> current (return 2) -> intervening (adds X = 1, its patch
+    context = the return-2 body) -> future (renames parse, its context
+    NEEDS the intervening state)."""
+    (repo / "cfg.py").write_text("def parse():\n    return 1\n")
+    git(repo, "add", "cfg.py"); git(repo, "commit", "-q", "-m", "base")
+    git(repo, "branch", "feat"); git(repo, "checkout", "-q", "feat")
+    (repo / "cfg.py").write_text("def parse():\n    return 2\n")
+    git(repo, "add", "cfg.py"); git(repo, "commit", "-q", "-m", "current")
+    current = git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "cfg.py").write_text("def parse():\n    return 2\n\nX = 1\n")
+    git(repo, "add", "cfg.py")
+    git(repo, "commit", "-q", "-m", "intervening add X")
+    intervening = git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "cfg.py").write_text(
+        "def load_config():\n    return 2\n\nX = 1\n")
+    git(repo, "add", "cfg.py"); git(repo, "commit", "-q", "-m", "future rename")
+    future = git(repo, "rev-parse", "HEAD").stdout.strip()
+    return {
+        "current": _commit(current, "", "current", ["cfg.py"], 1),
+        "intervening": _commit(intervening, current, "intervening add X",
+                               ["cfg.py"], 2),
+        "future": _commit(future, intervening, "future rename",
+                          ["cfg.py"], 3),
+    }
+
+
+def test_rr_f44_failed_intervening_is_inconclusive_not_false_signal(
+        repo: Path):
+    """THE discriminator: the resolution LEGITIMATELY diverged (return
+    99 — the intervening patch's context no longer matches). Pre-fix:
+    the discarded failure made the probe report probed=True,
+    applies=False — the false signal strict modes ESCALATE. Post-fix:
+    probed=False (the pipeline's no-signal path), the reason naming
+    the intervening commit."""
+    from capybase.git_backend import GitBackend
+
+    chain = _rr_f44_chain(repo)
+    res = future_apply_probe(
+        GitBackend(repo),
+        resolved_path="cfg.py",
+        resolved_content=b"def parse():\n    return 99\n",
+        future_commits=[chain["future"]],
+        mode="sequence_patch",
+        intervening_commits=[chain["intervening"]],
+    )
+    assert res.probed is False and res.applies is True
+    assert res.intervening_applied is False
+    assert "intervening add X" in res.reason
+    assert "inconclusive" in res.reason
+
+
+def test_rr_f44_clean_sequence_applies_and_flags_intervening(repo: Path):
+    """The no-regression guard: a resolution matching the source state
+    — the intervening patch applies, the future patch applies, and the
+    result carries intervening_applied=True."""
+    from capybase.git_backend import GitBackend
+
+    chain = _rr_f44_chain(repo)
+    res = future_apply_probe(
+        GitBackend(repo),
+        resolved_path="cfg.py",
+        resolved_content=b"def parse():\n    return 2\n",
+        future_commits=[chain["future"]],
+        mode="sequence_patch",
+        intervening_commits=[chain["intervening"]],
+    )
+    assert res.probed is True and res.applies is True
+    assert res.intervening_applied is True

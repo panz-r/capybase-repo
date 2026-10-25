@@ -548,12 +548,16 @@ class FutureApplyResult:
     couldn't be created, or the resolved path has no future touches). ``applies``
     is True when the next future commit's patch applies cleanly to the resolved
     file. ``reason`` explains the outcome for the review bundle / journal.
+    ``intervening_applied`` (RR-F-44): True when the sequence mode's
+    intervening commits applied cleanly, False when one failed (the probe
+    is then INCONCLUSIVE — probed=False), None when not in sequence mode.
     """
 
     probed: bool
     applies: bool
     future_commit_subject: str
     reason: str
+    intervening_applied: bool | None = None
 
 
 def future_apply_probe(
@@ -666,17 +670,40 @@ def future_apply_probe(
         # 2b. Sequence mode: apply intervening source commits touching the same
         # path before testing the future commit. This eliminates false positives
         # from skipped intermediate states.
+        intervening_applied: bool | None = None
         if mode == "sequence_patch" and intervening_commits:
             for ic in intervening_commits:
                 ic_patch = git.commit_patch(ic.oid)
                 if not ic_patch:
                     continue
                 # Apply (not --check) to update the worktree state.
-                worktree_git._run(  # noqa: SLF001
+                # RR-F-44: the result is CAPTURED — a silently failed
+                # intervening apply left the tree at the bare
+                # resolution, the probed commit then failed for the
+                # SAME underlying reason, and the probe reported a
+                # FALSE "does not apply" that strict modes escalated
+                # (the divergence that makes the intermediate fail is
+                # usually the resolution being LEGITIMATELY
+                # different). A failed intermediate means the probe
+                # state could not be built: INCONCLUSIVE (probed=
+                # False, the pipeline's no-signal path), never a
+                # signal.
+                _ir = worktree_git._run(  # noqa: SLF001
                     ["apply", f"--include={resolved_path}"],
                     what="apply intervening",
                     input_bytes=ic_patch,
                 )
+                if not getattr(_ir, "ok", True):
+                    return FutureApplyResult(
+                        probed=False, applies=True,
+                        future_commit_subject=ic.subject,
+                        reason=(
+                            f"intervening commit \"{ic.subject}\" did not "
+                            "apply to the probe tree — probe inconclusive"
+                        ),
+                        intervening_applied=False,
+                    )
+                intervening_applied = True
 
         # 3. Test each future commit's patch (up to max_probes).
         tested_any = False
@@ -701,12 +728,14 @@ def future_apply_probe(
             return FutureApplyResult(
                 probed=False, applies=True, future_commit_subject="",
                 reason="no future commit patch could be tested",
+                intervening_applied=intervening_applied,
             )
         # All probed patches applied cleanly.
         subj = future_commits[0].subject if future_commits else ""
         return FutureApplyResult(
             probed=True, applies=True, future_commit_subject=subj,
             reason=f"next future commit (\"{subj}\") applies cleanly",
+            intervening_applied=intervening_applied,
         )
     except Exception as exc:  # noqa: BLE001 - advisory, never break the rebase
         return FutureApplyResult(
