@@ -1394,3 +1394,71 @@ def test_rr_f12_file_brief_cache_discipline(repo):
                 ["error: 'OptimizerPass::Transform' undeclared here"],
                 step=4)
     assert "src/old/factory.cpp" not in inv2._file_briefs
+
+
+def test_rr_f24_revise_attempt_no_counts_revisions(monkeypatch):
+    """RR-F-24: attempt_no was len(unit_states) — the count of tracked
+    UNITS, wrong from the first revision whenever >1 unit is under
+    investigation, and state.revisions never moved."""
+    from types import SimpleNamespace as NS
+    from capybase.investigation import CentralInvestigator
+
+    inv = CentralInvestigator.__new__(CentralInvestigator)
+    inv.unit_states = {"u1": NS(revisions=0, strategy=NS(kind="probe"),
+                                symbol="s1"),
+                       "u2": NS(revisions=0, strategy=NS(kind="probe"),
+                                symbol="s2")}
+    inv.graph = NS()
+    inv._file_briefs = {}
+    inv.recent_signals = {}
+    inv.registry = {}
+    inv.journal = None
+
+    captured = []
+    monkeypatch.setattr(
+        "capybase.revision.claims_for_strategy",
+        lambda s, g: [("a", "b")])
+    monkeypatch.setattr(
+        "capybase.revision.revise",
+        lambda g, cx: captured.append(cx) or NS(
+            successor_reentry=[], refuted_any=False, changes=[],
+            missing_facts=[]))
+    monkeypatch.setattr(
+        "capybase.repair_strategy.revise_strategy",
+        lambda s, r, **kw: NS(kind="probe2"))
+    monkeypatch.setattr(
+        "capybase.repair_strategy.render_brief", lambda s: "brief")
+
+    unit = NS(unit_id="u1", path="f.py")
+    inv.revise(unit, ["boom"])
+    inv.revise(unit, ["boom again"])
+    assert [c.attempt_no for c in captured] == [1, 2]
+    assert inv.unit_states["u1"].revisions == 2
+    # the OTHER unit's counter is untouched
+    assert inv.unit_states["u2"].revisions == 0
+
+
+def test_rr_f24_confirm_choice_survives_foreign_client(tmp_path):
+    """RR-F-24: _confirm_choice called client.ask(q, unit_key=...)
+    directly, missing ask_question's belt — a foreign client without
+    the unit_key kwarg raised TypeError into the broad except and the
+    confirmation was silently lost."""
+    from types import SimpleNamespace as NS
+    from capybase.investigation import InvestigationLoop
+
+    class ForeignClient:
+        ready = True
+
+        def ask(self, q):        # NO unit_key kwarg
+            return NS(ok=True, answer=NS(choice="SUPPORTED"))
+
+    inv = InvestigationLoop(ForeignClient(), NS(root=tmp_path),
+                            unit_key="u1")
+    (tmp_path / "site.py").write_text("def moved():\n    pass\n")
+
+    verdict = inv._confirm_choice(
+        "src.py", "old_fn",
+        NS(repo_path="site.py", line=1, line_text="def moved():",
+           evolved_symbol="moved", chosen_by="x"),
+        context_lines=[])
+    assert verdict == "SUPPORTED"

@@ -1346,3 +1346,29 @@ def _line_of(lines, needle):
         if needle in ln:
             return i
     raise AssertionError(f"{needle} not in buffer")
+
+
+def test_rr_f24_ladder_uses_compile_commands_and_guards_semicolon_rung():
+    """RR-F-24 (the wiring pin, the F-01 getsource precedent): the
+    ladder's shared re-verify consults compile_commands.json FIRST
+    (the bare standalone carries only -I repo_root and -I file_dir —
+    a rung repair needing the build's real flags parsed FALSE and the
+    ladder discarded its own correct fixes), and the semicolon rung
+    is guarded like every sibling (an unguarded fire after a
+    successful rung could overwrite the good buffer)."""
+    import inspect
+    from capybase.verification import VerificationEngine
+
+    src = inspect.getsource(VerificationEngine.verify_file)
+    lad = src.index("def _ladder_reparse")
+    fallback = src.index("_compile_ccs(", lad)
+    cc = src.index("_try_compile_commands(", lad)
+    assert cc < fallback, (
+        "compile_commands must be consulted before the bare fallback")
+    # the bare fallback still exists (no cc entry → the standalone)
+    assert "_compile_ccs(" in src[lad:fallback + 40]
+    # the semicolon rung is guarded
+    semi = src.index("_try_repair_struct_semicolon(", lad)
+    region = src[src.rindex("if not syntax_ok:", lad, semi):semi]
+    assert "if not syntax_ok:" in region, (
+        "the member-end rung must be guarded like every sibling rung")

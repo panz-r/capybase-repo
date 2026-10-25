@@ -8297,8 +8297,19 @@ class VerificationEngine:
                     def _ladder_reparse(candidate: str) -> bool:
                         """The ladder's shared re-verify (S30-49b: the
                         three rungs spoke one boilerplate — now one
-                        closure): the standalone parse, R1's rule."""
+                        closure): the standalone parse, R1's rule.
+
+                        RR-F-24: compile_commands.json FIRST — the bare
+                        standalone below carries only -I repo_root and
+                        -I file_dir, so a rung repair that needs the
+                        build system's real -I/-D flags parsed FALSE
+                        and the ladder discarded its own correct
+                        fixes."""
                         _cpp = is_cpp(language)
+                        _cc_res = _try_compile_commands(
+                            repo_root, path, candidate, language)
+                        if _cc_res is not None:
+                            return bool(_cc_res[0])
                         from capybase.adapters.lsp import (
                             _resolve as _lr_resolve,
                         )
@@ -8384,13 +8395,19 @@ class VerificationEngine:
                     # One deterministic insert guided by the error line,
                     # re-verified by the standalone parse; the outer
                     # whole-tree gate re-checks the final buffer anyway.
-                    _semi = _try_repair_struct_semicolon(whole, msg or "")
-                    if _semi is not None and _ladder_reparse(_semi):
-                        # the coherence regime (R1): the repaired text
-                        # propagates via resolved_text ONLY under the
-                        # flag — syntax_passed is honestly set by the
-                        # closure's re-parse, so the R1 guard passes.
-                        _ladder_clear(_semi, "struct_semicolon_repaired")
+                    # RR-F-24: guarded like every sibling rung — an
+                    # unguarded fire after a successful rung (msg "")
+                    # could overwrite the good buffer.
+                    if not syntax_ok:
+                        _semi = _try_repair_struct_semicolon(
+                            whole, msg or "")
+                        if _semi is not None and _ladder_reparse(_semi):
+                            # the coherence regime (R1): the repaired text
+                            # propagates via resolved_text ONLY under the
+                            # flag — syntax_passed is honestly set by the
+                            # closure's re-parse, so the R1 guard passes.
+                            _ladder_clear(
+                                _semi, "struct_semicolon_repaired")
                     if not syntax_ok:
                         hard.append(
                             VerificationFailure(

@@ -681,7 +681,7 @@ class InvestigationLoop:
                 claim=claim, evidence_lines=evidence,
                 anchor=SourceAnchor(repo_path=subject_path,
                                     symbol=symbol))
-            out = self.client.ask(q, unit_key=self.unit_key)
+            out = self._ask(q)   # RR-F-24: the asking path's belt
             if out.ok and out.answer is not None:
                 return out.answer.choice
         except Exception:  # noqa: BLE001 - confirmation never fatal
@@ -1984,9 +1984,15 @@ class CentralInvestigator:
         cx = Counterexample(
             strategy_kind=state.strategy.kind,
             failure_signals=[m for m in failure_messages if m],
-            attempt_no=len(self.unit_states),
+            attempt_no=state.revisions + 1,
             implicated_identities=implicated)
         revision = revise(self.graph, cx)
+        # RR-F-24: mirror the sibling revise (the SeatState path) —
+        # attempt_no counts THIS unit's revisions, and the revision
+        # itself increments the counter (len(unit_states) was the
+        # count of tracked UNITS: wrong from the first revision
+        # whenever >1 unit is under investigation, and never moved).
+        state.revisions += 1
         # C2: retain the signals for the NEXT question's state
         _sig_path = getattr(unit, "path", "") or ""
         if _sig_path:
