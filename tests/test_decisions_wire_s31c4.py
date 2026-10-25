@@ -102,3 +102,133 @@ def test_s31_c4_review_cached_holder_packet_flows_the_chokepoint():
     res2 = cached.ask_packet(pkt)
     assert [o.ok for o in res2.outcomes] == [True, True]
     assert cached.wire_calls == 2 and cached.cache_hits >= 2
+
+
+# ---------------------------------------------------------------------------
+# RR-F-15: the batch path bypassed the local guards (an unconfigured
+# client reached the transport with a "/systemone" url — ValueError
+# escaped), the stdlib transport built Request OUTSIDE its try, the
+# promised combined-budget check did not exist, and the chokepoint's
+# packet path hardcoded the session bucket with no budget enforcement.
+# ---------------------------------------------------------------------------
+
+def _rr_f15_stub(answers=("a", "a")):
+    calls = []
+    state = {"i": 0}
+
+    def transport(url, body, headers, timeout):
+        calls.append(url)
+        a = answers[min(state["i"], len(answers) - 1)]
+        state["i"] += 1
+        return {"answers": {name: {"choice": a}
+                            for name in _qnames(body)}}
+
+    return transport, calls
+
+
+def _qnames(body):
+    import json as _j
+    return list(_j.loads(body.decode("utf-8")).get("questions", {}))
+
+
+def test_rr_f15_unconfigured_batch_returns_none_not_crash():
+    """THE report's exact trace: base_url='' — ask_batch built
+    url='/systemone', Request raised ValueError, and the
+    except-TransportError missed it (pre-fix: CRASH)."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import DecisionQuestion, SystemOneClient
+
+    client = SystemOneClient(  # base_url='' -> ready False
+        SystemOneConfig(model="m"),
+        transport=lambda *a: (_ for _ in ()).throw(AssertionError(
+            "the transport must never be reached")))
+    qs = [DecisionQuestion(text=f"q{i}", options=["a", "b"])
+          for i in range(2)]
+    assert client.ask_batch(qs) is None
+
+
+def test_rr_f15_schemeless_url_fail_open_not_raise():
+    """The transport leg alone: a scheme-less base_url (ready=True)
+    — ask() returns the fail-open ERR_TRANSPORT outcome, never a
+    raised ValueError (pre-fix: Request's ValueError escaped _ask)."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import (
+        ERR_TRANSPORT, DecisionQuestion, SystemOneClient, stdlib_transport)
+
+    client = SystemOneClient(
+        SystemOneConfig(base_url="noscheme-host/v1", model="m"),
+        transport=stdlib_transport)
+    out = client.ask(DecisionQuestion(text="q", options=["a", "b"]))
+    assert out.ok is False and out.error == ERR_TRANSPORT
+
+
+def test_rr_f15_guard_violating_member_never_reaches_the_wire():
+    """An empty-options question in a batch: the batch falls back
+    (None) and the transport is NEVER called (pre-fix the wire body
+    was built and sent)."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import DecisionQuestion, SystemOneClient
+
+    transport, calls = _rr_f15_stub()
+    client = SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m"),
+        transport=transport)
+    qs = [DecisionQuestion(text="ok", options=["a", "b"]),
+          DecisionQuestion(text="bad", options=[])]
+    assert client.ask_batch(qs) is None
+    assert calls == []
+
+
+def test_rr_f15_combined_batch_budget_promise_now_real():
+    """The docstring's UNIMPLEMENTED promise: each member under
+    max_packet_chars does not bound the UNION — an oversize batch
+    declines to the fallback, transport never called (pre-fix: sent)."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import DecisionQuestion, SystemOneClient
+
+    transport, calls = _rr_f15_stub()
+    client = SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m",
+                        max_packet_chars=400),
+        transport=transport)
+    ctx = ["x" * 60 for _ in range(6)]     # under per-question limits
+    qs = [DecisionQuestion(text="q" + "y" * 60, options=["a", "b"],
+                           context=ctx) for _ in range(2)]
+    assert client.ask_batch(qs) is None
+    assert calls == []
+
+
+def test_rr_f15_chokepoint_packet_budget_and_unit_key():
+    """The chokepoint's packet path: the budget is ENFORCED (q1
+    wire-attempted, q2 abstained locally with zero wire) and the
+    unit_key ROUTES (a per-unit limit refuses q2 while the session
+    bucket stays generous — the hardcoded 'session' charged
+    everything to the shared pool)."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import (
+        CachedClient, DecisionQuestion, QuestionPacket, SystemOneClient)
+
+    transport, calls = _rr_f15_stub()
+    inner = SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m",
+                        budget_questions_per_unit=1,
+                        budget_questions_per_session=100),
+        transport=transport)
+    cc = CachedClient(inner)
+    qs = [DecisionQuestion(text=f"q{i}", options=["a", "b"],
+                           key=f"k{i}") for i in range(2)]
+    res = cc.ask_packet(QuestionPacket(
+        questions=qs, max_total_chars=10_000), unit_key="u1")
+    assert [o.ok for o in res.outcomes] == [True, False]
+    assert res.outcomes[1].error.startswith("budget:")
+    assert len(calls) == 1        # q2 refused BEFORE the wire
+    # the packet-budget law: a tiny max_total_chars abstains q2 with
+    # the dedicated error, zero wire
+    cc2 = CachedClient(SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m",
+                        budget_questions_per_unit=100),
+        transport=_rr_f15_stub()[0]))
+    res2 = cc2.ask_packet(QuestionPacket(
+        questions=qs, max_total_chars=qs[0].packet_chars() + 1))
+    assert res2.outcomes[0].ok is True
+    assert res2.outcomes[1].error == "packet_budget_exhausted"

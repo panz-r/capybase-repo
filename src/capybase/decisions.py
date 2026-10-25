@@ -152,14 +152,18 @@ Transport = Callable[[str, bytes, Mapping[str, str], float], dict]
 def stdlib_transport(url: str, body: bytes, headers: Mapping[str, str],
                      timeout: float) -> dict:
     """Default pure-stdlib transport (one attempt, no retries)."""
-    req = urllib.request.Request(url, data=body, headers=dict(headers),
-                                 method="POST")
     try:
+        # RR-F-15: the Request build is INSIDE the try — a scheme-less
+        # or relative url (a misconfigured base_url) raises ValueError
+        # ("unknown url type"), which must surface as TransportError
+        # (the fail-open law: ask() never raises), never escape.
+        req = urllib.request.Request(url, data=body, headers=dict(headers),
+                                     method="POST")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise TransportError(f"http_{exc.code}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise TransportError(f"connection: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise TransportError(f"non-json response: {exc}") from exc
@@ -388,7 +392,12 @@ class SystemOneClient:
         return outcome
 
     # --- internals -----------------------------------------------------
-    def _ask(self, question: DecisionQuestion) -> DecisionOutcome:
+    def _local_guard_refusal(
+            self, question: DecisionQuestion) -> DecisionOutcome | None:
+        """RR-F-15: the per-question LOCAL guards (readiness, claim
+        shape, choice option bounds, context bounds) — extracted so
+        _ask, ask_batch, and ask_packet apply the SAME refusals. The
+        size refusal stays separate (:meth:`_local_size_refusal`)."""
         if not self.ready:
             return DecisionOutcome(
                 ok=False, error=ERR_NOT_READY, question=question)
@@ -405,7 +414,8 @@ class SystemOneClient:
             if len(question.options) > self.config.max_options:
                 return DecisionOutcome(
                     ok=False, error=ERR_TOO_MANY_OPTIONS,
-                    error_detail=str(len(question.options)), question=question)
+                    error_detail=str(len(question.options)),
+                    question=question)
         else:
             return DecisionOutcome(
                 ok=False, error=ERR_KIND_UNSUPPORTED, question=question)
@@ -413,6 +423,12 @@ class SystemOneClient:
             return DecisionOutcome(
                 ok=False, error=ERR_TOO_MUCH_CONTEXT,
                 error_detail=str(len(question.context)), question=question)
+        return None
+
+    def _ask(self, question: DecisionQuestion) -> DecisionOutcome:
+        guard = self._local_guard_refusal(question)
+        if guard is not None:
+            return guard
         refusal = self._local_size_refusal(question)
         if refusal is not None:
             return refusal
@@ -529,6 +545,19 @@ class SystemOneClient:
             return None
         if any(q.kind == "claim" for q in questions):
             return None
+        # RR-F-15: the batch path applies the SAME local laws as the
+        # per-question path. An unconfigured client returns None (the
+        # caller's per-question fallback returns ERR_NOT_READY for
+        # each — and the transport never sees a "/systemone" url that
+        # would raise ValueError out of the batch). A guard-violating
+        # member (empty options, context overflow, unsupported kind)
+        # returns None too: the fallback gives each question its
+        # PRECISE refusal, and nothing reaches the wire.
+        if not self.ready:
+            return None
+        for q in questions:
+            if self._local_guard_refusal(q) is not None:
+                return None
         import json as _json_c4
 
         state_lines: list[str] = []
@@ -559,6 +588,13 @@ class SystemOneClient:
             "questions": qmap,
         }
         wire = _json_c4.dumps(body).encode("utf-8")
+        # RR-F-15: the docstring's promised combined-budget check —
+        # each member under max_packet_chars does NOT bound the UNION
+        # (contexts ride once, deduped, but grow with every question);
+        # an oversize batch falls back to per-question asks, where the
+        # packet budget abstains honestly.
+        if len(wire) > self.config.max_packet_chars:
+            return None
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -749,7 +785,8 @@ class CachedClient:
             self._cache[key] = out
         return out
 
-    def ask_packet(self, packet: "QuestionPacket") -> "PacketResult":
+    def ask_packet(self, packet: "QuestionPacket", *,
+                   unit_key: str = "session") -> "PacketResult":
         """S31-C4 review catch: the CHOKEPOINT's packet path. Every
         question passes through the cached, budgeted ``ask`` (the
         six-limit Budget, the cache, the circuit breaker, the ask-wall)
@@ -757,11 +794,30 @@ class CachedClient:
         holders. Without this override, a cached holder calling
         ask_packet raised AttributeError (and handing it the inner
         client would have bypassed the budget entirely on batched wire
-        calls)."""
-        return PacketResult(
-            packet=packet,
-            outcomes=[self.ask(q, unit_key="session")
-                      for q in packet.questions])
+        calls).
+
+        RR-F-15: ``unit_key`` routes the budget (the hardcoded session
+        bucket starved late forks from the shared pool), and the
+        packet budget is ENFORCED here — the inner client's abstain-
+        never-truncate law, counting WIRE-ATTEMPTED questions only
+        (cache hits and local refusals spend nothing, mirroring
+        ``ask``'s budget accounting)."""
+        results: list[DecisionOutcome] = []
+        spent = 0
+        for q in packet.questions:
+            need = q.packet_chars()
+            if spent + need > packet.max_total_chars:
+                results.append(DecisionOutcome(
+                    ok=False, error=ERR_PACKET_BUDGET_EXHAUSTED,
+                    error_detail=(f"{spent}+{need}>"
+                                  f"{packet.max_total_chars}"),
+                    question=q))
+                continue
+            out = self.ask(q, unit_key=unit_key)
+            if out.attempts > 0:
+                spent += need
+            results.append(out)
+        return PacketResult(packet=packet, outcomes=results)
 
 
 # --- M15-9: budgets, the four failure outcomes, the circuit breaker -------------
