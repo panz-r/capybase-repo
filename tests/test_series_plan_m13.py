@@ -108,3 +108,94 @@ def test_the_projection_freshness_contract():
     assert p.fresh("oid1") is True
     assert p.fresh("oid2") is False    # the tree moved — stale
     assert SeriesProjection().fresh("oid1") is False  # never anchored
+
+
+def _rename_stack(tmp):
+    """A rename-bearing stack: C1 adds a.py (foo+bar); C2 PURE-renames
+    a.py -> a2.py (content untouched); C3 adds b.py (bee); C4 renames
+    b.py -> b2.py WHILE adding `extra` (the rename+edit shape)."""
+    repo = Path(tempfile.mkdtemp(prefix="m13-ren36-", dir=str(tmp)))
+    repo.mkdir(exist_ok=True)
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "seed.txt").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "seed")
+    base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+
+    def _commit(msg, files):
+        for name, text in files.items():
+            p = repo / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+
+    _commit("C1 add foo+bar", {
+        "a.py": "def foo():\n    return 1\n\n\ndef bar():\n"
+                "    return 2\n"})
+    _git(repo, "mv", "a.py", "a2.py")
+    _commit("C2 pure rename", {})
+    _commit("C3 add b.py", {
+        "b.py": "def bee():\n    return 3\n\n\ndef boo():\n"
+                "    return 4\n\n\ndef baa():\n    return 5\n"})
+    _git(repo, "mv", "b.py", "b2.py")
+    (repo / "b2.py").write_text(
+        "def bee():\n    return 3\n\n\ndef boo():\n    return 4\n\n\n"
+        "def baa():\n    return 5\n\n\ndef extra():\n    return 6\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "C4 rename b.py -> b2.py + add extra")
+    return repo, base
+
+
+def test_the_renames_parent_query_uses_the_old_path(tmp_path):
+    """RR-F-36: a rename's symbol diff must query the parent at the
+    PRE-RENAME path. The new path never existed in {sha}^ — the failed
+    show fell back to empty and _symbol_diff("", new) marked EVERY
+    symbol in the renamed file as added (phantom DEPENDENT edges;
+    downstream symbol obligations for functions the commit never
+    touched)."""
+    from capybase.series_plan import (
+        build_downstream_map, file_region, symbol_region)
+
+    repo, base = _rename_stack(tmp_path)
+    plan = build_series_plan(repo, base, "HEAD")
+    by_subject = {c.subject: c for c in plan.commits}
+    shas = {s: c.sha for s, c in by_subject.items()}
+
+    # 1. a PURE rename is symbol-neutral: nothing added, nothing
+    #    removed (pre-fix: added_symbols[a2.py] == [bar, foo])
+    c2 = by_subject["C2 pure rename"]
+    assert c2.renames.get("a.py") == "a2.py"
+    assert "a2.py" not in c2.added_symbols
+    assert "a2.py" not in c2.removed_symbols
+    # ...and it mints NO dependency on the commit that added those
+    # symbols (pre-fix: DEPENDENT via the phantom symbols: edge)
+    d = plan.dependency(shas["C2 pure rename"], shas["C1 add foo+bar"])
+    assert d.kind == NO_KNOWN_DEPENDENCY, d.evidence
+
+    # 2. a rename WITH an edit diffs the parent's true content: only
+    #    the genuinely-added symbol appears (pre-fix: every symbol)
+    c4 = by_subject["C4 rename b.py -> b2.py + add extra"]
+    assert c4.added_symbols.get("b2.py") == ["extra"]
+    assert "b2.py" not in c4.removed_symbols  # bee carried, not removed
+
+    # 3. the spurious-SENSITIVE shape: a window whose FIRST commit is
+    #    the pure rename (the range starts at C1's sha, so the rename
+    #    leads the plan) — the file obligation is real, but NO symbol
+    #    obligations may sprout for pre-existing functions
+    #    (pre-fix: symbol_region("a2.py", "foo") seeded -> SENSITIVE)
+    plan2 = build_series_plan(repo, shas["C1 add foo+bar"], "HEAD")
+    m0 = build_downstream_map(plan2, 0)
+    assert file_region("a2.py") in m0.regions
+    assert symbol_region("a2.py", "foo") not in m0.regions
+    assert symbol_region("a2.py", "bar") not in m0.regions
+
+    # 4. no-regression: with the add BEFORE the rename in-window, the
+    #    rename-move still carries the obligations to the new path
+    m1 = build_downstream_map(plan, 1)
+    assert symbol_region("a2.py", "foo") in m1.regions
+    assert symbol_region("a2.py", "bar") in m1.regions

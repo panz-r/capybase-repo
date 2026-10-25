@@ -153,11 +153,17 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
             else:
                 cf.extraction = UNKNOWN
         # symbol diffs per changed file
+        rev_renames = {new: old for old, new in cf.renames.items()}
         for f in cf.files:
             lang = _detect_language(f)
             if not lang:
                 continue
-            old = _git(repo, "show", f"{sha}^:{f}")
+            # RR-F-36: a renamed file's parent version lives at the
+            # PRE-RENAME path — querying {sha}^ at the new path fails
+            # (exit 128, empty stdout) and the diff-against-empty marks
+            # every symbol in the file as ADDED.
+            parent_path = rev_renames.get(f, f)
+            old = _git(repo, "show", f"{sha}^:{parent_path}")
             new = _git(repo, "show", f"{sha}:{f}")
             if new.returncode != 0 and old.returncode != 0:
                 continue  # a pure add/delete — the rename/file set says it
