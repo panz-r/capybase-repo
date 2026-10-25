@@ -217,3 +217,83 @@ def test_no_candidates_never_asks_an_empty_options_screen(repo):
     assert "retrieval action" in (
         transport.questions[0].get("questions", {}).get("q", {}).get(
             "instructions", ""))
+
+
+def test_rr_f12_none_rejects_only_the_shown_slice(repo):
+    """RR-F-12: the screen shows the first 12 candidates and INSTRUCTS
+    'answer NONE if the evolved form is not among them' — but the NONE
+    branch rejected ALL N (the unshown tail too, forever: `seen` blocked
+    re-surfacing). The tail now advances to the NEXT slice: round 2
+    screens candidates 13-14 and picks the true one from there."""
+    from capybase.investigation import Correspondence as C
+    initial = [C(symbol="Transform", repo_path=f"src/f{i}.cpp", line=i + 1,
+                 line_text=f"void F{i}::Transform();",
+                 chosen_by="deterministic") for i in range(14)]
+
+    class SliceAware(ScriptedTransport):
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode("utf-8"))
+            self.questions.append(q)
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
+                opts = list(_q1.get("criteria", {}))
+                if any("src/f12.cpp" in o for o in opts):
+                    return {"choice": next(
+                        o for o in opts if "src/f12.cpp" in o)}
+                return {"choice": NONE_OF_THE_ABOVE}   # slice 1: NONE
+            return {"choice": list(
+                _q1.get("criteria", {}))[0]}            # any strategy
+
+    t = SliceAware([])
+    loop = InvestigationLoop(_client(t), SearchExpander(repo))
+    res = loop.investigate("Transform", initial,
+                           subject_path="src/old/factory.cpp")
+    screens = [q for q in t.questions
+               if "evolved form" in
+               (q.get("questions", {}).get("q", {})
+                .get("instructions", ""))]
+    assert len(screens) >= 2, "the unshown tail must get its own screen"
+    assert not any("src/f13.cpp" in o for o in screens[0]["questions"]
+                   ["q"]["criteria"]), "slice 1 shows only the first 12"
+    assert any("src/f12.cpp" in o for o in screens[1]["questions"]
+               ["q"]["criteria"]), "slice 2 shows the tail"
+    assert len(res.correspondences) == 1
+    assert res.correspondences[0].repo_path == "src/f12.cpp"
+
+
+def test_rr_f12_none_line_anchors_do_not_resurface(repo):
+    """RR-F-12: the seen-set test used the RAW anchor line (None when
+    unset) while adds stored `line or 1` — a None-line anchor re-surfaced
+    every round. Normalized on both sides now: an anchor whose path+1 is
+    already seen is filtered."""
+    from types import SimpleNamespace as NS
+    from capybase.investigation import Correspondence as C
+
+    class StubExpander:
+        def expand(self, strategy, symbol):
+            hit = NS(anchor=NS(repo_path="src/old/factory.cpp", line=None,
+                               symbol="OptimizerPass"),
+                     line_text="void OptimizerPass::Transform(Token &t) {")
+            return NS(hits=[hit])
+
+    class Once(ScriptedTransport):
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode("utf-8"))
+            self.questions.append(q)
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
+                return {"choice": NONE_OF_THE_ABOVE}
+            return {"choice": list(_q1.get("criteria", {}))[0]}
+
+    initial = [C(symbol="Transform", repo_path="src/old/factory.cpp",
+                 line=1, line_text="x", chosen_by="deterministic")]
+    loop = InvestigationLoop(_client(Once([])), StubExpander())
+    res = loop.investigate("Transform", initial,
+                           subject_path="src/old/factory.cpp")
+    # the None-line anchor on the ALREADY-SEEN (path, 1) is filtered —
+    # pre-fix it surfaced as a fresh candidate
+    assert any("surfaced 0 new" in n for n in res.notes), res.notes
+    assert not any(getattr(c, "strategy", None)
+                   for c in res.correspondences)

@@ -1372,3 +1372,25 @@ def test_rr_f10_the_guard_uses_the_conservative_estimate():
     out = SharedBuilderCore.attach_brief_advisory(
         base, brief, token_budget=130)
     assert out == base
+
+
+def test_rr_f12_file_brief_cache_discipline(repo):
+    """RR-F-12: brief_for_file cached EMPTY declines forever (a later
+    seed could never re-ask) and revise never invalidated the file
+    briefs (a pre-refutation brief served forever)."""
+    journal = _Journal()
+    inv = CentralInvestigator(str(repo), None, journal=journal)
+    assert inv.brief_for_file("src/nowhere.cpp") == ""
+    assert "src/nowhere.cpp" not in inv._file_briefs, (
+        "an empty decline must not be cached")
+    # the revise invalidation: a real state, a stale file brief, then a
+    # refuting counterexample clears the file cache
+    transport = PickMoved()
+    inv2 = CentralInvestigator(str(repo), _client(transport),
+                               journal=_Journal())
+    inv2.brief_for(_unit("u1"))
+    inv2._file_briefs["src/old/factory.cpp"] = "STALE PRE-REFUTATION"
+    inv2.revise(_unit("u1"),
+                ["error: 'OptimizerPass::Transform' undeclared here"],
+                step=4)
+    assert "src/old/factory.cpp" not in inv2._file_briefs

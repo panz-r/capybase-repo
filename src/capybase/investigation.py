@@ -344,7 +344,8 @@ class InvestigationLoop:
                     ) -> InvestigationResult:
         res = InvestigationResult()
         candidates = list(initial)
-        seen: set[tuple[str, int]] = {(c.repo_path, c.line) for c in initial}
+        seen: set[tuple[str, int]] = {(c.repo_path, c.line or 1)
+                                 for c in initial}
         tried: list[str] = []
         rejected: list[str] = []
         context = list(context_lines or [])
@@ -376,16 +377,32 @@ class InvestigationLoop:
             # question is a protocol error that would masquerade as a
             # decision failure and wrongly abandon guidance).
             if self._decide and candidates:
+                # RR-F-12: the SAME order the screen displays (vendored
+                # last) — the old unsorted list's rejected keys could
+                # diverge from the displayed ones, and the NONE branch
+                # rejected ALL N candidates including the tail the screen
+                # NEVER displayed (the question literally instructs
+                # 'answer NONE if the evolved form is not among them').
+                candidates = sorted(
+                    candidates, key=lambda c: _is_vendored(c.repo_path))
                 out = self._ask(self._screen_question(symbol, candidates,
                                                       context))
                 if out.ok and out.answer is not None:
                     res.decisions_ok += 1
-                    texts = [f"{c.repo_path}:{c.line}"
-                             for c in candidates]
+                    shown = candidates[:self.SCREEN_OPTION_CAP]
+                    unshown = candidates[self.SCREEN_OPTION_CAP:]
+                    texts = [f"{c.repo_path}:{c.line}" for c in shown]
                     if out.answer.choice == NONE_OF_THE_ABOVE:
                         res.notes.append(
                             f"round {round_no}: NONE_MATCH (not termination)")
                         rejected.extend(texts)
+                        if unshown:
+                            # RR-F-12: the unshown tail is NOT rejected —
+                            # the screen never offered it. Screen the next
+                            # slice before any expansion strategy spends
+                            # an ask on new candidates.
+                            candidates = unshown
+                            continue
                     elif (out.answer.choice
                           == VERDICT_INSUFFICIENT_EVIDENCE):
                         # cannot decide is NOT a rejection — the
@@ -395,7 +412,7 @@ class InvestigationLoop:
                             "(no candidate rejected)")
                     else:
                         if out.answer.choice in texts:
-                            chosen = candidates[
+                            chosen = shown[
                                 texts.index(out.answer.choice)]
                             chosen.chosen_by = DECISION
                             chosen.round_no = round_no
@@ -493,7 +510,8 @@ class InvestigationLoop:
                                   strategy=strategy, round_no=round_no,
                                   evolved_symbol=h.anchor.symbol)
                    for h in expansion.hits
-                   if (h.anchor.repo_path, h.anchor.line) not in seen]
+                   if (h.anchor.repo_path, h.anchor.line or 1)
+                   not in seen]
             for c in new:
                 seen.add((c.repo_path, c.line))
             res.notes.append(
@@ -530,7 +548,8 @@ class InvestigationLoop:
                                   round_no=round_no,
                                   evolved_symbol=h.anchor.symbol)
                    for h in expansion.hits
-                   if (h.anchor.repo_path, h.anchor.line) not in seen]
+                   if (h.anchor.repo_path, h.anchor.line or 1)
+                   not in seen]
             for c in new:
                 seen.add((c.repo_path, c.line))
                 res.correspondences.append(c)
@@ -1927,7 +1946,11 @@ class CentralInvestigator:
             if queued:
                 holder = _SyntheticSeedUnit(path)
                 brief = self.brief_for(holder, step=step)
-        self._file_briefs[path] = brief
+        # RR-F-12: cache NON-EMPTY briefs only — an empty decline
+        # (no seed in scope yet, no queue entry) was cached forever
+        # and later seeds never re-asked.
+        if brief:
+            self._file_briefs[path] = brief
         if self.journal is not None and brief:
             try:
                 self.journal.emit("semantic_investigation", {
@@ -1951,6 +1974,10 @@ class CentralInvestigator:
         from capybase.repair_strategy import render_brief, revise_strategy
         from capybase.revision import (
             Counterexample, claims_for_strategy, revise)
+        # RR-F-12: the file-level briefs are DERIVED from the graph this
+        # revision just changed — a cached pre-refutation brief served
+        # forever otherwise.
+        self._file_briefs.clear()
         implicated = claims_for_strategy(state.strategy, self.graph)
         if not implicated:
             return None
