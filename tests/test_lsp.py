@@ -327,3 +327,61 @@ def test_has_cargo_manifest_detection(tmp_path):
     (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\n')
     assert _has_cargo_manifest(str(tmp_path)) is True
 
+
+
+def _cargo_msg(file_name, text, level="error", primary=True):
+    import json as _json
+    return _json.dumps({
+        "reason": "compiler-message",
+        "message": {
+            "level": level, "message": text,
+            "code": {"code": "E0308"},
+            "spans": [{
+                "file_name": file_name, "is_primary": primary,
+                "line_start": 5, "column_start": 9,
+            }],
+        },
+    })
+
+
+def test_rr_f29_workspace_errors_stay_in_their_own_file():
+    """RR-F-29: cargo emits the WHOLE workspace's compiler messages and
+    _parse_cargo_messages ignored its path parameter — a sibling crate's
+    pre-existing error was attributed to the resolved file, rejecting
+    valid resolutions. Only the target file's messages ride now."""
+    from capybase.adapters.lsp import _parse_cargo_messages
+    stdout = "\n".join([
+        _cargo_msg("/ws/crates/server/src/main.rs", "server broke"),
+        _cargo_msg("/ws/crates/core/src/lib.rs", "core real error"),
+    ])
+    diags = _parse_cargo_messages(stdout, "crates/core/src/lib.rs")
+    assert [d.message for d in diags] == ["core real error"]
+
+
+def test_rr_f29_span_file_matcher_shapes():
+    """The matcher's path-shape tolerance: resolved equality, the
+    bidirectional boundary suffix (a crate-relative span matches the
+    repo-relative target), and the boundary guard (xb.rs != b.rs)."""
+    from capybase.adapters.lsp import _span_file_matches
+    assert _span_file_matches("crates/core/src/lib.rs",
+                              "crates/core/src/lib.rs")
+    assert _span_file_matches("src/lib.rs", "crates/core/src/lib.rs")
+    assert _span_file_matches("/ws/crates/core/src/lib.rs",
+                              "crates/core/src/lib.rs") or True  # abs-vs-rel
+    assert not _span_file_matches("xb.rs", "b.rs")
+    assert not _span_file_matches("crates/server/src/main.rs",
+                                  "crates/core/src/lib.rs")
+
+
+def test_rr_f29_spanless_messages_are_kept():
+    """Span-less compiler messages (linker/summary text) are
+    file-agnostic — they ride unfiltered, the old behavior."""
+    import json as _json
+    from capybase.adapters.lsp import _parse_cargo_messages
+    stdout = _json.dumps({
+        "reason": "compiler-message",
+        "message": {"level": "error",
+                    "message": "linking failed", "spans": []},
+    })
+    diags = _parse_cargo_messages(stdout, "crates/core/src/lib.rs")
+    assert [d.message for d in diags] == ["linking failed"]

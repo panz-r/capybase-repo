@@ -249,12 +249,41 @@ class RustAnalyzerRunner:
         return Diagnostics(checked=True, tool="rust-analyzer", diagnostics=diags)
 
 
+def _span_file_matches(span_file: str, target: str) -> bool:
+    """True when cargo's span file names the SAME file as ``target``.
+
+    cargo's ``file_name`` varies by invocation — absolute, workspace-
+    relative, or crate-relative — while the caller's ``path`` is
+    repo-relative. Compare resolved paths first, then bounded suffixes
+    (a separator boundary, so ``xb.rs`` never matches ``b.rs``; the
+    bidirectional suffix also matches a crate-relative span against the
+    repo-relative target).
+    """
+    if not span_file or not target:
+        return False
+    try:
+        if Path(span_file).resolve() == Path(target).resolve():
+            return True
+    except (OSError, ValueError):
+        pass
+    sf = span_file.replace("\\", "/").rstrip("/")
+    tf = target.replace("\\", "/").rstrip("/")
+    return sf == tf or sf.endswith("/" + tf) or tf.endswith("/" + sf)
+
+
 def _parse_cargo_messages(stdout: str, path: str) -> list[Diagnostic]:
     """Parse cargo's ``--message-format=json`` lines into diagnostics.
 
     cargo emits one JSON object per line; compiler messages have
     ``reason: "compiler-message"`` with a nested ``message`` containing
     ``level``, ``message``, and ``spans`` (with file/line info).
+
+    RR-F-29: only THIS file's compiler messages ride — cargo emits the
+    whole workspace's build output, and a sibling crate's pre-existing
+    error attributed to the resolved file rejected valid resolutions
+    (the multi-crate shape: resolve crates/core, cargo reports
+    crates/server's break, core's candidate dies). Span-less messages
+    (linker/summary text) are file-agnostic and kept.
     """
     diags: list[Diagnostic] = []
     for line in stdout.splitlines():
@@ -269,6 +298,20 @@ def _parse_cargo_messages(stdout: str, path: str) -> list[Diagnostic]:
             continue
         inner = msg.get("message", {})
         spans = inner.get("spans", [])
+        # RR-F-29: only THIS file's compiler messages — cargo emits the
+        # whole workspace's build output, and a sibling crate's
+        # pre-existing error attributed to the resolved file rejected
+        # valid resolutions (the multi-crate shape: resolve crates/core,
+        # cargo reports crates/server's break, core's candidate dies).
+        # Filter only messages whose spans NAME files and none match
+        # (span-less text — linker/summary — is file-agnostic and kept,
+        # as are spans carrying no file evidence at all).
+        if path:
+            named = [sp.get("file_name", "") for sp in spans
+                     if sp.get("file_name")]
+            if named and not any(
+                    _span_file_matches(f, path) for f in named):
+                continue
         line_no = 0
         col = 0
         # Prefer the primary span.
