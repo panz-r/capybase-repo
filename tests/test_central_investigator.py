@@ -1344,3 +1344,31 @@ def test_rr_f09_symbol_scoped_wiring():
     i_arity = csrc.index("_arity_claims(symbol, chosen)")
     i_ret = csrc.index("return", i_arity)
     assert i_arity < i_ret, "the arity claims run BEFORE the early return"
+
+
+def test_rr_f10_budget_zero_is_uncapped_not_never():
+    """RR-F-10: fits' own convention — budget 0 means UNCAPPED — but the
+    advisory's private '//4 > budget' check had no zero guard, so a
+    context_window == 0 config dropped the brief 100% of the time in
+    both hand-built sites (the merge window and the micro-patch)."""
+    from capybase.context_builder import SharedBuilderCore
+    base = "x" * 400
+    out = SharedBuilderCore.attach_brief_advisory(
+        base, "OBJECTIVE: adapt uses of Transform", token_budget=0)
+    assert "SEMANTIC INVESTIGATION BRIEF (advisory" in out
+
+
+def test_rr_f10_the_guard_uses_the_conservative_estimate():
+    """RR-F-10's second half: the //4 underestimator (s27-83's removed
+    arithmetic) let prompt+block exceed the budget by up to a third —
+    the guard now uses estimate_tokens' //3 via fits. A combined prompt
+    whose //4 fits but //3 does not must DROP."""
+    from capybase.context_builder import SharedBuilderCore
+    base = "y" * 400
+    brief = "OBJECTIVE: adapt uses of Transform"
+    # combined length ~480 chars: //4 = 120 <= 130 (the old check
+    # attached — the overflow window), //3 = 160 > 130 (drops)
+    assert (len(base) + 70 + len(brief)) // 4 <= 130
+    out = SharedBuilderCore.attach_brief_advisory(
+        base, brief, token_budget=130)
+    assert out == base

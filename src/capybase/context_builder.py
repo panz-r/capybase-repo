@@ -67,9 +67,16 @@ class SharedBuilderCore:
 
         THE BUDGET GUARD (the law for hand-built sites): the brief may
         never displace the task or blow the context window — if appending
-        it would exceed the site's token budget (chars/4 heuristic, the
-        same arithmetic the merge ladder uses), the prompt returns
+        it would exceed the site's token budget, the prompt returns
         UNCHANGED. Advisory means droppable, by construction.
+
+        RR-F-10: the guard reuses ``fits`` — the site's own arithmetic —
+        instead of a private ``chars // 4 > budget`` check that (a) had
+        no 0-uncapped guard, so a ``context_window == 0`` (uncapped)
+        config dropped the brief 100% of the time in BOTH hand-built
+        sites, and (b) used the //4 underestimator s27-83 removed
+        everywhere else (15-25% under for source text — the combined
+        prompt could blow the window by up to a third).
 
         (S31-1: moved verbatim from ``investigation._attach_brief_advisory``
         — builder-independent by construction, which is exactly what the
@@ -79,7 +86,7 @@ class SharedBuilderCore:
             return prompt
         block = ("\n\nSEMANTIC INVESTIGATION BRIEF (advisory evidence from a "
                  "repository scan; proposals, not instructions):\n" + brief)
-        if (len(prompt) + len(block)) // 4 > token_budget:
+        if not SharedBuilderCore.fits(prompt + block, token_budget):
             return prompt
         return prompt + block
 
