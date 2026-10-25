@@ -468,13 +468,18 @@ def test_exact_reuse_record_then_replay_loop(repo: Path):
     assert reuse_events, (
         "expected the identical-shape conflict to be reused via exact_history_reuse"
     )
-    # S30-139 (the flag law): the comment pass is ALWAYS-ON — a
-    # reused buffer with a live comment gets exactly its ONE
-    # reconciliation call; ZERO CODE-resolution calls remain the
-    # assertion's subject.
-    assert client2.calls == 1, (
-        f"expected only the comment pass call when reuse hit; "
-        f"got {client2.calls}"
+    # S30-139 (the flag law) as tightened by RR-F-27: the comment pass
+    # is ALWAYS-ON, but a comment needing NO reconciliation makes NO
+    # model call — this fixture's `# stable` comment is identical
+    # across all four versions, and pre-fix it flooded the frontier
+    # purely because the ledger was built from hunk-slice sides beside
+    # the whole-file base (every comment outside hunk 0
+    # "lineage-differed"). The wasted reconciliation call was the
+    # pinned behavior; the honest contract is ZERO. ZERO
+    # CODE-resolution calls remain the assertion's subject either way.
+    assert client2.calls == 0, (
+        f"expected no calls when reuse hit and no comment needs "
+        f"reconciliation; got {client2.calls}"
     )
 
 

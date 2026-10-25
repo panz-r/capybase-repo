@@ -13,6 +13,8 @@ editor needs for deterministic plan application.
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -381,7 +383,13 @@ def select_comment_frontier_with_fast_paths(
         # Fast path 2: attached-node-deleted didn't apply. Check whether the
         # lineage genuinely needs reconciliation.
         differs = _lineage_differs(entries)
-        overlaps = any(_overlaps_conflict(e) for e in entries)
+        # RR-F-27: overlap is judged on the RESOLVED entries ONLY —
+        # base/current/replayed entry spans live in their OWN texts'
+        # coordinate spaces, and comparing them against ranges in the
+        # resolved buffer is a cross-space coincidence at best.
+        overlaps = any(
+            _overlaps_conflict(e) for e in entries
+            if e.version == "resolved")
         if not differs and not overlaps:
             # Fast path 3: both-unchanged → keep verbatim (exclude).
             continue
@@ -462,14 +470,51 @@ def _executable_tokens(text: str, lang: str | None) -> str:
     Used for the hard invariant: after applying a CommentPlan, the executable
     token stream must be IDENTICAL to the frozen code. If it differs, the plan
     corrupted the code → revert.
+
+    RR-F-27: ``pass`` is blanked too (Python's own no-op statement) —
+    the sanctioned empty-suite repair (a sole-statement docstring
+    delete splicing ``pass`` where blanking would leave an
+    IndentationError) must not trip the invariant, and a bare ``pass``
+    token is the one insertion no comment-formatted edit can smuggle
+    (every other plan output is comment-wrapped by _format_comment).
     """
     from capybase.adapters.string_lexer import blank_strings_and_comments
     blanked = blank_strings_and_comments(text, lang)
+    if (lang or "").lower() in ("python", "py"):
+        blanked = re.sub(r"\bpass\b", " ", blanked)
     return " ".join(blanked.replace("_", " ").split())
 
 
 class ApplyError(Exception):
     """The comment plan could not be applied safely (executable code changed)."""
+
+
+def _python_delete_pass_guard(
+        resolved_text: str, entry: "LedgerEntry") -> "str | None":
+    """RR-F-27: the would-empty-suite replacement for a Python delete.
+
+    Fires when the comment is a SOLE STATEMENT of its suite — it begins
+    its line (only indentation before it) and the next non-blank line
+    after the region dedents to the comment's indent or beyond (or the
+    file ends): blanking it leaves the suite empty (IndentationError).
+    Returns ``indent + "pass"``, or None when the suite keeps content.
+    """
+    line_start = resolved_text.rfind("\n", 0, entry.start) + 1
+    before = resolved_text[line_start:entry.start]
+    if before.strip():
+        return None            # mid-line — not a sole statement
+    indent = before[: len(before) - len(before.lstrip(" \t"))]
+    tail = resolved_text[entry.end:]
+    for raw in tail.split("\n"):
+        if not raw.strip():
+            continue
+        line_indent = raw[: len(raw) - len(raw.lstrip(" \t"))]
+        if len(line_indent) >= len(indent):
+            return None        # same level or deeper — the suite keeps it
+        break                  # a strict dedent — the suite would be empty
+    # the entry span starts AFTER the indentation (src[:start] keeps
+    # it) — the replacement is the bare statement
+    return "pass"
 
 
 def _format_comment(new_text: str, orig: str, lang: str) -> str:
@@ -491,28 +536,57 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
     (rare). The executable-token invariant in :func:`apply_comment_plan` is the
     safety net — if the formatting mangles the comment into something that
     changes the token stream, the invariant catches it and the plan is rejected.
+
+    RR-F-27: the model's text is DE-PREFIXED first — a rewrite that
+    already carries its comment syntax (``// calculate`` from an
+    over-literal model) used to double (``// // calculate``). The
+    strip is STYLE-CONDITIONAL (detected from the original): a
+    leading ``#`` inside a docstring or block comment is CONTENT, not
+    syntax — only the original's own prefix class strips, and a
+    JSDoc body's leading ``*`` lines de-star before the branch
+    re-adds them.
     """
+    new_text = new_text.strip()
     stripped_orig = orig.lstrip()
+
+    def _strip_line_prefixes(text: str, prefixes: tuple) -> str:
+        out = []
+        for ln in text.split("\n"):
+            ln = ln.strip()
+            for p in prefixes:
+                while ln.startswith(p):
+                    ln = ln[len(p):].lstrip()
+            out.append(ln)
+        return "\n".join(out)
+
+    def _strip_enclosing(text: str, open_d: str, close_d: str) -> str:
+        if (text.startswith(open_d) and text.endswith(close_d)
+                and len(text) >= len(open_d) + len(close_d)):
+            return text[len(open_d):len(text) - len(close_d)].strip()
+        return text
+
     # JSDoc: /** ... */ (must check BEFORE /* since /** startswith /*).
     if stripped_orig.startswith("/**"):
-        lines = new_text.split("\n")
+        body = _strip_line_prefixes(new_text, ("*",))
+        lines = body.split("\n")
         if len(lines) == 1:
-            return f"/** {new_text} */"
-        body = "\n".join(f" * {ln}" for ln in lines)
-        return f"/**\n{body}\n */"
+            return f"/** {body} */"
+        return "/**\n" + "\n".join(f" * {ln}" for ln in lines) + "\n */"
     # Block comment: /* ... */
     if stripped_orig.startswith("/*"):
-        return f"/* {new_text} */"
+        return "/* " + _strip_enclosing(new_text, "/*", "*/") + " */"
     # Python docstring: """ or '''
     if stripped_orig.startswith('"""') or stripped_orig.startswith("'''"):
         quote = stripped_orig[:3]
-        return f"{quote}{new_text}{quote}"
+        return quote + _strip_enclosing(new_text, quote, quote) + quote
     # Line comment: // (check before # — some adapters use both)
     if stripped_orig.startswith("//"):
-        return "// " + new_text.replace("\n", "\n// ")
+        return "// " + _strip_line_prefixes(
+            new_text, ("//",)).replace("\n", "\n// ")
     # Line comment: #
     if stripped_orig.startswith("#"):
-        return "# " + new_text.replace("\n", "\n# ")
+        return "# " + _strip_line_prefixes(
+            new_text, ("#",)).replace("\n", "\n# ")
     # Fallback: bare replacement (rare — the invariant will catch any damage).
     return new_text
 
@@ -575,11 +649,24 @@ def apply_comment_plan(
                             _region_lines))
             continue
         if action.operation == "delete":
+            seg = resolved_text[entry.start:entry.end]
             # Blank the comment region (replace with spaces, preserve newlines).
             replacement = "\n".join(
                 " " * len(line) if line.strip() else line
-                for line in resolved_text[entry.start:entry.end].split("\n")
+                for line in seg.split("\n")
             )
+            # RR-F-27: a PYTHON deletion that would leave the enclosing
+            # suite EMPTY (the comment was a sole-statement docstring —
+            # the next non-blank line dedents past it, or EOF) splices
+            # `pass` at the comment's indentation. Plain blanking yields
+            # `def f():\n    <spaces>` — IndentationError — and the
+            # executable-token invariant is blind to it BY DESIGN (it
+            # blanks strings in both streams). The FU-S31F.4 cap bounds
+            # only regions >40 lines; small docstrings land here.
+            if lang in ("python", "py"):
+                _pass = _python_delete_pass_guard(resolved_text, entry)
+                if _pass is not None:
+                    replacement = _pass
             edits.append((entry.start, entry.end, replacement))
         elif action.operation in ("rewrite", "move", "merge"):
             # Replace the comment content with the new text, preserving the

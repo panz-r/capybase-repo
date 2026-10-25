@@ -21362,11 +21362,32 @@ attach_brief_advisory(prompt, _brief, _budget)
         if not units:
             return None
         unit = units[0]
+        # RR-F-27: the ledger needs WHOLE-FILE texts and ENTITIES.
+        # The old call passed units[0]'s hunk-slice current/replayed
+        # beside the whole-file base: every anchor came out "" (Fast
+        # Path 1 dead by the module's own design note) and every
+        # comment outside hunk 0 lineage-differed (its current/
+        # replayed sightings live in OTHER hunks' slices) — the whole
+        # file's untouched comments flooded the LLM frontier.
         base_text = unit.base.text or ""
-        current_text = unit.current.text or ""
-        replayed_text = unit.replayed.text or ""
+        current_text = _marker_side_text(original, "current") or ""
+        replayed_text = _marker_side_text(original, "replayed") or ""
+        _ents: dict[str, list | None] = {}
+        try:
+            from capybase.adapters import structural
+            if structural.is_available(lang):
+                for _n, _t in (("base", base_text), ("current", current_text),
+                               ("replayed", replayed_text),
+                               ("resolved", buffer)):
+                    _ents[_n] = structural.enumerate_entities(_t, lang)
+        except Exception:  # noqa: BLE001 — entities are advisory
+            _ents = {}
         ledger = build_comment_ledger(
             base_text, current_text, replayed_text, buffer, lang,
+            base_entities=_ents.get("base"),
+            current_entities=_ents.get("current"),
+            replayed_entities=_ents.get("replayed"),
+            resolved_entities=_ents.get("resolved"),
         )
         conflict_byte_ranges = self._conflict_byte_ranges(units, buffer)
         frontier_result = select_comment_frontier_with_fast_paths(
@@ -21375,14 +21396,19 @@ attach_brief_advisory(prompt, _brief, _budget)
         frontier = frontier_result.entries
         if frontier_result.fast_path_actions:
             try:
-                buffer = apply_comment_plan(
+                # FU-S31F.4's THIRD apply site (missed when the return
+                # grew the skipped list; dormant while Fast Path 1 was
+                # dead for want of entity anchors — RR-F-27's ledger
+                # wiring made it live and exposed the missed unpack).
+                buffer, _fp_skipped = apply_comment_plan(
                     buffer, frontier_result.entries,
                     CommentPlan(actions=frontier_result.fast_path_actions), lang,
                 )
                 self.journal.emit(
                     "comment_fast_path_applied",
                     {"actions": len(frontier_result.fast_path_actions),
-                     "operations": [a.operation for a in frontier_result.fast_path_actions]},
+                     "operations": [a.operation for a in frontier_result.fast_path_actions],
+                     "skipped": len(_fp_skipped)},
                     step_index=self.step, path=path,
                 )
             except Exception:  # noqa: BLE001 — fast-path failure is advisory

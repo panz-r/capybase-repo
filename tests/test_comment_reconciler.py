@@ -954,3 +954,110 @@ def test_report_counts_what_actually_happened():
     clean = render_reconciliation_report(plan=plan, succeeded=True, attempts=1)
     assert "Skipped" not in clean
     assert "Deleted: 1" in clean
+
+
+# ---------------------------------------------------------------------------
+# RR-F-27 (the residual legs): the ledger's dead fast path (no entities,
+# hunk-slice sides), the cross-space overlap check, the small-docstring
+# delete leaving IndentationError-empty suites, and the prefix doubling.
+# ---------------------------------------------------------------------------
+
+def test_rr_f27_sole_docstring_delete_splices_pass():
+    """Deleting a docstring that is the suite's ONLY statement yields
+    `pass` at its indent — plain blanking left `def f():\\n    <spaces>`
+    (IndentationError) and the executable-token invariant is blind to
+    it BY DESIGN (strings blank in both streams)."""
+    from capybase.comment_reconciler import (
+        CommentAction, CommentPlan, apply_comment_plan, build_comment_ledger)
+
+    src = 'def helper():\n    """Obsolete docstring."""\n'
+    ledger = build_comment_ledger(src, src, src, src, "python")
+    entry = next(e for e in ledger if e.version == "resolved")
+    result, _ = apply_comment_plan(
+        src, ledger, CommentPlan(actions=[CommentAction(
+            lineage_id=entry.lineage_id, operation="delete",
+            reason_code="STALE", confidence=1.0)]), "python")
+    assert result == "def helper():\n    pass\n"
+
+
+def test_rr_f27_docstring_with_body_blanks_normally():
+    """The negative: a docstring followed by real code in the SAME
+    suite blanks normally (the body keeps content — no pass needed)."""
+    from capybase.comment_reconciler import (
+        CommentAction, CommentPlan, apply_comment_plan, build_comment_ledger)
+
+    src = 'def helper():\n    """Obsolete."""\n    return 1\n'
+    ledger = build_comment_ledger(src, src, src, src, "python")
+    entry = next(e for e in ledger if e.version == "resolved")
+    result, _ = apply_comment_plan(
+        src, ledger, CommentPlan(actions=[CommentAction(
+            lineage_id=entry.lineage_id, operation="delete",
+            reason_code="STALE", confidence=1.0)]), "python")
+    assert "pass" not in result
+    assert "return 1" in result
+
+
+def test_rr_f27_format_comment_strips_existing_prefix():
+    """The model's text is de-prefixed before wrapping — `// calculate`
+    stays `// calculate` (was `// // calculate`); same for #, /* */,
+    triple quotes, and per-line prefixes on multi-line texts."""
+    from capybase.comment_reconciler import _format_comment
+
+    assert _format_comment("// calculate", "// old", "rust") == "// calculate"
+    assert _format_comment("# note", "# old", "python") == "# note"
+    assert _format_comment("/* keep */", "/* old */", "c") == "/* keep */"
+    assert _format_comment('"""doc"""', '"""old"""', "python") == '"""doc"""'
+    assert _format_comment("// a\n// b", "// old", "rust") == "// a\n// b"
+    assert _format_comment("plain text", "// old", "rust") == "// plain text"
+
+
+def test_rr_f27_overlap_judged_on_resolved_entries_only():
+    """A lineage whose BASE entry numerically overlaps a conflict range
+    in the resolved buffer's coordinates but whose RESOLVED entry does
+    not overlap: cross-space coincidence, NOT a frontier signal
+    (pre-fix: the base entry's foreign-space span forced it in)."""
+    base = "fn foo() {\n    // returns 1\n    1\n}\n"
+    resolved = "fn foo() {\n    // returns 1\n    1\n}\nfn bar() {\n    2\n}\n"
+    ledger = build_comment_ledger(base, base, base, resolved, "rust")
+    # a conflict range at the END of the resolved buffer — far from the
+    # resolved comment (near the top) but numerically overlapping the
+    # BASE entry's span (the base text is shorter — its comment sits
+    # low in ITS OWN coordinate space)
+    frontier = select_comment_frontier(
+        ledger, conflict_byte_ranges=[(len(resolved) - 10, len(resolved))])
+    texts = [e.text for e in frontier]
+    assert not any("returns 1" in t for t in texts), (
+        f"a cross-space base span forced the untouched comment in: {texts}")
+
+
+def test_rr_f27_run_comment_pass_wires_whole_file_sides_and_entities():
+    """The wiring pin (the F-01/F-24 getsource precedent): the ledger
+    call passes the whole-file side reconstructions AND the entity
+    kwargs — the anchors live, the frontier scoped."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+
+    src = inspect.getsource(Orchestrator._run_comment_pass)
+    assert '_marker_side_text(original, "current")' in src
+    assert '_marker_side_text(original, "replayed")' in src
+    assert "base_entities=" in src and "resolved_entities=" in src
+
+
+def test_rr_f27_review_style_conditional_strip():
+    """RR-F-27-REVIEW: the de-prefix is STYLE-CONDITIONAL — a leading
+    `#` inside a DOCSTRING is content (a shell example), never python
+    comment syntax; a JSDoc body's leading `*` de-stars before the
+    branch re-adds it (the first cut stripped every style's prefix
+    unconditionally and ate docstring content)."""
+    from capybase.comment_reconciler import _format_comment
+
+    # content preserved: the # line is a shell example INSIDE the doc
+    assert _format_comment(
+        "# usage:\npython x", '"""old"""', "python") == '"""# usage:\npython x"""'
+    # JSDoc: an echoed `* item` body does not double
+    assert _format_comment("* item", "/** old */", "javascript") == "/** item */"
+    assert _format_comment("* a\n* b", "/** old */", "javascript") == (
+        "/**\n * a\n * b\n */")
+    # cross-style echoes stay content (a `#` line under a // original)
+    assert _format_comment("# hash content", "// old", "rust") == (
+        "// # hash content")
