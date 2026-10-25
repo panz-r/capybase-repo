@@ -1861,3 +1861,89 @@ def test_rr_f19_deletion_above_ambiguity_declines():
     res = _try_generalized_mini_conflict(
         base, "\n".join(cur_lines), "\n".join(rep_lines))
     assert res is None
+
+
+# ---------------------------------------------------------------------------
+# RR-F-22: three resolvers read the RAW sides (base = the WHOLE stage-1
+# file for marker units) instead of the hunk-scoped refined triple —
+# the entity strategies flooded hunk resolutions with whole-file
+# entities, and directive_union / text_value could never fire.
+# ---------------------------------------------------------------------------
+
+def _rr_f22_unit(base, cur, rep, refined, lang, meta=None):
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    m = {"diff3_refined": refined}
+    m.update(meta or {})
+    return ConflictUnit(
+        session_id="s", step_index=1, path="f", language=lang,
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=cur,
+        marker_span=(0, 8),
+        structural_metadata=m,
+    )
+
+
+def test_rr_f22_entity_merge_no_whole_file_flood():
+    """THE corruption discriminator: the refined triple is a class-A
+    fragment (each side adds a distinct method); the RAW base carries
+    class-A AND class-B (the whole file). The merge must emit only
+    class-A's entities — pre-fix class-B's method flooded the hunk
+    resolution."""
+    from capybase.structural_resolver import _try_entity_disjoint
+
+    a_body = "class A:\n    def m1(self):\n        return 1\n"
+    cur = a_body + "    def b(self):\n        return 2\n"
+    rep = a_body + "    def c(self):\n        return 3\n"
+    whole_file = a_body + "\n\nclass B:\n    def other(self):\n        return 9\n"
+    unit = _rr_f22_unit(
+        whole_file, cur, rep,
+        refined={"current": cur, "base": a_body, "replayed": rep},
+        lang="python",
+        meta={"enclosing_node_text": a_body})
+    res = _try_entity_disjoint(unit)
+    assert res is not None
+    assert "def b(" in res and "def c(" in res and "def m1(" in res
+    assert "class B" not in res and "def other(" not in res, (
+        f"the whole-file base flooded the hunk resolution: {res!r}")
+
+
+def test_rr_f22_directive_union_fires_on_refined_sides():
+    """Pre-fix the whole-file base made the hunk slice read as a mass
+    deletion (_pure_insertion_runs None) — the rule NEVER fired for
+    marker units with a base; the refined triple fires it."""
+    from capybase.structural_resolver import _try_directive_union
+
+    base = "#include <a.h>\n#include <b.h>\n"
+    cur = "#include <a.h>\n#include <new.h>\n#include <b.h>\n"
+    rep = "#include <a.h>\n#include <new.h>\n#include <b.h>\n"
+    whole = base + "int code(void) { return 1; }\n" + "more\n" * 40
+    unit = _rr_f22_unit(
+        whole, cur, rep,
+        refined={"current": cur, "base": base, "replayed": rep},
+        lang="c")
+    res = _try_directive_union(unit)
+    assert res is not None
+    assert res.count("#include <new.h>") == 1   # the shared add deduped
+
+
+def test_rr_f22_text_value_fires_on_refined_sides():
+    """Pre-fix the size gate ran against the WHOLE-FILE base and
+    declined every refined-hunk value bump. The CHANGELOG-prose shape
+    (a bare ``=`` token is a code signal — the assignment guard)."""
+    from capybase.structural_resolver import _try_text_value_resolution
+
+    base = "## Release 1.0.0\n"
+    cur = "## Release 1.1.0\n"
+    rep = "## Release 1.2.0\n"
+    whole = base + "\n".join(f"- note {i}" for i in range(60))
+    unit = _rr_f22_unit(
+        whole, cur, rep,
+        refined={"current": cur, "base": base, "replayed": rep},
+        lang="markdown")
+    res = _try_text_value_resolution(unit)
+    assert res is not None
+    assert "1.2.0" in res       # the lexicographically-later value

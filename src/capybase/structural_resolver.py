@@ -2559,9 +2559,16 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
     lang = (unit.language or "").strip().lower()
     if lang in _CODE_LANGUAGES_FOR_TEXT_RULE:
         return None
-    base = unit.base.text or ""
-    current = unit.current.text or ""
-    replayed = unit.replayed.text or ""
+    # RR-F-22: prefer the diff3-refined (hunk-scoped) triple — the
+    # raw base is the WHOLE stage-1 file for marker units, and the
+    # size gate below declined every refined-hunk value bump on it.
+    _refined = unit.refined_sides
+    if _refined is not None:
+        current, base, replayed = _refined[0], _refined[1], _refined[2]
+    else:
+        base = unit.base.text or ""
+        current = unit.current.text or ""
+        replayed = unit.replayed.text or ""
     # All three sides must be small (a value bump, not a structural change).
     for s in (base, current, replayed):
         if s.count("\n") + 1 > _TEXT_VALUE_MAX_LINES:
@@ -3131,9 +3138,16 @@ def _try_directive_union(unit) -> str | None:
     lang = unit.language
     if not is_c_family(lang):
         return None
-    base = unit.base.text or ""
-    current = unit.current.text or ""
-    replayed = unit.replayed.text or ""
+    # RR-F-22: prefer the diff3-refined (hunk-scoped) triple — against
+    # the whole-file raw base, a marker-hunk slice reads as a mass
+    # deletion and _pure_insertion_runs declines forever.
+    _refined = unit.refined_sides
+    if _refined is not None:
+        current, base, replayed = _refined[0], _refined[1], _refined[2]
+    else:
+        base = unit.base.text or ""
+        current = unit.current.text or ""
+        replayed = unit.replayed.text or ""
     base_lines = base.split("\n")
     cur_ins = _pure_insertion_runs(base_lines, current.split("\n"))
     rep_ins = _pure_insertion_runs(base_lines, replayed.split("\n"))
@@ -4028,9 +4042,26 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         # metadata, when present, remains authoritative.
         enc_text = unit.current.text or ""
 
-    base_ents = structural.enumerate_entities(unit.base.text or "", lang)
-    cur_ents = structural.enumerate_entities(unit.current.text or "", lang)
-    rep_ents = structural.enumerate_entities(unit.replayed.text or "", lang)
+    # RR-F-22: the entity enumeration runs on the HUNK-SCOPED triple
+    # when diff3 refinement recorded one — the raw base is the WHOLE
+    # stage-1 file for marker units, and a whole-file base_ents set
+    # floods the merge walks (every unchanged FILE entity emitted into
+    # a resolution spliced at the unit's hunk marker_span — the
+    # multi-class file duplication) and permanently disables the
+    # inner-container re-anchor below (its <=1-entity precondition
+    # can never hold against a many-entity file).
+    _refined = unit.refined_sides
+    if _refined is not None:
+        _base_text = _refined[1] or ""
+        _cur_text = _refined[0] or ""
+        _rep_text = _refined[2] or ""
+    else:
+        _base_text = unit.base.text or ""
+        _cur_text = unit.current.text or ""
+        _rep_text = unit.replayed.text or ""
+    base_ents = structural.enumerate_entities(_base_text, lang)
+    cur_ents = structural.enumerate_entities(_cur_text, lang)
+    rep_ents = structural.enumerate_entities(_rep_text, lang)
     if base_ents is None or cur_ents is None or rep_ents is None:
         return None  # parse failed on at least one side
 
@@ -4042,9 +4073,9 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     if len(base_ents) <= 1 and len(cur_ents) <= 1 and len(rep_ents) <= 1:
         span = _inner_anchor(enc_text)
         if span is not None:
-            base_ents = structural.enumerate_entities(unit.base.text or "", lang, container_span=span) or base_ents
-            cur_ents = structural.enumerate_entities(unit.current.text or "", lang, container_span=span) or cur_ents
-            rep_ents = structural.enumerate_entities(unit.replayed.text or "", lang, container_span=span) or rep_ents
+            base_ents = structural.enumerate_entities(_base_text, lang, container_span=span) or base_ents
+            cur_ents = structural.enumerate_entities(_cur_text, lang, container_span=span) or cur_ents
+            rep_ents = structural.enumerate_entities(_rep_text, lang, container_span=span) or rep_ents
 
     # Decline on duplicate identities: two entities sharing an identity (e.g.
     # Java/C++/Python method overloads, re-definitions) collide silently in the
