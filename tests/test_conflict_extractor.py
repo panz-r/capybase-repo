@@ -178,3 +178,66 @@ def test_missing_stage3_read_degrades_to_empty(repo):
         "whatever.txt", step_index=1, session_id="s1", unmerged=_E())
     # No markers in the empty worktree file → no units, but NO raise.
     assert units == []
+
+
+# ---------------------------------------------------------------------------
+# RR-F-18: the diff3 block/unit association is split-unaware — split
+# sub-units (#s0/#s1) are slices of one parent marker block while git's
+# blocks are whole-file regions. They are now FILTERED OUT of the
+# association (raw marker sides kept — honest decline), and their
+# presence no longer breaks refinement for every other unit.
+# ---------------------------------------------------------------------------
+
+def test_rr_f18_split_subunits_filtered_from_diff3_association(monkeypatch):
+    from capybase.adapters import git_diff3
+    from capybase.conflict_extractor import _refine_with_diff3
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    def _mk(uid, cur, rep, base, meta=None):
+        return ConflictUnit(
+            session_id="s", step_index=1, path="f.py", language="python",
+            conflict_type="UU", unit_id=uid, unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text=base),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+            original_worktree_text=cur,
+            structural_metadata=dict(meta or {}),
+        )
+
+    # the split parent region: two sub-units (sliced sides)
+    a1 = _mk("A#s0", "A1C", "A1R", "A1B",
+             {"parent_unit_id": "A", "sub_unit_index": 0,
+              "sub_unit_count": 2})
+    a2 = _mk("A#s1", "A2C", "A2R", "A2B",
+             {"parent_unit_id": "A", "sub_unit_index": 1,
+              "sub_unit_count": 2})
+    # a normal unit whose block IS tighter and placeable
+    b = _mk("B", "H\nX1\nT", "H\nY1\nT", "H\nZ1\nT")
+
+    # git's view: ONE whole-hunk block for the split region + B's
+    # tightened hunk (2 blocks vs 3 units)
+    blocks = [
+        git_diff3.Diff3Block(ours="A1C\nSEP\nA2C", base="A1B\nSEP\nA2B",
+                             theirs="A1R\nSEP\nA2R"),
+        git_diff3.Diff3Block(ours="X1", base="Z1", theirs="Y1"),
+    ]
+    monkeypatch.setattr(git_diff3, "merge_file_diff3",
+                        lambda *a, **k: list(blocks))
+
+    base_text = "A1B\nSEP\nA2B\nH\nZ1\nT\n"
+    _refine_with_diff3([a1, a2, b], base_text, "cur", "rep")
+
+    # THE STRUCTURAL GUARANTEE: sub-units keep raw marker sides — no
+    # whole-hunk stamp, by construction rather than by coincidence
+    assert "diff3_refined" not in a1.structural_metadata
+    assert "diff3_refined" not in a2.structural_metadata
+    assert "refined_placement" not in a1.structural_metadata
+    # THE RESTORATION: the split units' presence no longer breaks the
+    # association for the unsplit remainder — B IS refined (pre-fix
+    # the matcher bailed: A1 grabbed the whole-hunk block at 0.9 and
+    # A2 found nothing >= 0.3 → None → the whole file lost refinement)
+    refined = b.structural_metadata.get("diff3_refined")
+    assert refined == {"current": "X1", "base": "Z1", "replayed": "Y1"}
+    placement = b.structural_metadata.get("refined_placement")
+    assert placement is not None
+    assert placement["prefix"] == ["H"] and placement["suffix"] == ["T"]

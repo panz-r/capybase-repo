@@ -2100,6 +2100,22 @@ def _refine_with_diff3(
     blocks = merge_file_diff3(
         base_text, current_text, replayed_text, diff_algorithm=diff_algorithm
     )
+    # RR-F-18: split sub-units (#s0/#s1...) are SLICES of one parent
+    # marker block; git's diff3 blocks are whole-file regions that
+    # know nothing of the split. Associating them (zip by order, the
+    # ±2 matcher) is split-unaware — the belts (sides_stripped,
+    # placement slice-containment) make the wrong stamp unlikely, not
+    # structurally impossible — and the sub-units' PRESENCE perturbs
+    # the count logic for everyone (a split block forces the mismatch
+    # -> alt-algorithm churn -> matcher -> bail: the whole file loses
+    # refinement). Filter the sub-units out of the association: they
+    # keep their raw marker sides (honest decline), and the count
+    # logic runs over the unsplit remainder. FU-RR-F18 registers the
+    # per-sub-unit refinement that restores their coverage.
+    assoc_units = [
+        u for u in units
+        if "parent_unit_id" not in (u.structural_metadata or {})
+    ]
     # Separator-projected pass: re-run diff3 on projected blobs
     # for brace/semicolon languages and prefer it when tighter. The projection
     # lets line-diff anchor on real statement/block boundaries.
@@ -2129,9 +2145,9 @@ def _refine_with_diff3(
             # Only use projected for diff3_projected (prompt builder). Keep raw
             # blocks for diff3_refined (resolver). When the projected block
             # count matches the unit count, store it for the prompt builder.
-            if len(projected) == len(units):
+            if len(projected) == len(assoc_units):
                 projected_blocks = projected
-    if not blocks or len(blocks) != len(units):
+    if not blocks or len(blocks) != len(assoc_units):
         # Multi-diff portfolio: try alternative diff algorithms before giving
         # up. Different algorithms (patience, minimal, myers) produce different
         # block alignments; patience in particular avoids poor alignments caused
@@ -2148,10 +2164,10 @@ def _refine_with_diff3(
                 )
             except Exception:  # noqa: BLE001
                 continue
-            if alt_blocks and len(alt_blocks) == len(units):
+            if alt_blocks and len(alt_blocks) == len(assoc_units):
                 blocks = alt_blocks
                 break
-    if not blocks or len(blocks) != len(units):
+    if not blocks or len(blocks) != len(assoc_units):
         # diff3 block count mismatch — can't safely associate blocks to units
         # via simple zip. Try a positional best-effort match: for each unit,
         # find the diff3 block whose `.ours` text best matches the unit's
@@ -2160,8 +2176,8 @@ def _refine_with_diff3(
         # than the worktree marker parser (e.g., 79 blocks vs 78 units).
         # Without this fallback, the ENTIRE file gets no refinement, breaking
         # the structural resolver, pattern cache, and shape hashing.
-        if blocks and len(blocks) >= len(units) - 2 and len(blocks) <= len(units) + 2:
-            blocks = _match_blocks_to_units(blocks, units, base_text)
+        if blocks and len(blocks) >= len(assoc_units) - 2 and len(blocks) <= len(assoc_units) + 2:
+            blocks = _match_blocks_to_units(blocks, assoc_units, base_text)
             if blocks is None:
                 return
         else:
@@ -2175,7 +2191,7 @@ def _refine_with_diff3(
     for block in blocks:
         if block.base and block.base not in base_text:
             return
-    for unit, block in zip(units, blocks):
+    for unit, block in zip(assoc_units, blocks):
         # Only record if diff3 produced a tighter view (shorter sides).
         cur_lines = block.ours.count("\n") + 1 if block.ours else 0
         wt_lines = unit.current.text.count("\n") + 1 if unit.current.text else 0
@@ -2214,7 +2230,7 @@ def _refine_with_diff3(
     # file. The prompt builder (_prompt_sides) prefers these when available for
     # a tighter conflict window.
     if projected_blocks is not None:
-        for unit, pblock in zip(units, projected_blocks):
+        for unit, pblock in zip(assoc_units, projected_blocks):
             unit.structural_metadata["diff3_projected"] = {
                 "current": pblock.ours,
                 "base": pblock.base,
