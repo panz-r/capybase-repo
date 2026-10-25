@@ -13,6 +13,7 @@ from capybase.change_accounting import BranchObligation, classify_channel
 from capybase.deletion_union import propose_deletion_application
 from capybase.import_union import (
     STATUS_APPLIED, STATUS_NOT_APPLICABLE, STATUS_BLOCKED,
+    STATUS_AMBIGUOUS,
 )
 
 
@@ -163,3 +164,47 @@ class TestChangeAccountingIntegration:
         assert r.status == STATUS_APPLIED
         assert "loom::treadles" not in r.text
         assert "fn main" in r.text
+
+
+class TestRRF33:
+    """RR-F-33: deletions anchor to UNIQUE occurrences — a recurring
+    statement ('break;', 'return None;') matched EVERY site in the file
+    and the purge deleted code the deletion never touched (brace-neutral,
+    so the gate passed and the mutilation shipped as APPLIED)."""
+
+    def test_recurring_line_is_ambiguous_not_purged(self):
+        candidate = (
+            "fn foo() {\n"
+            "    loop {\n"
+            "        break;\n"
+            "    }\n"
+            "}\n"
+            "fn bar() {\n"
+            "    if x {\n"
+            "        break;\n"
+            "    }\n"
+            "}\n"
+        )
+        ob = _del_ob("break;")
+        res = propose_deletion_application(candidate, [ob])
+        assert res.status == STATUS_AMBIGUOUS
+        assert res.text == candidate          # untouched
+        assert "break;" in res.certificate["ambiguous_lines"][0]
+
+    def test_unique_line_still_deletes(self):
+        candidate = "fn a() {\n    let dead = 1;\n}\nfn b() {\n    let x = 2;\n}\n"
+        ob = _del_ob("    let dead = 1;")
+        res = propose_deletion_application(candidate, [ob])
+        assert res.status == STATUS_APPLIED
+        assert "let dead" not in res.text
+        assert "let x = 2;" in res.text       # the neighbor untouched
+
+    def test_multi_line_block_each_unique_deletes_all(self):
+        candidate = ("fn a() {\n    let dead1 = 1;\n    let dead2 = 2;\n}\n"
+                     "fn b() {\n    let live = 3;\n}\n")
+        obs = [_del_ob(l)
+               for l in ("    let dead1 = 1;", "    let dead2 = 2;")]
+        res = propose_deletion_application(candidate, obs)
+        assert res.status == STATUS_APPLIED
+        assert "dead1" not in res.text and "dead2" not in res.text
+        assert "let live = 3;" in res.text

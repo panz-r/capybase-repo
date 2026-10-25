@@ -88,6 +88,38 @@ def propose_deletion_application(
         candidate_lines = (resolved_text or "").splitlines(keepends=True)
         delete_norms = {_normalize(line) for line in to_delete}
 
+        # RR-F-33: anchor to UNIQUE occurrences. The obligation carries
+        # only the line text — a recurring statement ('break;',
+        # 'return None;', 'let _ = ...;') matched EVERY site in the file
+        # and the purge deleted code the deletion never touched (the
+        # brace gate cannot catch it: removing such lines is
+        # brace-neutral, so the mutilation shipped as APPLIED). A line
+        # occurring once deletes; a line occurring multiple times is
+        # AMBIGUOUS — the model has the surrounding context to choose
+        # the site; this primitive never guesses. (BranchObligation
+        # carries no context lines, so there is nothing to anchor a
+        # multi-site disambiguation on.)
+        norm_counts: dict[str, int] = {}
+        for cl in candidate_lines:
+            _n = _normalize(cl)
+            if _n in delete_norms:
+                norm_counts[_n] = norm_counts.get(_n, 0) + 1
+        ambiguous = sorted({
+            ln for ln in to_delete
+            if norm_counts.get(_normalize(ln), 0) > 1})
+        if ambiguous:
+            return ImportUnionResult(
+                status=STATUS_AMBIGUOUS, text=resolved_text,
+                certificate={
+                    "reason": "deletion line occurs multiple times in "
+                              "the candidate (unanchored — the site "
+                              "cannot be chosen mechanically)",
+                    "ambiguous_lines": ambiguous[:5],
+                    "before_hash": before_hash,
+                    "after_hash": before_hash,
+                },
+            )
+
         # Track which candidate lines to remove (by index).
         remove_indices: set[int] = set()
         for i, cl in enumerate(candidate_lines):
