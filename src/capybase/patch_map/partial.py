@@ -140,15 +140,28 @@ def construct_partial(
                 elif empty1 and empty2:
                     if a1 == a2:
                         return None  # two insertions, one boundary
-                # an empty span strictly inside another participating
-                # region would have made that region's bytes diverge —
-                # unreachable through a real plan; the overlap checks
-                # above cover the constructible cases.
+                else:
+                    # RR-F-23: an empty span (k, k-1) strictly inside a
+                    # non-empty region (a, b) — a < k <= b — drives the
+                    # walk's cursor BACKWARD (pos passes b+1, then the
+                    # insertion sets it back to k), re-emitting replaced
+                    # lines. The boundary insertions are unambiguous and
+                    # stay allowed: k == a sorts the empty FIRST (a clean
+                    # pre-block insertion), k == b+1 splices exactly at
+                    # the cursor (a clean post-block insertion).
+                    if empty1:
+                        k, na, nb = a1, a2, b2
+                    else:
+                        k, na, nb = a2, a1, b1
+                    if na < k <= nb:
+                        return None
         # the one forward pass
         edits.sort(key=lambda e: (e[0], e[1]))
         out: list[str] = []
         pos = 1
         for a, b, rep, _cid in edits:
+            if a < pos:
+                return None  # RR-F-23 belt: the cursor never moves back
             lo = a - 1
             hi = max(lo, b)
             out.extend(t_lines[pos - 1:lo])
@@ -176,6 +189,8 @@ def _verify(
     expected: list[str] = []
     pos = 1
     for a, b, rep, _cid in edits:
+        if a < pos:
+            return False  # RR-F-23 belt: the cursor never moves back
         lo = a - 1
         hi = max(lo, b)
         expected.extend(t_lines[pos - 1:lo])
@@ -324,9 +339,24 @@ def verify_accounting(
             if (a1, b1) != (a2, b2) and not (b1 < a2 or b2 < a1):
                 if b1 >= a1 and b2 >= a2:
                     return False  # overlapping non-empty regions
+            # RR-F-23: an empty span strictly inside a non-empty region
+            # (a < k <= b) drives the rebuild's cursor backward and
+            # re-emits replaced lines — the shared walk arithmetic would
+            # reproduce the same corruption on both sides of the
+            # equality, so the collision must be rejected here.
+            empty1, empty2 = b1 < a1, b2 < a2
+            if empty1 != empty2:
+                if empty1:
+                    k, na, nb = a1, a2, b2
+                else:
+                    k, na, nb = a2, a1, b1
+                if na < k <= nb:
+                    return False
     expected: list[str] = []
     pos = 1
     for a, b, rep in sorted(edits, key=lambda e: (e[0], e[1])):
+        if a < pos:
+            return False  # RR-F-23 belt: the cursor never moves back
         lo = a - 1
         hi = max(lo, b)
         expected.extend(t_lines[pos - 1:lo])

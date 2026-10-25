@@ -326,3 +326,96 @@ def test_obligations_decline_on_blocking(tmp_path):
     plan, _mpp, _tt = _plan_of(repo, head, tree)
     from capybase.patch_map.partial import obligations_from_plan
     assert obligations_from_plan(plan, {}) is None
+
+
+# ---------------------------------------------------------------------------
+# RR-F-23: the empty-vs-non-empty span collision — an empty span strictly
+# inside a participating region (a < k <= b) drove the walk's cursor
+# BACKWARD (pos passed b+1, then the insertion reset it to k), re-emitting
+# replaced lines; _verify and verify_accounting share the walk arithmetic,
+# so the corruption verified True on both sides of the equality.
+# ---------------------------------------------------------------------------
+
+def _rr_f23_plan(insert_span, replace_span=(3, 5)):
+    """A hand-built one-file plan: one APPLY replace + one APPLY empty
+    insertion at `insert_span` over a 7-line target. The mapper
+    allegedly cannot produce the inside-region shape — the API
+    contract must hold for what the pure function is handed anyway."""
+    from capybase.patch_map.types import ChangeOp, Span
+    from capybase.patch_map.eligibility import (
+        Eligibility, EligibilityKind, EligibilityReason)
+    from capybase.patch_map.transport import (
+        FilePlan, PlannedChange, TransportPlan, TransportVerdict)
+
+    def _ch(cid, span, op, pre, post):
+        return PlannedChange(
+            change_id=cid, source_path="f.py", target_span=span,
+            operation=op,
+            eligibility=Eligibility(
+                kind=EligibilityKind.APPLY,
+                reason=EligibilityReason.TARGET_MATCHES_PREIMAGE),
+            preimage=tuple(pre), postimage=tuple(post),
+            preimage_hash="h1", postimage_hash="h2")
+
+    changes = (
+        _ch("c1", Span(*replace_span), ChangeOp.REPLACE,
+            ("l3", "l4", "l5"), ("R3", "R4", "R5")),
+        _ch("c2", Span(*insert_span), ChangeOp.INSERT, (), ("INS",)),
+    )
+    fp = FilePlan(path="f.py", changes=changes, applies=2, satisfied=0)
+    return TransportPlan(commit="C", target="T", files=(fp,),
+                         verdict=TransportVerdict.TRANSPORTABLE)
+
+
+_RR_F23_T = "l1\nl2\nl3\nl4\nl5\nl6\nl7\n"
+
+
+def test_rr_f23_insertion_inside_region_rejected_not_corrupted():
+    """An empty insertion at k=5 inside the replace (3,5]: pre-fix the
+    walk returned a CORRUPTED text (l5 re-emitted after its own
+    replacement); post-fix the collision is rejected outright."""
+    plan = _rr_f23_plan((5, 4))
+    results = construct_partial(plan, {"f.py": _RR_F23_T}, {})
+    assert results is None
+
+
+def test_rr_f23_verify_accounting_no_longer_blesses_the_corruption():
+    """The starkest shape: hand the verifier the ledger AND the exact
+    corrupted walk output — pre-fix it returned True (both sides of
+    the equality shared the backward cursor); post-fix the collision
+    fails the account."""
+    from capybase.patch_map.partial import (
+        ObligationState, PatchObligation, verify_accounting)
+
+    obligations = [
+        PatchObligation(
+            obligation_id="o1", path="f.py", operation="replace",
+            source_span=(3, 5), target_span=(3, 5),
+            preimage=("l3", "l4", "l5"), postimage=("R3", "R4", "R5"),
+            state=ObligationState.TRANSPORTED,
+            replacement=("R3", "R4", "R5")),
+        PatchObligation(
+            obligation_id="o2", path="f.py", operation="insert",
+            source_span=(5, 4), target_span=(5, 4),
+            preimage=(), postimage=("INS",),
+            state=ObligationState.TRANSPORTED, replacement=("INS",)),
+    ]
+    # the corrupted walk output: l5 duplicated after its replacement
+    corrupted = "l1\nl2\nR3\nR4\nR5\nINS\nl5\nl6\nl7\n"
+    assert verify_accounting(corrupted, _RR_F23_T, obligations) is False
+    # and no candidate can satisfy this account (the collision itself)
+    assert verify_accounting("l1\nl2\nR3\nR4\nR5\nl6\nl7\n",
+                             _RR_F23_T, obligations) is False
+
+
+def test_rr_f23_boundary_insertions_stay_allowed():
+    """The tightened predicate (a < k <= b, not the blueprint's
+    a <= k <= b+1): the two UNAMBIGUOUS boundary insertions still
+    materialize — k == b+1 splices at the cursor (post-block), k == a
+    sorts the empty first (pre-block)."""
+    post_block = construct_partial(
+        _rr_f23_plan((6, 5)), {"f.py": _RR_F23_T}, {})
+    assert post_block == {"f.py": "l1\nl2\nR3\nR4\nR5\nINS\nl6\nl7\n"}
+    pre_block = construct_partial(
+        _rr_f23_plan((3, 2)), {"f.py": _RR_F23_T}, {})
+    assert pre_block == {"f.py": "l1\nl2\nINS\nR3\nR4\nR5\nl6\nl7\n"}
