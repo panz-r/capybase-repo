@@ -170,6 +170,16 @@ def run_backtracking_session(
         branch = branch_runner(
             escalation_position - selection.distance,
             fingerprint, tree)
+        # RR-F-37: EVERY executed branch records — the session-wide
+        # memory's contract (the sibling loop run_speculative_search
+        # records; without this, a later session reconsidering the
+        # origin re-ran the disproven alternative — budget burned on
+        # the already-refuted). PASSED branches record too: after an
+        # adoption, a later failure at a NEW position (a new key) may
+        # legitimately reconsider, but the prior attempt stays
+        # VISIBLE for duplicate/loop detection. The loop-top seen
+        # check guarantees record's raise-on-seen-key never fires.
+        hist.record(key, origin.replay_item, branch.outcome)
         m.commits_replayed += len(branch.steps)
         m.total_speculative_cost += 1.0
         if branch.outcome == BRANCH_FLOOR_REFUSED:

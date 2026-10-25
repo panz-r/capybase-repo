@@ -314,3 +314,57 @@ def test_alternatives_without_a_runner_refuse_before_spending(
     else:
         raise AssertionError("a runner-less session was accepted")
     assert b.spent == 0                 # nothing burned
+
+
+def test_the_session_records_every_executed_branch_rr_f37(tmp_path):
+    """RR-F-37: the session-wide search history's contract — every
+    executed branch RECORDS (the sibling loop run_speculative_search
+    records; this loop never did, so a later session reconsidering
+    the same origin re-ran the disproven alternative: budget burned
+    on the already-refuted). No test passed ``history=`` before —
+    which is exactly why the missing record survived."""
+    from capybase.search_history import SeriesSearchHistory, branch_key
+
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
+    hist = SeriesSearchHistory()
+    ran = []
+    common = dict(
+        alternatives_for=lambda sha: [("alt-B", "tree-B", 0.9)],
+        branch_runner=lambda *a: ran.append(1) or _branch(DEAD_END),
+        history=hist,
+    )
+    # session 1: the branch runs and fails — the attempt must be
+    # VISIBLE in the session-wide memory (pre-fix: hist stays empty)
+    r1 = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records, **common)
+    assert r1.outcome == ORIGINAL_ESCALATION
+    assert r1.metrics.backtracks_attempted == 1
+    assert len(ran) == 1
+    key = branch_key(shas["C1"], "alt-B", 5, "")
+    assert hist.seen(key)
+    assert hist.attempts_for(shas["C1"])[0].outcome == DEAD_END
+    # session 2 (the later failure reconsidering the same origin at
+    # the same position): the disproven branch is SKIPPED — no
+    # re-run, no budget spend, no phantom attempt (pre-fix: the
+    # runner fired again)
+    r2 = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records, **common)
+    assert r2.outcome == ORIGINAL_ESCALATION
+    assert r2.metrics.backtracks_attempted == 0
+    assert len(ran) == 1
+    assert len(hist.attempts_for(shas["C1"])) == 1   # no inflation
+    # the RESCUED case records too (the adoption-visibility
+    # doctrine): a passing branch ends the session AND leaves the
+    # attempt visible — a later failure at a NEW position gets a NEW
+    # key (not banned), but the prior attempt stays in the memory
+    hist2 = SeriesSearchHistory()
+    r3 = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True,
+        [_rec(plan, shas, "C1", "C5", CHANGED)],
+        alternatives_for=lambda sha: [("alt-A", "tree-A", 0.9)],
+        branch_runner=lambda *a: _branch(BRANCH_PASSED),
+        history=hist2)
+    assert r3.outcome == RESCUED
+    assert hist2.seen(branch_key(shas["C1"], "alt-A", 5, ""))
+    assert not hist2.seen(branch_key(shas["C1"], "alt-A", 4, ""))
