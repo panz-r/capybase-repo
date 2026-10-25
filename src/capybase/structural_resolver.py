@@ -347,9 +347,18 @@ def resolve_structurally(unit: ConflictUnit) -> StructuralResolution:
     placement = (unit.structural_metadata or {}).get("refined_placement")
     result = _resolve_structurally_core(unit)
     if result.resolved and result.text is not None and placement:
-        out = placement["prefix"] + result.text.split("\n") + \
-            placement["suffix"]
-        result = replace(result, text="\n".join(out))
+        prefix = placement["prefix"]
+        out = prefix + result.text.split("\n") + placement["suffix"]
+        updates: dict = {"text": "\n".join(out)}
+        if prefix and result.deferred_core_offset is not None:
+            # RR-F-17: the offset was recorded against the core's
+            # UNWRAPPED text; the prefix's lines (each + its newline)
+            # now precede the core — an unshifted offset points into
+            # the prefix, and _resolve_deferred_core splices there.
+            updates["deferred_core_offset"] = (
+                result.deferred_core_offset
+                + sum(len(p) + 1 for p in prefix))
+        result = replace(result, **updates)
     return result
 
 

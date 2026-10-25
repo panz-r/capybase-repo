@@ -1734,3 +1734,55 @@ def test_one_sided_change_respects_python_indentation():
     r2 = resolve_structurally(unit2)
     if r2.resolved:
         assert "stop()" in r2.text
+
+
+# ---------------------------------------------------------------------------
+# RR-F-17: the refined_placement wrapper must SHIFT deferred_core_offset —
+# the offset was recorded against the core's unwrapped text; the prefix's
+# lines now precede the core, and _resolve_deferred_core splices by it.
+# ---------------------------------------------------------------------------
+
+def test_placement_wrapper_shifts_deferred_core_offset():
+    """The authoritative slice check (the existing pins' law), applied
+    to the WRAPPED text: the offset must address core_cur inside the
+    prefix+core+suffix assembly. The existing offset pins call the
+    rule directly — bypassing the wrapper — which is exactly why the
+    unshifted offset survived."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.structural_resolver import resolve_structurally
+
+    # the known partial-disjoint deferred-core shape (the existing
+    # pin's fixture) as the REFINED sides
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="f.c", language="c",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="void f() {\n    x = 1;\n}"),
+        current=ConflictSide(
+            label="CURRENT_UPSTREAM_SIDE", text="void f() {\n    x = 2;\n}"),
+        replayed=ConflictSide(
+            label="REPLAYED_COMMIT_SIDE", text="void f() {\n    x = 3;\n}"),
+        original_worktree_text="void f() {\n    x = 2;\n}",
+        structural_metadata={
+            "diff3_refined": {
+                "current": "void f() {\n    x = 2;\n}",
+                "base": "void f() {\n    x = 1;\n}",
+                "replayed": "void f() {\n    x = 3;\n}",
+            },
+            "refined_placement": {
+                "prefix": ["H1", "H2"], "suffix": ["T1"],
+            },
+        },
+    )
+    res = resolve_structurally(unit)
+    assert res.resolved and res.deferred_core is not None
+    # the wrapper fired — the frame is in the text (no vacuous pass
+    # through a no-placement path)
+    assert res.text.startswith("H1\nH2\n") and res.text.endswith("\nT1")
+    core_base, core_cur, core_rep = res.deferred_core
+    off = res.deferred_core_offset
+    assert off is not None
+    # the offset addresses core_cur within the WRAPPED text (pre-fix
+    # it pointed len('H1\nH2\n')=6 characters early — into the prefix)
+    assert res.text[off:off + len(core_cur)] == core_cur, (
+        f"offset {off} points to {res.text[off:off + len(core_cur)]!r}, "
+        f"not core_cur {core_cur!r}")
