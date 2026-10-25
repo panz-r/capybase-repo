@@ -1345,11 +1345,21 @@ def _hatch_share_terms(cand: str, cur: str, rep: str, whole_file: bool):
         _inter / len(_hu) if whole_file else None)
 
 
-def _brace_delta(text: str) -> int:
-    """F3's raw net brace delta (heuristic router input; comments and
-    string literals can confound it — the router errs toward EDGE,
-    which routes to the round, the safe side)."""
-    return (text or "").count("{") - (text or "").count("}")
+def _brace_delta(text: str, language: str | None = None) -> int:
+    """F3's net brace delta over MASKED text (RR-F-11: comments and
+    string literals blanked first — a brace inside either made the raw
+    count misattribute). Heuristic router input; the router errs toward
+    EDGE, which routes to the round, the safe side."""
+    if not text:
+        return 0
+    try:
+        from capybase.adapters.structural import (
+            _blank_comments, _blank_text_strings)
+        masked = _blank_text_strings(text)
+        masked = _blank_comments(masked, language)
+    except Exception:  # noqa: BLE001 — masking is best-effort
+        masked = text
+    return masked.count("{") - masked.count("}")
 
 
 def _splice_fault_attribution(original, accepted):
@@ -1362,11 +1372,28 @@ def _splice_fault_attribution(original, accepted):
     α2b's context-owned class (the round's prompt already says
     'repair the surrounding context'). Returns ("edge", None) or
     ("region", unit).
-    """
+
+    RR-F-11: the delta runs on MASKED text (a brace in a comment or
+    string literal in the resolution made every masked-innocent region
+    read deviant), and the comparison base is the DIFF3-REFINED BASE
+    HUNK when available — ``u.base.text`` is the whole stage-1 base
+    FILE (or "" on split sub-units): a whole-file base's imbalance
+    OUTSIDE the hunk, or an empty base against a hunk that legitimately
+    opens a scope, misattributed ("region", ...) and BLOCKED the
+    context-owned ("edge") routing. Units with no hunk-level base text
+    at all are SKIPPED — unjudgeable, not guilty."""
     for u, c in (accepted or []):
         resolved = getattr(c, "resolved_text", "") or ""
         base = getattr(getattr(u, "base", None), "text", "") or ""
-        if _brace_delta(resolved) != _brace_delta(base):
+        refined = (getattr(u, "structural_metadata", None) or {}).get(
+            "diff3_refined") if getattr(u, "structural_metadata",
+                                        None) else None
+        if isinstance(refined, dict) and refined.get("base") is not None:
+            base = refined["base"]
+        if not base.strip():
+            continue          # no hunk-level base — unjudgeable
+        lang = getattr(u, "language", None)
+        if _brace_delta(resolved, lang) != _brace_delta(base, lang):
             return ("region", u)
     return ("edge", None)
 
@@ -17170,6 +17197,12 @@ class Orchestrator:
             self.step += 1
             self._step_plan_rescues = []
             self._step_residual_clusters = None
+            # RR-F-11: the seam-entry diagnostics are STEP-scoped — a
+            # stale capture from an earlier step must never ride into
+            # this step's context-fault round (the per-file seeding in
+            # _resolve_step overwrites per file; this reset bounds the
+            # cross-STEP leak for steps whose seam never re-arms).
+            self._seam_entry_diagnostics = []
             head_before = self.git.head_oid()
             self.journal.emit(
                 "step_started",
@@ -20688,9 +20721,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # here. Seed the entry diagnostics from the
                         # validation so the round sees its evidence.
                         try:
-                            if not (getattr(self, "_seam_entry_diagnostics",
-                                            None) or []) \
-                                    and file_validation is not None:
+                            # RR-F-11: UNCONDITIONAL per-file capture —
+                            # the old write-once guard kept File 1's (or
+                            # Step 1's) stale errors for the whole
+                            # session, feeding File 2's round File 1's
+                            # diagnostics.
+                            if file_validation is not None:
                                 self._seam_entry_diagnostics = [
                                     getattr(f, "message", "") or str(f)
                                     for f in
@@ -20713,6 +20749,14 @@ attach_brief_advisory(prompt, _brief, _budget)
                         if getattr(self.config.features,
                                    "context_fault_round", False):
                             try:
+                                # RR-F-11: the round reads the buffer
+                                # from DISK (file_p.read_text at entry)
+                                # — the tail's memory buffer (the _zm
+                                # rescue, the regen products) may never
+                                # have been written; write it first or
+                                # the round repairs a STALE tree.
+                                self._write_worktree_only(
+                                    path, buffer, accepted=accepted)
                                 _cfr_ok = self._try_context_fault_round(
                                     result,
                                     revalidate=lambda t: bool(
@@ -22526,6 +22570,15 @@ attach_brief_advisory(prompt, _brief, _budget)
         centers = []
         for ln in errors:
             _, lineno = _parse_cc_error_location(ln)
+            if not lineno:
+                # RR-F-11: the CC regex is C/C++-only. Splice-coherence
+                # ("unbalanced braces at line N"), Rust ("file.rs:89:5:
+                # error[E0308]..."), and Python ("line N") diagnostics
+                # all returned None and the window fell to the MIDDLE of
+                # the file — the shared parse_failure_line covers all
+                # three shapes (and the structured detail forms).
+                from capybase.context_builder import SharedBuilderCore
+                lineno = SharedBuilderCore.parse_failure_line(ln)
             if lineno:
                 centers.append(lineno)
         if not centers:

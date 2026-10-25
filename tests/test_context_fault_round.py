@@ -283,3 +283,89 @@ def test_splice_fault_attribution_routes_edges_to_the_round():
               _u("int b() {\n return 3;\n}\n", "int b() {\n return 3;\n")]
     kind, unit = _splice_fault_attribution("", region)
     assert kind == "region" and unit is region[1][0]
+
+
+def test_rr_f11_windowing_parses_non_cc_diagnostics():
+    """RR-F-11 leg 1: the round's windowing used the CC-only regex —
+    splice-coherence, Rust, and Python diagnostics all parsed to None
+    and the ±15-line window fell to the MIDDLE of the file. The shared
+    parse_failure_line now covers all three shapes; the window lands on
+    the named error line."""
+    for diag in (
+            "splice coherence: unbalanced braces at line 60",
+            "src/lib.rs:60:5: error[E0308]: mismatched types",
+            "ValueError: boom (File x.py, line 60, in f)"):
+        fake = _FakeOrch()
+        lines = [f"filler_{i}" for i in range(1, 71)]
+        lines[59] = "TARGET_LINE_SIXTY(x)"
+        lines[34] = "MIDDLE_MARKER(y)"
+        fake.buffer = "\n".join(lines) + "\n"
+        (fake.repo / fake.path).write_text(fake.buffer,
+                                           encoding="utf-8")
+        fake._seam_entry_diagnostics = [diag]
+        fake._last_gate_new_diagnostics = [diag]
+        fake.engine.response = GOOD_EDITS   # won't apply; prompt sent
+        _round(fake)
+        assert fake.engine.prompts, diag
+        p = fake.engine.prompts[0]
+        assert "TARGET_LINE_SIXTY" in p, diag
+        assert "MIDDLE_MARKER" not in p, diag
+
+
+def test_rr_f11_comment_braces_do_not_misattribute():
+    """RR-F-11 leg 3: a brace inside a comment in the RESOLUTION made
+    the raw count misattribute ('region') and block the context-owned
+    routing; the delta runs on masked text now."""
+    from capybase.orchestrator import _splice_fault_attribution
+    from types import SimpleNamespace as NS
+    u = (NS(base=NS(text="int a() {\n return 1;\n}\n"), language="c"),
+         NS(resolved_text=("int a() {\n return 2;\n}"
+                           "  // float f() { broken brace in comment\n")))
+    assert _splice_fault_attribution("", [u]) == ("edge", None)
+
+
+def test_rr_f11_refined_base_hunk_beats_whole_file_base():
+    """RR-F-11 leg 3: u.base.text is the WHOLE stage-1 base file — its
+    imbalance OUTSIDE the hunk (an earlier unclosed scope) misattributed
+    every innocent region; the diff3-refined base HUNK is the comparison
+    base when available."""
+    from capybase.orchestrator import _splice_fault_attribution
+    from types import SimpleNamespace as NS
+    u = (NS(base=NS(text="struct S {\nint a() {\n return 1;\n}\n"),
+            structural_metadata={
+                "diff3_refined": {"base": "int a() {\n return 1;\n}\n"}},
+            language="c"),
+         NS(resolved_text="int a() {\n return 2;\n}\n"))
+    assert _splice_fault_attribution("", [u]) == ("edge", None)
+
+
+def test_rr_f11_empty_base_hunk_is_unjudgeable_not_guilty():
+    """RR-F-11 leg 3: split sub-units carry base '' — a hunk that
+    legitimately opens a scope read as deviant against the empty base;
+    no hunk-level base text means SKIPPED, not region-attributed."""
+    from capybase.orchestrator import _splice_fault_attribution
+    from types import SimpleNamespace as NS
+    u = (NS(base=NS(text=""), language="c"),
+         NS(resolved_text="class Outer {\n"))
+    assert _splice_fault_attribution("", [u]) == ("edge", None)
+
+
+def test_rr_f11_seam_capture_and_disk_write_wiring():
+    """RR-F-11 leg 2 wiring: the per-file seam capture is UNCONDITIONAL
+    (the write-once guard kept File 1's errors all session); the tail
+    WRITES the memory buffer to disk before the round (it reads
+    file_p from disk); run() resets the seam diagnostics per step."""
+    import inspect
+    from capybase import orchestrator as orch_mod
+    resolve_src = inspect.getsource(orch_mod.Orchestrator._resolve_step)
+    i_guard = resolve_src.index("_seam_entry_diagnostics = [")
+    assert "if not (getattr(self" not in resolve_src[
+        i_guard - 400:i_guard], "the write-once guard is gone"
+    i_write = resolve_src.index(
+        "_write_worktree_only(\n                                    path,"
+        " buffer")
+    i_cfr = resolve_src.index("_cfr_ok = self._try_context_fault_round(",
+                              i_write)
+    assert i_write < i_cfr, "the buffer is written BEFORE the round"
+    run_src = inspect.getsource(orch_mod.Orchestrator.run)
+    assert "self._seam_entry_diagnostics = []" in run_src

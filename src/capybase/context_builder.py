@@ -96,14 +96,20 @@ class SharedBuilderCore:
 
         Structured detail first (the splice-coherence gate's brace/pp line,
         the duplicate-definition rows), then the two message regexes
-        (Python ``line N``; gcc/clang ``file:line:col: error:``). Shared
-        by whole-file fault attribution, the merge windowing, and the
-        context snippet so the three can never disagree about what a
-        failure points at.
+        (Python ``line N``; gcc/clang/rust ``file:line:col: error:``).
+        Shared by whole-file fault attribution, the merge windowing, and
+        the context snippet so the three can never disagree about what a
+        failure points at. RR-F-11: accepts a raw diagnostic STRING too
+        (no detail, the message regexes run directly) — the context-fault
+        round windowing feeds it bare error lines.
 
         (S31-1: moved verbatim from ``orchestrator._parse_failure_line``.)
         """
-        detail = getattr(f, "detail", {}) or {}
+        if isinstance(f, str):
+            detail, msg = {}, f
+        else:
+            detail = getattr(f, "detail", {}) or {}
+            msg = getattr(f, "message", "") or ""
         if isinstance(detail.get("brace_imbalance_line"), int):
             return detail["brace_imbalance_line"]
         if isinstance(detail.get("preprocessor_imbalance_line"), int):
@@ -114,15 +120,13 @@ class SharedBuilderCore:
             except (TypeError, ValueError):
                 pass
         import re
-
-        msg = getattr(f, "message", "") or ""
         m = re.search(r"line\s+(\d+)", msg)
         if m:
             try:
                 return int(m.group(1))
             except ValueError:
                 pass
-        m = re.search(r":(\d+):\d+:\s*(?:error|fatal error):", msg)
+        m = re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", msg)
         if m:
             try:
                 return int(m.group(1))
