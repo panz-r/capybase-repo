@@ -2045,11 +2045,21 @@ def _try_partial_disjoint_merge(base: str, current: str, replayed: str) -> str |
     # duplicating content. We detect this and signal the caller to decline.
     _straddled = [False]  # mutable closure flag
 
-    def _zone_text(side_lines: list[str], z_start: int, z_end: int) -> str:
+    def _zone_text(side_lines: list[str], z_start: int, z_end: int, *,
+                   ins_at_start: bool = False,
+                   ins_at_end: bool = False) -> str:
         """Reconstruct ``side_lines`` for base range [z_start, z_end).
 
         Sets the _straddled flag if a replace opcode's base span crosses the
         zone boundary — the caller must check this and decline.
+
+        RR-F-20: a pure insertion's base slice is EMPTY (i1 == i2 == k)
+        — the old shared condition demanded STRICT z_start < k < z_end,
+        so insertions at the four boundary points (0, overlap_start,
+        overlap_end, len(base)) matched NO zone and silently dropped.
+        The closedness flags assign every insertion point to EXACTLY
+        one zone: pre [0, S), core [S, E] (owns both boundaries),
+        post (E, N].
         """
         matcher = line_matcher(base_lines, side_lines)
         out: list[str] = []
@@ -2061,8 +2071,12 @@ def _try_partial_disjoint_merge(base: str, current: str, replayed: str) -> str |
                 if lo < hi:
                     offset = lo - i1
                     out.extend(side_lines[j1 + offset : j1 + offset + (hi - lo)])
-            elif tag in ("replace", "insert"):
-                # If the replace/insert overlaps the zone, emit the side's version.
+            elif tag == "insert":
+                if ((i1 > z_start or (ins_at_start and i1 == z_start))
+                        and (i1 < z_end or (ins_at_end and i1 == z_end))):
+                    out.extend(side_lines[j1:j2])
+            elif tag == "replace":
+                # If the replace overlaps the zone, emit the side's version.
                 if i1 < z_end and i2 > z_start:
                     # Straddle check: the opcode's base span crosses a zone
                     # boundary. Splitting the replacement proportionally is
@@ -2077,18 +2091,22 @@ def _try_partial_disjoint_merge(base: str, current: str, replayed: str) -> str |
         return "\n".join(out)
 
     # Pre-overlap zone: base[0 : overlap_start]
-    pre_cur = _zone_text(cur_lines, 0, overlap_start)
-    pre_rep = _zone_text(rep_lines, 0, overlap_start)
+    pre_cur = _zone_text(cur_lines, 0, overlap_start, ins_at_start=True)
+    pre_rep = _zone_text(rep_lines, 0, overlap_start, ins_at_start=True)
     pre_base = "\n".join(base_lines[:overlap_start])
 
     # Post-overlap zone: base[overlap_end :]
-    post_cur = _zone_text(cur_lines, overlap_end, len(base_lines))
-    post_rep = _zone_text(rep_lines, overlap_end, len(base_lines))
+    post_cur = _zone_text(cur_lines, overlap_end, len(base_lines),
+                          ins_at_end=True)
+    post_rep = _zone_text(rep_lines, overlap_end, len(base_lines),
+                          ins_at_end=True)
     post_base = "\n".join(base_lines[overlap_end:])
 
     # Overlap core: both sides' versions of base[overlap_start:overlap_end]
-    core_cur = _zone_text(cur_lines, overlap_start, overlap_end)
-    core_rep = _zone_text(rep_lines, overlap_start, overlap_end)
+    core_cur = _zone_text(cur_lines, overlap_start, overlap_end,
+                          ins_at_start=True, ins_at_end=True)
+    core_rep = _zone_text(rep_lines, overlap_start, overlap_end,
+                          ins_at_start=True, ins_at_end=True)
     core_base = "\n".join(base_lines[overlap_start:overlap_end])
 
     # Straddle guard: if any _zone_text call detected a replace opcode

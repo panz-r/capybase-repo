@@ -1786,3 +1786,32 @@ def test_placement_wrapper_shifts_deferred_core_offset():
     assert res.text[off:off + len(core_cur)] == core_cur, (
         f"offset {off} points to {res.text[off:off + len(core_cur)]!r}, "
         f"not core_cur {core_cur!r}")
+
+
+# ---------------------------------------------------------------------------
+# RR-F-20: pure insertions at zone boundaries — a pure insert's base
+# slice is EMPTY (i1 == i2), and the shared strict-inequality condition
+# matched NO zone at k in {0, overlap_start, overlap_end, len(base)},
+# silently dropping a side's added line from the merged output.
+# ---------------------------------------------------------------------------
+
+def test_rr_f20_insertion_at_each_zone_boundary_survives():
+    """One fixture per boundary class: the overlap sits on line B
+    (index 1) so the rule fires with clean zones, and ONE side also
+    inserts at the boundary — the inserted line must survive."""
+    cases = [
+        # k == 0 (pre's start): current inserts HEAD above everything
+        ("A\nB\nC", "HEAD\nA\nB2\nC", "A\nB3\nC", "HEAD"),
+        # k == overlap_start (pre|core): current inserts NEW before B
+        ("A\nB\nC", "A\nNEW\nB2\nC", "A\nB3\nC", "NEW"),
+        # k == overlap_end (core|post): current inserts MID after B
+        ("A\nB\nC\nD", "A\nB2\nMID\nC\nD", "A\nB3\nC\nD", "MID"),
+        # k == len(base) (post's end): current appends TAIL
+        ("A\nB\nC", "A\nB2\nC\nTAIL", "A\nB3\nC", "TAIL"),
+    ]
+    for base, cur, rep, inserted in cases:
+        result = _try_partial_disjoint_merge(base, cur, rep)
+        assert result is not None, (inserted, base, cur, rep)
+        text = getattr(result, "text", result)
+        assert inserted in text, (
+            f"the {inserted!r} insertion was dropped from {text!r}")
