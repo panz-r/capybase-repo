@@ -22614,8 +22614,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                 max_tokens=max(2048, self.resolution_engine.config
                                .max_tokens))
             raw = resp.text if hasattr(resp, "text") else str(resp)
-            import json as _json
-            edits = (_json.loads(raw).get("edits") or [])
+            from capybase.adapters.parsers import parse_micro_json
+            _parsed = parse_micro_json(raw)
+            if _parsed is None:
+                return _decline("unparseable",
+                                error="think/fence-unparseable")
+            edits = (_parsed.get("edits") or [])
         except Exception as _cf:  # noqa: BLE001 — unparseable output
             return _decline("unparseable",
                             error=f"{type(_cf).__name__}")
@@ -23303,8 +23307,11 @@ attach_brief_advisory(
                     max_tokens=max(
                         2048, self.resolution_engine.config.max_tokens))
                 raw = resp.text if hasattr(resp, "text") else str(resp)
-                import json as _json
-                parsed = _json.loads(raw)
+                from capybase.adapters.parsers import parse_micro_json
+                parsed = parse_micro_json(raw)
+                if parsed is None:
+                    raise ValueError("micro JSON unparseable "
+                                     "(think/fence)")
                 edits = parsed.get("edits") or []
             except Exception as exc:  # noqa: BLE001 — empty/unparseable model output
                 self.journal.emit(
@@ -34490,7 +34497,11 @@ attach_brief_advisory(prompt, _brief, _window)
                 path, language, base_text, sides)
             resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
             raw = resp.text if hasattr(resp, "text") else str(resp)
-            parsed = _json.loads(raw)
+            from capybase.adapters.parsers import parse_micro_json
+            parsed = parse_micro_json(raw)
+            if parsed is None:
+                raise ValueError("adjudication JSON unparseable "
+                                 "(think/fence)")
             choice = str(parsed.get("choice", "")).strip().lower()
             conf = _safe_conf(parsed.get("confidence"))
             if choice in ("current", "replayed"):
@@ -34566,9 +34577,9 @@ attach_brief_advisory(prompt, _brief, _window)
                 raw = resp.text if hasattr(resp, "text") else str(resp)
                 if not (raw or "").strip():
                     continue
-                try:
-                    parsed = _json.loads(raw)
-                except ValueError:
+                from capybase.adapters.parsers import parse_micro_json
+                parsed = parse_micro_json(raw)
+                if parsed is None:
                     continue
                 verdict = str(parsed.get("verdict", "")).strip().lower()
                 if verdict not in ("keep", "superseded"):

@@ -606,3 +606,48 @@ def test_overline_blank_above_wide_under():
     from capybase.adapters.parsers import contains_markers
     assert contains_markers("\n\n=======\nWays to contribute\n==================\n\nx\n") is False
     assert contains_markers("x = 1\n=======\ny") is True
+
+
+# ---------------------------------------------------------------------------
+# RR-F-16: parse_micro_json — the micro-decision parse tolerating the
+# think/fence shapes a bare json.loads reads as unparseable (the F-14
+# laws, adapted to FINAL responses).
+# ---------------------------------------------------------------------------
+
+def test_rr_f16_parse_micro_json_contract():
+    from capybase.adapters.parsers import parse_micro_json as P
+
+    # the json_mode happy path
+    assert P('{"choice": "current"}') == {"choice": "current"}
+    # a CLOSED think block strips; the answer after it parses
+    assert P('<think>draft {"choice": "x"}</think>\n{"choice": "replayed"}') \
+        == {"choice": "replayed"}
+    # a fenced answer IS the answer
+    assert P('prose preamble\n```json\n{"verdict": "keep"}\n```') \
+        == {"verdict": "keep"}
+    # bare JSON after a prose preamble — the LAST balanced object
+    assert P('reasoning about {"a": 1} then:\n{"edits": []}') \
+        == {"edits": []}
+    # a fence whose content is not JSON: no bare-scan fallback (the
+    # dicts outside a fence are content)
+    assert P('the merge {"choice": "current"} looks like:\n```\ncode\n```') \
+        is None
+    # an OPEN fence — same law
+    assert P('answer:\n```json\n{"choice":') is None
+    # a non-dict JSON declines (every micro caller expects an object)
+    assert P('["edits"]') is None
+    # an UNCLOSED think — the answer never arrived
+    assert P('<think>still thinking {"choice"') is None
+    # empty/garbage declines
+    assert P("") is None and P("no json here") is None
+
+
+def test_rr_f16_parse_replacements_accepts_think_wrapped_answer():
+    """THE call-site discriminator: a think-wrapped VALID region
+    answer parses (pre-fix the bare json.loads raised inside the try
+    and the caller declined to None)."""
+    from capybase.context_builder import MergeContextBuilder
+
+    resp = ('<think>the right merge keeps region 2 as base</think>\n'
+            '{"regions": [{"id": 2, "replacement": "x = 1"}]}')
+    assert MergeContextBuilder.parse_replacements(resp) == {2: "x = 1"}

@@ -631,6 +631,69 @@ def _strip_snippet_echo(data: dict, warnings: list[str]) -> None:
     return data, warnings
 
 
+def parse_micro_json(raw: str) -> "dict | None":
+    """RR-F-16: parse a micro-decision response (region replacements,
+    repair edits, adjudication choices) as a JSON dict — tolerating the
+    think/fence shapes a bare ``json.loads`` reads as unparseable.
+
+    The guards mirror llm_openai's streaming early-termination laws
+    (RR-F-14), adapted to FINAL responses:
+
+    1. CLOSED ``<think>`` blocks strip in a loop; an UNCLOSED one means
+       the whole answer is inside thinking — the response is garbage
+       (None), never a guess.
+    2. Strict ``json.loads`` on the stripped text first (the json_mode
+       happy path — most responses are bare JSON).
+    3. A fenced block, when present, IS the answer; dicts outside a
+       fence are content (prose examples, merged code), so the bare
+       balanced-object scan runs ONLY when there is no fence marker
+       at all — taking the LAST object (answers follow the reasoning
+       preamble).
+    4. Non-dict results decline (every micro-decision caller expects
+       an object with named fields).
+    """
+    import json as _json
+
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    stripped = raw
+    while True:
+        _start = stripped.find("<think>")
+        if _start == -1:
+            break
+        _end = stripped.find("</think>", _start)
+        if _end == -1:
+            return None     # unclosed think — the answer never arrived
+        stripped = (stripped[:_start]
+                    + stripped[_end + len("</think>"):])
+    try:
+        data = _json.loads(stripped)
+        if isinstance(data, dict):
+            return data
+    except _json.JSONDecodeError:
+        pass
+    fenced = _extract_fenced(stripped)
+    if fenced is not None:
+        try:
+            data = _json.loads(fenced)
+            if isinstance(data, dict):
+                return data
+        except _json.JSONDecodeError:
+            pass
+        return None      # a fence present but not JSON — its outside
+        # dicts are content; no bare-scan fallback
+    if "```" in stripped:
+        return None      # an OPEN fence — same law, no bare-scan
+    for cand in reversed(_find_balanced_objects(stripped)):
+        try:
+            data = _json.loads(cand)
+            if isinstance(data, dict):
+                return data
+        except _json.JSONDecodeError:
+            continue
+    return None
+
+
 def _extract_fenced(raw: str) -> str | None:
     """Return the contents of the last ```json or ``` fenced block, or None."""
     blocks: list[str] = []

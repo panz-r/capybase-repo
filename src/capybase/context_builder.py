@@ -324,12 +324,12 @@ Every shown region must appear exactly once; copy a region verbatim when it need
         ``{"regions": [{"id", "replacement"}]}`` → ``{id: replacement}``.
         None on an empty, unparseable, or marker-bearing response (the
         caller declines honestly)."""
-        import json as _cm_json
+        from capybase.adapters.parsers import parse_micro_json
 
         merged = (response_text or "").strip()
         regions = None
         try:
-            parsed = _cm_json.loads(merged)
+            parsed = parse_micro_json(merged)
             regions = (parsed or {}).get("regions") or []
         except Exception:  # noqa: BLE001
             regions = None
