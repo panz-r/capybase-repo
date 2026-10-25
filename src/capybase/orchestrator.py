@@ -14809,7 +14809,8 @@ class Orchestrator:
             {
                 "count": len(gaps),
                 "gaps": [
-                    {"name": g.name, "kind": g.kind, "commit_count": g.commit_count,
+                    {"name": g.name, "kind": g.kind, "path": g.path,
+                     "commit_count": g.commit_count,
                      "expected_from_commit": g.expected_from_commit}
                     for g in gaps
                 ],

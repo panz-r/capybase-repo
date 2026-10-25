@@ -404,15 +404,20 @@ class EvolutionStep:
 class EvolutionChain:
     """The ordered evolution of one entity across the commits that touched it.
 
-    ``name`` is the entity's name (matched by name across commits); ``kind`` is
-    its coarse kind; ``steps`` are ordered oldest-first. A chain of length ≥2
-    means the entity evolved across multiple commits — the case the evolution
-    audit examines for lost intermediate steps.
+    ``name`` is the entity's name; ``kind`` is its coarse kind; ``steps`` are
+    ordered oldest-first; ``path`` is the defining file. RR-F-42: identity is
+    (path, kind, name) — a bare name collides across files (`validate` in
+    client.py AND server.py minted fictitious cross-file "evolutions" and
+    shadowed final-tree lookups). A mid-window RENAME therefore breaks the
+    chain (the entity at the new path starts a fresh single-commit chain):
+    a coverage loss only, never a spurious gap — no rename information is
+    plumbed to this seam.
     """
 
     name: str
     kind: str
     steps: list[EvolutionStep] = field(default_factory=list)
+    path: str = ""
 
     @property
     def expected_body_fingerprint(self) -> str:
@@ -425,7 +430,8 @@ class EvolutionChain:
 class EvolutionGap:
     """A divergence between an entity's expected final evolution and the merge.
 
-    ``name``/``kind`` identify the entity; ``commit_count`` is how many commits
+    ``name``/``kind``/``path`` identify the entity ((path, kind, name)
+    identity — RR-F-42); ``commit_count`` is how many commits
     touched it; ``expected_from_commit`` is the OID of the last commit that
     evolved it; the final merged tree's body fingerprint does NOT match that
     step's — the merge likely reverted to or kept an earlier version.
@@ -437,10 +443,12 @@ class EvolutionGap:
     expected_from_commit: str
     actual_body_fingerprint: str
     expected_body_fingerprint: str
+    path: str = ""
 
     def render(self) -> str:
+        where = f" in {self.path}" if self.path else ""
         return (
-            f"{self.kind} `{self.name}` evolved across {self.commit_count} commit(s); "
+            f"{self.kind} `{self.name}`{where} evolved across {self.commit_count} commit(s); "
             f"final merge does not match the last evolution (from "
             f"{self.expected_from_commit[:8]}) — a step may have been lost or reverted"
         )
@@ -453,10 +461,13 @@ def build_evolution_chains(
 ) -> "list[EvolutionChain]":
     """Build the per-entity evolution chains across the rebase window.
 
-    For each entity NAME that appears in ≥2 commits' post-images, the chain is
-    the ordered list of commits that defined it, each carrying the entity's
-    body fingerprint AFTER that commit. The chain's last step's fingerprint is
-    the expected final body the merge should preserve.
+    For each entity — identified by (path, kind, name), RR-F-42 — that
+    appears in ≥2 commits' post-images, the chain is the ordered list of
+    commits that defined it, each carrying the entity's body fingerprint
+    AFTER that commit. The chain's last step's fingerprint is the expected
+    final body the merge should preserve. A mid-window file rename breaks
+    the chain at the move (a new path is a new identity): coverage loss
+    only, never a spurious gap.
 
     Args:
         per_commit_files: ``{commit_oid: {path: file_text}}`` for each replayed
@@ -472,14 +483,18 @@ def build_evolution_chains(
 
     if not structural.is_available(language):
         return []
-    # For each commit, enumerate entities (name → (kind, body_fingerprint)).
-    per_commit_ents: dict[str, dict[str, tuple[str, str]]] = {}
+    # For each commit, enumerate entities. RR-F-42: identity is
+    # (path, kind, name) — a bare name collides across files within
+    # ONE commit (the later file's fingerprint silently overwrote the
+    # earlier's) and across commits (client.py:validate chained with
+    # server.py:validate into a fictitious evolution).
+    per_commit_ents: dict[str, dict[tuple[str, str, str], str]] = {}
     for oid in commit_order:
         files = per_commit_files.get(oid)
         if not files:
             per_commit_ents[oid] = {}
             continue
-        ents_map: dict[str, tuple[str, str]] = {}
+        ents_map: dict[tuple[str, str, str], str] = {}
         for path, text in files.items():
             if _language_for_path(path) != language:
                 continue
@@ -487,24 +502,26 @@ def build_evolution_chains(
             if ents is None:
                 continue
             for e in ents:
-                ents_map[e.name] = (e.kind, structural.entity_body_fingerprint(e, language) or "")
+                ents_map[(path, e.kind, e.name)] = (
+                    structural.entity_body_fingerprint(e, language) or "")
         per_commit_ents[oid] = ents_map
 
-    # Group: name → list of (commit_oid, kind, body_fingerprint) in order.
-    by_name: dict[str, list[tuple[str, str, str]]] = {}
+    # Group: (path, kind, name) → [(commit_oid, body_fingerprint)] in order.
+    by_entity: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
     for oid in commit_order:
-        for name, (kind, bf) in per_commit_ents.get(oid, {}).items():
-            by_name.setdefault(name, []).append((oid, kind, bf))
+        for (_p, _k, _n), bf in per_commit_ents.get(oid, {}).items():
+            by_entity.setdefault((_p, _k, _n), []).append((oid, bf))
 
     chains: list[EvolutionChain] = []
-    for name, hits in by_name.items():
+    for (path, kind, name), hits in by_entity.items():
         if len(hits) < 2:
             continue  # single-commit entity — no evolution to lose
         steps = [
             EvolutionStep(commit_oid=oid, change=None, body_fingerprint=bf)
-            for oid, _kind, bf in hits
+            for oid, bf in hits
         ]
-        chains.append(EvolutionChain(name=name, kind=hits[0][1], steps=steps))
+        chains.append(EvolutionChain(
+            name=name, kind=kind, steps=steps, path=path))
     return chains
 
 
@@ -535,12 +552,16 @@ def audit_evolution(
     """
     from capybase.adapters import structural
 
-    # Index the final tree by name → body fingerprint.
-    final_by_name: dict[str, str] = {}
-    for ents in final_tree_entities.values():
+    # Index the final tree by (path, kind, name) → body fingerprint.
+    # RR-F-42: the bare-name setdefault SHADOWED same-named entities in
+    # other files (first path won), so a client.py chain compared
+    # against server.py's body and flagged fictitious regressions.
+    final_by_entity: dict[tuple[str, str, str], str] = {}
+    for path, ents in final_tree_entities.items():
         for e in ents:
-            final_by_name.setdefault(
-                e.name, structural.entity_body_fingerprint(e, "") or ""
+            final_by_entity.setdefault(
+                (path, e.kind, e.name),
+                structural.entity_body_fingerprint(e, "") or ""
             )
 
     gaps: list[EvolutionGap] = []
@@ -548,7 +569,7 @@ def audit_evolution(
         if not chain.steps:
             continue
         last = chain.steps[-1]
-        actual = final_by_name.get(chain.name)
+        actual = final_by_entity.get((chain.path, chain.kind, chain.name))
         if actual is None:
             continue  # entity gone entirely — the dependency guardian covers that
         if actual == last.body_fingerprint:
@@ -559,5 +580,6 @@ def audit_evolution(
             expected_from_commit=last.commit_oid,
             actual_body_fingerprint=actual,
             expected_body_fingerprint=last.body_fingerprint,
+            path=chain.path,
         ))
     return gaps

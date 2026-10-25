@@ -421,3 +421,97 @@ def test_r42_inconsistent_rename_still_breaks():
         f"got {breaks}"
     )
 
+
+
+# ---------------------------------------------------------------------------
+# RR-F-42: entity identity is (path, kind, name) — the bare-name keys
+# collided across files (client.py:validate with server.py:validate),
+# minting fictitious cross-file "evolutions" and shadowed final-tree
+# lookups that flagged phantom intent_evolution_gaps.
+# ---------------------------------------------------------------------------
+
+
+def test_rr_f42_cross_file_same_name_never_chains():
+    """A: client.py defines validate(1); B: server.py defines
+    validate(2) — DIFFERENT files, different functions. The bare-name
+    grouping minted a fictitious 2-step evolution; path-qualified
+    identity yields no chain at all."""
+    a = {"client.py": "def validate():\n    return 1\n"}
+    b = {"server.py": "def validate():\n    return 2\n"}
+    chains = build_evolution_chains({"A": a, "B": b}, ["A", "B"], "python")
+    assert chains == []
+
+
+def test_rr_f42_intra_commit_two_files_no_spurious_gap():
+    """ONE commit touching BOTH files (each with its own validate), a
+    LATER commit evolving SERVER's — the final tree merges correctly
+    (client=1 first, server=11). Pre-fix: the intra-commit bare-name
+    overwrite + the first-wins final lookup compared the chain's
+    server-side expectation against CLIENT's fingerprint — the correct
+    merge flagged a GAP. (The discriminator needs the later commit to
+    evolve the OTHER file: evolving the file the shadow keeps
+    coincides pre- and post-fix.)"""
+    c1 = {"client.py": "def validate():\n    return 1\n",
+          "server.py": "def validate():\n    return 10\n"}
+    c2 = {"server.py": "def validate():\n    return 11\n"}
+    chains = build_evolution_chains(
+        {"C1": c1, "C2": c2}, ["C1", "C2"], "python")
+    final = {
+        "client.py": structural.enumerate_entities(
+            "def validate():\n    return 1\n", "python"),
+        "server.py": structural.enumerate_entities(
+            "def validate():\n    return 11\n", "python"),
+    }
+    assert audit_evolution(chains, final) == []
+
+
+def test_rr_f42_shadowed_final_entity_no_spurious_gap():
+    """Leg 3: client.py's validate evolves 1->2 and merges CORRECTLY;
+    the final tree also carries server.py:validate(9), enumerated
+    FIRST. Pre-fix the bare-name setdefault shadowed client's entry
+    with server's and flagged a fictitious regression."""
+    a = {"client.py": "def validate():\n    return 1\n"}
+    b = {"client.py": "def validate():\n    return 2\n"}
+    chains = build_evolution_chains({"A": a, "B": b}, ["A", "B"], "python")
+    final = {
+        "server.py": structural.enumerate_entities(
+            "def validate():\n    return 9\n", "python"),
+        "client.py": structural.enumerate_entities(
+            "def validate():\n    return 2\n", "python"),
+    }
+    assert audit_evolution(chains, final) == []
+
+
+def test_rr_f42_true_gap_fires_through_a_collision():
+    """The qualification did not BLIND the audit: client.py's validate
+    evolves 1->2, the merge reverts to 1, server.py also has a
+    validate — exactly ONE gap, for client.py, from commit B."""
+    a = {"client.py": "def validate():\n    return 1\n"}
+    b = {"client.py": "def validate():\n    return 2\n"}
+    chains = build_evolution_chains({"A": a, "B": b}, ["A", "B"], "python")
+    final = {
+        "server.py": structural.enumerate_entities(
+            "def validate():\n    return 9\n", "python"),
+        "client.py": structural.enumerate_entities(
+            "def validate():\n    return 1\n", "python"),
+    }
+    gaps = audit_evolution(chains, final)
+    assert len(gaps) == 1
+    assert gaps[0].name == "validate"
+    assert gaps[0].path == "client.py"
+    assert gaps[0].expected_from_commit == "B"
+    assert "client.py" in gaps[0].render()
+
+
+def test_rr_f42_mid_window_rename_breaks_the_chain_conservatively():
+    """No rename information reaches this seam: a.py:foo(1) renamed to
+    b2.py:foo(2) mid-window is a NEW path identity — no chain, no
+    spurious gap even against a stale final (foo still at a.py = 1).
+    A coverage loss only, never a false positive."""
+    a = {"a.py": "def foo():\n    return 1\n"}
+    b = {"b2.py": "def foo():\n    return 2\n"}
+    chains = build_evolution_chains({"A": a, "B": b}, ["A", "B"], "python")
+    assert chains == []
+    final = {"a.py": structural.enumerate_entities(
+        "def foo():\n    return 1\n", "python")}
+    assert audit_evolution(chains, final) == []
