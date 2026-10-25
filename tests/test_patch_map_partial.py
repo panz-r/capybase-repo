@@ -419,3 +419,86 @@ def test_rr_f23_boundary_insertions_stay_allowed():
     pre_block = construct_partial(
         _rr_f23_plan((3, 2)), {"f.py": _RR_F23_T}, {})
     assert pre_block == {"f.py": "l1\nl2\nINS\nR3\nR4\nR5\nl6\nl7\n"}
+
+
+# ---------------------------------------------------------------------------
+# RR-F-30 (REFUTED — the first fully-false finding of the arc): the
+# claimed SATISFIED-empty duplication is UNREACHABLE (classify's truth
+# table: an empty region matches preimage first -> APPLY (the F-43
+# insertion); otherwise region==postimage requires postimage==[] (the
+# deletion-T-already-lacks case) -> SATISFIED with an EMPTY
+# replacement the walk no-ops; a non-empty postimage with an empty
+# region can match neither -> BLOCKED) — and the blueprint's filter
+# would WEAKEN fail-closed for a hand-built contradictory ledger.
+# These pins document both grounds.
+# ---------------------------------------------------------------------------
+
+def test_rr_f30_real_satisfied_empty_shape_verifies():
+    """GROUND 1: the only SATISFIED-empty shape the pipeline can mint
+    (a deletion T already lacks: empty span, EMPTY postimage/replacement)
+    verifies today — alone AND mixed with an APPLY replace through the
+    full construct_partial -> obligations_from_plan -> verify_accounting
+    miniature (the orchestrator's exact flow)."""
+    from capybase.patch_map.types import ChangeOp, Span
+    from capybase.patch_map.eligibility import (
+        Eligibility, EligibilityKind, EligibilityReason)
+    from capybase.patch_map.transport import (
+        FilePlan, PlannedChange, TransportPlan, TransportVerdict)
+    from capybase.patch_map.partial import (
+        ObligationState, PatchObligation, obligations_from_plan,
+        verify_accounting)
+
+    t = "l1\nl2\nl3\nl4\nl5\n"
+    ob = PatchObligation(
+        obligation_id="d1", path="f.py", operation="delete",
+        source_span=(2, 2), target_span=(2, 1),
+        preimage=("gone",), postimage=(),
+        state=ObligationState.SATISFIED, replacement=())
+    assert verify_accounting(t, t, [ob]) is True
+
+    # the mixed miniature: one APPLY replace + the SATISFIED deletion
+    def _ch(cid, span, op, pre, post, kind, reason):
+        return PlannedChange(
+            change_id=cid, source_path="f.py", target_span=span,
+            operation=op,
+            eligibility=Eligibility(kind=kind, reason=reason),
+            preimage=tuple(pre), postimage=tuple(post),
+            preimage_hash="h1", postimage_hash="h2")
+
+    changes = (
+        _ch("c1", Span(3, 3), ChangeOp.REPLACE, ("l3",), ("R3",),
+            EligibilityKind.APPLY,
+            EligibilityReason.TARGET_MATCHES_PREIMAGE),
+        _ch("d1", Span(2, 1), ChangeOp.DELETE, ("gone",), (),
+            EligibilityKind.SATISFIED,
+            EligibilityReason.TARGET_MATCHES_POSTIMAGE),
+    )
+    plan = TransportPlan(
+        commit="C", target="T",
+        files=(FilePlan(path="f.py", changes=changes,
+                        applies=1, satisfied=1),),
+        verdict=TransportVerdict.TRANSPORTABLE)
+    results = construct_partial(plan, {"f.py": t}, {})
+    assert results == {"f.py": "l1\nl2\nR3\nl4\nl5\n"}
+    ledger = obligations_from_plan(plan, {})
+    assert ledger is not None
+    assert verify_accounting(
+        results["f.py"], t, ledger) is True
+
+
+def test_rr_f30_contradictory_ledger_fails_closed():
+    """GROUND 2: a hand-built SATISFIED obligation with an EMPTY span
+    and a NON-EMPTY replacement is self-contradictory (SATISFIED says
+    T already holds the rep; the empty span says T holds nothing
+    there) — today's duplication -> False is the CORRECT fail-closed
+    answer. The blueprint's filter would have blessed this ledger."""
+    from capybase.patch_map.partial import (
+        ObligationState, PatchObligation, verify_accounting)
+
+    t = "l1\nl2\nl3\n"
+    ob = PatchObligation(
+        obligation_id="x", path="f.py", operation="insert",
+        source_span=(2, 1), target_span=(2, 1),
+        preimage=(), postimage=("NEW",),
+        state=ObligationState.SATISFIED, replacement=("NEW",))
+    assert verify_accounting(t, t, [ob]) is False
