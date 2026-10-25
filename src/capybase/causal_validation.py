@@ -628,6 +628,7 @@ def classify_delta(baseline: ValidationEvidence | None,
         return rep
     cand_states = _state_counts(candidate.diagnostics, roots)
     new_fps: set[DiagnosticFingerprint] = set()
+    escalated_fps: set[DiagnosticFingerprint] = set()
     for fp in set(cand_states) | set(base_states):
         cs, bs = cand_states.get(fp, {"fatal": 0, "nonfatal": 0, "total": 0}), \
             base_states.get(fp, {"fatal": 0, "nonfatal": 0, "total": 0})
@@ -643,6 +644,11 @@ def classify_delta(baseline: ValidationEvidence | None,
             rep.deltas.append(DiagnosticDelta(Relation.ESCALATED, fp,
                                               cs["fatal"], bs["fatal"]))
             rep.escalated += escalate
+            # RR-F-13: an escalation is repair feedback too — a pure
+            # warning->fatal crossing added NOTHING to new_fps, leaving
+            # new_diagnostics empty and sending the repair loop a blank
+            # diagnostic string.
+            escalated_fps.add(fp)
         if deescalate:
             rep.deltas.append(DiagnosticDelta(Relation.DEESCALATED, fp,
                                               cs["fatal"], bs["fatal"]))
@@ -660,9 +666,18 @@ def classify_delta(baseline: ValidationEvidence | None,
             rep.deltas.append(DiagnosticDelta(Relation.PERSISTENT, fp,
                                               cs["total"], bs["total"]))
             rep.persistent += persistent
-    # P27's input: every candidate occurrence of a NEW fingerprint
+    # P27's input: every candidate occurrence of a NEW fingerprint, and
+    # the FATAL occurrences of purely-ESCALATED ones (RR-F-13 — the
+    # crossing's own evidence rides; nonfatal twins of an escalated fp
+    # stay out, they were the baseline's).
+    def _repair_relevant(d: Diagnostic) -> bool:
+        fp = DiagnosticFingerprint.of(d, roots)
+        if fp in new_fps:
+            return True
+        return fp in escalated_fps and effective_severity(d) == "fatal"
+
     rep.new_diagnostics = [d for d in candidate.diagnostics
-                           if DiagnosticFingerprint.of(d, roots) in new_fps]
+                           if _repair_relevant(d)]
 
     if any(dd.relation in (Relation.NEW, Relation.ESCALATED)
            for dd in rep.deltas):
@@ -745,6 +760,10 @@ def parse_build_output(text: str, driver_tool: str = "generic",
     their source-line index."""
     scanned: list[tuple[int, str, str]] = []   # (index, bucket, line)
     last_file: tuple[str, int] | None = None
+    # RR-F-13: the traceback position captured PER-exc AT SCAN TIME —
+    # the old single last_file was read AFTER the loop, stamping every
+    # exception with the FINAL File line in the log.
+    exc_files: dict[int, tuple[str, int] | None] = {}
     for idx, ln in enumerate(text.splitlines()):
         s = ln.strip()
         fm = _PY_FILE_RE.match(s)
@@ -762,6 +781,7 @@ def parse_build_output(text: str, driver_tool: str = "generic",
             scanned.append((idx, "pytest", ln))
         elif _EXC_RE.match(s):
             scanned.append((idx, "exc", ln))
+            exc_files[idx] = last_file
         else:
             scanned.append((idx, "rest", ln))
 
@@ -771,10 +791,21 @@ def parse_build_output(text: str, driver_tool: str = "generic",
     diags: list[tuple[int, object]] = []
     gcc = _bucket("gcc")
     if gcc:
-        for (li, _ln), d in zip(
-                gcc, parse_gcc_diagnostics("\n".join(l for _, l in gcc),
-                                           roots)):
-            diags.append((li, d))
+        # RR-F-13: pair against NON-NOTE heads only (the parser skips
+        # note lines — the old zip paired Diagnostics with note-line
+        # indices, scrambling source-line ordering and family grouping;
+        # the rustc heads filter, mirrored). Notes remain in the join
+        # text so the parser sees full context.
+        heads = [
+            (i, ln) for i, ln in gcc
+            if _GCC_DIAG_RE.match(ln.strip()).group("sev") != "note"]
+        ds = parse_gcc_diagnostics("\n".join(l for _, l in gcc), roots)
+        if len(ds) == len(heads):
+            for (li, _ln), d in zip(heads, ds):
+                diags.append((li, d))
+        else:  # structural surprise: order preserved per-head, best effort
+            diags.extend((heads[j][0] if j < len(heads) else 10 ** 6, d)
+                         for j, d in enumerate(ds))
     rustc = _bucket("rustc")
     if rustc:
         # diagnostics correspond 1:1 to HEADER lines (spans retro-attach)
@@ -805,11 +836,12 @@ def parse_build_output(text: str, driver_tool: str = "generic",
         msg = normalize_message(ln)
         mm = _MEMBER_MISSING_RE.search(msg)
         sym = mm.group(1) if mm else _first_symbol(msg)
-        path = normalize_path(last_file[0], roots) \
-            if last_file else None
+        # RR-F-13: the position captured at THIS exc's scan time
+        _file = exc_files.get(li)
+        path = normalize_path(_file[0], roots) if _file else None
         diags.append((li, Diagnostic(
             tool="runtime", message=msg, symbol=sym, path=path,
-            line=(last_file[1] if last_file else None),
+            line=(_file[1] if _file else None),
             severity="error", role=ROLE_ROOT)))
     for li, b, ln in scanned:
         if b != "rest":

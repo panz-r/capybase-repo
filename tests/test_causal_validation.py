@@ -593,3 +593,77 @@ def test_parse_output_preserves_text_order_interleaved_roots():
     assert fams[0].derivatives[0].message.startswith("make[2]")
     assert fams[1].root.message == "boomB"
     assert fams[1].derivatives[0].message.startswith("make[1]")
+
+
+# ---------------------------------------------------------------------------
+# RR-F-13: the parser's three wrongs
+# ---------------------------------------------------------------------------
+
+
+def test_rr_f13_gcc_note_lines_do_not_scramble_ordering():
+    """RR-F-13 leg 1: the gcc bucket included note: lines but the parser
+    skips them — the zip paired Diagnostics with NOTE-line indices: the
+    second error at output line 20 got index 11 and sorted BEFORE the
+    make error at line 13, corrupting family grouping. The pairing is
+    against NON-NOTE heads (the rustc heads filter, mirrored)."""
+    from capybase.causal_validation import parse_build_output
+    text = "\n".join([
+        "src/a.cpp:10:3: error: first failure",
+        "src/a.cpp:4:1: note: declared here",
+        "src/a.cpp:5:1: note: in expansion of macro",
+        "make[1]: *** [Makefile:12: src/a.o] Error 1",
+        "src/b.cpp:20:3: error: second failure",
+    ])
+    diags = parse_build_output(text)
+    msgs = [d.message for d in diags]
+    i_first = next(i for i, m in enumerate(msgs) if "first failure" in m)
+    i_make = next(i for i, m in enumerate(msgs) if "Error 1" in m)
+    i_second = next(i for i, m in enumerate(msgs)
+                    if "second failure" in m)
+    assert i_first < i_make < i_second, (
+        "text order preserved: first error, make fallout, second error —"
+        f" got {msgs}")
+    second = diags[i_second]
+    assert second.path.endswith("b.cpp") and second.line == 20
+
+
+def test_rr_f13_each_exc_gets_its_own_traceback_position():
+    """RR-F-13 leg 2: last_file was read AFTER the scan loop — every
+    exception got the FINAL File line in the log. The position is
+    captured per-exc at scan time now."""
+    from capybase.causal_validation import parse_build_output
+    text = "\n".join([
+        'Traceback (most recent call last):',
+        '  File "src/one.py", line 3, in f',
+        "ValueError: boom one",
+        'Traceback (most recent call last):',
+        '  File "src/two.py", line 9, in g',
+        "KeyError: boom two",
+    ])
+    diags = parse_build_output(text)
+    by_msg = {d.message: d for d in diags}
+    assert by_msg["ValueError: boom one"].path.endswith("one.py")
+    assert by_msg["ValueError: boom one"].line == 3
+    assert by_msg["KeyError: boom two"].path.endswith("two.py")
+    assert by_msg["KeyError: boom two"].line == 9
+
+
+def test_rr_f13_escalated_diagnostic_is_repair_feedback():
+    """RR-F-13 leg 3: a pure warning->fatal crossing produced
+    CANDIDATE_REGRESSION with EMPTY new_diagnostics — the repair loop
+    got a blank string. The crossing's FATAL occurrence rides now (its
+    nonfatal twins stay out — they were the baseline's)."""
+    from capybase.causal_validation import effective_severity
+    base = ev(VO.FAIL, [Diagnostic(
+        tool="gcc", message="unused variable 'x'", path="src/a.cpp",
+        line=7, severity="warning")])
+    cand = ev(VO.FAIL, [Diagnostic(
+        tool="gcc", message="unused variable 'x'", path="src/a.cpp",
+        line=7, severity="error")])
+    rep = classify_delta(base, cand, roots=ROOTS)
+    assert rep.escalated == 1
+    assert not any(dd.relation == Relation.NEW for dd in rep.deltas)
+    assert rep.conclusion == VC.CANDIDATE_REGRESSION
+    assert len(rep.new_diagnostics) == 1
+    assert rep.new_diagnostics[0].message == "unused variable 'x'"
+    assert effective_severity(rep.new_diagnostics[0]) == "fatal"
