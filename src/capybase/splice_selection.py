@@ -238,10 +238,14 @@ def materialize(
         if g["after"] == "start":
             out.append("\n".join(g["lines"]))
     for cid in order:
+        # RR-F-21: the block emits FIRST — glue anchored "after" <cid>
+        # lands AFTER the block's content (the old order fired the
+        # glue before emit, putting it on the wrong side of its
+        # anchor).
+        emit(cid)
         for g in glue:
             if g["after"] == cid:
                 out.append("\n".join(g["lines"]))
-        emit(cid)
     for g in glue:
         if g["after"] == "end":
             out.append("\n".join(g["lines"]))

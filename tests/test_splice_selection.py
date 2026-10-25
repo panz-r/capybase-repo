@@ -134,11 +134,40 @@ def test_materialize_reordered_nonadjacent_gets_no_separator():
 
 
 def test_materialize_glue_lands_at_anchor():
+    """RR-F-21: glue anchored "after A2" lands AFTER A2's content
+    (a3) — the natural same-side blank (a2|a3) still restores, then
+    the glue. (The old expectation 'a1\\na2\\n# glue\\n\\na3\\nr1\\nr2'
+    pinned the pre-RR-F-21 order — the glue fired before its anchor
+    block.)"""
     ch = _chunks()
     out = materialize(ch, *parse_splice_answer(
         '{"order": ["A1", "A2", "R1"], '
         '"glue": [{"after": "A2", "lines": ["# glue"]}]}', ch))
-    assert out == "a1\na2\n# glue\n\na3\nr1\nr2"
+    assert out == "a1\na2\n\na3\n# glue\nr1\nr2"
+
+
+def test_materialize_start_and_end_glue_bracket_the_order():
+    """The synthetic anchors: "start" glue precedes everything, "end"
+    glue follows everything, and a mid-order anchor sits after its
+    block (RR-F-21)."""
+    ch = _chunks()
+    out = materialize(ch, *parse_splice_answer(
+        '{"order": ["A1", "A2", "R1"], "glue": ['
+        '{"after": "start", "lines": ["# head"]},'
+        '{"after": "A1", "lines": ["# mid"]},'
+        '{"after": "end", "lines": ["# tail"]}]}', ch))
+    assert out == ("# head\na1\na2\n# mid\n\na3\nr1\nr2\n# tail")
+
+
+def test_materialize_multiple_glue_on_one_anchor_keep_order():
+    """Two glue entries anchored to the SAME block land after its
+    content in the answer's order."""
+    ch = _chunks()
+    out = materialize(ch, *parse_splice_answer(
+        '{"order": ["A1", "A2", "R1"], "glue": ['
+        '{"after": "A1", "lines": ["g1"]},'
+        '{"after": "A1", "lines": ["g2"]}]}', ch))
+    assert out == "a1\na2\ng1\ng2\n\na3\nr1\nr2"
 
 
 def test_materialize_verbatim_round_trip_in_side_order():
