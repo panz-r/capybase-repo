@@ -3683,6 +3683,30 @@ def _lift_session_build_records(events) -> "tuple[list, list]":
     return rows, sigs
 
 
+def _preserve_timeout_flight(flights_dir, case_id, live_journals):
+    """FU-RR45b(a): snapshot the LIVE session on the CASE_TIMEOUT exit.
+
+    The flight copy lives in the worker's post-run() path — which the
+    abandoned daemon thread never reaches — and deferred_cleanup
+    eventually rmtree's the temp tree. Without this snapshot the
+    timeout class is POST-HOC UNDIAGNOSABLE (php-0058's "endless
+    CEGIS retries" verdict had no journal to census). Best-effort:
+    the daemon may still be writing (copytree of a live tree; the
+    copy is advisory exactly like the worker's own).
+    """
+    if flights_dir is None or not live_journals:
+        return None
+    import shutil
+    try:
+        live_root = live_journals[-1].parent   # newest by mtime
+        dest = flights_dir / "flights" / case_id / (
+            "TIMEOUT-" + live_root.name)
+        shutil.copytree(live_root, dest, dirs_exist_ok=True)
+        return dest
+    except Exception:  # noqa: BLE001 — flight recorder is advisory
+        return None
+
+
 def _verdict_chain(r: "CaseResult") -> str:
     """The pure per-run verdict chain (module-level so tests can pin it).
 
@@ -4766,9 +4790,20 @@ def _kill_stale_build_processes():
     historical call sites stay stable; the implementation (cmdline + cwd
     matching, /proc scan, 5s budget) lives in capybase.process_hygiene so
     every entry point shares one net (sprint-20 S20.5b).
+
+    FU-RR45d: atexit callbacks must NEVER raise — a SIGTERM arriving
+    during interpreter shutdown injects SystemExit into whatever
+    frame is executing (RR45 part A: the handler's raise landed inside
+    this sweep and surfaced as 'Exception ignored in atexit callback',
+    ABORTING the sweep mid-scan). The belt swallows everything; the
+    process is exiting regardless and the sweep's own per-pid
+    resilience (process_hygiene) carries the load.
     """
-    from capybase.process_hygiene import kill_stale_build_processes
-    kill_stale_build_processes()
+    try:
+        from capybase.process_hygiene import kill_stale_build_processes
+        kill_stale_build_processes()
+    except BaseException:  # noqa: BLE001 — atexit must never raise
+        pass
 
 
 def main():
@@ -5173,6 +5208,9 @@ def main():
                     escalated=True,
                     conflict_region_count=case.marker_original.count("<<<<<<<"),
                     reason=_timeout_reason))
+                # FU-RR45b(a): the live journal snapshot — see the helper.
+                _preserve_timeout_flight(
+                    flights_dir, case.id, _live_journals)
                 # S28-169: the timeout path returned a fresh result with
                 # elapsed=0.0 — 8 s28 TIMEOUT_CAPABILITY rows carry no wall
                 # time, blinding the throughput analysis to exactly the

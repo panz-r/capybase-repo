@@ -63,7 +63,15 @@ def kill_stale_build_processes() -> int:
             with open(f"/proc/{pid_dir}/cmdline", "rb") as f:
                 argv = f.read().split(b"\0")
             cwd = os.readlink(f"/proc/{pid_dir}/cwd")
-        except (OSError, ValueError):
+        except (OSError, ValueError, SystemExit):
+            # FU-RR45d: SystemExit arrives as a SIGNAL HANDLER's raise
+            # injected mid-read (live_eval's _signal_cleanup raises
+            # 128+signum from whatever frame is executing — during the
+            # atexit sweep that frame is THIS loop, and the injected
+            # exit aborted the sweep mid-scan, leaving the stale
+            # processes it existed to kill). Swallow it per-pid: the
+            # sweep finishes (< 5s budget) and the exit proceeds
+            # after; "never raises" holds.
             continue
         # Strip the kernel's " (deleted)" suffix so the cwd prefix match
         # and the orphan test below see the original path (orphaned build

@@ -36,3 +36,29 @@ def test_eval_script_wrapper_wired():
     src = inspect.getsource(mod._kill_stale_build_processes)
     assert "process_hygiene" in src and "kill_stale_build_processes" in src
     assert shared is ph.kill_stale_build_processes
+
+
+def test_rr45d_signal_exit_injected_mid_sweep_does_not_abort():
+    """FU-RR45d: live_eval's SIGTERM handler raises SystemExit from
+    whatever frame is executing — during the atexit sweep that frame
+    is the /proc read loop, and the injected exit ABORTED the sweep
+    mid-scan (part A's 'Exception ignored in atexit callback'). The
+    per-pid catch swallows it and the sweep completes."""
+    import importlib
+    import capybase.process_hygiene as ph
+    from unittest.mock import patch
+
+    calls = {"reads": 0}
+    real_open = open
+
+    def _open(path, *a, **kw):
+        if "cmdline" in str(path):
+            calls["reads"] += 1
+            if calls["reads"] == 1:
+                raise SystemExit(143)   # the injected signal exit
+        return real_open(path, *a, **kw)
+
+    with patch("builtins.open", side_effect=_open):
+        killed = ph.kill_stale_build_processes()   # must not raise
+    assert isinstance(killed, int)
+    assert calls["reads"] > 1, "the sweep must continue past the injection"

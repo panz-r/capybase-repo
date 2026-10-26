@@ -706,3 +706,37 @@ class TestUnverifiedGuDoor:
         monkeypatch.setattr(_M, "_UNVERIFIED_RELABEL", True)
         r = self._row(0.99, marker_free=False)
         assert _M._verdict_chain(r) == "GATE_UNAVAILABLE"
+
+
+def test_rr45b_timeout_exit_preserves_the_live_flight(tmp_path):
+    """FU-RR45b(a): the CASE_TIMEOUT exit snapshots the live session —
+    the worker's flight copy lives in its post-run() path, which the
+    abandoned daemon never reaches, and deferred_cleanup rmtree's the
+    tree (php-0058's 'endless CEGIS retries' had NO journal to
+    census). The helper copies the NEWEST live session under
+    flights/<case>/TIMEOUT-<session>, best-effort like the worker's
+    own copy."""
+    import sys
+    sys.path.insert(0, "scripts")
+    from live_eval_realworld import _preserve_timeout_flight
+
+    sess = tmp_path / "repo0" / ".rebase-agent" / "sessions" / "deadbeef"
+    sess.mkdir(parents=True)
+    (sess / "journal.jsonl").write_text('{"seq": 1}\n')
+    older = tmp_path / "repo0" / ".rebase-agent" / "sessions" / "old0"
+    older.mkdir()
+    import os, time
+    os.utime(older / ".", (0, 0))          # older mtime
+
+    flights = tmp_path / "flights"
+    journals = sorted(
+        (tmp_path / "repo0" / ".rebase-agent" / "sessions").glob(
+            "*/journal.jsonl"),
+        key=lambda p: p.stat().st_mtime)
+    journals = [older / "journal.jsonl", sess / "journal.jsonl"]
+    dest = _preserve_timeout_flight(flights, "php-history-0058", journals)
+    assert dest is not None
+    copied = flights / "flights" / "php-history-0058" / "TIMEOUT-deadbeef"
+    assert (copied / "journal.jsonl").read_text() == '{"seq": 1}\n'
+    # None when there is nothing to preserve — never raises
+    assert _preserve_timeout_flight(flights, "x", []) is None
