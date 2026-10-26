@@ -740,3 +740,74 @@ def test_rr45b_timeout_exit_preserves_the_live_flight(tmp_path):
     assert (copied / "journal.jsonl").read_text() == '{"seq": 1}\n'
     # None when there is nothing to preserve — never raises
     assert _preserve_timeout_flight(flights, "x", []) is None
+
+
+def test_rr45ra_timeout_reason_names_the_phase():
+    """FU-RR45R-a: the CASE_TIMEOUT reason names WHERE the wall died.
+    php-0058 burned its wall twice inside the unbounded S30-240 prepare
+    (pre-session — the preserved-TIMEOUT-flight pointer had nothing to
+    point at); the reason must carry the worker's live phase stamp, not
+    a session-centric pointer alone. Pre-fix: the reason said only 'no
+    completion signal before the wall' with no phase at all."""
+    import sys
+    sys.path.insert(0, "scripts")
+    from live_eval_realworld import _phase_stamp, _phase_read, _CASE_PHASE
+
+    _phase_stamp("probe-case-0058", "prepare")
+    info = _phase_read("probe-case-0058")
+    assert "phase=prepare" in info
+    assert "s in phase" in info           # the elapsed-in-phase is named
+    # unknown when no stamp exists (the pre-fix world for EVERY case)
+    assert _phase_read("never-stamped") == "phase=unknown"
+    _CASE_PHASE.pop("probe-case-0058", None)
+
+
+def test_rr45rd_worktree_diff_sha_pairs_the_gate_with_the_runner(tmp_path):
+    """FU-RR45R-d: the pre-continue gate and the post-run runner build
+    carry the SAME worktree fingerprint (sha16 of `git diff`), so a
+    fail-then-pass divergence arbitrates ITSELF from the row: equal
+    fingerprints + divergent outcomes = a lying incremental object;
+    different fingerprints = the content changed between the builds
+    (duckdb-0114's rerun: 6 failing gates then a passing runner build,
+    previously undecidable)."""
+    import subprocess
+    import sys
+    sys.path.insert(0, "scripts")
+    from live_eval_realworld import _lift_session_build_records
+    from capybase.orchestrator import Orchestrator
+
+    r = tmp_path / "repo"
+    r.mkdir()
+    subprocess.run(["git", "-C", str(r), "init", "-q", "-b", "main"],
+                   capture_output=True, check=True)
+    (r / "f.c").write_text("int f() { return 1; }\n")
+    subprocess.run(["git", "-C", str(r), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(r), "-c", "user.email=t@t",
+                    "-c", "user.name=t", "commit", "-qm", "base"],
+                   capture_output=True, check=True)
+    (r / "f.c").write_text("int f() { return 2; }\n")   # the worktree change
+
+    orch = object.__new__(Orchestrator)
+    orch.git = type("G", (), {"repo": r})()
+    sha1 = orch._worktree_diff_sha()
+    assert isinstance(sha1, str) and len(sha1) == 16
+
+    # the fingerprint is CONTENT-sensitive: a different worktree hashes apart
+    (r / "f.c").write_text("int f() { return 3; }\n")
+    assert orch._worktree_diff_sha() != sha1
+
+    # the harness lift carries the orchestrator's field onto the row
+    rows, _sigs = _lift_session_build_records([
+        type("E", (), {
+            "event_type": "pre_continue_build",
+            "payload": {"outcome": "fail", "duration_s": 3.0,
+                        "worktree_diff_sha": sha1}})(),
+    ])
+    assert rows[0]["worktree_diff_sha"] == sha1
+    # absent field stays absent (the pre-fix row shape)
+    rows2, _ = _lift_session_build_records([
+        type("E", (), {
+            "event_type": "pre_continue_build",
+            "payload": {"outcome": "pass", "duration_s": 1.0}})(),
+    ])
+    assert "worktree_diff_sha" not in rows2[0]

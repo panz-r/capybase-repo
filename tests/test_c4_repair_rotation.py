@@ -79,3 +79,30 @@ def test_failed_repair_never_repeats_for_same_signature(tmp_path):
         deterministic_only=True)
     kinds3 = [e[0] for e in orch.journal.events]
     assert "repair_rotation" not in kinds3
+
+
+def test_rr45rc_better_buffer_tracker_reverts_worsening_rounds():
+    """FU-RR45R-c (keep-the-better-buffer): a wf-repair round that fails
+    HARDER than the best known reverts the loop to the better buffer.
+    polars-0015's live shape: round 0 failed with 1 cargo error, the
+    shattered-repair splice made it 5, and the loop kept repairing —
+    and finally escalated — the WORSE text while mechanism_effect read
+    REDUCED (signature comparison cannot see counts)."""
+    from capybase.orchestrator import _BetterBufferTracker
+
+    t = _BetterBufferTracker()
+    # round 0: first failing buffer becomes the best (no revert)
+    assert t.observe("buf_three_errors", 3) is None
+    # round 1: strictly worse → revert to the best
+    assert t.observe("buf_five_errors", 5) == "buf_three_errors"
+    # round 2 (on the reverted buffer): strictly BETTER than the best
+    # → adopted as the new best, no revert
+    assert t.observe("buf_two_errors", 2) is None
+    assert (t.best_buffer, t.best_count) == ("buf_two_errors", 2)
+    # equal-count rounds never revert (different text, same severity —
+    # the loop's signature machinery owns same-shape handling)
+    assert t.observe("buf_other_two", 2) is None
+    # a worse round whose text EQUALS the best needs no swap
+    assert t.observe("buf_two_errors", 4) is None
+    # and the best survives for the next worse round to revert to
+    assert t.observe("buf_four_errors", 4) == "buf_two_errors"

@@ -3621,6 +3621,34 @@ def _is_compile_flavored_failure(hard_failures) -> bool:
     return False
 
 
+class _BetterBufferTracker:
+    """FU-RR45R-c (keep-the-better-buffer): the whole-file repair loop's
+    anti-worsening guard. A repair round can leave the file WORSE than
+    the round before (polars-0015: 1 cargo error before the shattered
+    repair's splice, 5 after) — and mechanism_effect read REDUCED the
+    whole time because it compares failure SIGNATURES, which cannot see
+    counts. The tracker remembers the lowest-failure buffer; a round
+    that fails harder than the best known reverts to it, so the next
+    repair round and the exhaustion ship both operate on the better
+    text. Pure: the caller owns the journal emit."""
+
+    def __init__(self) -> None:
+        self.best_buffer: str | None = None
+        self.best_count: int = 0
+
+    def observe(self, buffer: str, fail_count: int) -> str | None:
+        """Feed one FAILING round; returns the buffer to CARRY (None =
+        keep the given one). A strictly-better count adopts the given
+        buffer; a strictly-worse count returns the remembered best."""
+        if self.best_buffer is None or fail_count < self.best_count:
+            self.best_buffer = buffer
+            self.best_count = fail_count
+            return None
+        if fail_count > self.best_count and buffer != self.best_buffer:
+            return self.best_buffer
+        return None
+
+
 class RepairOscillationTracker:
     """Detects deterministic repair cycles in the whole-file repair loop.
 
@@ -18924,6 +18952,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # "fired" from "caused recovery" (early projections conflated
                 # the two and overestimated a mechanism's impact).
                 prev_failure_sig = None
+                # FU-RR45R-c (keep-the-better-buffer): see
+                # _BetterBufferTracker — the anti-worsening guard for
+                # this loop (polars-0015's 1-error→5-error round).
+                _better_wf = _BetterBufferTracker()
                 # Track whether the prior deterministic repair left the failure
                 # UNCHANGED. When so, the next _whole_file_repair call skips its
                 # deterministic beam (skip_deterministic=True) so it proceeds to
@@ -19108,6 +19140,24 @@ attach_brief_advisory(prompt, _brief, _budget)
                     if (file_validation.passed
                             and getattr(file_validation, "resolved_text", None) is not None):
                         buffer = file_validation.resolved_text
+                    # FU-RR45R-c: keep-the-better-buffer — on a FAILING
+                    # round, a strictly-worse count reverts to the best
+                    # known buffer, so the next repair round and the
+                    # exhaustion ship both operate on the better text.
+                    # Journaled so the census can audit reverts.
+                    if not file_validation.passed:
+                        _carry = _better_wf.observe(
+                            buffer, len(file_validation.hard_failures))
+                        if _carry is not None:
+                            self.journal.emit(
+                                "wf_repair_reverted_worse",
+                                {"best_failures": _better_wf.best_count,
+                                 "this_failures": len(
+                                     file_validation.hard_failures),
+                                 "wf_retry": wf_retries},
+                                step_index=self.step, path=path,
+                            )
+                            buffer = _carry
                     # P5 v2 (sprint-22): record explicitly-resolved+validated
                     # paths for the resurrection guard's resolved-file
                     # provenance downgrade.
@@ -36413,6 +36463,25 @@ attach_brief_advisory(prompt, _brief, _window)
                 changed_lines=changed, rewrites=pairs)]
         return []
 
+    def _worktree_diff_sha(self) -> str | None:
+        """FU-RR45R-d: the worktree's merged-state fingerprint (sha16
+        of ``git diff``). Advisory — pairs the pre-continue gate's
+        content with the harness's post-run build's content so a
+        fail-then-pass divergence arbitrates ITSELF (content-changed vs
+        a lying incremental object file). Never a gate input."""
+        try:
+            import hashlib as _hl
+            import subprocess as _sp
+            _ws = _sp.run(
+                ["git", "-C", str(self.git.repo), "diff", "--no-color"],
+                capture_output=True, text=True, timeout=15)
+            if _ws.returncode == 0:
+                return _hl.sha1(_ws.stdout.encode(
+                    "utf-8", "replace")).hexdigest()[:16]
+        except Exception:  # noqa: BLE001 — fingerprint is advisory
+            pass
+        return None
+
     def _run_tests(self, label: str, result: StepResult, *,
                    causal_decides: bool = True) -> bool:
         cmd = getattr(self.config.tests, label) if hasattr(self.config.tests, label) else None
@@ -36622,6 +36691,15 @@ attach_brief_advisory(prompt, _brief, _window)
                     "vacuous_pass_possible": bool(
                         run.passed
                         and (_time.monotonic() - _gate_started) < 0.05),
+                    # FU-RR45R-d: the CONTENT FINGERPRINT the gate ran
+                    # against (sha of `git diff` — the worktree's merged
+                    # state). duckdb-0114's rerun: six failing pre-
+                    # continue gates, then the post-run runner build
+                    # PASSED — with no fingerprint on either side the
+                    # divergence (content-changed vs a lying incremental
+                    # .o) could not self-arbitrate. Advisory; never a
+                    # gate input.
+                    "worktree_diff_sha": self._worktree_diff_sha(),
                 },
                 step_index=self.step,
             )

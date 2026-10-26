@@ -1143,6 +1143,32 @@ _SERIES_MATERIALIZATION = os.environ.get(
 # The per-case materialization outcome (mode/reason/series_length),
 # keyed by case.id — the case loop lifts it onto the row.
 _MATERIALIZATION_DIAG: dict[str, dict] = {}
+# FU-RR45R-a: per-case PIPELINE PHASE attribution. The CASE_TIMEOUT
+# row used to say nothing about WHERE the wall died — php-0058 burned
+# 2300s twice with zero orchestrator artifacts, and the honest reason
+# string could only point at a session that never existed (the wall
+# died inside the unbounded S30-240 prepare, pre-session). The worker
+# thread stamps its current phase here at each pipeline boundary; the
+# timeout branch reads the stamp (the worker is still inside whatever
+# phase it was in when the wall hit) and names it in the reason. Dict
+# writes are GIL-atomic and cases run one worker at a time.
+_CASE_PHASE: dict[str, dict] = {}
+
+
+def _phase_stamp(case_id: str, phase: str) -> None:
+    import time as _t
+    _CASE_PHASE[case_id] = {
+        "phase": phase, "since": _t.monotonic(), "wall": _t.time()}
+
+
+def _phase_read(case_id: str) -> str:
+    """The stamped phase + elapsed-in-phase, for the timeout reason."""
+    import time as _t
+    entry = _CASE_PHASE.get(case_id)
+    if not entry:
+        return "phase=unknown"
+    return (f"phase={entry['phase']} "
+            f"({ _t.monotonic() - entry['since']:.0f}s in phase)")
 
 
 def _relax_in_manifests(repo: Path, crate: str, ver: str) -> int:
@@ -1499,6 +1525,11 @@ def _post_conflict_tail(case: Case, repo: Path,
             # chain on php-src exceeds 300s). Cost only on prepares that
             # currently die and poison the case's gate to "true".
             try:
+                # FU-RR45R-a: the prepare stamp — the unbounded S30-240
+                # chain (php's buildconf+configure) is exactly where a
+                # case wall can die PRE-SESSION (php-0058, twice); the
+                # stamp names the phase on the timeout row.
+                _phase_stamp(case.id, "prepare")
                 # S30-140: buildconf prepares join the autotools
                 # budget (php's bootstrap+configure chain).
                 # S30-240: unbounded — a configure chain takes what
@@ -1508,6 +1539,7 @@ def _post_conflict_tail(case: Case, repo: Path,
                 proc = _run_shell_tree(prepare, cwd=str(repo),
                                        timeout=None)
                 prepare_ok = proc.returncode == 0
+                _phase_stamp(case.id, "prepared")
                 # S30-4b: the tail rides ALWAYS, not only on failure —
                 # the autotools prepare string now emits its per-part rcs
                 # (autoreconf_rc=/configure_rc=) on stderr precisely so
@@ -3690,13 +3722,17 @@ def _lift_session_build_records(events) -> "tuple[list, list]":
         et = getattr(e, "event_type", None)
         p = getattr(e, "payload", None) or {}
         if et == "pre_continue_build":
-            rows.append({
+            _row = {
                 "site": "pre_continue_gate",
                 "duration_s": p.get("duration_s"),
                 "outcome": p.get("outcome"),
                 "label": p.get("label"),
                 "attributed": p.get("attributed_files") or [],
-            })
+            }
+            # FU-RR45R-d: the content fingerprint rides the census row
+            if p.get("worktree_diff_sha"):
+                _row["worktree_diff_sha"] = p["worktree_diff_sha"]
+            rows.append(_row)
         elif et == "gate_infra_abstain" and p.get("signature"):
             if p["signature"] not in sigs:
                 sigs.append(p["signature"])
@@ -4166,6 +4202,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     try:
         repo = Path(td) / "r"
         try:
+            _phase_stamp(case.id, "materialize")
             _materialize_case(case, repo, crate_source=crate_source)
             res.materialization = _MATERIALIZATION_DIAG.get(case.id)
             if _DEP_RELAX_DIAG.get(case.id):
@@ -4235,6 +4272,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                     res, _memo_entry.get("screen") or {}, t0)
 
         if _cached_probe is None:
+            _phase_stamp(case.id, "toolchain_probe")
             _cached_probe = _timed_harness_build(
                 "toolchain_probe", _toolchain_era_probe,
                 repo, case, has_crate=crate_source is not None)
@@ -4298,6 +4336,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 orch.verification = _OracleCalibratedVerification(
                     orch.verification, _ex, case_id=case.id)
         try:
+            _phase_stamp(case.id, "session")
             step = orch.run()
             res.escalated = bool(step.escalated)
             res.reason = step.reason or ""
@@ -4468,6 +4507,21 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             _harness_builds[-1]["gate"] = (
                 "targeted" if _C_BUILD_TARGETS.get(case.dataset)
                 else "full")
+            # FU-RR45R-d: the same worktree fingerprint the pre-continue
+            # gates carry — a fail-then-pass divergence then arbitrates
+            # ITSELF from the row (content-changed vs a stale .o).
+            try:
+                import hashlib as _hl_ws
+                import subprocess as _sp_ws
+                _ws = _sp_ws.run(
+                    ["git", "-C", str(repo), "diff", "--no-color"],
+                    capture_output=True, text=True, timeout=15)
+                if _ws.returncode == 0:
+                    _harness_builds[-1]["worktree_diff_sha"] = (
+                        _hl_ws.sha1(_ws.stdout.encode(
+                            "utf-8", "replace")).hexdigest()[:16])
+            except Exception:  # noqa: BLE001 — fingerprint is advisory
+                pass
             if c_builds_result is False and case.id in _LAST_C_BUILD_DIAG:
                 _harness_builds[-1]["diag"] = _LAST_C_BUILD_DIAG[case.id]
         # WS1c oracle-build-check — only for cases heading to a non-clean
@@ -4571,6 +4625,11 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 os.environ.pop(_k, None)
             else:
                 os.environ[_k] = _v
+        # FU-RR45R-a: the phase stamp is per-running-case; the timeout
+        # path pops it itself (the worker never reaches this finally —
+        # a timed-out case's stamp must SURVIVE until the row is built).
+        if not _CASE_PHASE.get(case.id, {}).get("timed_out"):
+            _CASE_PHASE.pop(case.id, None)
         # D3: when the main thread owns the temp dir, it cleans up after the
         # worker returns or times out. When we own it, clean up here.
         if owns_td:
@@ -5217,12 +5276,15 @@ def main():
                 # is the only CROSS-UNIT bound, so many units x budget x
                 # latency legitimately consumes it. State what is KNOWN
                 # and point at the preserved TIMEOUT- flight for the
-                # census.
+                # census. FU-RR45R-a: NAME THE PHASE — php-0058's wall
+                # died inside the unbounded prepare twice, pre-session,
+                # and the reason had nothing true to point at.
+                _phase_info = _phase_read(case.id)
                 _timeout_reason = (
                     "case timeout after "
-                    f"{args.case_timeout}s (no completion signal before "
-                    "the wall — see the preserved TIMEOUT- flight for "
-                    "the per-loop census)")
+                    f"{args.case_timeout}s ({_phase_info} — no completion "
+                    "signal before the wall; see the preserved TIMEOUT- "
+                    "flight if a session exists)")
                 if _engine_session_completed(flights_dir, case.id, live_root=_td):
                     if _post_accept == "repair":
                         _timeout_reason = (
@@ -5248,6 +5310,13 @@ def main():
                 # time, blinding the throughput analysis to exactly the
                 # slowest cases. Record the real wall clock.
                 _trow.elapsed = time.time() - _case_t0
+                # FU-RR45R-a: the stamp did its job — release it (and
+                # flag it so run_case's finally, if the daemon ever
+                # unwinds later, doesn't double-pop what's gone).
+                _entry = _CASE_PHASE.get(case.id)
+                if _entry is not None:
+                    _entry["timed_out"] = True
+                    _CASE_PHASE.pop(case.id, None)
                 return _trow
             # Worker finished — safe to clean up the temp dir now.
             shutil.rmtree(_td, ignore_errors=True)
