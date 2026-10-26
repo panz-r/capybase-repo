@@ -5189,8 +5189,20 @@ def main():
                 # temp dir yet — the daemon thread may still write.
                 deferred_cleanup.append(_td)
                 print(f"\n      [TIMEOUT after {args.case_timeout}s — moving on]", end="")
-                _timeout_reason = "case timeout after " \
-                    f"{args.case_timeout}s (endless CEGIS retries)"
+                # FU-RR45b(b): the old wording asserted a DIAGNOSIS the
+                # harness never made ('endless CEGIS retries') — the audit
+                # found every per-unit loop FINITELY bounded (_eff_budget
+                # + the latched relaxation grants; rotation delays the
+                # no-progress stop but cannot unbind the count); the wall
+                # is the only CROSS-UNIT bound, so many units x budget x
+                # latency legitimately consumes it. State what is KNOWN
+                # and point at the preserved TIMEOUT- flight for the
+                # census.
+                _timeout_reason = (
+                    "case timeout after "
+                    f"{args.case_timeout}s (no completion signal before "
+                    "the wall — see the preserved TIMEOUT- flight for "
+                    "the per-loop census)")
                 if _engine_session_completed(flights_dir, case.id, live_root=_td):
                     if _post_accept == "repair":
                         _timeout_reason = (
