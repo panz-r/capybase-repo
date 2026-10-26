@@ -5574,6 +5574,18 @@ def compute_diagnostic_delta(
             if code in _DRIFT_TOLERANT_CODES:
                 return code, msg_s, code
             # All others: key on message (the existing behavior).
+            # FU-RR45R-b': the LINE rides the msg (never the key) —
+            # the whole-file fault attribution reads it back out of
+            # the failure's new_errors detail; without it a cargo
+            # error ("expected item, found keyword `let`") is
+            # lineless, attribution returns -1, and the legacy
+            # last-unit fallback re-asks a UNIT with a COMPOSITION-
+            # 0-based .line; 0 also means "no span" (the cargo runner's
+            # default), so only >0 carries a real location — a genuine
+            # line-1 error is the conservative miss.
+            _ln = getattr(item, "line", None)
+            if isinstance(_ln, int) and _ln > 0:
+                return msg_s, f"{msg_s} (line {_ln + 1})", code
             return msg_s, msg_s, code
         # Bare string.
         msg_s = str(item).strip()

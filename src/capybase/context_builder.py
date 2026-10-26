@@ -119,6 +119,32 @@ class SharedBuilderCore:
                 return int(detail["lines"][0])
             except (TypeError, ValueError):
                 pass
+        # FU-RR45R-b': the diagnostic-delta failures carry their lines
+        # inside detail["new_errors"] (the message itself is the packed
+        # "N new error(s): ..." summary). Without this arm a cargo
+        # error was LINELESS to attribution — composed-coordinate fault
+        # attribution returned -1 and the legacy last-unit fallback fed
+        # a COMPOSITION-owned error into a unit-scoped repair
+        # (polars-0015: the model "fixed" its clean candidate by
+        # removing a semicolon). Same two regexes as the message arms.
+        _nes = detail.get("new_errors")
+        if isinstance(_nes, list):
+            import re as _re_ne
+            for ne in _nes:
+                if not isinstance(ne, str):
+                    continue
+                m = _re_ne.search(r"line\s+(\d+)", ne)
+                if m:
+                    try:
+                        return int(m.group(1))
+                    except ValueError:
+                        pass
+                m = _re_ne.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne)
+                if m:
+                    try:
+                        return int(m.group(1))
+                    except ValueError:
+                        pass
         import re
         m = re.search(r"line\s+(\d+)", msg)
         if m:

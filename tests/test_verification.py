@@ -1469,3 +1469,67 @@ def test_py_compile_errors_keeps_only_diagnostic_lines():
     # The last-resort branch: a failure with no Error/Warning line still
     # returns something non-empty (never masks a compile failure).
     assert _py_compile_errors("") == []  # empty source compiles fine
+
+
+def test_rr45rb_delta_carries_the_line_for_attribution():
+    """FU-RR45R-b': the diagnostic delta's messages carry the error LINE
+    (never the dedup KEY) — whole-file fault attribution reads it back
+    from the failure's new_errors detail. Without it a cargo error was
+    lineless ("expected item, found keyword `let`"), attribution
+    returned -1, and the legacy last-unit fallback fed a COMPOSITION-
+    owned error into a unit-scoped repair (polars-0015: the model then
+    'fixed' its clean candidate by removing a semicolon)."""
+    from capybase.adapters.lsp import Diagnostic
+    from capybase.verification import compute_diagnostic_delta
+
+    after = [Diagnostic(severity="error", code="E0750",
+                        message="expected item, found keyword `let`",
+                        line=552)]           # 0-based → cargo line 553
+    out = compute_diagnostic_delta([], after)
+    assert out == ["expected item, found keyword `let` (line 553)"]
+    # the KEY stays the bare message: the same error in baseline (at a
+    # different line) still suppresses the candidate's copy
+    baseline = [Diagnostic(severity="error", code="E0750",
+                           message="expected item, found keyword `let`",
+                           line=410)]
+    assert compute_diagnostic_delta(baseline, after) == []
+    # span-less diagnostics (line 0 = the cargo runner's default) stay
+    # bare — no fabricated locations
+    bare = [Diagnostic(severity="error", code="E0750", message="link fail",
+                       line=0)]
+    assert compute_diagnostic_delta([], bare) == ["link fail"]
+
+
+def test_rr45rb_parse_failure_line_reads_new_errors_detail():
+    """FU-RR45R-b': parse_failure_line's new_errors arm — the packed
+    diagnostic-delta failure ("cargo check: N new error(s): ...") points
+    at its FIRST new error's line, both the '(line N)' form and the raw
+    gcc/cargo 'file:line:col: error' form. Pre-fix: None (the lineless
+    message blinded fault attribution — the polars-0015 misroute)."""
+    from capybase.orchestrator import _parse_failure_line
+
+    class _Fail:
+        def __init__(self, message, detail=None):
+            self.message = message
+            self.detail = detail or {}
+
+    packed = _Fail(
+        "cargo check: 1 new error(s): expected item, found keyword `let`",
+        detail={"new_errors": [
+            "expected item, found keyword `let` (line 553)"],
+            "tool": "cargo"})
+    assert _parse_failure_line(packed) == 553
+    raw = _Fail(
+        "cc_build_command: 1 new error(s): syntax",
+        detail={"new_errors": [
+            "src/foo.c:41:5: error: expected expression before '}' token"]})
+    assert _parse_failure_line(raw) == 41
+    # lineless stays lineless (the pre-fix world — pinned as the floor)
+    blind = _Fail(
+        "cargo check: 1 new error(s): expected item",
+        detail={"new_errors": ["expected item"], "tool": "cargo"})
+    assert _parse_failure_line(blind) is None
+    # structured detail still outranks the new_errors arm
+    top = _Fail("x", detail={"brace_imbalance_line": 9, "new_errors": [
+        "anything (line 1)"]})
+    assert _parse_failure_line(top) == 9
