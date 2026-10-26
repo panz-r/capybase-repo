@@ -1664,9 +1664,29 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                         upstream, topic = parents.stdout.split()
                         archive_ref = upstream
                         _cp = getattr(case, "conflict_path", "") or case.path
+                        # FU-RR45a(b): the overlay is the topic's
+                        # CUMULATIVE changes since the MERGE BASE — the
+                        # tree a real replay stops in at the tip pick
+                        # (every earlier pick already applied). The tip
+                        # commit's diff alone (topic^..topic) dropped
+                        # files ADDED by intermediate topic commits:
+                        # duckdb-0114's parsed_grammar.hpp — the include
+                        # the conflict file itself needs — was in
+                        # neither the upstream baseline nor the tip
+                        # diff, an armed-fallback tree that could never
+                        # compile. Merge-base unresolvable -> the
+                        # legacy tip diff.
+                        _mb = _sp.run(
+                            ["git", "-C", str(crate_source),
+                             "merge-base", upstream, topic],
+                            capture_output=True, text=True)
+                        _diff_base = (
+                            _mb.stdout.strip()
+                            if _mb.returncode == 0 and _mb.stdout.strip()
+                            else f"{topic}^")
                         listing = _sp.run(
                             ["git", "-C", str(crate_source), "diff",
-                             "--name-only", "-z", f"{topic}^", topic,
+                             "--name-only", "-z", _diff_base, topic,
                              "--", ".", f":(exclude){_cp}"],
                             capture_output=True, text=True)
                         if listing.returncode == 0:

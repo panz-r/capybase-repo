@@ -137,6 +137,85 @@ def test_pre_merge_baseline_excludes_the_human_fixup(synthetic_merge,
             == "pre_merge")
 
 
+@pytest.fixture()
+def synthetic_series_merge(tmp_path):
+    """base -> (upstream, topic[TWO commits]) -> M — the topic series
+    is MULTI-commit: an INTERMEDIATE commit adds a file the tip never
+    touches (the duckdb-0114 shape: parsed_grammar.hpp added mid-topic,
+    still present at the tip, absent from the upstream baseline), and
+    the TIP carries the conflict-path change."""
+    src = tmp_path / "src_series"
+    src.mkdir()
+    G = lambda *a: subprocess.run(  # noqa: E731
+        ["git", "-C", str(src), *a], capture_output=True, text=True,
+        check=True)
+    subprocess.run(["git", "-C", str(src), "init", "-q", "-b", "main"],
+                   capture_output=True, check=True)
+    G("config", "user.email", "t@t")
+    G("config", "user.name", "t")
+
+    def commit(msg):
+        subprocess.run(["git", "-C", str(src), "add", "-A"], check=True)
+        G("commit", "-q", "-m", msg)
+
+    (src / "f_conflict.txt").write_text("base line\n")
+    (src / "f_upstream.txt").write_text("upstream base\n")
+    (src / "f_topic.txt").write_text("topic base\n")
+    commit("base")
+
+    G("checkout", "-q", "-b", "upstream")
+    (src / "f_upstream.txt").write_text("upstream evolved\n")
+    (src / "f_conflict.txt").write_text("current side line\n")
+    commit("upstream change")
+
+    G("checkout", "-q", "main")
+    G("checkout", "-q", "-b", "topic")
+    # the INTERMEDIATE pick: adds a file, never touches the conflict
+    # path — invisible to a tip-commit-diff overlay
+    (src / "f_intermediate.txt").write_text("intermediate content\n")
+    commit("topic intermediate: add f_intermediate")
+    # the TIP pick: the case's conflict-path change + one other file
+    (src / "f_conflict.txt").write_text("replayed side line\n")
+    (src / "f_topic.txt").write_text("topic tip change\n")
+    commit("topic tip: the anchored change")
+
+    G("checkout", "-q", "upstream")
+    subprocess.run(["git", "-C", str(src), "merge", "--no-commit",
+                    "--no-ff", "topic"], capture_output=True)  # conflicts
+    (src / "f_conflict.txt").write_text("human resolution\n")
+    commit("merge M")
+    return src
+
+
+def test_pre_merge_baseline_carries_intermediate_topic_files(
+        synthetic_series_merge, tmp_path):
+    """FU-RR45a(b): the armed fallback's overlay is the topic's
+    CUMULATIVE changes since the MERGE BASE — the tree a real replay
+    stops in at the tip pick (every earlier pick already applied) —
+    not the tip commit's diff alone. Files ADDED by intermediate topic
+    commits survived nowhere: absent from the upstream baseline,
+    absent from the tip diff — duckdb-0114's parsed_grammar.hpp (the
+    include matcher.hpp itself needs) made the armed-fallback tree
+    UNBUILDABLE, a structural BUILD failure priced to the model.
+    Pre-fix: f_intermediate.txt was absent from the materialized
+    tree."""
+    le, case = _case_from(synthetic_series_merge)
+    dst = tmp_path / "flat_series"
+    dst.mkdir()
+    le._materialize_conflict(case, dst, crate_source=synthetic_series_merge,
+                             pre_merge_baseline=True)
+    assert (dst / "f_intermediate.txt").read_text() == \
+        "intermediate content\n"
+    # the tip's own other-file change still carries (no over-rotation
+    # the other way)
+    assert (dst / "f_topic.txt").read_text() == "topic tip change\n"
+    assert (dst / "f_upstream.txt").read_text() == "upstream evolved\n"
+    conflicted = (dst / "f_conflict.txt").read_text()
+    assert "<<<<<<<" in conflicted and "replayed side line" in conflicted
+    assert (le._MATERIALIZATION_DIAG[case.id]["baseline"]
+            == "pre_merge")
+
+
 def test_no_local_ref_reaches_the_merge_commit(synthetic_merge, tmp_path):
     """The exhibit protocol's assertion, pinned: whatever the
     materialized repo contains, no branch reaches the human merge."""
