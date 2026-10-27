@@ -9934,11 +9934,26 @@ class Orchestrator:
             # polars-class misroute stays fixed even when the
             # endpoint is absent (the live read's fail-open gap).
             # Everything ambiguous keeps the wire question.
-            from capybase.decision_seats import measure_conflict_shape
-            base_t = (getattr(unit.base, "text", "") or "")
-            measured, measurements = measure_conflict_shape(
-                base_t, (getattr(unit.current, "text", "") or ""),
-                (getattr(unit.replayed, "text", "") or ""))
+            # RR-N-62: the band measures the LOCALIZED, COHERENT
+            # triple (refined base AND refined sides when refinement
+            # narrowed the block / whole_file), NEVER unit.base's
+            # whole-Stage-1-file blob — whole-file math collapsed
+            # every hunk's retention to ≤ hunk/file and fired
+            # MUTUAL_REWRITE on virtually every unit; and the raw
+            # marker sides still carry the base-identical lines
+            # refinement stripped, so RAW sides against a REFINED
+            # base inflate both retentions and under-fire the band
+            # (the review's second catch). No localized triple → no
+            # deterministic softening; the wire question stays
+            # askable from the raw sides alone.
+            from capybase.decision_seats import (
+                localized_shape_texts, measure_conflict_shape)
+            triple = localized_shape_texts(unit)
+            if triple is not None:
+                measured, measurements = measure_conflict_shape(
+                    triple[0], triple[1], triple[2])
+            else:
+                measured, measurements = None, {}
             if measured:
                 shape = measured
                 source = "measured"
@@ -9953,11 +9968,20 @@ class Orchestrator:
                     # declined — the numbers are the discriminator the
                     # server lacks on small blocks)
                     q = build_conflict_shape_question(
-                        path=unit.path, base_text=base_t,
-                        current_text=(getattr(unit.current, "text", "")
-                                      or ""),
-                        replayed_text=(getattr(unit.replayed, "text", "")
-                                       or ""),
+                        path=unit.path,
+                        base_text=(triple[0]
+                                   if triple is not None
+                                   else "(base hunk unavailable)"),
+                        current_text=(triple[1]
+                                      if triple is not None
+                                      else (getattr(
+                                          unit.current, "text", "")
+                                          or "")),
+                        replayed_text=(triple[2]
+                                       if triple is not None
+                                       else (getattr(
+                                           unit.replayed, "text", "")
+                                           or "")),
                         measured=measurements or None)
                     outcome = ask_question(
                         self._seats_client(), q, unit_key=unit.unit_id)
@@ -10087,11 +10111,24 @@ class Orchestrator:
         key_map: dict = {}
         try:
             from capybase.decisions import ask_question
+            from capybase.decision_seats import localized_shape_texts
+            # RR-N-62-REVIEW: the report was RIGHT about this call
+            # site — the same whole-Stage-1-file unit.base.text was
+            # digested here (the ranking question showed the file's
+            # head/tail, not the hunk). The localized triple serves
+            # both seats; the raw sides ride only when no coherent
+            # triple exists.
+            _triple = localized_shape_texts(unit)
             q, key_map = build_boundary_select_question(
                 path=unit.path,
-                base_text=(getattr(unit.base, "text", "") or ""),
-                current_text=(getattr(unit.current, "text", "") or ""),
-                replayed_text=(getattr(unit.replayed, "text", "") or ""),
+                base_text=(_triple[0] if _triple is not None
+                           else "(base hunk unavailable)"),
+                current_text=(_triple[1] if _triple is not None
+                              else (getattr(unit.current, "text", "")
+                                    or "")),
+                replayed_text=(_triple[2] if _triple is not None
+                               else (getattr(unit.replayed, "text", "")
+                                     or "")),
                 offered=offered,
                 cached_shape=(
                     (getattr(self, "_shape_gate_cache", None) or {}).get(

@@ -30,6 +30,7 @@ from capybase.decision_seats import (
     boundary_margin_ok,
     build_boundary_select_question,
     build_conflict_shape_question,
+    measure_conflict_shape,
     offerable_candidates,
 )
 from capybase.decisions import (
@@ -73,9 +74,11 @@ class _Side:
 class _Unit:
     path: str = "polars/polars-core/src/vector_hasher.rs"
     unit_id: str = "polars/polars-core/src/vector_hasher.rs:1:0"
+    unit_kind: str = "text_marker_block"
     base: _Side = field(default_factory=lambda: _Side(BASE_FN))
     current: _Side = field(default_factory=lambda: _Side(CURRENT_FN))
     replayed: _Side = field(default_factory=lambda: _Side(REPLAYED_FN))
+    refined_sides: object = None
 
 
 @dataclass
@@ -319,6 +322,182 @@ def test_seatb_cached_softening_skips_the_wire_on_rejection_two():
 
 
 # ---------------------------------------------------------------------------
+# RR-N-62: the gate measures the LOCALIZED hunk base, never the whole
+# Stage-1 file blob the extractor shares across every marker unit
+# ---------------------------------------------------------------------------
+
+_FILE_BASE = "\n".join(f"file line {i}" for i in range(120))
+_KEPT_HUNK = "\n".join(
+    ["fn work(x: &Frame) {"]
+    + [f"    step_{i}(x);" for i in range(10)] + ["}"])
+
+
+def test_seatb_rr_n62_measures_the_localized_hunk_not_the_file():
+    """THE regression shape: a kept-base hunk inside a large file.
+    The OLD wiring measured retention against the whole file — every
+    hunk collapses to ≤ hunk/file and the band deterministically fired
+    MUTUAL_REWRITE, force-accepting soft-rejected candidates."""
+    cur = _KEPT_HUNK.replace("step_3(x);", "step_three(x);")
+    rep = _KEPT_HUNK.replace("step_4(x);", "step_four(x);")
+    unit = _Unit(base=_Side(_FILE_BASE), current=_Side(cur),
+                 replayed=_Side(rep), refined_sides=(cur, _KEPT_HUNK, rep))
+    # the counterfactual: whole-file math fires the band — this is
+    # exactly what the pin holds closed
+    assert measure_conflict_shape(_FILE_BASE, cur, rep)[0] \
+        == "MUTUAL_REWRITE"
+    fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
+    out = Orchestrator._conflict_shape_gate(
+        fake, unit, _soft_validation("both_sides_represented"),
+        RiskDecision(action="retry"))
+    assert out is None                    # no force-accept
+    ev = fake.journal.events[-1][1]
+    assert ev["source"] == "asked"
+    # the measurement ran against the 12-line HUNK, not the 120-line file
+    assert ev["measured"]["base_lines"] == 12
+    # the wire saw the HUNK, never the file's head/tail digest
+    sent = "\n".join(client.asks[0][0].context)
+    assert "fn work(x: &Frame)" in sent
+    assert "file line 0" not in sent and "file line 119" not in sent
+
+
+def test_seatb_rr_n62_unrefined_unit_has_no_base_evidence():
+    """An unrefined marker unit (no diff3 refinement) carries no
+    localized base at all — the band declines (the one harmful
+    deterministic error requires base evidence) and the wire is told
+    so, honestly."""
+    unit = _Unit(base=_Side(_FILE_BASE))     # no refined_sides
+    fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
+    out = Orchestrator._conflict_shape_gate(
+        fake, unit, _soft_validation("both_sides_represented"),
+        RiskDecision(action="retry"))
+    assert out is None
+    ev = fake.journal.events[-1][1]
+    assert ev["source"] == "asked" and not ev["measured"]
+    sent = "\n".join(client.asks[0][0].context)
+    assert "(base hunk unavailable)" in sent
+
+
+def test_seatb_rr_n62_whole_file_unit_uses_whole_text():
+    """A whole_file unit's base IS its content — the whole text is
+    the localized base, and the measured band keeps its authority."""
+    mutual_base = "\n".join(
+        ["fn df_rows_to_hashes(keys: &DataFrame) {", "    let mut h = 0;"]
+        + [f"    h = combine(h, {i});" for i in range(9)]
+        + ["    h", "}"])
+    unit = _Unit(base=_Side(mutual_base), unit_kind="whole_file")
+    fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
+    out = Orchestrator._conflict_shape_gate(
+        fake, unit, _soft_validation("both_sides_represented"),
+        RiskDecision(action="retry"))
+    assert out is not None and out.action == "accept"   # measured
+    assert client.asks == []                            # no wire needed
+    ev = fake.journal.events[-1][1]
+    assert ev["source"] == "measured"
+    assert ev["shape"] == "MUTUAL_REWRITE"
+
+
+def test_seatb_rr_n62_genuine_mutual_rewrite_via_refined_base():
+    """The polars shape with the localized evidence attached: a
+    substantial refined base both sides genuinely drop still softens
+    through the measured band — the fix narrows the base, never the
+    band."""
+    mutual_base = "\n".join(
+        ["fn df_rows_to_hashes(keys: &DataFrame) {", "    let mut h = 0;"]
+        + [f"    h = combine(h, {i});" for i in range(9)]
+        + ["    h", "}"])
+    unit = _Unit(base=_Side(_FILE_BASE),
+                 refined_sides=(CURRENT_FN, mutual_base, REPLAYED_FN))
+    fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
+    out = Orchestrator._conflict_shape_gate(
+        fake, unit, _soft_validation("both_sides_represented"),
+        RiskDecision(action="retry"))
+    assert out is not None and out.action == "accept"
+    assert client.asks == []
+    assert fake.journal.events[-1][1]["source"] == "measured"
+
+
+def test_seatb_rr_n62_review_coherent_triple_not_raw_sides():
+    """RR-N-62-REVIEW (the second catch): the RAW marker sides still
+    carry the base-identical common lines refinement stripped —
+    measuring RAW sides against the REFINED base inflates both
+    retentions (here 0.71/0.79, above the 0.34 bar) and the band
+    under-fires: the polars-class misroute would return endpoint-down.
+    The coherent refined triple still fires."""
+    base_hunk = "\n".join(
+        ["fn work(x: &Frame) {"]
+        + [f"    step_{i}(x);" for i in range(12)] + ["}"])
+    ref_cur = "\n".join(
+        ["fn work(x: &Frame) {"]
+        + [f"    cur_{i}(x);" for i in range(9)] + ["}"])
+    ref_rep = "\n".join(
+        ["fn work(x: &Frame) {"]
+        + [f"    rep_{i}(x);" for i in range(10)] + ["}"])
+    # the RAW sides: the refined content plus 8 base-identical common
+    # lines the marker block still carried (refinement strips these)
+    stripped_common = "\n".join(
+        f"    step_{i}(x);" for i in range(4, 12))
+    raw_cur = ref_cur + "\n" + stripped_common
+    raw_rep = ref_rep + "\n" + stripped_common
+    # the counterfactual: mismatched coordinates under-fire the band
+    assert measure_conflict_shape(base_hunk, raw_cur, raw_rep)[0] \
+        is None
+    # the coherent triple fires
+    assert measure_conflict_shape(
+        base_hunk, ref_cur, ref_rep)[0] == "MUTUAL_REWRITE"
+    unit = _Unit(base=_Side(_FILE_BASE), current=_Side(raw_cur),
+                 replayed=_Side(raw_rep),
+                 refined_sides=(ref_cur, base_hunk, ref_rep))
+    fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
+    out = Orchestrator._conflict_shape_gate(
+        fake, unit, _soft_validation("both_sides_represented"),
+        RiskDecision(action="retry"))
+    assert out is not None and out.action == "accept"
+    assert client.asks == []                  # measured, never asked
+    ev = fake.journal.events[-1][1]
+    assert ev["source"] == "measured"
+    assert ev["measured"]["base_lines"] == 14
+
+
+def test_seata_rr_n62_review_question_carries_the_hunk_not_the_file():
+    """RR-N-62-REVIEW (the first catch): the report was RIGHT about
+    Seat A — _cap_boundary_select digested the same whole-Stage-1
+    unit.base.text (the file's head/tail) into the ranking question.
+    The localized triple serves both seats."""
+    fake, client = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake._unit_validated_registry = _records()
+    cur = _KEPT_HUNK.replace("step_3(x);", "step_three(x);")
+    rep = _KEPT_HUNK.replace("step_4(x);", "step_four(x);")
+    unit = _Unit(base=_Side(_FILE_BASE), current=_Side(cur),
+                 replayed=_Side(rep), refined_sides=(cur, _KEPT_HUNK, rep))
+    out = Orchestrator._cap_boundary_select(
+        fake, unit, _Cand(CURRENT_FN, "shattered_repair", "mutant"),
+        _Validation())
+    assert out is not None and out[0].candidate_id == "first"
+    sent = "\n".join(client.asks[0][0].context)
+    assert "fn work(x: &Frame)" in sent
+    assert "file line 0" not in sent and "file line 119" not in sent
+
+
+def test_localized_shape_texts_falls_through_cleanly():
+    from capybase.decision_seats import localized_shape_texts
+    # a blank refined base is no evidence (a pure-addition hunk)
+    u = _Unit(refined_sides=(CURRENT_FN, "", REPLAYED_FN))
+    assert localized_shape_texts(u) is None
+    # a whole_file unit with an empty base text: nothing to measure
+    u2 = _Unit(base=_Side(""), unit_kind="whole_file")
+    assert localized_shape_texts(u2) is None
+    # the coherent TRIPLE: refined base AND refined sides together
+    u3 = _Unit(base=_Side(_FILE_BASE),
+               refined_sides=(CURRENT_FN, _KEPT_HUNK, REPLAYED_FN))
+    assert localized_shape_texts(u3) == (_KEPT_HUNK, CURRENT_FN,
+                                         REPLAYED_FN)
+    # whole_file: the whole text with the unit's own sides
+    u4 = _Unit(base=_Side(_KEPT_HUNK), unit_kind="whole_file")
+    assert localized_shape_texts(u4) == (_KEPT_HUNK, CURRENT_FN,
+                                         REPLAYED_FN)
+
+
+# ---------------------------------------------------------------------------
 # Seat A routing (THE LAW: the select may only swap among candidates
 # that ALREADY passed hard validation — with their own validations)
 # ---------------------------------------------------------------------------
@@ -467,6 +646,10 @@ def test_seatb_measured_band_softens_without_the_wire():
     unit.base = _Side(big_base)
     unit.current = _Side("\n".join(f"cur_{i}();" for i in range(10)))
     unit.replayed = _Side("\n".join(f"rep_{i}();" for i in range(8)))
+    # RR-N-62: the band reads the LOCALIZED base — attach it the way
+    # refinement does (the whole-file unit.base above is the decoy)
+    unit.refined_sides = (unit.current.text, big_base,
+                          unit.replayed.text)
     out = Orchestrator._conflict_shape_gate(
         fake, unit, _soft_validation("both_sides_represented"),
         RiskDecision(action="retry"))
@@ -480,6 +663,7 @@ def test_seatb_measured_band_softens_without_the_wire():
     fake2._decision_seats_client = None
     u2 = _Unit()
     u2.base = _Side(BASE_FN)               # 8 substantive lines — under floor
+    u2.refined_sides = (CURRENT_FN, BASE_FN, REPLAYED_FN)
     out2 = Orchestrator._conflict_shape_gate(
         fake2, u2, _soft_validation("intent_coverage"),
         RiskDecision(action="retry"))
@@ -499,6 +683,7 @@ def test_measured_band_skips_wire_when_client_would_answer_differently():
     unit.base = _Side(big_base)
     unit.current = _Side("cur();")
     unit.replayed = _Side("rep();")
+    unit.refined_sides = ("cur();", big_base, "rep();")
     out = Orchestrator._conflict_shape_gate(
         fake, unit, _soft_validation("both_sides_represented"),
         RiskDecision(action="retry"))
@@ -628,7 +813,8 @@ def test_seatb_wire_question_carries_retention_lines():
     # the ORCHESTRATOR gate passes the measurements on the wire path
     fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
     out = Orchestrator._conflict_shape_gate(
-        fake, _Unit(), _soft_validation("both_sides_represented"),
+        fake, _Unit(refined_sides=(CURRENT_FN, BASE_FN, REPLAYED_FN)),
+        _soft_validation("both_sides_represented"),
         RiskDecision(action="retry"))
     assert out is None                       # non-softening shape kept
     asked_q = client.asks[0][0]

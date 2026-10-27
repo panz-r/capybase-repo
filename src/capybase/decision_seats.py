@@ -96,6 +96,38 @@ SHAPE_MIN_BASE_LINES = 10
 SHAPE_RETENTION_MAX = 0.34
 
 
+def localized_shape_texts(unit) -> "tuple[str, str, str] | None":
+    """RR-N-62 (review-refined): the LOCALIZED, COORDINATE-COHERENT
+    (base, current, replayed) triple a seat measures and presents —
+    never the whole Stage-1 file blob the extractor shares across
+    every marker unit.
+
+    When diff3 refinement narrowed the block, ``refined_sides`` is
+    the coherent triple: the refined base AND the refined sides (the
+    raw marker sides still carry the base-identical common lines
+    refinement stripped, so measuring RAW sides against the REFINED
+    base inflates both retentions and under-fires the band — the
+    polars-class misroute would return endpoint-down). A whole_file
+    unit's base IS its content (with the unit's own sides).
+    Everything else — unrefined marker units, RR-F-18 split
+    sub-units, blank refined bases — carries no coherent base
+    evidence: None, the measured band declines, and the wire
+    question presents the raw sides with an honest unavailable-base
+    marker.
+    """
+    refined = getattr(unit, "refined_sides", None)
+    if refined:
+        base = refined[1]
+        if base and base.strip() and refined[0] and refined[2]:
+            return (base, refined[0], refined[2])
+    if getattr(unit, "unit_kind", "") == "whole_file":
+        text = (getattr(unit.base, "text", "") or "")
+        if text:
+            return (text, (getattr(unit.current, "text", "") or ""),
+                    (getattr(unit.replayed, "text", "") or ""))
+    return None
+
+
 def _substantive_lines(text: str) -> list[str]:
     return [l.strip() for l in (text or "").splitlines() if l.strip()]
 
