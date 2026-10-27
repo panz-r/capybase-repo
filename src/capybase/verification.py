@@ -783,7 +783,7 @@ class BothSidesRepresentedValidator:
     name = "both_sides_represented"
 
     @staticmethod
-    def _token_set(text: str) -> set[str]:
+    def _token_set(text: str, lang: str | None = None) -> set[str]:
         """Word-tokens of a side, for distinctive-addition matching.
 
         Matching at LINE granularity is too coarse for line-*modifications*: if
@@ -801,16 +801,22 @@ class BothSidesRepresentedValidator:
         ``"scheduler"]`` as one token and miss the match against a merge that
         wrote ``"scheduler",``.
 
-        COMMENTS and STRING LITERALS are blanked first (language-agnostic — a
-        ``#``/``//``/``/* */`` region and a quoted string become spaces). Without
-        this, a side's distinctive addition that was DROPPED from the code but
-        survived in a comment or string satisfied the "represented" check → a
-        false PASS (silent data loss). Mirrors the comment/string blanking in
-        :func:`structural.referenced_symbols`.
+        COMMENTS and STRING LITERALS are blanked first — the UNIT'S
+        LANGUAGE selects the comment style (RR-N-07: the old
+        language-omitted call rode the lexer's Family-B default, so for
+        every Family-A unit ``//`` and ``/* */`` comments were NOT
+        blanked — a dropped symbol named in a comment read as
+        represented — while ``#include``/``#[derive]`` directives WERE
+        blanked as comments, making dropped directives unflaggable;
+        unknown languages keep the Family-B default). Without blanking,
+        a side's distinctive addition that was DROPPED from the code but
+        survived in a comment or string satisfied the "represented"
+        check → a false PASS (silent data loss). Mirrors the
+        comment/string blanking in :func:`structural.referenced_symbols`.
         """
         from capybase.adapters.structural import _blank_text_strings, _blank_comments
         blanked = _blank_text_strings(text or "")
-        blanked = _blank_comments(blanked)
+        blanked = _blank_comments(blanked, lang)
         return set(re.findall(r"\w+", blanked))
 
     def verify(self, ctx: VerificationContext) -> VerificationCheckResult:
@@ -851,10 +857,11 @@ class BothSidesRepresentedValidator:
                     "value_resolution": True,
                 },
             )
-        base = self._token_set(ctx.unit.base.text)
-        cur = self._token_set(ctx.unit.current.text)
-        rep = self._token_set(ctx.unit.replayed.text)
-        merged = self._token_set(ctx.candidate.resolved_text)
+        _bsr_lang = getattr(ctx.unit, "language", None)
+        base = self._token_set(ctx.unit.base.text, _bsr_lang)
+        cur = self._token_set(ctx.unit.current.text, _bsr_lang)
+        rep = self._token_set(ctx.unit.replayed.text, _bsr_lang)
+        merged = self._token_set(ctx.candidate.resolved_text, _bsr_lang)
         # Distinctive additions: tokens a side added that weren't in base.
         cur_added = cur - base
         rep_added = rep - base

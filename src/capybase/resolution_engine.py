@@ -4181,6 +4181,8 @@ def _deterministic_preservation(
     the token check alone can still drive ``unanimous``).
     """
 
+    lang = unit.language
+
     def _toks(text: str) -> set[str]:
         # Blank comments and string literals before tokenizing, mirroring
         # ``BothSidesRepresentedValidator._token_set``. Without this, a token
@@ -4188,10 +4190,12 @@ def _deterministic_preservation(
         # call that the merge commented out: ``# validate(x)``) is found in the
         # merged text → ``dropped_*_additions=False`` → ``unanimous=True`` → the
         # Phase 3 critic guardrail suppresses a CORRECT critic flag (silent wrong
-        # accept of a dropped safety check).
+        # accept of a dropped safety check). RR-N-07: the language is threaded
+        # (the old None default rode Family-B blanking — for Family-A units a
+        # ``// validate(x)`` comment leaked the token and suppressed the flag).
         from capybase.adapters.structural import _blank_text_strings, _blank_comments
         blanked = _blank_text_strings(text or "")
-        blanked = _blank_comments(blanked)
+        blanked = _blank_comments(blanked, lang)
         return set(re.findall(r"\w+", blanked))
 
     base_t = _toks(base_lines)
@@ -4204,7 +4208,6 @@ def _deterministic_preservation(
     dropped_rep = bool(rep_added) and not (rep_added & merged_t)
 
     # Entity-level coverage via the abstract parser (may be unavailable).
-    lang = unit.language
     cur_ratio = rep_ratio = 1.0
     cur_names: list[str] = []
     rep_names: list[str] = []

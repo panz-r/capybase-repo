@@ -424,6 +424,33 @@ def test_r43_deterministic_preservation_blanks_comments():
     assert dp.unanimous is False
 
 
+def test_rr_n07_deterministic_preservation_family_a():
+    """RR-N-07: the r43 shape in RUST — the old language-omitted blanking
+    rode the Family-B default, so ``// validate(x)`` was NOT blanked, the
+    token leaked, ``dropped_replayed_additions`` read False, and the
+    Phase 3 critic guardrail suppressed the correct flag."""
+    from capybase.conflict_model import ConflictUnit, ConflictSide
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="src/lib.rs", language="rust",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="fn f() {\n    ();\n}\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="fn f() {\n    ();\n}\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="fn f() {\n    validate(x);\n}\n"),
+        original_worktree_text="", marker_span=None,
+    )
+    cand = _candidate(resolved="fn f() {\n    // validate(x);\n}\n")
+    dp = _deterministic_preservation(
+        unit, cand,
+        cur_lines="fn f() {\n    ();\n}\n",
+        rep_lines="fn f() {\n    validate(x);\n}\n",
+        base_lines="fn f() {\n    ();\n}\n",
+    )
+    assert dp.dropped_replayed_additions is True, (
+        f"// comment leak → critic false-suppressed: dp={dp}"
+    )
+    assert dp.unanimous is False
+
+
 # ---------------------------------------------------------------------------
 # S28-77: deterministic candidates never reach the critic (model-when-needed)
 # ---------------------------------------------------------------------------

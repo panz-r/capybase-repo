@@ -1144,6 +1144,65 @@ def test_r41_both_sides_represented_no_comment_leak():
     )
 
 
+# ---------------------------------------------------------------------------
+# RR-N-07: the comment blanking's language threading — the r41/r43 pins above
+# covered only PYTHON (the one direction where the old language-omitted call
+# was coincidentally correct). For every Family-A unit the old code blanked
+# NEITHER // nor /* */ comments (dropped code named in a comment read as
+# represented) and DID blank #include/#[derive] as comments (dropped
+# directives unflaggable).
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n07_no_comment_leak_family_a():
+    """THE r41 shape in Rust: current's edit reverted, the value survives
+    only in a ``//`` comment — under the old Family-B default blanking the
+    comment was NOT blanked and the drop read as a PASS."""
+    base = "let timeout: u32 = 0;"
+    current = "let timeout: u32 = 30;"
+    worktree = f"<<<<<<< H\n{current}\n=======\n{base}\n>>>>>>> b\n"
+    unit = _unit_rust(base, current, base, worktree)
+    cand = _candidate(f"{base}  // was 30")
+    res = _engine().verify(unit, cand)
+    assert res.features.get("dropped_a_side") is True or any(
+        w.validator == "both_sides_represented" for w in res.warnings
+    ), (
+        f"// comment leak → false PASS on a reverted value change: {res.features}"
+    )
+
+
+def test_rr_n07_directives_visible_family_a():
+    """A dropped ``#[derive(Debug)]`` must be flaggable: under the old
+    Family-B default the ``#``-directive was blanked AS A COMMENT in all
+    four token sets, so the side's additions came out empty and the drop
+    was invisible."""
+    base = "pub struct Config {\n    pub name: String,\n}"
+    current = "#[derive(Debug)]\n" + base
+    worktree = f"<<<<<<< H\n{current}\n=======\n{base}\n>>>>>>> b\n"
+    unit = _unit_rust(base, current, base, worktree)
+    cand = _candidate(base)  # the derive is dropped entirely
+    res = _engine().verify(unit, cand)
+    assert res.features.get("dropped_a_side") is True or any(
+        w.validator == "both_sides_represented" for w in res.warnings
+    ), (
+        f"blanked #[derive] → dropped directive unflaggable: {res.features}"
+    )
+
+
+def test_rr_n07_python_hash_comments_still_blank():
+    """The Family-B contract is UNCHANGED: a python unit's ``#`` comment
+    still blanks (the explicit-language mirror of the r41 pin)."""
+    base = "timeout = 0"
+    current = "timeout = 30"
+    worktree = f"<<<<<<< H\n{current}\n=======\n{base}\n>>>>>>> b\n"
+    unit = _unit(base, current, base, worktree, span=(0, 4))
+    cand = _candidate("timeout = 0  # was 30")
+    res = _engine().verify(unit, cand)
+    assert res.features.get("dropped_a_side") is True or any(
+        w.validator == "both_sides_represented" for w in res.warnings
+    ), res.features
+
+
 def test_r41_ast_preservation_no_stale_span_on_line_shift():
     """r41 (MED): ``AstPreservationValidator`` reused the original ``marker_span``
     against the SPLICED text. When the resolution changed the line count (a
