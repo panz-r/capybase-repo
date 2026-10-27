@@ -18494,6 +18494,22 @@ attach_brief_advisory(prompt, _brief, _budget)
                     {"path": path,
                      "reason": "empty spliced merge"})
                 return None
+            # RR-N-03: a NO-OP merge is never a landing. The floored
+            # seam passes the gutted takeover buffer here as the merge
+            # base; a response whose replacements reproduce the
+            # regions' own content splices to merged == buffer
+            # byte-for-byte — and the gutted buffer already passed
+            # verify_file, so the old flow landed it with the
+            # model_context_merge floor exemption and voided the
+            # scaffold floor's refusal with a model call that changed
+            # nothing.
+            if merged.strip() == (buffer or "").strip():
+                self.journal.emit(
+                    "context_merge_declined",
+                    {"path": path,
+                     "reason": "no-op merge — the model returned the "
+                               "buffer unchanged"})
+                return None
             check = self.verification.verify_file(
                 path, language,
                 original or (units[0].original_worktree_text
@@ -33159,10 +33175,39 @@ attach_brief_advisory(prompt, _brief, _window)
                         _cm = None
                     if _cm is not None:
                         _cm_accepted, _cm_buffer = _cm
-                        self._write_and_stage(
-                            path, _cm_buffer, result,
-                            accepted=_cm_accepted)
-                        return
+                        # RR-N-03: the leg served this floored take —
+                        # its RESULT must actually recover the
+                        # scaffold. The provenance exemption in the
+                        # recursion is for GENUINE model merges; a
+                        # merge that still sits under the SAME bar
+                        # that refused the takeover voids nothing (a
+                        # decline keeps this honest escalation, the
+                        # seam's own contract). The per-path latch
+                        # inside the leg means no re-ask either way.
+                        _new_share = None
+                        try:
+                            from capybase.merge_intent import (
+                                scaffold_presence,
+                            )
+                            _new_share = scaffold_presence(
+                                (accepted[0][0]
+                                 .original_worktree_text or ""),
+                                _cm_buffer)
+                        except Exception:  # noqa: BLE001 — never break
+                            _new_share = None   # the floor on infra
+                        if (_new_share is not None
+                                and _new_share < _floor_bar):
+                            self.journal.emit(
+                                "scaffold_floor_context_merge_rejected",
+                                {"path": path,
+                                 "share": round(_new_share, 4),
+                                 "bar": _floor_bar},
+                                step_index=self.step, path=path)
+                        else:
+                            self._write_and_stage(
+                                path, _cm_buffer, result,
+                                accepted=_cm_accepted)
+                            return
                 # S31-C1 (0124's sighting): THE POST-STOP MODEL ROUND —
                 # the context-merge branch above serves the
                 # context-owned shape; every OTHER floored composition
