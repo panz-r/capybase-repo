@@ -6577,7 +6577,14 @@ def _try_compile_commands(
         # mis-ran. Fall through to the build branch rather than
         # reporting a false syntax failure.
         return None
-    return False, err.split("\n")[0] if err else "compile_commands.json: failed"
+    # RR-N-02: the FIRST ERROR LINE, not stderr's line 0 — gcc/clang
+    # open with "In file included from ..." / "In member function ..."
+    # context and the actual diagnostic rides later; the repair rungs
+    # and prompts key on the error itself.
+    return False, (
+        _first_error_line(err)
+        or (err.split("\n")[0] if err
+            else "compile_commands.json: failed"))
 
 
 def _cc_abs_path(p: str, base: Path) -> str:
@@ -7905,16 +7912,48 @@ class VerificationEngine:
             # the file isn't in compile_commands.json or the compile fails.
             _cc_result = _try_compile_commands(repo_root, path, whole, language)
             _cc_skip_build = False
+            # RR-N-02: a compile_commands VERDICT (either way) fences
+            # the standalone-gcc fallback below — the standalone runs
+            # with no project flags and an out-of-context tolerance
+            # list that both erased real cc failures and overwrote
+            # real cc passes with spurious ones. The cc-FAIL →
+            # full-build fallthrough stays (deliberate: better
+            # diagnostics); only the STANDALONE is fenced.
+            _cc_done = _cc_result is not None
             if _cc_result is not None:
                 _cc_ok, _cc_msg = _cc_result
                 syntax_checked = True
                 syntax_ok = _cc_ok
+                # RR-N-02: the tool stamp (absent until now — the
+                # S30-151a guard could not even name this oracle).
+                # The build branch re-stamps over it when it runs
+                # (it then owns the final verdict).
+                features["syntax_tool"] = "compile_commands"
                 if _cc_ok:
                     features["syntax_checked"] = True
                     features["syntax_passed"] = True
                     _cc_skip_build = True  # skip the full build
-                # If _cc_ok is False, fall through to the full build below
-                # (which may reveal cross-file issues or better diagnostics).
+                elif not build_cmd:
+                    # RR-N-02 (the fence's other half): with no build
+                    # to supersede it, the cc failure IS the verdict —
+                    # the standalone used to run here and excuse it
+                    # away; nothing converted the standing failure
+                    # into a hard one. Append it exactly as the
+                    # standalone branch would have.
+                    features["syntax_checked"] = True
+                    if self.config.require_syntax_if_supported:
+                        hard.append(
+                            VerificationFailure(
+                                validator="syntax",
+                                severity="error",
+                                message=_cc_msg
+                                or "compile_commands.json: failed",
+                                detail={"source": "compile_commands"},
+                            )
+                        )
+                # If _cc_ok is False and a build command exists, fall
+                # through to the full build below (which may reveal
+                # cross-file issues or better diagnostics).
             if not _cc_skip_build and build_cmd:
                 import subprocess as _sp_build
                 import time as _bs_time
@@ -8521,7 +8560,15 @@ class VerificationEngine:
                                 message=msg or "build failed",
                             )
                         )
-            else:
+            elif not _cc_done:
+                # RR-N-02: the standalone gcc fallback is the NO-oracle
+                # fallback — it runs ONLY when compile_commands produced
+                # no verdict and no build command is configured. The old
+                # bare `else` ran it after EVERY compile_commands
+                # verdict: its tolerance list erased real cc failures
+                # (no build_cmd) and its flag-less compile overwrote
+                # real cc passes (build_cmd configured) with spurious
+                # syntax failures.
                 # Fallback: standalone gcc/g++ -fsyntax-only (the original path).
                 from capybase.adapters.lsp import _resolve as _resolve_cc
                 _cpp_lang = is_cpp(language)
@@ -8726,7 +8773,7 @@ class VerificationEngine:
                 and features.get("syntax_checked")
                 and not features.get("syntax_passed")
                 and features.get("syntax_tool") not in (
-                    "cargo", "cc_build_command")):
+                    "cargo", "cc_build_command", "compile_commands")):
             _pre_ok = False
             try:
                 if language == "python":

@@ -297,3 +297,114 @@ def test_try_compile_commands_drops_relative_o_pairs(tmp_path, monkeypatch):
     res = V._try_compile_commands(
         str(tmp_path), "src/x.cpp", "int f() { return 1; }\n", "cpp")
     assert res is not None and res[0] is True
+
+
+# ---------------------------------------------------------------------------
+# RR-N-02: a compile_commands VERDICT fences the standalone-gcc fallback —
+# the old bare `else` ran it after every cc verdict, erasing real cc
+# failures (the excuse list) and overwriting real cc passes (flag-less
+# spurious syntax failures).
+# ---------------------------------------------------------------------------
+
+import shutil as _shutil
+import pytest as _pytest
+
+from capybase.config import ValidationConfig as _VC
+from capybase.verification import VerificationEngine as _VE
+
+_GCC = _shutil.which("gcc")
+_skip_no_gcc = _pytest.mark.skipif(_GCC is None, reason="gcc not installed")
+
+
+def _macro_pass_repo(tmp_path):
+    """Scenario A's tree: the entry's -D macro completes the syntax —
+    the cc verdict PASSES; a flag-less standalone compile fails with
+    an UNEXCUSED 'expected ;' (not in _CCS_SEMANTIC_PATTERNS)."""
+    _write_cc(tmp_path, [
+        {"file": "src/f.c",
+         "command": "gcc -std=c11 -DSEMI=; -c src/f.c",
+         "directory": str(tmp_path)},
+    ])
+    return "int f(void) { return 1 SEMI }\n"
+
+
+@_skip_no_gcc
+def test_rr_n02_cc_pass_not_overwritten_by_standalone(tmp_path, monkeypatch):
+    from capybase import verification as V
+    monkeypatch.setattr(V, "_COMPILE_COMMANDS_CACHE", {})
+    src = _macro_pass_repo(tmp_path)
+    eng = _VE.default(_VC(cc_build_command="make nonexistent-target"))
+    res = eng.verify_file(
+        "src/f.c", "c", src, [( (0, 0), src )],
+        repo_root=str(tmp_path),
+    )
+    # the compile_commands PASS stands — the standalone never runs
+    assert res.passed, [f.message for f in res.hard_failures]
+    assert res.features["syntax_tool"] == "compile_commands"
+    assert res.features["syntax_passed"] is True
+
+
+@_skip_no_gcc
+def test_rr_n02_cc_failure_not_erased_by_standalone(tmp_path, monkeypatch):
+    """Scenario B: the entry-flags compile fails with a REAL error
+    while the standalone's message falls in the excuse list — the old
+    bare else flipped the verdict to a pass."""
+    from capybase import verification as V
+    monkeypatch.setattr(V, "_COMPILE_COMMANDS_CACHE", {})
+    _write_cc(tmp_path, [
+        {"file": "src/f.c",
+         "command": "gcc -std=c11 -c src/f.c",
+         "directory": str(tmp_path)},
+    ])
+    # undeclared identifier + missing semicolon: the cc compile fails
+    # for real; the standalone's message carries "' undeclared" —
+    # excused under _CCS_SEMANTIC_RE
+    src = "int f(void) { undeclared_thing return 1 }\n"
+    eng = _VE.default(_VC())      # NO build command
+    res = eng.verify_file(
+        "src/f.c", "c", src, [( (0, 0), src )],
+        repo_root=str(tmp_path),
+    )
+    assert not res.passed
+    hard = [f for f in res.hard_failures if f.validator == "syntax"]
+    assert hard, res.hard_failures
+    # the message is the REAL error line, not a standalone excusal
+    assert "error" in hard[0].message
+    assert "skipped in standalone mode" not in hard[0].message
+    assert res.features["syntax_tool"] == "compile_commands"
+
+
+@_skip_no_gcc
+def test_rr_n02_first_error_line_not_stderr_line_zero(tmp_path, monkeypatch):
+    """The truncation: the returned message is the first ERROR-carrying
+    line — never gcc's 'In file included'/'In member function' context
+    preamble (the repair rungs and prompts key on the error itself)."""
+    from capybase import verification as V
+    monkeypatch.setattr(V, "_COMPILE_COMMANDS_CACHE", {})
+    _write_cc(tmp_path, [
+        {"file": "src/m.cc",
+         "command": "g++ -std=c++17 -c src/m.cc",
+         "directory": str(tmp_path)},
+    ])
+    # a member function with a value-return on void: gcc opens stderr
+    # with the 'In member function' context line
+    src = "struct A { void m() { return 1; } };\n"
+    res = V._try_compile_commands(str(tmp_path), "src/m.cc", src, "cpp")
+    assert res is not None and res[0] is False
+    assert "error" in res[1], res[1]
+    assert not res[1].startswith("In file included")
+    assert not res[1].startswith("In member function")
+
+
+def test_rr_n02_s30_151a_guard_names_compile_commands():
+    """The wiring pin (house convention): the repair-damage revert's
+    exclusion tuple names compile_commands beside cargo and
+    cc_build_command — its evidence carries the exact project flags
+    and must not be reversed by standalone tolerances."""
+    import inspect
+    from capybase import verification as V
+    src = inspect.getsource(V)
+    needle = 'features.get("syntax_tool") not in ('
+    i = src.index(needle)
+    window = src[i:i + 200]
+    assert '"compile_commands"' in window, window
