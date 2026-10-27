@@ -2,9 +2,10 @@
 
 One side moved a base block (>=70% verbatim line match at a different
 position) while the other side edited the same base block in place.
-Today's _try_move_transplant takes the mover's text wholesale — the
-editor's delta is dropped. The detector measures the shape for the
-enabling decision; no behavioral change.
+The old _try_move_transplant took the mover's text wholesale — the
+editor's delta was dropped — and is RETIRED (RR-N-06). The detector
+measures the shape for a future enabling decision; no behavioral
+change.
 """
 
 from __future__ import annotations

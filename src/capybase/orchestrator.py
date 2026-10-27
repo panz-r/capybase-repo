@@ -18901,10 +18901,11 @@ attach_brief_advisory(prompt, _brief, _budget)
             # Sprint-20 S20.8 (journal-only): move-and-edit shape
             # measurement at FILE level (the relocation spans units —
             # per-unit texts can't see it). One side moved a base block
-            # while the other edited it in place; today's
-            # _try_move_transplant takes the mover's text and drops the
-            # editor's delta. The transposition arm was REJECTED (S30-139,
-            # the flag law); this journal-only shape measurement stays
+            # while the other edited it in place; the old
+            # _try_move_transplant took the mover's text and dropped the
+            # editor's delta — RETIRED (RR-N-06; no firing was correct).
+            # The transposition arm was REJECTED (S30-139, the flag
+            # law); this journal-only shape measurement stays
             # unconditional. Pure measurement — no behavioral change.
             if units:
                 try:

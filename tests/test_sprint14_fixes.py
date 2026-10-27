@@ -121,57 +121,56 @@ def test_token_disjoint_doesnt_garble_macros():
 
 
 # ---------------------------------------------------------------------------
-# Fix 2: Move detection
+# RR-N-06: move_transplant retired (it returned the mover's text wholesale)
 # ---------------------------------------------------------------------------
 
 
-def test_move_detection_finds_moved_block():
-    """When one side moves a 10+ line block that reappears verbatim at a shifted
-    position, the move is detected and the mover's version is returned."""
-    from capybase.structural_resolver import _try_move_transplant
-    # Base has a 15-line function body
-    old_func_lines = [f"    int var_{i} = {i};" for i in range(13)]
-    base = "\n".join(["void old_func() {"] + old_func_lines + ["}"])
-    # Current moved old_func to the end and added a new function at the top
-    current = "\n".join([
-        "void new_func() {",
-        "    int z = 0;",
-        "    int w = 1;",
-        "    int v = 2;",
-        "    int u = 3;",
-        "    int t = 4;",
-        "    int s = 5;",
-        "}",
-        "void old_func() {",
-    ] + old_func_lines + ["}"])
-    # Replayed modified old_func in place
-    replayed = "\n".join([
-        "void old_func() {",
-    ] + [l if "var_5" not in l else "    int var_5 = 99;" for l in old_func_lines] + ["}"])
-    result = _try_move_transplant(base, current, replayed)
-    assert result is not None, "should detect the move"
-    assert "new_func" in result, "should preserve current's new function"
-    assert "old_func" in result, "should preserve the moved function"
+def test_rr_n06_move_transplant_retired_editors_fix_survives():
+    """RR-N-06: Rule 3.6 (move_transplant) returned the MOVER'S text
+    wholesale — the editor's entire diff was silently dropped (the S20.8
+    admission). This shape (mover prepends a whole function above base's
+    first 10 lines; editor edits the line right below the prepend — the
+    single-hunk version of the trigger) used to resolve as move_transplant
+    with var_0 = 90 GONE. Retired, the shape merges cleanly (language
+    'text': no entity parser → the token rules) with BOTH sides carried."""
+    from capybase.structural_resolver import resolve_structurally
+    from capybase.conflict_model import ConflictUnit, ConflictSide
+    old = [f"    int var_{i} = {i};" for i in range(13)]
+    base = "\n".join(["void old_func() {"] + old + ["}", ""])
+    current = "\n".join(
+        ["void new_func() {", "    int z = 0;", "    int w = 1;",
+         "    int v = 2;", "    int u = 3;", "    int t = 4;",
+         "    int s = 5;", "}"]
+        + ["void old_func() {"] + old + ["}"])
+    replayed = "\n".join(
+        ["void old_func() {", "    int var_0 = 90;"] + old[1:] + ["}", ""])
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="w.txt", language="text",
+        unit_id="w.txt:0:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=current),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=replayed),
+        original_worktree_text="x\n" * 400, marker_span=(0, 200),
+    )
+    res = resolve_structurally(unit)
+    assert res.resolved and res.text is not None
+    assert res.rule != "move_transplant"
+    assert res.rule == "token_disjoint"
+    # BOTH sides carried, each entity exactly once (a clean merge, not a
+    # verbatim take): the mover's prepend AND the editor's fix.
+    assert res.text.count("void new_func() {") == 1, res.text
+    assert res.text.count("void old_func() {") == 1, res.text
+    assert "var_0 = 90" in res.text, res.text
 
 
-def test_move_detection_declines_on_small_blocks():
-    """Blocks <6 lines are not treated as moves (too likely to be coincidence)."""
-    from capybase.structural_resolver import _try_move_transplant
-    base = "line1\nline2\nline3"
-    current = "line3\nline1\nline2"  # reorder (3 lines)
-    replayed = "line1\nmodified\nline3"
-    result = _try_move_transplant(base, current, replayed)
-    assert result is None, "should not detect a move for <6 lines"
-
-
-def test_move_detection_declines_on_no_move():
-    """When neither side moved a block, returns None."""
-    from capybase.structural_resolver import _try_move_transplant
-    base = "void f() {\n    a;\n    b;\n}"
-    current = "void f() {\n    a;\n    c;\n}"  # modified b→c
-    replayed = "void f() {\n    a;\n    d;\n}"  # modified b→d
-    result = _try_move_transplant(base, current, replayed)
-    assert result is None, "should not detect a move when neither side moved"
+def test_rr_n06_move_transplant_function_retired():
+    """The rule is DELETED, not scoped: no firing of it was correct — the
+    cascade gate requires BOTH sides changed (editor-conceded shapes are
+    owned by one_sided_change), and the 'moved block' had to be base text
+    VERBATIM, so every firing dropped a non-empty editor diff. See the
+    NOTE at its former site in structural_resolver."""
+    from capybase import structural_resolver
+    assert not hasattr(structural_resolver, "_try_move_transplant")
 
 
 # ---------------------------------------------------------------------------

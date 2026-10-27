@@ -514,15 +514,20 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
     if rep_changed and not cur_changed:
         return StructuralResolution(rule="one_sided_change", text=replayed)
 
-    # Rule 3.6: move detection. If one side "moved" a block (deleted it from
-    # one location and re-added it verbatim elsewhere), and the other side
-    # modified the original, transplant the modifications to the moved copy.
-    # This resolves the common "refactor moved code + bugfix in original
-    # location" conflict shape without the LLM.
-    if cur_changed and rep_changed:
-        moved = _try_move_transplant(base, current, replayed)
-        if moved is not None:
-            return StructuralResolution(rule="move_transplant", text=moved)
+    # NOTE: Rule 3.6 (move_transplant) was REMOVED (RR-N-06). It returned
+    # the mover's text wholesale — the editor's entire diff was silently
+    # dropped (the S20.8 admission, recorded in _detect_move_edit_shape's
+    # docstring), and the trigger only checked that the mover prepended
+    # >= 6 lines with base's first 10 verbatim below; it never looked at
+    # what the editor changed. The cascade gate (both sides changed) plus
+    # the verbatim-block requirement meant NO firing was correct — every
+    # one dropped a non-empty editor diff, unverified (the drop reads as
+    # a warning at most; structural candidates have no retry loop). The
+    # transplant engine was rejected (S30-139, the flag law), so the rule
+    # is retired, not scoped: these shapes fall to insertion_within_
+    # deletion / disjoint_edits / zealous_merge / the entity-level rules,
+    # which carry both sides or defer to the LLM. _detect_move_edit_shape
+    # (journal-only) stays to inform a future engine decision.
 
     # Sprint-22 P4: insertion-inside-deletion salvage — one side deleted
     # a block, the other inserted self-contained lines inside it. The
@@ -1014,12 +1019,14 @@ def _detect_move_edit_shape(
     One side MOVED a base block (its content reappears at a different
     position at >= ``verbatim_threshold`` line-sequence similarity — the
     plan's ">70% verbatim match") while the OTHER side EDITED the same
-    base block in place. Today's ``_try_move_transplant`` takes the
-    mover's text wholesale — the editor's delta on the moved content is
-    dropped. This detector MEASURES the shape (which side moved, where
-    the block went, what the editor changed) so the enabling decision
-    rests on live distribution data (sprint-18 discipline: journal-only
-    first). Pure measurement — no behavioral change.
+    base block in place. The old ``_try_move_transplant`` took the
+    mover's text wholesale — the editor's delta on the moved content
+    was dropped — and is RETIRED (RR-N-06; the transplant engine itself
+    was rejected, S30-139). This detector MEASURES the shape (which
+    side moved, where the block went, what the editor changed) so a
+    future enabling decision rests on live distribution data
+    (sprint-18 discipline: journal-only first). Pure measurement — no
+    behavioral change.
 
     Returns ``{"candidates": [...]}`` (max 3, best verbatim ratio first)
     or None when no moved-and-edited block pair exists.
@@ -1096,46 +1103,17 @@ def _detect_move_edit_shape(
     return {"candidates": results[:3]}
 
 
-def _try_move_transplant(base: str, current: str, replayed: str) -> str | None:
-    """Detect when one side moved a code block (the base content appears at a
-    DIFFERENT position in the side's text) and the other side modified it.
-
-    Git's diff3 sees a move as content at a shifted position — the diff matcher
-    aligns the moved lines as "equal" (not "delete"). This rule detects the
-    positional shift directly: a contiguous block of >10 base lines that appears
-    in the side's text at a completely different position (the mover added
-    significant new content BEFORE the block, shifting it).
-
-    Conservative: requires >10 lines to avoid coincidental matches, AND the
-    mover must have added >5 lines before the block (a real structural shift,
-    not a 1-2 line prepend). Only fires when the other side has NO similar
-    shift (the other side modified in-place, not moved).
-
-    Returns the merged text, or None to defer.
-    """
-    base_lines = (base or "").splitlines()
-    if len(base_lines) < 12:
-        return None
-
-    for mover_text, other_text in ((current, replayed), (replayed, current)):
-        mover_lines = (mover_text or "").splitlines()
-        if len(mover_lines) < len(base_lines) + 6:
-            continue  # mover must have added significant content
-        # Look for a 10-line block from base appearing shifted in the mover.
-        # The block must NOT appear at the same position (offset 0 from base).
-        block = base_lines[:10]
-        for i in range(6, len(mover_lines) - 9):  # start search at offset 6+
-            if mover_lines[i:i + 10] == block:
-                # Found a moved block — verify the other side did NOT move it.
-                other_lines = (other_text or "").splitlines()
-                other_moved = False
-                for j in range(6, len(other_lines) - 9):
-                    if other_lines[j:j + 10] == block:
-                        other_moved = True
-                        break
-                if not other_moved:
-                    return mover_text
-    return None
+# NOTE: _try_move_transplant (Rule 3.6) was REMOVED (RR-N-06). It
+# detected "mover prepended >= 6 lines with base's first 10 lines
+# verbatim below, editor changed anything" and returned the MOVER'S
+# TEXT WHOLESALE — the editor's entire diff silently dropped, by the
+# rule's own S20.8 admission. No firing was correct: the cascade gate
+# requires both sides changed, and shapes where the editor conceded are
+# owned by one_sided_change above. A real transplant engine was
+# rejected (S30-139, the flag law). These shapes now fall through to
+# disjoint_edits / zealous_merge / the entity-level rules, which carry
+# both sides or defer to the LLM. The journal-only shape measurement
+# (_detect_move_edit_shape above) remains for a future engine decision.
 
 
 def _base_deleted_lines(base: list[str], other: list[str]) -> set[int]:
