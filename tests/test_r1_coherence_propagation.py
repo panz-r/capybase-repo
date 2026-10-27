@@ -249,6 +249,60 @@ def test_repair_damage_reverted_python(tmp_path, monkeypatch):
     assert res.resolved_text is None
 
 
+def test_rr_n08_reverted_buffer_gets_full_inspection(tmp_path, monkeypatch):
+    """RR-N-08: the revert used to run AFTER the post-syntax validators —
+    they inspected the (broken) REPAIRED text, degraded to silent-pass,
+    and the reverted buffer shipped with ZERO inspection. Post-fix the
+    revert runs FIRST, so the semantic whole-file checks must receive
+    the FINAL buffer — the reverted pre-repair text — and their verdicts
+    describe what ships. (An outcome-level duplicate-on-reverted-buffer
+    pin is not constructible without fakery: a genuine python brace
+    imbalance is by definition unparseable, so the duplicate check
+    would silently degrade on any really-broken pre-repair text — the
+    ORDER is the contract, pinned here directly.)"""
+    import capybase.verification as ver_mod
+    from capybase.verification import splice_all_resolutions
+    _resolved = "    x = {'k': 1,\n"
+    pre = splice_all_resolutions(_PY_ORIG, [(_span(_PY_ORIG), _resolved)])
+    real_errors = ver_mod._py_compile_errors
+
+    def _fake_errors(src):
+        # interpreter-clean for the PRE-repair splice, broken otherwise
+        if src == pre:
+            return []
+        errs = real_errors(src)
+        return errs or ["SyntaxError: fake damage"]
+    monkeypatch.setattr(ver_mod, "_py_compile_errors", _fake_errors)
+    eng = VerificationEngine.default(ValidationConfig())
+    seen_buffers = {}
+    for check in ("_run_duplicate_definition_check",
+                  "_run_unreachable_code_check"):
+        real_check = getattr(eng, check)
+
+        def _spy(*args, _real=real_check, _name=check, **kwargs):
+            # (path, language, whole, hard, features, ...) — whole is 3rd
+            seen_buffers[_name] = args[2]
+            return _real(*args, **kwargs)
+        setattr(eng, check, _spy)
+    res = eng.verify_file(
+        "pkg/mod.py", "python", _PY_ORIG,
+        [(_span(_PY_ORIG), _resolved)],
+        repo_root=str(tmp_path),
+    )
+    assert res.features.get("coherence_repair_reverted") is True, res.features
+    # THE RR-N-08 CONTRACT: both semantic whole-file checks inspected the
+    # FINAL buffer — the reverted pre-repair text, not the repaired one.
+    assert seen_buffers, "the semantic checks never ran"
+    for name, buf in seen_buffers.items():
+        assert buf == pre, (
+            f"{name} inspected the {'repaired' if buf != pre else ''} "
+            f"buffer, not the reverted one")
+    # The repaired-text syntax verdict is withdrawn with the buffer it
+    # described; no syntax failure rides on the clean reverted text.
+    assert not [f for f in res.hard_failures if f.validator == "syntax"]
+    assert res.resolved_text is None
+
+
 def test_repair_damage_reverted_rust_standalone(tmp_path, monkeypatch):
     """The loose-.rs standalone-rustc contract: repaired text fails the
     stage, pre-repair clean → revert."""

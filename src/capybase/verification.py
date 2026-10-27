@@ -8725,33 +8725,6 @@ class VerificationEngine:
         else:
             features.setdefault("syntax_passed", syntax_ok)
 
-        # Semantic whole-file checks: duplicate definitions + unreachable code.
-        # Always-on (no config knob — mirror the syntax check), degrading to a
-        # silent pass when the parser/grammar is unavailable or on a parse
-        # error. These catch the two "plausible but wrong" merge shapes a small
-        # model produces that pass line/token validators: a duplicated block
-        # (both sides present, just twice) and stacked terminators (dead code).
-        self._run_duplicate_definition_check(path, language, whole, hard, features, original=original)
-        self._run_unreachable_code_check(path, language, whole, hard, features)
-
-        # LSP / type-checker diagnostics (Phase B): reject NEW errors.
-        self._run_lsp_diagnostics(
-            path, language, original, whole, repo_root, hard, features
-        )
-
-        # Clippy lint check (Phase B, opt-in): flag NEW clippy findings the
-        # merge introduces. Rust-only; inert otherwise and when disabled.
-        if language == "rust":
-            self._run_clippy_check(
-                path, original, whole, repo_root, hard, features
-            )
-
-        # Shadow tests (Phase B): best-effort run of tests for this module.
-        # ``whole`` (the resolved file) is threaded in so the oracle runs
-        # against the RESOLVED merge, not the on-disk baseline (see
-        # _run_shadow_tests).
-        self._run_shadow_tests(path, whole, repo_root, hard, features)
-
         # S30-151a: THE REPAIR-DAMAGE REVERT — the R1 doctrine's missing
         # half. When a coherence repair was applied AND the real syntax
         # stage ran and FAILED on the repaired text, the pre-repair text
@@ -8776,6 +8749,16 @@ class VerificationEngine:
         # standalone-fallback world stays covered: there the gate itself
         # applies the identical tolerances to the repaired text, so the
         # revert's mirror is symmetric and correct.
+        # RR-N-08: the revert runs BEFORE the post-syntax validators
+        # (duplicate_definition, unreachable_code, lsp_diagnostics,
+        # clippy, shadow tests) so they inspect the FINAL buffer —
+        # whichever text survived. The old order ran them on the
+        # REPAIRED text and then wiped their verdicts on revert: in the
+        # common shape the repaired text was syntax-broken, the
+        # parse-based validators degraded to silent-pass, and the
+        # reverted buffer shipped with ZERO inspection (a reverted
+        # buffer with duplicate definitions — clean-compiling, since
+        # duplicates aren't syntax errors — passed unexamined).
         if (features.get("coherence_repair_applied")
                 and features.get("syntax_checked")
                 and not features.get("syntax_passed")
@@ -8849,10 +8832,16 @@ class VerificationEngine:
                 _pre_ok = False
             if _pre_ok:
                 whole = _pre_repair_whole
-                # every check below the snapshot ran on the repaired text;
-                # only the markers gate (pre-mutation) stays valid
-                hard = [f for f in hard
-                        if f.validator == "whole_file_markers"]
+                # Withdraw only the SYNTAX verdicts — they described the
+                # repaired text, and the revert's own re-check just proved
+                # the restored text compiler-clean. Everything EARLIER
+                # (the unit-level validators, the markers gate) ran
+                # pre-mutation and stays valid; the post-syntax checks
+                # run BELOW on the restored buffer and record fresh,
+                # final-text verdicts. (The old whitelist kept only
+                # whole_file_markers — silently discarding unit-level
+                # verdicts too, RR-N-08's over-wipe.)
+                hard = [f for f in hard if f.validator != "syntax"]
                 features["coherence_repair_reverted"] = True
                 features.pop("coherence_repair_applied", None)
                 features["syntax_checked"] = True
@@ -8861,6 +8850,33 @@ class VerificationEngine:
                 features["syntax_scope"] = "file"
                 features["syntax_revert_evidence"] = (
                     "pre-repair text clean under the language's syntax tool")
+
+        # Semantic whole-file checks: duplicate definitions + unreachable code.
+        # Always-on (no config knob — mirror the syntax check), degrading to a
+        # silent pass when the parser/grammar is unavailable or on a parse
+        # error. These catch the two "plausible but wrong" merge shapes a small
+        # model produces that pass line/token validators: a duplicated block
+        # (both sides present, just twice) and stacked terminators (dead code).
+        self._run_duplicate_definition_check(path, language, whole, hard, features, original=original)
+        self._run_unreachable_code_check(path, language, whole, hard, features)
+
+        # LSP / type-checker diagnostics (Phase B): reject NEW errors.
+        self._run_lsp_diagnostics(
+            path, language, original, whole, repo_root, hard, features
+        )
+
+        # Clippy lint check (Phase B, opt-in): flag NEW clippy findings the
+        # merge introduces. Rust-only; inert otherwise and when disabled.
+        if language == "rust":
+            self._run_clippy_check(
+                path, original, whole, repo_root, hard, features
+            )
+
+        # Shadow tests (Phase B): best-effort run of tests for this module.
+        # ``whole`` (the resolved file) is threaded in so the oracle runs
+        # against the RESOLVED merge, not the on-disk baseline (see
+        # _run_shadow_tests).
+        self._run_shadow_tests(path, whole, repo_root, hard, features)
 
         # R1 (s22) fail-closed guard: a candidate that needed a deterministic
         # repair rung is PROVISIONAL. The syntax/compile stage above ran on
