@@ -29069,34 +29069,47 @@ attach_brief_advisory(prompt, _brief, _window)
             # OWN passing validation rides with the accept; the
             # file-level gates still judge the composed buffer.
             if (getattr(outcome, "accepted", None) is None
-                    and getattr(outcome, "escalated", False)
-                    and (getattr(self, "_unit_validated_registry",
-                                 None) or [])):
-                try:
-                    _last = (outcome.attempts[-1]
-                             if getattr(outcome, "attempts", None)
-                             else None)
-                    _rescue = self._exhaustion_rescue_select(
-                        unit, _last)
-                except Exception:  # noqa: BLE001 — the seat never
-                    _rescue = None        # breaks the escalation
-                if _rescue is not None:
-                    _rc, _rv = _rescue
-                    outcome.accepted = _rc
-                    outcome.validation = _rv
-                    outcome.escalated = False
-                    outcome.reason = (
-                        "exhaustion rescue: ranking-selected validated "
-                        "candidate (s30 seat A)")
+                    and getattr(outcome, "escalated", False)):
+                if not (getattr(self, "_unit_validated_registry",
+                                None) or []):
+                    # FU-SEATS-TRIAL (the census gap): the rescue's
+                    # empty-registry decline was SILENT — journal it
+                    # like every other seat idle shape (flag-off stays
+                    # inert; only a flag-on run censuses).
+                    if getattr(self.config.features,
+                               "cap_boundary_select", False):
+                        try:
+                            self._seat_a_skip_journal(
+                                unit, "exhaustion",
+                                "kept_default_no_candidates")
+                        except Exception:  # noqa: BLE001
+                            pass
+                else:
                     try:
-                        self._record_resolution_attempt(
-                            outcome,
-                            mechanism=(getattr(_rc, "provenance", "")
-                                       or "plain_llm"),
-                            candidate=_rc, validation=_rv,
-                            decision="accept", reason=outcome.reason)
-                    except Exception:  # noqa: BLE001 — recording best-effort
-                        pass
+                        _last = (outcome.attempts[-1]
+                                 if getattr(outcome, "attempts", None)
+                                 else None)
+                        _rescue = self._exhaustion_rescue_select(
+                            unit, _last)
+                    except Exception:  # noqa: BLE001 — the seat never
+                        _rescue = None        # breaks the escalation
+                    if _rescue is not None:
+                        _rc, _rv = _rescue
+                        outcome.accepted = _rc
+                        outcome.validation = _rv
+                        outcome.escalated = False
+                        outcome.reason = (
+                            "exhaustion rescue: ranking-selected validated "
+                            "candidate (s30 seat A)")
+                        try:
+                            self._record_resolution_attempt(
+                                outcome,
+                                mechanism=(getattr(_rc, "provenance", "")
+                                           or "plain_llm"),
+                                candidate=_rc, validation=_rv,
+                                decision="accept", reason=outcome.reason)
+                        except Exception:  # noqa: BLE001 — recording best-effort
+                            pass
             return outcome
         finally:
             self._publish_sibling_resolutions(None)
@@ -32131,6 +32144,35 @@ attach_brief_advisory(prompt, _brief, _window)
                     cmd = ["protoc", f"--proto_path={str(repo)}",
                            f"--cpp_out={str(repo)}", proto]
                     detection = "proto_sibling"
+            if cmd is None:
+                # R3 PHP STUB-SIBLING (FU-SEATS-TRIAL-3, the php-0090
+                # class): an ``*_arginfo.h`` with a sibling
+                # ``*.stub.php`` — php's gen_stub.php regenerates every
+                # arginfo header in the stub's directory (the tree
+                # carries build/gen_stub.php; both sides' raw arginfo
+                # fails standalone syntax while the ORACLE's
+                # regenerated header passes — the case is winnable VIA
+                # REGENERATION, and the old generic decline hid the
+                # class).
+                if path.endswith("_arginfo.h"):
+                    stub_dir = (repo / path).parent
+                    stubs = sorted(stub_dir.glob("*.stub.php"))
+                    if not stubs:
+                        return _decline("no_stub_sibling")
+                    _stub_rels = [s.relative_to(repo).as_posix()
+                                  for s in stubs]
+                    for rel in _stub_rels:
+                        if rel in unmerged_paths:
+                            return _decline(
+                                "generator_input_conflicted", input=rel)
+                    import shutil as _sh3
+                    if _sh3.which("php") is None:
+                        return _decline("php_unavailable")
+                    gen = repo / "build" / "gen_stub.php"
+                    if not gen.is_file():
+                        return _decline("gen_stub_missing")
+                    cmd = ["php", str(gen)] + _stub_rels
+                    detection = "php_stub_sibling"
             if cmd is None:
                 return _decline("no_generator_detected")
         except Exception as _rg:  # noqa: BLE001 — detection is best-effort

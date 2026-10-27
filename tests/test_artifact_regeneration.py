@@ -219,3 +219,97 @@ def test_generator_failure_declines():
     assert p["rc"] == 2
     # the conflicted artifact is UNTOUCHED on failure
     assert (fake.repo / PATH).read_text() == "// conflicted\n"
+
+
+# ---------------------------------------------------------------------------
+# R3: the php stub-sibling detection (FU-SEATS-TRIAL-3, the php-0090
+# class — an *_arginfo.h whose sibling *.stub.php regenerates it via
+# build/gen_stub.php; both raw sides' arginfo fails standalone syntax
+# while the oracle's REGENERATED header passes)
+# ---------------------------------------------------------------------------
+
+
+def _rung_php(fake, path, unmerged=(), php_on_path="/usr/bin/php"):
+    import subprocess
+
+    real_run = subprocess.run
+    import shutil as _sh
+    real_which = _sh.which
+
+    def _fake_run(cmd, **kw):
+        if kw.get("cwd") == str(fake.repo) and cmd[0] == "php":
+            class _P:
+                returncode = fake._run_generator(cmd, kw.get("cwd"))
+                stdout = ""
+                stderr = ""
+            return _P()
+        return real_run(cmd, **kw)
+
+    subprocess.run = _fake_run
+    _sh.which = lambda n: php_on_path if n == "php" else real_which(n)
+    try:
+        return Orchestrator._try_artifact_regeneration(
+            fake, path, list(unmerged))
+    finally:
+        subprocess.run = real_run
+        _sh.which = real_which
+
+
+def test_r3_detection_and_regeneration():
+    fake = _FakeOrch()
+    PATH = "ext/zend_test/object_handlers_arginfo.h"
+    _mk(fake, {
+        PATH: "// conflicted generated arginfo\n",
+        "ext/zend_test/object_handlers.stub.php": "<?php\n// stub\n",
+        "ext/zend_test/fiber.stub.php": "<?php\n// another stub\n",
+        "build/gen_stub.php": "#!/usr/bin/env php\n<?php\n",
+    })
+    gen = str(fake.repo / "build" / "gen_stub.php")
+    fake.generator_results[(
+        "php", gen, "ext/zend_test/fiber.stub.php",
+        "ext/zend_test/object_handlers.stub.php")] = (0, [PATH])
+    assert _rung_php(fake, PATH) is True
+    evs = _events(fake)
+    assert evs and evs[0]["outcome"] == "regenerated"
+    assert evs[0]["detection"] == "php_stub_sibling"
+    assert fake.git.staged == [PATH]
+    assert (fake.repo / PATH).read_text() == "// regenerated\n"
+
+
+def test_r3_php_unavailable_names_the_class():
+    """The honest decline names the missing tool — NOT the generic
+    no_generator_detected that hid the php-0090 class."""
+    fake = _FakeOrch()
+    PATH = "ext/foo/foo_arginfo.h"
+    _mk(fake, {
+        PATH: "// conflicted\n",
+        "ext/foo/foo.stub.php": "<?php\n",
+        "build/gen_stub.php": "#!/usr/bin/env php\n",
+    })
+    assert _rung_php(fake, PATH, php_on_path=None) is False
+    evs = _events(fake)
+    assert evs[0]["outcome"] == "declined"
+    assert evs[0]["reason"] == "php_unavailable"
+
+
+def test_r3_stub_conflicted_and_missing_pieces_decline():
+    fake = _FakeOrch()
+    PATH = "ext/foo/foo_arginfo.h"
+    _mk(fake, {
+        PATH: "// conflicted\n",
+        "ext/foo/foo.stub.php": "<?php\n",
+        "build/gen_stub.php": "#!/usr/bin/env php\n",
+    })
+    # the stub itself is conflicted — the generator's INPUT is in play
+    assert _rung_php(fake, PATH,
+                     unmerged=["ext/foo/foo.stub.php"]) is False
+    assert _events(fake)[-1]["reason"] == "generator_input_conflicted"
+    # the generator script missing
+    (fake.repo / "build" / "gen_stub.php").unlink()
+    assert _rung_php(fake, PATH) is False
+    assert _events(fake)[-1]["reason"] == "gen_stub_missing"
+    # no stub sibling at all
+    fake2 = _FakeOrch()
+    _mk(fake2, {"ext/bar/bar_arginfo.h": "// conflicted\n"})
+    assert _rung_php(fake2, "ext/bar/bar_arginfo.h") is False
+    assert _events(fake2)[-1]["reason"] == "no_stub_sibling"
