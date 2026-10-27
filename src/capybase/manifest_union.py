@@ -116,39 +116,111 @@ def _manifest_codec():
                 out.append(line)
             return out
 
+        def _item_vals(self, item):
+            """RR-N-45: the item's ADDITIVE values, scoped to the additive
+            array — the item's own ``key = [...]`` array, or the
+            ``features = [...]`` array inside its inline table. Returns
+            ``(raw_items, kind)`` with kind in {"array", "features", None}.
+            The old code took EVERY quoted string on the line, so a
+            versioned obligation (``tokio = { version = "1.38.0",
+            features = ["macros"] }``) unioned the VERSION (and any
+            ``path = "..."``) into the features array — invalid Cargo.toml.
+            Items with no additive array (version-only, scalar) return
+            kind None: not this codec's job (the transplant fallback owns
+            whole-line additions).
+            """
+            m_arr = _TOML_ARRAY_RE.match(item.strip())
+            if m_arr:
+                return _parse_toml_array_items(m_arr.group(3)), "array"
+            m_feat = _FEATURES_IN_TABLE_RE.search(item)
+            if m_feat:
+                return _parse_toml_array_items(m_feat.group(1)), "features"
+            return [], None
+
+        def _text_array_vals(self, text, item_key, kind):
+            """The text's corresponding array items for ``item_key`` — the
+            same lookup try_edit splices into. Returns the RAW items, or
+            None when the text has no such array (a transplant shape)."""
+            if kind == "array":
+                for raw_line in text.splitlines(keepends=True):
+                    line = raw_line.rstrip("\r\n")
+                    m_old = _re.match(rf"^\s*{item_key}\s*=\s*\[(.*)\]\s*$", line)
+                    if m_old:
+                        return _parse_toml_array_items(m_old.group(1))
+                return None
+            m_feat = _re.search(
+                rf"{item_key}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
+                text)
+            if m_feat:
+                return _parse_toml_array_items(m_feat.group(1))
+            return None
+
+        def _merge_raw(self, old_vals, item_vals):
+            """Union two raw-item lists: dedupe by normalized form keeping
+            the first-seen RAW form (each item keeps its own quoting), sorted
+            by norm for determinism (byte-identical to the old output for
+            all-quoted arrays; bare items now survive instead of being
+            silently dropped by the old findall)."""
+            seen: dict[str, str] = {}
+            for raw in list(old_vals) + list(item_vals):
+                norm = _toml_array_item_norm(raw)
+                if norm and norm not in seen:
+                    seen[norm] = raw
+            return [seen[n] for n in sorted(seen)]
+
         def already_present(self, text, item):
-            item_feats = _re.findall(r'"([^"]+)"', item)
-            if item_feats and "features" in item:
-                return all(f'"{f}"' in text for f in item_feats)
-            return item.strip() in text
+            item_vals, kind = self._item_vals(item)
+            if kind is None:
+                return item.strip() in text
+            # Scoped presence: the item's additive values must be in THIS
+            # key's array. The old whole-text substring check keyed on any
+            # quoted string anywhere — the version (present by definition)
+            # and features of OTHER dependencies read as "present".
+            text_vals = self._text_array_vals(text, self._item_key(item), kind)
+            if text_vals is None:
+                return False  # no target array — the transplant path decides
+            have = {_toml_array_item_norm(v) for v in text_vals}
+            return all(_toml_array_item_norm(v) in have for v in item_vals)
+
+        def _item_key(self, item):
+            m = _re.match(r"\s*(\w+)", item.strip())
+            return m.group(1) if m else ""
 
         def try_edit(self, text, item, context):
-            item_feats = _re.findall(r'"([^"]+)"', item)
-            if not item_feats:
-                return None
-            item_key = _re.match(r"\s*(\w+)", item.strip())
-            item_key = item_key.group(1) if item_key else ""
+            item_vals, kind = self._item_vals(item)
+            if kind is None or not item_vals:
+                return None  # no additive array → not a union shape
+            item_key = self._item_key(item)
 
-            for line in text.splitlines():
-                m_old = _re.match(rf"^\s*{item_key}\s*=\s*\[(.*)\]\s*$", line)
-                if m_old:
-                    old_items = m_old.group(1)
-                    old_vals = _re.findall(r'"([^"]+)"', old_items)
-                    merged = sorted(set(old_vals) | set(item_feats))
-                    merged_str = ", ".join(f'"{v}"' for v in merged)
-                    arr_start = text.index(line) + line.index("[")
-                    arr_end = arr_start + len(old_items) + 2
-                    return (arr_start, arr_end, f"[{merged_str}]")
+            if kind == "array":
+                # Running byte offset over keepends lines — RR-N-45: the old
+                # text.index(line) found the first SUBSTRING occurrence, so a
+                # superstring-tail earlier line (crate-b = ["y"] before
+                # b = ["y"]) spliced the WRONG array. Exact-offset tracking
+                # is also CRLF-safe (keepends carries the real line lengths).
+                off = 0
+                for raw_line in text.splitlines(keepends=True):
+                    line = raw_line.rstrip("\r\n")
+                    m_old = _re.match(rf"^\s*{item_key}\s*=\s*\[(.*)\]\s*$", line)
+                    if m_old:
+                        old_items = m_old.group(1)
+                        merged = self._merge_raw(
+                            _parse_toml_array_items(old_items), item_vals)
+                        arr_start = off + line.index("[")
+                        arr_end = arr_start + len(old_items) + 2
+                        return (arr_start, arr_end,
+                                f'[{", ".join(merged)}]')
+                    off += len(raw_line)
+                return None
 
             m_feat = _re.search(
                 rf"{item_key}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
                 text)
             if m_feat:
                 old_items = m_feat.group(1)
-                old_vals = _re.findall(r'"([^"]+)"', old_items)
-                merged = sorted(set(old_vals) | set(item_feats))
-                merged_str = ", ".join(f'"{v}"' for v in merged)
-                return (m_feat.start(1), m_feat.end(1), merged_str)
+                merged = self._merge_raw(
+                    _parse_toml_array_items(old_items), item_vals)
+                return (m_feat.start(1), m_feat.end(1), ", ".join(merged))
             return None
 
         def local_validity(self, text):

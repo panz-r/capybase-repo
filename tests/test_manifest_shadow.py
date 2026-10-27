@@ -8,6 +8,8 @@ they agree on every shape from the existing test suite.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from capybase.change_accounting import classify_channel
@@ -18,6 +20,12 @@ from capybase.import_union import (
 )
 from capybase.keyed_collection import merge_keyed_collection, shadow_compare
 from capybase.manifest_union import propose_manifest_union
+from capybase.manifest_union import (
+    _FEATURES_IN_TABLE_RE,
+    _TOML_ARRAY_RE,
+    _parse_toml_array_items,
+    _toml_array_item_norm,
+)
 
 
 class _ob:
@@ -57,47 +65,87 @@ class ManifestArrayCodec:
             out.append(line)
         return out
 
+    def _item_vals(self, item):
+        """RR-N-45 mirror: the item's additive values scoped to its
+        additive array (bare array first, then features-in-table); the
+        old whole-line quoted-string extraction injected versions and
+        paths into the features array."""
+        m_arr = _TOML_ARRAY_RE.match(item.strip())
+        if m_arr:
+            return _parse_toml_array_items(m_arr.group(3)), "array"
+        m_feat = _FEATURES_IN_TABLE_RE.search(item)
+        if m_feat:
+            return _parse_toml_array_items(m_feat.group(1)), "features"
+        return [], None
+
+    def _item_key(self, item):
+        m = re.match(r"\s*(\w+)", item.strip())
+        return m.group(1) if m else ""
+
+    def _text_array_vals(self, text, item_key, kind):
+        if kind == "array":
+            for raw_line in text.splitlines(keepends=True):
+                line = raw_line.rstrip("\r\n")
+                m_old = re.match(rf"^\s*{item_key}\s*=\s*\[(.*)\]\s*$", line)
+                if m_old:
+                    return _parse_toml_array_items(m_old.group(1))
+            return None
+        m_feat = re.search(
+            rf"{item_key}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
+            text)
+        if m_feat:
+            return _parse_toml_array_items(m_feat.group(1))
+        return None
+
+    def _merge_raw(self, old_vals, item_vals):
+        seen = {}
+        for raw in list(old_vals) + list(item_vals):
+            norm = _toml_array_item_norm(raw)
+            if norm and norm not in seen:
+                seen[norm] = raw
+        return [seen[n] for n in sorted(seen)]
+
     def already_present(self, text, item):
         """Idempotency: the item's CONTENT is already in the text."""
-        # Feature-list: check each new feature value is present.
-        import re
-        new_feats = re.findall(r'"([^"]+)"', item)
-        if new_feats and "features" in item:
-            return all(f'"{f}"' in text for f in new_feats)
-        return item.strip() in text
+        item_vals, kind = self._item_vals(item)
+        if kind is None:
+            return item.strip() in text
+        text_vals = self._text_array_vals(text, self._item_key(item), kind)
+        if text_vals is None:
+            return False
+        have = {_toml_array_item_norm(v) for v in text_vals}
+        return all(_toml_array_item_norm(v) in have for v in item_vals)
 
     def try_edit(self, text, item, context):
         """The same array-union edit the existing primitive does."""
-        import re
-        # Extract the item's features (the values to union).
-        item_feats = re.findall(r'"([^"]+)"', item)
-        if not item_feats:
+        item_vals, kind = self._item_vals(item)
+        if kind is None or not item_vals:
             return None
-        item_key = re.match(r'\s*(\w+)', item.strip())
-        item_key = item_key.group(1) if item_key else ""
+        item_key = self._item_key(item)
 
-        # Case 1: plain array in the text (key = [...]).
-        for line in text.splitlines():
-            m_old = re.match(rf'^\s*{item_key}\s*=\s*\[(.*)\]\s*$', line)
-            if m_old:
-                old_items = m_old.group(1)
-                old_vals = re.findall(r'"([^"]+)"', old_items)
-                merged = sorted(set(old_vals) | set(item_feats))
-                merged_str = ", ".join(f'"{v}"' for v in merged)
-                arr_start = text.index(line) + line.index("[")
-                arr_end = arr_start + len(old_items) + 2
-                return (arr_start, arr_end, f"[{merged_str}]")
+        if kind == "array":
+            off = 0
+            for raw_line in text.splitlines(keepends=True):
+                line = raw_line.rstrip("\r\n")
+                m_old = re.match(rf"^\s*{item_key}\s*=\s*\[(.*)\]\s*$", line)
+                if m_old:
+                    old_items = m_old.group(1)
+                    merged = self._merge_raw(
+                        _parse_toml_array_items(old_items), item_vals)
+                    arr_start = off + line.index("[")
+                    arr_end = arr_start + len(old_items) + 2
+                    return (arr_start, arr_end, f'[{", ".join(merged)}]')
+                off += len(raw_line)
+            return None
 
-        # Case 2: inline table feature list (key = { ..., features = [...] }).
         m_feat = re.search(
-            rf'{item_key}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]',
+            rf"{item_key}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
             text)
         if m_feat:
             old_items = m_feat.group(1)
-            old_vals = re.findall(r'"([^"]+)"', old_items)
-            merged = sorted(set(old_vals) | set(item_feats))
-            merged_str = ", ".join(f'"{v}"' for v in merged)
-            return (m_feat.start(1), m_feat.end(1), merged_str)
+            merged = self._merge_raw(
+                _parse_toml_array_items(old_items), item_vals)
+            return (m_feat.start(1), m_feat.end(1), ", ".join(merged))
         return None
 
     def local_validity(self, text):

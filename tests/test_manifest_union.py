@@ -119,3 +119,53 @@ class TestProposeManifestUnion:
         assert cert["preconditions"]["bracket_balanced"] is True
         assert len(cert["before_hash"]) == 16
         assert len(cert["after_hash"]) == 16
+
+    # ------------------------------------------------------------------
+    # RR-N-45: the whole-line quoted-string extraction injected versions
+    # and paths into features arrays (the flagship fixtures above carried
+    # the corruption all along — "1.0" rode into every unioned array).
+    # ------------------------------------------------------------------
+
+    def test_rr_n45_version_never_injected_into_features(self):
+        """THE report shape: a versioned dependency obligation must union
+        ONLY its features — the old extraction took every quoted string,
+        so `version = "1.38.0"` became a feature name and cargo rejected
+        the manifest."""
+        resolved = 'tokio = { version = "1.38.0", features = ["rt"] }\n'
+        missing = [_ob('tokio = { version = "1.38.0", features = ["macros"] }')]
+        r = propose_manifest_union(resolved, missing)
+        assert r.status == STATUS_APPLIED
+        assert 'features = ["macros", "rt"]' in r.text, r.text
+        # The version appears EXACTLY once — as the version field, never
+        # inside the features array.
+        assert r.text.count('"1.38.0"') == 1, r.text
+
+    def test_rr_n45_path_never_injected_into_features(self):
+        """A path dependency's relative path is not a feature name."""
+        resolved = 'foo = { path = "../foo", features = ["b"] }\n'
+        missing = [_ob('foo = { path = "../foo", features = ["a"] }')]
+        r = propose_manifest_union(resolved, missing)
+        assert r.status == STATUS_APPLIED
+        assert 'features = ["a", "b"]' in r.text, r.text
+        assert r.text.count('"../foo"') == 1, r.text
+
+    def test_rr_n45_version_only_item_declines(self):
+        """An obligation with NO additive array (version-only) is not a
+        union shape: no edit fires (the transplant fallback owns
+        whole-line additions; without context, honestly unresolved)."""
+        resolved = 'tokio = { version = "1.38.0" }\nserde = "1.0"\n'
+        missing = [_ob('tracing = { version = "0.1" }')]
+        r = propose_manifest_union(resolved, missing)
+        assert r.status != STATUS_APPLIED
+        assert r.text == resolved
+
+    def test_rr_n45_superstring_line_splices_the_right_array(self):
+        """The old text.index(line) found the first SUBSTRING occurrence:
+        with `crate-b = ["y"]` above `b = ["y"]`, the edit for key `b`
+        spliced crate-b's array. Running offsets splice the right line."""
+        resolved = 'crate-b = ["y"]\nb = ["y"]\n'
+        missing = [_ob('b = ["z"]')]
+        r = propose_manifest_union(resolved, missing)
+        assert r.status == STATUS_APPLIED
+        assert 'crate-b = ["y"]' in r.text, r.text   # untouched
+        assert 'b = ["y", "z"]' in r.text, r.text    # the RIGHT array
