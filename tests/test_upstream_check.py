@@ -51,7 +51,7 @@ def _t(old="foo", new="bar", oid="O2"):
         evidence=("attributed edit renames 'foo' -> 'bar'",))
 
 
-def test_level2_exact_postimage_anywhere_in_the_file():
+def test_level2_exact_postimage_local_to_the_span():
     o = _ob("O1", postimage=("def use():", "    return bar(1)"))
     texts = {"net.py": ("import core\n"
                         "\n"
@@ -63,10 +63,101 @@ def test_level2_exact_postimage_anywhere_in_the_file():
     v = check_obligation_upstream(o, target_texts=texts)
     assert v.satisfied
     assert v.level is UpstreamEvidenceLevel.EXACT_POSTIMAGE
-    # upstream landed it at 3-4, NOT at the obligation's mapped
-    # span — containment is anywhere, and the claim is structural
+    # upstream landed it at 3-4, one line off the obligation's mapped
+    # span (4, 4) — inside the locality window: the obligation's own
+    # site, match marked LOCAL (FU-PH15-5)
     assert v.where == ("net.py", 3, 4)
-    assert "holds the postimage verbatim" in v.evidence[0]
+    assert "local match" in v.evidence[0]
+
+
+def test_level2_distant_lookalike_never_satisfies():
+    """FU-PH15-5, the sqlite-0117 shape: the postimage exists verbatim
+    in the target — at a DIFFERENT handler ~130 lines from the
+    obligation's mapped site. The retired anywhere-in-T containment
+    proved it (and the five skipped operations were exactly the five
+    buffer defects: the dropped `int iMeta; int iGen;` among them)."""
+    decl = ("  int iMeta;", "  int iGen;")
+    far = [f"line {i}" for i in range(1, 131)]
+    texts = {"src/vdbe.c":
+             "\n".join(["case OP_Transaction: {", "  Btree *pBt;"]
+                       + far
+                       + ["case OP_VerifyCookie: {"] + list(decl))}
+    o = _ob("src/vdbe.c:insert:28", path="src/vdbe.c",
+            postimage=decl, span=(2, 1))
+    v = check_obligation_upstream(o, target_texts=texts)
+    assert not v.satisfied, (
+        "a lookalike block 130 lines from the obligation's site is "
+        "not the obligation's effect — the op must transport")
+
+
+def test_level2_single_line_needs_the_exact_site():
+    """FU-PH15-5 round 2 (the R6 live read): both `res = 0;`
+    obligations were proven 'local' by the SAME coincidental line a
+    few lines inside the ±5 window, and the `}` likewise — a
+    single-line block gets NO window: it satisfies only when it
+    already sits at the insert position itself."""
+    near = "\n".join(f"pad{i}" for i in range(1, 10))
+    texts = {"src/vdbe.c":
+             f"{near}\nres = 0;\nmore\nmore2\n"}   # the lookalike at 10
+    # the obligation inserts at line 8 — the lookalike at 10 is two
+    # lines inside the old ±5 window and MUST NOT satisfy
+    o = _ob("src/vdbe.c:insert:35", path="src/vdbe.c",
+            postimage=("res = 0;",), span=(8, 7))
+    v = check_obligation_upstream(o, target_texts=texts)
+    assert not v.satisfied
+    # ...but when the line already sits AT the insert position, the
+    # obligation is genuinely a no-op
+    o2 = _ob("src/vdbe.c:insert:36", path="src/vdbe.c",
+             postimage=("res = 0;",), span=(10, 9))
+    v2 = check_obligation_upstream(o2, target_texts=texts)
+    assert v2.satisfied and v2.where == ("src/vdbe.c", 10, 10)
+
+
+def test_level2_multiline_keeps_anchor_fuzz():
+    # a multi-line block within the ±5 window of its span is the same
+    # code under anchor fuzz — still satisfied
+    body = ("int f(void) {", "  return 1;", "}")
+    pad = "\n".join(f"x{i}" for i in range(1, 7))
+    texts = {"a.c": f"{pad}\n" + "\n".join(body) + "\n"}
+    o = _ob("O1", path="a.c", postimage=body, span=(4, 3))
+    v = check_obligation_upstream(o, target_texts=texts)
+    assert v.satisfied and "local match" in v.evidence[0]
+
+
+def test_level2_spanless_needs_unique_multiline():
+    # no usable span: a UNIQUE multi-line block still proves presence
+    o = _ob("O1", postimage=("def f():", "    return 1"), span=(0, 0))
+    texts = {"net.py": "x\ndef f():\n    return 1\n"}
+    v = check_obligation_upstream(o, target_texts=texts)
+    assert v.satisfied and "unique match" in v.evidence[0]
+    # ...but a single-line block never does — the lookalike class
+    # (`res = 0;`, `}`, declarations) that C idioms repeat everywhere
+    o2 = _ob("O2", postimage=("res = 0;",), preimage=(),
+             span=(0, 0))
+    assert not check_obligation_upstream(
+        o2, target_texts={"net.py": "res = 0;\n"}).satisfied
+    # ...and a multi-hit block never does either
+    o3 = _ob("O3", postimage=("a", "b"), span=(0, 0))
+    assert not check_obligation_upstream(
+        o3, target_texts={"net.py": "a\nb\nx\na\nb\n"}).satisfied
+
+
+def test_level2_spanless_single_line_replace_with_preimage_gone():
+    """FU-PH15-5 round 3 (the whole-commit-skip regression the gate
+    caught): the satisfied replace's preimage anchor is often GONE
+    (the effect already happened — why else would it satisfy), so the
+    span is unusable; the unique postimage + the ABSENT old form
+    still proves the change landed."""
+    o = _ob("O1", path="f.py", preimage=("b",),
+            postimage=("C2",), span=(0, 0))
+    texts = {"f.py": "a\nC2\nd\ne\n"}
+    v = check_obligation_upstream(o, target_texts=texts)
+    assert v.satisfied and "unique match" in v.evidence[0]
+    # ...but with the old form STILL present, the change has not
+    # happened — one lookalike occurrence proves nothing
+    texts_stale = {"f.py": "a\nC2\nb\nd\n"}
+    assert not check_obligation_upstream(
+        o, target_texts=texts_stale).satisfied
 
 
 def test_absence_of_difference_is_not_a_level():
@@ -82,7 +173,7 @@ def test_absence_of_difference_is_not_a_level():
 
 
 def test_level3_mapped_transformation():
-    o = _ob("O2", postimage=("    return foo(1)",))
+    o = _ob("O2", postimage=("    return foo(1)",), span=(2, 2))
     texts = {"net.py": ("def u():\n"
                         "    return bar(1)\n")}
     v = check_obligation_upstream(
@@ -140,7 +231,7 @@ def test_the_climb_is_strongest_first():
     # provable at L2 AND carrying a subsumption proof: the byte
     # level wins — the chain climbs strongest-first, so a claim
     # never rests on semantics when bytes suffice
-    o = _ob("O1", postimage=("    return foo(1)",))
+    o = _ob("O1", postimage=("    return foo(1)",), span=(1, 1))
     texts = {"net.py": "    return foo(1)\n"}
     v = check_obligation_upstream(
         o, target_texts=texts, subsumption_proof=STRONG_PROOF)
@@ -164,7 +255,7 @@ def test_level1_patch_id_proves_every_obligation_and_skips():
 
 
 def test_partial_satisfaction_never_skips():
-    o_sat = _ob("O1", postimage=("x = 2",))
+    o_sat = _ob("O1", postimage=("x = 2",), span=(1, 1))
     o_un = _ob("O2", path="other.py", postimage=("y = 9",))
     report = check_commit_upstream(
         [o_sat, o_un],
@@ -302,7 +393,7 @@ def test_level3_bystander_does_not_shadow_the_applicable():
     # the climb skips inapplicable transformations (the word-
     # boundary applicability guard) — an earlier bystander in the
     # list cannot starve the applicable one behind it
-    o = _ob("O2", postimage=("    return foo(1)",))
+    o = _ob("O2", postimage=("    return foo(1)",), span=(1, 1))
     texts = {"net.py": "    return bar(1)\n"}
     v = check_obligation_upstream(
         o, target_texts=texts,
@@ -316,7 +407,7 @@ def test_the_report_feeds_rp2_satisfied_oids():
     # the seam: the report's evidence-backed satisfied_oids drive
     # RP2's ALREADY_SATISFIED classification; the unproven
     # obligation falls through to the honest RESIDUAL
-    o_sat = _ob("O1", postimage=("x = 2",))
+    o_sat = _ob("O1", postimage=("x = 2",), span=(1, 1))
     o_un = _ob("O2", path="other.py", postimage=("y = 9",))
     report = check_commit_upstream(
         [o_sat, o_un],

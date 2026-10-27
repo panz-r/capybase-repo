@@ -142,6 +142,93 @@ def _find_block(hay: list[str], block) -> "tuple[int, int] | None":
     return None
 
 
+#: FU-PH15-5: the adjacency window for a span-LOCAL postimage hit.
+#: The mapper's target spans anchor blocks tightly; a hit inside the
+#: span or within this many lines of it is the obligation's own site.
+_LOCAL_HIT_WINDOW = 5
+
+
+def _postimage_satisfies(hay, block, span, preimage=()) \
+        -> "tuple[str, tuple[int, int] | None]":
+    """FU-PH15-5: the LOCATION-AWARE containment verdict.
+
+    Returns ``("local", hit)`` when the block appears at/adjacent to
+    the obligation's mapped target span — its OWN site, however fuzzy
+    the anchor. Returns ``("unique", hit)`` when no usable span exists
+    (``(0, 0)``/None) and the block proves presence on its own:
+    EXACTLY ONE occurrence in the file, multi-line — or single-line
+    WITH a preimage that is GONE (the old form absent = the change
+    already happened, wherever the anchor drifted; the whole-commit
+    skip's bread and butter). Returns ``("", None)`` otherwise — the
+    retired anywhere-in-T form proved five sqlite-0117 obligations by
+    lookalike blocks at distant sites (OP_VerifyCookie's ``int iMeta;
+    int iGen;`` ~130 lines from OP_Transaction's insert site; two
+    ``res = 0;`` obligations by the SAME coincidental line), and the
+    five skipped operations were exactly the five buffer defects. A
+    span-less single-line INSERT (empty preimage) is unsatisfiable by
+    containment: with no site and no old form, one occurrence
+    somewhere is precisely the lookalike class.
+    """
+    block = list(block or ())
+    hits = _find_all_blocks(hay, block)
+    if not hits:
+        return "", None
+    lo, hi = span or (0, 0)
+    if (lo, hi) != (0, 0):
+        # FU-PH15-5 round 2 (the R6 live read): a SINGLE-LINE block
+        # gets NO adjacency window — a brace or assignment one line
+        # from the site is C's ambient idiom density (both `res = 0;`
+        # obligations were proven "local" by the SAME coincidental
+        # line inside the ±5 window; the `}` likewise). A multi-line
+        # block keeps the anchor fuzz: an exact multi-line match near
+        # the span is the same code.
+        _w = _LOCAL_HIT_WINDOW if len(block) > 1 else 0
+        if hi == lo - 1:
+            # a pure-insertion span: the site is BETWEEN lo-1 and lo.
+            # Satisfied when the block already occupies the insert
+            # position (starting at lo) or the slot immediately before
+            # it (ending at lo-1) — the one-sided-anchor replace whose
+            # preimage is GONE maps to an insert-shaped span, and the
+            # effect then sits exactly at lo-1 (the replaced block's
+            # slot; the whole-commit-skip shape the gate pinned).
+            for hit in hits:
+                if ((lo - 1 - _w <= hit[1] <= lo - 1)
+                        or (lo <= hit[0] <= lo + _w)):
+                    return "local", hit
+        else:
+            wlo, whi = lo - _w, hi + _w
+            for hit in hits:
+                a, b = hit
+                if not (b < wlo or a > whi):
+                    return "local", hit
+        return "", None
+    if len(hits) == 1 and len(block) > 1:
+        return "unique", hits[0]
+    # FU-PH15-5 round 3 (the whole-commit-skip regression the gate
+    # caught): the satisfied replace's preimage anchor is often GONE
+    # (the effect already happened — why else would it satisfy), so
+    # the span is unusable; the unique postimage + the ABSENT old
+    # form still proves the change landed.
+    if (len(hits) == 1 and len(block) == 1
+            and preimage and not _find_all_blocks(hay, preimage)):
+        return "unique", hits[0]
+    return "", None
+
+
+def _find_all_blocks(hay: list[str], block) -> "list[tuple[int, int]]":
+    """Every contiguous line-wise containment (1-based inclusive);
+    multiplicity is the lookalike discriminator."""
+    block = list(block or ())
+    hits: list[tuple[int, int]] = []
+    if not block:
+        return hits
+    n = len(block)
+    for i in range(len(hay) - n + 1):
+        if hay[i:i + n] == block:
+            hits.append((i + 1, i + n))
+    return hits
+
+
 def _rewrite(lines, old: str, new: str) -> tuple[str, ...]:
     """Word-boundary rewrite (the S29-273 doctrine)."""
     pat = re.compile(rf"\b{re.escape(old)}\b")
@@ -187,39 +274,51 @@ def check_obligation_upstream(obligation, *, target_texts,
             evidence=(f"commit patch-id equals upstream "
                       f"{upstream_patch_id}",))
 
-    # L2 — the exact postimage, verbatim, anywhere in T's file
-    hit = _find_block(target_lines, obligation.postimage)
+    # L2 — the exact postimage, verbatim, AT THE OBLIGATION'S OWN
+    # SITE. FU-PH15-5: the retired anywhere-in-T containment proved
+    # five sqlite-0117 obligations by lookalike blocks at distant
+    # sites; the proof is now span-local (or, span-less, a unique
+    # multi-line hit) — never bare containment.
+    _kind, hit = _postimage_satisfies(
+        target_lines, obligation.postimage,
+        getattr(obligation, "target_span", None),
+        preimage=getattr(obligation, "preimage", ()))
     if hit is not None:
         return UpstreamVerdict(
             oid, True,
             level=UpstreamEvidenceLevel.EXACT_POSTIMAGE,
-            via=f"postimage verbatim at {obligation.path}:"
-                f"{hit[0]}-{hit[1]}",
+            via=f"postimage verbatim ({_kind} match) at "
+                f"{obligation.path}:{hit[0]}-{hit[1]}",
             where=(obligation.path, hit[0], hit[1]),
             evidence=(f"target {obligation.path} holds the "
-                      f"postimage verbatim "
-                      f"(lines {hit[0]}-{hit[1]})",))
+                      f"postimage verbatim ({_kind} match, lines "
+                      f"{hit[0]}-{hit[1]})",))
 
     # L3 — the postimage under an accepted old->new rewrite. Only a
     # transformation whose old form the postimage actually uses can
     # adapt it (a bystander rewrite is a no-op, not a mapping).
+    # FU-PH15-5: the adapted-block match is location-aware exactly
+    # as L2's verbatim match.
     for t in transformations:
         old, new = t.old_symbol, t.new_symbol
         if not _uses_symbol(obligation.postimage, old):
             continue
         adapted = _rewrite(obligation.postimage, old, new)
-        hit = _find_block(target_lines, adapted)
-        if hit is not None:
+        _kind3, hit3 = _postimage_satisfies(
+            target_lines, adapted,
+            getattr(obligation, "target_span", None),
+            preimage=getattr(obligation, "preimage", ()))
+        if hit3 is not None:
             return UpstreamVerdict(
                 oid, True,
                 level=UpstreamEvidenceLevel.MAPPED_TRANSFORMATION,
                 via=f"mapped {old}->{new} at {obligation.path}:"
-                    f"{hit[0]}-{hit[1]}",
-                where=(obligation.path, hit[0], hit[1]),
+                    f"{hit3[0]}-{hit3[1]}",
+                where=(obligation.path, hit3[0], hit3[1]),
                 symbols=(old, new),
                 evidence=(f"target {obligation.path} holds the "
                           f"mapped transformation {old}->{new} "
-                          f"(lines {hit[0]}-{hit[1]})",))
+                          f"(lines {hit3[0]}-{hit3[1]})",))
 
     # L4 — repository-derived evolution subsumption; the
     # OBSOLETE_WITH_PROOF bar (weak proofs decline, never satisfy)

@@ -7520,6 +7520,42 @@ def _repair_registry_path_for(session_root) -> Path:
     return Path(session_root).parent / "repair_rules.jsonl"
 
 
+def _lost_both_sides_lines(cur: bytes, rep: bytes,
+                           buf: bytes) -> "list[tuple[str, int, int]]":
+    """FU-PH15-1a: both-sides lines the buffer lost (multiset-min).
+
+    A line VALUE present in both parents — at least min(cur, rep)
+    occurrences, whitespace-normalized, blanks ignored — must appear at
+    least that many times in the resolved buffer: neither side deleted
+    it, so the resolution dropping it is a transport defect, not a
+    choice (sqlite-0117's transport dropped `int iMeta; int iGen;`, two
+    `res = 0;`, and a `}` this way). Value-plus-multiplicity, not set
+    membership: the dropped `}` was one of hundreds, and a set check
+    would never see it. Returns (line, expected, actual) triples for
+    the values that fell short.
+    """
+    from collections import Counter
+
+    def _counts(b: bytes) -> "Counter":
+        c: Counter = Counter()
+        if len(b) > 50 * 1024 * 1024:
+            return c  # pathological-input guard: skip, report nothing
+        for raw in b.decode("utf-8", "replace").splitlines():
+            s = raw.strip()
+            if s:
+                c[s] += 1
+        return c
+
+    cur_c, rep_c, buf_c = _counts(cur), _counts(rep), _counts(buf)
+    lost = []
+    for line, n in cur_c.items():
+        want = min(n, rep_c.get(line, 0))
+        have = buf_c.get(line, 0)
+        if want and have < want:
+            lost.append((line, want, have))
+    return lost
+
+
 class Orchestrator:
     # S31-1(b): the merge machinery's promoted home — the file-scope
     # merge prompt, the k-ladder, and the region splice (byte-identical
@@ -13535,6 +13571,27 @@ class Orchestrator:
                 {"stage": "shadow", "error": str(exc)[:200]},
                 self.step)
 
+    def _restore_plan_rescue_landing(self, snap, written_paths) -> bool:
+        """FU-PH15-6 (b): undo a plan-rescue landing byte-exactly —
+        the unmerged snapshot replayed (marker texts back to the
+        worktree, the ls-files -u stage records back through
+        update-index), the never-conflicted writes returned to HEAD
+        (or removed). Mirrors the landing-revert tail's doctrine; the
+        caller journals the outcome and fails open on False."""
+        restored = self.git.restore_unmerged(snap) if snap else True
+        for p in written_paths or ():
+            if snap and p in snap:
+                continue
+            try:
+                self.git._run_ok(["checkout", "HEAD", "--", p],
+                                 what=f"plan rescue restore {p}")
+            except Exception:  # noqa: BLE001 — best-effort undo
+                try:
+                    Path(self.git.repo, p).unlink()
+                except OSError:
+                    pass
+        return bool(restored)
+
     def _plan_rescue_attempt(self) -> str:
         """One plan-rescue attempt for the current stop:
         "landed"/"advanced" (the S29-204 multi-conflict convention —
@@ -13680,6 +13737,20 @@ class Orchestrator:
         for path in sorted(set(unmerged) | set(new_texts)):
             self.git._run_ok(["add", path],
                              what=f"plan rescue stage {path}")
+        # FU-PH15-6 (a): a DIRTY TRACKED file (in-tree verification
+        # regenerating config.h.in; the harness's own lemon patch on
+        # tool/lemon.c) fails `git rebase --continue` without ever
+        # judging the landing — pre-stash exactly the run-loop
+        # continue's discipline, so a mere dirty file cannot convert
+        # a sound landing into a decline.
+        _dirty = [f for f in self.git.dirty_tracked_files()
+                  if f not in set(unmerged) | set(new_texts)]
+        if _dirty:
+            _sr = self.git.stash_files(_dirty)
+            self._shadow_emit(
+                "plan_rescue_stash",
+                {"commit": stopped, "files": _dirty,
+                 "ok": bool(_sr.ok)}, self.step)
         cont = self.git.continue_rebase()
         state_counts: dict[str, int] = {}
         for s in plan.obligation_states.values():
@@ -13724,6 +13795,19 @@ class Orchestrator:
                 self._shadow_emit(event, payload, self.step)
                 return "advanced"
             pending.pop()     # the continue failed: not accepted
+            # FU-PH15-6 (b): the decline must not LEAK the landing.
+            # The constructed content stood in the index and the
+            # unmerged stages were cleared, so the fall-through
+            # gather sees "no conflict units", the resolver never
+            # runs, and the model never takes the stop (the
+            # sqlite-0117 shape: the leaked transport buffer shipped
+            # gate-rejected). Restore the conflict byte-exactly.
+            _ok_restore = self._restore_plan_rescue_landing(
+                _snap, list(new_texts))
+            self._shadow_emit(
+                "plan_rescue_restore",
+                {"commit": stopped, "restored": _ok_restore,
+                 "paths": sorted(new_texts)}, self.step)
             # RP17 review: NO lineage write — the commit never
             # landed (the first draft wrote BEFORE the ok-branch,
             # leaving a bogus entry for a declined landing)
@@ -17652,6 +17736,11 @@ class Orchestrator:
                 step_index=self.step,
                 git_head_before=head_before,
             )
+            # FU-PH15-1a: capture the unmerged index's two sides BEFORE the
+            # resolver replaces the entries — the both-sides-line invariant
+            # (a line present in BOTH sides must survive the merge) is only
+            # checkable against the pre-resolution stages.
+            _both_sides = self._capture_both_sides_for_step()
             result = self._resolve_step()
             result.step_index = self.step
             last = result
@@ -17675,6 +17764,13 @@ class Orchestrator:
             # test gate (the constructed content is what gets gated).
             # Declines leave the resolver's own file standing.
             self._try_partial_transport(result)
+            # FU-PH15-1a: the invariant check, against the buffer that is
+            # about to ship through the continue. Advisory: the journal
+            # carries the loss (sqlite-0117's transport dropped `int
+            # iMeta; int iGen;`, two `res = 0;`, and a `}` — every one
+            # present in both sides); the census reads the event, nothing
+            # gates on it.
+            self._both_sides_line_check(_both_sides)
             # Tests gate continue.
             test_ok = self._run_tests("pre_continue", result)
             if not test_ok and (
@@ -37049,6 +37145,199 @@ attach_brief_advisory(prompt, _brief, _window)
             pass
         return None
 
+    def _localize_through_amalgamation(
+            self, error_line: str, line_no: int, merged_by_stem: dict,
+            cache: dict, test_cwd, notes: dict | None = None) -> "str | None":
+        """FU-PH15-1b: map a compile error naming a GENERATED file to the
+        merged source whose amalgamation section contains it.
+
+        The diagnostic's own path (as the build emitted it, relative to
+        the build cwd) is resolved against the repo root and the gate's
+        cwd, parsed once per gate (the cache holds the section list or
+        None); the section whose marker last started at or before
+        ``line_no`` names the source, and its stem must be a merged
+        file's stem for the attribution to hold. Anything else — file
+        absent, no markers, a section belonging to a non-merged source,
+        a line in the amalgamation's own preamble — returns None
+        (today's unattributable behavior). ``notes`` (optional)
+        accumulates the decline REASONS — the PH15R rerun shipped a
+        silent [] on a tree the reconstructed repro attributes fine,
+        and the census needs the decline class, not just the absence.
+        """
+        from capybase.verification import (
+            _CC_ERROR_FILE_RE,
+            amalgamation_section_stem,
+            amalgamation_sections,
+        )
+        m = _CC_ERROR_FILE_RE.search(error_line)
+        if not m:
+            return None
+        ref = f"{m.group(1)}.{m.group(2)}"
+        if ref in cache:
+            sections = cache[ref]
+        else:
+            sections = None
+            _git = getattr(self, "git", None)
+            for root in (getattr(_git, "repo", None), test_cwd):
+                if root is None:
+                    continue
+                sections = amalgamation_sections(Path(root) / ref)
+                if sections:
+                    break
+            cache[ref] = sections
+        if not sections:
+            if notes is not None:
+                notes["file_absent_or_no_markers"] = (
+                    notes.get("file_absent_or_no_markers", 0) + 1)
+            return None
+        owner = amalgamation_section_stem(sections, line_no)
+        if owner is None:
+            if notes is not None:
+                notes["no_section_at_line"] = (
+                    notes.get("no_section_at_line", 0) + 1)
+            return None
+        merged_path = merged_by_stem.get(owner)
+        if merged_path is None and notes is not None:
+            owners = notes.setdefault("owner_not_merged", {})
+            owners[owner] = owners.get(owner, 0) + 1
+        return merged_path
+
+    def _attribute_gate_errors(self, error_lines, result, test_cwd):
+        """FU-PH15-1b (extracted): the gate failure's ATTRIBUTED error
+        lines — direct stem matches first, then localization through a
+        generated amalgamation. Returns ``(lines, paths, localized)``
+        with ``localized`` mapping the generated file's stem to the
+        merged path (journal-only; never a repair-seed coordinate —
+        amalgamation line numbers do not map 1:1 to the source).
+        """
+        from capybase.verification import (
+            _is_cc_werror_warning,
+            _parse_cc_error_location,
+        )
+        _merged_paths = list(getattr(result, "units_by_path", {}) or {})
+        # FU-PH15-1b (the PH15R3/R4 live diagnoses): the StepResult that
+        # reaches this gate can carry an EMPTY units_by_path — the
+        # rescue arms of _resolve_step return fresh StepResult objects —
+        # and a step resolved by the REPLAY-PLAN TRANSPORT never runs
+        # the unit loop at all, so self._units_by_path is empty too (the
+        # live shape: owner `vdbe` declined nine times on an empty map).
+        # The step's CONFLICT PATHS (captured at step start) are the
+        # path-agnostic source; union all three (a stale prior-step
+        # entry only ever attributes an error naming that file — still a
+        # merge-site error).
+        for _src in (getattr(self, "_units_by_path", None) or {},
+                     getattr(self, "_step_conflict_paths", None) or ()):
+            for _p in (_src if isinstance(_src, dict) else _src):
+                if _p not in _merged_paths:
+                    _merged_paths.append(_p)
+        _merged_by_stem = {Path(p).stem: p for p in _merged_paths}
+        _merged_stems = set(_merged_by_stem)
+        attributed: list[str] = []
+        attributed_paths: list[str] = []
+        localized: dict[str, str] = {}
+        declines: dict = {}
+        cache: dict = {}
+        for ln in error_lines:
+            if ln.startswith(("make[", "make:", "ninja:")) or "CMake Error" in ln:
+                continue  # build-driver summaries carry no file:line
+            # D13 (s27): a -Werror promotion is not a merge defect —
+            # the same doctrine f609847 applied to the verdict and era
+            # probe, missing HERE. jsonc-0016: 'json_parse_double
+            # defined but not used [-Werror=unused-function]' was
+            # attributed to the merge, tripped the compiler-authority
+            # stop, and the case escalated 3x at 0.98 while the eval's
+            # own build check passed it (compiles=True).
+            if _is_cc_werror_warning(ln):
+                continue
+            stem, _line_no = _parse_cc_error_location(ln)
+            if stem is not None and stem in _merged_stems:
+                attributed.append(ln)
+                attributed_paths.append(_merged_by_stem[stem])
+                continue
+            # FU-PH15-1b: SEE THROUGH THE GENERATED AMALGAMATION.
+            # sqlite-0117: the gate command regenerates sqlite3.c from
+            # src/*.c and compiles the amalgamation, so the four errors
+            # naming the dropped both-sides lines all read
+            # `sqlite3.c:NNNN` — stem attribution matched nothing, no
+            # compiler indictment fired, and the advisory-tolerance
+            # doctrine shipped a buffer this gate had positively
+            # caught. When the named file embeds merged sources under
+            # `/* Begin file <name> */` markers and the error's line
+            # falls in a merged file's section, the error derives from
+            # that source: attribute it (the repair ladder runs, and
+            # the honest compiler-authority stop replaces the silent
+            # ship).
+            if stem is not None and _line_no is not None:
+                _merged_path = self._localize_through_amalgamation(
+                    ln, _line_no, _merged_by_stem, cache, test_cwd,
+                    notes=declines)
+                if _merged_path is not None:
+                    attributed.append(ln)
+                    attributed_paths.append(_merged_path)
+                    localized[stem] = _merged_path
+        return attributed[:5], attributed_paths[:5], localized, declines
+
+    def _capture_both_sides_for_step(self):
+        """FU-PH15-1a: stage-2/stage-3 blobs for this step's unmerged
+        paths, captured before resolution replaces the index entries.
+
+        Paths missing either stage (delete/delete, rename classes) are
+        skipped — the invariant needs both sides present. Returns None
+        when nothing is capturable (fail-open; the check is advisory).
+        """
+        try:
+            paths = self.git.unmerged_paths()
+        except Exception:  # noqa: BLE001 — advisory capture
+            return None
+        out: dict = {}
+        for p in paths or []:
+            # FU-PH15-1b's sibling fact: the step's CONFLICT PATHS are
+            # also the attribution's most path-agnostic merged-file
+            # source — a step resolved by the replay-plan transport
+            # never runs the unit loop, so neither result.units_by_path
+            # nor self._units_by_path holds anything (the PH15R4 live
+            # shape: owner `vdbe` declined nine times on an empty map).
+            try:
+                cur = self.git.read_stage_blob(p, 2)
+                rep = self.git.read_stage_blob(p, 3)
+            except Exception:  # noqa: BLE001 — missing stage: not ours
+                continue
+            if cur and rep:
+                out[p] = (cur, rep)
+        self._step_conflict_paths = list(out)
+        return out or None
+
+    def _both_sides_line_check(self, capture) -> None:
+        """FU-PH15-1a: journal both-sides lines the shipping buffer lost.
+
+        Runs after partial transport, before the pre-continue gate, on
+        the buffer that will ship. Purely advisory — the census reads
+        ``both_sides_line_loss`` to size the transport-drop class; no
+        behavior keys on it.
+        """
+        if not capture:
+            return
+        for path, (cur_b, rep_b) in capture.items():
+            try:
+                buf = self.git.read_worktree_file(path)
+            except Exception:  # noqa: BLE001 — advisory check
+                continue
+            lost = _lost_both_sides_lines(cur_b, rep_b, buf)
+            if lost:
+                self.journal.emit(
+                    "both_sides_line_loss",
+                    {
+                        "path": path,
+                        "lost_count": len(lost),
+                        "lost_lines": [
+                            {"line": ln[:160], "expected": want,
+                             "actual": have}
+                            for ln, want, have in lost[:8]
+                        ],
+                    },
+                    step_index=self.step,
+                )
+
     def _run_tests(self, label: str, result: StepResult, *,
                    causal_decides: bool = True) -> bool:
         cmd = getattr(self.config.tests, label) if hasattr(self.config.tests, label) else None
@@ -37179,49 +37468,35 @@ attach_brief_advisory(prompt, _brief, _window)
                 )
         _attributed: list[str] = []
         _attributed_paths: list[str] = []
+        _localized_attribution: dict[str, str] = {}
+        _attribution_declines: dict = {}
         if _is_build_gate and not run.passed and _error_lines and not run.timed_out:
-            from capybase.verification import _parse_cc_error_location
-
-            _merged_paths = list(getattr(result, "units_by_path", {}) or {})
-            _merged_by_stem = {Path(p).stem: p for p in _merged_paths}
-            _merged_stems = set(_merged_by_stem)
-            from capybase.verification import _is_cc_werror_warning
-            for ln in _error_lines:
-                if ln.startswith(("make[", "make:", "ninja:")) or "CMake Error" in ln:
-                    continue  # build-driver summaries carry no file:line
-                # D13 (s27): a -Werror promotion is not a merge defect —
-                # the same doctrine f609847 applied to the verdict and era
-                # probe, missing HERE. jsonc-0016: 'json_parse_double
-                # defined but not used [-Werror=unused-function]' was
-                # attributed to the merge, tripped the compiler-authority
-                # stop, and the case escalated 3x at 0.98 while the eval's
-                # own build check passed it (compiles=True).
-                if _is_cc_werror_warning(ln):
-                    continue
-                stem, _ = _parse_cc_error_location(ln)
-                if stem is not None and stem in _merged_stems:
-                    _attributed.append(ln)
-                    _attributed_paths.append(_merged_by_stem[stem])
-            _attributed = _attributed[:5]
-            _attributed_paths = _attributed_paths[:5]
+            (_attributed, _attributed_paths, _localized_attribution,
+             _attribution_declines) = self._attribute_gate_errors(
+                _error_lines, result, test_cwd)
+        _tests_payload = {
+            "label": label,
+            "passed": run.passed,
+            "returncode": run.returncode,
+            "timed_out": run.timed_out,
+            "verdict": run.verdict.kind,
+            "verdict_summary": run.verdict.summary,
+            "diagnostics": (
+                run.verdict.diagnostics[:5] or _error_lines[:5]
+            ),
+            "build_gate": _is_build_gate,
+            "attributed_merge_errors": _attributed,
+            "duration_s": round(_time.monotonic() - _gate_started, 1),
+            "stdout_tail": run.stdout[-1000:],
+            "stderr_tail": run.stderr[-1000:],
+        }
+        if _localized_attribution:
+            _tests_payload["localized_attribution"] = _localized_attribution
+        if _attribution_declines:
+            _tests_payload["attribution_declines"] = _attribution_declines
         self.journal.emit(
             "tests_finished",
-            {
-                "label": label,
-                "passed": run.passed,
-                "returncode": run.returncode,
-                "timed_out": run.timed_out,
-                "verdict": run.verdict.kind,
-                "verdict_summary": run.verdict.summary,
-                "diagnostics": (
-                    run.verdict.diagnostics[:5] or _error_lines[:5]
-                ),
-                "build_gate": _is_build_gate,
-                "attributed_merge_errors": _attributed,
-                "duration_s": round(_time.monotonic() - _gate_started, 1),
-                "stdout_tail": run.stdout[-1000:],
-                "stderr_tail": run.stderr[-1000:],
-            },
+            _tests_payload,
             step_index=self.step,
         )
         if _is_build_gate:

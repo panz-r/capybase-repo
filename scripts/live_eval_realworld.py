@@ -812,6 +812,11 @@ class CaseResult:
     # class). toolchain_probe carries the per-side rc/signature audit.
     toolchain_dead: bool = False
     toolchain_probe: dict = None
+    # FU-PH15-2: "" (default — the oracle probe's failure is content-
+    # caused, GU's honest discriminator) or "side_shared" (a pristine
+    # side reproduces the oracle's errors; oracle_builds read None and
+    # the GU doors closed).
+    oracle_probe_cause: str = ""
     # S28-243.2 (queue item 6): the era-header pre-screen's door — the
     # conflict file's TU needs APIs absent from the tree AND the oracle's
     # own text uses them, so the pass criterion is unachievable in-place;
@@ -3217,6 +3222,80 @@ def _oracle_include_roots(repo: Path, case: "Case") -> list[str]:
     return roots
 
 
+#: FU-PH15-2: per-case cause stamp for the oracle probe's False —
+#: "side_shared" when a pristine side reproduces the oracle's errors
+#: (the probe measured the tree; oracle_builds reads None) vs "" (a
+#: genuine content rejection — the honest GU discriminator). The row
+#: carries it for the census.
+_ORACLE_PROBE_CAUSE: dict = {}
+
+
+def _normalize_gate_error_lines(diag: str) -> set:
+    """FU-PH15-2: a gate diag's error lines with locations stripped.
+
+    The same semantic error lands on different line numbers for
+    different texts of the same file, so cause comparison keys on
+    ``file: error: message``.
+    """
+    import re as _re_n
+    return {
+        _re_n.sub(r":\d+:\d+: ", ": ", ln).strip()
+        for ln in (diag or "").splitlines()
+        if " error:" in ln or ln.startswith("error:")
+    }
+
+
+def _oracle_probe_cause(repo: Path, case: Case, target: Path,
+                        oracle_diag: str,
+                        saved: "bytes | None") -> "bool | None":
+    """FU-PH15-2: is the oracle probe's targeted-build failure
+    CONTENT-caused?
+
+    sqlite-0117: our runner build failed on real merge-defect errors
+    (the dropped both-sides lines: 'iMeta' undeclared...) while the
+    oracle's targeted failure was the tree's own era class — the
+    pristine REPLAYED side fails the same targeted build the same way
+    (the preupdate-hook members the era's headers never grew). The
+    outcome-level False equated the two and the 0.95 GU door
+    reclassified a genuine content rejection as a sandbox artifact.
+    Rebuild both pristine sides through the same targeted command: when
+    every error line the oracle probe produced also appears for a side,
+    the probe measured the environment, not the resolution — None
+    (undecidable) and the GU doors close. Any oracle-specific error —
+    or an undecidable side leg — keeps False (today's verdict). The
+    comparison is bounded to each leg's first six recorded error lines
+    (_LAST_C_BUILD_DIAG's cap); the stash is popped before each side
+    leg so a PASSING side contributes nothing stale.
+    """
+    oracle_errs = _normalize_gate_error_lines(oracle_diag)
+    if not oracle_errs:
+        return False  # nothing recorded — conservative: today's verdict
+    side_errs: set = set()
+    try:
+        for text in (case.current, case.replayed):
+            target.write_text(text, encoding="utf-8")
+            _LAST_C_BUILD_DIAG.pop(case.id, None)
+            try:
+                _c_builds(repo, case, timeout_s=None)
+            except Exception:  # noqa: BLE001 — a side leg that could not
+                # run (a fresh timeout included — the S28-192(c) memo
+                # now owns the case) proves nothing; keep False.
+                return False
+            side_errs |= _normalize_gate_error_lines(
+                _LAST_C_BUILD_DIAG.get(case.id) or "")
+    finally:
+        if saved is not None:
+            target.write_bytes(saved)
+        # the stash ends holding the ORACLE leg's lines again (the side
+        # loop overwrote it) — the census diag must be the probe's own.
+        if oracle_diag:
+            _LAST_C_BUILD_DIAG[case.id] = oracle_diag
+    if oracle_errs <= side_errs:
+        _ORACLE_PROBE_CAUSE[case.id] = "side_shared"
+        return None
+    return False
+
+
 def _oracle_builds(repo: Path, case: Case, crate_source: Path | None,
                    runner_build_passed: bool | None = None) -> bool | None:
     """S28-191(1): per-case memo around the probe — repeats read the
@@ -3267,7 +3346,14 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
                 repo, case,
                 timeout_s=None)
             if _full is False:
-                return False
+                # FU-PH15-2: an oracle-False probe is GU evidence only
+                # when the failure is CONTENT-caused. The decisive
+                # build's own error lines ride _LAST_C_BUILD_DIAG
+                # (populated by this very call).
+                return _oracle_probe_cause(
+                    repo, case, target,
+                    _LAST_C_BUILD_DIAG.get(case.id) or "",
+                    saved)
             if _full is None:
                 # S28-105 (the D10 extension): the tree gate is DEGRADED
                 # ("true" — no prepare/build entry, S28-78's honest
@@ -4693,6 +4779,12 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 or (_sga_probe(case.path)
                     and not _brace_balanced(content, case.language))
                 or _gate_failed_clean_buffer):
+            # FU-PH15-2 observability: the census diag must be the
+            # PROBE's own failure lines — pop the runner build's stash
+            # first, and attach whatever the probe leaves behind (the
+            # PH15R rerun's 0.1s oracle fail was undiagnosable without
+            # it: the row carried outcome only).
+            _LAST_C_BUILD_DIAG.pop(case.id, None)
             try:
                 oracle_builds_result = _timed_harness_build(
                     "oracle_probe", _oracle_builds, repo, case, crate_source,
@@ -4700,6 +4792,10 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 _harness_builds[-1]["outcome"] = (
                     "pass" if oracle_builds_result is True
                     else "fail" if oracle_builds_result is False else "na")
+                if (_harness_builds[-1].get("outcome") == "fail"
+                        and case.id in _LAST_C_BUILD_DIAG):
+                    _harness_builds[-1]["diag"] = (
+                        _LAST_C_BUILD_DIAG[case.id])
             except Exception:  # noqa: BLE001 — classification is best-effort
                 oracle_builds_result = None
         # S28-110: the API-drift probe (attribution-only, zero model cost).
@@ -4785,6 +4881,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             shutil.rmtree(td, ignore_errors=True)
     res.elapsed = time.time() - t0
     res.oracle_builds = oracle_builds_result
+    res.oracle_probe_cause = _ORACLE_PROBE_CAUSE.get(case.id, "")
     res.api_drift = api_drift_result
     res.api_drift_evidence = api_drift_evidence
     res.output_tests = output_tests_result

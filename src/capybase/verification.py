@@ -7081,6 +7081,91 @@ def _parse_cc_error_location(msg: str) -> tuple[str | None, int | None]:
     return (None, None)
 
 
+# FU-PH15-1b: amalgamation section markers. sqlite's mksqlite3c.tcl emits
+# `/************** Begin file vdbe.c ***...***/` before each source and
+# `/************** End of vdbe.c ***...***/` after it — and CRITICALLY,
+# it INLINES #included headers at the include site (`Include hwtime.h in
+# the middle of vdbe.c`), emitting the header's own Begin INSIDE the
+# includer's section and an `End of hwtime.h` when the header's text
+# ends, after which the includer's code CONTINUES.
+_AMALGAMATION_SECTION_RE = re.compile(r"/\*+\s*Begin file\s+(\S+?)\s*\*+\s*/")
+_AMALGAMATION_END_RE = re.compile(r"/\*+\s*End of\s+(\S+?)\s*\*+\s*/")
+
+# Bound the scan: nothing legitimately parsed on a gate path exceeds this
+# (sqlite3.c today is ~10MB); the bound is a pathological-input guard.
+_AMALGAMATION_MAX_BYTES = 40 * 1024 * 1024
+
+
+def amalgamation_sections(file_path) -> "list[tuple[int, str]] | None":
+    """FU-PH15-1b (stack semantics, revised after the PH15R rerun): the
+    ``(line_number, owner_stem)`` transition series of a generated
+    amalgamation, or None when the file is absent/unreadable or carries
+    no markers (not an amalgamation).
+
+    sqlite-history's build gate regenerates ``sqlite3.c`` from
+    ``src/*.c`` (vdbe-compress.tcl + mksqlite3c.tcl) and compiles the
+    amalgamation, so every compile error names ``sqlite3.c`` — the
+    pre-continue gate's stem-keyed attribution matched nothing, four
+    errors positively naming dropped both-sides lines read as
+    unattributable baseline noise, and the advisory-tolerance doctrine
+    shipped the buffer (sqlite-0117: the gate CAUGHT the defect and the
+    continue shipped it anyway).
+
+    The scan maintains an INCLUSION STACK: a diagnostic's owning source
+    is the stack top at its line. A flat last-Begin-wins lookup is WRONG
+    past the first inlined header — the first live rerun caught exactly
+    that (vdbe.c's own errors ~3k lines into its section read as
+    ``hwtime``, the last header inlined into vdbe.c, because vdbe.c's
+    code continues after the nested ``End of hwtime.h``). An unmatched
+    ``End of`` pops nothing; the EOF sentinel makes past-end lines name
+    no section.
+    """
+    try:
+        if (not file_path.is_file()
+                or file_path.stat().st_size > _AMALGAMATION_MAX_BYTES):
+            return None
+        transitions: list[tuple[int, str]] = []
+        stack: list[str] = []
+        lineno = 0
+        with open(file_path, "r", encoding="utf-8", errors="replace") as fh:
+            for lineno, ln in enumerate(fh, 1):
+                m = _AMALGAMATION_SECTION_RE.search(ln)
+                if m:
+                    stack.append(Path(m.group(1)).stem)
+                    transitions.append((lineno, stack[-1]))
+                    continue
+                e = _AMALGAMATION_END_RE.search(ln)
+                if e:
+                    if stack:
+                        stack.pop()
+                    transitions.append(
+                        (lineno, stack[-1] if stack else None))
+        if not transitions:
+            return None
+        # EOF sentinel: a diagnostic past the file's end belongs to no
+        # section (without it, the last transition would own it).
+        transitions.append((lineno + 1, None))
+        return transitions
+    except OSError:
+        return None
+
+
+def amalgamation_section_stem(sections, line_no: int) -> "str | None":
+    """The source stem whose amalgamation section OWNS ``line_no``
+    (last transition at or before it — the stack top after that event).
+
+    None when ``line_no`` precedes the first marker (the amalgamation's
+    own preamble), falls past the EOF sentinel, or after the outermost
+    ``End of`` closed every section.
+    """
+    cur = None
+    for start, name in sections:
+        if start > line_no:
+            break
+        cur = name
+    return cur
+
+
 # The Rust editions rustc accepts for ``--edition``. 2024 stabilized in Rust
 # 1.85 (Feb 2025) and is the default for ``cargo new`` since, so real crates
 # now commonly carry ``edition = "2024"``. Kept as a constant so inference and
