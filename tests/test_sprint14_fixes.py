@@ -21,46 +21,86 @@ from __future__ import annotations
 
 
 def test_tokenize_with_macros_detects_macro_call():
-    """ALL-CAPS identifier followed by ( is treated as a single atomic token."""
-    from capybase.structural_resolver import _tokenize_with_macros
+    """ALL-CAPS identifier followed by ( is treated as a single atomic
+    token — the token IS the macro's own text (RR-N-05: the old
+    __MACRO_N placeholders compared positionally-equal and erased
+    argument edits / leaked literal placeholders)."""
+    from capybase.structural_resolver import (
+        _detokenize, _tokenize_with_macros)
     text = "LOG_DEBUG(\"msg\", x);"
-    toks, lookup = _tokenize_with_macros(text)
-    # The macro call should be replaced with a __MACRO_0 placeholder
-    assert any("__MACRO_" in t for t in toks), f"expected macro placeholder, got {toks}"
-    # The lookup should contain the original macro tokens
-    assert len(lookup) == 1
-    macro_toks = list(lookup.values())[0]
-    assert "LOG_DEBUG" in macro_toks
-
-
-def test_detokenize_with_macros_restores_original():
-    """Round-trip: tokenize → detokenize produces the original text."""
-    from capybase.structural_resolver import _tokenize_with_macros, _detokenize_with_macros
-    text = "result = LOG_DEBUG(\"msg\", foo) + 1;"
-    toks, lookup = _tokenize_with_macros(text)
-    restored = _detokenize_with_macros(toks, lookup)
-    assert restored == text, f"round-trip failed: {restored!r} != {text!r}"
+    toks = _tokenize_with_macros(text)
+    # The macro call is ONE token carrying its own text (the trailing
+    # ; may glue on — the tokenizer's whitespace-run granularity, the
+    # same composition the old placeholder carried)
+    assert any(t.startswith("LOG_DEBUG(") for t in toks), toks
+    assert not any("__MACRO_" in t for t in toks), toks
+    assert _detokenize(toks) == text
 
 
 def test_lowercase_function_call_not_treated_as_macro():
     """Lowercase function calls are NOT treated as macros."""
     from capybase.structural_resolver import _tokenize_with_macros
     text = "result = foo(arg1, arg2);"
-    toks, lookup = _tokenize_with_macros(text)
-    assert len(lookup) == 0, f"lowercase call should not be atomic: {lookup}"
-    # All original tokens preserved (the tokenizer splits arg1 → arg + 1)
+    toks = _tokenize_with_macros(text)
+    # no atomic macro token; the original tokens preserved (the
+    # tokenizer splits arg1 → arg + 1)
     assert "foo" in toks
     assert "arg" in toks
 
 
 def test_macro_with_nested_parens():
     """Macro invocations with nested parens are handled correctly."""
-    from capybase.structural_resolver import _tokenize_with_macros, _detokenize_with_macros
+    from capybase.structural_resolver import (
+        _detokenize, _tokenize_with_macros)
     text = "ASSERT(check(x, y));"
-    toks, lookup = _tokenize_with_macros(text)
-    assert len(lookup) == 1
-    restored = _detokenize_with_macros(toks, lookup)
-    assert restored == text
+    toks = _tokenize_with_macros(text)
+    assert any(t.startswith("ASSERT(") for t in toks), toks
+    assert _detokenize(toks) == text
+
+
+# ---------------------------------------------------------------------------
+# RR-N-05: the positional placeholders' two failure modes
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n05_macro_argument_edit_not_silently_dropped():
+    """THE mixed silent-drop shape: current changes the macro ARGUMENTS
+    and makes its own disjoint edit; replayed edits a different region.
+    The old positional placeholders compared the macro token EQUAL and
+    detokenization restored BASE's macro — current's FOO(2) became
+    FOO(1)."""
+    from capybase.structural_resolver import _try_token_disjoint
+    base = ("int a = FOO(1);\n"
+            "int b = 10;\n"
+            "int c = 20;\n")
+    current = ("int a = FOO(2);\n"
+               "int b = 11;\n"
+               "int c = 20;\n")
+    replayed = ("int a = FOO(1);\n"
+                "int b = 10;\n"
+                "int c = 22;\n")
+    out = _try_token_disjoint(base, current, replayed)
+    assert out is not None
+    assert "FOO(2)" in out, out          # the argument edit survives
+    assert "b = 11" in out and "c = 22" in out, out
+
+
+def test_rr_n05_added_macro_never_leaks_a_placeholder():
+    """THE literal-leak shape: current ADDS a macro invocation — the
+    old detokenizer found no lookup entry and wrote the literal text
+    __MACRO_0 into the C output."""
+    from capybase.structural_resolver import _try_token_disjoint
+    base = ("int b = 10;\n"
+            "int c = 20;\n")
+    current = ("LOG(\"x\");\n"
+               "int b = 11;\n"
+               "int c = 20;\n")
+    replayed = ("int b = 10;\n"
+                "int c = 22;\n")
+    out = _try_token_disjoint(base, current, replayed)
+    assert out is not None
+    assert 'LOG("x")' in out, out
+    assert "__MACRO_" not in out, out    # nothing leaks
 
 
 def test_token_disjoint_doesnt_garble_macros():

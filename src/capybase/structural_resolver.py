@@ -488,8 +488,8 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
         if not transforms:
             lint_side = replayed if lint_res is current else current
             from capybase.diff import line_matcher as _lm_lv
-            bt = _tokenize_with_macros(lint_base)[0]
-            lt = _tokenize_with_macros(lint_side)[0]
+            bt = _tokenize_with_macros(lint_base)
+            lt = _tokenize_with_macros(lint_side)
             raw_ops = [
                 (i1, i2, lt[j1:j2])
                 for tag, i1, i2, j1, j2 in _lm_lv(bt, lt).get_opcodes()
@@ -1296,23 +1296,28 @@ def _norm_tokens(toks: list[str]) -> list[str]:
 _MACRO_NAME_RE = __import__("re").compile(r"^([A-Z_][A-Z_0-9]*)\s*$")
 
 
-def _tokenize_with_macros(text: str) -> tuple[list[str], dict[str, list[str]]]:
-    """Tokenize text, replacing ALL-CAPS macro invocations with atomic tokens.
+def _tokenize_with_macros(text: str) -> list[str]:
+    """Tokenize text, treating ALL-CAPS macro invocations as ATOMIC
+    tokens — the token IS the macro's own joined text.
 
-    Returns ``(tokens, macro_lookup)`` where macro_lookup maps each
-    ``__MACRO_N`` placeholder to the original token sequence. After the
-    token-level diff/merge, call ``_detokenize_with_macros`` to restore
-    the original macro text.
+    A macro invocation is an ALL-CAPS identifier immediately followed
+    by ``(``, extending to the matching ``)`` with balanced paren
+    tracking. This prevents token_disjoint from splicing tokens
+    inside macro arguments (a common source of garbled output in
+    C++ codebases that use macros, like ClickHouse).
 
-    A macro invocation is an ALL-CAPS identifier immediately followed by ``(``,
-    extending to the matching ``)`` with balanced paren tracking. This prevents
-    token_disjoint from splicing tokens inside macro arguments (a common source
-    of garbled output in C++ codebases that use macros, like ClickHouse).
+    RR-N-05: the previous design emitted POSITIONAL ``__MACRO_N``
+    placeholders with a per-text lookup — with only the base's lookup
+    kept at the merge sites, a side's macro-argument edit compared
+    EQUAL to base's placeholder and detokenization restored BASE's
+    macro text (the edit silently dropped), and a side's ADDED macro
+    had no lookup entry so the literal text ``__MACRO_0`` leaked into
+    the output. The atomic-token contract fixes both by construction:
+    ``FOO(1)`` and ``FOO(2)`` are different tokens, an added macro
+    carries its own text, and detokenization is a plain join.
     """
     toks = _tokenize(text)
     out: list[str] = []
-    lookup: dict[str, list[str]] = {}
-    macro_count = 0
     i = 0
     while i < len(toks):
         tok = toks[i]
@@ -1343,29 +1348,13 @@ def _tokenize_with_macros(text: str) -> tuple[list[str], dict[str, list[str]]]:
                     break
                 j += 1
             if found_close and depth == 0:
-                # Replace the macro invocation with an atomic placeholder
-                placeholder = f"__MACRO_{macro_count}"
-                # The placeholder includes the macro name token + the rest
-                full_macro = [tok] + macro_toks
-                lookup[placeholder] = full_macro
-                out.append(placeholder)
-                macro_count += 1
+                # The macro invocation becomes ONE token: its own text
+                out.append(tok + "".join(macro_toks))
                 i = j + 1
                 continue
         out.append(tok)
         i += 1
-    return out, lookup
-
-
-def _detokenize_with_macros(tokens: list[str], lookup: dict[str, list[str]]) -> str:
-    """Restore macro placeholders to their original token sequences."""
-    out: list[str] = []
-    for tok in tokens:
-        if tok in lookup:
-            out.extend(lookup[tok])
-        else:
-            out.append(tok)
-    return "".join(out)
+    return out
 
 
 def _detokenize(tokens: list[str]) -> str:
@@ -1439,11 +1428,12 @@ def _try_token_disjoint(base: str, current: str, replayed: str) -> str | None:
     if not current.strip() or not replayed.strip():
         return None
 
-    # Macro-atomic tokenization: replace ALL-CAPS macro invocations with
-    # single atomic tokens so the diff can't interleave inside them.
-    bt, _macro_lookup = _tokenize_with_macros(base)
-    ct = _tokenize_with_macros(current)[0]
-    rt = _tokenize_with_macros(replayed)[0]
+    # Macro-atomic tokenization: ALL-CAPS macro invocations are single
+    # atomic tokens (their own text — RR-N-05) so the diff can't
+    # interleave inside them.
+    bt = _tokenize_with_macros(base)
+    ct = _tokenize_with_macros(current)
+    rt = _tokenize_with_macros(replayed)
     cur_ops = _token_change_ops(bt, ct)
     rep_ops = _token_change_ops(bt, rt)
     if not cur_ops or not rep_ops:
@@ -1511,7 +1501,7 @@ def _try_token_disjoint(base: str, current: str, replayed: str) -> str | None:
     if n in merged_ops:
         _, repl = merged_ops[n]
         out.extend(repl)
-    result_text = _detokenize_with_macros(out, _macro_lookup)
+    result_text = _detokenize(out)
     # Line-expansion guard: token_disjoint edits tokens WITHIN existing lines.
     # When one side expanded the base into many more lines (a rewrite, not a
     # token-level edit), the token splice pulls tokens from different lines of
@@ -1619,11 +1609,12 @@ def _try_mechanical_reapply_merge(
     original base tokens (the anchor survives). If yes, apply the substitution
     onto the semantic text; if no (the rewrite removed those tokens), skip.
     """
-    # Macro-atomic tokenization: replace ALL-CAPS macro invocations with
-    # single atomic tokens so substitution anchors can't match inside macros.
-    bt, _macro_lookup_mr = _tokenize_with_macros(base)
-    ct = _tokenize_with_macros(current)[0]
-    rt = _tokenize_with_macros(replayed)[0]
+    # Macro-atomic tokenization: ALL-CAPS macro invocations are single
+    # atomic tokens (their own text — RR-N-05) so substitution anchors
+    # can't match inside macros.
+    bt = _tokenize_with_macros(base)
+    ct = _tokenize_with_macros(current)
+    rt = _tokenize_with_macros(replayed)
     cur_ops = _token_change_ops(bt, ct)
     rep_ops = _token_change_ops(bt, rt)
     if not cur_ops or not rep_ops:
@@ -1701,7 +1692,7 @@ def _try_mechanical_reapply_merge(
     if applied_count == 0:
         return None  # nothing was applicable → no improvement over semantic side
 
-    return _detokenize_with_macros(applied, _macro_lookup_mr)
+    return _detokenize(applied)
 
 
 # Directional lint substitutions: apply the mechanical side's lint transforms
@@ -1762,9 +1753,9 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
 
     Returns the transformed semantic text, or None to defer.
     """
-    bt = _tokenize_with_macros(base)[0]
-    ct = _tokenize_with_macros(current)[0]
-    rt = _tokenize_with_macros(replayed)[0]
+    bt = _tokenize_with_macros(base)
+    ct = _tokenize_with_macros(current)
+    rt = _tokenize_with_macros(replayed)
     cur_ops = _token_change_ops(bt, ct)
     rep_ops = _token_change_ops(bt, rt)
     # Note: don't bail when one side has no NORMALIZED ops — token equivalence
@@ -1845,9 +1836,9 @@ def _try_file_level_lint(
     with more transform applications is the lint side; the other is the
     refactor side (apply transforms to it).
     """
-    bt = _tokenize_with_macros(base)[0]
-    ct = _tokenize_with_macros(current)[0]
-    rt = _tokenize_with_macros(replayed)[0]
+    bt = _tokenize_with_macros(base)
+    ct = _tokenize_with_macros(current)
+    rt = _tokenize_with_macros(replayed)
     from capybase.diff import line_matcher as _lm_fl
     def _raw_ops(base_toks, other_toks):
         ops_r = []
@@ -1920,9 +1911,9 @@ def detect_file_level_lint_transforms(units) -> list[tuple[str, str]]:
             current = unit.current.text or ""
             base = unit.base.text or ""
             replayed = unit.replayed.text or ""
-        bt = _tokenize_with_macros(base)[0]
-        ct = _tokenize_with_macros(current)[0]
-        rt = _tokenize_with_macros(replayed)[0]
+        bt = _tokenize_with_macros(base)
+        ct = _tokenize_with_macros(current)
+        rt = _tokenize_with_macros(replayed)
         cur_raw_ops = _raw_ops(bt, ct)
         rep_raw_ops = _raw_ops(bt, rt)
         for t in _detect_lint_transforms_from_ops(cur_raw_ops):
