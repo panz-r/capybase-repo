@@ -137,6 +137,8 @@ class _FakeOrch:
         self.git = type("G", (), {"repo": Path("/tmp")})()
 
     _seats_client = Orchestrator.__dict__["_seats_client"]
+    _seat_a_skip_journal = Orchestrator.__dict__["_seat_a_skip_journal"]
+    _cap_boundary_select = Orchestrator.__dict__["_cap_boundary_select"]
 
 
 def _fake_with_client(outcome, **kw):
@@ -520,3 +522,115 @@ def test_seata_state_carries_the_cached_shape():
     assert out is not None and out[0].candidate_id == "first"
     q = client.asks[0][0]
     assert any("MUTUAL_REWRITE" in line for line in q.context)
+
+
+# ---------------------------------------------------------------------------
+# ROUND 2: the exhaustion rescue, the skip journaling, the retention
+# state lines
+# ---------------------------------------------------------------------------
+
+def test_seata_exhaustion_rescue_selects_and_latches():
+    """THE substantive gap: a unit escalating while its registry holds
+    a hard-validated candidate gets ONE ranking question; the chosen
+    record's candidate AND validation replace the escalation. Latched
+    once per (step, unit)."""
+    fake, client = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake._unit_validated_registry = _records()
+    unit = _Unit()
+    mutant = _Cand(CURRENT_FN, "shattered_repair", "mutant")
+    out = Orchestrator._exhaustion_rescue_select(fake, unit, mutant)
+    assert out is not None
+    cand, validation = out
+    assert cand.candidate_id == "first" and validation.passed is True
+    ev = fake.journal.events[-1]
+    assert ev[0] == "cap_boundary_select"
+    assert ev[1]["seat"] == "exhaustion"
+    assert ev[1]["outcome"] == "selected"
+    assert len(client.asks) == 1
+    # the latch: a second call never goes to the wire
+    out2 = Orchestrator._exhaustion_rescue_select(fake, unit, mutant)
+    assert out2 is None
+    assert len(client.asks) == 1
+
+
+def test_seata_exhaustion_rescue_fail_opens():
+    """Every fail-open shape keeps today's escalation byte-identically:
+    flag off (inert, zero events), NONE, error, tight margin, and a
+    single-record registry (journaled kept_default_single)."""
+    mutant = _Cand(CURRENT_FN, "shattered_repair", "mutant")
+    # flag off: no wire, no journal
+    fake, client = _fake_with_client(_outcome("CANDIDATE_A"),
+                                     boundary_flag=False)
+    fake._unit_validated_registry = _records()
+    assert Orchestrator._exhaustion_rescue_select(
+        fake, _Unit(), mutant) is None
+    assert client.asks == [] and fake.journal.events == []
+    # NONE / error / tight margin keep the escalation
+    for oc in (_outcome("NONE_OF_THE_ABOVE"),
+               _outcome(None, ok=False, error="not_ready"),
+               _outcome("CANDIDATE_A",
+                        probabilities={"CANDIDATE_A": 0.5,
+                                       "CANDIDATE_B": 0.49})):
+        fake, _ = _fake_with_client(oc)
+        fake._unit_validated_registry = _records()
+        assert Orchestrator._exhaustion_rescue_select(
+            fake, _Unit(), mutant) is None
+        assert fake.journal.events[-1][1]["outcome"].startswith(
+            "kept_default")
+        assert fake.journal.events[-1][1]["seat"] == "exhaustion"
+    # single record: nothing to select among, journaled
+    fake, _ = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake._unit_validated_registry = _records()[:1]
+    assert Orchestrator._exhaustion_rescue_select(
+        fake, _Unit(), mutant) is None
+    assert fake.journal.events[-1][1]["outcome"] == "kept_default_single"
+
+
+def test_seata_skip_journaling_makes_idle_visible():
+    """Small refinement 1: the silent skips journal (the audit-trail
+    law) — an empty registry and a single record are counted, with
+    zero wire traffic."""
+    fake, client = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake._unit_validated_registry = []
+    assert Orchestrator._cap_boundary_select(
+        fake, _Unit(), _Cand(CURRENT_FN), _Validation()) is None
+    assert fake.journal.events[-1][1]["outcome"] == \
+        "kept_default_no_candidates"
+    fake2, client2 = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake2._unit_validated_registry = _records()[:1]
+    assert Orchestrator._cap_boundary_select(
+        fake2, _Unit(), _Cand(CURRENT_FN), _Validation()) is None
+    assert fake2.journal.events[-1][1]["outcome"] == "kept_default_single"
+    assert client.asks == [] and client2.asks == []
+
+
+def test_seatb_wire_question_carries_retention_lines():
+    """Small refinement 2: when the deterministic band declines, the
+    wire state carries the measured retention numbers as neutral
+    factual lines — the discriminator for small blocks (where an
+    over-eager MUTUAL_REWRITE would be wrong). Identity-only: the
+    lines state measurements, never consequences."""
+    from capybase.decision_seats import build_conflict_shape_question
+    q = build_conflict_shape_question(
+        path="f.rs", base_text=BASE_FN, current_text=CURRENT_FN,
+        replayed_text=REPLAYED_FN,
+        measured={"base_lines": 7, "retention_current": 0.29,
+                  "retention_replayed": 0.14})
+    joined = "\n".join(q.context)
+    assert "measured base-line retention: current 0.29" in joined
+    assert "replayed 0.14" in joined
+    assert "fraction of the shared original's" in joined
+    # absent when not supplied (the pure-block core unchanged)
+    q2 = build_conflict_shape_question(
+        path="f.rs", base_text=BASE_FN, current_text=CURRENT_FN,
+        replayed_text=REPLAYED_FN)
+    assert "base-line retention" not in "\n".join(q2.context)
+    # the ORCHESTRATOR gate passes the measurements on the wire path
+    fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
+    out = Orchestrator._conflict_shape_gate(
+        fake, _Unit(), _soft_validation("both_sides_represented"),
+        RiskDecision(action="retry"))
+    assert out is None                       # non-softening shape kept
+    asked_q = client.asks[0][0]
+    aj = "\n".join(asked_q.context)
+    assert "measured base-line retention: current" in aj

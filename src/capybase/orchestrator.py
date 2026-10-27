@@ -9804,12 +9804,17 @@ class Orchestrator:
                     from capybase.decision_seats import (
                         build_conflict_shape_question)
                     from capybase.decisions import ask_question
+                    # S30-SEATS ROUND 2: the measurements ride the
+                    # wire state as neutral factual lines (the band
+                    # declined — the numbers are the discriminator the
+                    # server lacks on small blocks)
                     q = build_conflict_shape_question(
                         path=unit.path, base_text=base_t,
                         current_text=(getattr(unit.current, "text", "")
                                       or ""),
                         replayed_text=(getattr(unit.replayed, "text", "")
-                                       or ""))
+                                       or ""),
+                        measured=measurements or None)
                     outcome = ask_question(
                         self._seats_client(), q, unit_key=unit.unit_id)
                     if (outcome is not None and outcome.ok
@@ -9852,9 +9857,56 @@ class Orchestrator:
                           unit_id=unit.unit_id)
         return None
 
+    def _seat_a_skip_journal(self, unit, seat, outcome):
+        """S30-SEATS ROUND 2 (small refinement): Seat A's silent skips
+        journal — the census reads how often each seat idles and why
+        (the audit-trail law; zero behavior change)."""
+        try:
+            self.journal.emit(
+                "cap_boundary_select",
+                {"unit_id": unit.unit_id, "outcome": outcome,
+                 "seat": seat, "n_offered": 0},
+                step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id)
+        except Exception:  # noqa: BLE001 — journaling is best-effort
+            pass
+
+    def _exhaustion_rescue_select(self, unit, failing_cand):
+        """S30-SEATS ROUND 2 (the substantive gap): the exhaustion
+        rescue — Seat A's second firing seat.
+
+        The live read: Seat B converts soft-only rejections upstream,
+        so the advisory-only boundary (A's original seat) rarely fires;
+        the uncovered shape is a unit that ESCALATES while its registry
+        holds a hard-validated candidate that was never shipped
+        (polars-0015 run R1: 42ee9a validated clean, was rejected on
+        soft grounds, and the budget then ground through broken
+        candidates — the clean one died in the registry). The s28-145
+        doctrine already accepts zero-hard-failure candidates over
+        advisory blockers at the cap boundary; this extends the SAME
+        ranking question to the escalation exit. One ask per unit
+        (latched); every fail-open shape keeps today's escalation
+        byte-identical; the chosen record's OWN passing validation
+        rides with it; the file-level gates still judge the composed
+        buffer afterward (the M15 law unchanged).
+        """
+        if not getattr(self.config.features, "cap_boundary_select",
+                       False):
+            return None
+        latch = getattr(self, "_exhaustion_rescue_used", None)
+        if latch is None:
+            latch = self._exhaustion_rescue_used = set()
+        lkey = (self.step, unit.unit_id)
+        if lkey in latch:
+            return None
+        latch.add(lkey)
+        return self._cap_boundary_select(
+            unit, failing_cand, None, seat="exhaustion")
+
     def _cap_boundary_select(self, unit, survivor_cand,
-                             survivor_validation):
-        """S30-DECISION-SEATS A: the cap-boundary select.
+                             survivor_validation, *, seat="boundary"):
+        """S30-DECISION-SEATS A: the cap-boundary select (and, under
+        the same question, the exhaustion rescue — ROUND 2).
 
         The s28-145 boundary accepts whatever candidate happens to
         survive to the budget's end (in the polars run-1 flight that
@@ -9865,13 +9917,15 @@ class Orchestrator:
         to the chosen candidate (its OWN passing validation rides with
         it). NONE / INSUFFICIENT / error / a top-two probability margin
         under 0.10 keeps today's survivor. The accept stack behind the
-        boundary keeps every authority.
+        boundary keeps every authority. ``seat`` rides the JOURNAL only
+        ("boundary" | "exhaustion") — the wire body is identical.
         """
         if not getattr(self.config.features, "cap_boundary_select",
                        False):
             return None
         records = getattr(self, "_unit_validated_registry", None) or []
         if not records:
+            self._seat_a_skip_journal(unit, seat, "kept_default_no_candidates")
             return None
         from capybase.decision_seats import (
             VERDICT_INSUFFICIENT_EVIDENCE,
@@ -9881,6 +9935,7 @@ class Orchestrator:
         )
         offered = offerable_candidates(records, survivor_cand)
         if len(offered) < 2:
+            self._seat_a_skip_journal(unit, seat, "kept_default_single")
             return None            # nothing to select among
         chosen_key = None
         wire_error = None
@@ -9914,6 +9969,7 @@ class Orchestrator:
             self.journal.emit(
                 "cap_boundary_select",
                 {"unit_id": unit.unit_id, "outcome": outcome_name,
+                 "seat": seat,
                  "chosen": chosen_key, "wire_error": wire_error,
                  "n_offered": len(offered),
                  **(extra or {})},
@@ -29000,10 +29056,48 @@ attach_brief_advisory(prompt, _brief, _window)
         # so no state leaks into the next unit's verification.
         self._publish_sibling_resolutions(unit)
         try:
-            return self._resolve_unit_core_inner(
+            outcome = self._resolve_unit_core_inner(
                 unit, seed_failures=seed_failures,
                 seed_candidate=seed_candidate,
                 wall_deadline=wall_deadline, max_retries=max_retries)
+            # S30-SEATS ROUND 2: the EXHAUSTION RESCUE — one ranking
+            # question over the unit's hard-validated registry when the
+            # unit escalates anyway (the polars run-1 shape: a clean
+            # candidate died in the registry while broken content
+            # ground the budget). Every fail-open shape keeps today's
+            # escalated outcome byte-identically; the chosen record's
+            # OWN passing validation rides with the accept; the
+            # file-level gates still judge the composed buffer.
+            if (getattr(outcome, "accepted", None) is None
+                    and getattr(outcome, "escalated", False)
+                    and (getattr(self, "_unit_validated_registry",
+                                 None) or [])):
+                try:
+                    _last = (outcome.attempts[-1]
+                             if getattr(outcome, "attempts", None)
+                             else None)
+                    _rescue = self._exhaustion_rescue_select(
+                        unit, _last)
+                except Exception:  # noqa: BLE001 — the seat never
+                    _rescue = None        # breaks the escalation
+                if _rescue is not None:
+                    _rc, _rv = _rescue
+                    outcome.accepted = _rc
+                    outcome.validation = _rv
+                    outcome.escalated = False
+                    outcome.reason = (
+                        "exhaustion rescue: ranking-selected validated "
+                        "candidate (s30 seat A)")
+                    try:
+                        self._record_resolution_attempt(
+                            outcome,
+                            mechanism=(getattr(_rc, "provenance", "")
+                                       or "plain_llm"),
+                            candidate=_rc, validation=_rv,
+                            decision="accept", reason=outcome.reason)
+                    except Exception:  # noqa: BLE001 — recording best-effort
+                        pass
+            return outcome
         finally:
             self._publish_sibling_resolutions(None)
 

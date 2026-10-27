@@ -155,11 +155,18 @@ def _text_key(text: str) -> str:
 
 def build_conflict_shape_question(
         *, path: str, base_text: str, current_text: str,
-        replayed_text: str) -> DecisionQuestion:
+        replayed_text: str,
+        measured: dict | None = None) -> DecisionQuestion:
     """Seat B's question: classify the structural relationship among
     the block's three versions. PURE judgment of the block — no
     candidate, no risk reasons, nothing that could bias toward or
-    against whichever candidate triggered the seat."""
+    against whichever candidate triggered the seat. ``measured``: the
+    deterministic pre-classifier's numbers (base_lines, both
+    retentions) riding as neutral factual lines when the band declined
+    — small blocks are exactly where an over-eager MUTUAL_REWRITE
+    would be wrong, and the retention numbers are the discriminator
+    (S30-SEATS ROUND 2; the journaled source/measured fields let the
+    harvest audit whether the numbers changed any answers)."""
     context = [
         "Below are the three versions of one conflicted code region "
         "from a rebase: the shared original (the common ancestor), "
@@ -178,6 +185,17 @@ def build_conflict_shape_question(
         f"lines):",
         _digest(replayed_text, SIDE_DIGEST_CHARS),
     ]
+    if measured:
+        def _fmt(v):
+            return f"{v:.2f}" if isinstance(v, float) else "(unmeasurable)"
+        context.append(
+            "measured base-line retention: current "
+            f"{_fmt(measured.get('retention_current'))}, replayed "
+            f"{_fmt(measured.get('retention_replayed'))}")
+        context.append(
+            "(retention = the fraction of the shared original's "
+            "substantive lines a version still carries; low on both "
+            "versions means both replaced the original's content)")
     return DecisionQuestion(
         text=(
             "Classify the structural relationship between the three "
