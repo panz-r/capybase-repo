@@ -9725,6 +9725,221 @@ class Orchestrator:
                 return ""
         return (f" (names other files: {files[0]} — not this file)")
 
+    def _seats_client(self):
+        """S30-DECISION-SEATS: the shared, lazily-built decision client
+        (the budgeted cached chokepoint; None = the endpoint section is
+        absent/not-ready and every seat fail-opens to today)."""
+        client = getattr(self, "_decision_seats_client", None)
+        if client is None:
+            from capybase.decisions import build_client
+            client = self._decision_seats_client = build_client(
+                getattr(self.config, "systemone", None))
+        return client
+
+    def _conflict_shape_gate(self, unit, validation, decision):
+        """S30-DECISION-SEATS B: the conflict-shape gate.
+
+        The polars-0015 evidence: a BOTH-REWRITE block's first,
+        hard-validated candidate was rejected EXCLUSIVELY by the three
+        preservation heuristics (both_sides_represented /
+        preservation_heuristic / intent_coverage) — punishing the
+        lane-pick a mutual rewrite admits as its EXPECTED resolution —
+        and the retry feedback then flipped the model into the wrong
+        lane. This gate asks ONE question that classifies the BLOCK's
+        shape (no candidate in evidence); on MUTUAL_REWRITE or
+        ONE_SIDE_UNCHANGED it rewrites the risk decision to accept —
+        the candidate's HARD validation already passed, and the full
+        accept stack (strictness, restamp, repair, ship gates) keeps
+        every authority behind it. Every other shape, and every
+        fail-open shape, keeps the decision exactly as risk.decide
+        made it. Asked once per (step, unit_id); the answer is cached
+        for the unit's lifetime.
+        """
+        if not getattr(self.config.features, "conflict_shape_gate",
+                       False):
+            return None
+        warning_names = {
+            getattr(w, "validator", "") or ""
+            for w in (validation.warnings or [])}
+        # the critic's semantic flag is NOT a preservation heuristic —
+        # it keeps full authority (the seat never softens it)
+        if any(n == "verifier_model" or n.startswith("verifier_model_")
+               for n in warning_names):
+            return None
+        # fire only when the actionable warnings are EXCLUSIVELY the
+        # three preservation heuristics (other actionable warnings —
+        # unattributed code, dropped dependencies, future obligations
+        # — keep their retry authority untouched)
+        from capybase.decision_seats import PRESERVATION_HEURISTICS
+        actionable = warning_names & _ACTIONABLE_SOFT_WARNINGS
+        if not actionable or (actionable - PRESERVATION_HEURISTICS):
+            return None
+
+        cache = getattr(self, "_shape_gate_cache", None)
+        if cache is None:
+            cache = self._shape_gate_cache = {}
+        ckey = (self.step, unit.unit_id)
+        shape = cache.get(ckey, "")
+        wire_error = None
+        source = "cached"
+        measurements: dict = {}
+        if not shape:
+            # THE S30-SEATS ENHANCEMENT (live-read-informed): the
+            # deterministic pre-classifier runs FIRST — the stark
+            # mutual-rewrite band softens WITHOUT the wire, so the
+            # polars-class misroute stays fixed even when the
+            # endpoint is absent (the live read's fail-open gap).
+            # Everything ambiguous keeps the wire question.
+            from capybase.decision_seats import measure_conflict_shape
+            base_t = (getattr(unit.base, "text", "") or "")
+            measured, measurements = measure_conflict_shape(
+                base_t, (getattr(unit.current, "text", "") or ""),
+                (getattr(unit.replayed, "text", "") or ""))
+            if measured:
+                shape = measured
+                source = "measured"
+            else:
+                source = "asked"          # any wire attempt is 'asked'
+                try:
+                    from capybase.decision_seats import (
+                        build_conflict_shape_question)
+                    from capybase.decisions import ask_question
+                    q = build_conflict_shape_question(
+                        path=unit.path, base_text=base_t,
+                        current_text=(getattr(unit.current, "text", "")
+                                      or ""),
+                        replayed_text=(getattr(unit.replayed, "text", "")
+                                       or ""))
+                    outcome = ask_question(
+                        self._seats_client(), q, unit_key=unit.unit_id)
+                    if (outcome is not None and outcome.ok
+                            and outcome.answer is not None
+                            and outcome.answer.choice
+                            in q.allowed_answers()):
+                        shape = outcome.answer.choice
+                    elif outcome is not None:
+                        wire_error = outcome.error or "malformed_answer"
+                except Exception as _gk:  # noqa: BLE001 — never breaks
+                    wire_error = f"{type(_gk).__name__}"
+            cache[ckey] = shape or "unavailable"
+
+        from capybase.decision_seats import SHAPE_SOFTENS_PRESERVATION
+        journal_payload = {
+            "unit_id": unit.unit_id, "shape": shape or None,
+            "source": source, "wire_error": wire_error,
+            "measured": measurements,
+            "softened": shape in SHAPE_SOFTENS_PRESERVATION,
+            "prior_action": decision.action,
+            "warnings": sorted(actionable)}
+        if shape in SHAPE_SOFTENS_PRESERVATION:
+            self.journal.emit("conflict_shape_decision",
+                              journal_payload,
+                              step_index=self.step, path=unit.path,
+                              unit_id=unit.unit_id)
+            from capybase.conflict_model import RiskDecision
+            return RiskDecision(
+                action="accept",
+                reasons=[
+                    f"conflict shape {shape}: preservation heuristics "
+                    f"demoted to advisories (s30 seat B)",
+                    *decision.reasons],
+                required_followups=[])
+        # always journaled — the event is the audit trail (the harvest
+        # census reads the measured band's precision from source/
+        # measured even when nothing softened)
+        self.journal.emit("conflict_shape_decision", journal_payload,
+                          step_index=self.step, path=unit.path,
+                          unit_id=unit.unit_id)
+        return None
+
+    def _cap_boundary_select(self, unit, survivor_cand,
+                             survivor_validation):
+        """S30-DECISION-SEATS A: the cap-boundary select.
+
+        The s28-145 boundary accepts whatever candidate happens to
+        survive to the budget's end (in the polars run-1 flight that
+        was the shattered-repair mutant, not the first, oracle-shaped
+        attempt). This seat re-offers the unit's hard-validated
+        candidates — ONE ranking question, identity-only descriptions,
+        full texts as bounded digests — and swaps the boundary accept
+        to the chosen candidate (its OWN passing validation rides with
+        it). NONE / INSUFFICIENT / error / a top-two probability margin
+        under 0.10 keeps today's survivor. The accept stack behind the
+        boundary keeps every authority.
+        """
+        if not getattr(self.config.features, "cap_boundary_select",
+                       False):
+            return None
+        records = getattr(self, "_unit_validated_registry", None) or []
+        if not records:
+            return None
+        from capybase.decision_seats import (
+            VERDICT_INSUFFICIENT_EVIDENCE,
+            boundary_margin_ok,
+            build_boundary_select_question,
+            offerable_candidates,
+        )
+        offered = offerable_candidates(records, survivor_cand)
+        if len(offered) < 2:
+            return None            # nothing to select among
+        chosen_key = None
+        wire_error = None
+        probabilities = None
+        key_map: dict = {}
+        try:
+            from capybase.decisions import ask_question
+            q, key_map = build_boundary_select_question(
+                path=unit.path,
+                base_text=(getattr(unit.base, "text", "") or ""),
+                current_text=(getattr(unit.current, "text", "") or ""),
+                replayed_text=(getattr(unit.replayed, "text", "") or ""),
+                offered=offered,
+                cached_shape=(
+                    (getattr(self, "_shape_gate_cache", None) or {}).get(
+                        (self.step, unit.unit_id))
+                    or None))
+            outcome = ask_question(
+                self._seats_client(), q, unit_key=unit.unit_id)
+            if (outcome is not None and outcome.ok
+                    and outcome.answer is not None
+                    and outcome.answer.choice in q.allowed_answers()):
+                chosen_key = outcome.answer.choice
+                probabilities = outcome.answer.probabilities
+            elif outcome is not None:
+                wire_error = outcome.error or "malformed_answer"
+        except Exception as _sk:  # noqa: BLE001 — never break the boundary
+            wire_error = f"{type(_sk).__name__}"
+
+        def _emit(outcome_name, extra=None):
+            self.journal.emit(
+                "cap_boundary_select",
+                {"unit_id": unit.unit_id, "outcome": outcome_name,
+                 "chosen": chosen_key, "wire_error": wire_error,
+                 "n_offered": len(offered),
+                 **(extra or {})},
+                step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id)
+
+        if (chosen_key in ("NONE_OF_THE_ABOVE",
+                           VERDICT_INSUFFICIENT_EVIDENCE)
+                or not chosen_key):
+            _emit("kept_default")
+            return None
+        if not boundary_margin_ok(probabilities):
+            _emit("kept_default_margin")
+            return None
+        rec = (key_map or {}).get(chosen_key)
+        if rec is None:
+            _emit("kept_default")
+            return None
+        if ((getattr(rec.cand, "resolved_text", "") or "")
+                == (getattr(survivor_cand, "resolved_text", "") or "")):
+            _emit("kept_default_same")
+            return None
+        _emit("selected", {"candidate_id": rec.candidate_id,
+                           "provenance": rec.provenance})
+        return rec.cand, rec.validation
+
     def _empty_side_decision_fork(self, unit, other_block,
                                   deleting_is_current, best_j,
                                   region_base, region_survivor):
@@ -28935,6 +29150,11 @@ attach_brief_advisory(prompt, _brief, _window)
         # PROMPT_REPAIR (shows the broken candidate + the compile diagnostic)
         # instead of PROMPT_RETRY (blind regeneration).
         prev_candidate = seed_candidate
+        # S30-DECISION-SEATS A: the per-unit registry of hard-validated
+        # candidates (filled below at the risk decision, consumed at the
+        # cap-boundary select). Fresh per unit — records never leak across
+        # units.
+        self._unit_validated_registry: list = []
 
         # M10-5: THE AUTHORITATIVE FLIP — Policy v0 chooses the
         # next mechanism on a fresh resolve (the whole flip
@@ -30535,6 +30755,19 @@ attach_brief_advisory(prompt, _brief, _window)
                         unit_id=unit.unit_id)
                     # fall through: don't escalate, let the retry happen
                 elif _cap_advisory_accept:
+                    # S30-DECISION-SEATS A: the boundary select — ONE
+                    # ranking question over the unit's hard-validated
+                    # candidates; the chosen record's candidate AND its
+                    # own passing validation replace the boundary
+                    # survivor. Every fail-open shape keeps today's
+                    # survivor; the accept stack keeps every authority.
+                    try:
+                        _selected = self._cap_boundary_select(
+                            unit, cand, validation)
+                    except Exception:  # noqa: BLE001 — the seat never
+                        _selected = None    # breaks the boundary
+                    if _selected is not None:
+                        cand, validation = _selected
                     outcome.accepted = cand
                     outcome.validation = validation
                     outcome.retry_count = retry_count
@@ -30755,6 +30988,25 @@ attach_brief_advisory(prompt, _brief, _window)
             # here was deleted with its pilot — the suspicion flag takes
             # the pre-S28-203 path straight into risk.decide.)
             _decide_suspect = cand.suspected_validator_error
+            # S30-DECISION-SEATS A: collect every HARD-validated
+            # candidate (soft warnings may ride) — the boundary select
+            # re-offers them when the budget exhausts soft-only.
+            try:
+                if (validation is not None and validation.passed
+                        and (getattr(cand, "resolved_text", "")
+                             or "").strip()):
+                    from capybase.decision_seats import (
+                        ValidatedCandidateRecord)
+                    self._unit_validated_registry.append(
+                        ValidatedCandidateRecord(
+                            cand=cand, validation=validation,
+                            warning_names=tuple(sorted({
+                                getattr(w, "validator", "") or ""
+                                for w in (validation.warnings or [])
+                                if getattr(w, "validator", "")})),
+                            attempt=retry_count))
+            except Exception:  # noqa: BLE001 — the registry is advisory
+                pass
             decision = self.risk.decide(
                 validation,
                 retry_count=retry_count,
@@ -30812,6 +31064,24 @@ attach_brief_advisory(prompt, _brief, _window)
                 path=unit.path,
                 unit_id=unit.unit_id,
             )
+            # S30-DECISION-SEATS B: the conflict-shape gate — when a
+            # HARD-validated candidate's rejection is exclusively the
+            # three preservation heuristics, ONE question classifies
+            # the BLOCK's shape; a mutual-rewrite (or one-side-
+            # unchanged) shape rewrites the decision to accept. Every
+            # other shape and every fail-open shape keeps the decision
+            # exactly as risk.decide made it; the accept stack behind
+            # it keeps every authority.
+            if (decision.action in ("retry", "escalate")
+                    and validation is not None and validation.passed):
+                try:
+                    _shaped = self._conflict_shape_gate(
+                        unit, validation, decision)
+                except Exception:  # noqa: BLE001 — the seat never breaks
+                    _shaped = None
+                if _shaped is not None:
+                    decision = _shaped
+                    outcome.decision = decision
             # M12-1 (S30-16): THE UNIT-LEVEL VARIANT INJECTION — at the
             # retry decision, give the deterministic syntax families
             # their chance BEFORE the next model draw (the S30-15 live
@@ -36472,11 +36742,21 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             import hashlib as _hl
             import subprocess as _sp
+            # HEAD rides the fingerprint: the rebase COMMITS resolved
+            # content as it continues, so `git diff` (uncommitted-only)
+            # collapses every committed state to sha1("") — duckdb-0114's
+            # first live read (da39a3ee... on both a failing gate and the
+            # passing runner build) could not separate them.
+            _hd = _sp.run(
+                ["git", "-C", str(self.git.repo), "rev-parse", "HEAD"],
+                capture_output=True, text=True, timeout=15)
             _ws = _sp.run(
                 ["git", "-C", str(self.git.repo), "diff", "--no-color"],
                 capture_output=True, text=True, timeout=15)
             if _ws.returncode == 0:
-                return _hl.sha1(_ws.stdout.encode(
+                _matter = (_hd.stdout.strip() if _hd.returncode == 0
+                           else "") + "\0" + _ws.stdout
+                return _hl.sha1(_matter.encode(
                     "utf-8", "replace")).hexdigest()[:16]
         except Exception:  # noqa: BLE001 — fingerprint is advisory
             pass

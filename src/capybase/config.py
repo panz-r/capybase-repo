@@ -1210,6 +1210,30 @@ class FeaturesConfig(BaseModel):
     # the arm — _accept_empty_side_winner + the ship gate stay the
     # acceptance authority (decisions are evidence, never authority).
     empty_side_decision: bool = False
+    # S30-DECISION-SEATS B: the conflict-shape gate — when a HARD-
+    # validated candidate's risk rejection is exclusively the three
+    # preservation heuristics (both_sides_represented /
+    # preservation_heuristic / intent_coverage), ONE SystemOne choice
+    # question classifies the block's shape; MUTUAL_REWRITE and
+    # ONE_SIDE_UNCHANGED demote those heuristics to advisories for the
+    # unit (the lane-pick a both-rewrite admits is the EXPECTED
+    # resolution, not data loss — the polars-0015 evidence). Default
+    # OFF (the A/B/C discipline). Fail-open by construction: every
+    # other shape, flag-off, no endpoint, error, or abstention keeps
+    # risk.decide's decision exactly; the accept stack keeps every
+    # authority (decisions are evidence, never authority).
+    conflict_shape_gate: bool = False
+    # S30-DECISION-SEATS A: the cap-boundary select — at the s28-145
+    # boundary (budget exhausted, advisory-only blockers), ONE ranking
+    # question over the unit's hard-validated candidates selects the
+    # strongest resolution instead of accepting whatever survived the
+    # budget's end (the polars run-1 evidence: the shattered-repair
+    # mutant was accepted while the first, oracle-shaped attempt had
+    # validated clean). Default OFF. Fail-open: NONE /
+    # INSUFFICIENT_EVIDENCE / error / a probability margin under 0.10
+    # keeps today's survivor; the chosen record's own passing
+    # validation ships with it; the accept stack keeps every authority.
+    cap_boundary_select: bool = False
     # S31-DESIGN3 (T1-T3): the stall frame fork — when the pre-continue
     # build fails with compiler authority and the repair loop cannot
     # clear it, TWO pristine-side feasibility probes (write the side's

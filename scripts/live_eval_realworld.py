@@ -2123,6 +2123,25 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
               "regional-deletion decision fork is ON for this run "
               "(one choice question at the ambiguous arm; the accept "
               "stack stays the authority).")
+    # S30-DECISION-SEATS: the two polars-0015 seats — same opt-in
+    # discipline (A/B rows byte-identical; C is a deliberate, journaled
+    # experiment). Both fail-open to today's behavior with no systemone
+    # endpoint; the conflict_shape_decision / cap_boundary_select
+    # journal events are the audit trail.
+    cfg.features.conflict_shape_gate = (
+        os.environ.get("CAPYBASE_CONFLICT_SHAPE_GATE", "") == "1")
+    if cfg.features.conflict_shape_gate:
+        print("!! CAPYBASE_CONFLICT_SHAPE_GATE=1: the conflict-shape "
+              "gate is ON for this run (one shape question per unit at "
+              "soft-only rejections; preservation heuristics demote to "
+              "advisories on mutual rewrites; hard gates unchanged).")
+    cfg.features.cap_boundary_select = (
+        os.environ.get("CAPYBASE_BOUNDARY_SELECT", "") == "1")
+    if cfg.features.cap_boundary_select:
+        print("!! CAPYBASE_BOUNDARY_SELECT=1: the cap-boundary select "
+              "is ON for this run (one ranking question over validated "
+              "candidates at the advisory-only boundary; the accept "
+              "stack stays the authority).")
     # S31-DESIGN3: the stall frame fork — same opt-in discipline.
     # Fail-open: every decline leaves the honest escalation unchanged;
     # the stall_frame_probe/stall_coherence_decision events are the
@@ -4513,12 +4532,17 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             try:
                 import hashlib as _hl_ws
                 import subprocess as _sp_ws
+                _hd = _sp_ws.run(
+                    ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                    capture_output=True, text=True, timeout=15)
                 _ws = _sp_ws.run(
                     ["git", "-C", str(repo), "diff", "--no-color"],
                     capture_output=True, text=True, timeout=15)
                 if _ws.returncode == 0:
+                    _matter = (_hd.stdout.strip() if _hd.returncode == 0
+                               else "") + "\0" + _ws.stdout
                     _harness_builds[-1]["worktree_diff_sha"] = (
-                        _hl_ws.sha1(_ws.stdout.encode(
+                        _hl_ws.sha1(_matter.encode(
                             "utf-8", "replace")).hexdigest()[:16])
             except Exception:  # noqa: BLE001 — fingerprint is advisory
                 pass

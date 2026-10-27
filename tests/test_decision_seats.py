@@ -1,0 +1,522 @@
+"""S30-DECISION-SEATS: the two polars-0015 seats.
+
+Seat B (the conflict-shape gate): when a HARD-validated candidate's
+risk rejection is exclusively the three preservation heuristics, ONE
+choice question classifies the block's shape; MUTUAL_REWRITE /
+ONE_SIDE_UNCHANGED demote the heuristics to advisories for the unit
+(the lane-pick a both-rewrite admits is the expected resolution, not
+data loss). Seat A (the cap-boundary select): at the s28-145
+advisory-only boundary, ONE ranking question over the unit's
+hard-validated candidates selects the strongest resolution instead of
+whatever survived the budget's end.
+
+THE LAW (both): decisions are evidence, never authority — the accept
+stack keeps every authority; every fail-open shape leaves the
+pre-seat behavior byte-identical. These pin the builders' information
+contract, the routing tables, the latches, and the fail-open paths.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from capybase.conflict_model import RiskDecision
+from capybase.decision_seats import (
+    CANDIDATE_CAP,
+    PRESERVATION_HEURISTICS,
+    SHAPE_SOFTENS_PRESERVATION,
+    ValidatedCandidateRecord,
+    boundary_margin_ok,
+    build_boundary_select_question,
+    build_conflict_shape_question,
+    offerable_candidates,
+)
+from capybase.decisions import (
+    DecisionAnswer,
+    DecisionOutcome,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+)
+from capybase.orchestrator import Orchestrator
+
+
+# ---------------------------------------------------------------------------
+# fixtures (the polars-0015 shapes as the load-bearing fixtures)
+# ---------------------------------------------------------------------------
+
+BASE_FN = "\n".join(
+    ["fn df_rows_to_hashes(keys: &DataFrame) {",
+     "    let mut h = 0;"] +
+    [f"    h = combine(h, {i});" for i in range(3)] +
+    ["    h", "}"])
+CURRENT_FN = "\n".join(
+    ["fn df_rows_to_hashes(keys: &DataFrame) {",
+     "    let n_chunks = chunks.len();"] +
+    [f"    unsafe {{ step_{i}(n_chunks); }}" for i in range(30)] +
+    ["    av", "}"])
+REPLAYED_FN = "\n".join([
+    "fn df_rows_to_hashes(keys: &DataFrame) {",
+    "    let mut iter = keys.iter();",
+    "    let first = iter.next().expect(\"at least one key\");",
+    "    let mut hashes = first.vec_hash();",
+    "    combine_all(&mut hashes, iter)",
+    "}",
+])
+
+
+@dataclass
+class _Side:
+    text: str = ""
+
+
+@dataclass
+class _Unit:
+    path: str = "polars/polars-core/src/vector_hasher.rs"
+    unit_id: str = "polars/polars-core/src/vector_hasher.rs:1:0"
+    base: _Side = field(default_factory=lambda: _Side(BASE_FN))
+    current: _Side = field(default_factory=lambda: _Side(CURRENT_FN))
+    replayed: _Side = field(default_factory=lambda: _Side(REPLAYED_FN))
+
+
+@dataclass
+class _Warn:
+    validator: str = ""
+
+
+@dataclass
+class _Validation:
+    passed: bool = True
+    warnings: tuple = ()
+
+
+@dataclass
+class _Cand:
+    resolved_text: str = ""
+    provenance: str = "plain_llm"
+    candidate_id: str = "c0"
+
+
+class _Journal:
+    def __init__(self) -> None:
+        self.events: list = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, payload))
+
+
+class _Client:
+    """The stubbed chokepoint: one canned outcome per ask."""
+
+    def __init__(self, outcome) -> None:
+        self.outcome = outcome
+        self.asks: list = []
+
+    def ask(self, question, *, unit_key="session"):
+        self.asks.append((question, unit_key))
+        return self.outcome
+
+
+def _outcome(choice=None, *, ok=True, error=None, probabilities=None):
+    return DecisionOutcome(
+        ok=ok, error=error,
+        answer=(DecisionAnswer(choice=choice,
+                               probabilities=probabilities)
+                if choice or probabilities else None))
+
+
+class _FakeOrch:
+    """The minimum self the seats touch (unbound-method driving)."""
+    step = 1
+
+    def __init__(self, *, shape_flag=True, boundary_flag=True):
+        from capybase.config import Config
+        self.config = Config()
+        self.config.features.conflict_shape_gate = shape_flag
+        self.config.features.cap_boundary_select = boundary_flag
+        self.journal = _Journal()
+        self.git = type("G", (), {"repo": Path("/tmp")})()
+
+    _seats_client = Orchestrator.__dict__["_seats_client"]
+
+
+def _fake_with_client(outcome, **kw):
+    fake = _FakeOrch(**kw)
+    fake._decision_seats_client = _Client(outcome)
+    return fake, fake._decision_seats_client
+
+
+# ---------------------------------------------------------------------------
+# the builders' information contract
+# ---------------------------------------------------------------------------
+
+def test_shape_question_vocabulary_and_state():
+    q = build_conflict_shape_question(
+        path="f.rs", base_text=BASE_FN, current_text=CURRENT_FN,
+        replayed_text=REPLAYED_FN)
+    assert "MUTUAL_REWRITE" in q.options
+    assert VERDICT_INSUFFICIENT_EVIDENCE in q.options
+    assert q.allow_none is True
+    # descriptions are identity-only: every shape option describes the
+    # structural relationship, none mentions consequences
+    for key, desc in q.criteria_descriptions.items():
+        low = desc.lower()
+        assert "accept" not in low and "retry" not in low
+    # the state carries the three versions verbatim (bounded)
+    joined = "\n".join(q.context)
+    assert "df_rows_to_hashes" in joined
+    assert "let mut iter = keys.iter();" in joined
+
+
+def test_boundary_question_offers_all_records_with_identity_descriptions():
+    recs = [
+        ValidatedCandidateRecord(
+            cand=_Cand(REPLAYED_FN, "plain_llm", "first"),
+            validation=_Validation(), warning_names=(),
+            attempt=0),
+        ValidatedCandidateRecord(
+            cand=_Cand(CURRENT_FN, "plain_llm", "second"),
+            validation=_Validation(),
+            warning_names=("both_sides_represented",),
+            attempt=1),
+    ]
+    q, key_map = build_boundary_select_question(
+        path="f.rs", base_text=BASE_FN, current_text=CURRENT_FN,
+        replayed_text=REPLAYED_FN, offered=recs)
+    assert set(key_map) == {"CANDIDATE_A", "CANDIDATE_B"}
+    assert key_map["CANDIDATE_A"].candidate_id == "first"
+    joined = "\n".join(q.context)
+    assert "let mut iter = keys.iter();" in joined
+    # identity descriptions: attempt order, size, provenance, advisories
+    d = q.criteria_descriptions["CANDIDATE_B"]
+    assert "attempt 2" in d and "both_sides_represented" in d
+
+
+def test_digest_bounds_the_versions():
+    big = "x" * 50 + "\n" * 200
+    q = build_conflict_shape_question(
+        path="f.rs", base_text=big, current_text=big, replayed_text=big)
+    for item in q.context:
+        assert len(item) < 2400
+
+
+def test_offerable_dedup_cap_and_survivor_inclusion():
+    def rec(text, i):
+        return ValidatedCandidateRecord(
+            cand=_Cand(text, "plain_llm", f"c{i}"),
+            validation=_Validation(), attempt=i)
+    # content-dedup keeps first production order
+    out = offerable_candidates(
+        [rec("A", 0), rec("A", 1), rec("B", 2)], survivor=_Cand("A"))
+    assert [r.attempt for r in out] == [0, 2]
+    # the cap cuts extras but ALWAYS keeps the survivor
+    many = [rec(t, i) for i, t in enumerate(
+        ["a", "b", "c", "d", "e"])]
+    out = offerable_candidates(many, survivor=_Cand("e"))
+    assert len(out) == CANDIDATE_CAP
+    assert out[-1].attempt == 4          # the survivor took the last slot
+    # ...and when the survivor is inside the cap, order is untouched
+    out2 = offerable_candidates(many, survivor=_Cand("c"))
+    assert [r.attempt for r in out2] == [0, 1, 2, 3]
+
+
+def test_margin_guard_abstains_only():
+    assert boundary_margin_ok(None) is True
+    assert boundary_margin_ok({"A": 0.6, "B": 0.4}) is True
+    assert boundary_margin_ok({"A": 0.52, "B": 0.48}) is False
+
+
+# ---------------------------------------------------------------------------
+# Seat B routing (THE LAW: the gate may only demote the three soft
+# heuristics — everything else keeps risk.decide's decision exactly)
+# ---------------------------------------------------------------------------
+
+def _soft_validation(*names):
+    return _Validation(passed=True,
+                       warnings=tuple(_Warn(n) for n in names))
+
+
+def test_seatb_mutual_rewrite_softens_to_accept():
+    fake, client = _fake_with_client(_outcome("MUTUAL_REWRITE"))
+    decision = RiskDecision(action="retry", reasons=["dropped a side"])
+    out = Orchestrator._conflict_shape_gate(
+        fake, _Unit(), _soft_validation("both_sides_represented",
+                                        "intent_coverage"), decision)
+    assert out is not None and out.action == "accept"
+    assert "MUTUAL_REWRITE" in out.reasons[0]
+    assert len(client.asks) == 1
+    assert fake.journal.events[0][0] == "conflict_shape_decision"
+    assert fake.journal.events[0][1]["softened"] is True
+
+
+def test_seatb_flag_off_and_other_warnings_are_inert():
+    # flag off: no wire, no change
+    fake, client = _fake_with_client(_outcome("MUTUAL_REWRITE"),
+                                     shape_flag=False)
+    d = RiskDecision(action="retry")
+    assert Orchestrator._conflict_shape_gate(
+        fake, _Unit(), _soft_validation("both_sides_represented"),
+        d) is None
+    assert client.asks == []
+    # the critic's semantic flag keeps full authority
+    fake, client = _fake_with_client(_outcome("MUTUAL_REWRITE"))
+    assert Orchestrator._conflict_shape_gate(
+        fake, _Unit(),
+        _soft_validation("both_sides_represented", "verifier_model"),
+        RiskDecision(action="retry")) is None
+    assert client.asks == []
+    # other actionable warnings (unattributed code, obligations)
+    # keep their retry authority
+    for name in ("unattributed_code", "future_obligation",
+                 "referenced_symbol_dropped"):
+        fake, client = _fake_with_client(_outcome("MUTUAL_REWRITE"))
+        assert Orchestrator._conflict_shape_gate(
+            fake, _Unit(), _soft_validation("both_sides_represented",
+                                            name),
+            RiskDecision(action="retry")) is None
+        assert client.asks == []
+
+
+def test_seatb_non_softening_shape_keeps_decision_and_journals():
+    fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
+    out = Orchestrator._conflict_shape_gate(
+        fake, _Unit(), _soft_validation("intent_coverage"),
+        RiskDecision(action="retry"))
+    assert out is None
+    ev = fake.journal.events[-1]
+    assert ev[0] == "conflict_shape_decision"
+    assert ev[1]["softened"] is False
+    assert ev[1]["shape"] == "DISJOINT_ADDITIONS"
+
+
+def test_seatb_error_fails_open_and_answer_is_cached():
+    fake, client = _fake_with_client(_outcome(None, ok=False,
+                                              error="transport_fault"))
+    unit = _Unit()
+    v = _soft_validation("both_sides_represented")
+    assert Orchestrator._conflict_shape_gate(
+        fake, unit, v, RiskDecision(action="retry")) is None
+    # the fail-open shape is latched: a later ask never goes to the wire
+    client2 = _Client(_outcome("MUTUAL_REWRITE"))
+    fake._decision_seats_client = client2
+    assert Orchestrator._conflict_shape_gate(
+        fake, unit, v, RiskDecision(action="retry")) is None
+    assert client2.asks == []
+
+
+def test_seatb_cached_softening_skips_the_wire_on_rejection_two():
+    fake, client = _fake_with_client(_outcome("MUTUAL_REWRITE"))
+    unit = _Unit()
+    v = _soft_validation("preservation_heuristic")
+    first = Orchestrator._conflict_shape_gate(
+        fake, unit, v, RiskDecision(action="retry"))
+    assert first.action == "accept"
+    second = Orchestrator._conflict_shape_gate(
+        fake, unit, v, RiskDecision(action="escalate"))
+    assert second.action == "accept"      # cached, zero new asks
+    assert len(client.asks) == 1
+
+
+# ---------------------------------------------------------------------------
+# Seat A routing (THE LAW: the select may only swap among candidates
+# that ALREADY passed hard validation — with their own validations)
+# ---------------------------------------------------------------------------
+
+def _records():
+    return [
+        ValidatedCandidateRecord(
+            cand=_Cand(REPLAYED_FN, "plain_llm", "first"),
+            validation=_Validation(), attempt=0),
+        ValidatedCandidateRecord(
+            cand=_Cand(CURRENT_FN, "plain_llm", "second"),
+            validation=_Validation(), attempt=1),
+    ]
+
+
+def test_seata_selects_the_offered_record():
+    fake, client = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake._unit_validated_registry = _records()
+    survivor = _Cand(CURRENT_FN, "shattered_repair", "mutant")
+    out = Orchestrator._cap_boundary_select(
+        fake, _Unit(), survivor, _Validation())
+    assert out is not None
+    cand, validation = out
+    assert cand.candidate_id == "first"            # the registry's own
+    assert validation.passed is True               # its OWN validation
+    ev = fake.journal.events[-1]
+    assert ev[0] == "cap_boundary_select"
+    assert ev[1]["outcome"] == "selected"
+    assert len(client.asks) == 1
+
+
+def test_seata_fail_open_shapes_keep_the_survivor():
+    survivor = _Cand(CURRENT_FN, "shattered_repair", "mutant")
+    # flag off
+    fake, client = _fake_with_client(_outcome("CANDIDATE_A"),
+                                     boundary_flag=False)
+    fake._unit_validated_registry = _records()
+    assert Orchestrator._cap_boundary_select(
+        fake, _Unit(), survivor, _Validation()) is None
+    assert client.asks == []
+    # fewer than two offerable
+    fake, _ = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake._unit_validated_registry = _records()[:1]
+    assert Orchestrator._cap_boundary_select(
+        fake, _Unit(), survivor, _Validation()) is None
+    # NONE / INSUFFICIENT / error / tight margin
+    for oc in (_outcome("NONE_OF_THE_ABOVE"),
+               _outcome(VERDICT_INSUFFICIENT_EVIDENCE),
+               _outcome(None, ok=False, error="not_ready"),
+               _outcome("CANDIDATE_A",
+                        probabilities={"CANDIDATE_A": 0.51,
+                                       "CANDIDATE_B": 0.49})):
+        fake, _ = _fake_with_client(oc)
+        fake._unit_validated_registry = _records()
+        assert Orchestrator._cap_boundary_select(
+            fake, _Unit(), survivor, _Validation()) is None
+        assert fake.journal.events[-1][1]["outcome"].startswith(
+            "kept_default")
+    # the chosen record IS the survivor: nothing to swap
+    fake, _ = _fake_with_client(_outcome("CANDIDATE_B"))
+    fake._unit_validated_registry = _records()
+    assert Orchestrator._cap_boundary_select(
+        fake, _Unit(), _Cand(CURRENT_FN, "plain_llm", "second"),
+        _Validation()) is None
+    assert fake.journal.events[-1][1]["outcome"] == "kept_default_same"
+
+
+def test_the_polars_fixture_shapes_are_registered():
+    """The load-bearing fixture: the polars-0015 block (non-empty base,
+    75-line current rewrite, 11-line replayed rewrite) is exactly the
+    MUTUAL_REWRITE shape Seat B softens, and the replayed-lane record
+    is exactly the record Seat A's design says the boundary should
+    have re-offered."""
+    assert "MUTUAL_REWRITE" in SHAPE_SOFTENS_PRESERVATION
+    assert PRESERVATION_HEURISTICS == frozenset({
+        "both_sides_represented", "preservation_heuristic",
+        "intent_coverage"})
+    assert len(CURRENT_FN.splitlines()) > 5 * len(
+        REPLAYED_FN.splitlines())   # the rewrite asymmetry
+
+
+# ---------------------------------------------------------------------------
+# the live-read enhancement: the deterministic pre-classifier band
+# ---------------------------------------------------------------------------
+
+def test_polars_block_lands_in_the_measured_band():
+    """THE headline pin: the polars-0015 block (16-substantive-line
+    base, retentions 0.125/0.062 measured on the real case) classifies
+    MUTUAL_REWRITE deterministically — the misroute stays fixed with
+    NO systemone endpoint (the live read's fail-open gap)."""
+    from capybase.decision_seats import measure_conflict_shape
+    # the real case's block, reconstructed from the case JSON's sides
+    import json
+    c = json.load(open(
+        "/w/capybase/extracted-testdata/realworld/polars-history-0015.json"))
+    mo = c["marker_original"].splitlines(keepends=True)
+    i = next(k for k, l in enumerate(mo) if l.startswith("<<<<<<<"))
+    j = next(k for k in range(i + 1, len(mo))
+             if mo[k].startswith("======="))
+    m = next(k for k in range(j + 1, len(mo))
+             if mo[k].startswith(">>>>>>>"))
+    cur, rep = "".join(mo[i + 1:j]), "".join(mo[j + 1:m])
+    import re
+    mt = re.search(r"fn df_rows_to_hashes.*?\n}", c["base"], re.S)
+    base = mt.group(0)
+    shape, m2 = measure_conflict_shape(base, cur, rep)
+    assert shape == "MUTUAL_REWRITE"
+    assert m2["retention_current"] <= 0.34
+    assert m2["retention_replayed"] <= 0.34
+
+
+def test_measured_band_is_conservative():
+    """Small blocks and kept-base shapes stay in the WIRE band — the
+    server owns the nuance (prusaslicer's fired unit was a small
+    block; a wrong deterministic MUTUAL_REWRITE is the one harmful
+    error, so the band is narrow)."""
+    from capybase.decision_seats import measure_conflict_shape
+    # small block: both sides rewrote, but the base is under the floor
+    small_base = "\n".join(f"line_{i}();" for i in range(4))
+    s, _ = measure_conflict_shape(
+        small_base, "a();\nb();", "c();\nd();")
+    assert s is None
+    # kept-base shape: one side retains the base (not a mutual rewrite)
+    kept_base = "\n".join(f"keep_{i}();" for i in range(14))
+    kept_side = kept_base + "\nextra();"
+    s2, m = measure_conflict_shape(
+        kept_base, "rewritten();\nstuff();", kept_side)
+    assert s2 is None and m["retention_replayed"] > 0.34
+    # one side unchanged entirely: softens via the wire answer, never
+    # measured (the measurement only ever names MUTUAL_REWRITE)
+    s3, _ = measure_conflict_shape(
+        kept_base, kept_base, "other();\nrewrite();")
+    assert s3 is None
+
+
+def test_seatb_measured_band_softens_without_the_wire():
+    """With NO endpoint (the None client — ask_question's B-mode
+    sentinel) the measured band still softens: the polars-class
+    misroute is fixed endpoint-down; the ambiguous band keeps today's
+    behavior (no wire, no softening)."""
+    fake = _FakeOrch()
+    fake._decision_seats_client = None      # endpoint absent
+    # the stark shape: softens, zero asks
+    unit = _Unit()
+    big_base = "\n".join(f"old_{i}();" for i in range(16))
+    unit.base = _Side(big_base)
+    unit.current = _Side("\n".join(f"cur_{i}();" for i in range(10)))
+    unit.replayed = _Side("\n".join(f"rep_{i}();" for i in range(8)))
+    out = Orchestrator._conflict_shape_gate(
+        fake, unit, _soft_validation("both_sides_represented"),
+        RiskDecision(action="retry"))
+    assert out is not None and out.action == "accept"
+    ev = fake.journal.events[-1]
+    assert ev[1]["source"] == "measured"
+    assert ev[1]["softened"] is True
+    assert ev[1]["measured"]["base_lines"] == 16
+    # the ambiguous shape with no endpoint: no softening, journaled
+    fake2 = _FakeOrch()
+    fake2._decision_seats_client = None
+    u2 = _Unit()
+    u2.base = _Side(BASE_FN)               # 8 substantive lines — under floor
+    out2 = Orchestrator._conflict_shape_gate(
+        fake2, u2, _soft_validation("intent_coverage"),
+        RiskDecision(action="retry"))
+    assert out2 is None
+    ev2 = fake2.journal.events[-1]
+    assert ev2[0] == "conflict_shape_decision"
+    assert ev2[1]["source"] == "asked" and ev2[1]["softened"] is False
+    assert ev2[1]["wire_error"]            # the not-ready sentinel
+
+
+def test_measured_band_skips_wire_when_client_would_answer_differently():
+    """The measured band takes precedence over the wire (no ask) even
+    with a live endpoint — the stark cases never spend the budget."""
+    fake, client = _fake_with_client(_outcome("DISJOINT_ADDITIONS"))
+    unit = _Unit()
+    big_base = "\n".join(f"old_{i}();" for i in range(16))
+    unit.base = _Side(big_base)
+    unit.current = _Side("cur();")
+    unit.replayed = _Side("rep();")
+    out = Orchestrator._conflict_shape_gate(
+        fake, unit, _soft_validation("both_sides_represented"),
+        RiskDecision(action="retry"))
+    assert out is not None and out.action == "accept"
+    assert client.asks == []               # measured, never asked
+    assert fake.journal.events[-1][1]["source"] == "measured"
+
+
+def test_seata_state_carries_the_cached_shape():
+    """Seat A's question carries Seat B's cached classification as one
+    advisory state line — the ranking deserves the block context the
+    shape seat had."""
+    fake, client = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake._unit_validated_registry = _records()
+    fake._shape_gate_cache = {
+        (fake.step, "polars/polars-core/src/vector_hasher.rs:1:0"):
+            "MUTUAL_REWRITE"}
+    out = Orchestrator._cap_boundary_select(
+        fake, _Unit(), _Cand(CURRENT_FN, "shattered_repair", "mutant"),
+        _Validation())
+    assert out is not None and out[0].candidate_id == "first"
+    q = client.asks[0][0]
+    assert any("MUTUAL_REWRITE" in line for line in q.context)
