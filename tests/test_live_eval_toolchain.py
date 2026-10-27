@@ -896,3 +896,54 @@ def test_rr45t_content_blame_unproven_note():
     chain_r = le.CaseResult(id="x", language="cpp", dataset="d",
                             escalated=True, reason=r.reason)
     assert le._verdict_chain(chain_r) == "ESCALATE"
+
+
+def test_rr45t_touch_gate_failed_sources_forces_rejudge(tmp_path):
+    """FU-SEATS-TRIAL build-reconcile: the failing build gates' ERROR-
+    NAMED sources are freshened (absolute log paths normalized against
+    the repo root), so the scoring build's make must recompile exactly
+    the TUs the gate rejected — a real error fails the runner too; a
+    stale-state error passes legitimately. Passing gates and non-gate
+    events contribute nothing."""
+    import sys
+    import os
+    import time
+    sys.path.insert(0, "scripts")
+    from live_eval_realworld import _touch_gate_failed_sources
+
+    repo = tmp_path / "r"
+    (repo / "upb").mkdir(parents=True)
+    (repo / "upb" / "decode.int.h").write_text("struct x;\n")
+    (repo / "upb" / "decode.c").write_text("#include \"decode.int.h\"\n")
+    before_h = os.path.getmtime(repo / "upb" / "decode.int.h")
+
+    class _E:
+        def __init__(self, et, payload):
+            self.event_type = et
+            self.payload = payload
+
+    abs_h = str(repo / "upb" / "decode.int.h")
+    abs_c = str(repo / "upb" / "decode.c")
+    events = [
+        _E("tests_finished", {        # THE protobuf-0059 shape
+            "build_gate": True, "passed": False,
+            "stderr_tail": (
+                f"In file included from {abs_c}:7:\n"
+                f"{abs_h}:27:42: error: 'upb_msglayout' has no member "
+                "named 'table_m'")}),
+        _E("tests_finished", {        # a PASSING gate: no contribution
+            "build_gate": True, "passed": True,
+            "stderr_tail": f"{abs_c}:5:1: error: never seen"}),
+        _E("tests_finished", {        # not a build gate
+            "build_gate": False, "passed": False,
+            "stderr_tail": f"{abs_h}:9:9: error: pytest noise"}),
+    ]
+    before_c = os.path.getmtime(repo / "upb" / "decode.c")
+    time.sleep(0.01)
+    n = _touch_gate_failed_sources(repo, events)
+    # only the ERROR-named site is freshened — the include-note line
+    # (decode.c:7, no 'error:') is not an error site, and touching the
+    # HEADER is what forces the dependent TU's rebuild (make's depfiles)
+    assert n == 1
+    assert os.path.getmtime(repo / "upb" / "decode.int.h") > before_h
+    assert os.path.getmtime(repo / "upb" / "decode.c") == before_c

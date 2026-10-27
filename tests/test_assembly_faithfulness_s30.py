@@ -657,3 +657,122 @@ def test_repair_seed_in_range_filters_by_exact_bounds():
     assert _repair_seed_in_range([f94, f_none], (95, 96)) == []
     assert _repair_seed_in_range([f95, f94], (95, 96)) == [f95]
     assert _repair_seed_in_range([], (95, 96)) == []
+
+
+# ---------------------------------------------------------------------------
+# FU-S30-SEATS-1: the seed SUBSET (the mixed consolidated failure)
+# ---------------------------------------------------------------------------
+
+
+def test_seed_subset_splits_the_mixed_consolidated_failure():
+    """THE polars-0015 shape: ONE cargo failure object carries the
+    out-of-region rider (line 355, the scope error) AND the in-region
+    fixable error (line 492, into_primitive_array). The old single-
+    line filter classified the whole object by line 355 and the seed
+    declined ALL-OR-NOTHING — the fixable error was discarded. The
+    subset SPLITS: the seed carries a synthesized in-region
+    sub-failure, the rider stays with the context-owned latch."""
+    from capybase.orchestrator import _repair_seed_subset
+
+    class _F:
+        def __init__(self, message, detail=None, validator="syntax"):
+            self.message = message
+            self.detail = detail or {}
+            self.validator = validator
+            self.severity = "error"
+
+    mixed = _F(
+        "cargo check: 2 new error(s): cannot find tuple struct "
+        "`Other` in this scope (line 355); no method named "
+        "`into_primitive_array` found (line 492)",
+        detail={"new_errors": [
+            "cannot find tuple struct `Other` in this scope (line 355)",
+            "no method named `into_primitive_array` found (line 492)"],
+            "tool": "cargo"})
+    seed, stats = _repair_seed_subset([mixed], (489, 499))
+    assert stats == {"split": 1, "dropped": 0}
+    assert len(seed) == 1
+    assert "in-region error(s)" in seed[0].message
+    assert "into_primitive_array" in seed[0].message
+    assert "line 355" not in seed[0].message          # the rider is OUT
+    assert seed[0].detail["new_errors"] == [
+        "no method named `into_primitive_array` found (line 492)"]
+    assert seed[0].validator == "syntax"
+
+
+def test_seed_subset_rides_drops_and_keeps_unparseable():
+    from capybase.orchestrator import _repair_seed_subset
+
+    class _F:
+        def __init__(self, message, detail=None):
+            self.message = message
+            self.detail = detail or {}
+            self.validator = "syntax"
+            self.severity = "error"
+
+    wholly_in = _F("ok (line 490)",
+                   detail={"new_errors": ["a (line 490)", "b (line 491)"]})
+    wholly_out = _F("out (line 100)",
+                    detail={"new_errors": ["x (line 100)"]})
+    unparseable = _F("linker noise with no line at all")
+    seed, stats = _repair_seed_subset(
+        [wholly_in, wholly_out, unparseable], (489, 499))
+    assert stats == {"split": 0, "dropped": 1}
+    assert seed == [wholly_in, unparseable]           # identity-preserved
+
+
+def test_seed_subset_empty_when_all_out_and_exact_bounds_hold():
+    """The decline path's precondition: everything out-of-range → an
+    EMPTY seed (the caller's context-owned decline fires as today).
+    And the exact-bounds convention (a boundary line is not this
+    unit's): a site AT hi+1 — one past the 0-based-inclusive end —
+    classifies OUT, matching the pinned _repair_seed_in_range."""
+    from capybase.orchestrator import _repair_seed_subset
+
+    class _F:
+        def __init__(self, message, detail=None):
+            self.message = message
+            self.detail = detail or {}
+            self.validator = "syntax"
+            self.severity = "error"
+
+    out = _F("a (line 100)", detail={"new_errors": ["a (line 100)"]})
+    seed, stats = _repair_seed_subset([out], (489, 499))
+    assert seed == [] and stats["dropped"] == 1
+    # the mixed split at the boundary: hi+1 rides OUT, hi rides IN
+    boundary = _F("mixed",
+                  detail={"new_errors": ["in (line 499)", "edge (line 500)"]})
+    seed2, stats2 = _repair_seed_subset([boundary], (489, 499))
+    assert stats2["split"] == 1
+    assert seed2[0].detail["new_errors"] == ["in (line 499)"]
+
+
+def test_whole_side_prompt_carries_the_composed_failure_basis():
+    """FU-RR45c2: the adjudication prompt carries the COMPOSED merge's
+    own validation state — the artifact that actually failed — ahead of
+    the sides' standalone blocks, with an explicit judge-against-THIS
+    directive. prusaslicer-0089's endorsement reasoned over the
+    REPLAYED side's standalone duplicate instead of the composed
+    buffer's failure: the wrong comparison basis. Absent composed
+    failures → the prompt is byte-identical to legacy."""
+    from capybase.orchestrator import _whole_side_repair_prompt_both
+    base = "int f() { return 1; }\n"
+    sides = {
+        "current": "int f() { return 2; }\n",
+        "replayed": "int f() { return 3; }\n",
+    }
+    p = _whole_side_repair_prompt_both(
+        "f.c", "c", base, sides,
+        side_failures={"replayed": ["duplicate method `load`"]},
+        composed_failures=["`load` defined more than once (line 3106)"])
+    assert "merge UNDER ADJUDICATION" in p
+    assert "`load` defined more than once (line 3106)" in p
+    assert "Judge the choice against THIS artifact's failure" in p
+    # the composed block PRECEDES the sides' standalone block
+    assert p.index("merge UNDER ADJUDICATION") < p.index(
+        "REPLAYED side itself fails")
+    # legacy shape: no composed evidence → byte-identical prompt
+    p2 = _whole_side_repair_prompt_both(
+        "f.c", "c", base, sides,
+        side_failures={"replayed": ["duplicate method `load`"]})
+    assert "merge UNDER ADJUDICATION" not in p2

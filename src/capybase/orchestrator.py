@@ -3502,6 +3502,7 @@ def _whole_side_repair_prompt_both(
     base_text: str,
     sides: dict[str, str],
     side_failures: "dict[str, list[str]] | None" = None,
+    composed_failures: "list[str] | None" = None,
 ) -> str:
     """Both pristine sides compile, the spliced merge does not — pick or decline.
 
@@ -3510,8 +3511,26 @@ def _whole_side_repair_prompt_both(
     ``neither`` escape — when the correct merge weaves both sides (the
     68.5%-woven class), the repair loop must keep its chance. ``neither``,
     a low-confidence answer, or an unparseable response declines the swap.
+
+    FU-RR45c2: ``composed_failures`` carries the COMPOSED merge's own
+    validation state — the artifact that actually failed. Without it the
+    adjudicator's only per-artifact evidence was the SIDES' standalone
+    verdicts, and prusaslicer-0089's endorsement reasoned over the
+    REPLAYED side's standalone duplicate ("the REPLAYED version fails
+    validation") instead of the composed buffer that actually failed —
+    the comparison basis the choice is about.
     """
     lang = (language or "").strip()
+    _composed_block = ""
+    if composed_failures:
+        _msgs = "\n".join(
+            f"  - {str(m)[:120]}" for m in composed_failures[:3])
+        _composed_block = (
+            "NOTE — the merge UNDER ADJUDICATION (the composed "
+            "resolution this gate is judging) itself fails our "
+            f"validators with:\n{_msgs}\n"
+            "Judge the choice against THIS artifact's failure, not "
+            "only the sides' standalone states.\n\n")
     return f"""You are adjudicating a git rebase conflict for `{path}`.
 
 The region-level merge that weaves BOTH sides together FAILED to compile.
@@ -3528,7 +3547,7 @@ REPLAYED — the commit being replayed on top of current. Its changes vs BASE:
 {_clip_side_diff(base_text, sides.get("replayed", ""))}
 ```
 
-{_delta_evidence_block("REPLAYED", "CURRENT", _loser_absent_lines(sides.get("current", ""), sides.get("replayed", ""), base_text))}{_delta_evidence_block("CURRENT", "REPLAYED", _loser_absent_lines(sides.get("replayed", ""), sides.get("current", ""), base_text))}{_side_failure_block(side_failures)}
+{_composed_block}{_delta_evidence_block("REPLAYED", "CURRENT", _loser_absent_lines(sides.get("current", ""), sides.get("replayed", ""), base_text))}{_delta_evidence_block("CURRENT", "REPLAYED", _loser_absent_lines(sides.get("replayed", ""), sides.get("current", ""), base_text))}{_side_failure_block(side_failures)}
 Decide the correct outcome:
 
 current     — the correct merge is CURRENT's file verbatim; REPLAYED's changes are superseded (already provided, cosmetic, or touching deleted code).
@@ -4140,6 +4159,95 @@ def _repair_seed_in_range(failures, composed_range):
         if ln is not None and composed_range[0] <= ln <= composed_range[1]:
             out.append(f)
     return out
+
+
+def _failure_site_lines(f):
+    """FU-S30-SEATS-1: EVERY parseable error site in one failure — the
+    object's own line plus each new_errors entry's line.
+
+    The consolidated diagnostic-delta failure packs multiple new errors
+    into ONE object (message 'N new error(s): a; b' + detail.new_errors
+    — both carrying '(line N)' since R-b'); a single-line parse
+    classified the WHOLE object by its FIRST error, so a mixed object
+    (one in-region fixable error + one out-of-region rider) went
+    out-of-region and the fixable error was discarded with it — the
+    polars-0015 conversion blocker (the repair seed declined
+    ALL-OR-NOTHING on the mixed set). Returns [(line, source_text)]."""
+    detail = getattr(f, "detail", None)
+    detail = detail if isinstance(detail, dict) else {}
+    msg = getattr(f, "message", "") or ""
+    sites: list[tuple[int, str]] = []
+    nes = detail.get("new_errors")
+    if isinstance(nes, list):
+        import re as _re_s
+        for ne in nes:
+            if not isinstance(ne, str):
+                continue
+            m = (_re_s.search(r"line\s+(\d+)", ne)
+                 or _re_s.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne))
+            if m:
+                try:
+                    sites.append((int(m.group(1)), ne))
+                except ValueError:
+                    pass
+    if not sites:
+        # no fine-grained sites: the object's own (single-line) parse.
+        # When new_errors DID carry lines, the object-level line
+        # duplicates the first entry's and its TEXT is the packed
+        # summary — not an individual error — so it must not ride a
+        # split sub-failure.
+        ln = _parse_failure_line(f)
+        if ln is not None:
+            sites.append((ln, msg))
+    return sites
+
+
+def _repair_seed_subset(failures, composed_range):
+    """FU-S30-SEATS-1: the seed SUBSET, per failure object.
+
+    A failure RIDES when every parseable site is in-range, or when it
+    has NO parseable site (unclassifiable is not context-owned — the
+    _failure_lines_out_of_span philosophy); is DROPPED when every site
+    is out-of-range (the context-owned latch owns it downstream); and
+    is SPLIT into a synthesized in-region sub-failure when MIXED — the
+    model sees the fixable error, the out-of-region riders stay with
+    the latch. Site classification uses the SAME exact-bounds
+    convention as _repair_seed_in_range (a boundary line is not this
+    unit's to own). Returns (seed_list, {"split": n, "dropped": n})."""
+    lo, hi = composed_range
+    seed: list = []
+    n_split = n_dropped = 0
+    for f in failures or []:
+        sites = _failure_site_lines(f)
+        if not sites:
+            seed.append(f)
+            continue
+        ins = [(l, t) for l, t in sites if lo <= l <= hi]
+        if not ins:
+            n_dropped += 1
+            continue
+        if len(ins) == len(sites):
+            seed.append(f)
+            continue
+        n_split += 1
+        seen: set[str] = set()
+        texts: list[str] = []
+        for _l, t in ins:
+            if t not in seen:
+                seen.add(t)
+                texts.append(t)
+        detail = getattr(f, "detail", None)
+        new_detail = dict(detail) if isinstance(detail, dict) else {}
+        new_detail["new_errors"] = texts
+        prefix = (getattr(f, "message", "") or "").split(":", 1)[0] \
+            or "error"
+        seed.append(VerificationFailure(
+            validator=getattr(f, "validator", "syntax") or "syntax",
+            severity=getattr(f, "severity", "error") or "error",
+            message=(f"{prefix}: {len(texts)} in-region error(s): "
+                     + "; ".join(t[:100] for t in texts[:3])),
+            detail=new_detail))
+    return seed, {"split": n_split, "dropped": n_dropped}
 
 def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
     """S30-180: render BOTH ends of an arity mismatch (the callee's
@@ -26417,9 +26525,29 @@ attach_brief_advisory(
         try:
             if _composed_ranges and 0 <= fault_idx < len(_composed_ranges):
                 _fr = _composed_ranges[fault_idx]
-                _in_range = _repair_seed_in_range(failures, _fr)
-                if _in_range:
-                    _seed_base = _in_range
+                # FU-S30-SEATS-1: seed the IN-REGION SUBSET. The old
+                # single-line filter classified a consolidated failure
+                # (one object, multiple new_errors at different lines)
+                # by its FIRST error's line — a mixed object went
+                # out-of-region wholesale and the fixable in-region
+                # error was discarded with the rider (polars-0015's
+                # repair_seed_declined 'out_of_region_failures' on
+                # exactly this shape). The subset RIDES whole failures,
+                # DROPS wholly-out ones (the context-owned latch owns
+                # them), and SPLITS mixed ones into an in-region
+                # sub-failure.
+                _seed_subset, _seed_stats = _repair_seed_subset(
+                    failures, _fr)
+                if _seed_subset:
+                    _seed_base = _seed_subset
+                    if _seed_stats["split"] or _seed_stats["dropped"]:
+                        self.journal.emit(
+                            "repair_seed_subset",
+                            {"unit": unit.unit_id,
+                             "composed_range": list(_fr),
+                             **_seed_stats},
+                            step_index=self.step, path=path,
+                        )
                 elif _context_owned:
                     self.journal.emit(
                         "repair_seed_declined",
@@ -33755,9 +33883,28 @@ attach_brief_advisory(prompt, _brief, _window)
                 str(getattr(f, "message", "") or "")
                 for f in (_sf_val.hard_failures or [])][:3] or [
                     "passes validation standalone"]
+        # FU-RR45c2: the comparison basis — verify the COMPOSED buffer
+        # (the artifact the gate is actually judging) with the same
+        # one-verify cost as each side, and hand its failures to the
+        # prompt FIRST. prusaslicer-0089's endorsement reasoned over
+        # the REPLAYED side's standalone duplicate instead of the
+        # composed buffer's own failure — the wrong comparison basis.
+        composed_failures: list[str] | None = None
+        try:
+            _cb_val = self.verification.verify_file(
+                path, language, _orig_for_verify, [],
+                repo_root=str(self.git.repo), whole_text=buffer,
+                pristine_side_texts=[
+                    t for t in sides.values() if t.strip()])
+            composed_failures = [
+                str(getattr(f, "message", "") or "")
+                for f in (_cb_val.hard_failures or [])][:3] or None
+        except Exception:  # noqa: BLE001 — evidence is best-effort
+            composed_failures = None
         adj = self._adjudicate_whole_side_pick(
             path, language, base_text, sides,
-            side_failures=side_failures)
+            side_failures=side_failures,
+            composed_failures=composed_failures)
         outcome = "kept"
         if adj is None or float(adj.get("confidence", 0.0)) < 0.70:
             outcome = "kept"  # unadjudicable / low confidence
@@ -34452,17 +34599,21 @@ attach_brief_advisory(prompt, _brief, _window)
         self, path: str, language: str | None,
         base_text: str, sides: dict,
         side_failures: "dict[str, list[str]] | None" = None,
+        composed_failures: "list[str] | None" = None,
     ) -> "dict | None":
         """S30-42: ONE whole-side adjudication — the existing
         both-sides prompt (current/replayed/neither + confidence),
         shared by the whole-side-repair rung and the side-collapse
         both-rewrite gate so the two never drift. Returns
         {choice, confidence, reason} or None (unparseable/absent/no
-        endpoint)."""
+        endpoint). FU-RR45c2: ``composed_failures`` rides the prompt
+        so the comparison basis is the artifact that actually
+        failed."""
         try:
             prompt = _whole_side_repair_prompt_both(
                 path, language, base_text, sides,
-                side_failures=side_failures)
+                side_failures=side_failures,
+                composed_failures=composed_failures)
             return self._adjudicate_raw(prompt)
         except Exception:
             return None

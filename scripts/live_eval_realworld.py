@@ -4217,6 +4217,59 @@ def _touch_session_written(repo: Path, case: Case,
             pass  # racing cleanup — the build's own stat is authoritative
 
 
+def _touch_gate_failed_sources(repo: Path, session_events) -> int:
+    """FU-SEATS-TRIAL build-reconcile: force the scoring build to
+    RE-JUDGE exactly the translation units the in-session gate failed
+    on.
+
+    The divergence census (9 equal-fingerprint gate-fail/runner-pass
+    rows across 5 cases): the gate's make fails on a TU, the runner's
+    later make passes the same content because incremental state says
+    nothing-to-retry (or recompiles a different slice) — one build is
+    lying and the row could not tell which. Touching the ERROR-NAMED
+    source files (the gcc ``path:line:col: error`` shapes in the
+    failing build gates' diagnostics, normalized against the repo
+    root) forces the runner's make to recompile those TUs: a real
+    error fails the runner too (a consistent row); a stale-state
+    error passes legitimately (a divergence the census can trust as
+    genuine). Returns how many sources were freshened.
+    """
+    import re as _re_g
+    rel: list[str] = []
+    _err_re = _re_g.compile(
+        r"([^\s:]+?\.[ch]\+\*)(?::\d+:\d+:\s*(?:fatal\s+)?error)"
+        r"|([^\s:]+?\.[chp])(?::\d+:\d+:\s*(?:fatal\s+)?error)",
+        _re_g.IGNORECASE)
+    for ev in session_events or []:
+        if getattr(ev, "event_type", None) != "tests_finished":
+            continue
+        p = getattr(ev, "payload", None) or {}
+        if not p.get("build_gate") or p.get("passed"):
+            continue
+        blob = "\n".join(
+            str(p.get(k) or "") for k in
+            ("diagnostics", "stderr_tail", "stdout_tail", "verdict_summary"))
+        for m in _err_re.finditer(blob):
+            path = (m.group(1) or m.group(2) or "").strip()
+            if path:
+                rel.append(path)
+    n = 0
+    prefix = str(repo) + "/"
+    for raw in rel:
+        # absolute log paths normalize to repo-relative; the ./ form too
+        cand = raw[2:] if raw.startswith("./") else raw
+        if cand.startswith(prefix):
+            cand = cand[len(prefix):]
+        f = repo / cand
+        try:
+            if f.is_file():
+                os.utime(f, None)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
 # S28-140 part 1: opt-in via --oracle-calibrate (measurement-semantics
 # change; the targeted rerun measures it before any default flip).
 _ORACLE_CALIBRATE = False
@@ -4569,6 +4622,12 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # scoring build into a 0.6s "nothing to do" false pass.
         try:
             _touch_session_written(repo, case, _session_events)
+            # FU-SEATS-TRIAL build-reconcile: freshen the gate-FAILED
+            # sources too, so the scoring build re-judges the exact TUs
+            # the in-session gate rejected (the equal-fingerprint
+            # divergence class — one build was lying; now it must redo
+            # the work and agree or disagree HONESTLY).
+            _touch_gate_failed_sources(repo, _session_events)
         except Exception:  # noqa: BLE001 — freshness is best-effort
             pass
         c_builds_result: bool | None = None
