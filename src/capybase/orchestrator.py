@@ -31762,7 +31762,25 @@ attach_brief_advisory(prompt, _brief, _window)
                                         shatter=True,
                                     )
                                     for _sh_cand in _shattered:
-                                        if not (_sh_cand.resolved_text or "").strip():
+                                        # RR-N-01: a failed/refused
+                                        # candidate never enters the
+                                        # rescue's verification — a
+                                        # refusal can carry NON-empty
+                                        # text (the JSON needs_human
+                                        # flag), so emptiness alone
+                                        # never caught it, and the
+                                        # splice's failure_kind rides
+                                        # model_copy through.
+                                        if (not (_sh_cand.resolved_text
+                                                 or "").strip()
+                                                or getattr(
+                                                    _sh_cand,
+                                                    "failure_kind",
+                                                    None)
+                                                or getattr(
+                                                    _sh_cand,
+                                                    "needs_human",
+                                                    False)):
                                             continue
                                         # S28-259.2 (anti-reroll v2): a
                                         # WHITESPACE-ONLY resubmission is a

@@ -5517,7 +5517,19 @@ def _apply_shattered_window(cand, prev_candidate, prompt: str):
     ``[lo, hi)`` lines with the (prefix-stripped) answer: a full-size
     candidate, exactly what 'Do NOT restructure anything outside the
     error' promised. Unrecoverable window → the candidate rides
-    unchanged (the validators judge it honestly)."""
+    unchanged (the validators judge it honestly).
+
+    RR-N-01: a FAILED, refused, or empty answer never splices —
+    ``"".split("\\n")`` is ``[""]``, and splicing it EXCISED the
+    whole error window from the previous candidate (one blank line
+    where ~17 lines of code stood; the full-file-minus-window text
+    then sailed past the caller's non-emptiness check). A refusal can
+    carry NON-empty text (the JSON needs_human flag), so the guard
+    keys on failure_kind/needs_human, not emptiness alone."""
+    if (getattr(cand, "failure_kind", None)
+            or getattr(cand, "needs_human", False)
+            or not (getattr(cand, "resolved_text", "") or "").strip()):
+        return cand
     win = _shattered_window_from_prompt(prompt)
     if win is None:
         return cand

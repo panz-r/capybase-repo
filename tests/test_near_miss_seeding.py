@@ -659,6 +659,71 @@ def test_shattered_unrecoverable_window_rides_as_is():
     assert out.resolved_text == "snippet only"
 
 
+def test_shattered_rr_n01_failed_candidate_never_splices():
+    """RR-N-01: a failed/empty candidate's ``"".split("\\n")`` is
+    ``[""]`` — splicing it EXCISED the whole error window from the
+    previous candidate (one blank line where ~17 lines stood, and the
+    full-file-minus-window text sailed past the caller's non-emptiness
+    check). The splice returns the failed candidate UNCHANGED."""
+    from capybase.resolution_engine import _apply_shattered_window
+    prev = "\n".join(f"prev {i}" for i in range(60))
+    snippet_prompt = "```\n" + "\n".join(
+        f"{i + 1:5d}| prev {i}" for i in range(20, 37)) + "\n```\n"
+    for kind in ("empty", "request_failed", "truncated", "parse_failed"):
+        cand = _prev_cand("").model_copy(update={
+            "prompt_version": "shattered_repair.v1#size",
+            "failure_kind": kind})
+        out = _apply_shattered_window(cand, _prev_cand(prev),
+                                      snippet_prompt)
+        assert out.resolved_text == ""            # unchanged — no excision
+        assert not out.provenance.endswith("+shattered_splice")
+    # whitespace-only output is the same class
+    cand = _prev_cand("   \n  \n").model_copy(update={
+        "prompt_version": "shattered_repair.v1#size"})
+    out = _apply_shattered_window(cand, _prev_cand(prev), snippet_prompt)
+    assert out.resolved_text == "   \n  \n"      # unspliced
+
+
+def test_shattered_rr_n01_refusal_with_text_never_splices():
+    """RR-N-01's addition over the report: a model_refusal can carry
+    NON-empty text (the JSON needs_human flag) — the guard keys on
+    failure_kind/needs_human, not emptiness alone, so refusal prose
+    never enters the window."""
+    from capybase.resolution_engine import _apply_shattered_window
+    prev = "\n".join(f"prev {i}" for i in range(60))
+    snippet_prompt = "```\n" + "\n".join(
+        f"{i + 1:5d}| prev {i}" for i in range(20, 37)) + "\n```\n"
+    refusal_text = "I cannot repair this window safely."
+    cand = _prev_cand(refusal_text).model_copy(update={
+        "prompt_version": "shattered_repair.v1#size",
+        "failure_kind": "model_refusal", "needs_human": True})
+    out = _apply_shattered_window(cand, _prev_cand(prev), snippet_prompt)
+    assert out.resolved_text == refusal_text     # unspliced, own text
+    assert not out.provenance.endswith("+shattered_splice")
+    # needs_human alone (no failure_kind) is the same refusal class
+    cand2 = _prev_cand(refusal_text).model_copy(update={
+        "prompt_version": "shattered_repair.v1#size",
+        "needs_human": True})
+    out2 = _apply_shattered_window(cand2, _prev_cand(prev), snippet_prompt)
+    assert out2.resolved_text == refusal_text
+
+
+def test_the_shattered_caller_skips_failed_and_refused():
+    """RR-N-01's caller-side wiring: the rescue loop's skip carries
+    failure_kind/needs_human beside the emptiness check (the
+    inspect.getsource convention — the splice's guards and the
+    caller's must stay in lockstep)."""
+    import inspect
+    from capybase import orchestrator as orch_mod
+    src = inspect.getsource(orch_mod.Orchestrator)
+    needle = 'for _sh_cand in _shattered:'
+    i = src.index(needle)
+    window = src[i:i + 1600]
+    assert '"failure_kind"' in window and "needs_human" in window, (
+        "the shattered consumer's skip must check failure_kind and "
+        "needs_human, not emptiness alone")
+
+
 def test_the_shattered_branch_is_wired_in_propose():
     import inspect
     from capybase.resolution_engine import ResolutionEngine
