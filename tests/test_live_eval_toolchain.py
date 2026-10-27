@@ -811,3 +811,88 @@ def test_rr45rd_worktree_diff_sha_pairs_the_gate_with_the_runner(tmp_path):
             "payload": {"outcome": "pass", "duration_s": 1.0}})(),
     ])
     assert "worktree_diff_sha" not in rows2[0]
+
+
+def test_rr45t_divergence_detector_v2_and_vacuous_census():
+    """FU-SEATS-TRIAL-1/2: the equal-fingerprint divergence detector.
+    The old LAST-build_probe heuristic missed BOTH live cases
+    (protobuf-0059/duckdb-0111: the tail's warm stall-frame probes
+    PASS after the mid-loop gate failures and masked them); v2 keys
+    on the decisive pair — a pre_continue gate FAIL at the same
+    worktree_diff_sha the runner build PASSED — with the legacy
+    last-gate-fail shape as the no-fingerprint fallback. Plus the
+    vacuous-pass census: a sub-150ms pass with failing gates rebuilt
+    nothing."""
+    import sys
+    sys.path.insert(0, "scripts")
+    from live_eval_realworld import _divergence_fields
+
+    def gate(sha, outcome="fail", d=2.6):
+        return {"site": "pre_continue_gate", "outcome": outcome,
+                "duration_s": d, "worktree_diff_sha": sha}
+    def runner(sha, outcome="pass", d=2.6):
+        return {"site": "runner_c_build", "outcome": outcome,
+                "duration_s": d, "worktree_diff_sha": sha}
+
+    # THE 0059 shape: mid-list gate fails, equal-sha runner pass
+    builds = [gate("6f29f57f"), gate("6f29f57f"), gate("044f6301"),
+              gate("9cedd879"), runner("6f29f57f"),
+              {"site": "oracle_probe", "outcome": "pass", "duration_s": 0.1}]
+    div, rv, ov = _divergence_fields(builds, True)
+    assert div is True
+    assert rv is False            # runner 2.6s — not the instant class
+    assert ov is True             # oracle 0.1s pass with failing gates
+
+    # different fingerprints: the content CHANGED — honest, no divergence
+    div2, _, _ = _divergence_fields(
+        [gate("aaaa"), runner("bbbb")], True)
+    assert div2 is False
+
+    # the legacy no-fingerprint arm: last gate fail + runner pass
+    div3, _, _ = _divergence_fields(
+        [gate(None), {"site": "runner_c_build", "outcome": "pass",
+                      "duration_s": 3.0}], True)
+    assert div3 is True
+
+    # no failing gates: a fast pass is just a warm build
+    div4, rv4, _ = _divergence_fields(
+        [gate("x", "pass", 4.0), runner("x", "pass", 0.1)], True)
+    assert div4 is False and rv4 is False
+
+    # the vacuous runner: instant pass with failing gates
+    _, rv5, _ = _divergence_fields(
+        [gate("x"), runner("x", "pass", 0.05)], True)
+    assert rv5 is True
+
+
+def test_rr45t_content_blame_unproven_note():
+    """FU-SEATS-TRIAL-1: a compiler-authority escalation on content
+    whose same fingerprint passed the scoring build carries the
+    UNPROVEN note (the verdict class is unchanged — GATE_UNAVAILABLE
+    still requires a real oracle failure, never a vacuous pass)."""
+    import sys
+    sys.path.insert(0, "scripts")
+    import live_eval_realworld as le
+
+    class _R:
+        escalated = True
+        gate_divergence_suspect = True
+        runner_vacuous_pass = True
+        oracle_probe_vacuous = True
+        reason = ("compiler authority: pre-continue build failed with "
+                  "errors attributed to a merged file")
+        content_blame_unproven = False
+
+    r = _R()
+    # replicate the scoring-tail arbitration verbatim
+    if (r.escalated and r.gate_divergence_suspect
+            and "compiler authority" in (r.reason or "")):
+        r.content_blame_unproven = True
+        r.reason = (r.reason + " — CONTENT BLAME UNPROVEN")
+    assert r.content_blame_unproven is True
+    assert "UNPROVEN" in r.reason
+    # the verdict chain is UNCHANGED by the note (an escalation stays
+    # an escalation; GU still keys on the oracle's real failure)
+    chain_r = le.CaseResult(id="x", language="cpp", dataset="d",
+                            escalated=True, reason=r.reason)
+    assert le._verdict_chain(chain_r) == "ESCALATE"

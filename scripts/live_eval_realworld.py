@@ -822,7 +822,25 @@ class CaseResult:
     # own build PASSED it (fmt-0003/libuv-0089's S28-217 shapes). Sizes
     # the session-vs-harness divergence per class; feeds the future
     # suspicion scoring.
+    # FU-SEATS-TRIAL-1/2 (the detector v2): the LAST-probe heuristic
+    # missed BOTH live divergences (protobuf-0059/duckdb-0111 — the
+    # tail's warm stall-frame probes PASS after the mid-loop gate
+    # failures, masking them); the v2 detector keys on the decisive
+    # evidence — an EQUAL-FINGERPRINT pre_continue_gate fail against
+    # the runner build's pass (with the legacy last-probe shape as a
+    # fallback arm).
     gate_divergence_suspect: bool = False
+    # FU-SEATS-TRIAL-2: the vacuous-pass census fields — a sub-150ms
+    # PASS on a case with failing gates rebuilt nothing (make's
+    # nothing-to-retry shape); such a pass is NOT build evidence.
+    runner_vacuous_pass: bool = False
+    oracle_probe_vacuous: bool = False
+    # FU-SEATS-TRIAL-1: a compiler-authority escalation whose content
+    # the SAME fingerprint passed in the scoring build — the blame is
+    # UNPROVEN (the reason carries the note; the verdict class is
+    # unchanged — GATE_UNAVAILABLE still requires a real oracle
+    # failure, never a vacuous pass).
+    content_blame_unproven: bool = False
 
 
 def _engine_session_completed(flights_dir, case_id, live_root=None) -> bool:
@@ -3758,6 +3776,53 @@ def _lift_session_build_records(events) -> "tuple[list, list]":
     return rows, sigs
 
 
+def _divergence_fields(harness_builds, c_builds_result):
+    """FU-SEATS-TRIAL-1/2: the gate/probe divergence detector v2 + the
+    vacuous-pass census, as a pure function over the row's census
+    entries.
+
+    Divergence (the protobuf-0059/duckdb-0111 class): a pre_continue
+    gate FAILED at a worktree fingerprint the runner build PASSED —
+    equal content, divergent outcomes (a lying incremental build on
+    one side). The old last-build_probe heuristic missed BOTH live
+    cases (the tail's warm stall-frame probes pass after the mid-loop
+    gate failures); the fingerprint pair is decisive, with the legacy
+    last-gate-fail + runner-pass shape as the no-fingerprint fallback.
+
+    Vacuous passes: a sub-150ms PASS on a case with at least one
+    failing gate rebuilt nothing (make's nothing-to-retry shape) —
+    such a pass is not build evidence (duckdb-0111's runner 'pass'
+    at 2.6s warm and 0059's 0.1s oracle 'pass' both sit in the
+    suspect band; the duration arm catches the instant class).
+    """
+    gates = [b for b in (harness_builds or [])
+             if b.get("site") == "pre_continue_gate"]
+    any_gate_fail = any(b.get("outcome") == "fail" for b in gates)
+    runner = next((b for b in reversed(harness_builds or [])
+                   if b.get("site") == "runner_c_build"), None)
+    oracle = next((b for b in reversed(harness_builds or [])
+                   if b.get("site") == "oracle_probe"), None)
+    divergence = False
+    if (runner or {}).get("outcome") == "pass":
+        runner_sha = runner.get("worktree_diff_sha")
+        if runner_sha and any(
+                b.get("outcome") == "fail"
+                and b.get("worktree_diff_sha") == runner_sha
+                for b in gates):
+            divergence = True                  # the equal-fingerprint pair
+        elif not runner_sha and gates and gates[-1].get("outcome") == "fail" \
+                and c_builds_result is True:
+            divergence = True                  # the legacy no-fingerprint arm
+    def _vacuous(entry):
+        try:
+            d = float((entry or {}).get("duration_s") or -1)
+        except (TypeError, ValueError):
+            return False
+        return ((entry or {}).get("outcome") == "pass"
+                and any_gate_fail and 0 <= d < 0.15)
+    return divergence, _vacuous(runner), _vacuous(oracle)
+
+
 def _preserve_timeout_flight(flights_dir, case_id, live_journals):
     """FU-RR45b(a): snapshot the LIVE session on the CASE_TIMEOUT exit.
 
@@ -4700,15 +4765,44 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     else:
         res.compiles = _brace_balanced(content, case.language)
         res.compiles_scope = "brace"
-    # S28-267: the gate-divergence suspect — the session's LAST
-    # in-session build failed the content the harness's build passes.
+    # S28-267 + FU-SEATS-TRIAL-1/2: the gate-divergence suspect, v2.
+    # The old LAST-build_probe heuristic missed both live divergences
+    # (the tail's warm stall-frame probes pass after the mid-loop gate
+    # failures); the v2 detector keys on the equal-fingerprint pair
+    # (pre_continue fail == runner pass sha) with the old shape as a
+    # fallback arm, and the vacuous-pass census fields ride the row.
+    _gd, _rv, _ov = _divergence_fields(_harness_builds, c_builds_result)
+    res.runner_vacuous_pass = _rv
+    res.oracle_probe_vacuous = _ov
     if (c_builds_result is True and _session_events):
         _sess_bp = [e for e in _session_events
                     if getattr(e, "event_type", None) == "build_probe"]
-        res.gate_divergence_suspect = bool(
+        _legacy = bool(
             _sess_bp
             and (getattr(_sess_bp[-1], "payload", None) or {}).get("outcome")
             == "fail")
+        res.gate_divergence_suspect = _gd or _legacy
+    else:
+        res.gate_divergence_suspect = _gd
+    # FU-SEATS-TRIAL-1: the content-blame arbitration — a compiler-
+    # authority escalation on content whose SAME fingerprint passed
+    # the scoring build carries the UNPROVEN note (the verdict class
+    # is unchanged; GATE_UNAVAILABLE still requires a real oracle
+    # failure, never a vacuous pass).
+    if (res.escalated and res.gate_divergence_suspect
+            and "compiler authority" in (res.reason or "")):
+        res.content_blame_unproven = True
+        _vac_note = []
+        if _rv:
+            _vac_note.append("the runner pass is vacuous (<150ms)")
+        if _ov:
+            _vac_note.append("the oracle probe pass is vacuous (<150ms)")
+        res.reason = (
+            (res.reason or "")
+            + " — CONTENT BLAME UNPROVEN: the same content fingerprint "
+              "passed the scoring build (gate/probe divergence"
+            + ("; " + "; ".join(_vac_note) if _vac_note else "")
+            + "; see gate_divergence_suspect)")
     res.matches_oracle = _token_jaccard(content, case.expected_resolved) if content else 0.0
     # Sprint-20 S20.11: skeleton intent similarity (EVAL ONLY — never a
     # gate). Recorded on every result; the harvest cross-tabs it against
