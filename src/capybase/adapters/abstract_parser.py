@@ -198,11 +198,27 @@ class FileIR:
 #: a false "same body" is a missed rename (low cost); a false "different body"
 #: just falls through to the Jaccard fallback.
 _STRING_LIT_RE = re.compile(
-    r'"""[\s\S]*?"""|'  # py triple double
-    r"'''[\s\S]*?'''|"  # py triple single
-    r'"(?:\\.|[^"\\])*"|'  # double-quoted
-    r"'(?:\\.|[^'\\])*'"  # single-quoted
+    r'"""[\s\S]*?"""|'  # py triple double (genuinely multi-line)
+    r"'''[\s\S]*?'''|"  # py triple single (genuinely multi-line)
+    r'"(?:\\\r?\n|\\.|[^"\\\r\n])*"|'   # double-quoted — single-line
+    r"'(?:\\\r?\n|\\.|[^'\\\r\n])*'"    # single-quoted — single-line
 )
+# RR-N-04: the single-line alternations must not cross newlines. The
+# class [^'\\] admitted \n, so an apostrophe in a COMMENT paired with
+# an apostrophe LINES LATER (every consumer blanks strings BEFORE
+# comments — the deliberate ordering; comments arrive unshielded),
+# blanking whole code blocks between them — `// don't ...` through
+# `// caller's ...` erased the if-block's braces from _brace_delta's
+# view, and a Rust lifetime paired with a later comment's apostrophe
+# erased the parameter list. No supported language allows a RAW
+# newline inside a single-quoted/double-quoted literal (the triple
+# alternations are the multi-line forms), so line-bounding loses no
+# legitimate match — EXCEPT the C backslash-newline string splice
+# ("abc \<newline> def"), which the OLD class's \n admission covered;
+# the explicit \\\r?\n alternative (RR-N-04-REVIEW) restores it — the
+# crossing requires a backslash first, so the comment-apostrophe bug
+# cannot return through it. RESIDUAL (registered): two apostrophes on
+# ONE line still pair (Rust `'a, 'b`) — bounded to that line.
 # Rust raw strings: r"...", r#"..."#, r##"..."##, br#"..."#, rb#"..."#.
 # C++ raw strings: R"(...)", R"x(...)x", R"DELIM(...)DELIM" with optional
 # prefixes LR/u8R/uR/UR. The Rust closer is ``"`` + exactly N ``#`` matching the
