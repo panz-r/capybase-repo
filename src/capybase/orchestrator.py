@@ -204,6 +204,33 @@ def _file_retry_knees(n_units: int) -> int | None:
     return None  # use config default
 
 
+def _continue_made_progress(
+    head_now: str | None, prev_head: str | None,
+    pos_now: "tuple[int, int] | None", prev_pos: "tuple[int, int] | None",
+    in_progress: bool,
+) -> bool:
+    """The stuck-continue watchdog's progress predicate (RR-N-43).
+
+    HEAD movement is always progress. A rebase-position change is
+    progress (cython-2020's dropped-empty law: a dropped pick consumes
+    its slot WITHOUT moving HEAD — only an unmoved head AND an unmoved
+    position is wedged). None after a KNOWN position is progress-
+    UNKNOWN — tolerated for ONE step (the s27-67 transient read glitch,
+    mid-write state files). PERSISTENT None is NOT unbounded progress:
+    ``rebase_in_progress`` only checks the state DIRECTORY while
+    ``rebase_progress`` needs its counter FILES — a rebase-merge dir
+    present without msgnum/end disagrees forever, and the old
+    unconditional None-tolerance made _progressed always True, reset
+    _stuck_continues every iteration, and left the watchdog unable to
+    fire — an unbounded spin on ``git rebase --continue``. With prev
+    None and now None, only HEAD advancement counts."""
+    return bool(
+        head_now != prev_head
+        or (pos_now is not None and pos_now != prev_pos)
+        or (prev_pos is not None and pos_now is None and in_progress)
+    )
+
+
 def _normalize_for_convergence(text: str, language: str | None) -> str:
     """Normalize candidate text for CEGIS convergence detection (Issue 4).
 
@@ -18123,13 +18150,19 @@ class Orchestrator:
             # resolved to no-change, dropped one per iteration, and the old
             # head-only guard killed the healthy rebase at the third).
             _pos_now = self.git.rebase_progress()
-            # s27-67 review (4a): rebase_progress can transiently return None
-            # (mid-write state files). None while a rebase is still in
-            # progress is progress-UNKNOWN — count it as progress so a read
-            # glitch cannot escalate a healthy rebase.
-            _progressed = (_head_now != _prev_head) or (
-                _pos_now is None and self.git.rebase_in_progress()
-            ) or (_pos_now is not None and _pos_now != _prev_pos)
+            # s27-67 review (4a), corrected by RR-N-43: rebase_progress can
+            # transiently return None (mid-write state files) — None after a
+            # KNOWN position is progress-UNKNOWN, tolerated for one step so a
+            # read glitch cannot escalate a healthy rebase. But PERSISTENT
+            # None (the state dir present while its counter files are
+            # unreadable — rebase_in_progress and rebase_progress disagreeing
+            # forever) is not unbounded progress: with prev None and now None
+            # only HEAD advancement counts, else the old unconditional
+            # tolerance reset _stuck_continues every iteration and the
+            # watchdog could never fire.
+            _progressed = _continue_made_progress(
+                _head_now, _prev_head, _pos_now, _prev_pos,
+                self.git.rebase_in_progress())
             if cont.returncode != 0 and not _progressed:
                 _stuck_continues += 1
                 # s27-51 forensics: every wedged iteration must be visible —
