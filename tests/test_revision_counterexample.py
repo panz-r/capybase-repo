@@ -287,3 +287,61 @@ def test_a_qualified_occurrence_never_refutes_a_different_symbol():
     assert not _signal_names("error: 'Wrap::bar' is private", "Baz::bar")
     assert _signal_names("error: 'Wrap::bar' is private", "Wrap::bar")
     assert _signal_names("error: use of undeclared 'bar'", "Baz::bar")
+
+
+# ---------------------------------------------------------------------------
+# RR-N-17 — the partially-refuted strategy's adaptation must be RECOMPUTED
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n17_partial_survival_recomputes_the_adaptation():
+    """THE stale-prose shape: a coordinated strategy (2+ operations), one
+    correspondence refuted → PARTIAL survival. The kind was always
+    recomputed; the adaptation rode verbatim — the next repair round's
+    prompt still described the refuted operations. The revised
+    adaptation must name the survivors and the do-not-reintroduce set."""
+    g = _graph(
+        _cv("MOVED_TO", obj="Baz::bar"),
+        _cv("WRAPPED_BY", obj="Wrap::bar", path="src/wrap.cpp"),
+    )
+    strategy = _strategy_for(g)
+    assert len(strategy.operations) >= 2
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: 'Wrap::bar' is private within this context"],
+        implicated_identities=claims_for_strategy(strategy, g))
+    revised = revise_strategy(strategy, revise(g, cx))
+    assert len(revised.operations) < len(strategy.operations)  # partial
+    # NOT the stale verbatim narrative
+    assert revised.proposed_adaptation != strategy.proposed_adaptation
+    assert "REVISED after counterexample" in revised.proposed_adaptation
+    assert "DROPPED" in revised.proposed_adaptation
+    assert "Do NOT reintroduce" in revised.proposed_adaptation
+    assert "Wrap::bar" in revised.proposed_adaptation
+
+
+def test_rr_n17_unchanged_op_set_keeps_the_original_adaptation():
+    """The contract's other side: nothing dropped → the original
+    adaptation stands verbatim (a revision that refutes nothing the
+    strategy was built on must not rewrite its narrative)."""
+    g = _graph(_cv("MOVED_TO", obj="Baz::bar"))
+    strategy = _strategy_for(g)
+    assert strategy.operations
+    cx = Counterexample(
+        strategy_kind=strategy.kind,
+        failure_signals=["error: something unrelated"],
+        implicated_identities=[])
+    revised = revise_strategy(strategy, revise(g, cx))
+    assert revised.proposed_adaptation == strategy.proposed_adaptation
+
+
+def test_rr_n17_revision_sites_carry_the_symbol():
+    """Leg 2 wiring: the seat CACHE state carries the seed symbol, and
+    the retry hook's revise_strategy call scopes by it (RR-F-09's law —
+    the sibling sites pass it; these two dropped it)."""
+    import inspect
+    import capybase.investigation as inv
+    seat_src = inspect.getsource(inv.investigation_seat)
+    assert "brief=brief, symbol=symbol" in seat_src
+    revise_src = inspect.getsource(inv.investigation_seat_revise)
+    assert "symbol=state.symbol" in revise_src

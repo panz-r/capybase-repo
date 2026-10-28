@@ -1305,8 +1305,12 @@ def investigation_seat(unit, worktree_root: str,
         except Exception:  # noqa: BLE001 - telemetry never fatal
             pass
     if use_cache:
+        # RR-N-17: the seed symbol must ride the cached state — the
+        # retry hook's revise_strategy call scopes its evidence snapshot
+        # by it (RR-F-09's law; the sibling sites pass it, this one
+        # dropped it, and every revision snapshot ran unit-blind).
         cache[unit_id] = SeatState(graph=res.graph, strategy=strategy,
-                                   brief=brief)
+                                   brief=brief, symbol=symbol)
     return brief
 
 
@@ -1355,8 +1359,12 @@ def investigation_seat_revise(unit, failure_messages: list[str],
         attempt_no=state.revisions + 1,
         implicated_identities=implicated)
     revision = revise(state.graph, cx)
+    # RR-N-17: symbol= scopes the revision snapshot to THIS unit's
+    # hypotheses (RR-F-09's law — the sibling site passes it; without it
+    # every unit's claims dump into the revised brief).
     state.strategy = revise_strategy(state.strategy, revision,
-                                     graph=state.graph)
+                                     graph=state.graph,
+                                     symbol=state.symbol)
     state.brief = render_brief(state.strategy)
     state.revisions += 1
     if journal is not None:

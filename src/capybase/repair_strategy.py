@@ -397,12 +397,29 @@ def revise_strategy(strategy: RepairStrategy,
             {o.op for o in surviving_ops})
         if len(surviving_ops) == len(strategy.operations):
             kind = strategy.kind
-        elif len(families) == 1 and next(iter(families)) in _family_kind:
-            kind = _family_kind[next(iter(families))]
+            adaptation = strategy.proposed_adaptation
         else:
-            kind = STRATEGY_COORDINATED_LOCAL_REPAIR
+            if len(families) == 1 and next(iter(families)) in _family_kind:
+                kind = _family_kind[next(iter(families))]
+            else:
+                kind = STRATEGY_COORDINATED_LOCAL_REPAIR
+            # RR-N-17: PARTIAL survival — the original adaptation still
+            # describes the REFUTED operations, and its stale prose rode
+            # verbatim into every later repair round (the kind was
+            # recomputed but the narrative never was). Recompute from the
+            # survivors: what proceeds, and the do-not-reintroduce set.
+            dropped = len(strategy.operations) - len(surviving_ops)
+            adaptation = (
+                "Proposed adaptation (REVISED after counterexample): "
+                f"{dropped} of {len(strategy.operations)} planned "
+                "operation(s) were refuted by build evidence and DROPPED. "
+                "Proceeding with the surviving operation(s): "
+                + "; ".join(
+                    f"{o.op} at {o.repo_path}:{o.line} ({o.rationale})"
+                    for o in surviving_ops[:4])
+                + ". Do NOT reintroduce: "
+                + "; ".join(sorted(refuted_objects)) + ".")
         objective = strategy.objective
-        adaptation = strategy.proposed_adaptation
     for reentry in revision.successor_reentry:
         unresolveds.append({
             "predicate": "REINVESTIGATE",
