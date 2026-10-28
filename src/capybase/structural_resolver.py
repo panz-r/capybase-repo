@@ -3329,42 +3329,65 @@ def _try_convergent_addition_merge(base: str, current: str, replayed: str) -> st
     # convergence threshold to pass, but the function bodies diverge.)
     if _additions_have_same_name_conflict(cur_flat, rep_flat):
         return None
-    # Build the merge: walk base, at each anchor emit current's additions first,
-    # then any replayed additions not already emitted. Only SHARED lines (present
-    # in both sides' additions) are deduplicated across anchors — lines that
-    # repeat WITHIN one side's own additions (e.g. multiple break; statements in
-    # a switch) are legitimate repetitions and must NOT be collapsed.
-    emitted_shared: set[str] = set()
+    # Build the merge: walk base, at each anchor emit current's additions
+    # first, then replayed's additions not already covered. RR-N-40 — THE
+    # COVERAGE LAW: coverage is a Counter of CURRENT's copies PRE-COMPUTED
+    # over ALL of current's additions (interior and trailing anchors alike)
+    # BEFORE the walk — a streaming count is forward-only and would let
+    # replayed's copy of a shared line emit when current's copy sits at a
+    # LATER anchor, duplicating content the old global dedup kept single
+    # (up to whole duplicated blocks). Current's runs emit VERBATIM (a
+    # line repeating within one side's own additions — multiple break; in
+    # a switch — is a legitimate repetition, never collapsed), and a
+    # replayed line is suppressed only when a covered copy REMAINS
+    # (decrementing — the copy is consumed); replayed's own emissions never
+    # increase coverage, so the union is the multiset union — max(cur
+    # copies, rep copies) per line, in either anchor order. THE TEAR GUARD:
+    # when current's run at an anchor ends with a standalone block closer
+    # and replayed's first EMITTED line there is an indented interior
+    # fragment, appending it after the closed block is uncompilable —
+    # decline (the LLM owns the shape).
+    from collections import Counter as _Counter
+    _CLOSERS = frozenset({"}", "};", ")", "});", "]", "];"})
+
+    def _rep_emissions(run: list[str], coverage: "_Counter") -> list[str]:
+        """Replayed's lines minus the covered shared copies."""
+        emitted: list[str] = []
+        for ln in run:
+            if ln.strip() and ln in shared and coverage[ln] > 0:
+                coverage[ln] -= 1
+                continue
+            emitted.append(ln)
+        return emitted
+
+    def _torn(cur_run: list[str], rep_out: list[str]) -> bool:
+        cur_nb = [ln for ln in cur_run if ln.strip()]
+        rep_nb = [ln for ln in rep_out if ln.strip()]
+        return bool(
+            cur_nb and rep_nb
+            and cur_nb[-1].strip() in _CLOSERS
+            and rep_nb[0][:1] in (" ", "\t"))
+
+    coverage: _Counter = _Counter(
+        ln for run in cur_ins.values() for ln in run if ln.strip())
     out: list[str] = []
     for i, bl in enumerate(base_lines):
         if i in cur_ins:
             for ln in cur_ins[i]:
-                # Only deduplicate shared lines (in both sides) that were
-                # already emitted. Non-shared lines always pass through.
-                if ln.strip() and ln in shared and ln in emitted_shared:
-                    continue
                 out.append(ln)
-                if ln.strip() and ln in shared:
-                    emitted_shared.add(ln)
         if i in rep_ins:
-            for ln in rep_ins[i]:
-                if ln.strip() and ln in shared and ln in emitted_shared:
-                    continue
-                out.append(ln)
-                if ln.strip() and ln in shared:
-                    emitted_shared.add(ln)
+            rep_out = _rep_emissions(rep_ins[i], coverage)
+            if _torn(cur_ins.get(i, []), rep_out):
+                return None
+            out.extend(rep_out)
         out.append(bl)
-    # Trailing insertions.
-    for ln in cur_ins.get(len(base_lines), []):
-        if ln.strip() and ln in shared and ln in emitted_shared:
-            continue
-        out.append(ln)
-        if ln.strip() and ln in shared:
-            emitted_shared.add(ln)
-    for ln in rep_ins.get(len(base_lines), []):
-        if ln.strip() and ln in shared and ln in emitted_shared:
-            continue
-        out.append(ln)
+    # Trailing insertions — the same law.
+    out.extend(cur_ins.get(len(base_lines), []))
+    rep_out = _rep_emissions(
+        rep_ins.get(len(base_lines), []), coverage)
+    if _torn(cur_ins.get(len(base_lines), []), rep_out):
+        return None
+    out.extend(rep_out)
     return "\n".join(out)
 
 

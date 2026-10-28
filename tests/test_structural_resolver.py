@@ -1551,6 +1551,112 @@ def test_convergent_addition_merges_identical_signatures():
     assert result.count("void foo()") == 1
 
 
+def test_rr_n40_within_side_repetition_survives():
+    """RR-N-40 leg 1: the old global emitted_shared SET collapsed ANY
+    repeated shared line wherever it recurred — the second break; of
+    CURRENT'S OWN switch silently vanished (a fallthrough bug).
+    Current's runs now emit verbatim; replayed's shared copies are
+    suppressed only against current's emitted multiset."""
+    base = "int main() { return 0; }"
+    cur = (
+        "int main() { return 0; }\n"
+        "switch (x) {\n"
+        "    case 1:\n"
+        "        foo();\n"
+        "        break;\n"
+        "    case 2:\n"
+        "        bar();\n"
+        "        break;\n"
+        "}"
+    )
+    rep = (
+        "int main() { return 0; }\n"
+        "switch (x) {\n"
+        "    case 1:\n"
+        "        foo();\n"
+        "        break;\n"
+        "    case 2:\n"
+        "        bar();\n"
+        "        break;\n"
+        "}"
+    )
+    result = _try_convergent_addition_merge(base, cur, rep)
+    assert result is not None
+    # BOTH of current's break; survive (pre-fix the second collapsed)
+    assert result.count("break;") == 2, result
+    # the shared switch appears once (the dedup contract intact)
+    assert result.count("switch (x) {") == 1
+
+
+def test_rr_n40_multiset_union_when_replayed_repeats():
+    """The coverage law's union semantics: current carries one break;,
+    replayed two — the union is two copies (one covered by current,
+    one of replayed's own), never collapsed to one and never tripled."""
+    base = "int main() { return 0; }"
+    cur = "int main() { return 0; }\nfoo();\nbreak;"
+    rep = "int main() { return 0; }\nbreak;\nbreak;"
+    result = _try_convergent_addition_merge(base, cur, rep)
+    assert result is not None
+    assert result.count("break;") == 2, result
+
+
+def test_rr_n40_interior_fragment_after_closer_declines():
+    """RR-N-40 leg 2: with both sides adding switch blocks at one
+    anchor, the old walk emitted current's complete block (closer
+    included) and THEN replayed's uncovered interior lines —
+    'case 3:' landing after the closed '}' — uncompilable. The tear
+    guard declines the shape (the LLM owns it)."""
+    base = "int main() { return 0; }"
+    cur = (
+        "int main() { return 0; }\n"
+        "switch (x) {\n"
+        "    case 1:\n"
+        "        foo();\n"
+        "        break;\n"
+        "}"
+    )
+    rep = (
+        "int main() { return 0; }\n"
+        "switch (x) {\n"
+        "    case 1:\n"
+        "        foo();\n"
+        "        break;\n"
+        "    case 3:\n"
+        "        baz();\n"
+        "}"
+    )
+    result = _try_convergent_addition_merge(base, cur, rep)
+    assert result is None
+
+
+def test_rr_n40_review_cross_anchor_replayed_first_dedupes():
+    """RR-N-40 review correction: the cross-anchor dedup contract must hold
+    in BOTH anchor orders. The first cut's streaming Counter was
+    forward-only — when replayed's copy of a shared line walked BEFORE
+    current's copy (replayed at the interior anchor, current trailing),
+    coverage was still empty at replayed's anchor, both sides emitted, and
+    the shared lines DUPLICATED (the old global dedup kept them single —
+    this direction regressed on 8cee6b2). Coverage is now pre-computed
+    over ALL of current's additions before the walk: the multiset union
+    max(cur, rep) regardless of order."""
+    # Mirror of test_convergent_addition_merge_dedupes_cross_anchor_shared
+    # with the direction flipped: rep adds the shared lines EARLIER.
+    base = "int a;\nint b"
+    cur = "int a;\nint b\n#define SH1\n#define SH2\n#define CURX"
+    rep = "int a;\n#define SH1\n#define SH2\n#define REPX\nint b"
+    result = _try_convergent_addition_merge(base, cur, rep)
+    assert result is not None
+    assert result.count("#define SH1") == 1
+    assert result.count("#define SH2") == 1
+    assert result.count("#define CURX") == 1
+    assert result.count("#define REPX") == 1
+    # Both sides' unique additions land at their own anchors; the shared
+    # block keeps CURRENT'S copy (emitted at the trailing anchor), and
+    # replayed's earlier occurrence is the suppressed one.
+    assert result.index("#define REPX") < result.index("int b")
+    assert result.index("#define CURX") > result.index("int b")
+
+
 # ---------------------------------------------------------------------------
 # mechanical_reapply_merge: rewrite-vs-mechanical interleave (Fix 4)
 # ---------------------------------------------------------------------------
