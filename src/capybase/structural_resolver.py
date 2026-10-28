@@ -3072,23 +3072,32 @@ def _try_text_additive_union(unit, current: str, base: str, replayed: str) -> st
     # a bullet at the end — the blessed corpus's text-combine shape).
     cur_lines = current.split("\n")
     rep_lines = replayed.split("\n")
-    cur_set = {ln.strip() for ln in cur_lines if ln.strip()}
     out: list[str] = []
     rep_buffer: list[str] = []
     i = 0
     for rep_ln in rep_lines:
         key = rep_ln.strip()
-        if key and key in cur_set:
-            cur_adds: list[str] = []
-            while i < len(cur_lines) and cur_lines[i].strip() != key:
-                cur_adds.append(cur_lines[i])
-                i += 1
-            out.extend(cur_adds)
+        # RR-N-39: an anchor must exist AHEAD in current. The old
+        # static-set test (key in cur_set, built once before the
+        # loop) passed for a key whose only match was already
+        # consumed — a repeated '### Added' subheading or common
+        # bullet — and the advance loop then drained current to EOF
+        # (every remaining line emitted as an "addition"), silently
+        # DROPPED the anchor line itself (i == len → the append
+        # guard failed), and wedged the walk at EOF for the rest of
+        # the file. One scan finds the next match at/after i; no
+        # match buffers the line as replayed's own addition — the
+        # honest reading of a repeated anchor whose occurrence is
+        # already consumed.
+        match = next(
+            (k for k in range(i, len(cur_lines))
+             if cur_lines[k].strip() == key), None) if key else None
+        if match is not None:
+            out.extend(cur_lines[i:match])
             out.extend(rep_buffer)
             rep_buffer = []
-            if i < len(cur_lines):
-                out.append(cur_lines[i])
-                i += 1
+            out.append(cur_lines[match])
+            i = match + 1
         else:
             rep_buffer.append(rep_ln)
     tail = cur_lines[i:]

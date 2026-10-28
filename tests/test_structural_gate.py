@@ -94,6 +94,29 @@ def test_text_union_prepend_changelog_shape():
     assert "## Unreleased" in got and "## 1.51.1" in got and "## 1.51.2" in got
 
 
+def test_rr_n39_repeated_anchor_does_not_drain_or_drop():
+    """RR-N-39: the walk anchored on a STATIC set of current's lines
+    — a replayed key whose only match was already consumed (replayed
+    repeats the shared first line) passed the anchor test, the
+    advance loop drained current to EOF emitting everything as
+    "additions", the anchor line itself was SILENTLY DROPPED (i ==
+    len made the append guard fail), and the walk stayed wedged.
+    The anchor test now scans only AHEAD of the cursor; the repeated
+    line is buffered as replayed's own addition and every line
+    survives."""
+    base = "- old fix\n"
+    cur = "- old fix\n## 1.51.1\n- cur fix\n"
+    rep = "- old fix\n- extra note\n- old fix\n- rep fix\n"
+    got = _tadd("CHANGELOG.md", base, cur, rep)
+    assert got is not None
+    # every line survives — the repeated anchor included
+    assert got.count("- old fix") == 2, got
+    for ln in ("- extra note", "- rep fix", "## 1.51.1", "- cur fix"):
+        assert ln in got, got
+    # current's segment lands ahead of replayed's buffered run
+    assert got.index("- cur fix") < got.index("- extra note")
+
+
 def test_text_union_declines_code_files():
     got = _tadd("src/lib.rs", "fn a() {}\n", "fn a() {}\nfn b() {}\n",
                 "fn a() {}\nfn c() {}\n")
