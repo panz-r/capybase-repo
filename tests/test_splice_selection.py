@@ -317,3 +317,32 @@ def test_prompt_seals_previews_and_redacts_markers():
     ch2 = decompose_chunks("<<<<<<< HEAD\n", "gamma\n")
     p2 = build_splice_prompt("C", "R", ch2)
     assert "(preview redacted" in p2
+
+
+def test_rr_n54_brace_preamble_does_not_kill_the_parse():
+    """RR-N-54: the old r"\\{.*\\}" (DOTALL) matched from the FIRST
+    "{" to the LAST "}" — one all-encompassing match, so any brace in
+    the reasoning preamble wrapped prose into the span, json.loads
+    failed, and the unit latched to whole-file generation. The
+    candidate cascade (fenced block, then balanced objects last-first,
+    gated on the order key) finds the answer regardless."""
+    ch = _chunks()
+    # a brace-named identifier in the preamble
+    t1 = ('The block {block_a} should come first.\n'
+          '{"order": ["R1", "A1", "A2"], "glue": []}')
+    order, glue = parse_splice_answer(t1, ch)
+    assert order == ["R1", "A1", "A2"] and glue == []
+    # a code snippet in the preamble
+    t2 = ('if (x) { return; } is wrong here.\n'
+          '{"order": ["R1", "A1", "A2"]}')
+    assert parse_splice_answer(t2, ch)[0] == ["R1", "A1", "A2"]
+    # a balanced NON-ORDER dict in the preamble falls through (the
+    # order-key gate) — the real answer still wins
+    t3 = 'Example: {"example": 1}\n{"order": ["R1", "A1", "A2"]}'
+    assert parse_splice_answer(t3, ch)[0] == ["R1", "A1", "A2"]
+    # a fenced JSON answer
+    t4 = 'Reasoning:\n```json\n{"order": ["R1", "A1", "A2"]}\n```'
+    assert parse_splice_answer(t4, ch)[0] == ["R1", "A1", "A2"]
+    # the strict contract holds: garbage and bad ids still None
+    assert parse_splice_answer("no json here at all", ch) is None
+    assert parse_splice_answer('{"order": ["X1"]}', ch) is None

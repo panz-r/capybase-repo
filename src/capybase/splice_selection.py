@@ -16,7 +16,6 @@ materialization. Any protocol violation latches the unit to normal generation
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 PROMPT_SPLICE_SELECTION = "PROMPT_SPLICE#v1"
@@ -159,15 +158,33 @@ def parse_splice_answer(
     """
     if not text or not text.strip():
         return None
-    # The answer follows a short reasoning preamble; take the last {...} block.
-    m = None
-    for m in re.finditer(r"\{.*\}", text or "", re.DOTALL):
-        pass
-    if m is None:
-        return None
-    try:
-        obj = json.loads(m.group(0))
-    except json.JSONDecodeError:
+    # The answer follows a short reasoning preamble; take the JSON
+    # object. RR-N-54 — THE GREEDY SPAN: the old r"\{.*\}" (DOTALL)
+    # matched from the FIRST "{" to the LAST "}" — one all-encompassing
+    # match, so ANY brace in the preamble ({block_a}, a code snippet,
+    # an example dict) wrapped prose into the span, json.loads failed,
+    # and the unit latched to whole-file generation. The candidate
+    # cascade (the established parsers.py pattern): the last FENCED
+    # block first, then every top-level BALANCED {...} last-first
+    # (string-aware — braces inside JSON string values don't break
+    # scanning); the first candidate that parses to a dict CARRYING
+    # the order key wins — a balanced non-order dict in the preamble
+    # falls through, the answer still found.
+    from capybase.adapters.parsers import (
+        _extract_fenced, _find_balanced_objects)
+    fenced = _extract_fenced(text)
+    candidates = [fenced] if fenced is not None else []
+    candidates.extend(reversed(_find_balanced_objects(text)))
+    obj = None
+    for cand in candidates:
+        try:
+            parsed = json.loads(cand)
+            if isinstance(parsed, dict) and _ORDER_KEY in parsed:
+                obj = parsed
+                break
+        except json.JSONDecodeError:
+            continue
+    if obj is None:
         return None
     if not isinstance(obj, dict):
         return None
