@@ -133,3 +133,57 @@ def test_shadow_compare_records_divergences():
     assert len(divs) == 1
     assert divs[0].old_status == "applied"
     assert divs[0].new_status == "not_applicable"
+
+
+# ---------------------------------------------------------------------------
+# RR-N-47: the running→original boundary — a prior edit's replaced region
+# ends at pe + cum + DELTA in running coordinates. The old test
+# (pos >= pe + cum) omitted delta: positions after a DELETION's shrunken
+# region mapped unshifted (corrupting the transaction record), and
+# INTERIOR positions of an insertion shifted below the insertion point.
+# ---------------------------------------------------------------------------
+
+def test_rr_n47_position_after_deletion_maps_past_deleted_span():
+    """THE deletion discriminator: a 100-char deletion at original
+    [100, 200) ends at running offset 100 — pos=150 in running text is
+    BEYOND the shrunken region (originally 250). The old test compared
+    against 200 + 0, broke with cum unaccumulated, and returned 150
+    (verified by probing the old formula pre-fix)."""
+    from capybase.keyed_collection import _running_to_original
+    assert _running_to_original(150, [(100, 200, -100)]) == 250
+
+
+def test_rr_n47_interior_position_of_insertion_does_not_shift():
+    """A 100-char insertion at original 100 occupies [100, 200) in
+    running text — pos=150 is INSIDE the inserted block, which did not
+    exist in the original: it does not shift (the old test shifted it
+    to 50, BELOW the insertion point — the wrong direction)."""
+    from capybase.keyed_collection import _running_to_original
+    assert _running_to_original(150, [(100, 100, 100)]) == 150
+
+
+def test_rr_n47_boundary_position_at_region_end_shifts():
+    """pos == run_end (exactly at the insertion's running end — where
+    codec-anchored positions land: before a moved closer) shifts — old
+    and new agree here; this pins the boundary itself against
+    over-correction in either direction."""
+    from capybase.keyed_collection import _running_to_original
+    assert _running_to_original(200, [(100, 100, 100)]) == 100
+    assert _running_to_original(250, [(100, 100, 100)]) == 150
+
+
+def test_rr_n47_ascending_insertions_accumulate():
+    """The RR-F-34 reduction: ascending insert-only sequences (every
+    current Tier-A codec shape) behave exactly as the old arithmetic —
+    positions above all prior insertions accumulate the shifts; a
+    position BETWEEN two insertions accumulates only the lower one."""
+    from capybase.keyed_collection import _running_to_original
+    edits = [(100, 100, 10), (300, 300, 20)]
+    assert _running_to_original(500, edits) == 470
+    # running 350 sits ABOVE insert-2's region (it ends at running
+    # 330 = 300 + 10 + 20): both shifts apply
+    assert _running_to_original(350, edits) == 320
+    # running 200 sits BETWEEN insert-1 (ends at 110) and insert-2
+    # (starts at 310): only the first shift applies
+    assert _running_to_original(200, edits) == 190
+    assert _running_to_original(50, edits) == 50

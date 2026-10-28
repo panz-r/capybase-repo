@@ -67,6 +67,31 @@ class CollectionCodec(Protocol):
         ...
 
 
+def _running_to_original(
+    pos: int, prior_edits: "list[tuple[int, int, int]]",
+) -> int:
+    """Map a RUNNING-text character offset back to original coordinates
+    (RR-N-47, correcting RR-F-34's boundary). A prior edit with original
+    span ``[ps, pe)`` and delta occupies ``[ps + cum, pe + cum + delta)``
+    in running coordinates — its end is ``pe + cum + DELTA``, not
+    ``pe + cum``. Only positions at/after that end shift (the position
+    sits beyond the replaced region); an INTERIOR position does not
+    shift, and — the deletion leg — a position after a deletion's
+    shrunken region maps past the deleted original span (the old test
+    broke early with cum unaccumulated and returned the unshifted
+    offset, corrupting the transaction record). Ascending insert-only
+    sequences reduce to the old arithmetic exactly (the boundary case
+    pos == run_end shifts under both)."""
+    cum = 0
+    for ps, pe, delta in sorted(prior_edits):
+        run_end = pe + cum + delta
+        if pos >= run_end:
+            cum += delta
+        else:
+            break
+    return pos - cum
+
+
 @dataclass
 class ShadowDivergence:
     """One old-vs-new divergence found during shadow execution."""
@@ -171,19 +196,14 @@ def merge_keyed_collection(
         # spliced the wrong site). The mapping below walks the prior
         # edits' ORIGINAL-coordinate spans: only edits entirely below a
         # position shift it (ascending orders reduce to the old scalar
-        # exactly). try_edit still fires exactly once per item — codecs
+        # exactly). RR-N-47 corrects the boundary test: a prior edit's
+        # replaced region ends at pe + cum + DELTA in running
+        # coordinates — interior positions never shift, and positions
+        # after a deletion map past the deleted span. try_edit still
+        # fires exactly once per item — codecs
         # are STATEFUL (the import codec accumulates closed paths), so a
         # dry-run position probe would double-count.
         prior_edits: list[tuple[int, int, int]] = []  # (orig_start, orig_end, delta)
-
-        def _run_to_orig(pos: int) -> int:
-            cum = 0
-            for ps, pe, delta in sorted(prior_edits):
-                if pos >= pe + cum:
-                    cum += delta
-                else:
-                    break
-            return pos - cum
 
         edits: list[TextEdit] = []
         closed: list[str] = []
@@ -195,7 +215,8 @@ def merge_keyed_collection(
                 unresolved.append(item.strip()[:60])
                 continue
             start, end, replacement = result
-            s0, e0 = _run_to_orig(start), _run_to_orig(end)
+            s0, e0 = _running_to_original(start, prior_edits), \
+                _running_to_original(end, prior_edits)
             # Record the edit against the ORIGINAL text coordinates.
             edits.append(TextEdit(
                 span=SourceSpan(s0, e0),
