@@ -212,7 +212,7 @@ def _continue_made_progress(
     """The stuck-continue watchdog's progress predicate (RR-N-43).
 
     HEAD movement is always progress. A rebase-position change is
-    progress (cython-2020's dropped-empty law: a dropped pick consumes
+    progress (cython-0020's dropped-empty law: a dropped pick consumes
     its slot WITHOUT moving HEAD — only an unmoved head AND an unmoved
     position is wedged). None after a KNOWN position is progress-
     UNKNOWN — tolerated for ONE step (the s27-67 transient read glitch,
