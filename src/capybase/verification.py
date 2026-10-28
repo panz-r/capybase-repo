@@ -5414,13 +5414,45 @@ class AstPreservationValidator:
         # digest. Compare the full top-level identity sequence (kind:name) of
         # the blanked worktree vs the spliced result so an injected top-level
         # def/class/struct is caught regardless of where its lines fall.
+        # RR-N-42 — THE TWO-ORIENTATION ALLOWANCE: the blanked baseline keeps
+        # only the FIRST side (current) live, so exact sequence equality
+        # hard-rejected any resolution adopting the REPLAYED side's top-level
+        # entity, dropping current's, or merging both — legitimate choices all
+        # (a side must be judged in place: parsed standalone, a body-level
+        # side fragment is an IndentationError). The allowance is the OTHER
+        # orientation of the same file — the replayed side spliced into the
+        # span — with the allowed count per identity the elementwise MAX of
+        # the two orientations: outside and sibling-block entities count
+        # identically in both, in-block identities are allowed up to
+        # max(cur copies, rep copies). An INJECTED identity (in neither
+        # orientation) or a DUPLICATE beyond the max is still caught; when
+        # the replayed orientation does not parse, the old exact-equality
+        # check stands (the loosening only applies when it can be judged).
         if preserved:
             base_ids = _top_level_identities(
                 _blank_markers(unit.original_worktree_text, lang), lang
             )
             after_ids = _top_level_identities(spliced, lang)
-            if base_ids is not None and after_ids is not None and base_ids != after_ids:
-                preserved = False
+            if base_ids is not None and after_ids is not None:
+                alt_ids = _top_level_identities(
+                    _blank_markers(
+                        splice_resolution(
+                            unit.original_worktree_text, unit.marker_span,
+                            unit.replayed.text),
+                        lang),
+                    lang,
+                )
+                if alt_ids is None:
+                    if base_ids != after_ids:
+                        preserved = False
+                else:
+                    from collections import Counter
+                    base_counts = Counter(base_ids.split())
+                    alt_counts = Counter(alt_ids.split())
+                    after_counts = Counter(after_ids.split())
+                    if any(n > max(base_counts[t], alt_counts[t])
+                           for t, n in after_counts.items()):
+                        preserved = False
         return VerificationCheckResult(
             name=self.name,
             passed=preserved,

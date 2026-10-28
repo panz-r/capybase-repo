@@ -1246,6 +1246,80 @@ def test_r41_ast_preservation_no_stale_span_on_line_shift():
 
 
 # ---------------------------------------------------------------------------
+# RR-N-42 — the injection guard's two-orientation allowance: the blanked
+# baseline keeps only the FIRST side (current) live, so exact sequence
+# equality hard-rejected resolutions adopting the REPLAYED side's
+# top-level entity, dropping current's, or merging both. The allowed
+# count per identity is the elementwise max over both orientations of
+# the file; injections and duplicates are still caught.
+# ---------------------------------------------------------------------------
+
+def _rr_n42_ctx(resolved):
+    """A top-level conflict block: current adds cur_fn, replayed adds
+    rep_fn, both sides' functions absent from base. Returns the verified
+    result for the given resolution text."""
+    from capybase.adapters import structural as S
+    from capybase.verification import (
+        _blank_markers, VerificationContext, AstPreservationValidator)
+    worktree = (
+        "def greet():\n    return 'hi'\n\n"
+        "<<<<<<< H\ndef cur_fn():\n    return 1\n"
+        "=======\ndef rep_fn():\n    return 2\n>>>>>>> b\n"
+        "\ndef farewell():\n    return 'bye'\n"
+    )
+    base = "def greet():\n    return 'hi'\n\ndef farewell():\n    return 'bye'\n"
+    unit = _unit(base, "def cur_fn():\n    return 1",
+                 "def rep_fn():\n    return 2", worktree, span=(3, 9))
+    unit.structural_metadata["ast_fingerprint_base_outside"] = \
+        S.fingerprint_region(_blank_markers(worktree, "python"), "python", (3, 9))[0]
+    ctx = VerificationContext(unit=unit, candidate=_candidate(resolved),
+                              config=ValidationConfig())
+    return AstPreservationValidator().verify(ctx)
+
+
+def test_rr_n42_adopting_replayed_top_level_entity_passes():
+    """The report's discriminator: the resolution adopts the replayed
+    side's new top-level function (drops current's). The blanked
+    baseline carries only current's entities, so exact sequence
+    equality read the adoption as a structural change and hard-failed
+    with 'AST structure outside the conflict block changed after splice'
+    — a false rejection of a valid resolution."""
+    result = _rr_n42_ctx("def rep_fn():\n    return 2")
+    assert result.passed, result.message
+    assert result.features.get("ast_preserved") is True
+
+
+def test_rr_n42_merging_both_sides_top_level_entities_passes():
+    """The leg the report didn't name: a resolution keeping BOTH sides'
+    added functions (a reasonable merge) also mismatched the exact
+    sequence — extra identity plus reorder — and was hard-rejected."""
+    result = _rr_n42_ctx(
+        "def cur_fn():\n    return 1\n\ndef rep_fn():\n    return 2")
+    assert result.passed, result.message
+    assert result.features.get("ast_preserved") is True
+
+
+def test_rr_n42_injected_identity_still_caught_with_sides_present():
+    """The loosening must not gut the guard: an extra top-level function
+    in NEITHER orientation (the true injection the guard exists for) is
+    still rejected alongside a legitimately adopted replayed entity."""
+    result = _rr_n42_ctx("def rep_fn():\n    return 2\n\ndef ghost():\n    pass")
+    assert not result.passed
+    assert result.features.get("ast_preserved") is False
+
+
+def test_rr_n42_duplicate_beyond_orientation_max_still_caught():
+    """The elementwise-max law preserves the old exact-equality catch of
+    DUPLICATES: a resolution duplicating the outside greet (identity
+    allowed once in both orientations) exceeds the allowance and is
+    rejected — python would silently shadow, so this must stay caught."""
+    result = _rr_n42_ctx(
+        "def rep_fn():\n    return 2\n\ndef greet():\n    return 'hi'")
+    assert not result.passed
+    assert result.features.get("ast_preserved") is False
+
+
+# ---------------------------------------------------------------------------
 # Round 42 — NonEmptyResolutionValidator accepts valid deletions
 # ---------------------------------------------------------------------------
 
