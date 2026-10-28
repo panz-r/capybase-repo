@@ -378,3 +378,45 @@ def test_fnptr_typedef_name_shared_helper_semantics():
     # always pass (token, raw_index) tuples.
     assert _fnptr_typedef_name(toks, list(toks)) is None
     assert _fnptr_typedef_name(toks, []) is None
+
+
+# ---------------------------------------------------------------------------
+# RR-N-37: the CRLF line-continuation stripper
+# ---------------------------------------------------------------------------
+
+_CRLF_MACRO = (
+    "#define SAFE_BLOCK(x) \\\n"
+    "    do { \\\n"
+    "        (x) += 1; \\\n"
+    "    } while (0)\n"
+    "\n"
+    "int later_fn(void) {\n"
+    "    return 2;\n"
+    "}\n"
+)
+
+
+def test_rr_n37_crlf_multiline_macro_does_not_wedge_depth():
+    """RR-N-37: the continuation stripper's \\\n regex could not match
+    CRLF's \\\r\\n — the multi-line macro's braces leaked into the
+    top-level stream, brace_depth wedged > 0, and every declaration
+    AFTER the macro silently vanished from the skeleton."""
+    crlf = _CRLF_MACRO.replace("\n", "\r\n")
+    sk = extract_skeleton(crlf)
+    assert sk.functions == ["later_fn(void)"], sk.functions
+    assert any("SAFE_BLOCK" in m for m in sk.macros)
+
+
+def test_rr_n37_lf_regression_unchanged():
+    """The identical file with LF endings — unchanged behavior (the
+    stripper's original convention)."""
+    sk = extract_skeleton(_CRLF_MACRO)
+    assert sk.functions == ["later_fn(void)"], sk.functions
+    assert any("SAFE_BLOCK" in m for m in sk.macros)
+
+
+def test_rr_n37_bare_cr_convention():
+    """The third newline convention (bare \\r) joins the same way."""
+    cr = _CRLF_MACRO.replace("\n", "\r")
+    sk = extract_skeleton(cr)
+    assert sk.functions == ["later_fn(void)"], sk.functions

@@ -300,3 +300,22 @@ def test_render_truncates_at_token_budget():
     out = sk.render(max_tokens=60)
     assert "File skeleton" in out
     assert len(out) < 60 * 4 + 80
+
+
+def test_rr_n37_crlf_macro_shared_tokenizer():
+    """RR-N-37's shared-tokenizer leg: cpp_skeleton imports
+    c_skeleton's _tokenize, so the CRLF continuation fix covers C++
+    too — a multi-line macro ahead of a real function must not wedge
+    brace_depth and bury the function."""
+    src = (
+        "#define SAFE_BLOCK(x) \\\r\n"
+        "    do { \\\r\n"
+        "        (x) += 1; \\\r\n"
+        "    } while (0)\r\n"
+        "\r\n"
+        "int cpp_later_fn(void) {\r\n"
+        "    return 2;\r\n"
+        "}\r\n"
+    )
+    sk = extract_skeleton(src)
+    assert "cpp_later_fn" in sk.render(max_tokens=400)

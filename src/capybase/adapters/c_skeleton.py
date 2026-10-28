@@ -61,9 +61,17 @@ def _tokenize(text: str) -> list[_Token]:
     (replaced with a placeholder so their content doesn't affect depth
     tracking). Preprocessor lines are emitted as single ``pp_line`` tokens.
     """
+    # RR-N-37: normalize newline conventions at entry — the tokenizer's
+    # line-oriented regexes (pp_line, comments) are \n-based, so a bare-\r
+    # file would match ``#[^\n]*`` to EOF and a CRLF continuation's \r
+    # sat between the backslash and the \n the old stripper required:
+    # multi-line macros leaked their braces into the top-level stream,
+    # brace_depth wedged > 0, and every subsequent declaration silently
+    # vanished from the skeleton.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     # Join line continuations: replace ``\<newline>`` with a space so a
     # multi-line #define or statement becomes one logical line.
-    text = re.sub(r"\\\n", " ", text)
+    text = re.sub(r"\\(?:\r\n|\n|\r)", " ", text)
     tokens: list[_Token] = []
     pos = 0
     while pos < len(text):
