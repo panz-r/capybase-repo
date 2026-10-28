@@ -97,6 +97,37 @@ def test_close_with_evidence_tears_down_clean(tmp_path):
     assert "focal pick" in j.events()[-1].detail
 
 
+def test_rr_n50_locked_worktree_failure_does_not_leak(tmp_path):
+    """RR-N-50: when `git worktree remove --force` FAILS, the old
+    fallback only pruned admin metadata — and prune clears the admin
+    entry only once the directory is GONE from disk, so the worktree
+    AND its parent session dir leaked in /tmp (the report dict also
+    said worktree_removed: False while the directory sat there).
+    A LOCKED worktree makes the removal genuinely fail (single
+    --force refuses locked worktrees — a real failure mode, no
+    monkeypatching). history.py's law applies: always rmtree the
+    path last; the parent cleanup and the report gate on DISK
+    TRUTH."""
+    repo = _repo(tmp_path)
+    seen = []
+    j = BridgedSpeculationJournal("sess", seen.append)
+    b = open_speculative_branch(repo, j, _origin(repo),
+                                tmp_path / "spec")
+    # make git's removal genuinely fail
+    _git(repo, "worktree", "lock", str(b.worktree))
+    parent = Path(b.worktree).parent
+    report = close_speculative_branch(repo, j, b)
+    # the directory is GONE from disk (pre-fix: leaked)
+    assert not Path(b.worktree).exists()
+    # the parent session scratch is pruned too (pre-fix: gated on
+    # git's returncode, skipped on failure)
+    assert not parent.exists()
+    # the report tells the DISK truth (pre-fix: False while the
+    # directory sat there)
+    assert report["worktree_removed"] is True
+    assert report["ref_deleted"] is True
+
+
 def test_close_discarded_charges_even_when_discarded(tmp_path):
     """M13-12's law: a discarded branch's REAL consumption never
     vanishes from the ledger."""

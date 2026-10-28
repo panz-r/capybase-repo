@@ -128,6 +128,14 @@ def close_speculative_branch(repo, spec_journal, branch, *,
             resources=branch.charges)
     wt_rm = _git(repo, "worktree", "remove", "--force",
                  str(branch.worktree))
+    # RR-N-50 — history.py's law (libuv-0020's ENOSPC run left 288
+    # capybase-futureprobe-* dirs behind: the registration went, the
+    # directory stayed): a failed or partially-failed `git worktree
+    # remove` must not leak the directory. ALWAYS rmtree the path (a
+    # no-op when git succeeded), THEN prune — prune only clears the
+    # admin entry once the directory is gone from disk.
+    import shutil
+    shutil.rmtree(branch.worktree, ignore_errors=True)
     if wt_rm.returncode != 0:
         # the belt: a stale ADMIN entry (its directory already
         # gone) is exactly what prune exists for
@@ -141,13 +149,15 @@ def close_speculative_branch(repo, spec_journal, branch, *,
         ref_rm = subprocess.CompletedProcess(args=(), returncode=0)
     else:
         ref_rm = _git(repo, "update-ref", "-d", branch.ref)
-    if wt_rm.returncode == 0:
+    if not Path(branch.worktree).exists():
         # the worktree's now-empty parent is session scratch —
-        # prune it so the session root does not accumulate
+        # prune it so the session root does not accumulate (gated
+        # on DISK TRUTH: post-fallback the directory may be gone
+        # via rmtree even when git's remove failed)
         try:
             Path(branch.worktree).parent.rmdir()
         except OSError:
             pass
-    return {"worktree_removed": wt_rm.returncode == 0,
+    return {"worktree_removed": not Path(branch.worktree).exists(),
             "ref_deleted": ref_rm.returncode == 0,
             "ref_kept": keep_ref}
