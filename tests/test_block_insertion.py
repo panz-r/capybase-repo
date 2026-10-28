@@ -164,3 +164,97 @@ class TestProposeBlockInsertion:
     def test_none_obligations(self):
         r = propose_block_insertion("fn main(){}", None)
         assert r.status == STATUS_NOT_APPLICABLE
+
+
+# ---------------------------------------------------------------------------
+# RR-N-58 — internal blanks/comments are TRANSPARENT gaps (a code line
+# still splits); anchors bind to the nearest NON-BLANK line; the
+# candidate search handles start-of-hunk blocks (after-anchor only) and
+# binds BOTH-anchor matches by NEAREST PAIR, not first occurrence.
+# ---------------------------------------------------------------------------
+
+class TestRrN58:
+
+    def test_internal_blank_line_is_transparent(self):
+        """An other-side block with idiomatic internal spacing showed a
+        [True, False, True] matching pattern and was falsely read as a
+        SPLIT block (AMBIGUOUS). Blank gaps are transparent."""
+        resolved = "let a = 1;\nlet c = 3;\n"
+        other = ("let a = 1;\nlet b = 2;\n\nlet extra = 99;\n"
+                 "let c = 3;\n")
+        r = propose_block_insertion(
+            resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
+            base_text=resolved, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert r.text.index("let a") < r.text.index("let b") \
+            < r.text.index("let extra") < r.text.index("let c")
+
+    def test_internal_comment_is_transparent(self):
+        """An internal comment line likewise (comment-channel lines are
+        transparent gaps)."""
+        resolved = "let a = 1;\nlet c = 3;\n"
+        other = ("let a = 1;\nlet b = 2;\n// note\nlet extra = 99;\n"
+                 "let c = 3;\n")
+        r = propose_block_insertion(
+            resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
+            base_text=resolved, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+
+    def test_block_at_start_of_other_side_inserts_at_top(self):
+        """A start-of-hunk block has NO before-anchor — the old search
+        had zero handling for the empty before_anchor and every such
+        block was systematically AMBIGUOUS. The after-anchor binds and
+        the block lands BEFORE it (here: the very top)."""
+        resolved = "use x;\n"
+        other = "let b = 2;\nlet extra = 99;\nuse x;\n"
+        r = propose_block_insertion(
+            resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
+            base_text=resolved, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert r.text.splitlines()[0] == "let b = 2;"
+        assert r.text.splitlines()[-1] == "use x;"
+
+    def test_blank_preceding_block_anchors_on_nearest_nonblank(self):
+        """A blank line above the block produced an empty before_anchor
+        (AMBIGUOUS); the anchor now walks up to the nearest surviving
+        non-blank line."""
+        resolved = "let a = 1;\nlet c = 3;\n"
+        other = ("let a = 1;\n\nlet b = 2;\nlet extra = 99;\n"
+                 "let c = 3;\n")
+        r = propose_block_insertion(
+            resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
+            base_text=resolved, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert r.text.index("let a") < r.text.index("let b")
+
+    def test_repeated_before_anchor_binds_nearest_pair(self):
+        """The drift leg: a repeated ``}`` closer with the after-anchor
+        far below — the old first-occurrence-plus-anywhere-after search
+        inserted after the FIRST closer (before fn b — the wrong
+        scope); nearest-pair binding puts the block directly before
+        fn tail, matching the other side's structure."""
+        cand = ("fn a() {\n    let x;\n}\n\n"
+                "fn b() {\n    let z;\n}\n\n"
+                "fn tail() {\n    let y;\n}\n")
+        other = ("fn a() {\n    let x;\n}\n"
+                 "    BLOCK1;\n\n"
+                 "fn tail() {\n    let y;\n}\n")
+        r = propose_block_insertion(
+            cand, [_add_ob("    BLOCK1;")],
+            base_text=cand, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        lines = r.text.splitlines()
+        i = lines.index("    BLOCK1;")
+        after = next(l for l in lines[i:] if l.startswith("fn "))
+        assert after == "fn tail() {", lines[i - 2:i + 3]
+
+    def test_code_line_between_matches_still_splits(self):
+        """The controlling control: a gap carrying a CODE line still
+        splits the block (the split-block law unchanged)."""
+        resolved = "let a = 1;\nlet c = 3;\n"
+        other = ("let a = 1;\nlet b = 2;\nlet z = 9;\nlet extra = 99;\n"
+                 "let c = 3;\n")
+        r = propose_block_insertion(
+            resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
+            base_text=resolved, other_side_text=other)
+        assert r.status == STATUS_AMBIGUOUS

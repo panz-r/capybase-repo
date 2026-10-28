@@ -140,9 +140,12 @@ def propose_block_insertion(
                              "after_hash": before_hash},
             )
 
-        # The anchor lines: the line before and after the block in the other side.
-        before_anchor = other_lines[block_start - 1].strip() if block_start > 0 else ""
-        after_anchor = other_lines[block_end + 1].strip() if block_end + 1 < len(other_lines) else ""
+        # The anchor lines: the nearest NON-BLANK line before and after
+        # the block in the other side (RR-N-58: a start-of-hunk block
+        # or one preceded/followed by blank lines anchors on the
+        # nearest surviving line, not on "").
+        before_anchor = _nearest_nonblank(other_lines, block_start - 1, -1)
+        after_anchor = _nearest_nonblank(other_lines, block_end + 1, +1)
 
         if not before_anchor and not after_anchor:
             return ImportUnionResult(
@@ -153,41 +156,75 @@ def propose_block_insertion(
             )
 
         # --- Find the insertion point in the candidate. ---
-        # The candidate must have BOTH anchor lines (normalized), and they must
-        # appear in the right order (before_anchor before after_anchor).
+        # RR-N-58 — three cases:
+        # - BOTH anchors: NEAREST-PAIR binding — the before-occurrence
+        #   whose nearest following after-occurrence is closest wins.
+        #   The old first-occurrence-plus-anywhere-after search bound a
+        #   common ``}`` at the top of the file to an after-anchor far
+        #   below, transplanting into the WRONG scope. (Not strict
+        #   adjacency: the candidate may legitimately retain a subset
+        #   of the block between the anchors — those lines were
+        #   filtered idempotent.)
+        # - before only: proceed on a UNIQUE occurrence — multiplicity
+        #   with no after-anchor to disambiguate declines (the honest
+        #   fix for the first-``}`` drift).
+        # - after only: insert BEFORE the (unique) after-anchor — the
+        #   old search had zero handling for an empty before_anchor
+        #   (start-of-hunk blocks were systematically AMBIGUOUS).
         candidate_lines_list = resolved_text.splitlines(keepends=True)
         before_norm = _normalize(before_anchor)
         after_norm = _normalize(after_anchor)
 
         insert_after_idx = None
-        for i, cl in enumerate(candidate_lines_list):
-            if before_anchor and _normalize(cl) == before_norm:
-                # Found the before-anchor. The block goes after this line.
-                # Check that the after-anchor appears later (confirming position).
-                if after_anchor:
-                    found_after = any(
-                        _normalize(candidate_lines_list[j]) == after_norm
-                        for j in range(i + 1, len(candidate_lines_list))
-                    )
-                    if not found_after:
-                        continue  # before-anchor found but no after-anchor after it
-                insert_after_idx = i
-                break
-
-        if insert_after_idx is None:
-            return ImportUnionResult(
-                status=STATUS_AMBIGUOUS, text=resolved_text,
-                certificate={"reason": "anchor lines not found in candidate (position unclear)",
-                             "before_hash": before_hash,
-                             "after_hash": before_hash},
-            )
+        if before_anchor and after_anchor:
+            best = None
+            for i, cl in enumerate(candidate_lines_list):
+                if _normalize(cl) != before_norm:
+                    continue
+                for j in range(i + 1, len(candidate_lines_list)):
+                    if _normalize(candidate_lines_list[j]) == after_norm:
+                        if best is None or (j - i) < (best[1] - best[0]):
+                            best = (i, j)
+                        break
+            if best is None:
+                return ImportUnionResult(
+                    status=STATUS_AMBIGUOUS, text=resolved_text,
+                    certificate={"reason": "anchor lines not found in "
+                                 "candidate (position unclear)",
+                                 "before_hash": before_hash,
+                                 "after_hash": before_hash},
+                )
+            insert_after_idx = best[0]
+        elif before_anchor:
+            occ = [i for i, cl in enumerate(candidate_lines_list)
+                   if _normalize(cl) == before_norm]
+            if len(occ) != 1:
+                return ImportUnionResult(
+                    status=STATUS_AMBIGUOUS, text=resolved_text,
+                    certificate={"reason": "before-anchor not unique and "
+                                 "no after-anchor to disambiguate",
+                                 "before_hash": before_hash,
+                                 "after_hash": before_hash},
+                )
+            insert_after_idx = occ[0]
+        else:  # after_anchor only
+            occ = [j for j, cl in enumerate(candidate_lines_list)
+                   if _normalize(cl) == after_norm]
+            if len(occ) != 1:
+                return ImportUnionResult(
+                    status=STATUS_AMBIGUOUS, text=resolved_text,
+                    certificate={"reason": "after-anchor not unique and "
+                                 "no before-anchor to disambiguate",
+                                 "before_hash": before_hash,
+                                 "after_hash": before_hash},
+                )
+            # insert BEFORE the after-anchor; -1 means the very top
+            insert_after_idx = occ[0] - 1
 
         # --- Build the edited text: insert the block after insert_after_idx. ---
-        block_text = "\n".join(fresh_lines)
-        # Detect the line ending of the anchor line to match it.
-        anchor_line = candidate_lines_list[insert_after_idx]
-        ending = "\n" if anchor_line.endswith("\n") else ""
-        # The block lines, with matching line endings.
+        # (RR-N-58-REVIEW: block_text/anchor_line/ending were dead —
+        # block_with_endings unconditionally newline-joins, and nothing
+        # read the anchor-line ending; the whole block removed.)
         block_with_endings = "".join(
             line + "\n" for line in fresh_lines
         )
@@ -253,28 +290,42 @@ def _find_block_in_other(
 
     Returns ``(start_idx, end_idx)`` inclusive, or ``(None, None)`` when the
     missing lines don't form a single contiguous block in the other side.
-    """
-    # Mark which lines in other_lines match a missing norm.
-    matching: list[bool] = []
-    for ol in other_lines:
-        matching.append(_normalize(ol) in missing_norms)
 
-    # Find the first and last consecutive run of True.
-    first = None
-    last = None
-    for i, m in enumerate(matching):
-        if m:
-            if first is None:
-                first = i
-            last = i
-        else:
-            if first is not None:
-                # We've found a complete run. Check if there are more matches
-                # later — if so, the block is split (AMBIGUOUS).
-                if any(matching[j] for j in range(i + 1, len(matching))):
-                    return None, None  # split block
-                break
+    RR-N-58 — TRANSPARENT GAPS: the obligations filter out blank and
+    comment lines, so an other-side block carrying idiomatic internal
+    spacing or comments showed a ``[True, False, True]`` matching
+    pattern and was falsely read as a SPLIT block. Between the first
+    and last matching line, blank and comment/formatting-channel lines
+    are now transparent; a gap carrying a CODE line still splits the
+    block (the split-block law unchanged).
+    """
+    from capybase.change_accounting import classify_channel
+    matching = [_normalize(ol) in missing_norms for ol in other_lines]
+    idx = [i for i, m in enumerate(matching) if m]
+    if not idx:
+        return None, None
+    first, last = idx[0], idx[-1]
+    for j in range(first, last + 1):
+        if matching[j]:
+            continue
+        line = other_lines[j]
+        if not line.strip() or classify_channel(line) in (
+                "comment", "formatting"):
+            continue
+        return None, None  # a code line splits the block
     return first, last
+
+
+def _nearest_nonblank(lines: list[str], start: int, step: int) -> str:
+    """The nearest non-blank line's text walking ``step`` from ``start``
+    (RR-N-58: a block at the start of the hunk or preceded by a blank
+    line must anchor on the nearest SURVIVING line, not abort)."""
+    i = start
+    while 0 <= i < len(lines):
+        if lines[i].strip():
+            return lines[i].strip()
+        i += step
+    return ""
 
 
 __all__ = ["propose_block_insertion"]
