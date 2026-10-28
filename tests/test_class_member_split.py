@@ -219,3 +219,36 @@ def test_member_split_no_points_still_declines():
     out = _split_unit_at_entities(
         unit, min_region_lines=5, min_sub_lines=8, member_split=True)
     assert out == [unit]
+
+
+def test_rr_n19_witness_parent_meta_and_fragmented_base():
+    """RR-N-19 witness (the report's claims were FALSE at its own cut —
+    the member points and the parent_meta computation were already in
+    place): freeze the two contracts it said were missing — each sub-unit
+    carries the parent linkage, and no sub-unit inherits the parent's
+    whole-file base verbatim (fragments or the designed add/add empties).
+    """
+    from capybase.conflict_extractor import _try_member_split_decline
+    cls_cur = (
+        "class C {\n public:\n"
+        + "".join(f"  int m{i}() {{ return {i}; }}\n" for i in range(12))
+        + "};\n"
+    )
+    cls_rep = (
+        "class C {\n public:\n"
+        + "".join(f"  int r{i}() {{ return {i}; }}\n" for i in range(12))
+        + "};\n"
+    )
+    base = (
+        "class C {\n public:\n"
+        + "".join(f"  int b{i}() {{ return {i}; }}\n" for i in range(12))
+        + "};\n"
+    )
+    unit = _unit(cls_cur, cls_rep, base=base)
+    out = _try_member_split_decline(unit, cls_cur, cls_rep, "cpp")
+    assert out is not None and len(out) >= 2
+    for sub in out:
+        # the parent linkage the report claimed missing
+        assert sub.structural_metadata.get("parent_unit_id") == unit.unit_id
+        # the base is NEVER the parent's whole file inherited verbatim
+        assert (sub.base.text or "") != base
