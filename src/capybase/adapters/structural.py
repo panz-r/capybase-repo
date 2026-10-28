@@ -1982,11 +1982,15 @@ def _find_definition_span(source: str, name: str, language: str) -> tuple[int, i
             if first_raw.startswith(("//", "/*", "*/", "*", "#")):
                 continue
             # Statement / control-flow keywords that can lead a 2+-identifier
-            # line but never introduce a definition.
+            # line but never introduce a definition. ``use`` (Rust) joins
+            # ``using`` (C++): with RR-N-27's ::-excluded colon predicate, a
+            # ``use std::fmt;`` line would otherwise reach the
+            # last-identifier fallback and match searches for the imported
+            # module name — an import line is never a definition.
             _STATEMENT_KEYWORDS = frozenset({
                 "return", "throw", "throws", "new", "assert", "yield", "await",
                 "if", "else", "for", "while", "do", "switch", "case", "break",
-                "continue", "goto", "try", "catch", "finally", "using",
+                "continue", "goto", "try", "catch", "finally", "using", "use",
                 "synchronized", "delete", "sizeof", "typeid", "decltype",
             })
             if first_raw in _STATEMENT_KEYWORDS:
@@ -2038,18 +2042,22 @@ def _find_definition_span(source: str, name: str, language: str) -> tuple[int, i
                 # Detect a ``:`` type annotation in the original decl_toks; if found,
                 # the name is the identifier preceding it. Otherwise, take the last.
                 cand = ""
-                colon_idx = next((k for k, t in enumerate(decl_toks) if ":" in t), -1)
+                # RR-N-27: a ``::`` scope separator is NOT a type
+                # annotation — ``std::string name;`` used to match the
+                # ``std::string`` token here, candidate ``std`` starved
+                # the last-identifier fallback below (which handles
+                # scoped types correctly via ident_toks' own ``::``
+                # split), and searching ``std`` FALSE-POSITIVED the
+                # line as a definition of the path fragment.
+                colon_idx = next(
+                    (k for k, t in enumerate(decl_toks)
+                     if ":" in t and "::" not in t), -1)
                 if colon_idx >= 0:
-                    # Rust-style type annotation. The colon may be in the NAME
-                    # token itself (``COUNTER: u32``) or as a separator after it.
+                    # Rust-style type annotation; the finder guarantees
+                    # the colon, so the name is the part of THIS token
+                    # before it (``COUNTER: u32`` → ``COUNTER``).
                     col_tok = decl_toks[colon_idx]
-                    if ":" in col_tok:
-                        # The name is the part before the colon in this token.
-                        pre = col_tok.split(":")[0].strip()
-                    elif colon_idx > 0:
-                        pre = decl_toks[colon_idx - 1].rstrip(",:")
-                    else:
-                        pre = ""
+                    pre = col_tok.split(":")[0].strip()
                     if pre and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", pre):
                         cand = pre
                 if not cand:

@@ -308,6 +308,49 @@ def test_h3_find_definition_span_java_multi_modifier():
     assert _find_definition_span(src, "nonexistent", "java") is None
 
 
+def test_rr_n27_scoped_type_colon_is_not_an_annotation():
+    """RR-N-27: the annotation-colon finder matched ``::`` scope
+    separators — ``std::string name;`` matched the ``std::string``
+    token, the ``std`` candidate starved the last-identifier
+    fallback (which handles scoped types correctly via its own
+    ``::`` split), and searching ``std`` FALSE-POSITIVED the line
+    as a definition of the path fragment. The discriminator pair,
+    pre-fix exactly inverted."""
+    from capybase.adapters.structural import _find_definition_span
+    src = "class C {\n    std::string name;\n    int plain;\n};\n"
+    assert _find_definition_span(src, "name", "cpp") is not None, (
+        "the scoped-type field's NAME must be found via the fallback")
+    assert _find_definition_span(src, "std", "cpp") is None, (
+        "the path fragment is not a definition")
+    assert _find_definition_span(src, "plain", "cpp") is not None, (
+        "the unscoped regression shape still found")
+
+
+def test_rr_n27_rust_annotation_still_wins_over_scoped_type():
+    """Rust ``name: Type`` shapes keep the annotation branch: the
+    annotation colon precedes the scoped type in token order, so
+    even ``fmt: std::fmt::Formatter`` resolves the NAME (the
+    scoped type never reaches the colon finder first)."""
+    from capybase.adapters.structural import _find_definition_span
+    src = "struct S {\n    count: u32,\n    fmt: std::fmt::Formatter,\n}\n"
+    assert _find_definition_span(src, "count", "rust") is not None
+    assert _find_definition_span(src, "fmt", "rust") is not None
+
+
+def test_rr_n27_rust_use_line_is_never_a_definition():
+    """The companion guard: with the ::-excluded predicate, a Rust
+    ``use std::fmt;`` line would reach the last-identifier fallback
+    and match searches for the imported module name — an import is
+    never a definition (``use`` joins C++'s ``using`` in the
+    statement keywords; pre-fix the line also false-positived for
+    ``std`` via the colon fragment)."""
+    from capybase.adapters.structural import _find_definition_span
+    src = "use std::fmt;\nstruct S {\n    real: u32,\n}\n"
+    assert _find_definition_span(src, "std", "rust") is None
+    assert _find_definition_span(src, "fmt", "rust") is None
+    assert _find_definition_span(src, "real", "rust") is not None
+
+
 # --- H3 hardening: fallback must not false-positive on types/calls/Python ---
 
 
