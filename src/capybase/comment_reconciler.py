@@ -777,14 +777,17 @@ def build_comment_reconcile_prompt(
     - The §8 rules (do not invent rationale, update renamed identifiers, prefer
       deleting stale narration, etc.).
     - A JSON output contract for the CommentPlan.
-    - (When ``attempt >= 1`` and ``feedback`` is non-empty) a
-      ``### prior-attempt feedback`` block with each :class:`CommentFailure` —
-      the concrete counterexamples the model must address this iteration. This
-      mirrors ``build_repair_prompt``'s feedback threading: without it, the
-      retry budget burns the same prompt against the same buffer.
+    - (When ``feedback`` is non-empty) a ``### prior-attempt feedback``
+      block with each :class:`CommentFailure` — the concrete counterexamples
+      the model must address this iteration. This mirrors
+      ``build_repair_prompt``'s feedback threading: without it, the retry
+      budget burns the same prompt against the same buffer.
 
-    The first iteration (``attempt=0, feedback=None``) is byte-identical to the
-    pre-G2 signature, so callers that haven't been updated see no change.
+    The first iteration of the ORDINARY pass (``attempt=0, feedback=None``)
+    is byte-identical to the pre-G2 signature, so callers that haven't been
+    updated see no change. RR-N-13: feedback present AT attempt 0 renders
+    too — the jury re-loop's seed failures make attempt 0 a
+    prior-rejection iteration (the old ``attempt >= 1`` gate dropped them).
 
     The model returns a CommentPlan JSON; ``parse_resolution_json`` parses it.
     """
@@ -859,9 +862,11 @@ def build_comment_reconcile_prompt(
     if comment_lines:   # no degenerate empty sealed region
         lines.extend([UNTRUSTED_BEGIN, *comment_lines, UNTRUSTED_END])
     # Prior-attempt feedback: the §9 verifier counterexamples from the previous
-    # iteration. Rendered only when attempt >= 1 AND feedback is non-empty.
-    # The first iteration has no feedback (byte-identical to the legacy prompt).
-    if attempt >= 1 and feedback:
+    # iteration. Rendered only when feedback is non-empty — for the ordinary
+    # first pass that means attempt >= 1 (byte-identical to the legacy prompt
+    # at attempt 0); for the RR-N-13 jury re-loop the SEED failures make
+    # attempt 0 a prior-rejection iteration and the block renders there.
+    if feedback:
         lines.extend([
             "",
             "### prior-attempt feedback (your previous plan was rejected — address these)",
@@ -1160,14 +1165,15 @@ def run_comment_cegis(
     propose: "Callable[[str], str]",
     budget: int = 1,
     convergence_threshold: int = 2,
+    seed_failures: "list | None" = None,
 ) -> ReconcileOutcome:
     """Run the comment-reconciliation CEGIS loop on ``buffer``.
 
     Pure of I/O — the model call is the injected ``propose(prompt) -> raw_response``
     callable, and the journal/review-bundle side effects are returned as
     ``outcome.events`` for the caller to emit. This makes the loop unit-testable
-    without an orchestrator; the orchestrator's ``_reconcile_comments`` is a
-    thin wrapper that supplies ``propose`` and consumes ``events``.
+    without an orchestrator; the orchestrator's ``_reconcile_comments`` is
+    a thin wrapper that supplies ``propose`` and consumes ``events``.
 
     Loop structure mirrors the code CEGIS in ``_resolve_unit``:
 
@@ -1181,6 +1187,12 @@ def run_comment_cegis(
        ``escalated`` event so the caller writes a review bundle. Code is NEVER
        corrupted — the executable-token invariant in ``apply_comment_plan`` is
        the hard safety net, and on failure we keep the frozen buffer.
+
+    RR-N-13: ``seed_failures`` pre-seeds the G2 feedback channel — the
+    jury-driven re-loop's counterexamples ride the SAME ``### prior-attempt
+    feedback`` block as the loop's own verifier failures (the channel the
+    re-loop's design always promised but never wired: the seeds were dropped
+    at the orchestrator seam and attempt 0 started feedback-blind).
 
     Returns :class:`ReconcileOutcome`.
     """
@@ -1233,7 +1245,10 @@ def run_comment_cegis(
                       {"base": base, "current": current, "replayed": replayed},
                       indent=2), "ext": "json"})
     current_buffer = buffer
-    feedback: list[CommentFailure] | None = None
+    # RR-N-13: seed failures ride the SAME G2 channel as verifier feedback —
+    # attempt 0's prompt carries them as prior-attempt feedback.
+    feedback: list[CommentFailure] | None = (
+        list(seed_failures) if seed_failures else None)
     seen_hashes: dict[str, int] = {}
     seen_norm_hashes: dict[str, int] = {}
     last_feedback: list[CommentFailure] = []

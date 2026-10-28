@@ -21977,6 +21977,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                     return self._apply_jury_enforcement(
                         path, current_outcome.buffer, accepted, units,
                         language, original, enforce_outcomes,
+                        # RR-N-13: the frozen pre-comment buffer — the
+                        # re-loop restarts from it when no §10 code reopen
+                        # happened (after a reopen, current_outcome.buffer
+                        # carries newer code and is the honest base).
+                        pre_comment_buffer=(
+                            buffer if reopen_attempts == 0 else None),
                     )
             except Exception:  # noqa: BLE001 — jury is advisory; never block
                 pass
@@ -21986,11 +21992,16 @@ attach_brief_advisory(prompt, _brief, _budget)
         self, path: str, buffer: str,
         accepted: list, original: str,
         units: list, language: str | None,
+        seeds: list | None = None,
     ):
         """Run ONE comment-reconciliation pass. Returns the ReconcileOutcome
         (or None when skipped — no comments / unsupported language). Does NOT
         journal the final report or write a review bundle (the caller,
-        :meth:`_reconcile_comments`, does that once after the §10 loop settles)."""
+        :meth:`_reconcile_comments`, does that once after the §10 loop settles).
+
+        RR-N-13: ``seeds`` pre-seeds the CEGIS feedback channel (the jury
+        re-loop's counterexamples — previously dropped at this seam, so the
+        re-loop's attempt 0 started feedback-blind)."""
         # S28-174: the transport-weather latch — once two consecutive
         # passes saw their model calls raise, every later phase in this
         # session skips (the endpoint was down; comments are decoration).
@@ -22091,6 +22102,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             buffer=buffer, frontier=frontier,
             base=base_text, current=current_text, replayed=replayed_text, lang=lang,
             propose=_propose, budget=budget, convergence_threshold=conv_threshold,
+            seed_failures=seeds,
         )
         # Replay the loop's events into the journal.
         for ev_name, ev_payload in outcome.events:
@@ -22386,6 +22398,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         self, path: str, buffer: str, accepted: list, units: list,
         language: str | None, original: str,
         outcomes: list,
+        pre_comment_buffer: str | None = None,
     ) -> str:
         """Act on a list of :class:`EnforcementOutcome` (enforce mode).
 
@@ -22443,9 +22456,52 @@ attach_brief_advisory(prompt, _brief, _budget)
             budget = getattr(self.config.future, "jury_comment_cegis_budget", 2)
             seeds = [counterexample_to_failure(o.counterexample)
                      for o in counterexamples]
-            buffer = self._jury_driven_comment_reloop(
-                path, buffer, accepted, units, language, original, seeds, budget,
-            ) or buffer
+            # RR-N-13 leg 2: restart from the FROZEN pre-comment buffer when
+            # the caller has one — `buffer` here is the comment state the
+            # jury just REJECTED, and re-reconciling on top of it inherits
+            # its own damage. After a §10 code reopen the caller passes None
+            # (the post-reopen buffer carries newer code; restarting from
+            # the pre-comment one would revert the code repair).
+            reloop = self._jury_driven_comment_reloop(
+                path, pre_comment_buffer or buffer, accepted, units,
+                language, original, seeds, budget,
+            )
+            if reloop is not None:
+                buffer = reloop
+            elif getattr(self.config.future, "jury_human_review_blocks", True):
+                # RR-N-13 leg 3: exhaustion / repeated counterexample routes
+                # to human_review (this route's own contract) — mirror
+                # RR-F-39: the None alone was coalesced by the old
+                # `or buffer` and the file staged anyway. LATCH the block
+                # on the channel the caller honors (escalates before
+                # staging), write the bundle, return None.
+                _exh_reason = (
+                    "comment CEGIS exhausted (budget or repeated "
+                    "counterexample); claims: "
+                    + "; ".join(
+                        f"{o.claim_id}: {o.reason[:120]}"
+                        for o in counterexamples))
+                self._write_jury_review_bundle(
+                    path, outcomes, reason_override=_exh_reason)
+                self.journal.emit(
+                    "jury_enforce_blocked",
+                    {"reason": "comment CEGIS exhausted (budget or repeated "
+                     "counterexample); merge blocked per "
+                     "jury_human_review_blocks",
+                     "outcomes": len(counterexamples)},
+                    step_index=self.step, path=path,
+                )
+                if not hasattr(self, "_jury_blocked_paths"):
+                    self._jury_blocked_paths: set[str] = set()
+                self._jury_blocked_paths.add(path)
+                return None
+            else:
+                # Observe-and-flag deployment: the block is advisory.
+                self.journal.emit(
+                    "jury_comment_cegis_exhausted_advisory",
+                    {"path": path, "outcomes": len(counterexamples)},
+                    step_index=self.step, path=path,
+                )
         # 3. human_review: write a review bundle + stop autonomous completion.
         #    When jury_human_review_blocks (the default + the brief's contract),
         #    return None AND LATCH the path (RR-F-39: the None alone was
@@ -22493,6 +22549,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         for _ in range(budget):
             outcome = self._run_comment_pass(
                 path, buffer, accepted, original, units, language,
+                seeds=seeds,
             )
             if outcome is None:
                 return None
@@ -22522,7 +22579,10 @@ attach_brief_advisory(prompt, _brief, _budget)
         )
         return None
 
-    def _write_jury_review_bundle(self, path: str, outcomes: list) -> None:
+    def _write_jury_review_bundle(
+        self, path: str, outcomes: list,
+        reason_override: str | None = None,
+    ) -> None:
         """Write a human-review bundle for a jury-enforced human_review.
 
         Preserves: frozen executable code, candidate comments, source variants,
@@ -22530,10 +22590,26 @@ attach_brief_advisory(prompt, _brief, _budget)
         and the reason automatic resolution was unsafe. Uses the existing
         :func:`escalation.write_review_bundle` so the artifact shape matches the
         code-resolution review bundles.
+
+        RR-N-13 review: ``reason_override`` serves the exhaustion route —
+        its outcomes are COUNTEREXAMPLE-route, and the default payload
+        below filters for human_review routes (the exhaustion bundle used
+        to read "0 claim(s)" with empty reasons — a misleading artifact).
         """
         try:
             from capybase.escalation import write_review_bundle
         except ImportError:
+            return
+        if reason_override:
+            try:
+                write_review_bundle(
+                    self.paths,
+                    reason=reason_override,
+                    step_index=self.step,
+                    advisories=[reason_override],
+                )
+            except Exception:  # noqa: BLE001 — review bundle is advisory
+                pass
             return
         human = [o for o in outcomes if o.route == "human_review"]
         reasons = "; ".join(f"{o.claim_id}: {o.reason[:120]}" for o in human)

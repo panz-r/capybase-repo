@@ -1,0 +1,209 @@
+"""RR-N-13 (REVIEW-REPORT round 2, HIGH): the jury-driven comment re-loop
+dropped its counterexample seeds at the orchestrator seam (attempt 0
+started feedback-blind), restarted from the jury-REJECTED comment buffer
+instead of the frozen pre-comment one, and failed OPEN on exhaustion (the
+None coalesced by ``or buffer`` — the exact RR-F-39 pattern fixed for the
+human_review route but not this one).
+"""
+
+from __future__ import annotations
+
+import inspect
+from types import SimpleNamespace
+
+from capybase.comment_reconciler import (
+    LedgerEntry,
+    run_comment_cegis,
+)
+from capybase.orchestrator import Orchestrator
+
+
+class _Journal:
+    def __init__(self) -> None:
+        self.events: list = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, payload))
+
+
+# ---------------------------------------------------------------------------
+# leg 1: the seeds ride the G2 feedback channel (attempt 0's prompt)
+# ---------------------------------------------------------------------------
+
+
+def _frontier():
+    from capybase.adapters.comment_classifier import CommentClass
+    return [LedgerEntry(
+        lineage_id="LC1", version="resolved",
+        text="// MUST NOT retry authentication failures",
+        cls=CommentClass.DEFERRED, start=0, end=40,
+    )]
+
+
+def _seed():
+    from capybase.comment_verifiers import CommentFailure, STALE_IDENTIFIER
+    return CommentFailure(
+        kind=STALE_IDENTIFIER, lineage_id="LC1",
+        message="SEED-MARKER: the disputed claim must be addressed",
+    )
+
+
+def test_rr_n13_seeds_thread_into_attempt_zero_prompt():
+    """The seed failure appears in the FIRST attempt's prompt (the §8
+    '### prior-attempt feedback' block) — previously the seeds never
+    reached the CEGIS at all."""
+    prompts: list[str] = []
+
+    def _propose(prompt: str) -> str:
+        prompts.append(prompt)
+        return "NOT-JSON"          # unparseable → the loop breaks; prompts kept
+    run_comment_cegis(
+        buffer="def f():\n    pass\n", frontier=_frontier(),
+        base="b", current="c", replayed="r", lang="python",
+        propose=_propose, budget=1,
+        seed_failures=[_seed()],
+    )
+    assert prompts, "the loop never asked the model"
+    assert "prior-attempt feedback" in prompts[0]
+    assert "SEED-MARKER" in prompts[0]
+
+
+def test_rr_n13_without_seeds_attempt_zero_has_no_feedback_block():
+    """The control: without seeds, attempt 0 carries no feedback block."""
+    prompts: list[str] = []
+
+    def _propose(prompt: str) -> str:
+        prompts.append(prompt)
+        return "NOT-JSON"
+    run_comment_cegis(
+        buffer="def f():\n    pass\n", frontier=_frontier(),
+        base="b", current="c", replayed="r", lang="python",
+        propose=_propose, budget=1,
+    )
+    assert prompts
+    assert "prior-attempt feedback" not in prompts[0]
+
+
+def test_rr_n13_seeds_forwarded_at_both_orchestrator_seams():
+    """The wiring: _jury_driven_comment_reloop passes seeds to
+    _run_comment_pass, and _run_comment_pass passes seed_failures to
+    run_comment_cegis."""
+    assert "seeds=seeds" in inspect.getsource(
+        Orchestrator._jury_driven_comment_reloop)
+    assert "seed_failures=seeds" in inspect.getsource(
+        Orchestrator._run_comment_pass)
+
+
+# ---------------------------------------------------------------------------
+# legs 2 + 3: the enforcement seam (FakeOrch, reloop stubbed)
+# ---------------------------------------------------------------------------
+
+
+def _counterexample_outcome():
+    from capybase.jury_enforce import (
+        CommentCounterexample, CommentCounterexampleOutcome,
+    )
+    return CommentCounterexampleOutcome(
+        route="comment_counterexample", claim_id="c1", lineage_id="LC1",
+        effective_verdict="contradicted", reason="disputed claim",
+        counterexample=CommentCounterexample(
+            lineage_id="LC1", claim_id="c1",
+            disputed_claim="the invariant",
+            verdict_category="CONTRADICTED",
+            disposition="remove",
+            validation_failure="the precise failure to address",
+        ),
+    )
+
+
+class _FakeOrch:
+    step = 1
+
+    def __init__(self, blocks=True, reloop_result="ADOPTED"):
+        from capybase.config import Config
+        self.config = Config()
+        self.config.future.jury_human_review_blocks = blocks
+        self.journal = _Journal()
+        self._reloop_calls: list = []
+        self._reloop_result = reloop_result
+        self._bundles: list = []
+
+    def _jury_driven_comment_reloop(
+            self, path, buffer, accepted, units, language, original,
+            seeds, budget):
+        self._reloop_calls.append(
+            {"buffer": buffer, "seeds": list(seeds or []), "budget": budget})
+        return self._reloop_result
+
+    def _write_jury_review_bundle(self, path, outcomes, reason_override=None):
+        self._bundles.append((path, reason_override))
+
+
+_FakeOrch._apply_jury_enforcement = (
+    Orchestrator.__dict__["_apply_jury_enforcement"])
+
+
+def test_rr_n13_reloop_adopts_and_gets_the_seeds_and_frozen_base():
+    orch = _FakeOrch(reloop_result="ADOPTED")
+    out = orch._apply_jury_enforcement(
+        "f.py", "REJECTED-COMMENTS", [], [], "python", "orig",
+        [_counterexample_outcome()],
+        pre_comment_buffer="FROZEN-PRE-COMMENT",
+    )
+    assert out == "ADOPTED"
+    assert len(orch._reloop_calls) == 1
+    # leg 1: the counterexample reached the re-loop as a seed
+    assert orch._reloop_calls[0]["seeds"], "seeds dropped at the seam"
+    # leg 2: the restart base is the FROZEN buffer, not the rejected one
+    assert orch._reloop_calls[0]["buffer"] == "FROZEN-PRE-COMMENT"
+    assert not getattr(orch, "_jury_blocked_paths", set())
+
+
+def test_rr_n13_exhaustion_blocks_and_latches_in_enforce_mode():
+    """Leg 3: the re-loop's None latches _jury_blocked_paths (the RR-F-39
+    channel), writes the bundle, and returns None — the old `or buffer`
+    coalesced the block away and staged the file."""
+    orch = _FakeOrch(blocks=True, reloop_result=None)
+    out = orch._apply_jury_enforcement(
+        "f.py", "REJECTED-COMMENTS", [], [], "python", "orig",
+        [_counterexample_outcome()],
+        pre_comment_buffer="FROZEN-PRE-COMMENT",
+    )
+    assert out is None
+    assert "f.py" in orch._jury_blocked_paths
+    # RR-N-13 review: the exhaustion bundle names the COUNTEREXAMPLE
+    # claims (the default payload filters for human_review routes and
+    # used to read "0 claim(s)" with empty reasons).
+    assert len(orch._bundles) == 1
+    _path, _reason = orch._bundles[0]
+    assert _reason and "c1" in _reason and "exhausted" in _reason
+    names = [n for n, _p in orch.journal.events]
+    assert "jury_enforce_blocked" in names
+
+
+def test_rr_n13_exhaustion_advisory_in_observe_mode():
+    """Observe mode (jury_human_review_blocks=False): the exhaustion is
+    advisory — the buffer stands, NO latch, NO bundle."""
+    orch = _FakeOrch(blocks=False, reloop_result=None)
+    out = orch._apply_jury_enforcement(
+        "f.py", "KEEP-ME", [], [], "python", "orig",
+        [_counterexample_outcome()],
+        pre_comment_buffer="FROZEN",
+    )
+    assert out == "KEEP-ME"
+    assert not getattr(orch, "_jury_blocked_paths", set())
+    assert not orch._bundles
+    names = [n for n, _p in orch.journal.events]
+    assert "jury_comment_cegis_exhausted_advisory" in names
+
+
+def test_rr_n13_no_pre_comment_buffer_falls_back_to_current():
+    """After a §10 code reopen the caller passes None — the re-loop's base
+    is the post-reopen buffer (newer code), documented at the seam."""
+    orch = _FakeOrch(reloop_result="ADOPTED")
+    orch._apply_jury_enforcement(
+        "f.py", "POST-REOPEN", [], [], "python", "orig",
+        [_counterexample_outcome()],
+        pre_comment_buffer=None,
+    )
+    assert orch._reloop_calls[0]["buffer"] == "POST-REOPEN"
