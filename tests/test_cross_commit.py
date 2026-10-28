@@ -515,3 +515,65 @@ def test_rr_f42_mid_window_rename_breaks_the_chain_conservatively():
     final = {"a.py": structural.enumerate_entities(
         "def foo():\n    return 1\n", "python")}
     assert audit_evolution(chains, final) == []
+
+
+# ---------------------------------------------------------------------------
+# RR-N-12: the evolution audit's enumeration is RECURSIVE on both sides —
+# nested method evolutions are visible to it (the unrecursive pair made
+# them invisible: no chain, no gap, a reverted method body undetected).
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n12_nested_method_evolution_detected():
+    """THE nested shape: a class method's body evolves A→B (return 1 →
+    return 2), the final tree reverts to A's body — the audit flags the
+    gap (under the unrecursive pair: no chain for the method at all)."""
+    a = {"app.py": "class S:\n    def run(self):\n        return 1\n"}
+    b = {"app.py": "class S:\n    def run(self):\n        return 2\n"}
+    chains = build_evolution_chains({"A": a, "B": b}, ["A", "B"], "python")
+    run_chains = [c for c in chains if c.name == "run"]
+    assert run_chains, "the nested method never entered a chain"
+    assert len(run_chains[0].steps) == 2
+    final = {"app.py": structural.enumerate_entities(
+        "class S:\n    def run(self):\n        return 1\n", "python",
+        recursive=True)}
+    gaps = audit_evolution(chains, final)
+    run_gaps = [g for g in gaps if g.name == "run"]
+    assert run_gaps, "the reverted method body went undetected"
+    assert run_gaps[0].expected_from_commit == "B"
+
+
+def test_rr_n12_nested_method_clean_when_matching_latest():
+    """The detection is not a blanket flag: the final tree carrying B's
+    body for the nested method → no gap."""
+    a = {"app.py": "class S:\n    def run(self):\n        return 1\n"}
+    b = {"app.py": "class S:\n    def run(self):\n        return 2\n"}
+    chains = build_evolution_chains({"A": a, "B": b}, ["A", "B"], "python")
+    final = {"app.py": structural.enumerate_entities(
+        "class S:\n    def run(self):\n        return 2\n", "python",
+        recursive=True)}
+    gaps = audit_evolution(chains, final)
+    assert not [g for g in gaps if g.name == "run"]
+
+
+def test_rr_n12_nested_chain_entity_gone_skips_cleanly():
+    """The not-found contract: the class deleted from the final tree →
+    no gap for its method (the dependency guardian owns deletion)."""
+    a = {"app.py": "class S:\n    def run(self):\n        return 1\n"}
+    b = {"app.py": "class S:\n    def run(self):\n        return 2\n"}
+    chains = build_evolution_chains({"A": a, "B": b}, ["A", "B"], "python")
+    final = {"app.py": structural.enumerate_entities(
+        "def other():\n    pass\n", "python", recursive=True)}
+    assert audit_evolution(chains, final) == []
+
+
+def test_rr_n12_both_sides_enumerate_recursively():
+    """The wiring: the chain builder AND the orchestrator's final-tree
+    build both pass recursive=True (the symmetric-fix law — one side
+    alone is useless or invisible)."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    from capybase.cross_commit import build_evolution_chains as _bec
+    assert "recursive=True" in inspect.getsource(_bec)
+    assert "recursive=True" in inspect.getsource(
+        Orchestrator._run_evolution_audit_on_completion)

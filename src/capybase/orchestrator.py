@@ -15380,8 +15380,13 @@ class Orchestrator:
             lang = cross_commit._language_for_path(path)
             if lang is None or not structural.is_available(lang):
                 continue
+            # RR-N-12: recursive — the final tree must carry the SAME
+            # nested representation the chain builder now produces
+            # (RR-F-42's law), or nested method evolutions audit against
+            # a tree that cannot find them.
             ents = structural.enumerate_entities(
-                blob.decode("utf-8", errors="replace"), lang
+                blob.decode("utf-8", errors="replace"), lang,
+                recursive=True
             )
             if ents is not None:
                 final_tree[path] = ents

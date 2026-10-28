@@ -498,7 +498,13 @@ def build_evolution_chains(
         for path, text in files.items():
             if _language_for_path(path) != language:
                 continue
-            ents = structural.enumerate_entities(text, language)
+            # RR-N-12: the audit path matches RR-F-42's recursive
+            # representation — nested methods/struct fields evolve too,
+            # and the final-tree side (the orchestrator's evolution
+            # audit) must enumerate identically or nested evolutions
+            # are invisible to the audit entirely.
+            ents = structural.enumerate_entities(
+                text, language, recursive=True)
             if ents is None:
                 continue
             for e in ents:
