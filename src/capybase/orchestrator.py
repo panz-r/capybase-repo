@@ -10589,6 +10589,57 @@ class Orchestrator:
         )
         return outcome
 
+    def _union_hunk_base(self, unit: ConflictUnit) -> str:
+        """RR-N-36: the hunk-scoped base for the union rules — hunk-
+        width sides demand a hunk-width base. ``unit.base.text`` is
+        the WHOLE stage-1 file for marker units, so the old fallback
+        fed docs_union's removal check the whole file (every
+        unrefined changelog hunk declined as "side removes existing
+        entries") and mis-scoped list_union's additions filter (a
+        replayed name appearing anywhere in the base file, even
+        outside the hunk, filtered as already-present).
+
+        Precedence: the recorded ``diff3_refined`` base; else the
+        SEQUENCE-ALIGNMENT recovery — the whole-file region where
+        BOTH sides' LONGEST alignment agrees (their shared context
+        anchor; a duplicate line elsewhere is a shorter coincidental
+        match, not the anchor), "" when neither side shares any
+        context (a pure both-add hunk); else the whole-base text (the
+        conservative status quo). NOTE: the established
+        ``_base_hunk_via_diff3`` idiom does NOT fit here — verified
+        empirically, diff3(whole, hunk_cur, hunk_rep) returns the
+        file's OUT-of-hunk lines as the block base (both sides
+        "removed" the context identically, so it merges away), the
+        opposite region from the hunk context these unions need.
+        """
+        region = unit.structural_metadata.get("diff3_refined")
+        base_text = (region or {}).get("base") \
+            if isinstance(region, dict) else None
+        if base_text is not None:
+            return base_text
+        base = unit.base.text or ""
+        cur = unit.current.text or ""
+        rep = unit.replayed.text or ""
+        bl, cl, rl = base.splitlines(), cur.splitlines(), rep.splitlines()
+
+        def _equal_regions(side: list) -> list:
+            import difflib
+            sm = difflib.SequenceMatcher(None, bl, side, autojunk=False)
+            return [(i1, i2) for tag, i1, i2, _j1, _j2
+                    in sm.get_opcodes() if tag == "equal"]
+
+        rc, rr = _equal_regions(cl), _equal_regions(rl)
+        if not rc and not rr:
+            return ""      # a pure both-add hunk: no base context
+        # The LONGEST equal region is the side's anchor in the file
+        # (a duplicate line elsewhere — a name repeated in another
+        # section — is a shorter coincidental match, not the anchor).
+        _lc = max(rc, key=lambda r: r[1] - r[0], default=None)
+        _lr = max(rr, key=lambda r: r[1] - r[0], default=None)
+        if _lc is not None and _lc == _lr:
+            return "\n".join(bl[_lc[0]:_lc[1]])
+        return base        # ambiguous: the conservative status quo
+
     def _try_docs_union(self, unit: ConflictUnit) -> UnitOutcome | None:
         """Deterministic docs-union for changelog-shaped conflicts (S27-08).
 
@@ -10600,10 +10651,7 @@ class Orchestrator:
         it. Fires only on changelog-shaped paths with both sides adding.
         """
         from capybase.docs_union import propose_docs_union
-        base_region = unit.structural_metadata.get("diff3_refined")
-        base_text = (base_region or {}).get("base") if isinstance(base_region, dict) else None
-        if base_text is None:
-            base_text = unit.base.text or ""
+        base_text = self._union_hunk_base(unit)
         result = propose_docs_union(
             unit.path, base_text,
             unit.current.text or "", unit.replayed.text or "")
@@ -10667,10 +10715,7 @@ class Orchestrator:
         The candidate runs the full validation pipeline.
         """
         from capybase.list_union import propose_list_union
-        base_region = unit.structural_metadata.get("diff3_refined")
-        base_text = (base_region or {}).get("base") if isinstance(base_region, dict) else None
-        if base_text is None:
-            base_text = unit.base.text or ""
+        base_text = self._union_hunk_base(unit)
         result = propose_list_union(
             unit.path, base_text,
             unit.current.text or "", unit.replayed.text or "")
