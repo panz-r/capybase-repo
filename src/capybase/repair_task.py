@@ -555,8 +555,21 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
         if tt.old_call not in text:
             return None, f"call text not found in {tt.file}"
         new_text = text.replace(tt.old_call, tt.new_call)
-        changed = [i for i, ln in enumerate(text.splitlines(), start=1)
-                   if tt.old_call in ln]
+        # RR-N-51: coordinate calculation, not single-line containment —
+        # a multi-line old_call contains "\n" and matches NO single
+        # line, so the old per-line scan returned an EMPTY tuple and
+        # verify_repair_plan rejected the whole plan ("declares no
+        # changed lines") despite the substitution having succeeded.
+        # REPLACE_REGION's law, extended to EVERY occurrence (replace
+        # is global — each site's span must be declared).
+        changed: list[int] = []
+        pos = text.find(tt.old_call)
+        while pos != -1:
+            start_line = text.count("\n", 0, pos) + 1
+            changed.extend(range(
+                start_line, start_line + tt.old_call.count("\n") + 1))
+            pos = text.find(tt.old_call, pos + len(tt.old_call))
+        changed = sorted(set(changed))
         return RepairApplication(
             file=tt.file, new_text=new_text, mechanism=f"typed_{tt.kind}",
             evidence=(f"model-proposed {tt.kind}: '{tt.old_call[:60]}' -> "

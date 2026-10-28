@@ -186,6 +186,76 @@ def test_update_call_and_delete_stale_call():
     assert app3 is None and "not found" in r3
 
 
+def test_rr_n51_multiline_call_changed_lines():
+    """RR-N-51: a multi-line old_call matches NO single line, so the
+    old per-line containment scan returned an EMPTY changed_lines —
+    verify_repair_plan then rejected the whole plan ("declares no
+    changed lines") despite the substitution having succeeded. The
+    coordinates now come from the character offset (REPLACE_REGION's
+    law): the call spanning lines 2-5 declares exactly (2, 3, 4, 5)."""
+    import json as _json
+    cluster, g, _, texts, _ = _duckdb()
+    texts["caller.py"] = (
+        "def f():\n"
+        "    m.HasDefaultDatabase(\n"
+        "        arg1,\n"
+        "        arg2,\n"
+        "    )\n"
+    )
+    old = "m.HasDefaultDatabase(\n        arg1,\n        arg2,\n    )"
+    new = "m.GetDefaultDatabase(\n        arg1,\n        arg2,\n    )"
+    tt = parse_transform_response(_json.dumps(
+        {"kind": "UPDATE_CALL", "file": "caller.py",
+         "old_call": old, "new_call": new}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.changed_lines == (2, 3, 4, 5)
+    assert "m.GetDefaultDatabase(" in app.new_text
+
+
+def test_rr_n51_multiline_call_every_site_declared():
+    """replace() is GLOBAL — when the same multi-line call appears at
+    two sites, both sites' spans change in new_text and both must be
+    declared (the first-occurrence-only span would under-declare the
+    verifier's line budget)."""
+    import json as _json
+    cluster, g, _, texts, _ = _duckdb()
+    texts["caller.py"] = (
+        "def f():\n"
+        "    m.HasDefaultDatabase(\n        a,\n    )\n"
+        "def g():\n"
+        "    m.HasDefaultDatabase(\n        a,\n    )\n"
+    )
+    old = "m.HasDefaultDatabase(\n        a,\n    )"
+    tt = parse_transform_response(_json.dumps(
+        {"kind": "UPDATE_CALL", "file": "caller.py", "old_call": old,
+         "new_call": "m.GetDefaultDatabase(\n        a,\n    )"}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.changed_lines == (2, 3, 4, 6, 7, 8)
+    assert app.new_text.count("m.GetDefaultDatabase(") == 2
+
+
+def test_rr_n51_multiline_delete_stale_call():
+    """The deletion shape shares the coordinate law: a multi-line
+    stale call's full span is declared (pre-fix: empty tuple, the
+    plan rejected despite the removal having succeeded)."""
+    import json as _json
+    cluster, g, _, texts, _ = _duckdb()
+    texts["caller.py"] = (
+        "def f():\n"
+        "    m.HasDefaultDatabase(\n        a,\n    )\n"
+    )
+    old = "m.HasDefaultDatabase(\n        a,\n    )"
+    tt = parse_transform_response(_json.dumps(
+        {"kind": "DELETE_STALE_CALL", "file": "caller.py",
+         "old_call": old, "new_call": ""}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.changed_lines == (2, 3, 4)
+    assert "HasDefaultDatabase" not in app.new_text
+
+
 def test_outside_cluster_file_rejected():
     cluster, g, _, texts, _ = _duckdb()
     tt = parse_transform_response(
