@@ -21965,9 +21965,21 @@ attach_brief_advisory(prompt, _brief, _budget)
         if jury_mode in ("shadow", "enforce") and current_outcome.succeeded:
             try:
                 unit = units[0] if units else None
+                # RR-N-14: the jury RE-BUILDS the ledger with these texts —
+                # feed it the SAME whole-file trio the comment pass used
+                # (RR-F-27 fixed the pass's current/replayed, but this
+                # sibling kept unit-side HUNK SLICES: on member-split
+                # units the jury's provenance ran on a different, sliced
+                # ledger than the pass audited).
                 base_text = (unit.base.text or "") if unit else ""
-                current_text = (unit.current.text or "") if unit else ""
-                replayed_text = (unit.replayed.text or "") if unit else ""
+                try:
+                    _jb = self.git.read_stage_blob(path, 1)
+                    if _jb:
+                        base_text = _jb.decode("utf-8", errors="replace")
+                except Exception:  # noqa: BLE001 — advisory; the unit text
+                    pass
+                current_text = _marker_side_text(original, "current") or ""
+                replayed_text = _marker_side_text(original, "replayed") or ""
                 enforce_outcomes = self._run_jury(
                     path, current_outcome, units, language,
                     base_text, current_text, replayed_text, mode=jury_mode,
@@ -22040,6 +22052,16 @@ attach_brief_advisory(prompt, _brief, _budget)
         # replayed sightings live in OTHER hunks' slices) — the whole
         # file's untouched comments flooded the LLM frontier.
         base_text = unit.base.text or ""
+        # RR-N-14: member-split sub-units carry a hunk SLICE (or "") as
+        # unit.base.text — the ledger needs the WHOLE-FILE base (plain
+        # marker units already carry it). The stage-1 blob is the
+        # authoritative one; fail open to the unit's own text.
+        try:
+            _base_blob = self.git.read_stage_blob(path, 1)
+            if _base_blob:
+                base_text = _base_blob.decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 — advisory; the unit text stands
+            pass
         current_text = _marker_side_text(original, "current") or ""
         replayed_text = _marker_side_text(original, "replayed") or ""
         _ents: dict[str, list | None] = {}
