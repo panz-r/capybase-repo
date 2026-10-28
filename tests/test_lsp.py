@@ -8,6 +8,7 @@ they run without any external toolchain.
 
 from __future__ import annotations
 
+import os
 import shutil
 
 import pytest
@@ -206,6 +207,43 @@ def test_locate_shadow_test_returns_none_when_absent(tmp_path):
     from capybase.verification import _locate_shadow_test
 
     assert _locate_shadow_test("missing.py", str(tmp_path)) is None
+
+
+def test_rr_n38_python_shadow_runs_the_resolved_file(
+        tmp_path, monkeypatch):
+    """RR-N-38: the python branch never wrote ``whole`` to disk —
+    the located test imported the ON-DISK module (the conflict-
+    marked baseline during Phase 1), hit the marker SyntaxError, and
+    every python candidate's shadow test false-failed. The resolved
+    file is written for the run (the law the rust branch already
+    followed) and the on-disk bytes restored after — candidate
+    evaluation stays strictly side-effect free."""
+    from capybase.config import ValidationConfig
+    from capybase.verification import VerificationEngine
+
+    # the runner shells out to ``python3`` — put THIS interpreter's
+    # bin first on PATH so the inner pytest is importable
+    import sys as _sys
+    monkeypatch.setenv(
+        "PATH", f"{_sys.executable.rsplit('/', 1)[0]}:"
+                f"{os.environ.get('PATH', '')}")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_app.py").write_text(
+        "from app import add\n\n\ndef test_add():\n    assert add(1) == 2\n")
+    marked = "<<<<<<< HEAD\nx = 1\n=======\ny = 2\n>>>>>>> b\n"
+    (tmp_path / "app.py").write_text(marked)
+    cfg = ValidationConfig()
+    cfg.enable_shadow_tests = True
+    engine = VerificationEngine.default(cfg)
+    hard, features = [], {}
+    engine._run_shadow_tests(
+        "app.py", "def add(a):\n    return a + 1\n",
+        str(tmp_path), hard, features)
+    assert features["shadow_tests_run"] is True
+    assert features["shadow_tests_passed"] is True, hard
+    assert hard == []                      # no false shadow warning
+    # side-effect-free: the marked baseline restored byte-exactly
+    assert (tmp_path / "app.py").read_text() == marked
 
 
 def test_locate_shadow_test_ignores_non_python():

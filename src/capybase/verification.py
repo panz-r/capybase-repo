@@ -9534,13 +9534,17 @@ class VerificationEngine:
         when no test file/target is found, or when the toolchain is absent.
 
         ``whole`` is the RESOLVED file (in memory at the ``verify_file`` level).
-        For Rust we must run the test against the resolved content, not whatever
-        happens to be on disk — but ``verify_file`` runs before the orchestrator
-        writes, so the worktree may hold the conflict-marked baseline. We write
-        ``whole`` to the file path for the cargo-test run and restore the prior
-        bytes after (the proven save/write/restore dance from _run_clippy_check).
-        At the orchestrator level (Phase 2) the file is already written resolved,
-        so the write/restore is a transparent no-op there.
+        The test must run against the RESOLVED content, not whatever happens
+        to be on disk — verify_file runs before the orchestrator writes, so
+        the worktree may hold the conflict-marked baseline (RR-N-38: the
+        Python branch used to skip this, and every Phase-1 pytest shadow
+        imported the marker-laden on-disk file — a SyntaxError, a false
+        failure for EVERY python candidate). Both branches write ``whole``
+        to the file path for the test run and restore the prior bytes after,
+        via ``temp_worktree_file`` (the proven save/write/restore dance —
+        exception-safe by construction). At the orchestrator level (Phase 2)
+        the file is already written resolved, so the write/restore is a
+        transparent no-op there.
         """
         features.setdefault("shadow_tests_run", False)
         features.setdefault("shadow_tests_passed", True)
@@ -9552,18 +9556,8 @@ class VerificationEngine:
         target, lang = located
         if lang == "rust":
             # Run against the RESOLVED file, restoring whatever was on disk.
-            target_path = Path(repo_root) / path
-            saved = target_path.read_bytes() if target_path.exists() else None
-            try:
-                if whole is not None:
-                    target_path.parent.mkdir(parents=True, exist_ok=True)
-                    target_path.write_text(whole, encoding="utf-8")
+            with temp_worktree_file(repo_root, path, whole):
                 ok, rc, outpath = _run_rust_shadow_test(target, repo_root)
-            finally:
-                if saved is not None:
-                    target_path.write_bytes(saved)
-                elif target_path.exists():
-                    target_path.unlink(missing_ok=True)
             if ok is None:
                 return  # cargo absent / no Cargo.toml → not run
             features["shadow_tests_run"] = True
@@ -9579,14 +9573,17 @@ class VerificationEngine:
                 )
             return
         # Python (default): pytest on the located test file.
+        # RR-N-38: same law as Rust — write the resolved file for the
+        # run (the test imports the module from disk), restore after.
         try:
-            proc = subprocess.run(
-                ["python3", "-m", "pytest", target, "-q"],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                cwd=repo_root,
-            )
+            with temp_worktree_file(repo_root, path, whole):
+                proc = subprocess.run(
+                    ["python3", "-m", "pytest", target, "-q"],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                    cwd=repo_root,
+                )
         except (FileNotFoundError, subprocess.TimeoutExpired):
             return
         features["shadow_tests_run"] = True
@@ -9746,6 +9743,7 @@ def temp_worktree_file(repo_root: str, path: str, text: str) -> Iterator[Path]:
     target = Path(repo_root) / path
     saved = target.read_bytes() if target.exists() else None
     try:
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
         yield target
     finally:
