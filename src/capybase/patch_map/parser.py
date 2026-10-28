@@ -134,6 +134,19 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
                 raise ValueError(f"malformed hunk header: {line!r}")
             src_line = int(m.group(1))
             tgt_line = int(m.group(3))
+            # RR-N-25: a count of 0 is git's EMPTY-RANGE encoding —
+            # the start then names the line BEFORE the range (0 for a
+            # whole-file creation), not the range's first line, so the
+            # empty side's positional span anchors one line early.
+            # Advance to the position AFTER it: the flush's empty-span
+            # form (start, start - 1) then lands on the convention the
+            # Span type documents (@@ -3,0 +4,2 @@ = insert after line
+            # 3 → Span(4, 3); @@ -0,0 +1,k @@ → Span(1, 0), never the
+            # degenerate start-0 Span(0, -1)). Absent counts mean 1.
+            if m.group(2) == "0":
+                src_line += 1
+            if m.group(4) == "0":
+                tgt_line += 1
             continue
         if line.startswith("--- "):
             p = line[4:].strip()

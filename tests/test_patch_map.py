@@ -89,6 +89,44 @@ def test_parse_real_patch_replace_delete_create(tmp_path):
     assert new.changes[0].inserted_lines == ("created",)
 
 
+def test_rr_n25_empty_range_spans_follow_the_convention(tmp_path):
+    """RR-N-25: git's `,0` hunk counts encode an EMPTY range whose
+    start names the line BEFORE it (0 for a whole-file creation) —
+    the parser ignored the counts and anchored the empty span one
+    line early, emitting the degenerate start-0 Span(0, -1) for
+    every creation and whole-file deletion. The empty side now
+    carries the convention the Span type documents: Span(1, 0) —
+    the file's single position, before line 1."""
+    repo = _repo_with_history(tmp_path)
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    groups = parse_patch(_patch(repo, head))
+    new = next(g for g in groups if g.created)
+    assert new.changes[0].source_span == Span(1, 0)
+    keep = next(g for g in groups if g.deleted)
+    assert keep.changes[0].target_span == Span(1, 0)
+
+
+def test_rr_n25_midfile_zero_count_header_anchors_after_line():
+    """The type docstring's own example, pinned: `@@ -3,0 +4,2 @@`
+    means INSERT AFTER SOURCE LINE 3 — the empty source span is
+    Span(4, 3), not the one-line-early Span(3, 2). This mid-file
+    `,0` shape needs zero-context diffs (unused by commit_patch, but
+    the parser is a public contract-bound function — any -U0 source
+    hits it)."""
+    raw = (
+        "diff --git a/f.txt b/f.txt\n"
+        "--- a/f.txt\n"
+        "+++ b/f.txt\n"
+        "@@ -3,0 +4,2 @@\n"
+        "+alpha\n"
+        "+beta\n")
+    groups = parse_patch(raw)
+    ch = groups[0].changes[0]
+    assert ch.op == ChangeOp.INSERT
+    assert ch.source_span == Span(4, 3)
+    assert ch.target_span == Span(4, 5)
+
+
 def test_parse_rename_arrives_as_delete_plus_create(tmp_path):
     """S29-176/C4, pinned: diff-tree plumbing has no rename detection —
     a rename is a deleted-file group + a created-file group."""
