@@ -187,6 +187,23 @@ class StepResult:
     continued: bool = False
 
 
+def _file_retry_knees(n_units: int) -> int | None:
+    """The unit-count-aware per-file retry budget — ONE law for both
+    phases (RR-N-31): >40 units → 0 retries (the 78-unit class; with
+    the default 2 retries a 78-unit file needs up to 234 calls), >12
+    → 1, else None (the config default). D3 (s27): the retired
+    >5→1 / >20→0 knees starved ordinary 6-8-unit files
+    (zenodo-0011/0012, sea-orm-0011 died at 1 retry at sim
+    0.97-0.99) — the wall-time fear only justifies scaling at the
+    extremes. Phase 2's per-file refresh called its own copy of the
+    OLD knees until RR-N-31 — both phases call this now."""
+    if n_units > 40:
+        return 0
+    if n_units > 12:
+        return 1
+    return None  # use config default
+
+
 def _normalize_for_convergence(text: str, language: str | None) -> str:
     """Normalize candidate text for CEGIS convergence detection (Issue 4).
 
@@ -18926,13 +18943,12 @@ attach_brief_advisory(prompt, _brief, _budget)
             # 47s/case and only 2 cases exceed 600s, so the wall-time fear
             # only justifies scaling at the extremes: >40→0 (the 78-class),
             # >12→1, else the config default.
-            _n_units = len(units)
-            if _n_units > 40:
-                _file_max_retries = 0
-            elif _n_units > 12:
-                _file_max_retries = 1
-            else:
-                _file_max_retries = None  # use config default
+            # RR-N-31: ONE knee law, TWO callers — Phase 2's per-file
+            # refresh recomputed the RETIRED >20/>5 knees, so a 13-20-unit
+            # file got 0 retries in Phase 2 (1 in Phase 1) and 6-12-unit
+            # files got 1 (the default 2 in Phase 1). Both phases now call
+            # the same helper — the drift is structurally impossible.
+            _file_max_retries = _file_retry_knees(len(units))
             # Store on self so Phase 2 whole-file repair inherits the same
             # budget (it re-resolves units via _resolve_unit without the
             # max_retries kwarg, so without this it would get the full config
@@ -19464,11 +19480,10 @@ attach_brief_advisory(prompt, _brief, _budget)
             language = units[0].language
             # Refresh the unit-count-aware budget for THIS file (Phase 2 has its
             # own per-file loop, so self._file_max_retries from Phase 1's last
-            # file would be stale here).
-            _n = len(units)
-            self._file_max_retries = (
-                0 if _n > 20 else (1 if _n > 5 else None)
-            )
+            # file would be stale here). RR-N-31: the SAME knee law as Phase 1
+            # (the old refresh recomputed the retired >20/>5 knees — a 13-20-
+            # unit file silently dropped to 0 retries here).
+            self._file_max_retries = _file_retry_knees(len(units))
             # Splice every accepted resolution in one offset-correct batch and
             # validate the whole file. Phase B (whole-file validation) is the
             # only place that can catch cross-unit errors (duplicate symbols,

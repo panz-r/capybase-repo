@@ -370,3 +370,44 @@ def test_series_rename_links_the_composition():
     assert series_rename_links(plan2) == {"a.py": "z.py"}
     assert series_rename_links(NS(commits=[])) == {}
     assert series_rename_links(NS()) == {}    # a plan without commits
+
+
+def test_rr_n31_prefixed_region_keys_maintain():
+    """RR-N-31: series_plan's region vocabulary (file:path,
+    sym:path::name) blinded the trajectory lookup — touched_files
+    holds BARE paths, a prefixed key's membership was ALWAYS False,
+    and the constraint read violated (the fail-closed elimination of
+    good candidates). The maintains lookup now decomposes the key:
+    the path part feeds the membership branch (and the rename-chain
+    walk), the symbol name feeds the texts branch."""
+    from capybase.backward_feed import (
+        ADMITTED, ELIMINATED, admission_over_trajectory)
+    from capybase.series_counterexample import SeriesCounterexample
+
+    def cx(regions):
+        return SeriesCounterexample(
+            originating_commit="abcd1234", failure_family="esc",
+            witness="w", implicated_regions=list(regions)).finalize()
+
+    # file: region maintained by the trajectory touching the BARE path
+    a = admission_over_trajectory(cx(["file:src/a.py"]), {"src/a.py"})
+    assert a.decision == ADMITTED
+    # ...not touched -> eliminated (the fail-closed law intact)
+    b = admission_over_trajectory(cx(["file:src/a.py"]), {"other.rs"})
+    assert b.decision == ELIMINATED
+    # sym: region via its FILE being touched (no texts — the path
+    # fallback)
+    c = admission_over_trajectory(
+        cx(["sym:src/a.py::foo"]), {"src/a.py"})
+    assert c.decision == ADMITTED
+    # sym: region via the FINER texts evidence (the name word-matched
+    # in a touched file — the file itself untouched)
+    d = admission_over_trajectory(
+        cx(["sym:src/a.py::foo"]), {"other.rs"},
+        texts={"other.rs": "calls foo()"})
+    assert d.decision == ADMITTED
+    # the rename chain walks the BARE identity of a file: key
+    e = admission_over_trajectory(
+        cx(["file:src/old.py"]), {"src/new.py"},
+        renames={"src/old.py": "src/new.py"})
+    assert e.decision == ADMITTED

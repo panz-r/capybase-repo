@@ -322,15 +322,44 @@ def admission_over_trajectory(counterexample, touched_files,
 
     constraints = derive_constraints(counterexample)
     maintains: dict = {}
+
+    def _decompose(entity: str) -> tuple[str, str | None]:
+        """RR-N-31: series_plan's region vocabulary (``file:path``,
+        ``sym:path::name``) must not blind the trajectory lookup —
+        ``touched_files`` holds BARE paths, so a prefixed key's
+        membership was ALWAYS False and the constraint read violated
+        (fail-closed elimination of good candidates). Decompose to
+        the path part (the membership branch) and, for sym regions,
+        the symbol name (the texts branch). Bare entities decompose
+        to themselves — today's working path, unchanged."""
+        if entity.startswith("file:"):
+            return entity[len("file:"):], None
+        if entity.startswith("sym:"):
+            body = entity[len("sym:"):]
+            if "::" in body:
+                path, name = body.split("::", 1)
+                return path, name
+            return body, None
+        return entity, None
+
     for c in constraints:
         entity = c.entity
-        looks_path = ("/" in entity or entity.endswith(
+        path_part, name_part = _decompose(entity)
+        looks_path = ("/" in path_part or path_part.endswith(
             (".py", ".rs", ".c", ".h", ".hpp", ".cpp")))
-        if looks_path:
+        if name_part is not None and texts:
+            # a sym region with text evidence: the FINER signal —
+            # the symbol's name word-matched in the touched texts
+            pat = _re.compile(rf"\b{_re.escape(name_part)}\b")
             maintains[entity] = any(
-                n in touched_files for n in _identities(entity))
+                pat.search(t) for t in texts.values())
+        elif looks_path:
+            # the rename-chain walk over the BARE path (renames map
+            # bare paths — a prefixed key never matched a link)
+            maintains[entity] = any(
+                n in touched_files for n in _identities(path_part))
         elif texts:
-            pat = _re.compile(rf"\b{_re.escape(entity)}\b")
+            pat = _re.compile(rf"\b{_re.escape(path_part)}\b")
             maintains[entity] = any(
                 pat.search(t) for t in texts.values())
         # texts None + symbol entity: absent from the map — the
