@@ -525,6 +525,9 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
 
     - ``//`` line comments (Rust, JS, TS, Go, C/C++, Java, ...) — each line
       gets the ``// `` prefix.
+    - Rust doc comments — ``///`` (outer) and ``//!`` (inner) — keep their
+      doc syntax (a doc comment is a semantic ``#[doc]`` attribute;
+      downgrading to ``//`` strips it from rustdoc extraction, RR-N-29).
     - ``#`` line comments (Python, Ruby, shell, ...) — each line gets ``# ``.
     - ``/** ... */`` JSDoc block comments — wrapped with the JSDoc delimiters
       (the leading ``*`` per line is preserved).
@@ -579,6 +582,16 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
     if stripped_orig.startswith('"""') or stripped_orig.startswith("'''"):
         quote = stripped_orig[:3]
         return quote + _strip_enclosing(new_text, quote, quote) + quote
+    # Rust outer doc comment: /// (check before // — /// startswith //;
+    # a doc comment is a semantic #[doc] attribute — downgrading it to
+    # a plain // comment strips it from rustdoc extraction, RR-N-29).
+    if stripped_orig.startswith("///"):
+        return "/// " + _strip_line_prefixes(
+            new_text, ("///", "//")).replace("\n", "\n/// ")
+    # Rust inner doc comment: //! (same law — check before //).
+    if stripped_orig.startswith("//!"):
+        return "//! " + _strip_line_prefixes(
+            new_text, ("//!", "//")).replace("\n", "\n//! ")
     # Line comment: // (check before # — some adapters use both)
     if stripped_orig.startswith("//"):
         return "// " + _strip_line_prefixes(
@@ -1345,7 +1358,16 @@ def run_comment_cegis(
         # buffer keeps the frontier valid. The model sees the verifier feedback
         # (the counterexample), not its prior partial rewrite — that's the
         # signal that drives convergence, not the intermediate buffer state.
-        failures = verify_comment_plan(plan, frontier, result, lang) if verify_comment_plan else []
+        # RR-N-29: the verifiers get the SAME buffer the offsets reference —
+        # passing `result` indexed pre-apply offsets into the post-apply
+        # buffer, and any length-changing rewrite silently skipped the
+        # doc-signature check (the offset landed at no enclosing function).
+        # Comment-only edits never change code symbols (the identifier set is
+        # tree-sitter code symbols), so the verdicts are identical on either
+        # buffer — only the offsets make the difference.
+        failures = verify_comment_plan(
+            plan, frontier, current_buffer, lang) \
+            if verify_comment_plan else []
         # FR1b: capture the structured verifier results (the CommentFailure list).
         if failures:
             trace.append({"boundary": f"attempt_{attempt}", "kind": "verifier_results",
@@ -1372,8 +1394,10 @@ def run_comment_cegis(
             try:
                 _result2, _skipped2 = apply_comment_plan(
                     current_buffer, frontier, _extended, lang)
+                # RR-N-29: same law — the offsets reference
+                # current_buffer, never the post-apply text.
                 _remaining = (verify_comment_plan(
-                    _extended, frontier, _result2, lang)
+                    _extended, frontier, current_buffer, lang)
                     if verify_comment_plan else [])
             except ApplyError:
                 _remaining = failures  # fall through to the reject path

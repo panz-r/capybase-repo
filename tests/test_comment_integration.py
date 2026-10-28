@@ -254,6 +254,73 @@ def test_cegis_loop_threads_feedback_on_stale_identifier():
     assert "uses MAX_RETRIES for retry" in outcome.buffer
 
 
+def test_rr_n29_verifier_offsets_survive_a_length_changing_rewrite():
+    """RR-N-29: the frontier's byte offsets reference the ORIGINAL
+    buffer (the loop's own NOTE), but the verifiers were handed the
+    POST-apply result — a length-changing rewrite earlier in the
+    plan shifted the doc-signature lookup into module level and the
+    check silently SKIPPED: a hallucinated :param ghost: docstring
+    sailed through as a clean reconciliation. The verifiers now get
+    the offsets' own buffer; the mismatch fires on attempt 1 and
+    attempt 2 (the cleaned docstring) succeeds. Pre-fix this
+    SUCCEEDED on attempt 1 with the ghost param in the buffer."""
+    base = (
+        "# short note\n"
+        "def first(a):\n"
+        '    """docs first"""\n'
+        "    return a\n"
+    )
+    rep = (
+        "# short note v2\n"
+        "def first(a):\n"
+        '    """docs first updated"""\n'
+        "    return a\n"
+    )
+    resolved = base
+    frontier = _make_frontier(base, base, rep, resolved, lang="python")
+    res_entries = [e for e in frontier if e.version == "resolved"]
+    lid_note = next(e.lineage_id for e in res_entries
+                    if "short note" in (e.text or ""))
+    lid_doc = next(e.lineage_id for e in res_entries
+                   if "docs first" in (e.text or ""))
+    # the ledger may mint more lineages than the two we rewrite (the
+    # splitter) — every frontier comment needs a disposition
+    others = sorted({e.lineage_id for e in frontier}
+                    - {lid_note, lid_doc})
+    # ~3.5x the 15-char source variant — under the style verifier's
+    # 5x rambling cap, but +41 bytes: byte 31 (the docstring's
+    # frontier offset) lands inside this rewritten module comment in
+    # the POST-apply buffer — module level, no enclosing function —
+    # which is exactly the pre-fix skip
+    long_note = "note with several more words than the original note"
+    ghost_doc = 'docs\n\n:param ghost: hallucinated'
+
+    calls = {"n": 0}
+
+    def propose(prompt):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _plan_json(
+                (lid_note, "rewrite", long_note),
+                (lid_doc, "rewrite", ghost_doc),
+                *((lid, "keep", None) for lid in others))
+        # the feedback must have named the ghost param
+        assert "ghost" in prompt
+        return _plan_json(
+            (lid_note, "rewrite", long_note),
+            (lid_doc, "rewrite", 'docs for first'),
+            *((lid, "keep", None) for lid in others))
+
+    outcome = run_comment_cegis(
+        buffer=resolved, frontier=frontier,
+        base=base, current=base, replayed=rep, lang="python",
+        propose=propose, budget=2,
+    )
+    assert outcome.succeeded
+    assert outcome.attempts_made == 2      # attempt 1 failed the check
+    assert "ghost" not in outcome.buffer
+
+
 def test_cegis_loop_escalates_on_convergence():
     """When the model keeps returning the same failing plan, the loop detects
     convergence and escalates (rather than burning the whole budget). The

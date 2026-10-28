@@ -303,6 +303,30 @@ def test_format_comment_rust_line():
     assert out == "// hello\n// world"
 
 
+def test_rr_n29_rust_outer_doc_comment_kept():
+    """RR-N-29: /// is a semantic #[doc] attribute — the // branch
+    matched it first and re-emitted '// ', downgrading the doc to a
+    plain comment (rustdoc extraction breaks) and mangling an echoed
+    '///' to '// / ...' via the // strip."""
+    from capybase.comment_reconciler import _format_comment
+    out = _format_comment("new docs", "/// old doc", "rust")
+    assert out == "/// new docs"
+    out_ml = _format_comment("line one\nline two", "/// old", "rust")
+    assert out_ml == "/// line one\n/// line two"
+    # the over-literal echo de-prefixes in the doc's own class
+    out_echo = _format_comment("/// echoed", "/// old doc", "rust")
+    assert out_echo == "/// echoed"
+
+
+def test_rr_n29_rust_inner_doc_comment_kept():
+    """//! inner doc comments keep their bang under the same law."""
+    from capybase.comment_reconciler import _format_comment
+    out = _format_comment("crate docs", "//! old inner", "rust")
+    assert out == "//! crate docs"
+    out_ml = _format_comment("a\nb", "//! old inner", "rust")
+    assert out_ml == "//! a\n//! b"
+
+
 def test_format_comment_python_hash():
     """# line comment: each line gets the # prefix."""
     from capybase.comment_reconciler import _format_comment
