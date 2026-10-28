@@ -207,8 +207,17 @@ def _split_patch_by_file(patch: bytes, commit: "ReplayCommit"):
     if not patch:
         return
     text = patch.decode("utf-8", errors="replace")
-    # Find all ``diff --git a/PATH b/PATH`` headers.
-    header_re = re.compile(r"^diff --git a/(.+?) b/(.+?)$", re.MULTILINE)
+    # Find all ``diff --git a/PATH b/PATH`` headers. RR-N-57: git
+    # QUOTES any path containing spaces/tabs/quotes/backslashes/
+    # non-ASCII — ``diff --git "a/my file.py" "b/my file.py"`` — and
+    # the old bare-prefix regex never matched them: an all-quoted
+    # commit hit the whole-patch-to-every-file fallback, and a mixed
+    # commit folded the quoted section into the PRECEDING file's
+    # segment. The optional quotes tolerate both forms (the captured
+    # path may carry git's ESCAPED specials — unescaping is beyond a
+    # header regex; boundary recognition is exact).
+    header_re = re.compile(
+        r'^diff --git "?a/(.+?)"? "?b/(.+?)"?$', re.MULTILINE)
     matches = list(header_re.finditer(text))
     if not matches:
         # No headers: attribute the whole patch to each touched file.

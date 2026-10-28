@@ -149,3 +149,43 @@ def test_files_sorted_most_changed_first():
     )
     intent = build_branch_intent(plan, {"c1": combined})
     assert intent.files[0].path == "cfg.py"  # 3 symbols > 1 symbol
+
+
+def _quoted_patch(path, added=(), removed=()):
+    """A single-file patch whose header carries git's QUOTED path form
+    (paths with spaces are always quoted)."""
+    lines = [f'diff --git "a/{path}" "b/{path}"',
+             f"--- a/{path}", f"+++ b/{path}", "@@ -1,1 +1,1 @@"]
+    for d in removed:
+        lines.append(f"-def {d}():")
+        lines.append("-    pass")
+    for d in added:
+        lines.append(f"+def {d}():")
+        lines.append("+    pass")
+    return "\n".join(lines).encode()
+
+
+def test_rr_n57_quoted_path_sections_split_per_file():
+    """RR-N-57: git QUOTES paths containing spaces — the old bare
+    'a/'-prefix regex never matched, so an all-quoted commit hit the
+    whole-patch-to-every-file fallback and a mixed commit folded the
+    quoted section into the PRECEDING file's segment."""
+    # the all-quoted leg: each file carries ONLY its own symbols
+    c1 = _commit("c1", "spaces", ["my file.py", "other file.py"], 1)
+    plan = _plan([c1])
+    combined = (_quoted_patch("my file.py", added=["mine"]) + b"\n"
+                + _quoted_patch("other file.py", added=["other"]))
+    intent = build_branch_intent(plan, {"c1": combined})
+    by_path = {f.path: set(f.symbols_changed) for f in intent.files}
+    assert by_path.get("my file.py") == {"mine"}, by_path
+    assert by_path.get("other file.py") == {"other"}, by_path
+    # the mixed leg: the quoted section no longer rides the unquoted
+    # file's segment
+    c2 = _commit("c2", "mixed", ["cfg.py", "my file.py"], 1)
+    plan2 = _plan([c2])
+    mixed = (_patch("cfg.py", added=["parse_config"]) + b"\n"
+             + _quoted_patch("my file.py", added=["mine"]))
+    intent2 = build_branch_intent(plan2, {"c2": mixed})
+    by_path2 = {f.path: set(f.symbols_changed) for f in intent2.files}
+    assert by_path2.get("cfg.py") == {"parse_config"}, by_path2
+    assert by_path2.get("my file.py") == {"mine"}, by_path2
