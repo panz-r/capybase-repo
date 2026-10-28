@@ -195,6 +195,97 @@ def test_partial_transport_installs_end_to_end(tmp_path):
     assert text == "h1\nX = 10\nmid\ny = 42\ntail\n"
 
 
+def _mixed_repo_three_files(repo: Path) -> tuple[Path, str, str]:
+    """RR-N-32: ONE commit spanning THREE ledger files — f.py the
+    mixed shape (APPLY + residual), g.py a clean APPLY (main never
+    touches it), h.py a fully SATISFIED file (main already made
+    feat's edit; main's EXTRA edit on the next line anchors the
+    mapping so the change classifies SATISFIED — region ==
+    postimage — instead of not_uniquely_locatable). Three ledger
+    files, TWO results entries (h.py materializes nothing)."""
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text("h1\nx = 1\nmid\ny = 2\ntail\n")
+    (repo / "g.py").write_text("a = 1\n")
+    (repo / "h.py").write_text("hdr\ns = 0\nmid\ntail\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text("h1\nX = 10\nmid\nY = 20\ntail\n")
+    (repo / "g.py").write_text("a = 2\n")
+    (repo / "h.py").write_text("hdr\ns = 9\nmid\ntail\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat edits all three")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text("h1\nx = 1\nmid\ny = 99\ntail\n")
+    # main mirrors feat's s edit and diverges at the FAR line (tail) —
+    # both of the s-change's neighbors stay stable so the mapping is
+    # two-sided-anchor locatable, and the mapped region equals the
+    # postimage: the change classifies SATISFIED
+    (repo / "h.py").write_text("hdr\ns = 9\nmid\ntail9\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main rewrites y and mirrors h.s")
+    tree = git(repo, "rev-parse", "main").stdout.strip()
+    git(repo, "checkout", "-q", "feat")
+    return repo, head, tree
+
+
+def test_rr_n32_multi_file_partial_transport_installs(tmp_path):
+    """RR-N-32: the accounting gate's two defects, discriminated in
+    one end-to-end run — the leaked `o.path` verified every file's
+    obligations against the LAST ledger file's text (every multi-file
+    partial transport declined with accounting_violation), and
+    `set(by_path) <= set(results)` rejected any commit carrying a
+    fully SATISFIED file (it materializes nothing yet lands in the
+    ledger). Pre-fix this shape declines; post-fix the transport
+    fires and the promoted tree carries all three files' content."""
+    from capybase.adapters.llm_openai import LLMResponse
+    from capybase.candidate_ref import promote_candidate, run_candidate_rebase
+    from capybase.config import Config
+    from capybase.resolution_engine import ResolutionEngine
+    from pathlib import Path as P
+    import json
+
+    class ResolvingClient:
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "y = 42", "explanation": "m",
+                 "self_reported_confidence": 0.9}))
+
+    repo, head, tree = _mixed_repo_three_files(tmp_path / "e2e32")
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    cfg.features.structural_resolution = False
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model,
+                                           client=ResolvingClient()))
+    assert report.would_succeed, report.summary()
+    journal = P(report.state_path).parent / "session" / "journal.jsonl"
+    events = [json.loads(ln) for ln in journal.read_text().splitlines()]
+    partial = [e["payload"] for e in events
+               if e.get("event_type") == "patch_map_partial"]
+    assert partial, "the multi-file partial transport never fired"
+    declined = [e["payload"] for e in events
+                if e.get("event_type") == "patch_map_partial_declined"]
+    assert not declined, declined
+    result = promote_candidate(repo, approve=True)
+    assert result.promoted, result.summary()
+    assert git(repo, "show", "feat:f.py").stdout == \
+        "h1\nX = 10\nmid\ny = 42\ntail\n"
+    assert git(repo, "show", "feat:g.py").stdout == "a = 2\n"
+    # h.py rode as SATISFIED (no results entry, no construction): its
+    # merged state = main's mirror of the s edit + main's own tail edit
+    assert git(repo, "show", "feat:h.py").stdout == \
+        "hdr\ns = 9\nmid\ntail9\n"
+
+
 def test_kill_switch_disables_partial_transport(tmp_path):
     """P21's coarse switch: CAPYBASE_PATCH_MAP=0 kills the partial
     transport with the rest of the layer."""

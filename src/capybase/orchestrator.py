@@ -14492,6 +14492,7 @@ class Orchestrator:
             # preservation outside the declared regions, checked
             # independently of the writer (a failed rebuild declines).
             from capybase.patch_map.partial import (
+                ObligationState,
                 obligations_from_plan,
                 verify_accounting,
             )
@@ -14501,13 +14502,31 @@ class Orchestrator:
             by_path: dict[str, list] = {}
             for o in ledger or []:
                 by_path.setdefault(o.path, []).append(o)
+            # RR-N-32: each file verifies against ITS OWN materialized
+            # result — the old expression read `o.path` (the leftover
+            # build-loop variable, bound to the LAST ledger
+            # obligation), verifying every file's obligations against
+            # the last file's text and systematically declining every
+            # multi-file partial transport. The subset law is also
+            # inverted to its honest form: a fully SATISFIED file
+            # materializes nothing (partial.py: "Files with no
+            # participating changes are not in the result") yet lands
+            # in the ledger — the old `set(by_path) <= set(results)`
+            # rejected any commit carrying one. The law now: every
+            # CONSTRUCTED file is a ledger file, and every ledger
+            # file absent from results carries ONLY satisfied
+            # obligations (a legitimate nothing-to-construct
+            # omission).
             ok = results and ledger is not None and all(
                 verify_accounting(
-                    results.get(o.path, ""),
-                    cache["target_texts"].get(o.path, ""),
+                    results.get(o_path, ""),
+                    cache["target_texts"].get(o_path, ""),
                     obs)
                 for o_path, obs in by_path.items() if o_path in results
-            ) and set(by_path) <= set(results)
+            ) and set(results) <= set(by_path) and all(
+                all(o.state is ObligationState.SATISFIED for o in obs)
+                for _p, obs in by_path.items() if _p not in results
+            )
             if not ok:
                 self._shadow_emit("patch_map_partial_declined",
                                   {"commit": stopped,
