@@ -240,3 +240,22 @@ def test_the_optional_gate(sim_repo):
     assert r3.stage("gate").outcome == "pass"
     assert r3.ok
     assert _teardown_complete(sim_repo)
+
+
+def test_rr_n21_duplicate_insertions_collide(sim_repo):
+    # RR-N-21: two insertions at the same line ((k,k-1) empty
+    # spans) — the naive overlap test evaluated k-1 < k and let
+    # the duplicates through the re-check; the canonical rule
+    # collides them
+    plan = ReplayPlan(source_commit=sim_repo["head"],
+                      target_tree=sim_repo["tree"])
+    plan.obligation_states["O1"] = _state()
+    plan.obligation_states["O2"] = _state()
+    plan.operations = [
+        ReplayOperation("O1", "net.py", (3, 2), ("x",), "direct"),
+        ReplayOperation("O2", "net.py", (3, 2), ("y",), "direct")]
+    report = simulate_plan(plan, sim_repo["git"])
+    assert not report.ok
+    assert report.stage("structural").outcome == "fail"
+    assert any("overlaps" in r for r in report.reasons)
+    assert _teardown_complete(sim_repo)

@@ -139,7 +139,10 @@ def _apply_operations(texts, operations):
                            f"({_n_lines} lines)")
             continue
         spans = [sp for (sp, _) in per_file.get(op.file, ())]
-        if any(not (hi < a or b < lo) for a, b in spans):
+        # RR-N-21: the canonical overlap rule (duplicate same-line
+        # insertions collide; the naive test let them pass silently).
+        from capybase.replay_plan import _overlaps as _rp_overlaps
+        if any(_rp_overlaps(op.span, (a, b)) for a, b in spans):
             reasons.append(f"{op.obligation_id}: span ({lo}, {hi}) "
                            f"overlaps another operation in "
                            f"{op.file}")

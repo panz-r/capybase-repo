@@ -120,7 +120,10 @@ class SolveReport:
 
 
 def _span_overlaps(a, b) -> bool:
-    return not (a[1] < b[0] or b[1] < a[0])
+    # RR-N-21: delegates to the canonical rule — duplicate same-line
+    # insertions ((k,k-1) empty spans) collide; adjacency unchanged.
+    from capybase.replay_plan import _overlaps as _rp_overlaps
+    return _rp_overlaps(a, b)
 
 
 def _violates_pair(a_oid: str, a: PlanCandidate, a_span,

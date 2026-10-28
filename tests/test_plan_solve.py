@@ -189,3 +189,21 @@ def test_constraint_four_is_universe_independent():
     assert report.solutions[0]["O2"].operation is None
     assert any("transformation_compatibility" in r
                for r in report.pruned.get("O2", []))
+
+
+def test_rr_n21_duplicate_insertions_collide():
+    """RR-N-21: two insertions at the same line ((k,k-1) empty
+    spans) collide in the solver — the naive overlap test evaluated
+    k-1 < k and let the duplicates coexist in a 'unique' plan."""
+    a = _direct("O1", ["x = 1"], span=(4, 3))
+    b = _direct("O2", ["y = 2"], span=(4, 3))
+    report = solve_commit([("O1", [a]), ("O2", [b])])
+    assert report.verdict == "infeasible"
+    assert any("operation_non_overlap" in r
+               for rs in report.pruned.values() for r in rs)
+    # distinct insertion boundaries stay free — the collision is
+    # the SAME-LINE duplicate, not insertions per se
+    c = _direct("O3", ["z = 3"], span=(4, 3))
+    d = _direct("O4", ["w = 4"], span=(6, 5))
+    assert solve_commit(
+        [("O3", [c]), ("O4", [d])]).verdict == "unique"

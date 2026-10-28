@@ -133,12 +133,22 @@ def test_rung4_bounded_plan_operations():
          "span": [8, 9], "content": ["b"]}]}) is None
     # the review's probe, pinned: an INVERTED span inside a wide
     # bound was accepted (containment without order) — a corrupt
-    # span that would poison construction
+    # span that would poison construction. RR-N-21: the patch-map
+    # EMPTY form (k, k-1) is now LEGAL (a pure insertion, RR-F-43's
+    # convention) — the corrupt example uses (2, 0), and (2, 1) is
+    # pinned as ACCEPTED below.
     assert parse_rung_response(d.job, {"operations": [
         {"obligation_id": "O1", "kind": "MODIFY",
-         "span": [2, 1], "content": ["a"]},
+         "span": [2, 0], "content": ["a"]},
         {"obligation_id": "O2", "kind": "MODIFY",
          "span": [8, 9], "content": ["b"]}]}) is None
+    # the EMPTY span (2, 1) — a pure insertion before line 2 — is
+    # accepted (RR-N-21; the old gate rejected every INSERT)
+    assert parse_rung_response(d.job, {"operations": [
+        {"obligation_id": "O1", "kind": "INSERT",
+         "span": [2, 1], "content": ["a"]},
+        {"obligation_id": "O2", "kind": "MODIFY",
+         "span": [8, 9], "content": ["b"]}]}) is not None
     # an obligation silently dropped (coverage)
     assert parse_rung_response(d.job, {"operations": [
         {"obligation_id": "O1", "kind": "MODIFY",

@@ -13,6 +13,7 @@ from capybase.patch_map.partial import (
 )
 from capybase.replay_plan import (
     ReplayObligationState,
+    ReplayOperation,
     ReplayPlan,
     build_replay_plan,
     meets_obsolete_bar,
@@ -48,8 +49,11 @@ def _mixed_build():
         transport_ops={
             "O3": {"file": "caller.py", "span": (3, 3),
                    "content": ("direct",)},
+            # RR-N-21: the content carries the candidate's old symbol —
+            # TRANSFORMED now requires the rewrite to APPLY (the old
+            # unconditional marking shipped the stale content verbatim)
             "O4": {"file": "caller.py", "span": (8, 8),
-                   "content": ("transformed",)}},
+                   "content": ("result = compute(x)",)}},
         transformations={
             "O4": CandidateTransformation(
                 obligation_id="O4", old_symbol="compute",
@@ -211,3 +215,61 @@ def test_the_plan_evidence_is_populated():
                for e in plan.evidence)
     assert any("O5 obsolete:" in e and "subsumes" in e
                for e in plan.evidence)
+
+
+# ---------------------------------------------------------------------------
+# RR-N-21 — the empty-span (k, k-1) insertion convention across the plan
+# family: duplicate insertions collide; rung gates accept the form; the
+# TRANSFORMED state carries ADAPTED content
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n21_duplicate_insertions_collide():
+    """Two insertions at the same line ((k,k-1) empty spans) are a
+    collision — the naive test evaluated k-1 < k and let duplicates
+    pass silently through the plan verifier."""
+    from capybase.replay_plan import _overlaps
+    assert _overlaps((5, 4), (5, 4)) is True       # duplicate insertion
+    assert _overlaps((5, 4), (6, 5)) is False      # distinct boundaries
+    assert _overlaps((5, 4), (5, 9)) is False      # insert vs replace: adjacent
+    assert _overlaps((5, 7), (6, 9)) is True       # replaces: unchanged
+    # end-to-end through the plan verifier: two insertion ops at (4, 3)
+    obligations = [_ob("A"), _ob("B")]
+    plan = ReplayPlan(source_commit="c0", target_tree="t")
+    for oid in ("A", "B"):
+        plan.obligation_states[oid] = \
+            ReplayObligationState.DIRECT_TRANSPORT
+        plan.operations.append(ReplayOperation(
+            oid, "f.py", (4, 3), ("x",), via="direct"))
+    reasons = verify_replay_plan(plan, obligations)
+    assert any("overlap" in r for r in reasons), reasons
+
+
+def test_rr_n21_transformed_carries_adapted_content():
+    """THE stale-content fix: a TRANSFORMED operation's content carries
+    the REWRITTEN text (word-boundary) with the count attestation — the
+    old branch emitted the stale transport content verbatim while the
+    state claimed an upgrade."""
+    plan, _obs = _mixed_build()
+    op = next(o for o in plan.operations if o.obligation_id == "O4")
+    assert "compute_fast(x)" in "\n".join(op.content)
+    assert "compute(x)" not in "\n".join(op.content)
+    assert any("site(s) rewritten" in e for e in op.evidence)
+
+
+def test_rr_n21_zero_count_candidate_falls_to_direct():
+    """The honest-silence doctrine: a candidate whose old form never
+    appears (word-boundary) does NOT mint a no-op TRANSFORMED — the
+    obligation lands as DIRECT_TRANSPORT with the content verbatim."""
+    obligations = [_ob("O9")]
+    plan = build_replay_plan(
+        obligations, source_commit="c0", target_tree="t",
+        transport_ops={"O9": {"file": "f.py", "span": (3, 3),
+                              "content": ("unrelated text",)}},
+        transformations={"O9": CandidateTransformation(
+            obligation_id="O9", old_symbol="compute",
+            new_symbol="compute_fast", evidence=("a rename claim",))})
+    assert plan.obligation_states["O9"] == \
+        ReplayObligationState.DIRECT_TRANSPORT
+    op = next(o for o in plan.operations if o.obligation_id == "O9")
+    assert op.content == ("unrelated text",)

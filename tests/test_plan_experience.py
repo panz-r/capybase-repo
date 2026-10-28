@@ -66,6 +66,10 @@ def test_from_replay_plan_shapes_the_example():
 def test_transformed_pairs_ride_as_rewrites():
     from capybase.intent_graph import CandidateTransformation
     obligations = [_ob("O1", post=("    return bar(1)",))]
+    # RR-N-21 fixture honesty: the transport content carries the
+    # OLD form — the old branch emitted it verbatim (stale) while
+    # via claimed a rewrite that never happened; the honest regime
+    # rewrites word-boundary and attests the count
     plan = build_replay_plan(
         obligations, source_commit="cafe", target_tree="tree1",
         transformations={
@@ -74,8 +78,11 @@ def test_transformed_pairs_ride_as_rewrites():
                 new_symbol="bar", evidence=("renamed 'foo'",))},
         transport_ops={
             "O1": {"file": "f.py", "span": (2, 2),
-                   "content": ("    return bar(1)",)}})
+                   "content": ("    return foo(1)",)}})
     assert plan is not None
+    op = next(o for o in plan.operations
+              if o.obligation_id == "O1")
+    assert "\n".join(op.content) == "    return bar(1)"
     record = RepairExperience.from_replay_plan(plan,
                                                stopped_oid="c0")
     assert record.rewrites == (("foo", "bar"),)

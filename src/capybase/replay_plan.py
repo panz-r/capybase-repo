@@ -116,6 +116,16 @@ class ReplayPlan:
 
 
 def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    # RR-N-21: the patch-map empty-span convention (RR-F-43 — end ==
+    # start-1 is a PURE INSERTION before start) broke the naive test:
+    # two insertions at the same line ((k,k-1) vs (k,k-1)) evaluated
+    # k-1 < k → no overlap, and duplicate insertions passed silently.
+    # Two empty spans collide iff they insert at the SAME line; an
+    # insertion vs a replace at the same start stays adjacent (insert-
+    # before-k never touches k..k+2), and empty spans at different
+    # boundaries don't collide.
+    if a[1] == a[0] - 1 and b[1] == b[0] - 1:
+        return a[0] == b[0]
     return not (a[1] < b[0] or b[1] < a[0])
 
 
@@ -165,14 +175,24 @@ def build_replay_plan(obligations, *, source_commit: str,
         if oid in transport_ops and oid in transformations:
             op = transport_ops[oid]
             cand = transformations[oid]
-            plan.obligation_states[oid] = \
-                ReplayObligationState.TRANSFORMED
-            plan.operations.append(ReplayOperation(
-                oid, op["file"], op["span"], op["content"],
-                via=f"transform:{cand.old_symbol}->"
-                    f"{cand.new_symbol}",
-                evidence=tuple(cand.evidence)))
-            continue
+            # RR-N-21: the state claims the candidate UPGRADES the
+            # transport, but the old branch emitted the STALE content
+            # verbatim — the adaptation engine (plan_adapt) existed and
+            # had zero production callers. Route through it: a non-zero
+            # word-boundary rewrite becomes the TRANSFORMED operation
+            # (count-attested); a zero count is honest silence (the
+            # engine's own doctrine) — the obligation falls through to
+            # DIRECT_TRANSPORT, never a no-op TRANSFORMED.
+            from capybase.plan_adapt import adapt_operation
+            _adapted = adapt_operation(
+                ReplayOperation(oid, op["file"], op["span"],
+                                op["content"], via="direct"),
+                [cand])
+            if _adapted:
+                plan.obligation_states[oid] = \
+                    ReplayObligationState.TRANSFORMED
+                plan.operations.append(_adapted[0])
+                continue
         if oid in transport_ops:
             op = transport_ops[oid]
             plan.obligation_states[oid] = \

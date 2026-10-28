@@ -133,10 +133,13 @@ class PlanProposal:
 
 def _plannable(o) -> bool:
     """Rung 4's boundability: a supported kind with a declared
-    target region ((0, 0) or inverted spans are undeclared)."""
+    target region ((0, 0) or beyond-empty inverted spans are
+    undeclared). RR-N-21: the patch-map EMPTY span (k, k-1) — a pure
+    insertion before line k, RR-F-43's convention — is declared and
+    plannable; only deeper inversion ((k, k-2) and worse) stays out."""
     span = getattr(o, "target_span", (0, 0))
     return (getattr(o, "operation", "") in SUPPORTED_OPERATIONS
-            and span[0] >= 1 and span[1] >= span[0])
+            and span[0] >= 1 and span[1] >= span[0] - 1)
 
 
 def select_plan_rung(solve_report, *, templates=(), obligations=(),
@@ -291,10 +294,12 @@ def parse_rung_response(job: ModelPlanJob | None,
                     and len(span) == 2 and _int(span[0])
                     and _int(span[1])):
                 return None
-            if span[0] > span[1]:
+            if span[0] - span[1] > 1:
                 return None          # inverted spans corrupt
-                # construction; the patch-map convention is
-                # (start, end) with start <= end
+                # construction; RR-N-21: the patch-map convention
+                # (RR-F-43) admits the EMPTY form (k, k-1) as a pure
+                # insertion before line k — only deeper inversion
+                # (k, k-2 and worse) is corrupt
             lo, hi = by_id[oid].span
             if not (lo <= span[0] and span[1] <= hi):
                 return None          # outside the declared region
