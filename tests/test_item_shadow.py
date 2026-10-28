@@ -85,11 +85,15 @@ class RustItemCodec:
                 break
         if item_start is None:
             return None
-        # Walk back for attributes (#[test], #[cfg(...)], doc comments).
+        # Walk back for attributes (#[test], #[cfg(...)], doc comments)
+        # — and BLANK lines, mirroring production's collection (the
+        # subtree's own leading blank is the insertion's separator;
+        # the old explicit prefix compensated for not collecting it).
         subtree_start = item_start
         while subtree_start > 0:
             prev = other_lines[subtree_start - 1].strip()
-            if prev.startswith("#[") or prev.startswith("///") or prev.startswith("//!"):
+            if (prev.startswith("#[") or prev.startswith("///")
+                    or prev.startswith("//!") or not prev):
                 subtree_start -= 1
             else:
                 break
@@ -103,14 +107,49 @@ class RustItemCodec:
                 break
         # Extract the subtree.
         subtree = "\n".join(other_lines[subtree_start:item_end])
-        # Find the container by walking back from the item.
+        # Find the container by walking back from the item. RR-N-44
+        # mirror: depth-aware — a header whose block CLOSED before the
+        # item brings the cumulative depth back to 0 and is skipped (a
+        # top-level free fn after any impl; a mod member below a closed
+        # inner impl).
         container_start = None
+        d = 0
         for j in range(subtree_start - 1, -1, -1):
-            if self._CONTAINER.match(other_lines[j]):
+            d -= other_lines[j].count("}") - other_lines[j].count("{")
+            if d > 0 and self._CONTAINER.match(other_lines[j]):
                 container_start = j
                 break
         if container_start is None:
-            return None
+            # RR-N-44 mirror: FILE-LEVEL fallback (EXTEND-83, now
+            # reachable via the depth-aware scan for items following
+            # closed containers) — the item is top level when no
+            # unmatched opener sits above it; the destination is the
+            # candidate's EOF with the item's own indentation, the
+            # collision scope the WHOLE candidate.
+            fd = 0
+            for j in range(item_start - 1, -1, -1):
+                fd -= other_lines[j].count("}") - other_lines[j].count("{")
+                if fd > 0:
+                    return None  # inside a non-container block
+            for cl in text.splitlines():
+                km = self._ITEM_NAME.match(cl)
+                if km and km.group(2) == name:
+                    return None  # whole-file collision
+            indent = ""
+            im = __import__("re").match(r"^[ \t]*", other_lines[item_start])
+            if im:
+                indent = im.group(0)
+            base = ""
+            for ln in subtree.splitlines():
+                if ln.strip():
+                    bm = __import__("re").match(r"^[ \t]*", ln)
+                    base = bm.group(0) if bm else ""
+                    break
+            reindented = "\n".join(
+                (indent + (ln[len(base):] if base and ln.startswith(base) else ln)
+                 if ln.strip() else ln)
+                for ln in subtree.splitlines())
+            return (len(text), len(text), reindented + "\n")
         container_header = other_lines[container_start].strip()
         # Find the same container in the candidate.
         cand_lines = text.splitlines()
@@ -136,26 +175,33 @@ class RustItemCodec:
             km = self._ITEM_NAME.match(cand_lines[k])
             if km and km.group(2) == name:
                 return None  # genuine collision
-        # Detect the container's item indentation from existing items.
+        # RR-N-44 mirror: the item's OWN other-side indentation is the
+        # source of truth (the old candidate-sniff read the deepest
+        # nesting available — a mod whose first content is a nested
+        # impl — and returned "" for empty containers).
         indent = ""
-        for k in range(cont_idx + 1, close_idx):
-            ln = cand_lines[k]
-            if ln.strip() and self._ITEM_NAME.match(ln):
-                stripped = ln.lstrip()
-                indent = ln[:len(ln) - len(stripped)]
-                break
+        im = __import__("re").match(r"^[ \t]*", other_lines[item_start])
+        if im:
+            indent = im.group(0)
         # Insert before the closing brace, re-indented to the container's
         # depth (matching the existing primitive — the known divergence fix).
         pos = sum(len(l) + 1 for l in cand_lines[:close_idx])
         pos = min(pos, len(text))
-        # Add the blank line separator if the container isn't empty.
-        has_content = any(l.strip() for l in cand_lines[cont_idx+1:close_idx])
-        prefix = "\n" if has_content else ""
-        # Re-indent: add the container's indent to every non-blank line.
+        # Re-indent, RR-N-44 mirror: normalize by DELTA — strip the
+        # subtree's base indent (first non-blank line; the attribute
+        # collection can lead with a blank line), then add the
+        # destination's (the old unconditional prefix double-indented).
+        base = ""
+        for ln in subtree.splitlines():
+            if ln.strip():
+                bm = __import__("re").match(r"^[ \t]*", ln)
+                base = bm.group(0) if bm else ""
+                break
         reindented = "\n".join(
-            (indent + ln if ln.strip() else ln)
+            (indent + (ln[len(base):] if base and ln.startswith(base) else ln)
+             if ln.strip() else ln)
             for ln in subtree.splitlines())
-        return (pos, pos, prefix + reindented + "\n")
+        return (pos, pos, reindented + "\n")
 
     def local_validity(self, text):
         return text.count("{") == text.count("}")
@@ -182,6 +228,10 @@ SHADOW_CASES = [
      "fn main(){}\n",
      "impl Foo {\n    fn bar(&self) {}\n}\n",
      [_ob("    fn bar(&self) {")]),
+    ("file_level_after_impl",
+     "impl Client {\n    fn encode(&self) -> Vec<u8> {\n        vec![]\n    }\n}\n",
+     "impl Client {\n    fn encode(&self) -> Vec<u8> {\n        vec![]\n    }\n}\n\nfn helper() {\n    // free helper\n}\n",
+     [_ob("fn helper() {")]),
     ("no_other_side",
      "impl Foo { }", "", [_ob("    fn bar(&self) {}")]),
 ]

@@ -136,6 +136,85 @@ class TestProposeKeyedItemUnion:
         assert r.status == STATUS_APPLIED
         assert "VERSION" in r.text
 
+    def test_rr_n44_free_fn_after_closed_impl_stays_top_level(self):
+        """RR-N-44 leg 1: the old backward header scan broke at the FIRST
+        impl/mod/trait line above the item regardless of closures — an
+        impl that CLOSED before a top-level free fn claimed it, and the
+        fn was transplanted INSIDE the impl as an associated method
+        (corrupting the Rust: it became a method of the type). The
+        depth-aware scan skips headers whose block closed before the
+        item; the fn lands at EOF, top level, unindented."""
+        resolved = (
+            "impl Client {\n"
+            "    fn encode(&self) -> Vec<u8> {\n"
+            "        vec![]\n"
+            "    }\n"
+            "}\n"
+        )
+        other = (
+            "impl Client {\n"
+            "    fn encode(&self) -> Vec<u8> {\n"
+            "        vec![]\n"
+            "    }\n"
+            "}\n"
+            "\n"
+            "fn helper() {\n"
+            "    // free helper\n"
+            "}\n"
+        )
+        r = propose_keyed_item_union(
+            resolved, [_ob("fn helper() {")],
+            other_side_text=other,
+        )
+        assert r.status == STATUS_APPLIED
+        assert "fn helper" in r.text
+        assert "fn encode" in r.text
+        # top level: helper lands AFTER the impl's FINAL closing brace
+        # (the '}\n\n' anchor — the impl's closer plus the blank
+        # separator; a weaker first-'}' anchor would admit a
+        # pathological unindented in-impl insertion), at column 0 —
+        # never inside the impl (pre-fix: before its `}`, indented
+        # as a method)
+        impl_close = r.text.index("}\n\n")
+        assert r.text.index("fn helper") > impl_close
+        assert "\nfn helper" in r.text
+
+    def test_rr_n44_mod_member_below_closed_inner_impl_lands_in_mod(self):
+        """RR-N-44 leg 2: a mod member below a CLOSED inner impl — the
+        depth-blind scan claimed the inner impl (the first header line
+        above), planting the mod member inside it as a method of the
+        inner type. The depth-aware scan skips the closed inner impl and
+        finds the mod; the indent is the item's own other-side
+        indentation (mod-member level), not the inner impl's members'."""
+        resolved = (
+            "mod m {\n"
+            "    impl I {\n"
+            "        fn i() {}\n"
+            "    }\n"
+            "}\n"
+        )
+        other = (
+            "mod m {\n"
+            "    impl I {\n"
+            "        fn i() {}\n"
+            "    }\n"
+            "\n"
+            "    fn x() {}\n"
+            "}\n"
+        )
+        r = propose_keyed_item_union(
+            resolved, [_ob("    fn x() {}")],
+            other_side_text=other,
+        )
+        assert r.status == STATUS_APPLIED
+        # inside mod m — after impl I's closer, before the mod's final
+        # brace — never inside impl I
+        impl_close = r.text.index("    }\n")
+        mod_close = r.text.rindex("}")
+        assert impl_close < r.text.index("fn x") < mod_close
+        # mod-member indent (4), not the inner impl's members' (8)
+        assert "\n    fn x" in r.text
+
 
 def test_unrelated_container_same_item_name_does_not_suppress():
     """Claim-3 fix for keyed items: a method named ``process`` in an

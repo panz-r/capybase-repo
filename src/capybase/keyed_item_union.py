@@ -167,13 +167,32 @@ def _item_codec():
                 # if it's a complete item (has a body or ends with ;).
                 item_subtree = item.strip()
 
-            # Insert before the container's closing brace.
+            # Insert before the container's closing brace. RR-N-44: the
+            # subtree from the other side carries its ORIGINAL indentation
+            # — prefixing the destination indent on top DOUBLE-indented
+            # every container transplant (the standard method insertion
+            # landed at 8/12 spaces). Normalize by delta: strip the
+            # subtree's base indent (its declaration line's), then add the
+            # destination's — identity when the depths coincide, correct
+            # under divergence.
             insertion = item_subtree.rstrip() + "\n"
-            if indent:
-                insertion = "\n".join(
-                    (indent + ln if ln.strip() else ln)
-                    for ln in insertion.splitlines()
-                ) + "\n"
+            sub_lines = insertion.splitlines()
+            # The base indent comes from the first NON-BLANK line — the
+            # subtree's attribute/blank-line collection can lead with an
+            # empty line, and reading the base from it stripped nothing.
+            base = ""
+            for ln in sub_lines:
+                if ln.strip():
+                    bm = __import__("re").match(r"^[ \t]*", ln)
+                    base = bm.group(0) if bm else ""
+                    break
+            if indent or base:
+                out = []
+                for ln in sub_lines:
+                    if base and ln.startswith(base):
+                        ln = ln[len(base):]
+                    out.append((indent + ln) if ln.strip() else ln)
+                insertion = "\n".join(out) + "\n"
             lines = text.splitlines(keepends=True)
             pos = sum(len(l) for l in lines[:container_close_line])
             pos = min(pos, len(text))
@@ -283,17 +302,27 @@ def _find_destination_container(
     if item_line_idx is None:
         return None
 
-    # Walk backwards from the item to find the container header.
-    # Scan for the first line that opens an impl/mod/trait block. We don't
-    # track brace depth (too fragile for backward scanning — method bodies
-    # have their own braces). Instead, we rely on the structural convention
-    # that container headers are the first ``impl``/``mod``/``trait`` line
-    # above the item. This is correct for well-formed Rust source.
+    # Walk backwards from the item to find the container header. RR-N-44 —
+    # THE DEPTH-AWARE SCAN: the old loop broke at the FIRST impl/mod/trait
+    # line above the item regardless of closures — an impl that CLOSED
+    # before the item claimed it (a top-level free fn after any impl was
+    # transplanted INSIDE it as an associated method; a mod member below a
+    # closed inner impl landed in the inner impl). The scan now carries
+    # the same per-line brace accounting as _is_file_level: a header
+    # contains the item only when the cumulative depth is POSITIVE at the
+    # header line — a header whose block closed before the item brings
+    # depth back to 0 and is skipped. Method bodies' own braces cancel in
+    # the accounting; multi-line headers (the `{` on a later line) raise
+    # depth before the scan reaches the keyword line, so they still match.
     container_header = None
+    depth = 0
     for j in range(item_line_idx - 1, -1, -1):
-        stripped = other_lines[j].strip()
-        if (stripped.startswith("impl ") or stripped.startswith("mod ")
-                or stripped.startswith("trait ")):
+        line = other_lines[j]
+        depth -= line.count("}") - line.count("{")
+        stripped = line.strip()
+        if depth > 0 and (stripped.startswith("impl ")
+                          or stripped.startswith("mod ")
+                          or stripped.startswith("trait ")):
             container_header = stripped
             break
     if container_header is None:
@@ -332,14 +361,16 @@ def _find_destination_container(
     if close_line is None:
         return None
 
-    # Detect indentation from existing items in the container.
+    # Detect indentation: the item's OWN indentation from the other side —
+    # its original home — is the source of truth (the file-level branch's
+    # law, uniform now for container destinations too). The old sniff of
+    # the candidate's first rust item read the DEEPEST nesting available
+    # (a mod whose first content is a nested impl gave its members' indent
+    # to a mod-level transplant) and returned "" for empty containers.
     indent = ""
-    for k in range(header_idx + 1, close_line):
-        ln = cand_lines[k]
-        if ln.strip() and _is_rust_item(ln):
-            stripped = ln.lstrip()
-            indent = ln[:len(ln) - len(stripped)]
-            break
+    m = __import__("re").match(r"^[ \t]*", other_lines[item_line_idx])
+    if m:
+        indent = m.group(0)
 
     return (close_line, indent)
 
