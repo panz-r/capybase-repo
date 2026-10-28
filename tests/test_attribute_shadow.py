@@ -84,22 +84,29 @@ class AttributeCodec:
             return None
         kind, new_items = m_new.group(1), m_new.group(2)
         new_set = {x.strip() for x in new_items.split(",") if x.strip()}
-        # Find the same-kind attribute in the text.
-        for m_old in _ATTR_RE.finditer(text):
-            if m_old.group(1) != kind:
-                continue
-            old_inner = m_old.group(2)
-            old_set = {
-                x.strip() for x in old_inner.split(",") if x.strip()}
-            # Lint-level is same-kind by construction here; a CROSS-kind
-            # mismatch (#[allow] vs #[deny]) means the item's kind wasn't
-            # in _UNIONABLE or was filtered — handled by applicable().
-            merged = sorted(old_set | new_set)
-            merged_str = ", ".join(merged)
-            start = m_old.start(2)
-            end = m_old.end(2)
-            return (start, end, merged_str)
-        return None
+        # RR-N-48 mirror: the site-selection law — this harness is
+        # context-less by construction, so a candidate with MULTIPLE
+        # same-kind sites DECLINES (the site is undecidable without the
+        # other side; the old first-match spliced the second struct's
+        # derive into the first). Single-site files union the one site,
+        # exactly as before. The CONTEXT-ANCHORED path lives in
+        # production (_anchor_target_index); a harness that ever passes
+        # other_side_text must extend this mirror to the anchor walk.
+        sites = [m for m in _ATTR_RE.finditer(text) if m.group(1) == kind]
+        if len(sites) != 1:
+            return None
+        m_old = sites[0]
+        old_inner = m_old.group(2)
+        old_set = {
+            x.strip() for x in old_inner.split(",") if x.strip()}
+        # Lint-level is same-kind by construction here; a CROSS-kind
+        # mismatch (#[allow] vs #[deny]) means the item's kind wasn't
+        # in _UNIONABLE or was filtered — handled by applicable().
+        merged = sorted(old_set | new_set)
+        merged_str = ", ".join(merged)
+        start = m_old.start(2)
+        end = m_old.end(2)
+        return (start, end, merged_str)
 
     def local_validity(self, text):
         return text.count("#[") == text.count("]")
@@ -128,6 +135,12 @@ SHADOW_CASES = [
      [_ob("#[derive(Clone)]")]),
     ("all_present", "#[derive(Debug, Clone, Serialize)]\nstruct S {}",
      [_ob("#[derive(Clone, Serialize)]")]),
+    # RR-N-48: multi-site ambiguity declines (the site is undecidable
+    # without the other side's text — the old first-match corrupted the
+    # wrong struct)
+    ("multi_site_ambiguous",
+     "#[derive(Debug, Clone)]\npub struct Config {\n    pub name: String,\n}\n\n#[derive(Debug)]\npub struct Metrics {\n    pub count: u64,\n}\n",
+     [_ob("#[derive(Debug, Default)]")]),
 ]
 
 
