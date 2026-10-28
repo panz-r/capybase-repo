@@ -4616,6 +4616,7 @@ def _try_include_local_dedup(
     original: str,
     accepted: list[tuple[ConflictUnit, CandidateResolution]],
     repo_root=None,
+    base_text: str | None = None,
 ) -> tuple[list[tuple[ConflictUnit, CandidateResolution]] | None, str]:
     """S30-157 (the user's build order): the include-vs-local-definition
     adjudication rung — duckdb-0143's cross-file duplicate class.
@@ -4654,8 +4655,14 @@ def _try_include_local_dedup(
         return None, "splice_failed"
     from pathlib import Path as _P157
 
-    base_text = (getattr(
-        getattr(accepted[0][0], "base", None), "text", "") or "")
+    # RR-N-15: member-split sub-units carry a base SLICE that lacks the
+    # file header's include block — every file-header include then read
+    # as ADDED and a pre-existing include could be removed. The caller
+    # supplies the stage-1 WHOLE-FILE base; fail open to the unit's own
+    # text when it doesn't have one.
+    if base_text is None:
+        base_text = (getattr(
+            getattr(accepted[0][0], "base", None), "text", "") or "")
     base_inc = {ln.strip() for ln in base_text.split("\n")
                 if ln.strip().startswith("#include")}
     buf_lines = spliced.split("\n")
@@ -24866,9 +24873,21 @@ attach_brief_advisory(
             # collision is cross-file. Same revalidation contract as the
             # other deterministic rungs (the promised gate, made real).
             if f"inclocal:{_sig}" not in _tried:
+                # RR-N-15: the rung's base classification needs the
+                # WHOLE-FILE base — accepted[0][0].base.text is a slice
+                # on member-split units and misses the header includes.
+                _il_base: str | None = None
+                try:
+                    _il_blob = self.git.read_stage_blob(path, 1)
+                    if _il_blob:
+                        _il_base = _il_blob.decode("utf-8",
+                                                   errors="replace")
+                except Exception:  # noqa: BLE001 — advisory; the rung's
+                    pass               # own fallback stands
                 det, _il_diag = _try_include_local_dedup(
                     failures, original, accepted,
-                    repo_root=str(getattr(self.git, "repo", "") or ""))
+                    repo_root=str(getattr(self.git, "repo", "") or ""),
+                    base_text=_il_base)
                 if det is not None:
                     got = self._accept_wf_deterministic_repair(
                         path, det, "inclocal",
