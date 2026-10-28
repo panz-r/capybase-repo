@@ -183,14 +183,19 @@ def _check_collisions(
     """Two APPLY operations at the same insertion boundary or on
     overlapping regions -> BLOCKED (ordering semantics deferred).
     Empty spans are insertion POINTS: a duplicated point, or a point
-    inside another change's region, collides."""
+    strictly inside another change's region, collides. RR-N-33: the
+    BOUNDARY insertions are unambiguous and stay allowed — an empty
+    span (k, k-1) immediately BEFORE a region (a, b) (k == a) or
+    immediately AFTER it (k == b+1) touches the block without
+    entering it; only a < k <= b collides (partial.py's own law —
+    the point form is plo < point < phi, with point = k - 1)."""
     regions: list[tuple[str, int, int]] = []
     points: list[tuple[str, int]] = []
     for path, span in applies:
         if span.is_empty:
             point = span.start - 1
             for ppath, plo, phi in regions:
-                if ppath == path and plo <= point <= phi:
+                if ppath == path and plo < point < phi:
                     return Eligibility(
                         EligibilityKind.BLOCKED,
                         EligibilityReason.TARGET_SPANS_OVERLAP)
@@ -208,7 +213,7 @@ def _check_collisions(
                         EligibilityKind.BLOCKED,
                         EligibilityReason.TARGET_SPANS_OVERLAP)
             for ppath, ppoint in points:
-                if ppath == path and lo <= ppoint <= hi:
+                if ppath == path and lo < ppoint < hi:
                     return Eligibility(
                         EligibilityKind.BLOCKED,
                         EligibilityReason.TARGET_SPANS_OVERLAP)
@@ -257,8 +262,18 @@ def materialize(
         if collision is not None:
             return None
         # FORWARD CONSTRUCTION: the preserved target lines flow through,
-        # each APPLY's postimage materialized at its mapped position
-        ordered = sorted(changes, key=lambda ch: ch.target_span.start)
+        # each APPLY's postimage materialized at its mapped position.
+        # RR-N-33: the (start, end) key — partial.py's own — puts an
+        # empty span (k, k-1) BEFORE a replacement (k, b) at the same
+        # start (the clean pre-block insertion the boundary law now
+        # permits); start-only ordering left the pair in input order
+        # and a replacement-first walk would slice empty at prev > s0
+        # (silent corruption — transport's walk has no cursor-backward
+        # guard).
+        ordered = sorted(
+            changes,
+            key=lambda ch: (ch.target_span.start,
+                            ch.target_span.end))
         out: list[str] = []
         prev = 0
         for ch in ordered:

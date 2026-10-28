@@ -293,6 +293,73 @@ def test_collision_two_applies_same_slot(tmp_path):
                               ("f.py", Span(5, 4))]) is None
 
 
+def test_rr_n33_boundary_insertions_permitted():
+    """RR-N-33: the closed boundary tests (plo <= point <= phi)
+    blocked the UNAMBIGUOUS boundary insertions — an empty span
+    (3,2) immediately before a region (3,6) has point 2 == plo, and
+    a post-block insertion (7,6) has point 6 == phi; partial.py's
+    own law allows both (only a < k <= b collides). The checks are
+    strict-interior now; the interior insertion stays blocked."""
+    from capybase.patch_map.transport import _check_collisions
+    from capybase.patch_map.types import Span
+    # pre-block insertion before the region — permitted (pre-fix BLOCKED)
+    assert _check_collisions([("f.py", Span(3, 2)),
+                              ("f.py", Span(3, 6))]) is None
+    # post-block insertion after the region — permitted (pre-fix BLOCKED)
+    assert _check_collisions([("f.py", Span(3, 6)),
+                              ("f.py", Span(7, 6))]) is None
+    # order-independence: the same pairs reversed
+    assert _check_collisions([("f.py", Span(3, 6)),
+                              ("f.py", Span(3, 2))]) is None
+    assert _check_collisions([("f.py", Span(7, 6)),
+                              ("f.py", Span(3, 6))]) is None
+    # a STRICTLY INTERIOR insertion (before line 5, inside 3..6) collides
+    e = _check_collisions([("f.py", Span(3, 6)),
+                           ("f.py", Span(5, 4))])
+    assert e is not None and e.reason.value == "target_spans_overlap"
+
+
+def test_rr_n33_pre_block_insertion_orders_before_replacement():
+    """RR-N-33's coupled legs in one materialize run: a replacement
+    (3,5) plus a pre-block insertion (3,2) — pre-fix the collision
+    check declined the pair (materialize -> None); with the boundary
+    law fixed, the (start, end) sort puts the EMPTY span first (the
+    pre-block insertion lands before the replaced block; a
+    start-only sort left the pair in input order and a
+    replacement-first walk would slice empty — silent corruption)."""
+    from capybase.patch_map.eligibility import (
+        Eligibility, EligibilityKind, EligibilityReason)
+    from capybase.patch_map.transport import (
+        FilePlan, PlannedChange, TransportPlan, TransportVerdict,
+        materialize)
+    from capybase.patch_map.types import ChangeOp, Span
+
+    target = "\n".join(f"l{i}" for i in range(1, 9)) + "\n"
+    apply_e = Eligibility(EligibilityKind.APPLY,
+                          EligibilityReason.TARGET_MATCHES_PREIMAGE)
+    # the REPLACEMENT first in the list — the input order the old
+    # start-only sort would have preserved
+    changes = (
+        PlannedChange(
+            change_id="c1", source_path="f.py", target_span=Span(3, 5),
+            operation=ChangeOp.REPLACE, eligibility=apply_e,
+            preimage=("l3", "l4", "l5"), postimage=("R",),
+            preimage_hash="h1", postimage_hash="h2"),
+        PlannedChange(
+            change_id="c2", source_path="f.py", target_span=Span(3, 2),
+            operation=ChangeOp.INSERT, eligibility=apply_e,
+            preimage=(), postimage=("I",),
+            preimage_hash="h3", postimage_hash="h4"),
+    )
+    plan = TransportPlan(
+        commit="deadbeef", target="cafe",
+        files=(FilePlan(path="f.py", changes=changes,
+                        applies=2, satisfied=0),),
+        verdict=TransportVerdict.TRANSPORTABLE)
+    out = materialize(plan, {"f.py": target}, {"f.py": target.encode()})
+    assert out == {"f.py": "l1\nl2\nI\nR\nl6\nl7\nl8\n"}
+
+
 def test_group_level_unsupported_blocks_whole_commit(tmp_path):
     """THE effect-completeness hole, pinned: a commit whose ONLY change
     is binary (or mode-only, or an empty created file) has NO line
