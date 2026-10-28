@@ -20671,22 +20671,49 @@ attach_brief_advisory(prompt, _brief, _budget)
                             wall_deadline=_file_wall_deadline,
                         )
                         if det is not None:
-                            accepted = det
-                            accepted_by_path[path] = accepted
-                            _spans = [
+                            # RR-N-11: the recheck runs FIRST and the
+                            # state mutates only on pass — the old order
+                            # overwrote accepted_by_path before the
+                            # revalidation, and a failed recheck left the
+                            # cache pointing at the invalid repair (the
+                            # end-of-step reconciliation mints
+                            # accepted-outcomes straight from that cache).
+                            _det_spans = [
                                 (u.marker_span, c.resolved_text)
-                                for u, c in accepted
+                                for u, c in det
                             ]
-                            file_validation = self.verification.verify_file(
-                                path, language, original, _spans,
-                                repo_root=str(self.git.repo),
-                            )
-                            # R1 (s22): carry the repaired text into the
-                            # buffer so Phase 3 + the write path use what was
-                            # actually validated.
-                            if (file_validation.passed
-                                    and getattr(file_validation, "resolved_text", None) is not None):
-                                buffer = file_validation.resolved_text
+                            try:
+                                _det_val = self.verification.verify_file(
+                                    path, language, original, _det_spans,
+                                    repo_root=str(self.git.repo),
+                                )
+                            except Exception:  # noqa: BLE001 — a broken gate declines
+                                _det_val = None
+                            if _det_val is not None and _det_val.passed:
+                                accepted = det
+                                accepted_by_path[path] = accepted
+                                file_validation = _det_val
+                                # R1 (s22): carry the repaired text into
+                                # the buffer so Phase 3 + the write path
+                                # use what was actually validated.
+                                if getattr(_det_val, "resolved_text",
+                                           None) is not None:
+                                    buffer = _det_val.resolved_text
+                            else:
+                                self.journal.emit(
+                                    "final_deterministic_repair_failed_revalidation",
+                                    {"path": path,
+                                     "hard_failures": [
+                                         getattr(f, "message", str(f))[:160]
+                                         for f in (
+                                             (_det_val.hard_failures or [])
+                                             if _det_val is not None
+                                             else [])][:4]},
+                                    step_index=self.step, path=path)
+                                # accepted / accepted_by_path / buffer /
+                                # file_validation keep their pre-repair
+                                # state — the floor/F1/escalation branches
+                                # below decide from there, unchanged.
                     _floor = None
                     if file_validation is None or not file_validation.passed:
                         # Wholesale winner floor — repair-exhaustion rescue:
@@ -24439,6 +24466,7 @@ attach_brief_advisory(
         det: list[tuple[ConflictUnit, CandidateResolution]],
         rung_key: str,
         rung_label: str,
+        extra: dict | None = None,
     ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
         """S30-247: the deterministic whole-file rungs' PROMISED
         revalidation, made real. Every rung docstring said "validated by
@@ -24451,6 +24479,14 @@ attach_brief_advisory(
         gate runs NOW; a repair that fails it is declined and journaled
         with the failures that killed it — never accepted on the
         docstring's word.
+
+        RR-N-11 completed the routing S30-247 began: the remaining nine
+        emit-and-return rungs (preprocessor, dead-code, prefix-dedup,
+        boundary-echo, file-linker, gcc-fixit, dup-eradication,
+        cc-repair, side-consensus) now flow through here too — their
+        docstrings carried the SAME "the caller's loop re-validates"
+        promise. ``extra`` keys merge into the pass event so a rung's
+        diagnostic payload (variant/overlap, explanation) survives.
         """
         unit_new, cand_new = det[0]
         try:
@@ -24473,13 +24509,18 @@ attach_brief_advisory(
                 step_index=self.step, path=path, unit_id=unit_new.unit_id,
             )
             return None
+        payload = {
+            "candidate_id": cand_new.candidate_id,
+            "passed": True,
+            "whole_file_repair_for": unit_new.unit_id,
+            "revalidated": True,
+            rung_label: True,
+        }
+        if extra:
+            payload.update(extra)
         self.journal.emit(
             "candidate_validated",
-            {"candidate_id": cand_new.candidate_id,
-             "passed": True,
-             "whole_file_repair_for": unit_new.unit_id,
-             "revalidated": True,
-             rung_label: True},
+            payload,
             step_index=self.step, path=path, unit_id=unit_new.unit_id,
         )
         return det
@@ -26289,20 +26330,11 @@ attach_brief_advisory(
                 failures, original, accepted, fault_idx
             )
             if det is not None:
-                unit_new, cand_new = det[0]
-                self.journal.emit(
-                    "candidate_validated",
-                    {
-                        "candidate_id": cand_new.candidate_id,
-                        "passed": True,
-                        "whole_file_repair_for": unit_new.unit_id,
-                        "deterministic_preprocessor_repair": True,
-                    },
-                    step_index=self.step,
-                    path=path,
-                    unit_id=unit_new.unit_id,
-                )
-                return det
+                got = self._accept_wf_deterministic_repair(
+                    path, det, "det_pp",
+                    "deterministic_preprocessor_repair")
+                if got is not None:
+                    return got
             # Deterministic dead-statement deletion (S28-133): stacked-return
             # merges hard-fail the unreachable_code validator; the flagged
             # dead statements are deleted mechanically — zero model calls.
@@ -26310,20 +26342,11 @@ attach_brief_advisory(
                 failures, accepted, fault_idx
             )
             if _dead is not None:
-                unit_new, cand_new = _dead[0]
-                self.journal.emit(
-                    "candidate_validated",
-                    {
-                        "candidate_id": cand_new.candidate_id,
-                        "passed": True,
-                        "whole_file_repair_for": unit_new.unit_id,
-                        "deterministic_dead_code_repair": True,
-                    },
-                    step_index=self.step,
-                    path=path,
-                    unit_id=unit_new.unit_id,
-                )
-                return _dead
+                got = self._accept_wf_deterministic_repair(
+                    path, _dead, "det_dead",
+                    "deterministic_dead_code_repair")
+                if got is not None:
+                    return got
             # Deterministic prefix/suffix dedup repair (Phase 10): when the cargo
             # error is "expected identifier, found keyword `use`" (or similar), the
             # marker span excluded the enclosing wrapper (e.g. ``use crate::{``) and
@@ -26449,20 +26472,11 @@ attach_brief_advisory(
                 failures, original, accepted, fault_idx
             )
             if det is not None:
-                unit_new, cand_new = det[0]
-                self.journal.emit(
-                    "candidate_validated",
-                    {
-                        "candidate_id": cand_new.candidate_id,
-                        "passed": True,
-                        "whole_file_repair_for": unit_new.unit_id,
-                        "deterministic_prefix_dedup": True,
-                    },
-                    step_index=self.step,
-                    path=path,
-                    unit_id=unit_new.unit_id,
-                )
-                return det
+                got = self._accept_wf_deterministic_repair(
+                    path, det, "det_dedup",
+                    "deterministic_prefix_dedup")
+                if got is not None:
+                    return got
             # Boundary-echo strip (the generalization of prefix_dedup): when the
             # candidate's resolved_text begins/ends with a run of lines that already
             # exist immediately outside the marker span, the splice duplicates them.
@@ -26476,23 +26490,15 @@ attach_brief_advisory(
             )
             if det is not None:
                 det_list, diag = det
-                unit_new, cand_new = det_list[0]
-                self.journal.emit(
-                    "candidate_validated",
-                    {
-                        "candidate_id": cand_new.candidate_id,
-                        "passed": True,
-                        "whole_file_repair_for": unit_new.unit_id,
-                        "boundary_echo_strip": True,
+                got = self._accept_wf_deterministic_repair(
+                    path, det_list, "det_echo", "boundary_echo_strip",
+                    extra={
                         "variant": diag.get("variant"),
                         "left_overlap": diag.get("left_overlap"),
                         "right_overlap": diag.get("right_overlap"),
-                    },
-                    step_index=self.step,
-                    path=path,
-                    unit_id=unit_new.unit_id,
-                )
-                return det_list
+                    })
+                if got is not None:
+                    return got
             # Deterministic import dedup repair (Phase 9): before spending an LLM
             # call, try the file_linker's deduplicate_imports on the spliced
             # buffer. This catches duplicate imports that survived the pre-validation
@@ -26540,7 +26546,12 @@ attach_brief_advisory(
                             step_index=self.step, path=path,
                             unit_id=unit_f.unit_id,
                         )
-                        return result
+                        got = self._accept_wf_deterministic_repair(
+                            path, result, "det_linker",
+                            "file_linker_repair",
+                            extra={"duplicates_removed": dedup_count})
+                        if got is not None:
+                            return got
             except Exception:  # noqa: BLE001
                 pass
             # gcc fix-it hints: apply the compiler's own structured repair
@@ -26556,20 +26567,11 @@ attach_brief_advisory(
                     if 0 <= fault_idx < len(accepted) else None),
             )
             if det is not None:
-                unit_new, cand_new = det[0]
-                self.journal.emit(
-                    "candidate_validated",
-                    {
-                        "candidate_id": cand_new.candidate_id,
-                        "passed": True,
-                        "whole_file_repair_for": unit_new.unit_id,
-                        "deterministic_gcc_fixit": True,
-                    },
-                    step_index=self.step,
-                    path=path,
-                    unit_id=unit_new.unit_id,
-                )
-                return det
+                got = self._accept_wf_deterministic_repair(
+                    path, det, "det_gcc_fixit",
+                    "deterministic_gcc_fixit")
+                if got is not None:
+                    return got
             # Duplicate-definition eradication: gcc's "redefinition of X"
             # means the spliced file carries the entity twice (kept the
             # pre-merge copy AND emitted the new one). Supersedes the cc
@@ -26583,21 +26585,12 @@ attach_brief_advisory(
                     if 0 <= fault_idx < len(accepted) else None),
             )
             if det is not None:
-                unit_new, cand_new = det[0]
-                self.journal.emit(
-                    "candidate_validated",
-                    {
-                        "candidate_id": cand_new.candidate_id,
-                        "passed": True,
-                        "whole_file_repair_for": unit_new.unit_id,
-                        "deterministic_dup_eradication": True,
-                        "explanation": cand_new.explanation,
-                    },
-                    step_index=self.step,
-                    path=path,
-                    unit_id=unit_new.unit_id,
-                )
-                return det
+                got = self._accept_wf_deterministic_repair(
+                    path, det, "det_dup_erad",
+                    "deterministic_dup_eradication",
+                    extra={"explanation": det[0][1].explanation})
+                if got is not None:
+                    return det
             # Compiler-diagnostic-driven deterministic repair for C/C++: reads the
             # gcc error message, classifies it, and generates minimal fix
             # hypotheses (missing ';', missing '}', stray char, etc.) at the
@@ -26608,20 +26601,10 @@ attach_brief_advisory(
                 failures, original, accepted, fault_idx,
             )
             if det is not None:
-                unit_new, cand_new = det[0]
-                self.journal.emit(
-                    "candidate_validated",
-                    {
-                        "candidate_id": cand_new.candidate_id,
-                        "passed": True,
-                        "whole_file_repair_for": unit_new.unit_id,
-                        "deterministic_cc_repair": True,
-                    },
-                    step_index=self.step,
-                    path=path,
-                    unit_id=unit_new.unit_id,
-                )
-                return det
+                got = self._accept_wf_deterministic_repair(
+                    path, det, "det_cc", "deterministic_cc_repair")
+                if got is not None:
+                    return got
             # Side-consistency repair: restore common lines the model dropped, delete
             # invented lines. Uses the merge itself as a structural prior — every
             # inserted line comes from base/current/replayed (provenance-backed).
@@ -26679,20 +26662,11 @@ attach_brief_advisory(
                 failures, original, accepted, fault_idx,
             )
             if det is not None:
-                unit_new, cand_new = det[0]
-                self.journal.emit(
-                    "candidate_validated",
-                    {
-                        "candidate_id": cand_new.candidate_id,
-                        "passed": True,
-                        "whole_file_repair_for": unit_new.unit_id,
-                        "deterministic_side_consensus_repair": True,
-                    },
-                    step_index=self.step,
-                    path=path,
-                    unit_id=unit_new.unit_id,
-                )
-                return det
+                got = self._accept_wf_deterministic_repair(
+                    path, det, "det_consensus",
+                    "deterministic_side_consensus_repair")
+                if got is not None:
+                    return got
         # deterministic_only: skip the LLM re-resolve. Used for the final
         # repair attempt after the LLM budget is exhausted — the cheap O(n)
         # deterministic repairs above may still close the case (a recurring
