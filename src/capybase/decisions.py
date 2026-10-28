@@ -646,11 +646,27 @@ class SystemOneClient:
         _refusals: dict[int, DecisionOutcome] = {}
         _sendable: list[DecisionQuestion] = []
         for _i, _q in enumerate(packet.questions):
-            _ref = self._local_size_refusal(_q)
+            # RR-N-34: BOTH local guards, in _ask's order (guard then
+            # size) — the size-only pre-filter left guard-violating
+            # questions sendable, ask_batch's own guard loop returned
+            # None for the WHOLE batch, and every valid question paid
+            # its own sequential round-trip; on fully-refused packets
+            # the sequential loop's budget pre-check also substituted
+            # packet_budget_exhausted for the precise guard reason.
+            _ref = self._local_guard_refusal(_q) \
+                or self._local_size_refusal(_q)
             if _ref is not None:
                 _refusals[_i] = _ref
             else:
                 _sendable.append(_q)
+        if _refusals and not _sendable:
+            # RR-N-34: every question locally refused — the compiled
+            # refusals ARE the answer (each with its precise reason);
+            # no loop, no wire, no budget-class substitution.
+            return PacketResult(
+                packet=packet,
+                outcomes=[_refusals[_i]
+                          for _i in sorted(_refusals)])
         if _refusals and _sendable:
             _sub = QuestionPacket(
                 questions=_sendable, purpose=packet.purpose,

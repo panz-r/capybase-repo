@@ -265,3 +265,55 @@ def test_rr_n28_cached_hits_spend_no_packet_budget():
     assert res.outcomes[1].ok is True          # q3 reached the wire
     assert len(calls) == 2
     assert cc.cache_hits >= 1
+
+
+def test_rr_n34_guard_violator_no_longer_aborts_the_batch():
+    """RR-N-34: ask_packet's pre-filter ran only the SIZE guard — a
+    guard-violating question (17 options > the cap) stayed sendable,
+    ask_batch's own guard loop returned None for the WHOLE batch, and
+    every valid question paid its own sequential round-trip. Both
+    guards run now (in _ask's order): the violator is refused locally
+    with its precise reason and the clean question rides ONE batch
+    call (pre-fix: two wire calls)."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import DecisionQuestion, QuestionPacket
+    from capybase.decisions import SystemOneClient
+
+    transport, calls = _rr_f15_stub()
+    c = SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m",
+                        retry_attempts=1), transport=transport)
+    q1 = DecisionQuestion(text="fine?", options=["a", "b"], key="k1")
+    q2 = DecisionQuestion(
+        text="too many", options=[f"o{i}" for i in range(17)],
+        key="k2")
+    res = c.ask_packet(QuestionPacket(questions=[q1, q2]))
+    assert len(calls) == 1, "the clean question rides ONE batch call"
+    assert [o.ok for o in res.outcomes] == [True, False]
+    assert res.outcomes[1].error == "too_many_options"
+    assert res.outcomes[1].attempts == 0      # never touched the wire
+
+
+def test_rr_n34_fully_refused_packet_keeps_precise_errors():
+    """RR-N-34's leg 3: with every question locally refused, the old
+    flow fell through to the sequential loop, whose char-budget
+    pre-check fired FIRST and reported packet_budget_exhausted — the
+    WRONG class (the question's own guard reason was already known).
+    The all-refused short-circuit returns the compiled refusals: the
+    precise reason per question, zero wire."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import DecisionQuestion, QuestionPacket
+    from capybase.decisions import SystemOneClient
+
+    transport, calls = _rr_f15_stub()
+    c = SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m",
+                        retry_attempts=1), transport=transport)
+    qs = [DecisionQuestion(
+        text=f"over {i}", options=[f"o{j}" for j in range(17)],
+        key=f"k{i}") for i in range(2)]
+    res = c.ask_packet(QuestionPacket(questions=qs, max_total_chars=1))
+    assert calls == []                          # zero wire
+    assert [o.error for o in res.outcomes] == \
+        ["too_many_options", "too_many_options"]
+    assert all(o.attempts == 0 for o in res.outcomes)
