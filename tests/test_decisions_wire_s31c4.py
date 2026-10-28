@@ -232,3 +232,36 @@ def test_rr_f15_chokepoint_packet_budget_and_unit_key():
         questions=qs, max_total_chars=qs[0].packet_chars() + 1))
     assert res2.outcomes[0].ok is True
     assert res2.outcomes[1].error == "packet_budget_exhausted"
+
+
+def test_rr_n28_cached_hits_spend_no_packet_budget():
+    """RR-N-28: the packet charge keyed on out.attempts — but a cache
+    hit returns the original outcome VERBATIM (M15-8's law), and it
+    still carries the original ask's attempts >= 1: every cached
+    answer was charged against max_total_chars, the cache gave zero
+    budget relief, and a replayed packet reserved budget for
+    questions that spend nothing. The charge now keys on the
+    wire_calls delta — a cached q1 spends nothing, leaving the tight
+    packet room for the FRESH q3 (pre-fix q3 abstained with
+    packet_budget_exhausted)."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import (
+        CachedClient, DecisionQuestion, QuestionPacket, SystemOneClient)
+
+    transport, calls = _rr_f15_stub()
+    cc = CachedClient(SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m",
+                        budget_questions_per_unit=100),
+        transport=transport))
+    q1 = DecisionQuestion(text="warm me", options=["a", "b"], key="k1")
+    q3 = DecisionQuestion(text="fresh one", options=["a", "b"], key="k3")
+    # warm the cache: q1 answered once on the wire
+    cc.ask_packet(QuestionPacket(questions=[q1], max_total_chars=10_000))
+    assert len(calls) == 1
+    tight = q3.packet_chars() + q1.packet_chars() - 1
+    res = cc.ask_packet(QuestionPacket(questions=[q1, q3],
+                                       max_total_chars=tight))
+    assert res.outcomes[0].ok is True          # the cached hit
+    assert res.outcomes[1].ok is True          # q3 reached the wire
+    assert len(calls) == 2
+    assert cc.cache_hits >= 1

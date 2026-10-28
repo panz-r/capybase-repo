@@ -801,7 +801,16 @@ class CachedClient:
         packet budget is ENFORCED here — the inner client's abstain-
         never-truncate law, counting WIRE-ATTEMPTED questions only
         (cache hits and local refusals spend nothing, mirroring
-        ``ask``'s budget accounting)."""
+        ``ask``'s budget accounting).
+
+        RR-N-28: the charge keys on the ``wire_calls`` DELTA, never
+        ``out.attempts`` — a cache hit returns the original outcome
+        VERBATIM (M15-8's law), and that outcome still carries the
+        original ask's ``attempts >= 1``, so the attempts proxy
+        charged every cached answer against ``max_total_chars`` (the
+        cache gave zero budget relief; a replayed packet reserved
+        budget for questions that spend nothing). The counter only
+        moves past every local gate — its delta IS the wire event."""
         results: list[DecisionOutcome] = []
         spent = 0
         for q in packet.questions:
@@ -813,8 +822,9 @@ class CachedClient:
                                   f"{packet.max_total_chars}"),
                     question=q))
                 continue
+            before = self.wire_calls
             out = self.ask(q, unit_key=unit_key)
-            if out.attempts > 0:
+            if self.wire_calls > before:
                 spent += need
             results.append(out)
         return PacketResult(packet=packet, outcomes=results)
