@@ -50,10 +50,25 @@ _LOCATION_RE = re.compile(r":(\d+):\d+:")
 #   state = tokenizer.keyword_helper.IsKeyword(last_word) ? ... ;
 _DECL_TYPO = r"[A-Za-z_][\w:<>,&*\s]*"
 
+#: RR-N-55: control-flow/keyword statements are USAGES, never
+#: declarations — the old typo class matched 'return ' as a "type"
+#: prefix, so 'return foo;' classified as a declaration of foo
+#: (self-contained, front of the candidates — a bogus early-return
+#: injection) and a bare 'return foo;' inside the present-in-scope
+#: window falsely declined the genuine declaration. None of these
+#: keywords begins a real type, so no true declaration is excluded.
+_RESERVED_STATEMENT_KEYWORDS = frozenset({
+    "return", "throw", "delete", "co_return", "co_yield", "goto",
+    "case", "new", "sizeof",
+})
+
 
 def _decl_pattern(identifier: str) -> re.Pattern:
+    kw_neg = "".join(
+        f"(?!{kw}\\b)" for kw in _RESERVED_STATEMENT_KEYWORDS)
     return re.compile(
-        r"^\s*" + _DECL_TYPO + r"\b" + re.escape(identifier) + r"\b\s*(?:=|\(|;)"
+        r"^\s*" + kw_neg + _DECL_TYPO + r"\b" + re.escape(identifier)
+        + r"\b\s*(?:=|\(|;)"
     )
 
 

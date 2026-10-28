@@ -290,3 +290,35 @@ def test_decline_memo_resets_per_step(repo, monkeypatch):
         "the decline memo must reset at each step start — a stale memo "
         "would suppress the injection arm for the same path at later "
         "steps")
+
+
+def test_rr_n55_control_flow_statements_are_not_declarations():
+    """RR-N-55: the old _DECL_TYPO matched 'return ' as a "type"
+    prefix — 'return foo;' classified as a declaration of foo
+    (self-contained, FRONT of the candidates), so the repair
+    injected a bogus early-return before the usage; 'throw'/'delete'
+    likewise; and a bare 'return foo;' inside the present-in-scope
+    window falsely declined the genuine declaration."""
+    # leg 1: the keyword statement precedes the real declaration in
+    # the sides — the REAL one must win (pre-fix: 'return foo;')
+    sides = ["void a() {\n    return foo;\n}\n\nParserCache foo;\n"]
+    assert find_declaration_line(sides, "foo") == "ParserCache foo;"
+    assert find_declaration_line(
+        ["throw err;\nError err;"], "err") == "Error err;"
+    assert find_declaration_line(
+        ["delete ptr;\nBuffer ptr;"], "ptr") == "Buffer ptr;"
+    # leg 2: a bare 'return foo;' within the local window before the
+    # usage is NOT an in-scope declaration — the injection proceeds
+    # (pre-fix: declined None)
+    buf = "\n".join(["void step() {"]
+                    + ["    filler_%d();" % i for i in range(10)]
+                    + ["    return foo;"]
+                    + ["    filler2_%d();" % i for i in range(10)]
+                    + ["    consume(foo);"]) + "\n"
+    out = inject_declaration(buf, "foo", reported_line=22,
+                             decl_line="ParserCache foo;")
+    assert out is not None, "the earlier bare return must not decline"
+    assert "ParserCache foo;" in out
+    # controls: real declarations still found, usage lines still not
+    assert find_declaration_line(
+        ["\tParserCache cache;\n\tcache.Use();"], "cache") == "ParserCache cache;"
