@@ -761,10 +761,10 @@ class ResolveContextBuilder:
             "developer intent."
         )
         lines.append(f"Replaying commit {idx + 1}/{total}: \"{_sanitize_subject(ctx.current_replay_commit.subject)}\"")
-        # Branch final-intent (#9 step 6): the source branch's net effect per
-        # file. Set once at rebase start; general context for every conflict.
-        if self.branch_intent_block:
-            lines.append(self.branch_intent_block)
+        # RR-N-30: the branch final-intent block NO LONGER renders here —
+        # #idea 9 lifted it into obligations_context (the first-class
+        # budget section the trimmer protects), and this leftover copy
+        # duplicated it in every prompt built with a history service.
         if ctx.future_source_commits_touching_region:
             lines.append("Later source commits touching this region:")
             for c in ctx.future_source_commits_touching_region[:3]:

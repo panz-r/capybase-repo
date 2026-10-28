@@ -123,7 +123,15 @@ def test_context_builder_no_history_without_service():
 
 
 def test_context_builder_appends_branch_intent_block():
-    """When branch_intent_block is set, it appears in the history context."""
+    """RR-N-30 (pin rewritten): the branch-intent block's home is
+    obligations_context — #idea 9 lifted it there (the first-class
+    budget section the trimmer protects), but the lift left the
+    original append in _build_history_context, duplicating the block
+    in every prompt built with a history service. The old pin
+    asserted the LEFTOVER side ('Branch final intent' in
+    history_context); it now asserts the lift's own documented
+    contract: obligations carries it, history does not, and it
+    appears exactly once across the two sections."""
     from capybase.context_builder import ResolveContextBuilder
     plan = RebasePlan(
         source_commits=[
@@ -147,8 +155,12 @@ def test_context_builder_appends_branch_intent_block():
         structural_metadata={"replayed_commit_oid": "c1"},
     )
     bundle = builder.build(unit)
-    assert "Branch final intent" in bundle.history_context
-    assert "parse_config" in bundle.history_context
+    assert "Branch final intent" in bundle.obligations_context
+    assert "parse_config" in bundle.obligations_context
+    assert "Branch final intent" not in bundle.history_context
+    # exactly once across the two rendered sections
+    assert (bundle.obligations_context + bundle.history_context).count(
+        "Branch final intent") == 1
 
 
 def test_context_builder_appends_future_obligations_block():
