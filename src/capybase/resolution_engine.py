@@ -5500,7 +5500,16 @@ def _shattered_window_from_prompt(prompt: str) -> "tuple[int, int] | None":
     ('123 | code'), and a whole-prompt scan would take those for window
     edges."""
     import re as _re
-    fence = _re.search(r"```.*?```", prompt or "", _re.S)
+    # RR-N-09: anchor the fence search AFTER the window's marker line —
+    # the error text renders BEFORE the window fence and can embed its
+    # own ``` pair (rustc help-suggestion blocks), which the old
+    # first-pair-in-the-whole-prompt choice grabbed (RR-F-06-REVIEW
+    # scoped the NUMBER scan to the fence but not the fence choice
+    # itself). Without the marker, fall back to the whole-prompt scan.
+    _text = prompt or ""
+    _anchor = _text.find("The failing region")
+    _scope = _text[_anchor:] if _anchor >= 0 else _text
+    fence = _re.search(r"```.*?```", _scope, _re.S)
     if fence is None:
         return None
     nums = [int(m.group(1)) for m in
@@ -5590,8 +5599,32 @@ def build_shattered_repair_prompt(
             err_line = int(m.group(1)) - 1
             err_msg = f.message
             break
+    if err_line is None:
+        # RR-N-09 pass 2: the prose line forms — python's '"...", line N'
+        # and this codebase's own whole-file family ('unbalanced braces
+        # at line N', 'directive imbalance at line N'). Runs ONLY when
+        # the coordinate form found nothing, so prose never preempts a
+        # real gcc/rustc coordinate on a later failure.
+        for f in failures:
+            m = _re.search(r"\bline\s+(\d+)\b", getattr(f, "message", "") or "")
+            if m:
+                err_line = int(m.group(1)) - 1
+                err_msg = f.message
+                break
     if not err_msg and failures:
         err_msg = failures[0].message
+    if err_line is not None and getattr(unit, "marker_span", None):
+        # RR-N-09: the compiler runs on the SPLICED FILE, so the parsed
+        # line is file-relative; the candidate is the UNIT's own text.
+        # marker_span[0] is the block's 0-based first line and the lines
+        # before the block are unchanged by the splice, so subtracting it
+        # maps the error into candidate coordinates (the old clamp-only
+        # arithmetic centered the window on the unit's TAIL whenever the
+        # file error sat inside a marker-span unit's territory).
+        # Registered residual: a UNIT-level 'at line N' message reads as
+        # file-level here — the window is advisory context; the
+        # validators still judge the answer.
+        err_line -= unit.marker_span[0]
     err_line = max(0, min(err_line if err_line is not None
                           else len(lines) // 2, len(lines) - 1))
     window = 8

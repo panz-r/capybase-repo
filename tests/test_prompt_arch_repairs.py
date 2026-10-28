@@ -219,6 +219,96 @@ def test_shattered_prompt_default_layout(default_profile):
 
 
 # ---------------------------------------------------------------------------
+# RR-N-09 — the shattered window's arithmetic: the compiler error line is
+# SPLICED-FILE relative; python/coherence prose forms carry the line as
+# 'line N'; and the window fence must not be preempted by fences embedded
+# in the error text.
+# ---------------------------------------------------------------------------
+
+
+def _span_unit(span, n_lines=50):
+    worktree = "\n".join(f"orig {i}" for i in range(n_lines + 10))
+    return ConflictUnit(
+        session_id="s", step_index=1, path="f.py", language="python",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="b"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="c"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="r"),
+        original_worktree_text=worktree, marker_span=span,
+    )
+
+
+def _snippet_nums(prompt):
+    import re as _re
+    return [int(m.group(1)) for m in
+            _re.finditer(r"^\s*(\d{1,6})\| ", prompt, _re.M)]
+
+
+def test_rr_n09_window_shifted_by_marker_span():
+    """THE shift shape: a marker-span unit (block at 0-based lines 9-48),
+    a 50-line candidate, and a spliced-file error at line 40 — the
+    window must center on the candidate's OWN line 31 (file 40 - block
+    start 10... 0-based 39 - 9 = 30 → snippet number 31), not on the
+    unit's tail (the old clamp-only arithmetic centered 40)."""
+    cand = _candidate("\n".join(f"l{i}" for i in range(50)))
+    p = build_shattered_repair_prompt(_span_unit((9, 48)), cand,
+                                      [_fail("f.py:40:3: error: bad")])
+    nums = _snippet_nums(p)
+    assert nums, "no numbered window in prompt"
+    # err 0-based 39 - span[0] 9 = 30 → window [22, 39) → numbers 23..39
+    assert nums[0] == 23 and nums[-1] == 39, nums
+    assert f"{31:5d}| l30" in p        # the error's own line is centered
+    # the OLD clamp-only window (32..49) reached l44; the shifted one does not
+    assert f"{45:5d}| l44" not in p
+
+
+def test_rr_n09_python_prose_line_form_found():
+    """Python's '"...", line N' carries no file:line:col — pass 2 finds
+    it (the old code fell to the middle-of-text default)."""
+    cand = _candidate("\n".join(f"l{i}" for i in range(40)))
+    p = build_shattered_repair_prompt(_span_unit(None), cand,
+                                      [_fail("SyntaxError: invalid syntax (f.py, line 6)")])
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 1 and nums[-1] == 14, nums   # centered at 6
+    assert f"{6:5d}| l5" in p
+    # the OLD middle-of-text default window (13..29) reached l19; not now
+    assert f"{20:5d}| l19" not in p
+
+
+def test_rr_n09_coherence_prose_line_form_found():
+    """The whole-file coherence family ('unbalanced braces at line N')
+    reaches the window too."""
+    cand = _candidate("\n".join(f"l{i}" for i in range(40)))
+    p = build_shattered_repair_prompt(
+        _span_unit(None), cand,
+        [_fail("splice coherence: unbalanced braces at line 11")])
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 3 and nums[-1] == 19, nums   # centered at 11
+    assert f"{11:5d}| l10" in p
+
+
+def test_rr_n09_window_fence_anchored_past_error_fences():
+    """The error text renders BEFORE the window fence and can embed its
+    own ``` pair; the window parse must anchor past the marker line and
+    recover the REAL window, not the decoy (or None)."""
+    from capybase.resolution_engine import _shattered_window_from_prompt
+    prompt = (
+        "error: rustc suggests:\n"
+        "```\n"
+        "123 | let x = 1;\n"
+        "  999| evil\n"
+        "```\n"
+        "The failing region (line numbers are from your previous output):\n"
+        "\n"
+        "```\n"
+        "    5| a\n"
+        "    6| b\n"
+        "```\n"
+    )
+    assert _shattered_window_from_prompt(prompt) == (4, 6)
+
+
+# ---------------------------------------------------------------------------
 # D3 — one seam constant
 # ---------------------------------------------------------------------------
 
