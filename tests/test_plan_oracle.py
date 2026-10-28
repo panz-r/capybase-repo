@@ -175,6 +175,25 @@ def test_a_structurally_failing_plan_is_an_honest_mismatch(
     assert any("does not fit" in m for m in result.mismatch)
 
 
+def test_rr_n26_a_string_mismatch_is_one_element(clean_repo):
+    """RR-N-26: three infra-failure sites passed the parenthesized
+    single-argument form ``mismatch=("msg")`` — a plain str, not a
+    tuple — and _done's tuple(mismatch) exploded it into
+    single-character elements (the reason became character soup
+    exactly on the paths it exists to explain). A bogus-but-
+    well-formed target tree fires the base-mint path; the reason
+    now rides as ONE element."""
+    plan = _plan(clean_repo)
+    plan.target_tree = "0" * 40     # nonexistent tree: commit-tree fails
+    result = run_differential_oracle(
+        plan, clean_repo["git"],
+        source_oid=clean_repo["source"],
+        target_oid=clean_repo["target_commit"], case="case-rrn26")
+    assert result.verdict is OracleVerdict.MISMATCH
+    assert len(result.mismatch) == 1
+    assert "base commit did not mint" in result.mismatch[0]
+
+
 def test_the_event_payload_carries_the_metric_fields(clean_repo):
     plan = _plan(clean_repo)
     result = run_differential_oracle(

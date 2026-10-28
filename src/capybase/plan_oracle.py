@@ -139,6 +139,14 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
 
     def _done(verdict, git_tree="", plan_tree="", mismatch=()) \
             -> OracleResult:
+        # RR-N-26: the parenthesized single-argument call form
+        # ``mismatch=("msg")`` passes a plain str, not a tuple —
+        # tuple(str) explodes it into single-character elements,
+        # turning the reason into character soup exactly on the
+        # infra-failure paths it exists to explain. A string wraps
+        # as ONE element; lists/tuples/generators tupled as before.
+        if isinstance(mismatch, str):
+            mismatch = (mismatch,)
         return OracleResult(case, verdict, git_tree, plan_tree,
                             tuple(mismatch), git.head_oid())
 
