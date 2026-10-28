@@ -714,7 +714,21 @@ def _side_entity_split_points(side_text: str, language: str) -> list[int]:
             else:
                 break
         return j
-    points = sorted({ _shift_before_annotations(p) for p in points if p > 0 } or points)
+    # RR-N-20: filter AFTER the shift too — an entity preceded by a
+    # line-0 comment/attribute run shifted to 0, violating the
+    # strictly->0 contract and poisoning the count comparisons
+    # asymmetrically (one side's first entity counted as a boundary,
+    # the other's not → the symmetric paths declined into their
+    # conservative fallbacks). A point shifting to 0 is simply dropped:
+    # the entity belongs to the leading fragment. The old
+    # `or points` fallback is deleted — it was dead code (non-empty
+    # input always yields a non-empty shifted set), and a naive filter
+    # in front of it would have resurrected the UNshifted point for the
+    # single-entity shape, splitting the comment from its item (the
+    # sea-orm-0011 dangling-comment class the shift exists to prevent).
+    points = sorted(
+        p for p in {_shift_before_annotations(p) for p in points if p > 0}
+        if p > 0)
     return points
 
 

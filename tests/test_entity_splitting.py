@@ -776,3 +776,71 @@ def test_rr_f07_empty_resolution_composes_zero_lines():
     # desync said 0 while the spurious blank put X at line 1)
     x_line = text.split("\n").index("X")
     assert entries[1][1][0] == x_line and entries[1][1][1] == x_line
+
+
+# ---------------------------------------------------------------------------
+# RR-N-20 — the annotation shift can return 0, violating the splitter's
+# own strictly->0 contract
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n20_no_zero_in_split_points():
+    """THE shape: a leading line-0 comment before the first entity — the
+    entity's point shifted to 0 (violating the contract; under the old
+    code the list carried a literal 0). All points must be strictly > 0
+    with the interior boundary surviving."""
+    from capybase.conflict_extractor import _side_entity_split_points
+    text = (
+        "// module doc\n"
+        "def first():\n"
+        "    return 1\n"
+        "\n"
+        "def second():\n"
+        "    return 2\n"
+    )
+    pts = _side_entity_split_points(text, "python")
+    assert pts, "the interior boundary must survive"
+    assert all(p > 0 for p in pts), pts
+
+
+def test_rr_n20_single_entity_after_comment_is_leading_fragment():
+    """The fix's trap, pinned: a SINGLE entity preceded by a line-0
+    comment → NO split points (the entity belongs to the leading
+    fragment) — never the unshifted [1], which would split the comment
+    from its item (the sea-orm-0011 dangling-comment class)."""
+    from capybase.conflict_extractor import _side_entity_split_points
+    text = (
+        "// doc for the only item\n"
+        "def only():\n"
+        "    return 1\n"
+    )
+    assert _side_entity_split_points(text, "python") == []
+
+
+def test_rr_n20_symmetric_commented_sides_count_match():
+    """The count-mismatch class dies: base/current/replayed all shaped
+    'leading comment + two entities' → equal point counts →
+    _fragment_base's parallel path fires (real fragments, not the
+    add/add empties the old asymmetric 0 declined into)."""
+    from capybase.conflict_extractor import (
+        _fragment_base, _side_entity_split_points,
+    )
+
+    def _shape(first_ret: int, second_ret: int) -> str:
+        return (
+            "// doc\n"
+            f"def first():\n    return {first_ret}\n"
+            "\n"
+            f"def second():\n    return {second_ret}\n"
+        )
+
+    base = _shape(1, 2)
+    cur = _shape(10, 2)
+    rep = _shape(1, 20)
+    b = _side_entity_split_points(base, "python")
+    c = _side_entity_split_points(cur, "python")
+    r = _side_entity_split_points(rep, "python")
+    assert b and len(b) == len(c) == len(r)
+    frags = _fragment_base(base, "python", len(c) + 1, c, r, True, True)
+    assert len(frags) == len(c) + 1
+    assert any(f.strip() for f in frags), "the parallel path must fire"
