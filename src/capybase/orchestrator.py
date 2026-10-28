@@ -27857,7 +27857,11 @@ attach_brief_advisory(prompt, _brief, _window)
             _run_primitive(propose_deletion_application, "deletion_union")
             if lang == "rust" and True:
                 from capybase.attribute_meta_union import propose_attribute_meta_union
-                _run_primitive(propose_attribute_meta_union, "attribute_meta_union")
+                # RR-N-48: needs_other — the other side's text anchors each
+                # attribute union to the container the missing attribute sat
+                # on (the first-match spliced the second struct's derive
+                # into the first).
+                _run_primitive(propose_attribute_meta_union, "attribute_meta_union", needs_other=True)
 
             if lang == "rust" and True:
                 from capybase.named_field_union import propose_named_field_union

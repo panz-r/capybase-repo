@@ -126,3 +126,67 @@ class TestProposeAttributeMetaUnion:
         )]
         r = propose_attribute_meta_union(resolved, missing)
         assert r.status == STATUS_NOT_APPLICABLE
+
+    def test_rr_n48_context_anchors_derive_to_its_container(self):
+        """RR-N-48: the union site is anchored to the container the
+        missing attribute sat on in the other side — the old first-match
+        spliced Metrics' Default into Config's derive (an unwanted derive
+        that may not compile, the target never receiving it). With the
+        other side's text, Default lands on Metrics and Config is
+        byte-identical. (Fails pre-fix: other_side_text didn't exist.)"""
+        resolved = (
+            "#[derive(Debug, Clone)]\npub struct Config {\n"
+            "    pub name: String,\n}\n"
+            "\n"
+            "#[derive(Debug)]\npub struct Metrics {\n"
+            "    pub count: u64,\n}\n"
+        )
+        other = (
+            "#[derive(Debug, Clone)]\npub struct Config {\n"
+            "    pub name: String,\n}\n"
+            "\n"
+            "#[derive(Debug, Default)]\npub struct Metrics {\n"
+            "    pub count: u64,\n}\n"
+        )
+        missing = [_ob("#[derive(Debug, Default)]")]
+        r = propose_attribute_meta_union(
+            resolved, missing, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert "#[derive(Debug, Clone)]\npub struct Config {" in r.text
+        assert "#[derive(Debug, Default)]\npub struct Metrics {" in r.text
+
+    def test_rr_n48_ambiguous_sites_decline_without_context(self):
+        """Without the other side's text, a candidate with MULTIPLE
+        attribute sites declines — the site is undecidable, and the old
+        first-match corrupted the wrong struct. Single-site files (every
+        pre-existing pin) still union."""
+        resolved = (
+            "#[derive(Debug, Clone)]\npub struct Config {\n"
+            "    pub name: String,\n}\n"
+            "\n"
+            "#[derive(Debug)]\npub struct Metrics {\n"
+            "    pub count: u64,\n}\n"
+        )
+        missing = [_ob("#[derive(Debug, Default)]")]
+        r = propose_attribute_meta_union(resolved, missing)
+        assert r.status == STATUS_NOT_APPLICABLE
+
+    def test_rr_n48_context_anchors_lint_to_its_item(self):
+        """The lint leg shares the anchoring: a missing #[allow] for the
+        SECOND fn lands on the second fn's line — not the first's."""
+        resolved = (
+            "#[allow(dead_code)]\nfn a() {}\n"
+            "\n"
+            "#[allow(dead_code)]\nfn b() {}\n"
+        )
+        other = (
+            "#[allow(dead_code)]\nfn a() {}\n"
+            "\n"
+            "#[allow(dead_code, unused_imports)]\nfn b() {}\n"
+        )
+        missing = [_ob("#[allow(dead_code, unused_imports)]")]
+        r = propose_attribute_meta_union(
+            resolved, missing, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert "#[allow(dead_code)]\nfn a() {" in r.text
+        assert "#[allow(dead_code, unused_imports)]\nfn b() {" in r.text

@@ -107,7 +107,8 @@ def _attribute_codec():
         def try_edit(self, text, item, context):
             lines = text.splitlines(keepends=True)
             before = list(lines)  # _try_union_one_attribute mutates in place
-            edited = _try_union_one_attribute(lines, item, self.risk_flags)
+            edited = _try_union_one_attribute(
+                lines, item, self.risk_flags, context or "")
             if edited is None:
                 return None
             # Locate the changed line (exactly one is rewritten in place).
@@ -129,12 +130,18 @@ def _attribute_codec():
 
 def propose_attribute_meta_union(
     resolved_text: str, missing_obligations: list,
+    *, other_side_text: str = "",
 ) -> ImportUnionResult:
     """Propose a deterministic attribute/meta-list union edit.
 
     Acts on additive directive-channel obligations (``#[derive(...)]`` and
     ``#[allow(...)]`` / ``#[warn(...)]`` lines). Version bumps, cfg, repr,
     serde, deny, forbid are never unioned.
+
+    ``other_side_text`` (RR-N-48) anchors each union to the container the
+    missing attribute sat on in its origin side — without it, a candidate
+    with MULTIPLE attribute sites declines (the old first-match spliced
+    the second struct's derive into the first).
 
     Stage 3 (the SWITCH): the KeyedCollectionMerge engine runs the
     lifecycle; this function is a thin adapter mapping the engine's
@@ -149,7 +156,7 @@ def propose_attribute_meta_union(
     codec = _attribute_codec()
     result = merge_keyed_collection(
         codec, resolved_text, missing_obligations,
-        other_side_text="",
+        other_side_text=other_side_text,
         mechanism_id="rust.attribute_meta_union/v1",
     )
 
@@ -180,53 +187,106 @@ def propose_attribute_meta_union(
         applied_cert=_applied_cert)
 
 
+def _anchor_target_index(lines, missing_line, context, is_site):
+    """RR-N-48: WHICH site an attribute union may touch.
+
+    With the other side's text: anchor to the container the missing
+    attribute sat on — find the missing line in the context, walk DOWN
+    through its contiguous attribute lines to the item declaration (the
+    ANCHOR), match that anchor line in the candidate, then walk UP
+    through the candidate's attached attribute stack and take the first
+    site. The anchor absent from the candidate (the container was
+    dropped) or a stack with no unionable site declines.
+
+    Without context: exactly ONE site in the candidate is unambiguous
+    (the old behavior on every single-attribute file); more than one
+    declines — the old code took the FIRST, so a missing derive for the
+    file's SECOND struct landed on its first (an unwanted derive that
+    may not compile, while the target never received it)."""
+    site_indices = [i for i, cl in enumerate(lines) if is_site(cl)]
+    if not site_indices:
+        return None
+    if not context or not context.strip():
+        return site_indices[0] if len(site_indices) == 1 else None
+    ctx_lines = context.splitlines()
+    norm = " ".join(missing_line.split())
+    anchor = None
+    for j, cxl in enumerate(ctx_lines):
+        if " ".join(cxl.split()) == norm:
+            # Walk DOWN through the attribute stack to the declaration.
+            k = j + 1
+            while k < len(ctx_lines) and ctx_lines[k].strip().startswith("#["):
+                k += 1
+            anchor = " ".join(ctx_lines[k].split()) \
+                if k < len(ctx_lines) and ctx_lines[k].strip() else None
+            break
+    if not anchor:
+        return None
+    for i, cl in enumerate(lines):
+        if " ".join(cl.split()) == anchor:
+            # Walk UP through the attached stack; the first site is the
+            # union target.
+            for u in range(i - 1, -1, -1):
+                if not lines[u].strip().startswith("#["):
+                    break
+                if is_site(lines[u]):
+                    return u
+            return None  # the container's stack has no unionable site
+    return None  # the anchor (container) is not in the candidate
+
+
 def _try_union_one_attribute(
     lines: list[str], missing_line: str, risk_flags: list[str],
+    context: str = "",
 ) -> list[str] | None:
     """Try to union one missing attribute line into the existing lines.
 
-    Returns the edited lines list, or None when no safe union is possible.
-    Appends to ``risk_flags`` in-place when external derives are involved.
-    """
+    Returns the edited lines list, or None when no safe union is
+    possible. Appends to ``risk_flags`` in-place when external derives
+    are involved. The site is chosen by :func:`_anchor_target_index`
+    (RR-N-48's container anchoring — never the bare first match)."""
     # Case 1: #[derive(...)] union.
     if _is_derive_attr(missing_line.strip()):
         missing_traits = _derive_trait_set(missing_line.strip())
         if not missing_traits:
             return None
-        for i, cl in enumerate(lines):
-            if not _is_derive_attr(cl.rstrip("\n")):
-                continue
-            cand_traits = _derive_trait_set(cl.rstrip("\n"))
-            if not cand_traits:
-                continue
-            new_traits = missing_traits - cand_traits
-            if not new_traits:
-                return None  # all traits already present
-            # Build merged list: candidate order + new appended.
-            merged = [t for t in _split_meta_items(
-                _DERIVE_OUTER_RE.match(cl.rstrip("\n")).group(2)
-            )]
-            # Check for external derives → Tier-B risk flag.
-            external = [t for t in new_traits if t not in _SAFE_BUILTIN_DERIVES]
-            if external:
-                risk_flags.append(
-                    f"external_derive_union:{','.join(external)}")
-            # Append new traits.
-            missing_raw = _split_meta_items(
-                _DERIVE_OUTER_RE.match(missing_line.strip()).group(2)
-            )
-            for raw in missing_raw:
-                if raw.strip() in new_traits:
-                    merged.append(raw.strip())
-            # Reconstruct the line.
-            m = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
-            indent = m.group(1)
-            trailing = m.group(3) or ""
-            inner = ", ".join(merged)
-            ending = "\n" if cl.endswith("\n") else ""
-            lines[i] = f"{indent}#[derive({inner})]{trailing}{ending}"
-            return lines
-        return None
+
+        def _derive_site(cl):
+            return _is_derive_attr(cl.rstrip("\n")) and bool(
+                _derive_trait_set(cl.rstrip("\n")))
+
+        i = _anchor_target_index(lines, missing_line, context, _derive_site)
+        if i is None:
+            return None
+        cl = lines[i]
+        cand_traits = _derive_trait_set(cl.rstrip("\n"))
+        new_traits = missing_traits - cand_traits
+        if not new_traits:
+            return None  # all traits already present (anchored site)
+        # Build merged list: candidate order + new appended.
+        merged = [t for t in _split_meta_items(
+            _DERIVE_OUTER_RE.match(cl.rstrip("\n")).group(2)
+        )]
+        # Check for external derives → Tier-B risk flag.
+        external = [t for t in new_traits if t not in _SAFE_BUILTIN_DERIVES]
+        if external:
+            risk_flags.append(
+                f"external_derive_union:{','.join(external)}")
+        # Append new traits.
+        missing_raw = _split_meta_items(
+            _DERIVE_OUTER_RE.match(missing_line.strip()).group(2)
+        )
+        for raw in missing_raw:
+            if raw.strip() in new_traits:
+                merged.append(raw.strip())
+        # Reconstruct the line.
+        m = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
+        indent = m.group(1)
+        trailing = m.group(3) or ""
+        inner = ", ".join(merged)
+        ending = "\n" if cl.endswith("\n") else ""
+        lines[i] = f"{indent}#[derive({inner})]{trailing}{ending}"
+        return lines
 
     # Case 2: #[allow(...)] / #[warn(...)] lint union (same level only).
     lm = _LINT_ATTR_RE.match(missing_line.strip())
@@ -235,26 +295,31 @@ def _try_union_one_attribute(
         missing_items = set(_split_meta_items(lm.group(3)))
         if not missing_items:
             return None
-        for i, cl in enumerate(lines):
+
+        def _lint_site(cl):
             cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
-            if not cm or cm.group(2) != missing_level:
-                continue
-            cand_items = set(_split_meta_items(cm.group(3)))
-            new_items = missing_items - cand_items
-            if not new_items:
-                return None  # all items already present
-            merged = [t for t in _split_meta_items(cm.group(3))]
-            missing_raw = _split_meta_items(lm.group(3))
-            for raw in missing_raw:
-                if raw.strip() in new_items:
-                    merged.append(raw.strip())
-            indent = cm.group(1)
-            trailing = cm.group(4) or ""
-            inner = ", ".join(merged)
-            ending = "\n" if cl.endswith("\n") else ""
-            lines[i] = f"{indent}#[{missing_level}({inner})]{trailing}{ending}"
-            return lines
-        return None
+            return bool(cm) and cm.group(2) == missing_level
+
+        i = _anchor_target_index(lines, missing_line, context, _lint_site)
+        if i is None:
+            return None
+        cl = lines[i]
+        cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
+        cand_items = set(_split_meta_items(cm.group(3)))
+        new_items = missing_items - cand_items
+        if not new_items:
+            return None  # all items already present (anchored site)
+        merged = [t for t in _split_meta_items(cm.group(3))]
+        missing_raw = _split_meta_items(lm.group(3))
+        for raw in missing_raw:
+            if raw.strip() in new_items:
+                merged.append(raw.strip())
+        indent = cm.group(1)
+        trailing = cm.group(4) or ""
+        inner = ", ".join(merged)
+        ending = "\n" if cl.endswith("\n") else ""
+        lines[i] = f"{indent}#[{missing_level}({inner})]{trailing}{ending}"
+        return lines
 
     # deny, forbid, cfg, repr, serde, etc. → never unioned.
     return None
