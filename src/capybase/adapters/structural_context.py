@@ -116,10 +116,20 @@ def _render_import_surface(diff: StructuralDiff3Way) -> str:
             # NOT a simple union. Surface it in both lists with a conflict note.
             cur_adds.append(f"{a.name} (CONFLICT — divergent)")
             rep_adds.append(f"{a.name} (CONFLICT — divergent)")
-        elif ck == _CHANGE_KIND_DELETED_LEFT:
-            rep_drops.append(a.name)
-        elif ck == _CHANGE_KIND_DELETED_RIGHT:
+        elif ck in (_CHANGE_KIND_DELETED_LEFT,
+                    _CHANGE_KIND_DELETED_LEFT_CLEAN):
+            # RR-N-18: left IS current (the production call passes
+            # (base, current, replayed)) — the old code appended to
+            # rep_drops, inverting the branch attribution against the
+            # adds mapping in this same loop; and the CLEAN variant (the
+            # other side kept the import unchanged — RR-F-38's class)
+            # matched no branch at all, fell through to the survivor
+            # union below, and resurrected the deleted import as one the
+            # merge MUST include.
             cur_drops.append(a.name)
+        elif ck in (_CHANGE_KIND_DELETED_RIGHT,
+                    _CHANGE_KIND_DELETED_RIGHT_CLEAN):
+            rep_drops.append(a.name)
         elif ck == _CHANGE_KIND_DELETED_BOTH:
             pass  # removed by both — not a survivor
         elif ck == _CHANGE_KIND_RENAMED:
@@ -138,11 +148,18 @@ def _render_import_surface(diff: StructuralDiff3Way) -> str:
             if new_name:
                 remember(new_name)
             continue  # already handled survivors above; skip the generic remember
-        # Track survivors (union of all sides' present imports). A ``deleted_both``
-        # import (present in base, absent from BOTH sides) is NOT a survivor —
-        # both sides deliberately removed it. Remembering it would tell the model
-        # the merge "must include" it, resurrecting a deliberately-deleted import.
-        if ck == _CHANGE_KIND_DELETED_BOTH:
+        # Track survivors (union of all sides' present imports). A
+        # ``deleted_both`` import (present in base, absent from BOTH
+        # sides) is NOT a survivor — both sides deliberately removed it.
+        # Remembering it would tell the model the merge "must include"
+        # it, resurrecting a deliberately-deleted import. RR-N-18: the
+        # CLEAN one-sided deletions join it — deleted cleanly means git
+        # applies the deletion and the unit must NOT survive (the
+        # keeping-side-survives doctrine belongs to the NON-clean
+        # modify/delete shape, which keeps its base-presence remember).
+        if ck in (_CHANGE_KIND_DELETED_BOTH,
+                  _CHANGE_KIND_DELETED_LEFT_CLEAN,
+                  _CHANGE_KIND_DELETED_RIGHT_CLEAN):
             continue
         if a.base is not None:
             remember(a.name)

@@ -5175,3 +5175,67 @@ def test_rr_f38_clean_deleted_import_still_a_surface_survivor():
     # the surface block renders (right's json addition); the union must
     # still carry sys (the clean-deleted import, remembered via its keeper)
     assert "json" in ctx and "sys" in ctx
+
+
+# ---------------------------------------------------------------------------
+# RR-N-18 — the import surface's CLEAN deletion kinds and the drop direction
+# (left = CURRENT, right = REPLAYED — the production call passes
+#  (base, current, replayed))
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n18_clean_left_deletion_attributed_and_not_resurrected():
+    """THE fixture, both defects at once: left (CURRENT) deletes 'sys'
+    cleanly (right keeps it unchanged). The block must attribute the
+    removal to CURRENT — the old code appended left deletions to
+    REPLAYED's list, and the CLEAN kind matched no branch at all: no
+    removal line, and 'sys' RESURRECTED in the merged-imports list
+    (the RR-F-38 class the CLEAN kinds were invented to prevent)."""
+    base = "import os\nimport sys\n"
+    left = "import os\n"                    # CURRENT deleted sys
+    right = "import os\nimport sys\n"       # REPLAYED kept it unchanged
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    ctx = sc.render_structural_context(diff)
+    assert "CURRENT removes" in ctx and "sys" in ctx, ctx
+    assert "REPLAYED removes" not in ctx
+    merged = [ln for ln in ctx.split("\n") if "merged imports" in ln]
+    assert merged and "sys" not in merged[0], ctx   # NOT resurrected
+    assert "os" in merged[0]                          # the keeper survives
+
+
+def test_rr_n18_clean_right_deletion_mirror():
+    """The mirror: REPLAYED deletes 'json' cleanly → attributed to
+    REPLAYED, not resurrected."""
+    base = "import os\nimport json\n"
+    left = "import os\nimport json\n"
+    right = "import os\n"
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    ctx = sc.render_structural_context(diff)
+    assert "REPLAYED removes" in ctx and "json" in ctx, ctx
+    assert "CURRENT removes" not in ctx
+    merged = [ln for ln in ctx.split("\n") if "merged imports" in ln]
+    assert merged and "json" not in merged[0], ctx
+
+
+def test_rr_n18_nonclean_modify_delete_keeps_survivor_and_direction():
+    """The NON-clean shape (the other side MODIFIED the import — a
+    modify/delete conflict): the keeping-side-survives doctrine stands
+    (base-presence remember) and the drop direction is the corrected
+    one. Fabricated entries — the shape is identity-hard to construct
+    for imports through the real differ."""
+    from types import SimpleNamespace as _NS
+    from capybase.adapters.abstract_parser import KIND_MODULE_STMT as _KMS
+    from capybase.adapters.structural_context import _render_import_surface
+
+    def _fake_diff(kind):
+        u = _NS(name="sys", kind=_KMS)
+        return _NS(aligned=[_NS(
+            name="sys", kind=_KMS, change_kind=kind,
+            base=u, left=None, right=u)])
+
+    out_l = _render_import_surface(_fake_diff(sd._CHANGE_KIND_DELETED_LEFT))
+    assert "CURRENT removes sys" in out_l and "REPLAYED removes" not in out_l
+    assert "sys" in out_l  # the keeping side (replayed) survives
+    out_r = _render_import_surface(_fake_diff(sd._CHANGE_KIND_DELETED_RIGHT))
+    assert "REPLAYED removes sys" in out_r and "CURRENT removes" not in out_r
+    assert "sys" in out_r
