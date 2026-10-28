@@ -26590,7 +26590,7 @@ attach_brief_advisory(
                     "deterministic_dup_eradication",
                     extra={"explanation": det[0][1].explanation})
                 if got is not None:
-                    return det
+                    return got
             # Compiler-diagnostic-driven deterministic repair for C/C++: reads the
             # gcc error message, classifies it, and generates minimal fix
             # hypotheses (missing ';', missing '}', stray char, etc.) at the
