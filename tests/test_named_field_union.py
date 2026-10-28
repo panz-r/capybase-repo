@@ -56,6 +56,47 @@ class TestProposeNamedFieldUnion:
         )
         assert r2.status == STATUS_NOT_APPLICABLE
 
+    def test_rr_n46_prefix_named_struct_does_not_steal_the_field(self):
+        """RR-N-46: the candidate struct search tested substring
+        containment (``struct_name in cl``) — with ``ContextManager``
+        before ``Context`` in the file, ``"Context" in "pub struct
+        ContextManager {"`` was True and Context's dropped field was
+        inserted into ContextManager (silent struct layout corruption /
+        compile failure). The match is now on the EXACT identifier."""
+        resolved = (
+            "pub struct ContextManager {\n"
+            "    pub name: String,\n"
+            "}\n"
+            "\n"
+            "pub struct Context {\n"
+            "    pub id: u64,\n"
+            "}\n"
+        )
+        other = (
+            "pub struct ContextManager {\n"
+            "    pub name: String,\n"
+            "}\n"
+            "\n"
+            "pub struct Context {\n"
+            "    pub id: u64,\n"
+            "    pub deadline: Instant,\n"
+            "}\n"
+        )
+        r = propose_named_field_union(
+            resolved, [_ob("    pub deadline: Instant,")],
+            other_side_text=other,
+        )
+        assert r.status == STATUS_APPLIED
+        # the field lands in Context (after its header, before its closer)
+        ctx = r.text.index("pub struct Context {")
+        ctx_close = r.text.index("}", ctx)
+        deadline = r.text.index("pub deadline: Instant,")
+        assert ctx < deadline < ctx_close
+        # ContextManager's block is byte-identical to the input — the
+        # field never entered it (pre-fix: inserted right after
+        # ``pub name: String,`` inside ContextManager)
+        assert "pub struct ContextManager {\n    pub name: String,\n}" in r.text
+
     def test_repr_c_tier_b(self):
         """``#[repr(C)]`` structs get an order_sensitive_attribute risk_flag."""
         resolved = "#[repr(C)]\nstruct Layout {\n    a: u32,\n}\n"

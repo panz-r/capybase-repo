@@ -147,11 +147,15 @@ def _field_codec():
             # Tuple structs: fields are positional, not named.
             if _is_tuple_struct(struct_header_line):
                 return None
-            # Find the same struct header in the candidate.
+            # Find the same struct header in the candidate. RR-N-46: the
+            # match must be on the EXACT identifier — a substring test
+            # let a prefix-named struct claim the field (ContextManager
+            # before Context stole Context's dropped fields).
             cand_lines_plain = text.splitlines()
             header_idx = None
             for i, cl in enumerate(cand_lines_plain):
-                if _STRUCT_HEADER_RE.match(cl.strip()) and struct_name in cl:
+                m = _STRUCT_HEADER_RE.match(cl.strip())
+                if m and m.group(2) == struct_name:
                     header_idx = i
                     break
             if header_idx is None:
