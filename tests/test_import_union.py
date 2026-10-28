@@ -368,6 +368,51 @@ class TestProposeImportUnion:
         r = propose_import_union(resolved, missing)
         assert r.status == STATUS_NOT_APPLICABLE
 
+    # --- RR-N-23: file-wide bindings + per-leaf gates ---
+
+    def test_rr_n23_file_wide_binding_collision(self):
+        """RR-N-23 leg 1: the collision check was DESTINATION-LOCAL —
+        ``a::Client`` on its own line plus ``b::{X}`` as the
+        destination meant the b-group's leaves bound no ``Client``,
+        and the union merged ``b::Client`` in beside the standing
+        ``a::Client`` (the ambiguous re-import, E0252). The check
+        now scans every use line in the file — presence already
+        was file-wide (already_present); the asymmetry was the
+        defect. The declined certificate carries the engine's
+        unresolved item names (the codec's precondition flags ride
+        the APPLIED certificate only — the wire contract)."""
+        resolved = "use a::Client;\nuse b::{X};\nfn main(){}"
+        missing = [_ob("use b::Client;")]
+        r = propose_import_union(resolved, missing)
+        assert r.status == STATUS_NOT_APPLICABLE
+        assert r.text == resolved          # nothing inserted
+        assert any("b::Client" in u
+                   for u in r.certificate["unresolved"])
+
+    def test_rr_n23_mismatch_leaf_does_not_poison_later_leaves(self):
+        """RR-N-23 leg 2: the decline gates read the ACCUMULATED
+        precondition state — one visibility-mismatch leaf set
+        same_visibility=False and every subsequent leaf declined
+        with it (clean unions silently forfeited; the engine holds
+        ONE codec across all items). The gate now reads per-leaf
+        locals; the CERTIFICATE keeps the accumulation — the
+        mismatch is still reported, honestly, after a partial
+        apply."""
+        resolved = "pub use m1::{A};\nuse m2::{X};\nfn main(){}"
+        # leaf 1: private use into a pub destination → mismatch,
+        # declined on its own merits; leaf 2: clean group-extend.
+        missing = [_ob("use m1::B;"), _ob("use m2::Y;")]
+        r = propose_import_union(resolved, missing)
+        assert r.status == STATUS_APPLIED
+        assert "m2::Y" in r.text or "Y" in r.text.split("\n")[1]
+        assert "A" in r.text                # destination untouched
+        cert = r.certificate
+        assert cert["preconditions"][
+            "same_visibility"] is False     # honest: leaf 1 mismatched
+        assert cert["preconditions"][
+            "binding_collision"] is False   # honest: no collision
+        assert any("m1::B" in u for u in cert["unresolved"])
+
     # --- nested groups (source and dest) ---
 
     def test_nested_group_source_skipped(self):

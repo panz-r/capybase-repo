@@ -643,8 +643,10 @@ def _import_codec():
       to the same group only converge if each edit sees the extended
       group — final text identical);
     - the per-destination preconditions gate (visibility / cfg domain /
-      binding collision / glob) accumulates on ``preconditions`` for
-      the certificate;
+      binding collision / glob) evaluates PER LEAF (RR-N-23: one
+      declined leaf never poisons the next) and accumulates on
+      ``preconditions`` for the certificate (the certificate's
+      honesty — any leaf that hit a precondition issue is reported);
     - ``local_validity`` = bracket balance + leaf round-trip over the
       closed paths (the original's transactional check);
     - certificate state (closed paths, edit strings, unresolved paths)
@@ -730,27 +732,44 @@ def _import_codec():
             dest_cfg = {l.cfg for l in dest_leaves}
             # Visibility + SYMMETRIC cfg-domain agreement (a gated sibling
             # vs an unconditional leaf changes semantics — refuse).
-            if leaf.visibility not in dest_vis:
-                self.preconditions["same_visibility"] = False
-            if leaf.cfg not in dest_cfg:
-                self.preconditions["same_cfg_domain"] = False
-            if not self.preconditions["same_visibility"] \
-                    or not self.preconditions["same_cfg_domain"]:
+            # RR-N-23: the GATE reads per-leaf locals — one declined
+            # leaf must not poison the next (the engine holds ONE
+            # codec across all items, and the old accumulated-state
+            # gate refused every leaf after the first mismatch). The
+            # CERTIFICATE keeps the accumulation (the module's own
+            # design: preconditions accumulate FOR the certificate).
+            _vis_ok = leaf.visibility in dest_vis
+            _cfg_ok = leaf.cfg in dest_cfg
+            self.preconditions["same_visibility"] = (
+                self.preconditions["same_visibility"] and _vis_ok)
+            self.preconditions["same_cfg_domain"] = (
+                self.preconditions["same_cfg_domain"] and _cfg_ok)
+            if not _vis_ok or not _cfg_ok:
                 self.unresolved_paths.append("::".join(leaf.path))
                 return None
             # Binding collision: the candidate already binds the same name
-            # from a DIFFERENT path.
+            # from a DIFFERENT path — checked FILE-WIDE (RR-N-23): every
+            # use line's bindings, not just the destination's (the old
+            # destination-local check let ``a::Client`` and a newly unioned
+            # ``b::Client`` coexist — the ambiguous re-import, E0252).
+            # Presence stays file-wide upstream (already_present), so a
+            # same-path same-binding sighting here is idempotence, not a
+            # collision.
             existing_bindings: dict[str, tuple] = {}
-            for dl in dest_leaves:
-                ident = _leaf_identity(dl)
-                if ident[0] == "binding":
-                    existing_bindings[ident[1]] = dl.path
+            for dl in dest_lines:
+                for l in parse_use_leaves(dl) or ():
+                    ident = _leaf_identity(l)
+                    if ident[0] == "binding":
+                        existing_bindings[ident[1]] = l.path
             ident = _leaf_identity(leaf)
+            _collision = False
             if ident[0] == "binding":
                 existing_path = existing_bindings.get(ident[1])
                 if existing_path is not None and existing_path != leaf.path:
-                    self.preconditions["binding_collision"] = True
-            if self.preconditions["binding_collision"]:
+                    _collision = True
+            self.preconditions["binding_collision"] = (
+                self.preconditions["binding_collision"] or _collision)
+            if _collision:
                 self.unresolved_paths.append("::".join(leaf.path))
                 return None
 
