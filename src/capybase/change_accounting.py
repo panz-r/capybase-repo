@@ -148,10 +148,44 @@ def _norm(line: str) -> str:
 #: obligation share the same anchor but differ in value, they're mutually-
 #: exclusive alternatives (e.g. ``_marker: PhantomData<fn(B) -> S>`` vs
 #: ``_marker: PhantomData<fn() -> S>`` — same field, different type).
+#: RR-N-49: control-flow statements are never structural anchors — the old
+#: regex captured the keyword itself ("if ok {" anchored "if"), so every
+#: control statement in a file collided on one anchor per keyword and every
+#: such addition read as an exclusive choice against the first one.
+_CONTROL_FLOW_KEYWORDS = frozenset({
+    "if", "else", "elif", "while", "for", "loop", "match", "return",
+    "break", "continue", "yield", "try", "except", "catch", "finally",
+    "throw", "raise", "switch", "case", "default",
+})
+
+#: RR-N-49: C/C++ builtin type tokens — after consuming ``const``/``static``,
+#: the declarator's type precedes the name (``const int A``, ``static
+#: uint32_t x``); skipping them anchors the NAME, not the type (without
+#: this, every ``const int`` collided on "int" — the keyword-anchor disease
+#: under a new label).
+_ANCHOR_TYPE_TOKENS = frozenset({
+    "int", "char", "long", "short", "float", "double", "bool", "void",
+    "auto", "unsigned", "signed", "size_t", "ssize_t", "wchar_t",
+    "int8_t", "int16_t", "int32_t", "int64_t",
+    "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+})
+
+#: RR-N-49: declaration/item keywords. When the extracted identifier IS one
+#: of these, the regex backtracked out of keyword consumption (the pattern
+#: after the keyword held no identifier — ``let (a, b) = t;`` destructuring):
+#: the keyword itself must not become the anchor (the one-family-per-keyword
+#: disease surviving in pattern shapes).
+_DECL_KEYWORDS = frozenset({
+    "let", "mut", "const", "static", "var", "val",
+    "fn", "def", "class", "struct", "enum", "impl",
+})
+
 _ANCHOR_RE = re.compile(
     r"^\s*(?:pub\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+)?"  # modifiers
-    r"(?:fn\s+|def\s+|class\s+|struct\s+|enum\s+|impl\s+)?"      # keyword (optional)
-    r"([A-Za-z_]\w*)"                                            # the identifier
+    r"(?:fn\s+|def\s+|class\s+|struct\s+|enum\s+|impl\s+|"       # keyword (optional)
+    r"let\s+(?:mut\s+)?|const\s+|static\s+(?:mut\s+)?"          # RR-N-49: decls
+    r"|var\s+|val\s+)?"                                         # (static mut too)
+    r"([A-Za-z_]\w*)"                                           # the identifier
 )
 
 #: Import/use/include statements. For these the anchor is the FULL import path
@@ -172,13 +206,34 @@ def _anchor_of(line: str) -> str:
     (so ``use crate::a;`` and ``use crate::b;`` are DIFFERENT — both can
     coexist). For other statements, it's the field/var/function name (so
     ``_marker: PhantomData<fn(B) -> S>`` and ``_marker: PhantomData<fn() -> S>``
-    share the anchor ``_marker`` → exclusive)."""
+    share the anchor ``_marker`` → exclusive).
+
+    RR-N-49 — A KEYWORD IS NEVER AN ANCHOR: variable declarations anchor
+    on the declared NAME (``let mut count`` → ``count``, ``pub const CAP``
+    → ``CAP``), control-flow statements have NO anchor (``if ok {`` → ""
+    — every ``if`` in a file is not one exclusive family), and C/C++ typed
+    declarators skip the type token to the name (``const int A`` → ``A``).
+    """
     # Imports: anchor on the full path, not the keyword.
     m = _IMPORT_RE.match(line)
     if m:
         return "import:" + m.group(1).strip().rstrip(";").strip()
     m = _ANCHOR_RE.match(line)
-    return m.group(1) if m else ""
+    if not m:
+        return ""
+    ident = m.group(1)
+    if ident in _CONTROL_FLOW_KEYWORDS or ident in _DECL_KEYWORDS:
+        return ""
+    # C/C++ typed declarators: skip type tokens to the declared name
+    # (multi-token types — ``unsigned int x`` — skip repeatedly).
+    pos = m.end()
+    while ident in _ANCHOR_TYPE_TOKENS:
+        m2 = re.match(r"\s*([A-Za-z_]\w*)", line[pos:])
+        if not m2:
+            return ""  # pointer-shaped declarator etc. — no anchor
+        ident = m2.group(1)
+        pos += m2.end()
+    return ident
 
 
 _ITEM_DEF_RE = None  # compiled lazily to avoid import cost at module load

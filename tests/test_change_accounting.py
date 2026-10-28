@@ -222,8 +222,10 @@ class TestExclusiveConflicts:
         cur = "    let x = 2;"
         rep = "    let x = 3;"
         obls = derive_missing_obligations(base, cur, rep, cur)
-        # `let x` — the anchor is `x`? Actually `let` captures `x` via the
-        # identifier regex. Both sides have `let x` → exclusive.
+        # RR-N-49: `let` is consumed as a declaration keyword, so the
+        # anchor is the declared name `x` (as this pin's original comment
+        # expected before the keyword-capture bug forced the apology) —
+        # same anchor, different value → exclusive.
         assert len(obls) == 1
         assert obls[0].exclusive is True
 
@@ -385,3 +387,71 @@ class TestGenuineMergeAccounting:
         assert len(missing) == 1
         assert "fn c" in missing[0].line
         assert missing[0].side == "replayed"
+
+
+# ---------------------------------------------------------------------------
+# RR-N-49 — a keyword is never an anchor. The old _ANCHOR_RE consumed only
+# fn/def/class/struct/enum/impl, so every let/const/static line anchored on
+# its KEYWORD and every control-flow statement on ITS — one false exclusive
+# family per keyword, silently dropping additive obligations the Tier-A
+# cascade (block_insertion above all) should have restored.
+# ---------------------------------------------------------------------------
+
+def test_rr_n49_anchor_truth_table():
+    from capybase.change_accounting import _anchor_of
+    cases = [
+        # variable declarations anchor on the declared NAME
+        ("let foo = 42;", "foo"),
+        ("let mut count = 0;", "count"),
+        ("const BUFFER_CAP: usize = 1024;", "BUFFER_CAP"),
+        ("static mut COUNTER: u32 = 0;", "COUNTER"),
+        # C/C++ typed declarators skip the type token(s) to the name
+        ("const int A = 1;", "A"),
+        ("static uint32_t x = 0;", "x"),
+        ("unsigned long y = 0;", "y"),
+        # pointer-shaped declarators have no anchor (additive-safe)
+        ("static int *p = 0;", ""),
+        # control flow has NO anchor — every `if` is not one family
+        ("if ok {", ""), ("while cond {", ""), ("return Ok(());", ""),
+        ("match guard {", ""), ("for x in y:", ""), ("else {", ""),
+        # preserved anchors
+        ("fn encode() {}", "encode"),
+        ("pub struct Config {", "Config"),
+        ("_marker: PhantomData<S>,", "_marker"),
+        ("def f():", "f"),
+        # identifiers CONTAINING keywords are untouched
+        ("letting = 5", "letting"),
+        ("let_value = 1", "let_value"),
+        # RR-N-49-REVIEW: destructuring patterns hold no identifier
+        # after the keyword — the regex BACKTRACKS out of keyword
+        # consumption and captured the keyword itself ("let"); a
+        # keyword-as-identifier means backtracking happened → no anchor
+        ("let (a, b) = t;", ""),
+        ("let [a, b] = s;", ""),
+        ("let mut (a, b) = t;", ""),
+    ]
+    for line, want in cases:
+        got = _anchor_of(line)
+        assert got == want, f"{line!r}: got {got!r}, want {want!r}"
+
+
+def test_rr_n49_independent_let_additions_are_not_exclusive():
+    """THE harm discriminator: the candidate kept its own `let b`, the
+    replayed branch added `let c` — independent additive statements. The
+    keyword anchors made them collide on "let": the genuine-merge path
+    SILENTLY DROPPED the obligation (empty list pre-fix) and the
+    obligations path flagged exclusive=True (filtered by every Tier-A
+    codec). Both now carry it as a plain missing addition."""
+    from capybase.change_accounting import (
+        _derive_missing_for_genuine_merge)
+    base = "fn f() {\n    let a = 1;\n}\n"
+    cand = "fn f() {\n    let a = 1;\n    let b = 2;\n}\n"
+    rep = "fn f() {\n    let a = 1;\n    let c = 3;\n}\n"
+    gm = _derive_missing_for_genuine_merge(base, cand, rep, cand)
+    assert any(o.line.strip() == "let c = 3;" and not o.exclusive
+               for o in gm), [(o.line.strip(), o.exclusive) for o in gm]
+    obls = derive_missing_obligations(base, cand, rep, cand)
+    missing = [o for o in obls if o.status == "MISSING"]
+    assert any(o.line.strip() == "let c = 3;" and not o.exclusive
+               for o in missing), [(o.line.strip(), o.exclusive)
+                                   for o in missing]
