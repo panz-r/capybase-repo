@@ -3974,6 +3974,8 @@ class _EntityMergeCtx:
     cur_removed: set
     rep_renames: dict
     rep_removed: set
+    emit_header: bool
+    emit_trailer: bool
 
 
 def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
@@ -4028,6 +4030,40 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         _base_text = unit.base.text or ""
         _cur_text = unit.current.text or ""
         _rep_text = unit.replayed.text or ""
+
+    # RR-N-22: THE FRAMING EMISSION LAW. The merged entity bodies
+    # return inside the container's framing (header + close) only
+    # when that framing sits in the REPLACED region — the lines the
+    # rule's text will overwrite (the refined hunk sides when diff3
+    # refinement recorded one, else the raw side texts). When the
+    # framing sits in the KEPT region — the refined_placement flanks
+    # the composition re-attaches around the rule text, or the file
+    # above/below an inner marker span — re-emitting it duplicates
+    # the container (a nested class redefinition in python, a
+    # doubled close brace in rust). The compare is EXACT per line
+    # (same-file provenance makes indentation reliable, and it is
+    # the discriminator that matters: a nested fn's indented
+    # ``    }`` is NOT the impl's column-0 close — a stripped
+    # compare would false-positive the trailer back into the rust
+    # duplication). A line is in exactly one region, so membership
+    # is unambiguous.
+    _replaced_lines = set(
+        (_cur_text + "\n" + _rep_text + "\n" + _base_text)
+        .split("\n"))
+    _enc_lines = enc_text.split("\n") if enc_text else []
+    _header_line = _enc_lines[0] if _enc_lines else ""
+    _close_line = ""
+    if lang != "python":
+        for _ln in reversed(_enc_lines):
+            if _ln.strip():
+                if _ln in ("}", "};"):
+                    _close_line = _ln
+                break
+    emit_header = bool(_header_line.strip()) and _header_line in \
+        _replaced_lines
+    emit_trailer = bool(_close_line) and _close_line in \
+        _replaced_lines
+
     base_ents = structural.enumerate_entities(_base_text, lang)
     cur_ents = structural.enumerate_entities(_cur_text, lang)
     rep_ents = structural.enumerate_entities(_rep_text, lang)
@@ -4079,6 +4115,8 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         cur_removed=cur_removed,
         rep_renames=rep_renames,
         rep_removed=rep_removed,
+        emit_header=emit_header,
+        emit_trailer=emit_trailer,
     )
 
 
@@ -4254,8 +4292,11 @@ def _try_entity_disjoint(unit: ConflictUnit) -> str | None:
 
     # Reconstruct the container text. The enclosing node's text is the source of
     # truth for its non-entity framing (class header, impl braces, indentation).
-    # We splice the merged entity bodies back into that framing.
-    return _rebuild_container(enc_text, [e.body for e in merged_ids], lang)
+    # We splice the merged entity bodies back into that framing — the framing
+    # itself only when it sat in the REPLACED region (RR-N-22).
+    return _rebuild_container(
+        enc_text, [e.body for e in merged_ids], lang,
+        emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer)
 
 
 def _entity_header_line(body: str) -> str:
@@ -4459,7 +4500,11 @@ def _try_refactoring_aware_merge(unit: ConflictUnit) -> str | None:
     if _has_name_collision(merged_ids):
         return None
 
-    return _rebuild_container(enc_text, [e.body for e in merged_ids], lang)
+    # RR-N-22: the framing only when it sat in the REPLACED region
+    # (the same emission law as entity_disjoint — shared ctx flags).
+    return _rebuild_container(
+        enc_text, [e.body for e in merged_ids], lang,
+        emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer)
 
 
 def _inner_anchor(enclosing_text: str) -> tuple[int, int] | None:
@@ -4483,7 +4528,10 @@ def _inner_anchor(enclosing_text: str) -> tuple[int, int] | None:
     return (body_line, body_line)
 
 
-def _rebuild_container(enclosing_text: str, entity_bodies: list[str], language: str) -> str | None:
+def _rebuild_container(
+    enclosing_text: str, entity_bodies: list[str], language: str,
+    *, emit_header: bool = True, emit_trailer: bool = True,
+) -> str | None:
     """Rebuild a container's text from its framing + the merged entity bodies.
 
     The enclosing node text (e.g. ``class C:\\n    def a(): ...\\n    def b(): ...``)
@@ -4502,6 +4550,17 @@ def _rebuild_container(enclosing_text: str, entity_bodies: list[str], language: 
     present in the enclosing text is preserved — it sat in all three sides and
     dropping it is silent data loss. The trailer is the run of lines after the
     last entity's content up to and including the closing brace.
+
+    RR-N-22 — THE FRAMING EMISSION LAW: ``emit_header``/``emit_trailer`` gate
+    the framing, decided by the CALLER from where the framing sits relative to
+    the region the rule's text replaces (``_prepare_entity_merge`` computes
+    both). Framing in the REPLACED region (the refined hunk sides, or the raw
+    side texts when unrefined) must be re-emitted — the rule text is its only
+    carrier. Framing in the KEPT region (the refined_placement flanks the
+    composition re-attaches, or the file above/below an inner marker span) must
+    NOT be — re-emitting it duplicated the container (a nested class
+    redefinition in python, a doubled close brace in rust). The body indent
+    prepends regardless: the bodies always land inside the container.
     """
     enc_lines = enclosing_text.split("\n")
     if not enc_lines:
@@ -4541,8 +4600,10 @@ def _rebuild_container(enclosing_text: str, entity_bodies: list[str], language: 
     # after the last entity. Locate where the last entity ends in the enclosing
     # text and take everything from there to the container's close.
     header = enc_lines[0]
-    trailer_lines = _container_trailer(enc_lines, entity_bodies, language)
-    out = [header]
+    trailer_lines = (
+        _container_trailer(enc_lines, entity_bodies, language)
+        if emit_trailer else [])
+    out = [header] if emit_header else []
     for body in entity_bodies:
         blines = body.split("\n")
         if blines:

@@ -1947,3 +1947,163 @@ def test_rr_f22_text_value_fires_on_refined_sides():
     res = _try_text_value_resolution(unit)
     assert res is not None
     assert "1.2.0" in res       # the lexicographically-later value
+
+
+# ---------------------------------------------------------------------------
+# RR-N-22 — the framing emission law (geometry A: the placement flanks
+# carry the container framing; geometry B: an inner marker span sits
+# inside the container the rebuild would re-emit)
+# ---------------------------------------------------------------------------
+
+def test_rr_n22_placement_frame_not_double_wrapped():
+    """RR-N-22 geometry A, THE report's path: diff3 refinement
+    stripped the class framing into the refined_placement flanks;
+    _rebuild_container re-emitted the header and the composition
+    wrote it TWICE (the pre-fix output opened 'class A:' /
+    'class A:' — a nested redefinition). The framing now emits
+    only when it sat in the REPLACED hunk. The shape is the
+    dispatch-real one: cur rewrites m1 into b (a replace region)
+    while rep inserts c inside the same region — the line rules
+    decline the overlap and entity_disjoint fires."""
+    from capybase.structural_resolver import resolve_structurally
+
+    cls = ("class A:\n    def m1(self):\n        return 1\n"
+           "    def m2(self):\n        return 4\n")
+    cur = ("class A:\n    def b(self):\n        return 2\n"
+           "    def m2(self):\n        return 4\n")
+    rep = ("class A:\n    def m1(self):\n        return 1\n"
+           "    def c(self):\n        return 3\n"
+           "    def m2(self):\n        return 4\n")
+    unit = _rr_f22_unit(
+        cls, cur, rep,
+        refined={"current": "    def b(self):\n        return 2\n",
+                 "base": "    def m1(self):\n        return 1\n",
+                 "replayed": "    def m1(self):\n        return 1\n"
+                             "    def c(self):\n        return 3\n"},
+        lang="python",
+        meta={"enclosing_node_text": cls.rstrip("\n"),
+              "refined_placement": {
+                  "prefix": ["class A:"],
+                  "suffix": ["    def m2(self):",
+                             "        return 4"]}})
+    res = resolve_structurally(unit)
+    assert res.resolved and res.rule == "entity_disjoint", res
+    assert res.text.count("class A:") == 1, res.text
+    assert res.text.count("def m2(") == 1     # via the suffix, once
+    assert "def b(" in res.text and "def c(" in res.text
+
+
+def test_rr_n22_rust_close_not_duplicated_by_suffix():
+    """RR-N-22 geometry A, the brace leg: the placement suffix
+    carries the impl's column-0 close; the rebuild's own trailer
+    re-emitted it (a doubled '}' — a rust syntax error). The
+    exact-line compare is load-bearing here: the fn bodies' own
+    indented '    }' must NOT count as the impl close."""
+    from capybase.structural_resolver import resolve_structurally
+
+    impl = ("impl S {\n"
+            "    fn m1(&self) -> i32 {\n"
+            "        1\n"
+            "    }\n"
+            "    fn m2(&self) -> i32 {\n"
+            "        4\n"
+            "    }\n"
+            "}\n")
+    cur = ("impl S {\n"
+           "    fn b(&self) -> i32 {\n"
+           "        2\n"
+           "    }\n"
+           "    fn m2(&self) -> i32 {\n"
+           "        4\n"
+           "    }\n"
+           "}\n")
+    rep = ("impl S {\n"
+           "    fn m1(&self) -> i32 {\n"
+           "        1\n"
+           "    }\n"
+           "    fn c(&self) -> i32 {\n"
+           "        3\n"
+           "    }\n"
+           "    fn m2(&self) -> i32 {\n"
+           "        4\n"
+           "    }\n"
+           "}\n")
+    unit = _rr_f22_unit(
+        impl, cur, rep,
+        refined={"current": "    fn b(&self) -> i32 {\n"
+                            "        2\n    }\n",
+                 "base": "    fn m1(&self) -> i32 {\n"
+                         "        1\n    }\n",
+                 "replayed": "    fn m1(&self) -> i32 {\n"
+                             "        1\n    }\n"
+                             "    fn c(&self) -> i32 {\n"
+                             "        3\n    }\n"},
+        lang="rust",
+        meta={"enclosing_node_text": impl.rstrip("\n"),
+              "refined_placement": {
+                  "prefix": ["impl S {"],
+                  # the suffix: m2's block + the impl close (kept)
+                  "suffix": ["    fn m2(&self) -> i32 {",
+                             "        4", "    }", "}"]}})
+    res = resolve_structurally(unit)
+    assert res.resolved and res.rule == "entity_disjoint", res
+    lines = res.text.split("\n")
+    assert lines.count("}") == 1, res.text
+    assert lines.count("impl S {") == 1
+    assert "fn b(" in res.text and "fn c(" in res.text
+
+
+def test_rr_n22_inner_block_does_not_re_emit_framing():
+    """RR-N-22 geometry B (unclaimed by the report, the dominant
+    real shape): NO refinement, the marker block is INNER (sides =
+    methods only) while enclosing_node_text is the whole class.
+    The rebuilt full container spliced at the inner span used to
+    duplicate the header/close AGAINST THE FILE above/below the
+    span — nothing at the composition site can see that (in the
+    dispatch this shape resolves earlier via a width-correct line
+    rule; the entity rule is pinned directly, the RR-F-22
+    precedent — its OUTPUT contract is what the splice consumes
+    when it does win)."""
+    from capybase.structural_resolver import _try_entity_disjoint
+
+    cls = "class A:\n    def m1(self):\n        return 1\n"
+    # cur rewrites m1 into b; rep inserts c in the same region —
+    # entity-disjoint, line-overlapping (the dispatch-real shape)
+    cur = "    def b(self):\n        return 2\n"
+    rep = "    def m1(self):\n        return 1\n" \
+          "    def c(self):\n        return 3\n"
+    unit = _rr_f22_unit(
+        "    def m1(self):\n        return 1\n", cur, rep,
+        refined=None,
+        lang="python",
+        meta={"enclosing_node_text": cls.rstrip("\n")})
+    res = _try_entity_disjoint(unit)
+    assert res is not None, "the entity rule declined the shape"
+    assert "class A:" not in res, res
+    assert "def b(" in res and "def c(" in res
+    assert res.lstrip().startswith("def")   # unframed bodies
+
+
+def test_rr_n22_header_in_replaced_hunk_still_emitted():
+    """RR-N-22's no-regression direction: the refinement recorded
+    the sides VERBATIM (the r == s branch — no stripping, empty
+    flanks), so the whole class IS the replaced hunk and the header
+    MUST be emitted — the rule text is its only carrier. The pinned
+    RR-F-22 / entity-rename shapes (whole-container sides) ride the
+    same leg; this pins the emission at the rule, directly."""
+    from capybase.structural_resolver import _try_entity_disjoint
+
+    cls = "class A:\n    def m1(self):\n        return 1\n"
+    cur = "class A:\n    def b(self):\n        return 2\n"
+    rep = "class A:\n    def m1(self):\n        return 1\n" \
+          "    def c(self):\n        return 3\n"
+    unit = _rr_f22_unit(
+        "class A:\n    def m1(self):\n        return 1\n", cur, rep,
+        refined={"current": cur, "base": cls, "replayed": rep},
+        lang="python",
+        meta={"enclosing_node_text": cls.rstrip("\n"),
+              "refined_placement": {"prefix": [], "suffix": []}})
+    res = _try_entity_disjoint(unit)
+    assert res is not None, "the entity rule declined the shape"
+    assert res.count("class A:") == 1, res
+    assert "def b(" in res and "def c(" in res
