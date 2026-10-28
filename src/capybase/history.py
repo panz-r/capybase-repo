@@ -773,6 +773,7 @@ def nonconflicting_commit_hunks(
     conflict_span: tuple[int, int] | None,
     *,
     max_tokens: int = 300,
+    replayed_text: str = "",
 ) -> str:
     """Render the commit's changes to ``path`` OUTSIDE the conflict region.
 
@@ -821,14 +822,35 @@ def nonconflicting_commit_hunks(
         return ""
 
     # Drop hunks overlapping the conflict span (0-based inclusive; the same
-    # 1-based→0-based conversion _diff_touches_span uses).
+    # 1-based→0-based conversion _diff_touches_span uses). RR-N-16: the
+    # hunk's @@ start is a line in the COMMIT's post-image while the span
+    # lives in the CURRENT worktree file — the two spaces differ by every
+    # earlier replayed commit's net delta to this file, so the line check is
+    # approximate. The CONTENT signal closes the gap: the unit's replayed
+    # side IS this commit's version of the conflict region, so a hunk whose
+    # substantial ADDED lines appear there is a conflicting hunk regardless
+    # of coordinates. Conservative direction: a shared substantial line
+    # over-drops (advisory content loss) rather than presenting a hunk as
+    # "outside the conflict" while its content sits inside it.
+    _rep_lines = {ln.strip() for ln in replayed_text.split("\n")
+                  if len(ln.strip()) >= 4}
+
     def _overlaps(h: dict[str, Any]) -> bool:
         if conflict_span is None:
-            return False
-        lo, hi = conflict_span
-        h_lo = h["start"]
-        h_hi = h["start"] + max(h["count"] - 1, 0)
-        return h_lo <= hi and h_hi >= lo
+            pass
+        else:
+            lo, hi = conflict_span
+            h_lo = h["start"]
+            h_hi = h["start"] + max(h["count"] - 1, 0)
+            if h_lo <= hi and h_hi >= lo:
+                return True
+        for ln in h["lines"]:
+            if not ln.startswith("+"):
+                continue
+            body = ln[1:].strip()
+            if len(body) >= 4 and body in _rep_lines:
+                return True
+        return False
 
     others = [h for h in hunks if not _overlaps(h)]
     if not others:

@@ -476,7 +476,8 @@ class ResolveContextBuilder:
         # sides are iteration-invariant, so the diff is fetched once.
         self.commit_intent_enabled = commit_intent_enabled
         self.investigator = investigator
-        self._commit_intent_cache: dict[tuple[str, str], str] = {}
+        self._commit_intent_cache: dict[
+            tuple[str, str, tuple[int, int] | None], str] = {}
 
     def build(self, unit: ConflictUnit, budget: TokenBudget | None = None) -> ContextBundle:
         budget = budget or TokenBudget()
@@ -703,7 +704,11 @@ class ResolveContextBuilder:
         """S28-138 Fix B: the replaying commit's non-conflicting hunks for this
         file, or ''. Requires the flag, a history service (for git), and the
         unit's replayed commit oid (recorded in structural_metadata by the
-        orchestrator). Cached per (oid, path) — sides are iteration-invariant.
+        orchestrator). Cached per (oid, path, marker_span) — RR-N-16: the
+        block is computed FROM the unit's span, so multi-unit files must not
+        share one entry (the old (oid, path) key handed Unit 0's block to
+        Units 1..N, concealing their own non-conflicting hunks and rendering
+        hunks INSIDE their conflict as outside it).
         """
         if not self.commit_intent_enabled or self.history_service is None:
             return ""
@@ -721,12 +726,13 @@ class ResolveContextBuilder:
             return ""
         if not parent:
             return ""
-        key = (oid, unit.path)
+        key = (oid, unit.path, unit.marker_span)
         if key not in self._commit_intent_cache:
             from capybase.history import nonconflicting_commit_hunks
             self._commit_intent_cache[key] = nonconflicting_commit_hunks(
                 getattr(self.history_service, "_git", None),
-                oid, parent, unit.path, unit.marker_span)
+                oid, parent, unit.path, unit.marker_span,
+                replayed_text=unit.replayed.text or "")
         return self._commit_intent_cache[key]
 
     def _build_history_context(self, unit: ConflictUnit) -> str:

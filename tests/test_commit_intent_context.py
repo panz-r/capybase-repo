@@ -246,3 +246,74 @@ def test_builder_flag_off_leaves_block_empty(repo: Path):
     unit.path = "cfg.py"
     unit.structural_metadata["replayed_commit_oid"] = child
     assert builder.build(unit).commit_intent_block == ""
+
+
+# ---------------------------------------------------------------------------
+# RR-N-16 — the cache key and the coordinate approximation
+# ---------------------------------------------------------------------------
+
+
+class _Plan:
+    class _Commit:
+        def __init__(self, oid, parent_oid):
+            self.oid = oid
+            self.parent_oid = parent_oid
+    def __init__(self, oid, parent_oid):
+        self.source_commits = [self._Commit(oid, parent_oid)]
+
+
+class _Svc:
+    def __init__(self, git, plan):
+        self._git = git
+        self._plan = plan
+
+
+def _intent_unit(child, span):
+    u = _unit()
+    u.path = "cfg.py"
+    u.marker_span = span
+    u.structural_metadata["replayed_commit_oid"] = child
+    return u
+
+
+def test_rr_n16_cache_is_per_span_not_per_file(repo: Path):
+    """THE poisoning shape: two units on ONE path with different spans —
+    each unit's block must reflect ITS span (the old (oid, path) key
+    handed Unit 0's block to Unit 1, concealing unit 1's own
+    non-conflicting hunks)."""
+    child, parent = _repo_with_two_hunk_commit(repo)
+    svc = _Svc(GitBackend(repo), _Plan(child, parent))
+    builder = ResolveContextBuilder(
+        commit_intent_enabled=True, history_service=svc)
+    # unit A's span covers line_05 (hunk A): its block shows BETA only
+    block_a = builder.build(_intent_unit(child, (3, 8))).commit_intent_block
+    assert "beta" in block_a and "alpha" not in block_a
+    # unit B's span covers line_20 (hunk B): its block shows ALPHA only
+    block_b = builder.build(_intent_unit(child, (20, 24))).commit_intent_block
+    assert "alpha" in block_b and "beta" not in block_b
+    assert len(builder._commit_intent_cache) == 2
+
+
+def test_rr_n16_content_overlap_drops_shifted_hunks(repo: Path):
+    """The coordinate approximation: the hunk's @@ line is in the COMMIT's
+    post-image while the span is in the worktree — earlier replayed
+    commits shift the spaces. A hunk whose substantial ADDED line sits in
+    the unit's replayed side drops by CONTENT regardless of coordinates."""
+    child, parent = _repo_with_two_hunk_commit(repo)
+    gb = GitBackend(repo)
+    # span (0, 1) numerically overlaps NEITHER hunk; the replayed side
+    # carries hunk A's added line → A drops by content, B survives.
+    rep = "line_05 = alpha\nunrelated = 1\n"
+    out = nonconflicting_commit_hunks(
+        gb, child, parent, "cfg.py", (0, 1), replayed_text=rep)
+    assert "beta" in out and "alpha" not in out
+
+
+def test_rr_n16_no_content_overlap_keeps_both(repo: Path):
+    """The control: the replayed side shares nothing substantial with
+    either hunk → the line check alone governs, both hunks render."""
+    child, parent = _repo_with_two_hunk_commit(repo)
+    out = nonconflicting_commit_hunks(
+        gb := GitBackend(repo), child, parent, "cfg.py", (0, 1),
+        replayed_text="totally different content here\n")
+    assert "alpha" in out and "beta" in out
