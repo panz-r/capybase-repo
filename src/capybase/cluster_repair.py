@@ -424,12 +424,13 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                 continue
             lines = (candidate_texts.get(cf.path) or "").splitlines(
                 keepends=True)
-            # insert after the last import/include line (top of file
-            # when none) — the micro-CEGIS C1 doctrine, cluster-scoped
-            insert_at = 0
-            for i, ln in enumerate(lines):
-                if re.match(r"^\s*(#include|import |use |from )", ln):
-                    insert_at = i + 1
+            # insert after the last import/include line — the
+            # micro-CEGIS C1 doctrine, cluster-scoped; when none, after
+            # the leading META region (RR-N-53: the old line-0 fallback
+            # displaced shebangs, coding pragmas, #![...] inner attrs
+            # (rustc E0753), and C header guards) — the shared law
+            from capybase.families import import_insert_at
+            insert_at = import_insert_at([l.rstrip("\n") for l in lines])
             decl = decls[0]
             if not decl.endswith("\n"):
                 decl += "\n"

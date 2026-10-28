@@ -225,6 +225,48 @@ def test_m3_declaration_injection():
         a.new_text.index("def describe")
 
 
+def test_rr_n53_injection_respects_shebang():
+    """RR-N-53: with NO import lines in the candidate, the old
+    fallback injected at line 0 — displacing the shebang and the
+    coding pragma. The injection now lands after the leading meta
+    region (member_lookup's law, shared via families.import_insert_at)."""
+    t_caller = ("#!/usr/bin/env python3\n"
+                "# -*- coding: utf-8 -*-\n"
+                "from util import helper\n"
+                "def describe(m):\n"
+                "    return helper(m)\n")
+    c_caller = ("#!/usr/bin/env python3\n"
+                "# -*- coding: utf-8 -*-\n"
+                "def describe(m):\n"
+                "    return helper(m)\n")     # the import was lost
+    texts = {"manager.py": C_MANAGER, "caller.py": c_caller}
+    targets = {"manager.py": T_MANAGER, "caller.py": t_caller}
+    diag = Diagnostic(tool="gcc",
+                      message="'helper' undeclared (first use in this "
+                              "function)", symbol="helper",
+                      path="caller.py", line=4)
+    edit = CandidateEdit(
+        id="caller.py:1-1", file="caller.py", span=(1, 2),
+        before="#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n"
+               "from util import helper\n",
+        after="#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n",
+        provenance="resolver")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(
+        g, "D0:caller.py:helper", candidate_texts=texts)
+    apps = attempt_cluster_repairs(
+        cluster, graph=g, candidate_texts=texts, target_texts=targets,
+        diagnostics=[diag])
+    inj = [a for a in apps if a.mechanism == MECH_INJECTION]
+    assert inj, "declaration injection should fire"
+    out = inj[0].new_text.splitlines()
+    assert out[0] == "#!/usr/bin/env python3"
+    assert out[1] == "# -*- coding: utf-8 -*-"
+    assert out[2] == "from util import helper"
+    assert "def describe" in out[3]
+
+
 def test_parse_suggestion_families():
     assert parse_suggestion("error: 'x'; did you mean 'X'?") == "X"
     assert parse_suggestion(

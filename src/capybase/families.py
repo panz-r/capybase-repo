@@ -76,6 +76,39 @@ _FILL_VALUE_RE = re.compile(
     r"^[A-Za-z_][\w.\[\]]*(?:\([^()\n]*\))?$")
 
 
+def import_insert_at(lines: list[str]) -> int:
+    """The insertion line index for a declaration/import statement
+    (RR-N-53 — member_lookup.py's leading-meta law, ONE law for both
+    call sites): after the LAST import/include line; when the file has
+    none, after the leading META region — ``#``-prefixed lines
+    (shebangs, coding pragmas, inner attributes ``#![...]``, C header
+    guards ``#ifndef``/``#define``, pragmas), ``//``/``/*`` comments,
+    and blanks. The old fallback was line 0, displacing the shebang
+    (breaking kernel resolution and the coding pragma), landing before
+    ``#![no_std]`` (rustc E0753 — inner attributes not permitted after
+    items) and outside C include guards (duplicate definitions on
+    re-inclusion). An OUTER attribute (``#[...]``) or any item BREAKS
+    the scan (S30-114b: inserting between an attribute and its item
+    orphans it) — the insertion lands before it, never between."""
+    insert_at = 0
+    for i, ln in enumerate(lines):
+        if re.match(r"^\s*(#include|import |use |from )", ln):
+            insert_at = i + 1
+    if insert_at > 0:
+        return insert_at
+    for i, ln in enumerate(lines):
+        s = ln.lstrip()
+        # ``#``-prefixed metadata — but an OUTER attribute (``#[...``)
+        # belongs to the FIRST ITEM and breaks the scan (S30-114b:
+        # inserting between an attribute and its item orphans it).
+        if ((s.startswith("#") and not s.startswith("#["))
+                or s.startswith("//") or s.startswith("/*") or not s):
+            insert_at = i + 1
+            continue
+        break
+    return insert_at
+
+
 def _split_args(args: str) -> list[str]:
     """Top-level comma split, respecting nesting and quotes."""
     parts: list[str] = []
@@ -456,10 +489,7 @@ def apply_family(text: str, family: TransformationFamily) \
             else:
                 out.append(ln)
         if not changed:
-            insert_at = 0
-            for i, ln in enumerate(out):
-                if re.match(r"^\s*(#include|import |use |from )", ln):
-                    insert_at = i + 1
+            insert_at = import_insert_at(out)
             out.insert(insert_at, family.new
                        if family.new.endswith("\n")
                        else family.new + "\n")

@@ -679,3 +679,48 @@ def test_m4_exact_family_still_wins_over_the_pattern():
                                    diagnostics=[diag])
     assert len(apps) == 1
     assert apps[0].mechanism == "family_default_arg_introduction"
+
+
+def test_rr_n53_injection_respects_leading_meta_region():
+    """RR-N-53: with NO import lines, the old fallback inserted at
+    line 0 — displacing the shebang (breaking kernel resolution and
+    the coding pragma), landing before #![no_std] (rustc E0753) and
+    outside C include guards (duplicate definitions on re-inclusion).
+    The shared law (member_lookup's leading-meta scan): after the
+    meta region; an OUTER attribute breaks the scan (S30-114b —
+    inserting between #[derive] and its struct orphans it)."""
+    fam = TransformationFamily(
+        kind=IMPORT_UPDATE, old="from tools import Tool",
+        new="from tools import Tool, ToolKit", symbol="ToolKit",
+        evidence=(), exemplars=(), source_files=(), sightings=1)
+    # python: after shebang + coding pragma
+    nt, ch, _ = apply_family(
+        "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\nuse_tool()\n",
+        fam)
+    out = nt.splitlines()
+    assert out[0] == "#!/usr/bin/env python3"
+    assert out[1] == "# -*- coding: utf-8 -*-"
+    assert out[2] == "from tools import Tool, ToolKit"
+    assert ch == (3,)
+    # rust: after inner docs and #![no_std] (E0753 avoided)
+    nt2, _, _ = apply_family(
+        "//! Crate docs.\n#![no_std]\npub fn f() {}\n", fam)
+    out2 = nt2.splitlines()
+    assert out2[0] == "//! Crate docs."
+    assert out2[1] == "#![no_std]"
+    assert out2[2] == "from tools import Tool, ToolKit"
+    # C: INSIDE the include guard (after #define)
+    nt3, _, _ = apply_family(
+        "#ifndef UTIL_H\n#define UTIL_H\nvoid f(void);\n#endif\n", fam)
+    out3 = nt3.splitlines()
+    assert out3[0] == "#ifndef UTIL_H"
+    assert out3[1] == "#define UTIL_H"
+    assert out3[2] == "from tools import Tool, ToolKit"
+    # an OUTER attribute heads the first item: the insertion lands
+    # BEFORE it — never between the attribute and its item
+    nt4, _, _ = apply_family(
+        "#[derive(Debug)]\npub struct S {\n    x: u32,\n}\n", fam)
+    out4 = nt4.splitlines()
+    assert out4[0] == "from tools import Tool, ToolKit"
+    assert out4[1] == "#[derive(Debug)]"
+    assert out4[2] == "pub struct S {"
