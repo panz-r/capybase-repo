@@ -911,6 +911,19 @@ def _try_insertion_within_deletion(
       on code the other side removed — the LLM or escalation handles
       this genuinely ambiguous shape).
 
+    RR-N-24 — THE PER-BLOCK LAW: an insertion is capturable only when
+    its anchor belongs to ONE CONTIGUOUS deletion block (block_start
+    <= anchor <= block_end — an anchor at the block's start sits
+    immediately before its first deleted line, and the splice lands
+    exactly there). The old min/max ZONE spanned the surviving gaps
+    between separate blocks and spliced every capture at the ZONE's
+    start — an insertion inside the second block landed beside
+    unrelated code above the intervening survivors. An anchor between
+    two surviving lines (a gap anchor), or outside the deletions
+    altogether, declines the whole orientation: hoisting it would
+    misplace it, and splicing past it would silently drop it — the
+    shape exceeds this rule's contract, and the LLM handles it.
+
     Returns the resolved text, or None to decline.
     """
     import difflib as _dl
@@ -943,9 +956,11 @@ def _try_insertion_within_deletion(
         if any(tag not in ("equal", "insert") for tag, *_ in inserter_ops):
             continue
 
-        # Find ALL deletion opcodes; merge into a deletion ZONE (gaps
-        # allowed — the deleter may have kept a few surviving lines
-        # interspersed). The zone is [min_del_start, max_del_end).
+        # The CONTIGUOUS deletion blocks (RR-N-24: each block is its
+        # own capture zone — the old min/max zone spanned the surviving
+        # gaps between blocks and hoisted insertions to the first
+        # block's start). The size gate stays SUMMED across blocks
+        # (the shape's total deletion magnitude).
         del_ops = [
             (i1, i2) for tag, i1, i2, _, _ in _dl.SequenceMatcher(
                 None, bl, dl_, autojunk=False).get_opcodes()
@@ -955,21 +970,38 @@ def _try_insertion_within_deletion(
         total_deleted = sum(i2 - i1 for i1, i2 in del_ops)
         if total_deleted < min_deletion_lines:
             continue
-        zone = (min(i1 for i1, _ in del_ops), max(i2 for _, i2 in del_ops))
-        d_i1, d_i2 = zone
-        deleted_block = bl[d_i1:d_i2]
 
-        # Check the inserter's diff vs base: insertions inside the ZONE
-        ins_lines = []
-        for tag, i1, i2, j1, j2 in _dl.SequenceMatcher(
-                None, bl, il, autojunk=False).get_opcodes():
+        # Capture: every insert opcode must belong to ONE block —
+        # anchor in [b1, b2] (an anchor AT the block's start sits
+        # immediately before its first deleted line; the splice lands
+        # exactly at that position — the canonical flask-0006 shape,
+        # where the inserter adds an import right where the deleted
+        # import run resumes around a surviving line). An anchor
+        # BETWEEN surviving lines (a gap anchor) or outside the
+        # deletions declines the orientation: hoisting it would
+        # misplace it (the old zone splice) and splicing past it
+        # would silently drop it.
+        ins_by_block: dict[int, list[str]] = {}
+        for tag, i1, i2, j1, j2 in inserter_ops:
             if tag != "insert":
                 continue
-            # insertion anchored at base position i1 — inside the zone?
-            if d_i1 < i1 <= d_i2:
-                ins_lines.extend(il[j1:j2])
-        if not ins_lines:
+            owner = next(
+                (k for k, (b1, b2) in enumerate(del_ops)
+                 if b1 <= i1 <= b2), None)
+            if owner is None:
+                ins_by_block = None
+                break
+            ins_by_block.setdefault(owner, []).extend(il[j1:j2])
+        if not ins_by_block:
             continue
+
+        # The deleted region for the name-reference check: the exact
+        # block slices (the old zone slice also swallowed the
+        # surviving gap lines; the surviving-filter compensated, but
+        # the exact slices make the check honest by construction).
+        deleted_block = "\n".join(
+            ln for (i1, i2) in del_ops for ln in bl[i1:i2])
+        deleted_only = [ln for (i1, i2) in del_ops for ln in bl[i1:i2]]
 
         # Check whether the inserted lines reference any identifier
         # defined in the deleted block
@@ -977,34 +1009,39 @@ def _try_insertion_within_deletion(
         deleted_names = set(
             _re_p4.findall(
                 r"(?:def|class|function|struct|import|from)\s+([A-Za-z_]\w*)",
-                "\n".join(deleted_block)))
+                deleted_block))
         # Only check names that were actually DELETED (not the survivors
         # the deleter kept — a reference to a surviving import is fine)
-        deleted_only = bl[d_i1:d_i2]
         surviving = set(dl_)  # lines the deleter kept
         actually_deleted_names = {
             n for n in deleted_names
             if any(n in ln for ln in deleted_only
                    if ln not in surviving)}
-        inserted_text = "\n".join(ins_lines)
+        inserted_text = "\n".join(
+            ln for lines in ins_by_block.values() for ln in lines)
         for name in actually_deleted_names:
             if name in inserted_text:
                 return None  # the insertion depends on deleted content
 
-        # Resolution: the deleting side's text (deletion honored), with
-        # the inserted lines re-inserted at the zone's start position in
-        # the deleter's output (the deleting side already accepted the
-        # surrounding context)
-        result_lines = []
-        result_lines_inserted = False
-        insert_pos = d_i1
-        for i, ln in enumerate(dl_):
-            if i >= insert_pos and not result_lines_inserted:
-                result_lines.extend(ins_lines)
-                result_lines_inserted = True
-            result_lines.append(ln)
-        if not result_lines_inserted:
-            result_lines.extend(ins_lines)  # append at end if start never hit
+        # Resolution: the deleting side's text (deletion honored), each
+        # captured group re-inserted at ITS OWN block's site in the
+        # deleter's line space (a block's deleter position is its base
+        # start minus the deletions before it — the base and deleter
+        # indices diverge after the first block).
+        def _deleter_pos(b1: int) -> int:
+            return b1 - sum(
+                i2 - i1 for (i1, i2) in del_ops if i2 <= b1)
+
+        splices = sorted(
+            (_deleter_pos(del_ops[k][0]), lines)
+            for k, lines in ins_by_block.items())
+        result_lines: list[str] = []
+        pos = 0
+        for spos, lines in splices:
+            result_lines.extend(dl_[pos:spos])
+            result_lines.extend(lines)
+            pos = spos
+        result_lines.extend(dl_[pos:])
         return "\n".join(result_lines)
 
     return None

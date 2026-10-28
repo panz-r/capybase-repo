@@ -106,6 +106,81 @@ def test_rule_wired_in_ladder():
     assert "urllib.parse" in result.text
 
 
+# RR-N-24 — the per-block law. Two deletion blocks around a TWO-line
+# surviving gap (json/json2); the old min/max zone spanned the gap
+# and spliced every capture at the ZONE's start.
+BASE_TWO_BLOCK = "\n".join([
+    "import os",           # 0 ┐ block 1 (0,3)
+    "import sys",          # 1 │
+    "import typing",       # 2 ┘
+    "import json",         # 3 ┐ survivors (the gap)
+    "import json2",        # 4 ┘
+    "import logging",      # 5 ┐ block 2 (5,8)
+    "import functools",    # 6 │
+    "import collections",  # 7 ┘
+    "def app():",          # 8
+    "    return 1",        # 9
+])
+CUR_TWO_BLOCK = "\n".join([   # keeps the gap + tail; deletes 6 lines
+    "import json",
+    "import json2",
+    "def app():",
+    "    return 1",
+])
+
+
+def test_rr_n24_insertion_in_second_block_not_hoisted():
+    """The anti-hoisting discriminator: an insertion strictly inside
+    the SECOND block splices at THAT block's site (after the
+    surviving gap lines) — the old zone splice hoisted it to the
+    zone's start, above the survivors it never touched."""
+    inserter = BASE_TWO_BLOCK.replace(
+        "import functools\n", "import functools\nimport urllib.parse\n")
+    out = _try_insertion_within_deletion(
+        BASE_TWO_BLOCK, CUR_TWO_BLOCK, inserter)
+    assert out is not None
+    assert out.index("import urllib.parse") > out.index("import json2")
+    assert "import os" not in out and "import logging" not in out
+
+
+def test_rr_n24_gap_anchored_insertion_declines():
+    """An insertion anchored BETWEEN two surviving lines belongs to
+    the gap, not to any deletion block — the old zone captured and
+    hoisted it; the honest per-block rule declines the whole shape
+    (neither misplaced nor silently dropped — the LLM handles it)."""
+    inserter = BASE_TWO_BLOCK.replace(
+        "import json\n", "import json\nimport urllib.parse\n")
+    # anchor sits between json (survivor) and json2 (survivor)
+    out = _try_insertion_within_deletion(
+        BASE_TWO_BLOCK, CUR_TWO_BLOCK, inserter)
+    assert out is None
+
+
+def test_rr_n24_first_block_insertion_lands_at_block_start():
+    """The canonical placement preserved: an insertion inside block 1
+    splices at block 1's site (the top) — first line of the result."""
+    inserter = BASE_TWO_BLOCK.replace(
+        "import os\n", "import os\nimport urllib.parse\n")
+    out = _try_insertion_within_deletion(
+        BASE_TWO_BLOCK, CUR_TWO_BLOCK, inserter)
+    assert out is not None
+    assert out.splitlines()[0] == "import urllib.parse"
+
+
+def test_rr_n24_out_of_zone_insertion_declines_no_silent_drop():
+    """One insertion inside a block + one anchored outside the
+    deletions altogether: the old code FIRED and silently dropped
+    the outside one (only zone-captured lines were spliced); the
+    per-block rule declines — nothing is applied half-way."""
+    inserter = BASE_TWO_BLOCK.replace(
+        "import functools\n",
+        "import functools\nimport urllib.parse\n")
+    inserter = inserter + "import zlib\n"   # appended at EOF
+    out = _try_insertion_within_deletion(
+        BASE_TWO_BLOCK, CUR_TWO_BLOCK, inserter)
+    assert out is None
+
+
 def _mk_unit(base: str, cur: str, rep: str):
     from capybase.conflict_model import ConflictSide, ConflictUnit
     return ConflictUnit(
