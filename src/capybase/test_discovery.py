@@ -68,11 +68,34 @@ class TestProvenance(Enum):
 #: v1's test-file patterns (python; the languages the corpus
 #: exercises most). A path matches when its name starts with
 #: test_ , ends with _test.py, or lives under a tests/ directory.
+#: DELIBERATELY BROAD (RR-N-56): this is the PATH-SHAPE predicate the
+#: classification guards consume — cluster_repair's test-edit veto
+#: (a repair touching tests/data.json never counts) and structural's
+#: COMMIT_TEST_ONLY (test-infra assets count) WANT the broad match.
+#: The L0 semantic-assurance probe needs EXECUTABILITY, not shape:
+#: use :func:`is_executable_test_script`.
 def _is_test_path(path: str) -> bool:
     name = PurePosixPath(path).name
     if name.startswith("test_") or name.endswith("_test.py"):
         return True
     return "tests/" in path or path.startswith("tests/")
+
+
+def is_executable_test_script(path: str) -> bool:
+    """True only for paths the interpreter can RUN as a behavioral
+    probe (RR-N-56): a .py file, not a package marker or a pytest
+    fixture-definition module (their bodies execute nothing useful —
+    a wasted probe slot each), matching the test-shape predicate.
+    The old L0 filter took ANY _is_test_path file: a tests/ asset
+    (sample.json, a Makefile, test.c) selected alphabetically before
+    the real scripts burned the whole 2-probe budget on SyntaxErrors
+    across all four version runs."""
+    name = PurePosixPath(path).name
+    if not name.endswith(".py"):
+        return False
+    if name in ("__init__.py", "conftest.py"):
+        return False
+    return _is_test_path(path)
 
 
 def _ls_tree_blobs(git: GitBackend, oid: str) -> dict[str, str]:

@@ -13452,7 +13452,8 @@ class Orchestrator:
             from capybase.semantic_assurance import \
                 BehaviorVersion
             from capybase.semantic_shadow import shadow_verdict
-            from capybase.test_discovery import discover_tests
+            from capybase.test_discovery import (
+                discover_tests, is_executable_test_script)
 
             spec = ProbeSpec(
                 probe_id=f"sa-step-{self.step}",
@@ -13483,8 +13484,14 @@ class Orchestrator:
                 replay_oid=versions[BehaviorVersion.REPLAY],
                 target_oid=versions[BehaviorVersion.TARGET],
                 candidate_oid=c_tree)
+            # RR-N-56: only what the interpreter can RUN — the old
+            # bare _is_test_path inventory let a tests/ ASSET
+            # (sample.json, a Makefile) selected alphabetically before
+            # the real scripts burn the whole 2-probe budget on
+            # SyntaxErrors across all four version runs.
             l0_paths = [p for p in inventory.select()
-                        if inventory.candidate_presence.get(p)][:2]
+                        if inventory.candidate_presence.get(p)
+                        and is_executable_test_script(p)][:2]
             l0_specs = [
                 ProbeSpec(
                     probe_id=f"sa-step-{self.step}-l0-{i}",

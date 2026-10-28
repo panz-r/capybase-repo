@@ -189,3 +189,38 @@ def test_the_to_dict_round_trip_shape(repo):
                  if e["path"] == "tests/test_replay_new.py")
     assert entry["provenance"] == "replay_added"
     assert entry["source_sha"] is None
+
+
+def test_rr_n56_l0_probes_only_executable_test_scripts():
+    """RR-N-56: the L0 semantic-assurance probe runs files DIRECTLY
+    (_sys.executable, p) — the old bare _is_test_path inventory let
+    any tests/ asset through: a tests/fixtures/sample.json selected
+    alphabetically before the real scripts burned the whole 2-probe
+    budget on SyntaxErrors across all four version runs. The
+    executability predicate admits only .py test scripts, excluding
+    the package marker and the pytest fixture-definition module
+    (their bodies execute nothing useful — a wasted probe slot)."""
+    from capybase.test_discovery import is_executable_test_script
+    # non-Python assets and support files: NEVER executable probes
+    for p in ("tests/fixtures/sample.json", "tests/data/input.csv",
+              "tests/Makefile", "tests/CMakeLists.txt",
+              "tests/test.c", "tests/test_config.yaml",
+              "tests/__init__.py", "tests/conftest.py"):
+        assert is_executable_test_script(p) is False, p
+    # real test scripts: executable
+    for p in ("tests/test_sample.py", "src/widget_test.py",
+              "tests/helpers.py"):
+        assert is_executable_test_script(p) is True, p
+
+
+def test_rr_n56_shared_test_path_predicate_stays_broad():
+    """The CONTROL: the shared path-shape predicate is DELIBERATELY
+    broad — cluster_repair's test-edit veto (a repair touching
+    tests/data.json never counts as a repair) and structural's
+    COMMIT_TEST_ONLY classification (test-infra assets count) WANT
+    tests/ assets to match. The RR-N-56 fix narrowed only the L0
+    probe's filter, never the classification guards."""
+    from capybase.test_discovery import _is_test_path
+    assert _is_test_path("tests/Makefile") is True
+    assert _is_test_path("tests/data.json") is True
+    assert _is_test_path("tests/fixtures/sample.json") is True
