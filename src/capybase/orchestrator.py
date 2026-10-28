@@ -1381,15 +1381,39 @@ def _splice_fault_attribution(original, accepted):
     OUTSIDE the hunk, or an empty base against a hunk that legitimately
     opens a scope, misattributed ("region", ...) and BLOCKED the
     context-owned ("edge") routing. Units with no hunk-level base text
-    at all are SKIPPED — unjudgeable, not guilty."""
+    at all are SKIPPED — unjudgeable, not guilty.
+
+    RR-N-10: two precision fixes to that law. (1) The candidate rides
+    RE-EMBEDDED in the refined_placement frame (S30-161a — a refined
+    resolution must fill the full marker_span), so the refined base is
+    framed with the SAME prefix/suffix or any brace in the stripped
+    common flanks reads as the candidate's doing (a false "region"
+    blocking the context-owned "edge"). Framed only when a placement
+    was recorded — refinement WITHOUT placement stripped nothing, and
+    the unframed comparison is already correct. (2) An UNREFINED
+    marker unit has no hunk-level base at all (u.base.text is the
+    whole file): a hunk-sized candidate vs a whole-file base compares
+    deltas that mostly describe lines outside the hunk — SKIPPED like
+    the empty-base case. marker_span=None (whole-file) units compare
+    file-vs-file and stay judged.
+    """
     for u, c in (accepted or []):
         resolved = getattr(c, "resolved_text", "") or ""
         base = getattr(getattr(u, "base", None), "text", "") or ""
-        refined = (getattr(u, "structural_metadata", None) or {}).get(
-            "diff3_refined") if getattr(u, "structural_metadata",
-                                        None) else None
+        _meta = getattr(u, "structural_metadata", None) or {}
+        refined = _meta.get("diff3_refined")
         if isinstance(refined, dict) and refined.get("base") is not None:
             base = refined["base"]
+            placement = _meta.get("refined_placement")
+            if isinstance(placement, dict):
+                base = "\n".join(
+                    list(placement.get("prefix") or [])
+                    + base.split("\n")
+                    + list(placement.get("suffix") or []))
+        elif getattr(u, "marker_span", None) is not None:
+            # unrefined marker unit — the base is the whole stage-1
+            # file; a hunk-vs-whole-file delta is unjudgeable, not guilty
+            continue
         if not base.strip():
             continue          # no hunk-level base — unjudgeable
         lang = getattr(u, "language", None)
@@ -18628,8 +18652,32 @@ attach_brief_advisory(prompt, _brief, _budget)
             {"path": path, "engaged": True, **gate_evd},
             step_index=self.step, path=path)
         try:
+            # RR-N-10: the round is MODEL-ARMED, but the old `[]` made
+            # every fault-exemption scan see nothing and fault_idx -1
+            # flip _skip_model_re_resolve on multi-unit files — the
+            # documented "ONE model-armed whole-file repair" silently
+            # degraded to deterministic-only (the zero-resolution
+            # sibling passes file_validation.hard_failures). No
+            # validation is in scope at the floor, so collect the
+            # CURRENT buffer's failures here — one verify_file, inside
+            # the round's latch and spend gate. A clean buffer keeps
+            # []: with no failure lines there is nothing to attribute.
+            _ps_failures: list = []
+            try:
+                _ps_buffer = _resolved_buffer(original, accepted)
+                _ps_val = self.verification.verify_file(
+                    path,
+                    (accepted[0][0].language if accepted else None),
+                    original,
+                    [(u.marker_span, "") for u, _ in accepted],
+                    repo_root=str(self.git.repo),
+                    whole_text=_ps_buffer,
+                )
+                _ps_failures = list(_ps_val.hard_failures or [])
+            except Exception:  # noqa: BLE001 — fail-open to today's []
+                _ps_failures = []
             outcome = self._whole_file_repair(
-                path, accepted, original, [],
+                path, accepted, original, _ps_failures,
                 deterministic_only=False)
         except Exception:  # noqa: BLE001 — the round must never break the
             # honest escalation
