@@ -320,3 +320,32 @@ def test_typed_declarations_classify_s29_377():
     assert c("t = 10", "t = 30", "t = 20", "rust").target == "t"
     assert c("let mut x = 1;", "let mut x = 3;",
              "let mut x = 2;", "rust").target == "x"
+
+
+def test_rr_n52_post_target_annotation_participates():
+    """RR-N-52: the signature comparison sliced at end("target"), so
+    post-target type annotations (Rust/TS — ``let x: i32 = 1`` vs
+    ``let x: f64 = 2.0`` both sliced to ``let x``) never participated
+    — a TYPE change across sides was licensed as a value resolution,
+    letting a one-sided merge silently discard it. The annotation
+    group now rides the signature pair; the old comment's claim that
+    annotations were caught was true only for PREFIX types (C)."""
+    from capybase.value_resolution import (
+        classify_value_resolution as c)
+    # THE discriminator: u32 -> Duration is a type refactor, not a
+    # value divergence (pre-fix: licensed)
+    assert c("let timeout: u32 = 10;", "let timeout: u32 = 20;",
+             "let timeout: Duration = Duration::from_secs(10);",
+             "rust") is None
+    # annotation-vs-bare is a type change too (pre-fix: licensed)
+    assert c("let x: u32 = 1;", "let x: u32 = 3;",
+             "let x = 2;", "rust") is None
+    # same annotation on all sides: the value-only shape LICENSED
+    vr = c("let x: u32 = 1;", "let x: u32 = 3;",
+           "let x: u32 = 2;", "rust")
+    assert vr is not None and vr.target == "x"
+    # the prefix-type law unchanged (S29-377)
+    assert c("int t = 10;", "int t = 30;", "int t = 20;",
+             "c").target == "t"
+    assert c("int t = 10;", "long t = 30;", "int t = 20;",
+             "c") is None

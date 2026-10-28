@@ -269,8 +269,9 @@ _A_ASSIGN_RE = re.compile(
     # over; K&R glued-to-target `char *s` still declines —
     # handling it means touching the target group itself)
     r"(?P<target>[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)"  # name or obj.field
-    r"\s*(?::\s*[^=]+)?="  # optional type annotation, then =
-)
+    r"(?P<type_annot>\s*:\s*[^=]+)?"  # RR-N-52: named — post-target
+    r"\s*="                            # type annotation participates in
+)                                      # the signature comparison
 
 
 def _classify_family_a(base: str, cur: str, rep: str) -> ValueResolution | None:
@@ -325,17 +326,24 @@ def _classify_family_a(base: str, cur: str, rep: str) -> ValueResolution | None:
     if mb_ and mc_ and mr_:
         tb, tc, tr = mb_.group("target"), mc_.group("target"), mr_.group("target")
         if tb == tc == tr:
-            # The full binding signature (everything up to and including the
-            # target — ``let mut x``, ``let x``, ``const N``, ``self.x``) must
-            # match across all three sides. ``let mut x = 1`` vs ``let x = 2``
-            # share the target ``x`` but the ``mut`` keyword is semantically
-            # significant in Rust (affects the borrow checker); a one-sided
-            # merge picking the non-mut side would silently change mutability.
-            # Comparing the prefix up to the target end catches any modifier
-            # difference (mut, visibility, const-vs-let, type annotation).
-            sig_b = b[: mb_.end("target")].strip()
-            sig_c = c[: mc_.end("target")].strip()
-            sig_r = r[: mr_.end("target")].strip()
+            # The full binding signature — everything up to and including
+            # the target (``let mut x``, ``let x``, ``const N``,
+            # ``self.x``, C-style ``int t``) PLUS the post-target type
+            # annotation — must match across all three sides. ``let mut
+            # x = 1`` vs ``let x = 2`` share the target but ``mut`` is
+            # semantically significant (the borrow checker); RR-N-52:
+            # the prefix-slice comparison claimed to catch type
+            # annotations but only could for PREFIX types (C's ``int
+            # t``) — Rust/TS annotations FOLLOW the target
+            # (``let x: i32 = 1`` vs ``let x: f64 = 2.0`` both sliced
+            # to ``let x``), licensing a TYPE change as a value
+            # resolution. The annotation group now rides the pair.
+            sig_b = (b[: mb_.end("target")].strip(),
+                     (mb_.group("type_annot") or "").strip())
+            sig_c = (c[: mc_.end("target")].strip(),
+                     (mc_.group("type_annot") or "").strip())
+            sig_r = (r[: mr_.end("target")].strip(),
+                     (mr_.group("type_annot") or "").strip())
             if sig_b == sig_c == sig_r:
                 return ValueResolution(kind="assignment", target=tb)
     return None
