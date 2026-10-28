@@ -635,9 +635,14 @@ def classify_delta(baseline: ValidationEvidence | None,
         # STATE comparison beside identity: a nonfatal->fatal crossing of
         # the SAME diagnostic is ESCALATED (causal worsening — it prevents
         # NO_NEW_REGRESSION); fatal->nonfatal is DEESCALATED (improvement);
-        # added/removed occurrences remain NEW/RESOLVED.
-        escalate = max(0, cs["fatal"] - bs["fatal"])
-        deescalate = max(0, bs["fatal"] - cs["fatal"])
+        # added/removed occurrences remain NEW/RESOLVED. RR-N-41 — A
+        # CROSSING NEEDS A POOL TO CROSS: escalations are bounded by the
+        # baseline's nonfatal occurrences, deescalations by the
+        # candidate's — a same-severity ADDITION is NEW (never also
+        # ESCALATED), a full REMOVAL is RESOLVED (never also DEESCALATED),
+        # and the surviving min(total) occurrences stay PERSISTENT.
+        escalate = min(bs["nonfatal"], max(0, cs["fatal"] - bs["fatal"]))
+        deescalate = min(cs["nonfatal"], max(0, bs["fatal"] - cs["fatal"]))
         new = max(0, cs["total"] - bs["total"])
         resolved = max(0, bs["total"] - cs["total"])
         if escalate:

@@ -395,6 +395,63 @@ def test_deescalated_inside_a_failing_gate_counts_improvement():
 
 
 # ---------------------------------------------------------------------------
+# RR-N-41: a crossing needs a pool to cross — escalate is bounded by the
+# baseline's nonfatal occurrences, deescalate by the candidate's. The
+# raw fatal-count differences double-counted same-severity additions as
+# ESCALATED+NEW (wiping persistent) and full removals as
+# DEESCALATED+RESOLVED.
+# ---------------------------------------------------------------------------
+
+def test_rr_n41_same_severity_addition_is_new_not_escalated():
+    """Baseline carries 1 fatal of fp; candidate 2 fatals of fp. The
+    baseline had ZERO nonfatal occurrences — no warning->error crossing
+    existed, yet the unbounded difference read the added occurrence as
+    ESCALATED (and NEW — one occurrence, two relations) and wiped the
+    surviving baseline error from persistent."""
+    r = classify_delta(ev(VO.FAIL, [gcc("boom")]),
+                       ev(VO.FAIL, [gcc("boom"), gcc("boom")]))
+    assert r.escalated == 0
+    assert r.persistent == 1
+    assert any(d.relation is Relation.NEW for d in r.deltas)
+    assert not any(d.relation is Relation.ESCALATED for d in r.deltas)
+    # the conclusion and the repair evidence are unchanged (the addition
+    # is still NEW — still a regression, both occurrences still ride)
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+    assert len(r.new_diagnostics) == 2
+
+
+def test_rr_n41_full_removal_is_resolved_not_deescalated():
+    """Baseline's fatal is fixed outright (candidate has zero occurrences
+    of fp): nothing crossed into nonfatal — the unbounded difference
+    read the single removal as both DEESCALATED and RESOLVED (and the
+    unrelated new error minted a bogus ESCALATED of its own). The
+    unrelated candidate error is required: an empty candidate count
+    takes the early outcome-level branch."""
+    r = classify_delta(ev(VO.FAIL, [gcc("boom")]),
+                       ev(VO.FAIL, [gcc("other", path="src/b.cpp")]))
+    assert r.deescalated == 0
+    assert r.escalated == 0
+    assert r.resolved == 1
+    assert any(d.relation is Relation.RESOLVED for d in r.deltas)
+    assert not any(d.relation is Relation.DEESCALATED for d in r.deltas)
+
+
+def test_rr_n41_crossing_plus_persistence_partitions_the_pool():
+    """The bound never over-suppresses: with two baseline warnings and a
+    candidate carrying one error + one warning of the same fingerprint,
+    exactly one occurrence crossed (ESCALATED) and one persists — no
+    NEW, no RESOLVED. (Pre-fix identical — the pool suffices; this pins
+    the min-law against regressions toward either error.)"""
+    r = classify_delta(ev(VO.FAIL, [warn("w"), warn("w")]),
+                       ev(VO.FAIL, [gcc("w"), warn("w")]))
+    assert r.escalated == 1
+    assert r.persistent == 1
+    assert not any(d.relation is Relation.NEW for d in r.deltas)
+    assert not any(d.relation is Relation.RESOLVED for d in r.deltas)
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+
+
+# ---------------------------------------------------------------------------
 # S29-234: root vs derivative roles + the build-output router.
 # ---------------------------------------------------------------------------
 
