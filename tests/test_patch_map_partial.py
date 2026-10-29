@@ -143,6 +143,71 @@ def test_match_residual_units_exact_and_mismatch():
 
 
 # ---------------------------------------------------------------------------
+# RR-N-66 — the match is scoped to the triple's OWN FILE, and whole-file
+# units never match. The old content-only matching let a two-file side
+# swap permute each file's resolution into the other's span — past the
+# unique-match guard (no double-book: each unit took one triple) AND
+# the caller's all-units-matched check — splicing b.py's resolution at
+# a.py's span and vice versa through construct_partial.
+# ---------------------------------------------------------------------------
+
+def test_rr_n66_no_cross_file_matching():
+    """THE swap victim: a.py's triple carries b.py's unit sides and
+    vice versa (the cross-file content coincidence). Pre-fix the match
+    returned the permutation {'a.py:replace:1': 'u_b',
+    'b.py:replace:1': 'u_a'} — every guard green, both resolutions
+    spliced into the WRONG file. Post-fix: path scoping leaves each
+    triple without a same-file match -> decline."""
+    from types import SimpleNamespace as NS
+
+    def unit(uid, path, cur, rep):
+        return NS(unit_id=uid, path=path, unit_kind="text_marker_block",
+                  current=NS(text=cur), replayed=NS(text=rep))
+
+    ev = [
+        {"path": "a.py", "change_id": "a.py:replace:1",
+         "current": ["y = 99"], "replayed": ["Y = 20"]},
+        {"path": "b.py", "change_id": "b.py:replace:1",
+         "current": ["x = 1"], "replayed": ["X = 10"]},
+    ]
+    assert match_residual_units(
+        ev, [unit("u_a", "a.py", "x = 1\n", "X = 10\n"),
+             unit("u_b", "b.py", "y = 99\n", "Y = 20\n")]) is None
+
+
+def test_rr_n66_same_file_match_still_works():
+    """The control: scoping never breaks a CORRECT match — a triple
+    whose own file's unit carries its sides still maps to it, with the
+    other file's identical-content unit present as noise."""
+    from types import SimpleNamespace as NS
+
+    def unit(uid, path, cur, rep):
+        return NS(unit_id=uid, path=path, unit_kind="text_marker_block",
+                  current=NS(text=cur), replayed=NS(text=rep))
+
+    ev = [{"path": "a.py", "change_id": "a.py:replace:1",
+           "current": ["y = 99"], "replayed": ["Y = 20"]}]
+    assert match_residual_units(
+        ev, [unit("u_b", "b.py", "y = 99\n", "Y = 20\n"),
+             unit("u_a", "a.py", "y = 99\n", "Y = 20\n")]) == {
+        "a.py:replace:1": "u_a"}
+
+
+def test_rr_n66_whole_file_units_never_match():
+    """A whole-file unit's resolution IS the file — it cannot splice
+    into a localized span. Pre-fix a side-equal whole-file unit matched
+    (the loop never read unit_kind); post-fix it is skipped and the
+    triple declines."""
+    from types import SimpleNamespace as NS
+
+    wf = NS(unit_id="wf", path="a.py", unit_kind="whole_file",
+            current=NS(text="y = 99\n"), replayed=NS(text="Y = 20\n"))
+    ev = [{"path": "a.py", "change_id": "a.py:replace:1",
+           "current": ["y = 99"], "replayed": ["Y = 20"]}]
+    assert match_residual_units(ev, [wf]) is None
+
+
+# ---------------------------------------------------------------------------
 # P17b: the orchestrator wiring — end-to-end over the canonical mixed
 # shape. The resolver resolves the residual unit; partial transport then
 # reconstructs from pristine T and installs; the continue completes.

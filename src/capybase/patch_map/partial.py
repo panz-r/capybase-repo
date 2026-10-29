@@ -202,17 +202,28 @@ def _verify(
 
 def match_residual_units(evidence: list[dict], units) -> dict[str, str] | None:
     """Correspondence between residual triples and git-derived units
-    (P17b's wiring helper): a triple matches a unit iff the unit's
-    current side equals the triple's T-region AND its replayed side
-    equals the triple's postimage, line-exactly. Returns
-    ``{change_id: unit_id}``, or None when ANY residual triple has no
-    unique match — the granularity escape hatch (a unit covering two
-    changes, a change spanning part of a unit): the caller declines to
-    the resolver's own file, which is always correct."""
+    (P17b's wiring helper): a triple matches a unit of ITS OWN FILE —
+    path agreement first (RR-N-66: the old content-only matching let a
+    two-file side swap permute each file's resolution into the other's
+    span, past both existing guards) — iff the unit's current side
+    equals the triple's T-region AND its replayed side equals the
+    triple's postimage, line-exactly. Whole-file units never match:
+    their resolution IS the file and cannot splice into a localized
+    span. Returns ``{change_id: unit_id}``, or None when ANY residual
+    triple has no unique match — the granularity escape hatch (a unit
+    covering two changes, a change spanning part of a unit): the
+    caller declines to the resolver's own file, which is always
+    correct."""
     by_unit: dict[str, list[str]] = {}
     for e in evidence:
+        epath = e.get("path")
         matched = None
         for u in units:
+            if getattr(u, "unit_kind", "") == "whole_file":
+                continue  # the whole-file resolution is the FILE — a
+                           # localized span cannot hold it
+            if epath is not None and getattr(u, "path", None) != epath:
+                continue  # never cross-match across files
             cur = tuple((u.current.text or "").splitlines())
             rep = tuple((u.replayed.text or "").splitlines())
             if cur == tuple(e["current"]) and rep == tuple(e["replayed"]):
