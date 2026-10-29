@@ -13353,8 +13353,12 @@ class Orchestrator:
         (after _resolve_step, before the partial transport and
         every repair) and stamps the staged tree in the
         discardable scratch; the shadow pass consumes it at
-        gate-pass. Fail-open always (a missing R degrades the
-        shadow pass, never the flow)."""
+        gate-pass. When the index carries UNMERGED entries
+        (worktree-only resolutions — the no-re-stage tail), the
+        staged stamp fails and the worktree FALLBACK rebuilds the
+        tree from the worktree blobs (provenance journaled;
+        see :meth:`_semantic_worktree_tree`). Fail-open always (a
+        missing R degrades the shadow pass, never the flow)."""
         self._semantic_r_tree = None
         self._semantic_scratch_git = None
         if not self._semantic_assurance_enabled():
