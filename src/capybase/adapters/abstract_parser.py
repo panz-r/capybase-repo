@@ -2386,11 +2386,21 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
     # ``let``/``val``/``var`` bindings (why the keyword lives in
     # _A_FIELD_KEYWORDS) are untouched — different languages.
     if language == "rust":
-        units = [
-            u for u in units
-            if not (u.kind == KIND_FIELD and re.search(
-                r"(?:^|\n)\s*(?:pub(?:\([^)]*\))?\s+)?let\b", u.body or ""))
-        ]
+        def _is_let_field(u) -> bool:
+            # The REVIEW refinement: test the body's first NON-NOISE line
+            # (doc comments and attributes skipped), never any line — a
+            # legit ``static X: fn() -> i32 = || { let inner = 1; ... };``
+            # carries ``let``-headed lines in its closure body and was
+            # wrongly dropped by the any-line match.
+            for ln in (u.body or "").split("\n"):
+                s = ln.strip()
+                if not s or s.startswith(("//", "/*", "*", "#[")):
+                    continue
+                return re.match(
+                    r"(?:pub(?:\([^)]*\))?\s+)?let\b", s) is not None
+            return False
+        units = [u for u in units
+                 if not (u.kind == KIND_FIELD and _is_let_field(u))]
     return FileIR(
         family=FAMILY_A,
         units=units,

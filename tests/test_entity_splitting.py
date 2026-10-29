@@ -1068,3 +1068,23 @@ def test_rust_parser_quality_ts_top_level_let_kept():
     # that the parse still yields the bindings' structure: a TS top-level
     # let does not collapse the fragment to zero points
     assert len(pts) >= 2, pts
+
+
+def test_rust_parser_quality_static_closure_let_kept():
+    """FU-RR-REVIEW (the let-law refinement): the drop tests the body's
+    first NON-NOISE line, never any line — a legit static whose closure
+    body contains ``let``-headed lines keeps its field unit (the
+    any-line match wrongly dropped MAKER)."""
+    from capybase.adapters import abstract_parser
+    statics = (
+        "static MAKER: fn() -> i32 = || {\n"
+        "    let inner = 1;\n"
+        "    inner\n"
+        "};\n"
+        "static PLAIN: i32 = 5;\n"
+        "fn a() {}\n"
+        "fn b() {}\n"
+    )
+    ir = abstract_parser.parse_file(statics, "rust")
+    fields = {u.name for u in ir.units if u.kind == "field"}
+    assert fields == {"MAKER", "PLAIN"}, fields
