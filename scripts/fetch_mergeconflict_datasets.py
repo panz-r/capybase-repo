@@ -304,6 +304,19 @@ DATASETS: dict[str, Dataset] = {
         license="PHP-3.01", source_url="https://github.com/php/php-src",
         merge_limit=2000,
     ),
+    # R3's php-surfaced prerequisite (the pilot): php-history is the
+    # INTERPRETER'S OWN C TREE (all 150 cases anchor .c/.h — the php -l
+    # step probe can never select). guzzle is a PHP-APPLICATION repo
+    # (.php-dense, merged-PR history), so its conflicts anchor real
+    # .php files — the corpus surface the S29-377 php -l entry was
+    # built for. merge_limit modest for the pilot.
+    "guzzle-history": Dataset(
+        id="guzzle-history", kind="git-history",
+        url="https://github.com/guzzle/guzzle.git",
+        extract_subdir="guzzle", extractor="git_history",
+        license="MIT", source_url="https://github.com/guzzle/guzzle",
+        merge_limit=60,
+    ),
     "libuv-history": Dataset(
         id="libuv-history", kind="git-history",
         url="https://github.com/libuv/libuv.git",
@@ -451,6 +464,7 @@ _EXT_LANG = {
     ".js": "javascript", ".ts": "typescript", ".go": "go", ".c": "c",
     ".cpp": "cpp", ".h": "c", ".hpp": "cpp", ".cs": "csharp", ".rb": "ruby",
     ".scala": "scala", ".kt": "kotlin", ".swift": "swift", ".m": "objc",
+    ".php": "php",
     # C++ extensions (Google style + others). Mostly relevant for the future
     # C++ corpus; pure-C repos use .c/.h exclusively.
     ".cc": "cpp", ".cxx": "cpp", ".hh": "cpp",
@@ -472,7 +486,12 @@ def classify_language(text: str, hint_path: str = "") -> str | None:
         ext = PurePosixPath(hint_path).suffix.lower()
         if ext in _EXT_LANG:
             return _EXT_LANG[ext]
-    # Content heuristics (ordered by distinctiveness).
+    # Content heuristics (ordered by distinctiveness). PHP first: the
+    # `<?php` open tag is the strongest marker in the set, and without
+    # it the haskell rule's weak ``data``/``where`` pair swallowed
+    # .php text (guzzle's misclassification — the R3 pilot's find).
+    if "<?php" in text:
+        return "php"
     if any(
         pat in text
         for pat in ("fn main(", "fn ", "pub fn ", "let mut ", "impl ", "use std::", "-> u32", "extern crate")
@@ -907,6 +926,7 @@ _SOURCE_EXTS = {
     ".rs",                            # rust
     ".c", ".h",                       # c
     ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".inl",  # c++
+    ".php",                           # php applications (R3's surfaced set)
 }
 
 
