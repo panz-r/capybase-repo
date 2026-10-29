@@ -116,6 +116,10 @@ def test_statement_split_block_is_gone_not_dead_code():
     assert "_build_sub_unit(" not in ladder, (
         "the ladder must build sub-units only via the splitters' own "
         "slicing implementations")
-    # the helper + its pins stay (the FU-RR-F05 redesign target)
+    # FU-RR-F05 landed: the statement finder was rebuilt in SIDE-TEXT
+    # coordinates inside _split_unit_at_entities (the old
+    # worktree-coordinate helper is gone); the ladder still builds
+    # nothing directly — the fallback feeds the splitter's own slicing
     import capybase.conflict_extractor as m
-    assert hasattr(m, "_find_statement_split_points")
+    assert hasattr(m, "_statement_split_points_side")
+    assert not hasattr(m, "_find_statement_split_points")

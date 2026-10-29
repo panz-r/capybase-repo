@@ -844,3 +844,90 @@ def test_rr_n20_symmetric_commented_sides_count_match():
     frags = _fragment_base(base, "python", len(c) + 1, c, r, True, True)
     assert len(frags) == len(c) + 1
     assert any(f.strip() for f in frags), "the parallel path must fire"
+
+
+# ---------------------------------------------------------------------------
+# FU-RR-F05 — the statement-level fallback point source (side-text
+# coordinates, lopsided-only). The corpus census: 117 of 460 oversized
+# regions are single-entity giants the entity pass cannot fragment (one
+# side carrying a 100+-line function body); they previously declined and
+# resolved as one huge block.
+# ---------------------------------------------------------------------------
+
+def _giant_function_side(prefix: str, n: int = 90) -> str:
+    """A one-entity giant: a single function body of n statements (no
+    interior entity boundaries — the entity pass finds none)."""
+    body = [f"    int {prefix}_{i} = {i};" for i in range(n)]
+    return "void giant(void) {\n" + "\n".join(body) + "\n}"
+
+
+def test_fu_rr_f05_lopsided_giant_splits_at_statements():
+    """THE census victim: one side carries a 90-statement single-entity
+    giant, the other is a small non-continuation blob (clickhouse-0013's
+    shape: 0-vs-241). The statement fallback mints the structured side's
+    points; the lopsided machinery slices + broadcasts; the unit SPLITS
+    (pre-fix: the else-branch decline, one huge block)."""
+    cur = _giant_function_side("v")
+    rep = "/* touched upstream */\n"
+    worktree = "\n".join(
+        ["<<<<<<< HEAD"] + cur.split("\n") + ["======="]
+        + rep.split("\n") + [">>>>>>> branch"])
+    span = (0, len(worktree.split("\n")) - 1)
+    parent = _make_unit(worktree, span, cur, rep)
+    subs = _split_unit_at_entities(parent)
+    assert len(subs) >= 2, "the lopsided giant must split"
+    # every sub-span inside the parent, tiling it
+    spans = sorted(s.marker_span for s in subs)
+    assert spans[0][0] == span[0] and spans[-1][1] == span[1]
+    for i in range(len(spans) - 1):
+        assert spans[i + 1][0] == spans[i][1] + 1
+    # the structured side's content survives across the chunks
+    joined = "\n".join(s.current.text for s in subs)
+    assert "void giant(void) {" in joined
+    assert "v_0 = 0;" in joined and f"v_89 = 89;" in joined
+
+
+def test_fu_rr_f05_both_sided_statement_giants_stay_whole():
+    """CONTROL (the lopsided-only law): statement lists in two divergent
+    bodies have NO alignment guarantee (entities align by name; statements
+    have none) — a both-sided giant declines and resolves as one block."""
+    cur = _giant_function_side("c")
+    rep = _giant_function_side("r")
+    worktree = "\n".join(
+        ["<<<<<<< HEAD"] + cur.split("\n") + ["======="]
+        + rep.split("\n") + [">>>>>>> branch"])
+    span = (0, len(worktree.split("\n")) - 1)
+    parent = _make_unit(worktree, span, cur, rep)
+    subs = _split_unit_at_entities(parent)
+    assert len(subs) == 1
+
+
+def test_fu_rr_f05_continuation_shaped_other_side_declines():
+    """CONTROL (the inherited guard): when the no-structure side is
+    continuation-shaped (a case label — broadcasting it before the switch
+    opens corrupts the splice), the lopsided path declines even with
+    statement points available."""
+    cur = _giant_function_side("v")
+    rep = "    case 1:\n        handled = 1;\n        break;"
+    worktree = "\n".join(
+        ["<<<<<<< HEAD"] + cur.split("\n") + ["======="]
+        + rep.split("\n") + [">>>>>>> branch"])
+    span = (0, len(worktree.split("\n")) - 1)
+    parent = _make_unit(worktree, span, cur, rep)
+    subs = _split_unit_at_entities(parent)
+    assert len(subs) == 1
+
+
+def test_fu_rr_f05_small_giant_declines():
+    """CONTROL (the bar): a single-entity side under the 80-non-blank
+    statement bar carries no fallback points — the unit stays whole."""
+    body = "\n".join(f"    int s_{i} = {i};" for i in range(20))
+    cur = "void small(void) {\n" + body + "\n}"
+    rep = "/* note */\n"
+    worktree = "\n".join(
+        ["<<<<<<< HEAD"] + cur.split("\n") + ["======="]
+        + rep.split("\n") + [">>>>>>> branch"])
+    span = (0, len(worktree.split("\n")) - 1)
+    parent = _make_unit(worktree, span, cur, rep)
+    subs = _split_unit_at_entities(parent)
+    assert len(subs) == 1

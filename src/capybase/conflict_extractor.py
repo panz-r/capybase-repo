@@ -337,20 +337,16 @@ class ConflictExtractor:
                 min_sub_lines=fut.entity_split_min_sub_lines if fut else 8,
                 member_split=True,
             )
-            # Statement-level splitting: RR-F-05 — the block that lived
-            # here was DEAD SINCE BIRTH (its _build_sub_unit call passed
-            # 8 positional args to a 7-param signature, mis-ordered; the
-            # blanket except swallowed the TypeError on every firing, so
-            # it never once produced a sub-unit), and the minimal arity
-            # fix would have awakened chunks carrying the FULL sub text
-            # over proportional slots — the same N-times duplication the
-            # member-split just lost — with split points that are
-            # region-relative indices into the marker-laden worktree
-            # text used only as a count (no side-text mapping). The
-            # redesign (points in a side-text coordinate space, texts
-            # sliced per chunk) is registered as FU-RR-F05; oversized
-            # subs stay intact here (the except path's old behavior,
-            # now explicit).
+            # Statement-level splitting: RR-F-05 removed the block that
+            # lived here (dead since birth — an 8-arg call into a 7-param
+            # signature under a blanket except, with points that were
+            # region-relative indices into the MARKER-LADEN worktree
+            # text: no side-text mapping). FU-RR-F05 landed the redesign
+            # INSIDE _split_unit_at_entities — a statement-level FALLBACK
+            # point source in side-text coordinates
+            # (_statement_split_points_side), lopsided-only, feeding the
+            # existing lopsided machinery. The ladder itself still builds
+            # nothing directly (the wiring pin's law stands).
             out.extend(subs)
         return out
 
@@ -1122,6 +1118,12 @@ def _split_unit_at_entities(
     the prompt — so exact slot/content alignment is not required for splice
     correctness, only non-overlapping partition of ``[start, end]``.
 
+    FU-RR-F05: when NEITHER side carries entity boundaries (the oversized
+    single-entity giant), statement boundaries at the structured side's own
+    top level (side-text coordinates) are the FALLBACK point source —
+    lopsided-only (both-sided statement lists have no alignment guarantee);
+    the lopsided broadcast machinery below then runs unchanged.
+
     Returns ``[unit]`` (unchanged) when: the region is below
     ``min_region_lines``, no interior entity boundary exists, fewer than 2 viable
     fragments remain, or any defensive check fails. Best-effort; never blocks
@@ -1155,6 +1157,25 @@ def _split_unit_at_entities(
                       len((rep_text or "").splitlines()))
     if _side_lines > 200 and is_c_family(lang):
         cur_pts = sorted(set(cur_pts) | set(_initializer_seam_points(cur_text, lang)))
+    # FU-RR-F05: the statement-level FALLBACK point source. The oversized
+    # single-entity giant (zero interior entity boundaries on either side
+    # — the corpus census: 117 of 460 oversized regions; one side carries
+    # a 241-line function body) previously fell to the decline branch and
+    # resolved as one huge block. Statement boundaries at the side's OWN
+    # top level (side-text coordinates) become the structured side's
+    # points; the existing lopsided machinery (the continuation guard,
+    # the broadcast, the tiny-fragment merge/packing) runs unchanged
+    # below. LOPSIDED-ONLY by design: when BOTH sides carry statement
+    # points the two lists have no alignment guarantee (statements in
+    # divergent bodies are unrelated — entity splits align same-named
+    # entities, statements have no names), so the unit stays whole.
+    if not cur_pts and not rep_pts:
+        _scur = _statement_split_points_side(cur_text, lang)
+        _srep = _statement_split_points_side(rep_text, lang)
+        if _scur and not _srep:
+            cur_pts = _scur
+        elif _srep and not _scur:
+            rep_pts = _srep
 
     # A side "carries structure" when it has interior entity boundaries we can
     # split on. The side WITH structure drives the fragment count; the other is
@@ -1322,72 +1343,74 @@ def _split_unit_at_entities(
     return sub_units
 
 
-def _find_statement_split_points(
-    unit: ConflictUnit, *, max_lines: int = 80, min_splits: int = 3,
-) -> list[int] | None:
-    """Find safe statement-level split points inside an oversized sub-unit.
+def _statement_split_points_side(
+    side_text: str, language: str, *, max_lines: int = 80, min_splits: int = 3,
+) -> list[int]:
+    """FU-RR-F05: statement-level split points in SIDE-TEXT coordinates.
 
-    Scans the unit's worktree text (within its marker_span) for lines that:
-    - end with ``;`` (statement end)
-    - are at the same indentation level as the function body's start
-    - are NOT inside any nested brace pair (brace depth == body depth)
+    The oversized single-entity giant (one side carrying a 100+-line
+    function body with zero interior entity boundaries — the corpus
+    census: 117 of 460 oversized regions, e.g. a 241-line one-sided
+    body) needs statement boundaries. The old worktree-coordinate finder
+    (removed — dead since birth, and its marker-region indices had no
+    mapping into either side's text) is rebuilt here on the side's OWN
+    text: a point is the 0-based side-relative line index at which the
+    NEXT fragment starts (the ``_fragment_at_points`` convention), taken
+    after each ``;``-terminated statement at the side's SHALLOWEST
+    statement depth (the shallowest depth at which any ``;``-line ends —
+    robust to both entry shapes: a side beginning at the function
+    signature and one beginning mid-body). Strings and comments are
+    MASKED before the scan (the length-preserving blanker — RR-N-59's
+    law: indices transfer), so a ``;`` inside either never mints a point.
 
-    Returns a list of 0-based worktree line indices, or None when the unit
-    is small enough or not enough safe points exist. The caller uses these
-    to split the unit into statement-level sub-units.
+    Returns [] below ``max_lines`` non-blank lines or under ``min_splits``
+    points (the caller treats [] as no structure).
     """
-    if unit.marker_span is None:
-        return None
-    wt = (unit.original_worktree_text or "").splitlines()
-    start, end = unit.marker_span
-    region = wt[start:end + 1] if end < len(wt) else wt[start:]
-    nb = sum(1 for l in region if l.strip())
-    if nb <= max_lines:
-        return None  # small enough — no need to split further
-    # Determine the body indentation: find the first line that is inside
-    # the function body (depth >= 1 after processing its braces) and not
-    # the function signature itself.
-    body_indent = 0
-    _scan_depth = 0
-    for line in region:
-        if not line.strip():
-            continue
-        _scan_depth_before = _scan_depth
-        for ch in line.strip():
-            if ch == "{":
-                _scan_depth += 1
-            elif ch == "}":
-                _scan_depth -= 1
-        # The first line where depth transitions to >= 1 is the opening
-        # brace line. The NEXT non-blank line at depth >= 1 gives body indent.
-        if _scan_depth >= 1 and _scan_depth_before >= 1:
-            body_indent = len(line) - len(line.lstrip())
-            break
-    # Track brace depth and find statement boundaries at body level
-    depth = 0
-    split_points: list[int] = []
-    for i, line in enumerate(region):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        # Track brace depth changes
-        for ch in stripped:
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-        # A safe split point: line ends with ;, is at body indent, depth == 1
-        # (inside the function body but not inside a nested block)
-        indent = len(line) - len(line.lstrip())
-        if (
-            stripped.endswith(";")
-            and indent == body_indent
-            and depth == 1
-        ):
-            split_points.append(start + i)  # absolute worktree line index
-    if len(split_points) < min_splits:
-        return None
-    return split_points
+    if language not in ("c", "cpp", "c++", "cc", "cxx", "hpp", "h"):
+        return []
+    lines = (side_text or "").split("\n")
+    if sum(1 for ln in lines if ln.strip()) <= max_lines:
+        return []
+    try:
+        from capybase.adapters.string_lexer import blank_strings_and_comments
+        masked = blank_strings_and_comments(side_text, language)
+    except Exception:  # noqa: BLE001 — unmaskable text carries no safe points
+        return []
+    mlines = masked.split("\n")
+    # Per-line ENDING brace depth. The statements' level is the SHALLOWEST
+    # depth at which ;-terminated lines end — not the global minimum (a
+    # function's CLOSING brace line ends below every statement, which
+    # would sink the level past where any statement lives; and sides
+    # beginning mid-body sit at side-relative 0). Robust to both entry
+    # shapes: a side beginning at the signature (statements end at 1) and
+    # one beginning mid-body (statements end at 0).
+    depths: list[int] = []
+    d = 0
+    for ln in mlines:
+        d += ln.count("{") - ln.count("}")
+        depths.append(d)
+    non_blank = [i for i, ln in enumerate(lines) if ln.strip()]
+    stmt = [i for i in non_blank if lines[i].rstrip().endswith(";")]
+    if not stmt:
+        return []
+    top = min(depths[i] for i in stmt)
+    points: list[int] = []
+    for i in stmt:
+        start_d = depths[i - 1] if i > 0 else 0
+        if start_d == top and depths[i] == top:
+            # the next non-blank line is the next fragment's start —
+            # EXCEPT a closer: a `}`-starting line (the function's own
+            # closing brace after the final statement) is not a
+            # fragment start; the closer rides with the last statement.
+            nxt = next(
+                (j for j in non_blank
+                 if j > i and not lines[j].lstrip().startswith("}")),
+                None)
+            if nxt is not None:
+                points.append(nxt)
+    if len(points) < min_splits:
+        return []
+    return points
 
 
 def _fragment_base(

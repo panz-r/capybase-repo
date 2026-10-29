@@ -174,47 +174,33 @@ def test_rr_n06_move_transplant_function_retired():
 
 
 # ---------------------------------------------------------------------------
-# Fix 3: Statement-level splitting
+# Fix 3: Statement-level splitting — FU-RR-F05 rebuilt the finder in
+# SIDE-TEXT coordinates (the old worktree-coordinate contract is gone);
+# these pins carry the new contract.
 # ---------------------------------------------------------------------------
 
 
 def test_statement_split_points_not_found_for_small_unit():
-    """Small units (<80 lines) don't get statement-level split points."""
-    from capybase.conflict_extractor import _find_statement_split_points
-    from capybase.conflict_model import ConflictUnit, ConflictSide
-    unit = ConflictUnit(
-        session_id="s", step_index=0, path="f.cpp", language="cpp",
-        conflict_type="UU", unit_id="f.cpp:1:0",
-        unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text=""),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=""),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
-        original_worktree_text="void f() {\n    a;\n    b;\n}",
-        marker_span=(0, 3),
-        structural_metadata={},
-    )
-    result = _find_statement_split_points(unit)
-    assert result is None, "small unit should not get split points"
+    """Sides under the 80-non-blank-line bar carry no statement points."""
+    from capybase.conflict_extractor import _statement_split_points_side
+    side = "void f() {\n" + "\n".join(
+        f"    int var_{i} = {i};" for i in range(60)) + "\n}"
+    assert _statement_split_points_side(side, "cpp") == []
 
 
 def test_statement_split_points_found_for_large_unit():
-    """Large units (>80 lines) with clear statement boundaries get split points."""
-    from capybase.conflict_extractor import _find_statement_split_points
-    from capybase.conflict_model import ConflictUnit, ConflictSide
-    # Build a 90-line function body with statement boundaries
+    """A >80-line one-entity side yields ≥3 top-level statement points —
+    side-RELATIVE indices of the next fragment's start line (the
+    _fragment_at_points convention; the old finder's marker-region
+    indices had no side mapping)."""
+    from capybase.conflict_extractor import _statement_split_points_side
     body_lines = [f"    int var_{i} = {i};" for i in range(90)]
-    wt = "void f() {\n" + "\n".join(body_lines) + "\n}"
-    unit = ConflictUnit(
-        session_id="s", step_index=0, path="f.cpp", language="cpp",
-        conflict_type="UU", unit_id="f.cpp:1:0",
-        unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text=""),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=""),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
-        original_worktree_text=wt,
-        marker_span=(0, len(wt.splitlines()) - 1),
-        structural_metadata={},
-    )
-    result = _find_statement_split_points(unit, max_lines=80, min_splits=3)
-    assert result is not None, "large unit should get split points"
-    assert len(result) >= 3, f"expected ≥3 split points, got {len(result)}"
+    side = "void f() {\n" + "\n".join(body_lines) + "\n}"
+    pts = _statement_split_points_side(side, "cpp")
+    assert len(pts) >= 3, f"expected ≥3 split points, got {pts}"
+    side_lines = side.split("\n")
+    for p in pts:
+        # each point starts a new statement (never the signature, a
+        # blank, or the closing brace)
+        assert side_lines[p].lstrip().startswith("int var_"), (
+            f"point {p} lands on {side_lines[p]!r}")
