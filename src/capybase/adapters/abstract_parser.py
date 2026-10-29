@@ -2374,6 +2374,23 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
 
     confidence = _assess_confidence(source, units)
     imports, exports = _extract_imports_exports_a(source, units)
+    # The rust parser-quality fix (the LANGS-extension revisit condition): a
+    # rust ``let`` is ONLY a local variable — struct fields never carry the
+    # keyword, so a ``let``-shaped field unit is never a legitimate item
+    # boundary. Whole-file parses scope-suppress in-body ``let``s correctly;
+    # MID-CONSTRUCT fragments (a conflict side beginning inside a function
+    # body) defeat the side-relative scoping and the ``let``s surface as
+    # top-level fields — the entity splitter then mis-split at statement
+    # lines. One law at the FileIR: drop ``let``-headed field bodies for
+    # rust, every emission site at once. The JS/TS/scala top-level
+    # ``let``/``val``/``var`` bindings (why the keyword lives in
+    # _A_FIELD_KEYWORDS) are untouched — different languages.
+    if language == "rust":
+        units = [
+            u for u in units
+            if not (u.kind == KIND_FIELD and re.search(
+                r"(?:^|\n)\s*(?:pub(?:\([^)]*\))?\s+)?let\b", u.body or ""))
+        ]
     return FileIR(
         family=FAMILY_A,
         units=units,

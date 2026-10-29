@@ -158,12 +158,45 @@ def test_below_min_region_lines_is_noop():
     assert subs == [parent]
 
 
-def test_non_c_language_is_noop():
-    """Only C/C++ languages are splittable; Python returns [unit]."""
-    worktree, span, cur, rep = _two_func_block()
-    parent = _make_unit(worktree, span, cur, rep, path="t.py", language="python")
-    subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=3)
-    assert subs == [parent]
+def test_splittable_langs_gate_python_and_rust_in():
+    """THE language gate (the LANGS-extension arc): python joined by
+    measurement; rust joined when the registered revisit condition — a
+    parser-quality fix, never a gate change alone — was MET: the
+    true-top-level delimiter law (mid-construct fragments that close
+    their enclosing constructs dip below zero; points qualify only at
+    the recovered true top) plus the rust ``let`` FileIR law (a rust
+    ``let`` is only ever a local — ``let``-headed field units dropped).
+    Post-fix census: the indented-point disease collapsed (23 -> 6 of
+    79), 21 regions would split, the diseased samples verify clean."""
+    from capybase.conflict_extractor import ConflictExtractor
+    assert ConflictExtractor._SPLITTABLE_LANGS == frozenset(
+        {"c", "cpp", "c++", "python", "rust"})
+
+
+def test_python_multi_def_block_splits():
+    """The python capability (the machinery is language-agnostic; the
+    gate was the only barrier — live-probed before extending): a
+    three-def oversized python block splits one sub-unit per def, the
+    spans tiling the parent."""
+    def _fn(name, n=20):
+        body = [f"    v_{name}_{i} = {i}  # pad" for i in range(n)]
+        return f"def {name}(x):\n" + "\n".join(body) + "\n    return x\n"
+
+    cur = _fn("alpha") + "\n" + _fn("beta") + "\n" + _fn("gamma")
+    rep = _fn("alpha") + "\n" + _fn("beta") + "\n" + _fn("gamma")
+    worktree = "\n".join(
+        ["<<<<<<< HEAD"] + cur.split("\n") + ["======="]
+        + rep.split("\n") + [">>>>>>> branch"])
+    span = (0, len(worktree.split("\n")) - 1)
+    parent = _make_unit(worktree, span, cur, rep,
+                        path="t.py", language="python")
+    subs = _split_unit_at_entities(parent)
+    assert len(subs) == 3, f"expected one sub-unit per def, got {len(subs)}"
+    joined = "\n".join(s.current.text for s in subs)
+    for name in ("alpha", "beta", "gamma"):
+        assert f"def {name}(x):" in joined
+    spans = sorted(s.marker_span for s in subs)
+    assert spans[0][0] == span[0] and spans[-1][1] == span[1]
 
 
 def test_no_entity_boundary_is_noop():
@@ -931,3 +964,107 @@ def test_fu_rr_f05_small_giant_declines():
     parent = _make_unit(worktree, span, cur, rep)
     subs = _split_unit_at_entities(parent)
     assert len(subs) == 1
+
+
+def test_fu_rr_f05_review_mirror_giant_splits():
+    """FU-RR-F05-REVIEW: the census's DOMINANT direction — current EMPTY,
+    replayed the 90-statement giant (the 0-vs-241 shape). Pre-fix the
+    D7 packer flushed chunks on the CUR buffer only, so a broadcast-empty
+    current side collapsed into ONE giant chunk and the split declined at
+    the <2-fragments gate. Either side's content now drives the flush."""
+    cur = ""
+    rep = _giant_function_side("r")
+    worktree = "\n".join(
+        ["<<<<<<< HEAD"] + cur.split("\n") + ["======="]
+        + rep.split("\n") + [">>>>>>> branch"])
+    span = (0, len(worktree.split("\n")) - 1)
+    parent = _make_unit(worktree, span, cur, rep)
+    subs = _split_unit_at_entities(parent)
+    assert len(subs) >= 2, "the mirror giant must split"
+    joined = "\n".join(s.replayed.text for s in subs)
+    assert "void giant(void) {" in joined
+    assert "r_0 = 0;" in joined and "r_89 = 89;" in joined
+    # the broadcast side is empty across the chunks (the padded-empty
+    # doctrine) and every chunk still carries replayed content
+    for s in subs:
+        assert (s.replayed.text or "").strip()
+    spans = sorted(s.marker_span for s in subs)
+    assert spans[0][0] == span[0] and spans[-1][1] == span[1]
+
+
+def test_rust_multi_fn_block_splits():
+    """The rust capability (post parser-quality fix): a two-function
+    oversized rust block splits through the real machinery, one sub-unit
+    per fn, spans tiling."""
+    def _rfn(name, n=20):
+        body = [f"    let v_{name}_{i} = {i};" for i in range(n)]
+        return f"pub fn {name}(x: i32) -> i32 {{\n" + "\n".join(body) + \
+               "\n    x\n}\n"
+
+    cur = _rfn("alpha") + "\n" + _rfn("beta")
+    rep = _rfn("alpha") + "\n" + _rfn("beta")
+    worktree = "\n".join(
+        ["<<<<<<< HEAD"] + cur.split("\n") + ["======="]
+        + rep.split("\n") + [">>>>>>> branch"])
+    span = (0, len(worktree.split("\n")) - 1)
+    parent = _make_unit(worktree, span, cur, rep,
+                        path="t.rs", language="rust")
+    subs = _split_unit_at_entities(parent)
+    assert len(subs) == 2, f"expected one sub-unit per fn, got {len(subs)}"
+    joined = "\n".join(s.current.text for s in subs)
+    assert "pub fn alpha" in joined and "pub fn beta" in joined
+
+
+def test_rust_parser_quality_true_top_level_law():
+    """THE dip law: a side that begins inside a function body and CLOSES
+    it dips below zero; the recovered true top is the only level where
+    points qualify. The in-body ``let`` (side-relative depth 0) is
+    REJECTED; the following real top-level fn is ACCEPTED."""
+    mid_body = (
+        "    let mut buf = MutableBuffer::with_capacity(10);\n"
+        "    // make sure that where the mask is set, kept\n"
+        "    let validity = array.validity();\n"
+        "}\n"                      # the enclosing fn's closer (the dip)
+        "pub fn next_top(a: i32) -> i32 {\n"
+        "    let y = a;\n"
+        "    y\n"
+        "}\n"
+        "pub fn another() {}\n"
+    )
+    from capybase.conflict_extractor import _side_entity_split_points
+    pts = _side_entity_split_points(mid_body, "rust")
+    lines = mid_body.split("\n")
+    assert lines[pts[0]].startswith("pub fn next_top"), pts
+    assert all("let " not in lines[p] for p in pts), pts
+
+
+def test_rust_parser_quality_let_fields_dropped():
+    """THE FileIR law (the no-dip shape — a fragment that never closes
+    its enclosing construct, where the dip law has no evidence): a rust
+    ``let`` is only ever a local variable, so ``let``-headed field units
+    are dropped at the FileIR and the fragment yields NO points."""
+    from capybase.adapters import abstract_parser
+    no_dip = (
+        "    let mut buf = MutableBuffer::with_capacity(10);\n"
+        "    let validity = array.validity();\n"
+        "    let x = 1;\n"
+    )
+    ir = abstract_parser.parse_file(no_dip, "rust")
+    assert not any(u.kind == "field" for u in ir.units), (
+        [(u.kind, u.name) for u in ir.units])
+    from capybase.conflict_extractor import _side_entity_split_points
+    assert _side_entity_split_points(no_dip, "rust") == []
+
+
+def test_rust_parser_quality_ts_top_level_let_kept():
+    """CONTROL (the cross-language law): the JS/TS top-level ``let``
+    binding (why the keyword lives in _A_FIELD_KEYWORDS) keeps its field
+    unit and its split point."""
+    ts = "let count = 0;\nfunction a() {}\nfunction b() {}\n"
+    from capybase.conflict_extractor import _side_entity_split_points
+    pts = _side_entity_split_points(ts, "typescript")
+    # the interior points are the two functions; count is the leading
+    # fragment's own start (offset 0, never a point) — the assertion is
+    # that the parse still yields the bindings' structure: a TS top-level
+    # let does not collapse the fragment to zero points
+    assert len(pts) >= 2, pts

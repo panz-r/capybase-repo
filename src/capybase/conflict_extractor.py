@@ -311,9 +311,27 @@ class ConflictExtractor:
     # ------------------------------------------------------------------
 
     # Languages whose abstract parser yields reliable top-level entity spans
-    # for splitting. The design targets C/C++ (Family A); the abstract parser
-    # already returns function/struct/field spans at parse_confidence 1.0.
-    _SPLITTABLE_LANGS = frozenset({"c", "cpp", "c++"})
+    # for splitting. The design targeted C/C++ (Family A); PYTHON and RUST
+    # joined by MEASUREMENT + the parser-quality fix (the LANGS-extension
+    # arc): python's 68 oversized corpus regions split 28 with sane
+    # def/class/import points and the lowest comment-line rate of any
+    # language (11% of firing regions). RUST was first DECLINED (its
+    # oversize sides' points included INDENTED mid-body comments minted as
+    # entity starts), then the registered revisit condition — "a
+    # parser-quality fix, never a gate change alone" — was MET with two
+    # laws: (1) the TRUE-TOP-LEVEL delimiter law (a fragment that closes
+    # constructs opened before it dips below zero; points qualify only
+    # where every delimiter kind sits at the recovered true top), and
+    # (2) the rust ``let`` FileIR law (a rust ``let`` is only ever a local
+    # variable — ``let``-headed field units are dropped; the mid-construct
+    # fragments that defeated side-relative scoping no longer mint them).
+    # Post-fix census: rust's indented-point disease collapsed (23 -> 6 of
+    # 79 points; the comment-line remainder is the S27-extend guard's
+    # DESIGNED doc-comment attachment, at cpp's own 24% level), 21 regions
+    # would split, and the original diseased samples verify clean (the
+    # polars in-body lets gone; sea-orm's survivor is a REAL impl-method
+    # boundary with its doc attached).
+    _SPLITTABLE_LANGS = frozenset({"c", "cpp", "c++", "python", "rust"})
 
     def _split_units(self, units: list[ConflictUnit]) -> list[ConflictUnit]:
         """Expand oversized multi-entity units into per-entity sub-units.
@@ -679,17 +697,29 @@ def _side_entity_split_points(side_text: str, language: str) -> list[int]:
         points = _drop_points_inside_preprocessor_conditional(side_text, points)
     # Delimiter-depth safety: a true top-level entity boundary sits where the
     # running depth of ``{}``/``()``/``[]`` (strings, char literals, and
-    # comments excluded) is zero. A candidate point with non-zero prefix depth
-    # is mid-expression/mid-block — the abstract parser misread a fragment
-    # (conflict sides start mid-construct, e.g. a switch statement's case
-    # labels, so a low-indent statement inside the switch can look like an
-    # entity start). Splitting there strands half an expression in each
+    # comments excluded) is the FRAGMENT'S TRUE TOP LEVEL. A candidate point
+    # below it is mid-expression/mid-block — the abstract parser misread a
+    # fragment (conflict sides start mid-construct, e.g. a switch statement's
+    # case labels, so a low-indent statement inside the switch can look like
+    # an entity start). Splitting there strands half an expression in each
     # sub-unit; the splice then has unbalanced delimiters the whole-file
     # repair can't attribute (observed on sqlite-0029: 4 unclosed braces at
-    # a seam "outside all unit spans").
+    # a seam "outside all unit spans"). THE TRUE-TOP-LEVEL LAW (the rust
+    # parser-quality fix): a side that begins inside a body CLOSES
+    # constructs opened before it, so the unclamped running depth dips
+    # negative and the componentwise minimum recovers the fragment's true
+    # top — a point qualifies only where every delimiter kind sits AT that
+    # minimum. The old zero-clamped scan couldn't see the dip, so an
+    # in-body ``let`` in a mid-body fragment passed at side-relative depth
+    # 0 (the parser minted it as a 'field' entity; whole-file parses were
+    # always clean). Balanced fragments never dip: the minimum is 0 and
+    # the check reduces to the old all-zero law exactly.
+    _profile = _delimiter_depth_profile(side_text)
+    _true_top = tuple(
+        min(d[k] for d in _profile) if _profile else 0 for k in range(3))
     points = [
         p for p in points
-        if _prefix_delimiter_depths_zero(side_text, p)
+        if (_profile[p - 1] if p > 0 else (0, 0, 0)) == _true_top
     ]
     # S27-extend (sea-orm-0011): never split between a doc comment /
     # attribute run and the item it annotates. A point at the ITEM line
@@ -761,21 +791,35 @@ def _is_continuation_shaped(side_text: str, language: str) -> bool:
     return False
 
 
-def _prefix_delimiter_depths_zero(side_text: str, point: int) -> bool:
-    """Whether the lines before ``point`` close every ``{}``/``()``/``[]`` they open.
+def _delimiter_depth_profile(side_text: str) -> "list[tuple[int, int, int]]":
+    """Per-line-END UNCLAMPED running delimiter depths for ``{}``/``()``/``[]``.
 
-    A small string/comment-aware scanner over ``side_text.split("\\n")[:point]``
-    (escape sequences handled; ``//`` and ``/* */`` comments skipped for C-family
-    text — the newline-centric scan makes a ``#`` comment only matter for the
-    rest of its line, which cannot carry an unbalanced quote on valid input).
-    Conservative: on any doubt it returns True (keeps the point), matching the
-    splitter's best-effort contract.
+    A string/comment-aware scan (escape sequences handled; ``//`` and
+    ``/* */`` comments skipped; the newline-centric scan makes a ``#``
+    comment matter only for the rest of its line, which cannot carry an
+    unbalanced quote on valid input). Entry ``i`` is the ``(brace, paren,
+    bracket)`` depth at the END of line ``i`` — UNCLAMPED, so a
+    MID-CONSTRUCT fragment (a conflict side beginning inside a body)
+    shows its enclosing-construct closures as NEGATIVE excursions.
+
+    THE TRUE-TOP-LEVEL LAW (the rust parser-quality fix): a fragment
+    that closes constructs opened before it dips below zero; the
+    componentwise MINIMUM over the profile recovers the fragment's true
+    top level (``-min``), and a candidate entity point is genuinely
+    top-level only where every delimiter kind sits AT that minimum. The
+    old zero-clamped scanner could not see the excursions at all, so an
+    in-body ``let`` in a mid-body fragment sat at side-relative depth 0
+    and passed as a boundary — the parser minted it as a 'field' entity
+    (whole-file parses are clean; only fragments confused it).
+    Balanced fragments never dip, so their minimum is 0 and the law
+    reduces to the old all-zero check exactly.
     """
-    pairs = {"{": "}", "(": ")", "[": "]"}
-    depth = {"{": 0, "(": 0, "[": 0}
+    depth = [0, 0, 0]  # {, (, [
+    openers = {"{": 0, "(": 1, "[": 2}
+    closers = {"}": 0, ")": 1, "]": 2}
     in_str = in_char = in_line_comment = in_block_comment = False
-    prev = ""
-    for line in side_text.split("\n")[:point]:
+    profile: list[tuple[int, int, int]] = []
+    for line in side_text.split("\n"):
         ch_i = 0
         while ch_i < len(line):
             ch = line[ch_i]
@@ -808,15 +852,14 @@ def _prefix_delimiter_depths_zero(side_text: str, point: int) -> bool:
                 in_str = True
             elif ch == "'":
                 in_char = True
-            elif ch in pairs:
-                depth[ch] += 1
-            elif ch in pairs.values():
-                for opener, closer in pairs.items():
-                    if ch == closer:
-                        depth[opener] = max(0, depth[opener] - 1)
+            elif ch in openers:
+                depth[openers[ch]] += 1
+            elif ch in closers:
+                depth[closers[ch]] -= 1
             ch_i += 1
         in_line_comment = False
-    return all(d == 0 for d in depth.values())
+        profile.append((depth[0], depth[1], depth[2]))
+    return profile
 
 
 def _drop_points_inside_preprocessor_conditional(
@@ -1077,12 +1120,21 @@ def _pack_fragments(
     for c, r in zip(cur_frags, rep_frags):
         buf_c.append(c)
         buf_r.append(r)
-        if _nblank("\n".join(buf_c)) >= target_lines:
+        # FU-RR-F05-REVIEW: the chunk flushes when EITHER side reaches the
+        # target. The old cur-only condition collapsed a broadcast-EMPTY
+        # current side (the mirror lopsided shape — cur all-empty, the
+        # replayed side carrying the content, the corpus census's DOMINANT
+        # giant direction 0-vs-241) into ONE giant chunk and the split
+        # declined below the <2-fragments gate; a chunk is as large as its
+        # LARGEST side, so either side's content drives the flush.
+        if (_nblank("\n".join(buf_c)) >= target_lines
+                or _nblank("\n".join(buf_r)) >= target_lines):
             cur_out.append("\n".join(buf_c))
             rep_out.append("\n".join(buf_r))
             buf_c, buf_r = [], []
     if buf_c:
-        if cur_out and _nblank("\n".join(buf_c)) < target_lines // 3:
+        if cur_out and max(_nblank("\n".join(buf_c)),
+                           _nblank("\n".join(buf_r))) < target_lines // 3:
             # a tiny tail absorbs into the last chunk
             cur_out[-1] = cur_out[-1] + "\n" + "\n".join(buf_c)
             rep_out[-1] = rep_out[-1] + "\n" + "\n".join(buf_r)
