@@ -126,17 +126,26 @@ _VIS_RE = re.compile(r"^\s*(pub(?:\s*\([^)]*\))?\s+)?use\s+")
 _ATTR_RE = re.compile(r"^\s*(#[^\n]+?\])\s*")
 
 
-def _parse_visibility_and_attrs(line: str) -> tuple[str, str, str, str] | None:
-    """Split a ``use`` line into (visibility, cfg_attr, body, trailing).
+def _parse_visibility_and_attrs(line: str) -> tuple[str, str, str, str, str] | None:
+    """Split a ``use`` line into (indent, visibility, cfg_attr, body,
+    trailing).
 
     ``body`` is everything after ``use `` up to the trailing ``;``. The cfg
     attribute is captured so we can compare cfg domains. Returns None when the
     line is not a recognizable single-line ``use`` statement (multi-line use
     trees, malformed). Conservative: any doubt → None → AMBIGUOUS.
 
+    ``indent`` is the leading whitespace (RR-N-60: a ``use`` nested inside
+    ``mod tests { ... }`` or a sub-module must keep its indentation on
+    modification/insertion — the old parse absorbed it via ``^\\s*`` and the
+    reconstructors rebuilt from empty, moving nested lines to column 0).
+
     ``trailing`` is the text after the body (the ``;`` plus any whitespace),
     preserved so an edit can reattach it.
     """
+    # RR-N-60: capture the indent from the ORIGINAL line before any
+    # attribute/visibility stripping absorbs it.
+    indent = line[:len(line) - len(line.lstrip())]
     # Capture leading attributes first (they precede visibility).
     cfg = ""
     rest = line
@@ -175,7 +184,7 @@ def _parse_visibility_and_attrs(line: str) -> tuple[str, str, str, str] | None:
     trailing = after[semi:]
     if "\n" in body:
         return None  # multi-line body inside one logical line — bail
-    return vis_norm, cfg, body, trailing
+    return indent, vis_norm, cfg, body, trailing
 
 
 def _split_top_level(s: str, sep: str) -> list[str]:
@@ -412,7 +421,7 @@ def parse_use_leaves(line: str) -> list[ImportLeaf] | None:
     parsed = _parse_visibility_and_attrs(line)
     if parsed is None:
         return None
-    vis, cfg, body, _trailing = parsed
+    _indent, vis, cfg, body, _trailing = parsed
     return _parse_use_tree(body, (), vis, cfg, "")
 
 
@@ -483,7 +492,7 @@ def _merge_into_group_line(
     parsed = _parse_visibility_and_attrs(dest_line)
     if parsed is None:
         return None
-    _vis, _cfg, body, _trailing = parsed
+    _indent, _vis, _cfg, body, _trailing = parsed
     if "{" in body[body.find("{") + 1:] if "{" in body else "":
         return None  # nested group present → refuse
     # All dest leaves must share exactly ONE path prefix (path[:-1]).
@@ -535,8 +544,10 @@ def _reconstruct_head(line: str) -> str | None:
     parsed = _parse_visibility_and_attrs(line)
     if parsed is None:
         return None
-    vis, cfg, _body, _trailing = parsed
-    head = ""
+    indent, vis, cfg, _body, _trailing = parsed
+    # RR-N-60: the indent leads the rebuilt head — a nested ``use`` keeps
+    # its column on modification.
+    head = indent
     if cfg:
         head += cfg + " "
     if vis:
@@ -573,7 +584,7 @@ def _add_separate_use_line(
     parsed = _parse_visibility_and_attrs(dest_line)
     if parsed is None:
         return None
-    vis, cfg, _body, _trailing = parsed
+    indent, vis, cfg, _body, _trailing = parsed
     lines = full_text.splitlines(keepends=True)
     # Locate the destination line index (exact match).
     dest_idx = None
@@ -587,7 +598,9 @@ def _add_separate_use_line(
     added: list[str] = []
     new_lines: list[str] = []
     for leaf in to_add:
-        head = ""
+        # RR-N-60: the destination's indent leads every generated line —
+        # an inserted ``use`` inside an indented block keeps its column.
+        head = indent
         if cfg:
             head += cfg + " "
         if vis:

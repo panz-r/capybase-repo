@@ -103,7 +103,9 @@ def deduplicate_imports(
         line_vis: dict[int, str] = {}
         for idx in sorted(line_leaves.keys()):
             parsed = _parse_visibility_and_attrs(lines[idx].rstrip("\n"))
-            vis = parsed[0] if parsed else ""
+            # parsed[1]: the 5-tuple's visibility (parsed[0] is the
+            # RR-N-60 indent).
+            vis = parsed[1] if parsed else ""
             line_vis[idx] = vis
         for idx in sorted(line_leaves.keys()):
             leaves = line_leaves[idx]
@@ -212,11 +214,11 @@ def _rebuild_import_line(
     ending = "\n" if original_line.endswith("\n") else ""
     line = original_line.rstrip()
 
-    # Parse the original to get visibility + cfg + path prefix.
+    # Parse the original to get indent + visibility + cfg + path prefix.
     parsed = _parse_visibility_and_attrs(line)
     if parsed is None:
         return None
-    vis, cfg, body, trailing = parsed
+    indent, vis, cfg, body, trailing = parsed
 
     # Check if it's a group form (has ::{...}).
     from capybase.import_union import _find_group_introducer
@@ -229,7 +231,9 @@ def _rebuild_import_line(
             return None
         prefix = next(iter(prefixes))
         members = [_render_group_member(leaf) for leaf in fresh_leaves]
-        head = ""
+        # RR-N-60: the indent leads the rebuilt line — a nested ``use``
+        # keeps its column through the dedup too.
+        head = indent
         if cfg:
             head += cfg + " "
         if vis:
@@ -240,7 +244,7 @@ def _rebuild_import_line(
     # Separate form: if there's only one fresh leaf, rebuild as a simple use.
     if len(fresh_leaves) == 1:
         leaf = fresh_leaves[0]
-        head = ""
+        head = indent
         if cfg:
             head += cfg + " "
         if vis:

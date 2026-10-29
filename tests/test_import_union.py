@@ -569,3 +569,32 @@ class TestChangeAccountingIntegration:
         assert obligations == []
         r = propose_import_union(resolved, obligations)
         assert r.status == STATUS_NOT_APPLICABLE
+
+
+# ---------------------------------------------------------------------------
+# RR-N-59/60 — a nested ``use`` keeps its indentation. The old parse
+# absorbed the leading whitespace and both reconstructors rebuilt from
+# empty, moving indented use lines to column 0 on modification and
+# inserting column-0 lines inside indented blocks.
+# ---------------------------------------------------------------------------
+
+def test_rr_n60_group_merge_keeps_indent():
+    """The merge leg: extending an indented group inside ``mod tests``
+    rebuilt the line at column 0 (the parse's ^\\s* absorbed the
+    indent; _reconstruct_head started empty)."""
+    resolved = "mod tests {\n    use util::{Alpha, Beta};\n}\n"
+    r = propose_import_union(resolved, [_ob("use util::Gamma;")])
+    assert r.status == STATUS_APPLIED
+    merged = next(l for l in r.text.splitlines() if "Gamma" in l)
+    assert merged == "    use util::{Alpha, Beta, Gamma};", merged
+
+
+def test_rr_n60_separate_add_keeps_indent():
+    """The add-line leg: a new ``use`` adjacent to an indented
+    separate destination was constructed at column 0 — a top-level
+    statement spliced inside the indented block."""
+    resolved = "mod tests {\n    use util::Alpha;\n}\n"
+    r = propose_import_union(resolved, [_ob("use util::Beta;")])
+    assert r.status == STATUS_APPLIED
+    added = next(l for l in r.text.splitlines() if "Beta" in l)
+    assert added == "    use util::Beta;", added
