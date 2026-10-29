@@ -605,13 +605,31 @@ def _add_separate_use_line(
             head += cfg + " "
         if vis:
             head += vis + " "
-        path_str = "::".join(leaf.path)
-        line_text = f"{head}use {path_str};\n"
+        # RR-N-65: the leaf's BINDING rides the added line — the shared
+        # tail law renders ``as <alias>`` for renames (the old manual
+        # construction stripped the alias and imported the WRONG symbol).
+        line_text = f"{head}use {_leaf_full_tail(leaf)};\n"
         added.append(line_text.rstrip("\n"))
         new_lines.append(line_text)
     # Insert AFTER the destination line (imports cluster together).
     out = lines[:dest_idx + 1] + new_lines + lines[dest_idx + 1:]
     return "".join(out), added
+
+
+def _leaf_full_tail(leaf: ImportLeaf) -> str:
+    """The leaf's FULL-PATH tail for a standalone ``use`` line — the one
+    tail law shared by every renderer that writes a complete path
+    (``_render_leaf_line`` and ``_add_separate_use_line``). RR-N-65: the
+    leaf's BINDING rides the tail — a rename renders ``as <alias>``, a
+    glob renders the star form (group members use
+    ``_render_group_member`` instead: the group's prefix is implied)."""
+    tail = "::".join(leaf.path)
+    if leaf.alias:
+        tail += f" as {leaf.alias}"
+    elif leaf.kind == "glob":
+        # path's last segment is the glob's module; render the star form.
+        tail = "::".join(leaf.path[:-1]) + "::*" if len(leaf.path) > 1 else "*"
+    return tail
 
 
 def _render_leaf_line(leaf: ImportLeaf) -> str:
@@ -627,13 +645,7 @@ def _render_leaf_line(leaf: ImportLeaf) -> str:
         head += leaf.cfg + " "
     if leaf.visibility:
         head += leaf.visibility + " "
-    tail = "::".join(leaf.path)
-    if leaf.alias:
-        tail += f" as {leaf.alias}"
-    elif leaf.kind == "glob":
-        # path's last segment is the glob's module; render the star form.
-        tail = "::".join(leaf.path[:-1]) + "::*" if len(leaf.path) > 1 else "*"
-    return f"{head}use {tail};"
+    return f"{head}use {_leaf_full_tail(leaf)};"
 
 
 def _import_codec():
@@ -669,6 +681,10 @@ def _import_codec():
     class _ImportCodec:
         def __init__(self) -> None:
             self.closed_paths: list[str] = []
+            # RR-N-65: the LEAVES behind closed_paths — the roundtrip
+            # verifies full identity (path, alias, kind); closed_paths
+            # stays the public payload's string channel untouched.
+            self._closed_leaves: list = []
             self.edit_strings: list[str] = []
             self.unresolved_paths: list[str] = []
             self.preconditions: dict[str, bool] = {
@@ -797,6 +813,7 @@ def _import_codec():
                         start = sum(len(l) for l in lines[:i])
                         self.edit_strings.append(new_line.strip())
                         self.closed_paths.append("::".join(leaf.path))
+                        self._closed_leaves.append(leaf)
                         return (start, start + len(ln),
                                 new_line.rstrip("\n") + ending)
                 return None  # destination vanished — unresolved
@@ -817,12 +834,13 @@ def _import_codec():
                     line_text = added[0] + "\n" if added else ""
                     self.edit_strings.extend(added)
                     self.closed_paths.append("::".join(leaf.path))
+                    self._closed_leaves.append(leaf)
                     return (pos, pos, line_text)
             return None
 
         def local_validity(self, text):
             ok = brackets_balanced(text) and \
-                _roundtrip_confirms(text, self.closed_paths)
+                _roundtrip_confirms(text, self._closed_leaves)
             if not ok:
                 self._blocked = True
             return ok
@@ -971,16 +989,21 @@ def _replace_line(text: str, old_line: str, new_line: str) -> tuple[str, bool]:
     return text, False
 
 
-def _roundtrip_confirms(text: str, closed_paths: list[str]) -> bool:
-    """Verify every closed path is now present as a leaf in some ``use`` line."""
-    all_paths: set[str] = set()
+def _roundtrip_confirms(text: str, closed_leaves: list) -> bool:
+    """Verify every closed leaf is present AS IT WAS CLOSED — the full
+    leaf identity (path, alias, kind), not the bare path (RR-N-65: the
+    path-only roundtrip true-confirmed an alias-STRIPPED line, because
+    ``use std::io::Result;`` parses back to the same path the rename
+    obligation closed). Kind rides the key so a glob closure can never
+    be satisfied by a same-path name import."""
+    all_leaves: set = set()
     for dl in _find_use_lines(text):
         leaves = parse_use_leaves(dl)
         if not leaves:
             continue
         for leaf in leaves:
-            all_paths.add("::".join(leaf.path))
-    return all(p in all_paths for p in closed_paths)
+            all_leaves.add((leaf.path, leaf.alias, leaf.kind))
+    return all((l.path, l.alias, l.kind) in all_leaves for l in closed_leaves)
 
 
 __all__ = [

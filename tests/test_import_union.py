@@ -598,3 +598,76 @@ def test_rr_n60_separate_add_keeps_indent():
     assert r.status == STATUS_APPLIED
     added = next(l for l in r.text.splitlines() if "Beta" in l)
     assert added == "    use util::Beta;", added
+
+
+# ---------------------------------------------------------------------------
+# RR-N-65 — a rename obligation's BINDING rides the added line. The old
+# separate-line construction joined the bare path (the alias stripped,
+# the wrong symbol imported) and the roundtrip certified it on the PATH
+# alone. The glob half of the report is unreachable today: no glob
+# form parses (every ``::*`` line returns None from parse_use_leaves,
+# filtered before the codec) — the tail law still renders globs so the
+# renderer and the parser's model agree.
+# ---------------------------------------------------------------------------
+
+def test_rr_n65_rename_leaf_parses_with_its_binding():
+    leaves = parse_use_leaves("use std::io::Result as IoResult;")
+    assert leaves is not None
+    l = leaves[0]
+    assert (l.path, l.binding, l.kind, l.alias) == (
+        ("std", "io", "Result"), "IoResult", "rename", "IoResult")
+
+
+def test_rr_n65_no_glob_form_parses():
+    """The parse model today: every glob-bearing line is unparseable —
+    glob leaves never reach the codec through the obligation flow
+    (registered observation; the renderers keep glob branches so the
+    shared tail law stays model-complete)."""
+    for line in ("use std::collections::hash_map::*;",
+                 "use std::*;",
+                 "use std::collections::{hash_map::*};"):
+        assert parse_use_leaves(line) is None, line
+
+
+def test_rr_n65_rename_obligation_keeps_its_alias():
+    """THE victim: the separate-line fallback stripped ``as IoResult``
+    and certified STATUS_APPLIED — the file references IoResult, the
+    import binds Result (E0412; E0252 if Result was already bound)."""
+    r = propose_import_union(
+        "use std::io::Error;\nfn f() {}\n",
+        [_ob("use std::io::Result as IoResult;")])
+    assert r.status == STATUS_APPLIED
+    added = next(l for l in r.text.splitlines() if "Result" in l)
+    assert added == "use std::io::Result as IoResult;", added
+
+
+def test_rr_n65_alias_and_indent_together():
+    """RR-N-60's indent fix survives the alias fix: the indented
+    destination yields an indented rename line."""
+    r = propose_import_union(
+        "mod tests {\n    use std::io::Error;\n    fn f() {}\n}\n",
+        [_ob("use std::io::Result as IoResult;")])
+    assert r.status == STATUS_APPLIED
+    added = next(l for l in r.text.splitlines() if "Result" in l)
+    assert added == "    use std::io::Result as IoResult;", added
+
+
+def test_rr_n65_roundtrip_demands_the_full_leaf_identity():
+    """The certification leg: the path-only roundtrip true-confirmed an
+    alias-stripped line (``use std::io::Result;`` parses back to the
+    same PATH the rename obligation closed). Full identity — (path,
+    alias, kind) — declines; a matching rename line confirms; the
+    plain-name closure still confirms (kind rides the key, so a glob
+    closure could never be satisfied by a name import)."""
+    from capybase.import_union import _roundtrip_confirms
+    rename = _leaf(["std", "io", "Result"], "IoResult",
+                   kind="rename", alias="IoResult")
+    # the alias-STRIPPED text: same path, wrong leaf — must NOT confirm
+    assert _roundtrip_confirms(
+        "use std::io::Error;\nuse std::io::Result;\n", [rename]) is False
+    # the true rename line confirms
+    assert _roundtrip_confirms(
+        "use std::io::Result as IoResult;\n", [rename]) is True
+    plain = _leaf(["std", "io", "Error"], "Error")
+    assert _roundtrip_confirms(
+        "use std::io::Error;\n", [plain]) is True
