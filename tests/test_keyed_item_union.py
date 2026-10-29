@@ -250,3 +250,83 @@ impl Processor {
     else:
         assert "already present" not in str(r.certificate), (
             f"declined with the OLD global-scan reason: {r.certificate}")
+
+
+# ---------------------------------------------------------------------------
+# RR-N-59 — the subtree search runs on MASKED text from the
+# DECLARATION start; the bodyless branch returns through the
+# semicolon's line. The old raw-text search-from-collect_start
+# amputated bodies on semicolon-bearing comments/attributes, and the
+# old bodyless return truncated multi-line signatures at the fn line.
+# ---------------------------------------------------------------------------
+
+def test_rr_n59_semicolon_in_doc_comment_keeps_body():
+    """THE amputation leg: '/// Parses header; allocates buffer.' put
+    a `;` before the function's `{` in the raw search, took the
+    bodyless branch, and returned an UNCLOSED HEADER (no body, no
+    closing brace — brace imbalance, cargo check failure)."""
+    from capybase.keyed_item_union import _extract_item_subtree
+    other = (
+        "impl S {\n"
+        "    /// Parses header; allocates buffer.\n"
+        "    fn parse(&self) -> u32 {\n"
+        "        42\n"
+        "    }\n"
+        "}\n"
+    )
+    sub = _extract_item_subtree(other, "    fn parse(&self) -> u32 {")
+    assert sub is not None
+    assert sub.rstrip().endswith("}")
+    assert "42" in sub
+    assert "/// Parses header" in sub  # the collected doc rides
+
+
+def test_rr_n59_semicolon_in_attribute_string_keeps_body():
+    """An attribute string with a semicolon (#[doc = "config;
+    default"]) — the same class, masked with the doc comment."""
+    from capybase.keyed_item_union import _extract_item_subtree
+    other = (
+        '#[doc = "config; default"]\n'
+        "fn parse(&self) -> u32 {\n"
+        "    42\n"
+        "}\n"
+    )
+    sub = _extract_item_subtree(other, "fn parse(&self) -> u32 {")
+    assert sub is not None
+    assert sub.rstrip().endswith("}")
+    assert sub.startswith('#[doc')
+
+
+def test_rr_n59_multiline_bodyless_signature_preserved():
+    """The truncation leg: the old bodyless return stopped at the
+    DECLARATION line — a multi-line trait method lost its arguments,
+    return type, and the terminating `;`. The subtree now runs
+    through the semicolon's line."""
+    from capybase.keyed_item_union import _extract_item_subtree
+    other = (
+        "trait Handler {\n"
+        "    fn process_request(\n"
+        "        &self,\n"
+        "        request: Request,\n"
+        "    ) -> Result<Response, Error>;\n"
+        "}\n"
+    )
+    sub = _extract_item_subtree(other, "    fn process_request(")
+    assert sub is not None
+    assert sub.rstrip().endswith(";")
+    assert "request: Request" in sub
+    assert "Result<Response, Error>" in sub
+
+
+def test_rr_n59_plain_shapes_unchanged():
+    """Controls: a plain fn, a single-line bodyless method, and the
+    attribute collection — all byte-identical to the old behavior."""
+    from capybase.keyed_item_union import _extract_item_subtree
+    assert _extract_item_subtree(
+        "fn plain() {\n    1\n}\n", "fn plain() {") == "fn plain() {\n    1\n}"
+    assert _extract_item_subtree(
+        "trait T {\n    fn one(&self);\n}\n",
+        "    fn one(&self);") == "    fn one(&self);"
+    assert _extract_item_subtree(
+        "#[test]\nfn t_basic() {\n    assert!(true);\n}\n",
+        "fn t_basic() {") == "#[test]\nfn t_basic() {\n    assert!(true);\n}"

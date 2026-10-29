@@ -406,23 +406,39 @@ def _extract_item_subtree(other_text: str, item_line: str) -> str | None:
         else:
             break
 
-    # Find the end of the item: either a line ending with ; or the matching }.
+    # Find the end of the item: either a line ending with ; or the
+    # matching }. RR-N-59 — the search runs on MASKED text (strings and
+    # comments blanked; length-preserving, indices transfer to the
+    # original for slicing) from the DECLARATION start, and the
+    # bodyless branch returns through the SEMICOLON's line:
+    # - a `;` inside a preceding doc comment (/// Parses header;
+    #   allocates buffer.) or attribute string (#[doc = "config;
+    #   default"]) preceded the function's `{` in the OLD raw-text
+    #   search-from-collect_start, took the bodyless branch, and
+    #   AMPUTATED the body — an unclosed header that fails cargo;
+    # - the old bodyless return truncated at start_idx + 1,
+    #   discarding multi-line signatures' arguments, return type,
+    #   and the terminating `;` itself.
+    # find_closing_brace also runs on the masked text (a `}` inside a
+    # string could no longer break the match).
     full_text = "\n".join(other_lines)
-    char_start = sum(len(other_lines[j]) + 1 for j in range(collect_start))
-    # Find the first { after the item start.
-    brace_idx = full_text.find("{", char_start)
-    semi_idx = full_text.find(";", char_start)
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    masked = blank_strings_and_comments(full_text, "rust")
+    decl_start = sum(len(other_lines[j]) + 1 for j in range(start_idx))
+    brace_idx = masked.find("{", decl_start)
+    semi_idx = masked.find(";", decl_start)
     if semi_idx != -1 and (brace_idx == -1 or semi_idx < brace_idx):
-        # Bodyless item (trait method / associated const).
-        return "\n".join(other_lines[collect_start:start_idx + 1]) \
-            if start_idx + 1 <= len(other_lines) else None
+        # Bodyless item (trait method / associated const) — through
+        # the SEMICOLON's line, preserving multi-line signatures.
+        semi_line = masked[:semi_idx].count("\n")
+        return "\n".join(other_lines[collect_start:semi_line + 1])
     if brace_idx == -1:
         return None
     from capybase.brace_utils import find_closing_brace
-    close_idx = find_closing_brace(full_text, brace_idx, language="rust")
+    close_idx = find_closing_brace(masked, brace_idx, language="rust")
     if close_idx is None:
         return None
-    end_line = full_text[:close_idx].count("\n")
+    end_line = masked[:close_idx].count("\n")
     return "\n".join(other_lines[collect_start:end_line + 1])
 
 
