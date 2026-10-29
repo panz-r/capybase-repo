@@ -184,12 +184,20 @@ def build_comment_ledger(
     # Assign lineage_ids: group across versions by (anchor_symbol, text similarity).
     # Strategy: for each version's comments, try to match against already-seen
     # comments from OTHER versions at the same anchor. If no match, new lineage.
+    # RR-N-67: distinct occurrences WITHIN one version are distinct lineages —
+    # a lineage is claimed at most once per version, so two identical comments
+    # in the same version can never collapse into one ID (which made the
+    # earlier occurrence invisible to every plan action: apply_comment_plan
+    # keys resolved entries by lineage alone, and the verifier's
+    # DUPLICATE_COMMENT forbids disposing one lineage twice).
     lineage_counter = 0
-    # Track (anchor_symbol → list of (lineage_id, text)) across all versions.
-    anchor_lineages: dict[str, list[tuple[str, str]]] = {}
+    # Track (anchor_symbol → list of (lineage_id, text, version)) across all
+    # versions; the version rides so matching only ever crosses versions.
+    anchor_lineages: dict[str, list[tuple[str, str, str]]] = {}
 
     for vname, vtext, vents in versions:
         ents = vents or []
+        used_lineages_in_version: set[str] = set()
         for cc in raw_by_version[vname]:
             anchor = _anchor_for_span(vtext, cc.start, lang, ents)
             comment_line = vtext[:cc.start].count("\n")  # 0-based
@@ -199,10 +207,14 @@ def build_comment_ledger(
             placement = _compute_placement(comment_line, ent_span)
             # Referenced identifiers (§3) — populated eagerly.
             ref_ids = _comment_referenced_identifiers(cc.text)
-            # Try to match an existing lineage at the same anchor with similar text.
+            # Try to match an existing lineage at the same anchor with similar
+            # text — only across DIFFERENT versions, and a lineage already
+            # claimed in this version is not claimable again (RR-N-67).
             best_lineage = None
             best_sim = 0.0
-            for lid, ltext in anchor_lineages.get(anchor, []):
+            for lid, ltext, lversion in anchor_lineages.get(anchor, []):
+                if lversion == vname or lid in used_lineages_in_version:
+                    continue
                 sim = _token_jaccard(cc.text, ltext)
                 if sim > best_sim:
                     best_sim = sim
@@ -212,8 +224,10 @@ def build_comment_ledger(
             else:
                 lineage_counter += 1
                 lineage_id = f"LC{lineage_counter}"
+            used_lineages_in_version.add(lineage_id)
             # Register this comment under its anchor for future matching.
-            anchor_lineages.setdefault(anchor, []).append((lineage_id, cc.text))
+            anchor_lineages.setdefault(anchor, []).append(
+                (lineage_id, cc.text, vname))
             entries.append(LedgerEntry(
                 lineage_id=lineage_id,
                 version=vname,
