@@ -1088,3 +1088,58 @@ def test_rust_parser_quality_static_closure_let_kept():
     ir = abstract_parser.parse_file(statics, "rust")
     fields = {u.name for u in ir.units if u.kind == "field"}
     assert fields == {"MAKER", "PLAIN"}, fields
+
+
+def test_rust_lifetime_scan_registered_residual_fixed():
+    """THE registered residual (RUST-PARSER-QUALITY-REVIEW): the
+    delimiter scanner's char-literal state swallowed rust LIFETIMES —
+    an ``&'a self)`` swallow ate the ``)`` and the paren depth stuck at
+    1, rejecting every later point (lifetime-heavy fragments declined).
+    The blanker's law, ported verbatim: ``'`` + alpha/``_`` + no
+    immediate closing quote + previous char not alnum/``_``, Family-A
+    only. A lifetime-heavy side now yields its REAL top-level points."""
+    from capybase.conflict_extractor import _side_entity_split_points
+    life = (
+        "impl<'a> Foo<'a> {\n"
+        "    fn get(&'a self) -> &'a str {\n"
+        "        self.s\n"
+        "    }\n"
+        "}\n"
+        "fn top_one() {}\n"
+        "fn top_two() {}\n"
+    )
+    pts = _side_entity_split_points(life, "rust")
+    lines = life.split("\n")
+    assert pts and lines[pts[0]].startswith("fn top_one"), pts
+    assert any(lines[p].startswith("fn top_two") for p in pts), pts
+
+
+def test_rust_lifetime_scan_char_literals_still_swallowed():
+    """CONTROLS: a char literal of a LETTER ('a' — closing quote right
+    after) and of a paren ('(') are literals, not lifetimes — the scan
+    still enters the char state for them and the points survive past
+    them. Python quotes are unaffected (the Family-A gate)."""
+    from capybase.conflict_extractor import _side_entity_split_points
+    cl = "let c = '(';\nlet d = 'a';\n}\nfn real() {}\n"
+    pts = _side_entity_split_points(cl, "rust")
+    assert pts and cl.split("\n")[pts[0]].startswith("fn real"), pts
+    # python quotes unaffected (the Family-A gate keeps the law off)
+    py = "def a():\n    x = 'a'\n\ndef b():\n    pass\n"
+    pts_py = _side_entity_split_points(py, "python")
+    assert pts_py and py.split("\n")[pts_py[0]].startswith("def b"), pts_py
+
+
+def test_lifetime_review_line_start_quote_not_digit_separator():
+    """LIFETIME-REVIEW: the digit-separator law's ``prev in hexdigits``
+    is TRUE for the EMPTY string in Python — a line-START quote (this
+    line-local port) misread a string OPEN as a separator and counted
+    the braces inside the string (live-probed: the depth stuck at 1).
+    prev must be non-empty; a real C++14 separator (mid-line 1'000'000)
+    still passes."""
+    from capybase.conflict_extractor import _delimiter_depth_profile
+    bad = "x = 1\n'0a something {\n'\n"
+    assert _delimiter_depth_profile(bad, "python") == [
+        (0, 0, 0)] * 4, _delimiter_depth_profile(bad, "python")
+    cpp = "int n = 1'000'000;\nint m = 0x1'f;\n"
+    # (the trailing newline splits to a third empty line)
+    assert _delimiter_depth_profile(cpp, "cpp") == [(0, 0, 0)] * 3

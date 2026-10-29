@@ -714,7 +714,7 @@ def _side_entity_split_points(side_text: str, language: str) -> list[int]:
     # 0 (the parser minted it as a 'field' entity; whole-file parses were
     # always clean). Balanced fragments never dip: the minimum is 0 and
     # the check reduces to the old all-zero law exactly.
-    _profile = _delimiter_depth_profile(side_text)
+    _profile = _delimiter_depth_profile(side_text, language)
     _true_top = tuple(
         min(d[k] for d in _profile) if _profile else 0 for k in range(3))
     points = [
@@ -791,7 +791,9 @@ def _is_continuation_shaped(side_text: str, language: str) -> bool:
     return False
 
 
-def _delimiter_depth_profile(side_text: str) -> "list[tuple[int, int, int]]":
+def _delimiter_depth_profile(
+    side_text: str, language: str | None = None,
+) -> "list[tuple[int, int, int]]":
     """Per-line-END UNCLAMPED running delimiter depths for ``{}``/``()``/``[]``.
 
     A string/comment-aware scan (escape sequences handled; ``//`` and
@@ -813,7 +815,17 @@ def _delimiter_depth_profile(side_text: str) -> "list[tuple[int, int, int]]":
     (whole-file parses are clean; only fragments confused it).
     Balanced fragments never dip, so their minimum is 0 and the law
     reduces to the old all-zero check exactly.
+
+    RUST LIFETIMES (the registered residual, fixed): a lifetime ``'a``
+    is CODE, not a char literal — the char state must not swallow it
+    (an ``&'a self)`` swallow eats the ``)`` and the paren depth sticks,
+    rejecting every later point). The blanker's law, ported verbatim:
+    ``'`` + alpha/``_`` + no immediate closing quote + previous char not
+    alnum/``_`` (Family-A languages only), plus the C++14 digit
+    separator (``1'000'000``) — the same swallow disease one shape over.
     """
+    from capybase.adapters.string_lexer import _lang_uses_slash_comments
+    _slash = _lang_uses_slash_comments(language)
     depth = [0, 0, 0]  # {, (, [
     openers = {"{": 0, "(": 1, "[": 2}
     closers = {"}": 0, ")": 1, "]": 2}
@@ -851,7 +863,34 @@ def _delimiter_depth_profile(side_text: str) -> "list[tuple[int, int, int]]":
             if ch == '"':
                 in_str = True
             elif ch == "'":
-                in_char = True
+                nxt1 = line[ch_i + 1] if ch_i + 1 < len(line) else ""
+                nxt2 = line[ch_i + 2] if ch_i + 2 < len(line) else ""
+                prev = line[ch_i - 1] if ch_i > 0 else ""
+                # Rust lifetime ('a / 'static / '_): code, not a literal
+                # (the blanker's law, verbatim). Family-A only — in
+                # Python/JS 'x' is always a literal.
+                if (
+                    _slash
+                    and (nxt1.isalpha() or nxt1 == "_")
+                    and nxt2 != "'"
+                    and not (prev.isalnum() or prev == "_")
+                ):
+                    pass  # code — the quote is part of the lifetime
+                # C++14 digit separator (1'000'000): hex'hex, no closing.
+                # prev must be NON-EMPTY — ``"" in "0123..."`` is TRUE in
+                # Python, so a bare prev (a line-start quote in this
+                # line-local port) would misread a string OPEN as a
+                # separator and count the braces inside the string
+                # (LIFETIME-REVIEW: the live-probed gotcha).
+                elif (
+                    prev
+                    and prev in "0123456789abcdefABCDEF"
+                    and nxt1 in "0123456789abcdefABCDEF"
+                    and nxt2 != "'"
+                ):
+                    pass
+                else:
+                    in_char = True
             elif ch in openers:
                 depth[openers[ch]] += 1
             elif ch in closers:
