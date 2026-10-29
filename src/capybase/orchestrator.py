@@ -13380,6 +13380,20 @@ class Orchestrator:
                 return
         except Exception as exc:  # noqa: BLE001 — capture is best-effort
             self._semantic_stagetree_error = str(exc)[:200]
+        # THE R-UNCAPTURE FALLBACK (the full-corpus census: 228 skips /
+        # 124 cases, 13.6% of assurance-attempting journals — all on
+        # non-finalized tails): write-tree FAILS on unmerged index
+        # entries, so sessions whose resolutions landed worktree-only
+        # without re-staging (the polars-0014 no-re-stage tail) could
+        # never stamp R. Rebuild the tree from a TEMP copy of the
+        # index with every unmerged path resolved to its WORKTREE
+        # blob — hashed into the SCRATCH ODB, so the zero-main-growth
+        # law holds — and journal the provenance.
+        wt_tree = self._semantic_worktree_tree(scratch_git)
+        if wt_tree:
+            self._semantic_r_tree = wt_tree
+            self._semantic_scratch_git = scratch_git
+            return
         import shutil
 
         shutil.rmtree(scratch_path.parent, ignore_errors=True)
@@ -13391,6 +13405,103 @@ class Orchestrator:
              "detail": getattr(self, "_semantic_stagetree_error",
                                "") or "write-tree failed"},
             step_index=self.step)
+
+    def _semantic_worktree_tree(self, scratch_git):
+        """The R-uncapture fallback's tree: a TEMP copy of the worktree
+        index with every unmerged path resolved to its WORKTREE blob
+        (``hash-object -w`` into the SCRATCH's ODB — the user's ODB
+        gains nothing; the S29-200 discard-is-the-teardown law holds).
+        A path whose worktree file is absent resolves as removed (the
+        deleted-resolution shape). Returns the tree sha, or None when
+        nothing is unmerged (the failure was something else — the
+        original decline stands) or any plumbing leg fails
+        (fail-open, never a gate)."""
+        import os
+        import shutil as _sh
+        import subprocess
+        import tempfile
+
+        _objects, index = self._semantic_git_dirs()
+        if index is None:
+            return None
+        env = dict(os.environ)
+        env["GIT_INDEX_FILE"] = str(index)
+        try:
+            ls = subprocess.run(
+                ["git", "-C", str(scratch_git.repo),
+                 "ls-files", "-u"],
+                capture_output=True, text=True, timeout=30, env=env)
+        except Exception:  # noqa: BLE001 — fail-open
+            return None
+        unmerged: dict = {}
+        for ln in (ls.stdout or "").splitlines():
+            meta, _, path = ln.partition("\t")
+            parts = meta.split()
+            if len(parts) >= 3 and path:
+                unmerged[path] = parts[0]
+        if not unmerged:
+            return None
+        repo = Path(self.git.repo)
+        tmp = tempfile.NamedTemporaryFile(
+            prefix="r-uncapture-idx-", delete=False)
+        tmp.close()
+        try:
+            _sh.copyfile(index, tmp.name)
+            env2 = dict(os.environ)
+            env2["GIT_INDEX_FILE"] = tmp.name
+            for path, mode in sorted(unmerged.items()):
+                f = repo / path
+                if f.is_file():
+                    try:
+                        ho = subprocess.run(
+                            ["git", "-C", str(scratch_git.repo),
+                             "hash-object", "-w", "--", str(f)],
+                            capture_output=True, text=True, timeout=30)
+                    except Exception:  # noqa: BLE001 — fail-open
+                        return None
+                    if ho.returncode != 0 or not ho.stdout.strip():
+                        return None
+                    argv = ["update-index", "--force-remove",
+                            "--", path]
+                    ui = subprocess.run(
+                        ["git", "-C", str(scratch_git.repo)] + argv,
+                        capture_output=True, text=True, timeout=30,
+                        env=env2)
+                    if ui.returncode != 0:
+                        return None
+                    argv = ["update-index", "--add", "--cacheinfo",
+                            f"{mode},{ho.stdout.strip()},{path}"]
+                else:
+                    argv = ["update-index", "--force-remove",
+                            "--", path]
+                ui = subprocess.run(
+                    ["git", "-C", str(scratch_git.repo)] + argv,
+                    capture_output=True, text=True, timeout=30,
+                    env=env2)
+                if ui.returncode != 0:
+                    return None
+            try:
+                wt = subprocess.run(
+                    ["git", "-C", str(scratch_git.repo),
+                     "write-tree"],
+                    capture_output=True, text=True, timeout=30,
+                    env=env2)
+            except Exception:  # noqa: BLE001 — fail-open
+                return None
+            if wt.returncode != 0 or not wt.stdout.strip():
+                return None
+            self.journal.emit(
+                "semantic_assurance_r_worktree",
+                {"step": self.step,
+                 "tree": wt.stdout.strip()[:12],
+                 "unmerged_resolved": len(unmerged)},
+                step_index=self.step)
+            return wt.stdout.strip()
+        finally:
+            try:
+                os.unlink(tmp.name)
+            except OSError:
+                pass
 
     def _semantic_shadow_pass(self, result) -> None:
         """M9/SA21: the semantic-stage hook — AFTER the existing
