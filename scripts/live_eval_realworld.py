@@ -136,9 +136,25 @@ def _stamp_row(res) -> None:
     dict (_classify_case's rec), a DIFFERENT artifact from the CaseResult
     rows the trial census reads; the php shapes would have stayed
     invisible exactly where the registration wanted them readable.
+
+    VALIDATION-RUN REVIEW: prepare_loop does NOT belong here. This stamp
+    runs at CONSTRUCTION, when its facts (manifest, fingerprint) are
+    final — but loop_killed lands in _PREPARE_DIAG only DURING execution,
+    so a construction-time read was frozen at False (the php-0014
+    validation run: the wall fired, the log printed it, the row said
+    False — the census channel blind). _stamp_prepare_loop, called by
+    the _execute_case wrapper after the row exists, owns that field.
     """
     res.corpus_manifest = _CORPUS_STAMP
     res.case_fingerprint = _CASE_FINGERPRINTS.get(res.id, "")
+    return res
+
+
+def _stamp_prepare_loop(res) -> None:
+    """R-e: the prepare-loop census marker, read POST-execution — the
+    only time _PREPARE_DIAG's loop_killed entry can exist (the prepare
+    step writes it while run_case runs, i.e. after any construction-site
+    stamp; see _stamp_row's note)."""
     res.prepare_loop = bool(
         _PREPARE_DIAG.get(res.id, {}).get("loop_killed"))
     return res
@@ -638,7 +654,8 @@ class CaseResult:
     # R-e: the era's configure RE-EXEC loop was killed at the prepare
     # soft wall (CAPYBASE_PREPARE_SOFT_WALL) — the session ran on the
     # syntax-only gate. The census class marker (environmental, distinct
-    # from resolver failures); stamped at _stamp_row.
+    # from resolver failures); stamped post-execution by the
+    # _execute_case wrapper (_stamp_prepare_loop).
     prepare_loop: bool = False
     # CASE_TIMEOUT (S30-241): the single user-set case budget expired —
     # distinct from GATE_UNAVAILABLE (a gate could not decide) and from
@@ -5512,7 +5529,7 @@ def main():
         import threading
         import shutil
 
-        def _execute_case() -> CaseResult:
+        def _execute_case_once() -> CaseResult:
             """One full attempt: fresh temp repo, worker thread, wall-clock cap."""
             _case_t0 = time.time()
             # D3: create the temp dir in the MAIN thread so we own cleanup. The
@@ -5656,6 +5673,18 @@ def main():
                 reason="worker produced no result")
             _frow.elapsed = time.time() - _case_t0
             return _frow
+
+        def _execute_case() -> CaseResult:
+            # VALIDATION-RUN REVIEW (php-0014, live): every row this
+            # closure returns — the worker's row, the timeout row, the
+            # no-result fallback, and every repeat — gets the
+            # prepare-loop marker read POST-execution, the only time
+            # _PREPARE_DIAG can carry it. run_case has exactly one
+            # caller (the worker inside _execute_case_once), so this is
+            # the complete choke point.
+            _r = _execute_case_once()
+            _stamp_prepare_loop(_r)
+            return _r
 
         def _verdict_for(res: CaseResult) -> str:
             """Delegate to the module-level chain (kept as a closure for the

@@ -98,20 +98,36 @@ def test_the_wall_kill_is_reachable_through_the_module_runner():
 
 
 def test_prepare_loop_rides_the_trial_row_at_the_choke_point():
-    """R-e-REVIEW: the landing's first cut stamped only _classify_case's
-    rec — a DIFFERENT artifact from the CaseResult rows the trial census
-    reads (the php evidence rows). The marker rides EVERY trial row at
-    _stamp_row, the canonical finalizer; and the skip-existing
-    rehydration (filtered by __dataclass_fields__) accepts the new field
-    on resumed rows."""
+    """R-e-REVIEW + VALIDATION-RUN REVIEW (php-0014, live): the marker
+    first rode _classify_case's rec (a DIFFERENT artifact than the
+    CaseResult rows), then _stamp_row — but _stamp_row runs at
+    CONSTRUCTION, when its facts are final, while loop_killed lands in
+    _PREPARE_DIAG only DURING execution: the validation run fired the
+    wall (the log printed it) with prepare_loop=False on the row. The
+    field is now owned by _stamp_prepare_loop, called by the
+    _execute_case wrapper AFTER the row exists — every exit (worker row,
+    timeout row, no-result fallback, repeats) passes through it."""
     mod = _load_module()
+    # construction CANNOT see the diag — even when it is already set
+    # (the pre-fix law, live-disproved: the stamp raced the prepare)
     mod._PREPARE_DIAG["case-x"] = {"loop_killed": True, "timed_out": True}
     res = mod.CaseResult(id="case-x", language="php", dataset="php-history")
     out = mod._stamp_row(res)
+    assert out.prepare_loop is False
+    # the post-execution read is the honest one
+    mod._stamp_prepare_loop(out)
     assert out.prepare_loop is True
-    clean = mod._stamp_row(mod.CaseResult(
+    clean = mod._stamp_prepare_loop(mod.CaseResult(
         id="case-y", language="php", dataset="php-history"))
     assert clean.prepare_loop is False
+    # WIRING: the choke point exists and every row passes through it
+    src = Path(mod.__file__).read_text()
+    assert "def _execute_case_once()" in src
+    assert "_stamp_prepare_loop(_r)" in src
+    _row_fn = src.split("def _stamp_row", 1)[1].split(
+        "def _stamp_prepare_loop", 1)[0]
+    assert "res.prepare_loop" not in _row_fn, (
+        "no construction-site may read the diag (the timing race)")
     # the rehydration path: a prior row carrying the field loads back
     fields = mod.CaseResult.__dataclass_fields__
     assert "prepare_loop" in fields

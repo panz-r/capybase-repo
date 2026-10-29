@@ -305,3 +305,71 @@ def test_fu_ph15_7_worktree_restored_after_probe(tmp_path):
     orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
     assert orch._last_tests_compiler_indictment is True   # fail-closed
     assert (pathlib.Path(str(tmp_path)) / "src/vdbe.c").read_bytes() == merged
+
+def test_fu_ph15_7r_transport_shaped_step_waives(tmp_path):
+    """THE VALIDATION RUN'S LIVE VICTIM (sqlite-0117, both gate rounds):
+    the StepResult carries an EMPTY units_by_path — the rescue/transport
+    arms return fresh StepResults, and _transport_landing_gate's synth is
+    units-less BY DESIGN — while the step's conflict paths name the
+    merged file. The waiver read only the result channel, so it declined
+    in microseconds (266µs/141µs between the gate and indictment journal
+    lines — no git subprocess, no side build ever ran) and the indictment
+    fired on the very errors the sides would have reproduced. Pre-fix
+    this exact shape indicts with ZERO side legs run; post-fix the
+    FU-PH15-1b union law sources the paths and the probe runs."""
+    orch = _ci_stub(tmp_path)
+    run = _run(f"{_ERA_ERR}\n")
+    side_cur = "src/vdbe.c:640:2: error: 'iMeta' undeclared here (not in a function)\n"
+    side_rep = "src/vdbe.c:801:9: error: 'iMeta' undeclared here (not in a function)\n"
+    orch, calls = _ci_attach(
+        orch, run, [side_cur, side_rep],
+        {"current": "int vdbe_old;\n", "replayed": "int vdbe_new;\n"},
+        b"int vdbe_merged;\n", "src/vdbe.c")
+    # the transport shape: the result channel is EMPTY, the step's
+    # conflict paths (captured at step start) carry the merged path
+    orch._step_conflict_paths = ("src/vdbe.c",)
+    orch._run_tests("pre_continue", _result(()))
+    assert calls["n"] == 2                 # both side legs RAN (pre-fix: 0)
+    assert orch._last_tests_compiler_indictment is False
+    events = [e for e, _ in orch.journal.events]
+    assert "compiler_indictment_content_independent" in events
+    assert "compiler_authority_override" not in events
+
+
+def test_fu_ph15_7r_units_state_alone_sources_the_probe(tmp_path):
+    """CONTROL-sibling of the union: the orchestrator's own
+    _units_by_path state (the unit loop's accumulation) sources the
+    probe when the result channel is empty — the dict arm of the same
+    union, one source alone is enough (the live object had BOTH set)."""
+    orch = _ci_stub(tmp_path)
+    run = _run(f"{_ERA_ERR}\n")
+    shared = "src/vdbe.c:640:2: error: 'iMeta' undeclared here (not in a function)\n"
+    orch, calls = _ci_attach(
+        orch, run, [shared, shared],
+        {"current": "int vdbe_old;\n", "replayed": "int vdbe_new;\n"},
+        b"int vdbe_merged;\n", "src/vdbe.c")
+    orch._units_by_path = {"src/vdbe.c": []}
+    orch._run_tests("pre_continue", _result(()))
+    assert calls["n"] == 2                 # pre-fix: 0 — instant decline
+    assert orch._last_tests_compiler_indictment is False
+    events = [e for e, _ in orch.journal.events]
+    assert "compiler_indictment_content_independent" in events
+
+
+def test_fu_ph15_7r_no_channel_at_all_still_fails_closed(tmp_path):
+    """CONTROL: every channel empty — the waiver declines before any
+    probe (nothing to stage), and attribution has nothing to map either
+    (the S30-183 synth doctrine: an unattributable failure rides the
+    advisory path), so NEITHER the waiver NOR the indictment fires."""
+    orch = _ci_stub(tmp_path)
+    run = _run(f"{_ERA_ERR}\n")
+    orch, calls = _ci_attach(
+        orch, run, ["x\n", "x\n"],
+        {"current": "int a;\n", "replayed": "int b;\n"},
+        b"int c;\n", "src/vdbe.c")
+    orch._run_tests("pre_continue", _result(()))
+    assert calls["n"] == 0                 # declined before any probe
+    assert orch._last_tests_compiler_indictment is False
+    events = [e for e, _ in orch.journal.events]
+    assert "compiler_indictment_content_independent" not in events
+    assert "compiler_authority_override" not in events

@@ -23300,8 +23300,24 @@ attach_brief_advisory(prompt, _brief, _budget)
             attributed_norm = _norm_err_lines(attributed)
             if not attributed_norm or not cmd:
                 return False
+            # FU-PH15-1b's union law (live, the sqlite-0117 validation
+            # run): the StepResult at this gate can carry an EMPTY
+            # units_by_path — the rescue/transport arms return fresh
+            # StepResults and a transport-resolved step never runs the
+            # unit loop — so reading that channel alone declined the
+            # waiver in microseconds (twice in one session: 266µs and
+            # 141µs between the gate and indictment journal lines — no
+            # side probe ever ran) while the ATTRIBUTION one function up
+            # mapped the same errors through the step's conflict paths
+            # and indicted. Source the merged paths the same way:
+            # result ∪ self._units_by_path ∪ self._step_conflict_paths.
             merged_paths = list(
                 getattr(result, "units_by_path", {}) or {})
+            for _src in (getattr(self, "_units_by_path", None) or {},
+                         getattr(self, "_step_conflict_paths", None) or ()):
+                for _p in (_src if isinstance(_src, dict) else _src):
+                    if _p not in merged_paths:
+                        merged_paths.append(_p)
             if not merged_paths:
                 return False
             from pathlib import Path as _Path
