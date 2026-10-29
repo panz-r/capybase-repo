@@ -600,14 +600,28 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
                 pos = text.find(tt.old_text, pos + 1)
             new_text = text[:pos] + tt.new_text + \
                 text[pos + len(tt.old_text):]
-            start = pos
+            start_line = text.count("\n", 0, pos) + 1
+            end_line = start_line + tt.old_text.count("\n")
+            changed_lines: tuple[int, ...] = tuple(
+                range(start_line, end_line + 1))
         else:
-            start = text.find(tt.old_text)
-            last = text.rfind(tt.old_text)
             new_text = text.replace(tt.old_text, tt.new_text)
-        start_line = text.count("\n", 0, start) + 1
-        end_line = start_line + tt.old_text.count("\n") + \
-            (text.count("\n", start, last) if tt.occurrence == 0 else 0)
+            # RR-N-70: the exact UNION of every occurrence's line span.
+            # The old first-to-last range charged every UNTOUCHED
+            # intervening line (two single-line occurrences at lines 2
+            # and 10 declared 2..10 — nine lines for a two-line edit),
+            # so verify_plan's budget check systematically rejected
+            # valid replace-all repairs ("change budget exceeded").
+            # The find walk advances by len(old_text) — str.replace's
+            # own non-overlapping semantics (the RR-N-51 law).
+            changed_set: set[int] = set()
+            p = text.find(tt.old_text)
+            while p != -1:
+                s_line = text.count("\n", 0, p) + 1
+                changed_set.update(
+                    range(s_line, s_line + tt.old_text.count("\n") + 1))
+                p = text.find(tt.old_text, p + len(tt.old_text))
+            changed_lines = tuple(sorted(changed_set))
         return RepairApplication(
             file=tt.file, new_text=new_text,
             mechanism="typed_REPLACE_REGION",
@@ -616,7 +630,7 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
                       + (f" (occurrence {tt.occurrence})"
                          if tt.occurrence else ""),
                       tt.rationale),
-            changed_lines=tuple(range(start_line, end_line + 1)),
+            changed_lines=changed_lines,
             rewrites=((tt.old_text, tt.new_text),)), ""
 
     if tt.kind == "FREEFORM":

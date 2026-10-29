@@ -522,3 +522,110 @@ def test_replace_region_malformed_occurrence_declines():
     assert parse_transform_response(
         '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
         '"new_text": "b", "occurrence": 2}') is not None
+
+
+# ---------------------------------------------------------------------------
+# RR-N-70: replace-all declares the exact union, not first-to-last
+# ---------------------------------------------------------------------------
+
+def test_rr_n70_replace_all_declares_exact_union():
+    """RR-N-70: occurrence=0 charged every UNTOUCHED intervening line —
+    the changed_lines range spanned the FIRST occurrence's line to the
+    LAST's (two single-line sites at lines 2 and 10 declared 2..10,
+    nine lines for a two-line edit). The declaration is now the exact
+    union of every occurrence's span."""
+    caller = (
+        "from manager import DatabaseManager\n"      # 1
+        "use(m.old_call(1))\n"                        # 2
+        "def pad():\n"                                # 3
+        "    a = 1\n"                                 # 4
+        "    b = 2\n"                                 # 5
+        "    c = 3\n"                                 # 6
+        "    d = 4\n"                                 # 7
+        "    e = 5\n"                                 # 8
+        "    f = 6\n"                                 # 9
+        "use(m.old_call(1))\n"                        # 10
+    )
+    texts = {"manager.py": "x = 1\n", "caller.py": caller}
+    cluster, g = _rr_cluster_with_texts(texts)
+    tt = parse_transform_response(json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "m.old_call(1)", "new_text": "m.new_call(1)",
+        "occurrence": 0}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.changed_lines == (2, 10)
+    assert app.new_text.count("m.new_call(1)") == 2
+
+
+def test_rr_n70_replace_all_budget_no_longer_rejects():
+    """THE harm pin: the inflated span rode into verify_plan's line
+    budget — a valid replace-all repair was systematically rejected
+    ('change budget exceeded', 9 lines > 4). The exact union passes."""
+    from capybase.cluster_repair import build_repair_plan, verify_plan
+    from capybase.causal_validation import Diagnostic
+    from capybase.repair_graph import (
+        CandidateEdit, build_repair_graph, extract_repair_cluster)
+    caller = "use(m.old_call(1))\n" + "    pad = 1\n" * 7 + \
+             "use(m.old_call(1))\n"
+    texts = {"manager.py": "x = 1\n", "caller.py": caller}
+    edit = CandidateEdit(id="manager.py:1-1", file="manager.py",
+                         span=(1, 1), before="x", after="y",
+                         provenance="resolver")
+    diag = Diagnostic(tool="gcc", message="boom", symbol="x",
+                      path="caller.py", line=1)
+    g = build_repair_graph(candidate_texts=texts,
+                           target_texts=dict(texts), edits=[edit],
+                           new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:caller.py:x",
+                                     candidate_texts=texts)
+    tt = parse_transform_response(json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "m.old_call(1)", "new_text": "m.new_call(1)",
+        "occurrence": 0}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    plan = build_repair_plan(
+        [app], origin="probe", scope=("caller.py", "manager.py"),
+        expected_effect="both call sites renamed")
+    assert verify_plan(plan, texts, [edit], max_changed_lines=4) == []
+
+
+def test_rr_n70_replace_all_multiline_sites_union():
+    """Multi-line occurrences at two sites: the union of both spans
+    (lines 2-3 and 7-8 declared together, nothing between)."""
+    caller = (
+        "def f():\n"                                   # 1
+        "    m.old_call(\n        a,\n    )\n"         # 2-4
+        "def pad():\n"                                 # 5
+        "    x = 1\n"                                  # 6
+        "    m.old_call(\n        a,\n    )\n"         # 7-9
+    )
+    texts = {"manager.py": "x = 1\n", "caller.py": caller}
+    cluster, g = _rr_cluster_with_texts(texts)
+    old = "m.old_call(\n        a,\n    )"
+    tt = parse_transform_response(json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": old,
+        "new_text": "m.new_call(\n        a,\n    )",
+        "occurrence": 0}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.changed_lines == (2, 3, 4, 7, 8, 9)
+    assert app.new_text.count("m.new_call(") == 2
+
+
+def test_rr_n70_indexed_occurrence_declaration_unchanged():
+    """CONTROL (green both sides): the occurrence-indexed path declares
+    exactly its own span — the fix touches only the replace-all leg."""
+    caller = "use(m.old_call(1))\nuse(m.old_call(1))\n"
+    texts = {"manager.py": "x = 1\n", "caller.py": caller}
+    cluster, g = _rr_cluster_with_texts(texts)
+    tt = parse_transform_response(json.dumps({
+        "kind": "REPLACE_REGION", "file": "caller.py",
+        "old_text": "m.old_call(1)", "new_text": "m.new_call(1)",
+        "occurrence": 2}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    assert app.changed_lines == (2,)
+    assert app.new_text == "use(m.old_call(1))\nuse(m.new_call(1))\n"
