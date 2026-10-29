@@ -283,8 +283,13 @@ _A_ASSIGN_RE = re.compile(
     # handling it means touching the target group itself)
     r"(?P<target>[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)"  # name or obj.field
     r"(?P<type_annot>\s*:\s*[^=]+)?"  # RR-N-52: named — post-target
-    r"\s*="                            # type annotation participates in
+    r"\s*=(?!=)"                       # type annotation participates in
 )                                      # the signature comparison
+# RR-N-69: the negative lookahead rejects the first `=` of a `==`/`===`
+# comparison — `status == 200;` used to match with target ``status``,
+# licensing a one-sided merge of divergent comparison values through the
+# verifiers' value-resolution carve-outs (an equality test is not an
+# assignment; the design law: `=` must be a genuine assignment operator).
 
 
 def _classify_family_a(base: str, cur: str, rep: str) -> ValueResolution | None:

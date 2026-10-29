@@ -417,3 +417,44 @@ def test_rr_n68_python_one_compound_statement_still_qualifies():
         "if flag:\n    y = 1", "if flag:\n    y = 2", "if flag:\n    y = 3",
         "python")
     assert r is not None and r.kind == "assignment" and r.target == "y"
+
+
+# ---------------------------------------------------------------------------
+# RR-N-69: == / === are comparisons, never assignments
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n69_equality_comparison_not_assignment():
+    """RR-N-69: the assignment regex's trailing ``=`` matched the first
+    ``=`` of ``==``/``===`` — ``status == 200;`` matched with target
+    ``status``, so divergent comparison values across sides classified as
+    assignment value resolutions, licensing a one-sided merge of an
+    equality-test change through the verifiers' carve-outs (bypassing
+    both-sides preservation on assertion/comparison modifications)."""
+    assert classify_value_resolution(
+        "status == 200;", "status == 200;", "status == 404;", "c") is None
+    assert classify_value_resolution(
+        "flag === true;", "flag === true;", "flag === false;",
+        "javascript") is None
+    assert classify_value_resolution(
+        "ok == 1;", "ok == 1;", "ok == 2;", "rust") is None
+
+
+def test_rr_n69_field_target_equality_declined_too():
+    """The obj.field shape of the same defect: a member-access comparison
+    must not match either."""
+    assert classify_value_resolution(
+        "obj.field == 1;", "obj.field == 1;", "obj.field == 2;",
+        "cpp") is None
+
+
+def test_rr_n69_genuine_assignment_still_classifies():
+    """CONTROLS (green both sides): a real ``=`` still classifies — including
+    an assignment whose RHS CONTAINS ``==`` (the lookahead only rejects the
+    matched ``=`` being followed by another ``=``, never RHS content)."""
+    r = classify_value_resolution(
+        "status = 200;", "status = 200;", "status = 404;", "c")
+    assert r is not None and r.kind == "assignment" and r.target == "status"
+    r2 = classify_value_resolution(
+        "let ok = a == b;", "let ok = a == b;", "let ok = c == d;", "rust")
+    assert r2 is not None and r2.target == "ok"
