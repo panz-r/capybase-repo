@@ -18945,6 +18945,14 @@ attach_brief_advisory(prompt, _brief, _budget)
             self._gate_pass_cache = {}
         if hasattr(self, "_step_era_votes"):
             self._step_era_votes = {}
+        # RR-N-61: the RR-F-39 jury block latch is STEP-scoped like the
+        # declined-pair memo — a blocked path is a fact about ONE step's
+        # jury verdict; a later step touching the same path (e.g. after
+        # the interactive fallback resolves it) has an entirely new buffer
+        # and a fresh jury pass, and a stale latch would escalate it with
+        # the old step's frozen-code reason without a verdict.
+        if hasattr(self, "_jury_blocked_paths"):
+            self._jury_blocked_paths = set()
         if not result.units_by_path:
             # No conflicts at this stop: nothing to resolve (rare).
             self.out("no conflict units at this stop; continuing.")

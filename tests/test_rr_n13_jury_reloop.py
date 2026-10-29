@@ -207,3 +207,69 @@ def test_rr_n13_no_pre_comment_buffer_falls_back_to_current():
         pre_comment_buffer=None,
     )
     assert orch._reloop_calls[0]["buffer"] == "POST-REOPEN"
+
+
+# ---------------------------------------------------------------------------
+# RR-N-61: the latch is STEP-scoped — the next _resolve_step clears it
+# ---------------------------------------------------------------------------
+
+
+class _StepResetOrch(_FakeOrch):
+    """_FakeOrch plus just enough collaborators for the REAL
+    ``_resolve_step`` to run its head: both rescue enables off and an
+    unescalated empty-units gather, so the per-step reset block runs and
+    the method returns at the 'no conflict units' early return — git is
+    never touched."""
+
+    def __init__(self):
+        super().__init__(blocks=True, reloop_result=None)
+        self.out_lines: list[str] = []
+        self.gather_calls = 0
+
+    def _replay_planner_enabled(self):
+        return False
+
+    def _patch_map_transport_enabled(self):
+        return False
+
+    def _clear_history_caches(self):
+        pass
+
+    def _gather_step(self):
+        from capybase.orchestrator import StepResult
+        self.gather_calls += 1
+        return StepResult(step_index=self.step,
+                          escalated=False, units_by_path={})
+
+    def out(self, msg):
+        self.out_lines.append(msg)
+
+
+_StepResetOrch._resolve_step = Orchestrator.__dict__["_resolve_step"]
+
+
+def test_rr_n61_the_jury_latch_is_cleared_by_the_next_resolve_step():
+    """RR-N-61: the RR-F-39 latch stopped THIS step's staging — it must
+    not outlive the step. The next ``_resolve_step`` clears it, so a
+    later step touching the same path (e.g. after the interactive
+    fallback resolved the escalated step) faces a fresh jury pass, not
+    the old step's frozen-code escalation resurrected without a new
+    verdict."""
+    orch = _StepResetOrch()
+    out = orch._apply_jury_enforcement(
+        "f.py", "REJECTED-COMMENTS", [], [], "python", "orig",
+        [_counterexample_outcome()],
+        pre_comment_buffer="FROZEN-PRE-COMMENT",
+    )
+    assert out is None
+    assert "f.py" in orch._jury_blocked_paths  # the pre-state: latched
+
+    # The NEXT step: the real _resolve_step runs its per-step reset block
+    # and returns at the no-units early return (git untouched).
+    result = orch._resolve_step()
+    assert orch.gather_calls == 1
+    assert not result.escalated
+    assert any("no conflict units" in line for line in orch.out_lines)
+
+    # The latch did not survive the step boundary.
+    assert not getattr(orch, "_jury_blocked_paths", set())

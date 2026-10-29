@@ -681,7 +681,10 @@ def test_the_call_site_honors_the_latch_before_staging():
     import inspect
     from capybase.orchestrator import Orchestrator
     src = inspect.getsource(Orchestrator._resolve_step)
-    i_latch = src.index("_jury_blocked_paths")
+    # RR-N-61: the per-step CLEAR at the head of _resolve_step is now the
+    # method's first _jury_blocked_paths occurrence — locate the READ (the
+    # `in getattr` guard) so the ordering property stays about the read.
+    i_latch = src.index('in getattr(self, "_jury_blocked_paths"')
     i_floor = src.index("_wholesale_winner_floor", i_latch)
     i_stage = src.index("self._write_and_stage", i_latch)
     assert i_latch < i_floor < i_stage
