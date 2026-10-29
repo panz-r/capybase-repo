@@ -23531,12 +23531,16 @@ attach_brief_advisory(prompt, _brief, _budget)
         for ln in errors:
             _, lineno = _parse_cc_error_location(ln)
             if not lineno:
-                # RR-F-11: the CC regex is C/C++-only. Splice-coherence
-                # ("unbalanced braces at line N"), Rust ("file.rs:89:5:
-                # error[E0308]..."), and Python ("line N") diagnostics
-                # all returned None and the window fell to the MIDDLE of
-                # the file — the shared parse_failure_line covers all
-                # three shapes (and the structured detail forms).
+                # RR-F-11 (the CC regex was C/C++-only — splice-coherence
+                # ("unbalanced braces at line N"), Rust, and Python
+                # diagnostics all returned None and the window fell to
+                # the MIDDLE of the file). RR-N-72 generalized the
+                # location parser (any extension, the three coordinate
+                # dialects), so it now answers directly for every
+                # file-anchored shape; the shared parse_failure_line
+                # stays as the fallback for the shapes with a line
+                # number but NO location grammar — bare "line N" forms
+                # and the structured detail forms.
                 from capybase.context_builder import SharedBuilderCore
                 lineno = SharedBuilderCore.parse_failure_line(ln)
             if lineno:

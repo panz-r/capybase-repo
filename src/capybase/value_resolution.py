@@ -171,8 +171,12 @@ def _classify_python(base: str, cur: str, rep: str) -> ValueResolution | None:
     identical across all three. Any other shape, a target mismatch, or a parse
     failure → ``None`` (not a value resolution).
 
-    The base side may be a whole function/module (carrying its signature) while
-    the current/replayed sides are hunk interiors — so each side's last statement
+    Each of current/replayed must be exactly ONE top-level statement (RR-N-68,
+    the Python twin of Family-A's single-statement law): the classification
+    licenses a one-sided merge as complete, so a side carrying extra preceding
+    statements must not classify on its tail alone. Base is exempt — it may be
+    a whole function/module (carrying its signature) while the
+    current/replayed sides are hunk interiors — so each side's last statement
     is resolved via :func:`_deepest_last_stmt` before the type comparison.
     """
     mb, mc, mr = (
