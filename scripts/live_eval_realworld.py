@@ -415,6 +415,20 @@ _DETECTED_BUILD_CMD: dict[str, str] = {}
 # the classifier's prepare_failed rows carry these forward so timeout vs
 # configure-error vs env-absent stays distinguishable.
 _PREPARE_DIAG: dict[str, dict] = {}
+
+#: FU-RR45R-e / the registered prepare-phase verdict class+budget: the
+#: SOFT WALL for the unbounded S30-240 prepare chain. The doctrine stays
+#: (a hard cap at 180s/300s POISONED legit long chains — clickhouse's
+#: cold cmake >180s, php's buildconf+configure >300s); this ceiling sits
+#: 2.5-3x above every RECORDED legit chain and far below the diseased
+#: class (php-0014/0045/0094: the era's configure RE-EXEC loop, 2298s+
+#: to the case wall, model never consulted). On the wall: the prepare
+#: is killed, the S30-240 gate fallback runs the session with the
+#: per-unit syntax gate, and the row carries the loop_killed marker —
+#: the class becomes census-readable and the case is TRIED instead of
+#: dying pre-session. Env-overridable (the PASS_THRESHOLD precedent).
+_PREPARE_SOFT_WALL = int(
+    os.environ.get("CAPYBASE_PREPARE_SOFT_WALL", "900"))
 _REBASE_DIAG: dict[str, dict] = {}
 # Sprint-20 S20.2: toolchain-era preflight cache (case_id -> probe dict,
 # None when no usable gate). Populated on the first run of a case; the
@@ -1555,12 +1569,18 @@ def _post_conflict_tail(case: Case, repo: Path,
                 _phase_stamp(case.id, "prepare")
                 # S30-140: buildconf prepares join the autotools
                 # budget (php's bootstrap+configure chain).
-                # S30-240: unbounded — a configure chain takes what
-                # it takes (clickhouse's cold cmake configure exceeded
-                # 180s, php's autoreconf+configure chain exceeded 300s;
-                # a capped prepare poisoned the case's gate)
+                # S30-240: a configure chain takes what it takes
+                # (clickhouse's cold cmake configure exceeded 180s,
+                # php's autoreconf+configure chain exceeded 300s; a
+                # hard cap poisoned the case's gate) — UNBOUNDED up to
+                # the R-e SOFT WALL: the era's configure RE-EXEC loop
+                # (php-0014/0045/0094, 2298s+ to the case wall, the
+                # model never consulted) is killed at the ceiling, the
+                # gate degrades honestly (the S30-240 fallback below
+                # runs the session with the per-unit syntax gate), and
+                # the row carries loop_killed for the census.
                 proc = _run_shell_tree(prepare, cwd=str(repo),
-                                       timeout=None)
+                                       timeout=_PREPARE_SOFT_WALL)
                 prepare_ok = proc.returncode == 0
                 _phase_stamp(case.id, "prepared")
                 # S30-4b: the tail rides ALWAYS, not only on failure —
@@ -1577,12 +1597,22 @@ def _post_conflict_tail(case: Case, repo: Path,
                 }
             except Exception as _prep_exc:  # noqa: BLE001 — best-effort
                 prepare_ok = False
+                _loop_killed = isinstance(
+                    _prep_exc, subprocess.TimeoutExpired)
                 _PREPARE_DIAG[case.id] = {
                     "cmd": prepare[:200],
-                    "timed_out": isinstance(_prep_exc, subprocess.TimeoutExpired),
+                    "timed_out": _loop_killed,
+                    "loop_killed": _loop_killed,
+                    "soft_wall_s": _PREPARE_SOFT_WALL if _loop_killed
+                    else None,
                     "rc": None,
                     "stderr_tail": str(_prep_exc)[:300],
                 }
+                if _loop_killed:
+                    print(
+                        f"\n      [prepare SOFT WALL { _PREPARE_SOFT_WALL}s"
+                        f" — the configure re-exec loop class; the session"
+                        f" proceeds on the syntax-only gate]", end="")
         # If prepare failed (missing autotools macros, no compiler, etc.),
         # don't saddle the build gate with a command that can't work — it
         # would reject every resolution, even perfect ones. Fall back to
@@ -2654,6 +2684,12 @@ def _classify_case(case: "Case") -> dict:
             return rec
         if _DEP_RELAX_DIAG.get(case.id):
             rec["dep_relax"] = _DEP_RELAX_DIAG[case.id]
+        # R-e: the prepare-loop class marker rides EVERY row (the php
+        # shapes are non-C — the prepare diag's C-only consumption at
+        # the prepare_failed class would leave them invisible)
+        _prep_loop = _PREPARE_DIAG.get(case.id, {}).get("loop_killed")
+        if _prep_loop:
+            rec["prepare_loop"] = True
         if not (repo / case.path).exists():
             # the no-registry datasets (protobuf/nlohmann/zenodo/fmt
             # without a local clone) materialize without the full tree —
