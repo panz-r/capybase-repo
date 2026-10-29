@@ -376,3 +376,66 @@ def test_fu_ph15_7r_no_channel_at_all_still_fails_closed(tmp_path):
     events = [e for e, _ in orch.journal.events]
     assert "compiler_indictment_content_independent" not in events
     assert "compiler_authority_override" not in events
+
+
+# ---------------------------------------------------------------------------
+# RR3-01/02 (Round 12) — the union law extracted (_step_merged_paths) and
+# extended to EVERY merged-paths consumer: the stall path's single-file
+# arm, the frame fork, and micro-CEGIS's rollback snapshots were blind on
+# transport/rescue steps (result.units_by_path empty by design there).
+# ---------------------------------------------------------------------------
+
+def _union_stub(tmp_path, conflict_paths=(), units_state=None):
+    orch = _ci_stub(tmp_path)
+    orch._step_conflict_paths = tuple(conflict_paths)
+    if units_state is not None:
+        orch._units_by_path = units_state
+    return orch
+
+
+def test_rr3_union_law_helper_channels():
+    """The helper itself: result ∪ unit-loop state ∪ step conflict
+    paths, deduped, order-stable; empty everywhere -> []."""
+    orch = _union_stub(None)
+    assert orch._step_merged_paths(_result(("a.py",))) == ["a.py"]
+    orch._units_by_path = {"b.py": []}
+    orch._step_conflict_paths = ("a.py", "c.py")
+    assert orch._step_merged_paths(_result(("a.py",))) == [
+        "a.py", "b.py", "c.py"]
+    assert orch._step_merged_paths(_result(())) == ["b.py", "a.py", "c.py"]
+
+
+def test_rr3_stall_path_arms_on_transport_shaped_steps(tmp_path):
+    """RR3-01 leg A (fails pre-fix): _stall_attributed_path returned
+    None on a units-less result — the single-file arm (the v1.1
+    fallback: EXACTLY ONE merged path arms on it, the feasibility
+    probes are the safety) never fired on transport/rescue steps.
+    Post-fix the step's conflict path arms the fork."""
+    orch = _union_stub(tmp_path, conflict_paths=("src/vdbe.c",))
+    assert orch._stall_attributed_path(_result(())) == "src/vdbe.c"
+
+
+def test_rr3_stall_path_multi_channel_conflict_path_declines(tmp_path):
+    """CONTROL: two channels naming DIFFERENT paths stays multi-file —
+    the fork requires exactly-one to arm without a positive
+    attribution (today's decline, unchanged)."""
+    orch = _union_stub(tmp_path, conflict_paths=("a.c", "b.c"))
+    orch._last_gate_new_diagnostics = None
+    orch._last_attributed_merge_errors = []
+    assert orch._stall_attributed_path(_result(())) is None
+
+
+def test_rr3_every_merged_paths_consumer_reads_the_union():
+    """WIRING (the F-01/F-24 getsource precedent): the stall path,
+    the frame fork, micro-CEGIS, the attribution, and the waiver all
+    source merged paths through _step_merged_paths — and the three
+    RR3 sites no longer carry a bare result-channel read."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    for name in ("_stall_attributed_path", "_try_stall_frame_fork",
+                 "_try_micro_cegis", "_attribute_gate_errors",
+                 "_indictment_content_independent"):
+        src = inspect.getsource(getattr(Orchestrator, name))
+        assert "_step_merged_paths(result)" in src, name
+        assert 'list(getattr(result, "units_by_path", {}) or {})' \
+            not in src, f"{name} still reads the bare result channel"

@@ -1321,6 +1321,7 @@ def test_rr_n72_stall_attribution_resolves_rust_multi_file():
 
     class _FakeOrch:
         _micro_path_for_stem = Orchestrator._micro_path_for_stem
+        _step_merged_paths = Orchestrator._step_merged_paths
         _last_gate_new_diagnostics = [
             "src/lib.rs:42:15: error[E0425]: cannot find value `cfg`",
             "src/lib.rs:57:9: error[E0412]: cannot find type `Wrapper`",

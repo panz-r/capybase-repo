@@ -23416,23 +23416,11 @@ attach_brief_advisory(prompt, _brief, _budget)
             if not attributed_norm or not cmd:
                 return False
             # FU-PH15-1b's union law (live, the sqlite-0117 validation
-            # run): the StepResult at this gate can carry an EMPTY
-            # units_by_path — the rescue/transport arms return fresh
-            # StepResults and a transport-resolved step never runs the
-            # unit loop — so reading that channel alone declined the
-            # waiver in microseconds (twice in one session: 266µs and
-            # 141µs between the gate and indictment journal lines — no
-            # side probe ever ran) while the ATTRIBUTION one function up
-            # mapped the same errors through the step's conflict paths
-            # and indicted. Source the merged paths the same way:
-            # result ∪ self._units_by_path ∪ self._step_conflict_paths.
-            merged_paths = list(
-                getattr(result, "units_by_path", {}) or {})
-            for _src in (getattr(self, "_units_by_path", None) or {},
-                         getattr(self, "_step_conflict_paths", None) or ()):
-                for _p in (_src if isinstance(_src, dict) else _src):
-                    if _p not in merged_paths:
-                        merged_paths.append(_p)
+            # run): reading the result channel alone declined this
+            # waiver in microseconds on transport-shaped steps while
+            # the attribution mapped the same errors — the union law
+            # lives in _step_merged_paths.
+            merged_paths = self._step_merged_paths(result)
             if not merged_paths:
                 return False
             from pathlib import Path as _Path
@@ -23471,6 +23459,27 @@ attach_brief_advisory(prompt, _brief, _budget)
         except Exception:  # noqa: BLE001 — fail closed: today's indictment
             return False
 
+    def _step_merged_paths(self, result) -> list:
+        """FU-PH15-1b's union law, extracted (RR3-01/02): the merged
+        paths of the CURRENT step through every channel — the
+        StepResult's ``units_by_path`` (the gather path), the unit
+        loop's accumulation (``self._units_by_path``), and the step's
+        conflict paths captured at step start
+        (``self._step_conflict_paths`` — the path-agnostic source
+        that survives the rescue/transport arms, whose fresh
+        StepResults carry no units). Any site that needs "which
+        files did this step merge" reads THIS, never the result
+        channel alone (the attribution and the waiver learned this
+        law the hard way; RR3-01/02 extend it to the stall path,
+        the frame fork, and micro-CEGIS)."""
+        merged = list(getattr(result, "units_by_path", {}) or {})
+        for _src in (getattr(self, "_units_by_path", None) or {},
+                     getattr(self, "_step_conflict_paths", None) or ()):
+            for _p in (_src if isinstance(_src, dict) else _src):
+                if _p not in merged:
+                    merged.append(_p)
+        return merged
+
     def _stall_attributed_path(self, result):
         """The SINGLE merged file the failed gate's errors attribute to.
 
@@ -23485,7 +23494,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         -> decline). Multi-file or unattributable -> None.
         """
         try:
-            merged_paths = list(getattr(result, "units_by_path", {}) or {})
+            merged_paths = self._step_merged_paths(result)
             if not merged_paths:
                 return None
             if len(merged_paths) == 1:
@@ -23909,7 +23918,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         rep_text = sides.get("replayed") or ""
         if not cur_text.strip() or not rep_text.strip():
             return _decline("declined_empty_side", path)
-        merged_paths = list(getattr(result, "units_by_path", {}) or {})
+        merged_paths = self._step_merged_paths(result)
         file_p = Path(self.git.repo) / path
         try:
             snapshot = file_p.read_text(encoding="utf-8",
@@ -24255,7 +24264,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             return False
         self.journal.emit(
             "micro_cegis_started", {"errors": errors}, step_index=self.step)
-        merged_paths = list(getattr(result, "units_by_path", {}) or {})
+        merged_paths = self._step_merged_paths(result)
         self._micro_patched_paths: list[str] = []
         # RR-F-04: the entry snapshots — a stage whose re-gate fails (or
         # raises mid-mutation) leaves UN-SHIPPED edits on disk; the next
@@ -37818,22 +37827,13 @@ attach_brief_advisory(prompt, _brief, _window)
             _is_cc_werror_warning,
             _parse_cc_error_location,
         )
-        _merged_paths = list(getattr(result, "units_by_path", {}) or {})
-        # FU-PH15-1b (the PH15R3/R4 live diagnoses): the StepResult that
-        # reaches this gate can carry an EMPTY units_by_path — the
-        # rescue arms of _resolve_step return fresh StepResult objects —
-        # and a step resolved by the REPLAY-PLAN TRANSPORT never runs
-        # the unit loop at all, so self._units_by_path is empty too (the
-        # live shape: owner `vdbe` declined nine times on an empty map).
-        # The step's CONFLICT PATHS (captured at step start) are the
-        # path-agnostic source; union all three (a stale prior-step
-        # entry only ever attributes an error naming that file — still a
-        # merge-site error).
-        for _src in (getattr(self, "_units_by_path", None) or {},
-                     getattr(self, "_step_conflict_paths", None) or ()):
-            for _p in (_src if isinstance(_src, dict) else _src):
-                if _p not in _merged_paths:
-                    _merged_paths.append(_p)
+        # FU-PH15-1b (the PH15R3/R4 live diagnoses): the StepResult
+        # at this gate can carry an EMPTY units_by_path — the
+        # rescue/transport arms return fresh StepResults and a
+        # transport-resolved step never runs the unit loop; the
+        # union law lives in _step_merged_paths (RR3-01/02
+        # extended it to every merged-paths consumer).
+        _merged_paths = self._step_merged_paths(result)
         _merged_by_stem = {Path(p).stem: p for p in _merged_paths}
         _merged_stems = set(_merged_by_stem)
         attributed: list[str] = []

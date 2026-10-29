@@ -71,6 +71,7 @@ class _FakeOrch:
     _STALL_FRAME_CURRENT = Orchestrator._STALL_FRAME_CURRENT
     _STALL_FRAME_REPLAYED = Orchestrator._STALL_FRAME_REPLAYED
     _subject_note = staticmethod(Orchestrator._subject_note)
+    _step_merged_paths = Orchestrator._step_merged_paths
     # the multi-probe seam: records consultation; None = declined
     def _stall_multi_frame_probe(self, result, path, single_probes,
                                   entry_errors=()):

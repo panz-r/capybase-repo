@@ -56,6 +56,7 @@ class _Git:
 
 class _FakeOrch:
     step = 1
+    _step_merged_paths = Orchestrator._step_merged_paths
 
     def __init__(self, repo: Path) -> None:
         self.journal = _Journal()
