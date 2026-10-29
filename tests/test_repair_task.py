@@ -256,6 +256,37 @@ def test_rr_n51_multiline_delete_stale_call():
     assert "HasDefaultDatabase" not in app.new_text
 
 
+def test_rr_n73_multiline_call_plan_verifies_clean():
+    """RR-N-73 witness (dispositioned ALREADY-FIXED by RR-N-51; the
+    report quotes the pre-RR-N-51 per-line scan — git show 16f5b2d^
+    carries 'if tt.old_call in ln]' verbatim). RR-N-51's pins freeze
+    the apply-level coordinate law; this closes the loop at the seat
+    where the report's rejection actually fires — verify_plan: a
+    multi-line UPDATE_CALL plan must carry NO 'declares no changed
+    lines' reason (pre-RR-N-51 the empty tuple died exactly there,
+    unconditionally declining every multi-line call repair)."""
+    from capybase.cluster_repair import build_repair_plan, verify_plan
+    import json as _json
+    cluster, g, _, texts, _ = _duckdb()
+    texts["caller.py"] = (
+        "def f():\n"
+        "    m.HasDefaultDatabase(\n        arg1,\n    )\n"
+    )
+    old = "m.HasDefaultDatabase(\n        arg1,\n    )"
+    new = "m.GetDefaultDatabase(\n        arg1,\n    )"
+    tt = parse_transform_response(_json.dumps(
+        {"kind": "UPDATE_CALL", "file": "caller.py",
+         "old_call": old, "new_call": new}))
+    app, reason = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, reason
+    plan = build_repair_plan(
+        [app], origin="probe", scope=("caller.py", "manager.py"),
+        expected_effect="the renamed call applied")
+    reasons = verify_plan(plan, texts, [], max_changed_lines=12)
+    assert not any("declares no changed lines" in r for r in reasons), reasons
+    assert reasons == [], reasons
+
+
 def test_outside_cluster_file_rejected():
     cluster, g, _, texts, _ = _duckdb()
     tt = parse_transform_response(
