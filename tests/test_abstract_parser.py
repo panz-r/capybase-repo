@@ -5239,3 +5239,29 @@ def test_rr_n18_nonclean_modify_delete_keeps_survivor_and_direction():
     out_r = _render_import_surface(_fake_diff(sd._CHANGE_KIND_DELETED_RIGHT))
     assert "REPLAYED removes sys" in out_r and "CURRENT removes" not in out_r
     assert "sys" in out_r
+
+
+def test_rr_n71_clean_deletion_with_add_no_union_suffix_no_resurrection():
+    """RR-N-71 witness (dispositioned ALREADY-FIXED by RR-N-18; the report
+    quotes pre-RR-N-18 code — git show cd20592^ matches its excerpts
+    verbatim: DELETED_LEFT -> rep_drops, no CLEAN branches, no CLEAN skip
+    among survivors). The RR-N-18 pins cover the mirrors and the non-clean
+    direction; this pins the one edge they leave open — a CLEAN deletion
+    alongside a genuine add. Pre-RR-N-18 the CLEAN kind matched no branch,
+    so the drop lists stayed EMPTY and the 'union them (imports are
+    additive...)' suffix rendered BESIDE the deleted import resurrected in
+    the survivors line — a double command to keep everything. Post-fix the
+    removal line renders, the suffix is suppressed (a remove exists — the
+    union rule does not apply), and the survivor line carries the add and
+    the keeper but never the cleanly deleted import."""
+    base = "import os\nimport sys\n"
+    left = "import os\n"                              # CURRENT deletes sys cleanly
+    right = "import os\nimport sys\nimport json\n"    # REPLAYED keeps sys, adds json
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    ctx = sc.render_structural_context(diff)
+    assert "CURRENT removes sys" in ctx, ctx
+    assert "union them" not in ctx, ctx
+    merged = [ln for ln in ctx.split("\n") if "merged imports" in ln]
+    assert merged, ctx
+    assert "sys" not in merged[0], ctx      # never resurrected
+    assert "json" in merged[0] and "os" in merged[0], ctx
