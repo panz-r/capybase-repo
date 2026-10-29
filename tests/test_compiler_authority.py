@@ -168,3 +168,140 @@ def test_required_gate_still_fails_normally():
     assert ok is False
     # no attribution, no override event — the required path is unchanged
     assert orch._last_tests_compiler_indictment is False
+
+
+# ---------------------------------------------------------------------------
+# FU-PH15-7 — the content-independence discount. The sqlite-0117 shape:
+# the byte-perfect buffer's gate failure attributes by the span rule, but
+# the error is UNAVOIDABLE content — the pristine sides' builds produce it
+# too. An error the sides also produce never indicts the merge; the
+# failure rides the advisory path (the session completes; the census row
+# separates resolver from environment by the escalated flag).
+# ---------------------------------------------------------------------------
+
+def _ci_attach(orch, run, side_outputs, sides, merged_bytes, path):
+    """The full fake: the merged gate fails with attributed errors, the
+    pristine side texts exist, and each side leg's gate run returns its
+    queued output (current leg first, replayed second)."""
+    import pathlib
+    _attach(orch, run)
+    repo = pathlib.Path(orch.git.repo)
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / path).write_bytes(merged_bytes)
+    calls = {"n": 0}
+
+    def _raw(cmd):
+        out = side_outputs[min(calls["n"], len(side_outputs) - 1)]
+        calls["n"] += 1
+        return False, out
+
+    orch._run_raw_test = _raw
+    orch._stall_stage_sides = lambda p: sides
+    return orch, calls
+
+
+def _ci_stub(tmp_path):
+    orch = _StubOrch(tests_required=False)
+    orch.git = SimpleNamespace(repo=str(tmp_path))
+    return orch
+
+
+_ERA_ERR = ("src/vdbe.c:753:6: error: 'iMeta' undeclared here "
+            "(not in a function)")
+
+
+def test_fu_ph15_7_content_independent_indictment_waived(tmp_path):
+    """THE victim: the attributed error (normalized — locations stripped)
+    appears in BOTH side legs' outputs at DIFFERENT line numbers — the
+    gate measured the environment, not the merge. The indictment is
+    waived: the flag stays False, the waiver event journals, no override
+    event fires, and the gate still failed (the advisory path decides)."""
+    orch = _ci_stub(tmp_path)
+    run = _run(
+        "make[1]: Entering directory\n"
+        f"{_ERA_ERR}\n"
+        "make[1]: *** [Makefile:9: src/vdbe.lo] Error 1\n")
+    # the SAME error at different locations on each side (the era class
+    # shifts lines between texts — the normalization is load-bearing)
+    side_cur = "src/vdbe.c:640:2: error: 'iMeta' undeclared here (not in a function)\n"
+    side_rep = "src/vdbe.c:801:9: error: 'iMeta' undeclared here (not in a function)\n"
+    orch, calls = _ci_attach(
+        orch, run, [side_cur, side_rep],
+        {"current": "int vdbe_old;\n", "replayed": "int vdbe_new;\n"},
+        b"int vdbe_merged;\n", "src/vdbe.c")
+    ok = orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
+    assert ok is False                     # the gate still failed
+    assert orch._last_tests_compiler_indictment is False   # ...but waived
+    events = [e for e, _ in orch.journal.events]
+    assert "compiler_indictment_content_independent" in events
+    assert "compiler_authority_override" not in events
+    assert calls["n"] == 2                 # both side legs ran
+
+
+def test_fu_ph15_7_side_specific_error_still_indicts(tmp_path):
+    """CONTROL: the sides build clean (or fail differently) — the
+    attributed error is merge-specific; today's indictment fires with the
+    fakes PRESENT (they must not accidentally waive)."""
+    orch = _ci_stub(tmp_path)
+    run = _run(f"{_ERA_ERR}\n")
+    orch, _ = _ci_attach(
+        orch, run, ["all good\n", "make: *** [Makefile:1: all] Error 2\n"],
+        {"current": "int a;\n", "replayed": "int b;\n"},
+        b"int c;\n", "src/vdbe.c")
+    orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
+    assert orch._last_tests_compiler_indictment is True
+    events = [e for e, _ in orch.journal.events]
+    assert "compiler_authority_override" in events
+    assert "compiler_indictment_content_independent" not in events
+
+
+def test_fu_ph15_7_partial_sharing_still_indicts(tmp_path):
+    """TOTAL sharing only (the FU-PH15-2 law): one attributed error is
+    side-shared, the other is merge-specific — the indictment stands."""
+    orch = _ci_stub(tmp_path)
+    run = _run(
+        f"{_ERA_ERR}\n"
+        "src/vdbe.c:99:1: error: 'DroppedByMerge' undeclared here\n")
+    shared = "src/vdbe.c:640:2: error: 'iMeta' undeclared here (not in a function)\n"
+    orch, _ = _ci_attach(
+        orch, run, [shared, shared],
+        {"current": "int a;\n", "replayed": "int b;\n"},
+        b"int c;\n", "src/vdbe.c")
+    orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
+    assert orch._last_tests_compiler_indictment is True
+
+
+def test_fu_ph15_7_broken_side_leg_fails_closed(tmp_path):
+    """A missing side text proves nothing — today's indictment (the
+    FU-PH15-2 broken-leg law, fail-closed)."""
+    orch = _ci_stub(tmp_path)
+    run = _run(f"{_ERA_ERR}\n")
+    _attach(orch, run)
+    # no _stall_stage_sides fake, no real git sides on the stub — the
+    # probe must fail closed, never crash the gate
+    orch._stall_stage_sides = lambda p: None
+    orch._run_raw_test = lambda cmd: (_ for _ in ()).throw(
+        AssertionError("a broken side leg must not run the gate"))
+    orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
+    assert orch._last_tests_compiler_indictment is True
+    events = [e for e, _ in orch.journal.events]
+    assert "compiler_authority_override" in events
+
+
+def test_fu_ph15_7_worktree_restored_after_probe(tmp_path):
+    """The probe's write-run-restore discipline: the merged worktree
+    bytes are byte-exact after the side legs ran (the frame-probe
+    doctrine; the finally restores even when a leg declines mid-way)."""
+    orch = _ci_stub(tmp_path)
+    run = _run(f"{_ERA_ERR}\n")
+    import pathlib
+    merged = b"int vdbe_merged;\nint second;\n"
+    # the SECOND leg's side text is empty — the probe returns False
+    # mid-way through the finally path
+    orch, _ = _ci_attach(
+        orch, run, ["out\n", "out2\n"],
+        {"current": "int side_cur;\n", "replayed": ""},
+        merged, "src/vdbe.c")
+    orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
+    assert orch._last_tests_compiler_indictment is True   # fail-closed
+    assert (pathlib.Path(str(tmp_path)) / "src/vdbe.c").read_bytes() == merged

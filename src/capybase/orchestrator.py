@@ -23255,6 +23255,91 @@ attach_brief_advisory(prompt, _brief, _budget)
         except Exception:  # noqa: BLE001 — unreadable refs decline
             return None
 
+    def _indictment_content_independent(self, cmd, result,
+                                        attributed: list[str]) -> bool:
+        """FU-PH15-7: is the attributed-error indictment CONTENT-independent?
+
+        The sqlite-0117 shape: the merged buffer is byte-perfect (sim 1.0),
+        but the tree's era class fails the gate, and an era error inside the
+        merged file's section attributes by the span rule — correctly
+        "derives from this content", but UNAVOIDABLE content: the pristine
+        sides carry it too. FU-PH15-2's sides-comparison (the harness's
+        ``_oracle_probe_cause``), moved in-session: rebuild both pristine
+        sides (every merged file at its side text, via
+        :meth:`_stall_stage_sides`) through the same gate command; when
+        EVERY attributed error line (locations stripped — the same semantic
+        error lands on different lines for different texts of the file)
+        also appears in a side's build output, the gate measured the
+        environment, not the merge — the caller waives the indictment and
+        the failure rides the advisory path exactly like an unattributable
+        one (the session completes instead of escalating; the census row
+        separates resolver failures from environment failures by the
+        escalated flag).
+
+        Fail-closed everywhere: no normalized attributed lines, no gate
+        command, no merged paths, a missing/unreadable side text, a side
+        leg that cannot run (any exception — a fresh timeout included),
+        or ANY side-specific error keeps today's indictment. TOTAL sharing
+        only. Cost-bounded: two extra builds, only ever on the indictment
+        path (the session is about to escalate anyway), each leg inside
+        ``_run_raw_test``'s 120s timeout; the merged worktree texts are
+        restored byte-exact after every run.
+        """
+        try:
+            import re as _re_ci
+
+            def _norm_err_lines(lines) -> set:
+                # FU-PH15-2's normalization, verbatim: key on
+                # ``file: error: message`` — strip ``:line:col: ``.
+                return {
+                    _re_ci.sub(r":\d+:\d+: ", ": ", ln).strip()
+                    for ln in lines
+                    if " error:" in ln or ln.startswith("error:")
+                }
+
+            attributed_norm = _norm_err_lines(attributed)
+            if not attributed_norm or not cmd:
+                return False
+            merged_paths = list(
+                getattr(result, "units_by_path", {}) or {})
+            if not merged_paths:
+                return False
+            from pathlib import Path as _Path
+            repo = _Path(self.git.repo)
+            # Snapshot the merged worktree texts; restore after the probe.
+            snap: dict[str, "bytes | None"] = {}
+            for p in merged_paths:
+                f = repo / p
+                snap[p] = f.read_bytes() if f.exists() else None
+            side_errs: set = set()
+            try:
+                sides_by_path = {
+                    p: self._stall_stage_sides(p) for p in merged_paths}
+                for side in ("current", "replayed"):
+                    texts: dict[str, str] = {}
+                    for p in merged_paths:
+                        sides = sides_by_path.get(p)
+                        text = (sides or {}).get(side) or ""
+                        if not text.strip():
+                            # a broken side leg proves nothing — today's
+                            # indictment stands (the FU-PH15-2 law)
+                            return False
+                        texts[p] = text
+                    for p, text in texts.items():
+                        (repo / p).write_text(text, encoding="utf-8")
+                    _ok, out = self._run_raw_test(cmd)
+                    side_errs |= _norm_err_lines((out or "").splitlines())
+            finally:
+                for p, blob in snap.items():
+                    f = repo / p
+                    if blob is None:
+                        f.unlink(missing_ok=True)
+                    else:
+                        f.write_bytes(blob)
+            return attributed_norm <= side_errs
+        except Exception:  # noqa: BLE001 — fail closed: today's indictment
+            return False
+
     def _stall_attributed_path(self, result):
         """The SINGLE merged file the failed gate's errors attribute to.
 
@@ -37934,26 +38019,51 @@ attach_brief_advisory(prompt, _brief, _window)
                 step_index=self.step,
             )
         if _attributed:
-            self._last_tests_compiler_indictment = True
-            # Sprint-20 S20.6: stash the indictment context so the run
-            # loop's micro-CEGIS rung (before the compiler-authority
-            # escalate) can repair from the SAME attributed errors.
-            self._last_gate_cmd = cmd
-            self._last_attributed_merge_errors = list(_attributed)
-            self.journal.emit(
-                "compiler_authority_override",
-                {"label": label, "command": cmd,
-                 "attributed_merge_errors": _attributed,
-                 "tests_required": bool(getattr(
-                     self.config.tests, "required", False))},
-                step_index=self.step,
-            )
-            self.out(
-                "  " + self._warn(
-                    f"! {label} build failed with errors attributed to merged "
-                    f"file(s) — escalating (compiler authority)"
+            # FU-PH15-7: the CONTENT-INDEPENDENCE DISCOUNT. An error the
+            # PRISTINE SIDES' builds also produce never indicts the merge —
+            # the era/environment class (sqlite-0117's byte-perfect buffer
+            # failed the gate on preupdate-hook era errors the replayed
+            # side's own build fails with). The waiver is fail-closed: any
+            # side-specific error, a broken side leg, or an undecidable
+            # probe keeps the indictment below unchanged.
+            if self._indictment_content_independent(cmd, result, _attributed):
+                self.journal.emit(
+                    "compiler_indictment_content_independent",
+                    {"label": label, "command": cmd,
+                     "attributed_merge_errors": _attributed,
+                     "tests_required": bool(getattr(
+                         self.config.tests, "required", False))},
+                    step_index=self.step,
                 )
-            )
+                self.out(
+                    "  " + self._warn(
+                        f"! {label} build errors attributed to merged "
+                        f"file(s) but reproduced by the pristine sides' "
+                        f"builds — environment, not the merge (indictment "
+                        f"waived)"
+                    )
+                )
+            else:
+                self._last_tests_compiler_indictment = True
+                # Sprint-20 S20.6: stash the indictment context so the run
+                # loop's micro-CEGIS rung (before the compiler-authority
+                # escalate) can repair from the SAME attributed errors.
+                self._last_gate_cmd = cmd
+                self._last_attributed_merge_errors = list(_attributed)
+                self.journal.emit(
+                    "compiler_authority_override",
+                    {"label": label, "command": cmd,
+                     "attributed_merge_errors": _attributed,
+                     "tests_required": bool(getattr(
+                         self.config.tests, "required", False))},
+                    step_index=self.step,
+                )
+                self.out(
+                    "  " + self._warn(
+                        f"! {label} build failed with errors attributed to "
+                        f"merged file(s) — escalating (compiler authority)"
+                    )
+                )
         result.tests_passed = run.passed
         # Stash the parsed verdict for the accept report (the report is written
         # after this call returns, in run()'s loop, and needs the human-readable
