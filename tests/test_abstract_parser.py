@@ -1742,6 +1742,62 @@ def test_rename_one_sided_other_keeps_original():
     assert renamed == [], "one-sided rename where original is kept must NOT pair"
 
 
+def test_rr_n74_one_sided_rename_with_other_side_edit_consolidates():
+    """RR-N-74: left renames foo->bar (body kept) while right MODIFIES foo
+    under the original name. The rename pairing fired (a modified keeper is a
+    genuine candidate — only the CLEAN keeper is excluded), but the stale
+    deleted_left alignment for the consumed base LEAKED (the drop guard
+    required both sides absent), and the RENAMED entry dropped right's
+    modification (other_match searched for the NEW name only). Result: TWO
+    alignments for one base entity and required_units demanding BOTH names
+    (probe pre-fix: ['foo', 'bar']) — the prompt ordering duplicate symbol
+    generation and never synthesizing right's edits into the renamed unit.
+    Post-fix: ONE RENAMED entry carrying both sides; only 'bar' required."""
+    base = "def foo():\n    return 1\n    return 2\n"
+    left = "def bar():\n    return 1\n    return 2\n"
+    right = "def foo():\n    return 1\n    return 9\n"   # modified keeper
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    # exactly ONE alignment for the base entity
+    foo_based = [a for a in diff.aligned
+                 if a.base is not None and a.base.name == "foo"]
+    assert len(foo_based) == 1, (
+        f"stale deletion leaked beside the rename: "
+        f"{[(a.change_kind, a.name) for a in diff.aligned]}")
+    entry = foo_based[0]
+    assert entry.change_kind == sd._CHANGE_KIND_RENAMED
+    assert entry.left is not None and entry.left.name == "bar"
+    assert entry.right is not None and entry.right.name == "foo"  # the keeper rides
+    # required_units demands ONLY the new name (pre-fix: 'foo' too)
+    assert diff.required_units == ["bar"], diff.required_units
+    ctx = sc.render_structural_context(diff)
+    req = [ln for ln in ctx.split("\n") if ln.startswith("Required")]
+    assert req and req[0].endswith("bar"), req
+
+
+def test_rr_n74_mirror_rename_carries_keeper_and_new_name():
+    """The mirror: RIGHT renames foo->bar while left modifies foo. The
+    RENAMED entry carries left's modification (left=foo_modified), and —
+    the name companion — the entry names the RENAMING side's new name even
+    though the left-first display preference would pick the keeper's OLD
+    name (which would demand the stale symbol in required_units: the same
+    duplicate-symbol harm one mirror over)."""
+    base = "def foo():\n    return 1\n    return 2\n"
+    left = "def foo():\n    return 1\n    return 9\n"    # modified keeper
+    right = "def bar():\n    return 1\n    return 2\n"  # renames
+    diff = sd.compute_structural_diff_3way(base, left, right, language="python")
+    foo_based = [a for a in diff.aligned
+                 if a.base is not None and a.base.name == "foo"]
+    assert len(foo_based) == 1, (
+        f"stale deletion leaked beside the rename: "
+        f"{[(a.change_kind, a.name) for a in diff.aligned]}")
+    entry = foo_based[0]
+    assert entry.change_kind == sd._CHANGE_KIND_RENAMED
+    assert entry.left is not None and entry.left.name == "foo"
+    assert entry.right is not None and entry.right.name == "bar"
+    assert entry.name == "bar"          # the renaming side's name wins
+    assert diff.required_units == ["bar"], diff.required_units
+
+
 def test_rename_plus_body_edit_does_not_pair():
     """A rename with a heavy body edit won't pair (the fingerprint differs) — it
     stays added+deleted, which is safe. Conservative guard."""

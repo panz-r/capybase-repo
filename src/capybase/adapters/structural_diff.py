@@ -48,6 +48,16 @@ class AlignedUnit:
     @property
     def name(self) -> str:
         """The best available name for this aligned unit (for display)."""
+        # RR-N-74: a RENAMED entry names the RENAMING side's unit — the
+        # side whose name differs from base. The keeper side may carry the
+        # base's OLD name (it kept and modified the unit under the original
+        # name), and the left-first preference would shadow the new name
+        # with it — demanding the stale symbol in required_units (the same
+        # duplicate-symbol harm the leak fix removes, one mirror over).
+        if self.change_kind == _CHANGE_KIND_RENAMED and self.base is not None:
+            for u in (self.left, self.right):
+                if u is not None and u.name and u.name != self.base.name:
+                    return u.name
         for u in (self.left, self.right, self.base):
             if u is not None and u.name:
                 return u.name
@@ -570,17 +580,26 @@ def _detect_renames(
         # added_both_conflict classification the identity pass already produced.
         if other_match is not None and _bodies_differ(side_unit, other_match, lang=lang):
             return
-        # Build the RENAMED entry.
+        # Build the RENAMED entry. RR-N-74: when the other side did NOT add
+        # the new identity, attach its base counterpart (the unit kept under
+        # the ORIGINAL name — typically the keeper's modification) — the
+        # one-sided rename's other-side edits ride in the SAME alignment
+        # instead of being stranded in a stale deletion entry that the drop
+        # pass removes below.
         if side == "left":
+            other_unit = other_match or next(
+                (u for u in right_units
+                 if u.identity == base_match.identity), None)
             new_entries.append(AlignedUnit(
-                base=base_match, left=side_unit, right=other_match,
+                base=base_match, left=side_unit, right=other_unit,
                 change_kind=_CHANGE_KIND_RENAMED,
             ))
         else:
+            other_unit = other_match or next(
+                (u for u in left_units
+                 if u.identity == base_match.identity), None)
             new_entries.append(AlignedUnit(
-                base=base_match,
-                left=next((u for u in left_units if u.identity == side_unit.identity), None),
-                right=side_unit,
+                base=base_match, left=other_unit, right=side_unit,
                 change_kind=_CHANGE_KIND_RENAMED,
             ))
         consumed_base_ids.add(base_match.identity)
@@ -618,11 +637,15 @@ def _detect_renames(
             indices_to_drop.add(idx)
         elif a.right is not None and a.base is None and a.right.identity in consumed_side_ids:
             indices_to_drop.add(idx)
-        # Drop the deleted_both entry for a consumed base unit.
-        elif (
-            a.base is not None and a.left is None and a.right is None
-            and a.base.identity in consumed_base_ids
-        ):
+        # Drop the stale deletion entry for a consumed base unit — ANY
+        # deletion shape, not just deleted_both (RR-N-74): the old guard
+        # required both sides absent, so a one-sided rename whose other
+        # side KEPT+MODIFIED the base (deleted_left / deleted_right, the
+        # keeper populated) leaked its stale entry — two alignments for one
+        # base entity, and required_units demanded BOTH the old and the
+        # new name (duplicate symbol generation). The RENAMED entry built
+        # above carries the keeper, so nothing is lost.
+        elif a.base is not None and a.base.identity in consumed_base_ids:
             indices_to_drop.add(idx)
     # Rebuild aligned without the stale entries, then append the renames.
     aligned[:] = [a for idx, a in enumerate(aligned) if idx not in indices_to_drop]
