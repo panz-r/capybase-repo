@@ -230,6 +230,24 @@ def test_margin_guard_abstains_only():
     assert boundary_margin_ok({"A": 0.52, "B": 0.48}) is False
 
 
+def test_margin_guard_certifies_the_choice_not_the_leader():
+    """RR-N-63: with the choice measured, the CHOSEN key must hold the
+    top — the leader's margin may never certify a trailing choice (the
+    old guard swapped to CANDIDATE_B on CANDIDATE_A's 0.40 lead)."""
+    probs = {"CANDIDATE_A": 0.65, "CANDIDATE_B": 0.25,
+             "NONE_OF_THE_ABOVE": 0.10}
+    # the victim: the chosen option trails the reported argmax
+    assert boundary_margin_ok(probs, chosen_key="CANDIDATE_B") is False
+    # the choice holding the top with the same margin: passes
+    assert boundary_margin_ok(probs, chosen_key="CANDIDATE_A") is True
+    # the margin still applies to the chosen top itself
+    assert boundary_margin_ok({"A": 0.52, "B": 0.48},
+                              chosen_key="A") is False
+    # an UNMEASURED choice (no entry) is the None-contract's state:
+    # confidence can only abstain, and unmeasured confidence cannot
+    assert boundary_margin_ok(probs, chosen_key="CANDIDATE_Z") is True
+
+
 # ---------------------------------------------------------------------------
 # Seat B routing (THE LAW: the gate may only demote the three soft
 # heuristics — everything else keeps risk.decide's decision exactly)
@@ -563,6 +581,32 @@ def test_seata_fail_open_shapes_keep_the_survivor():
         fake, _Unit(), _Cand(CURRENT_FN, "plain_llm", "second"),
         _Validation()) is None
     assert fake.journal.events[-1][1]["outcome"] == "kept_default_same"
+
+
+def test_seata_never_swaps_to_a_choice_that_trails_its_own_probabilities():
+    """RR-N-63 wiring: the model's CHOICE is what the margin must
+    certify. Pre-fix, a sampled choice of CANDIDATE_B under
+    probabilities {A: 0.65, B: 0.25, NONE: 0.10} passed the guard on
+    A's 0.40 lead and the swap FIRED ('selected') — the leader's
+    confidence authorizing the trailer. Post-fix: kept_default_margin."""
+    fake, _client = _fake_with_client(_outcome(
+        "CANDIDATE_B",
+        probabilities={"CANDIDATE_A": 0.65, "CANDIDATE_B": 0.25,
+                       "NONE_OF_THE_ABOVE": 0.10}))
+    fake._unit_validated_registry = _records()
+    survivor = _Cand(REPLAYED_FN, "shattered_repair", "mutant")
+    out = Orchestrator._cap_boundary_select(
+        fake, _Unit(), survivor, _Validation())
+    assert out is None
+    name, payload = fake.journal.events[-1]
+    assert name == "cap_boundary_select"
+    assert payload["outcome"] == "kept_default_margin"
+    # RR-N-63-REVIEW: the decline legs are census-visible — the chosen
+    # 0.25 under the 0.65 top names the TRAILING leg (a thin-margin
+    # decline would show chosen_prob == top_prob, an unmeasured choice
+    # chosen_prob None).
+    assert payload["chosen_prob"] == 0.25
+    assert payload["top_prob"] == 0.65
 
 
 def test_the_polars_fixture_shapes_are_registered():

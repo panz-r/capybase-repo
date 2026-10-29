@@ -10159,7 +10159,8 @@ class Orchestrator:
         full texts as bounded digests — and swaps the boundary accept
         to the chosen candidate (its OWN passing validation rides with
         it). NONE / INSUFFICIENT / error / a top-two probability margin
-        under 0.10 keeps today's survivor. The accept stack behind the
+        under 0.10 / a choice that does not HOLD the measured top
+        (RR-N-63) keeps today's survivor. The accept stack behind the
         boundary keeps every authority. ``seat`` rides the JOURNAL only
         ("boundary" | "exhaustion") — the wire body is identical.
         """
@@ -10237,8 +10238,15 @@ class Orchestrator:
                 or not chosen_key):
             _emit("kept_default")
             return None
-        if not boundary_margin_ok(probabilities):
-            _emit("kept_default_margin")
+        if not boundary_margin_ok(probabilities, chosen_key=chosen_key):
+            # RR-N-63-REVIEW: the decline legs are semantically distinct
+            # (a thin top-two margin vs. a choice TRAILING its own
+            # distribution) — carry the facts a census needs to tell
+            # them apart; probabilities is non-empty on this path (the
+            # empty/None shape passes the guard above).
+            _emit("kept_default_margin", {
+                "top_prob": max(probabilities.values()),
+                "chosen_prob": probabilities.get(chosen_key)})
             return None
         rec = (key_map or {}).get(chosen_key)
         if rec is None:

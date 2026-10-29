@@ -79,9 +79,10 @@ SIDE_DIGEST_CHARS = 1200
 CANDIDATE_DIGEST_CHARS = 800
 CANDIDATE_CAP = 4
 
-#: Seat A's probability margin: the top choice must beat the second
-#: by this much when probabilities are present, else abstain (the
-#: confidence-is-never-authority law's abstention-only use).
+#: Seat A's probability margin: when probabilities measure the choice,
+#: the CHOSEN option must hold the top probability and beat the second
+#: by this much, else abstain (the confidence-is-never-authority law's
+#: abstention-only use).
 PROBABILITY_MARGIN = 0.10
 
 #: Seat B's deterministic pre-classifier band (the B-mode precedent:
@@ -297,16 +298,28 @@ def offerable_candidates(
     return capped
 
 
-def boundary_margin_ok(probabilities: dict[str, float] | None) -> bool:
+def boundary_margin_ok(
+        probabilities: dict[str, float] | None,
+        chosen_key: str | None = None) -> bool:
     """Seat A's abstention guard: with probabilities present, the top
-    choice must beat the second by PROBABILITY_MARGIN. No
-    probabilities = no guard (the choice stands on its own)."""
+    choice must beat the second by PROBABILITY_MARGIN — and when the
+    probabilities MEASURE the choice (``chosen_key`` carries an entry),
+    the choice must be that top (RR-N-63: the old guard certified a
+    trailing choice with the LEADER's margin). No probabilities = no
+    guard (the choice stands on its own); a chosen key with no entry is
+    the same unmeasured state — confidence can only abstain, and
+    unmeasured confidence cannot."""
     if not probabilities:
         return True
     vals = sorted(probabilities.values(), reverse=True)
     if len(vals) < 2:
         return True
-    return (vals[0] - vals[1]) >= PROBABILITY_MARGIN
+    if (vals[0] - vals[1]) < PROBABILITY_MARGIN:
+        return False
+    if (chosen_key is not None and chosen_key in probabilities
+            and probabilities[chosen_key] < vals[0]):
+        return False
+    return True
 
 
 def build_boundary_select_question(
