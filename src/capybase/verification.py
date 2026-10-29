@@ -7104,19 +7104,54 @@ def _missing_make_target(err_lines: list[str]) -> str | None:
     return None
 
 
-def _parse_cc_error_location(msg: str) -> tuple[str | None, int | None]:
-    """Extract ``(file_stem, line)`` from a gcc/clang diagnostic.
+#: RR-N-72: the GENERAL diagnostic-location grammar — any-source extensions,
+#: three coordinate dialects. Alternative 1 (p1/l1): Python's
+#: ``File "app/main.py", line 42`` traceback form. Alternative 2 (p2/l2/c2):
+#: the colon dialect ``path.ext:line:col`` / ``path.ext:line`` — gcc/clang
+#: (``tool/lemon.c:753:6: error:``), rustc (``src/lib.rs:42:15: error[E0425]``
+#: and cargo's ``--> src/util.rs:7:9`` pointer), go (``pkg/server.go:88:2:
+#: undefined: X``), mypy (``app/main.py:42: error:``). Alternative 3
+#: (p2/l3/c3): the paren dialect ``src/index.ts(12,5): error TS2304`` —
+#: tsc/MSVC. The legacy ``_CC_ERROR_FILE_RE`` stays as a FALLBACK below for
+#: any C shape the general grammar misses.
+_DIAG_LOC_RE = re.compile(
+    r"(?:File\s+[\"'](?P<p1>[^\"']+?)[\"'],\s+line\s+(?P<l1>\d+)|"
+    r"(?P<p2>[^\s:()]+?\.[a-zA-Z0-9_]+)"
+    r"(?::(?P<l2>\d+)(?::(?P<c2>\d+))?|\((?P<l3>\d+)(?:,\s*(?P<c3>\d+))?\)))",
+    re.IGNORECASE)
 
-    gcc format: ``file:line:col: error: msg``. Returns the file's stem (the
-    basename without extension, e.g. ``"lemon"`` from ``tool/lemon.c:753:...``)
-    so callers can compare it against the conflict file's stem. Returns
-    ``(None, None)`` when the message has no parseable file:line:col: prefix.
+
+def _parse_cc_error_location(msg: str) -> tuple[str | None, int | None]:
+    """Extract ``(file_stem, line)`` from a compiler/interpreter diagnostic.
+
+    The general grammar (RR-N-72) parses ANY source extension across the
+    coordinate dialects — gcc/clang's ``file:line:col: error:``, rustc/cargo's
+    ``src/lib.rs:42:15: error[E0425]`` and ``--> src/util.rs:7:9``, go's
+    ``pkg/server.go:88:2: undefined:``, mypy's ``app/main.py:42: error:``,
+    tsc/MSVC's ``src/index.ts(12,5): error TS2304``, and Python's
+    ``File "app/main.py", line 42`` — with the legacy C-family
+    ``_CC_ERROR_FILE_RE`` as a fallback. The extension whitelist used to
+    strand every non-C language: the micro-CEGIS stages and the multi-file
+    stall attribution parsed ``None`` for rust/python/go/typescript errors,
+    permanently disabling targeted stall recovery and the deterministic
+    micro repairs for them.
+
+    Returns the file's stem (the basename without extension, e.g.
+    ``"lemon"`` from ``tool/lemon.c:753:...``) so callers can compare it
+    against the conflict file's stem. Returns ``(None, None)`` when the
+    message has no parseable location.
 
     Used by the build gate's error localization: a gcc error in ``tool/lemon.c``
     while resolving ``src/delete.c`` is a sibling-file issue, not a merge defect.
     """
     if not msg:
         return (None, None)
+    m = _DIAG_LOC_RE.search(msg)
+    if m and (m.group("p1") or m.group("p2")):
+        file_path = m.group("p1") or m.group("p2")
+        stem = Path(file_path).stem
+        lineno = m.group("l1") or m.group("l2") or m.group("l3")
+        return (stem, int(lineno) if lineno else None)
     m = _CC_ERROR_FILE_RE.search(msg)
     if m:
         file_path = m.group(1) + "." + m.group(2)

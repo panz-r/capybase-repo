@@ -1269,6 +1269,76 @@ def test_cc_error_location_accepts_severity_less_lines():
     assert loc("random prose with no location") == (None, None)
 
 
+# ---------------------------------------------------------------------------
+# RR-N-72: the general diagnostic-location grammar (any extension, three
+# coordinate dialects) — the C-family whitelist stranded every non-C
+# language: micro-CEGIS stages and multi-file stall attribution parsed
+# (None, None) for rust/python/go/typescript errors.
+# ---------------------------------------------------------------------------
+
+def test_rr_n72_rust_diagnostic_location_parses():
+    """rustc's colon dialect — the extension whitelist ([chp]+) never
+    matched .rs, so a rust conflict's gate errors parsed to nothing and
+    every stem-keyed consumer (micro injection, stall attribution)
+    silently skipped."""
+    stem, line = _parse_cc_error_location(
+        "src/lib.rs:42:15: error[E0425]: cannot find value `x` in this scope")
+    assert stem == "lib" and line == 42
+    # cargo's arrow pointer form
+    stem2, line2 = _parse_cc_error_location("    --> src/util.rs:7:9")
+    assert stem2 == "util" and line2 == 7
+
+
+def test_rr_n72_python_diagnostic_location_parses():
+    """Python's two dialects: the traceback File-form and the
+    colon form (mypy/ruff)."""
+    stem, line = _parse_cc_error_location(
+        'File "app/main.py", line 42, in <module>')
+    assert stem == "main" and line == 42
+    stem2, line2 = _parse_cc_error_location(
+        "app/main.py:42: error: Incompatible types")
+    assert stem2 == "main" and line2 == 42
+
+
+def test_rr_n72_go_and_typescript_locations_parse():
+    """go's colon dialect and tsc/MSVC's paren dialect."""
+    stem, line = _parse_cc_error_location(
+        "pkg/server.go:88:2: undefined: Config")
+    assert stem == "server" and line == 88
+    stem2, line2 = _parse_cc_error_location(
+        "src/index.ts(12,5): error TS2304: Cannot find name 'X'.")
+    assert stem2 == "index" and line2 == 12
+
+
+def test_rr_n72_stall_attribution_resolves_rust_multi_file():
+    """THE consumer victim: the real _stall_attributed_path on a
+    multi-file rust step — pre-fix every error line parsed None, paths
+    stayed empty, and multi-file stall recovery returned None (permanently
+    disabled for non-C languages). Post-fix the errors attribute to the
+    offending merged file."""
+    from types import SimpleNamespace
+    from capybase.orchestrator import Orchestrator
+
+    class _FakeOrch:
+        _micro_path_for_stem = Orchestrator._micro_path_for_stem
+        _last_gate_new_diagnostics = [
+            "src/lib.rs:42:15: error[E0425]: cannot find value `cfg`",
+            "src/lib.rs:57:9: error[E0412]: cannot find type `Wrapper`",
+        ]
+
+    result = SimpleNamespace(units_by_path={
+        "src/lib.rs": [object()], "src/util.rs": [object()]})
+    assert Orchestrator._stall_attributed_path(_FakeOrch(), result) == \
+        "src/lib.rs"
+    # two DIFFERENT implicated files stay unattributed (the single-path law)
+    class _FakeTwo(_FakeOrch):
+        _last_gate_new_diagnostics = [
+            "src/lib.rs:42:15: error[E0425]: cannot find value `cfg`",
+            "src/util.rs:7:9: error[E0412]: bad type",
+        ]
+    assert Orchestrator._stall_attributed_path(_FakeTwo(), result) is None
+
+
 @skip_no_gxx
 def test_rr_f07_sibling_composition_uses_batch_coordinates(tmp_path):
     """RR-F-07 leg 1: the sibling-composed buffer must be ONE batch
