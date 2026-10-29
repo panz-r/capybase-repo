@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
+from typing import NamedTuple
 from capybase.brace_utils import brackets_balanced
 
 
@@ -126,9 +127,30 @@ _VIS_RE = re.compile(r"^\s*(pub(?:\s*\([^)]*\))?\s+)?use\s+")
 _ATTR_RE = re.compile(r"^\s*(#[^\n]+?\])\s*")
 
 
-def _parse_visibility_and_attrs(line: str) -> tuple[str, str, str, str, str] | None:
-    """Split a ``use`` line into (indent, visibility, cfg_attr, body,
-    trailing).
+class ParsedUseHeader(NamedTuple):
+    """A parsed single-line ``use`` header — the typed model for
+    :func:`_parse_visibility_and_attrs`'s result (REVIEW-REPORT §5.3 item 2,
+    adjusted to a NamedTuple).
+
+    A NamedTuple, not a plain dataclass, deliberately: every positional
+    unpack site (the four in-module consumers) keeps working byte-identically,
+    while the CROSS-MODULE consumer (file_linker) reads by NAME — the
+    demonstrated failure mode (RR-N-60's review: prepending ``indent``
+    silently repurposed file_linker's positional ``parsed[0]`` from the
+    visibility to the indent, caught only by a full-gate test, never by a
+    type error) cannot recur at a named-access site.
+    """
+
+    indent: str    # the leading whitespace (RR-N-60 — nested use keeps its column)
+    vis: str       # the visibility prefix normalized ("" | "pub" | "pub(crate)")
+    cfg: str       # the full ``#[cfg...]`` attribute text, or ""
+    body: str      # everything after ``use `` up to the trailing ``;``
+    trailing: str  # the ``;`` plus any text after it, preserved for reattachment
+
+
+def _parse_visibility_and_attrs(line: str) -> ParsedUseHeader | None:
+    """Split a ``use`` line into :class:`ParsedUseHeader`
+    ``(indent, vis, cfg, body, trailing)``.
 
     ``body`` is everything after ``use `` up to the trailing ``;``. The cfg
     attribute is captured so we can compare cfg domains. Returns None when the
@@ -184,7 +206,7 @@ def _parse_visibility_and_attrs(line: str) -> tuple[str, str, str, str, str] | N
     trailing = after[semi:]
     if "\n" in body:
         return None  # multi-line body inside one logical line — bail
-    return indent, vis_norm, cfg, body, trailing
+    return ParsedUseHeader(indent, vis_norm, cfg, body, trailing)
 
 
 def _split_top_level(s: str, sep: str) -> list[str]:
@@ -1009,6 +1031,7 @@ def _roundtrip_confirms(text: str, closed_leaves: list) -> bool:
 __all__ = [
     "ImportLeaf",
     "ImportUnionResult",
+    "ParsedUseHeader",
     "parse_use_leaves",
     "propose_import_union",
     "RISK_TIER_A",

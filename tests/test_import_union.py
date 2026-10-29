@@ -601,6 +601,52 @@ def test_rr_n60_separate_add_keeps_indent():
 
 
 # ---------------------------------------------------------------------------
+# REVIEW-REPORT §5.3 item 2 — the typed use-header model. The bare 5-tuple
+# crossed a module boundary (file_linker), and RR-N-60's indent prepend
+# silently repurposed file_linker's positional parsed[0] — the model freeze.
+# ---------------------------------------------------------------------------
+
+
+def test_s53_2_parsed_use_header_typed_model():
+    """The parse returns ParsedUseHeader (a NamedTuple): named access
+    works at the cross-module boundary, the field order is frozen as the
+    contract, and positional unpacking stays byte-identical (the zero-
+    behavior migration — every in-module unpack site unchanged)."""
+    from capybase.import_union import ParsedUseHeader, _parse_visibility_and_attrs
+    # the field order IS the contract (an in-module positional unpack
+    # depends on it; a reorder must fail this pin, not a live splice)
+    assert ParsedUseHeader._fields == ("indent", "vis", "cfg", "body",
+                                       "trailing")
+    h = _parse_visibility_and_attrs("    pub use std::io;")
+    assert isinstance(h, ParsedUseHeader)
+    assert h.indent == "    "
+    assert h.vis == "pub"
+    assert h.cfg == ""
+    assert h.body == "std::io"
+    assert h.trailing == ";"
+    # positional unpacking — the form every in-module consumer uses — is
+    # unchanged (NamedTuple is a tuple)
+    indent, vis, cfg, body, trailing = h
+    assert (indent, vis, cfg, body, trailing) == (
+        "    ", "pub", "", "std::io", ";")
+
+
+def test_s53_2_file_linker_reads_vis_by_name():
+    """The boundary hazard frozen shut (the F-01/F-24 getsource wiring
+    precedent): file_linker's dedup-visibility read is NAMED access —
+    the bare positional index is the demonstrated silent-repurposing
+    site (RR-N-60's review turned parsed[0] from the visibility into
+    the indent with no error)."""
+    import inspect
+    from capybase import file_linker
+    src = inspect.getsource(file_linker)
+    assert "parsed.vis" in src
+    assert "parsed[0]" not in src and "parsed[1]" not in src, (
+        "file_linker must read the parse result by name, never by "
+        "positional index")
+
+
+# ---------------------------------------------------------------------------
 # RR-N-65 — a rename obligation's BINDING rides the added line. The old
 # separate-line construction joined the bare path (the alias stripped,
 # the wrong symbol imported) and the roundtrip certified it on the PATH

@@ -103,9 +103,12 @@ def deduplicate_imports(
         line_vis: dict[int, str] = {}
         for idx in sorted(line_leaves.keys()):
             parsed = _parse_visibility_and_attrs(lines[idx].rstrip("\n"))
-            # parsed[1]: the 5-tuple's visibility (parsed[0] is the
-            # RR-N-60 indent).
-            vis = parsed[1] if parsed else ""
+            # named access (§5.3-2): a bare positional index here is the
+            # demonstrated silent-repurposing hazard — RR-N-60's indent
+            # prepend silently shifted the first field's meaning (the
+            # visibility became the indent) with no error anywhere;
+            # parsed.vis cannot shift.
+            vis = parsed.vis if parsed else ""
             line_vis[idx] = vis
         for idx in sorted(line_leaves.keys()):
             leaves = line_leaves[idx]
