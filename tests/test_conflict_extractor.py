@@ -241,3 +241,200 @@ def test_rr_f18_split_subunits_filtered_from_diff3_association(monkeypatch):
     placement = b.structural_metadata.get("refined_placement")
     assert placement is not None
     assert placement["prefix"] == ["H"] and placement["suffix"] == ["T"]
+
+
+# ---------------------------------------------------------------------------
+# FU-RR-F18: per-sub-unit refinement — the split sub-units regain diff3
+# coverage through their OWN sliced trios (association-by-construction:
+# exactly one block is the member's tightened view; the S30-161a
+# placement law guards the stamp; zero/multi-block keeps the honest raw
+# decline). The RR-F-18 filter still owns the FILE-level association.
+# ---------------------------------------------------------------------------
+
+def test_fu_rr_f18_sub_unit_refined_through_own_trio(monkeypatch):
+    """THE coverage pin: each member's OWN trio tightens to one block
+    with a placeable frame → the sub-unit carries the refined triple +
+    placement (pre-fix the RR-F-18 filter left split files with raw
+    marker sides only — every refined-preferring consumer declined)."""
+    from capybase.adapters import git_diff3
+    from capybase.conflict_extractor import _refine_with_diff3
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    def _mk(uid, cur, rep, base, meta=None):
+        return ConflictUnit(
+            session_id="s", step_index=1, path="f.py", language="python",
+            conflict_type="UU", unit_id=uid, unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text=base),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+            original_worktree_text=cur,
+            structural_metadata=dict(meta or {}),
+        )
+
+    # the member slices: each carries its own H/T common-ground frame
+    a1 = _mk("A#s0", "H\nM1C\nT", "H\nM1R\nT", "H\nM1B\nT",
+             {"parent_unit_id": "A", "sub_unit_index": 0,
+              "sub_unit_count": 2})
+    a2 = _mk("A#s1", "H\nM2C\nT", "H\nM2R\nT", "H\nM2B\nT",
+             {"parent_unit_id": "A", "sub_unit_index": 1,
+              "sub_unit_count": 2})
+    b = _mk("B", "H\nX1\nT", "H\nY1\nT", "H\nZ1\nT")
+
+    base_text = "H\nM1B\nT\nH\nM2B\nT\nH\nZ1\nT\n"
+    file_blocks = [
+        # git's whole-file view of the split region (split-unaware)
+        git_diff3.Diff3Block(ours="H\nM1C\nT\nH\nM2C\nT",
+                             base="H\nM1B\nT\nH\nM2B\nT",
+                             theirs="H\nM1R\nT\nH\nM2R\nT"),
+        git_diff3.Diff3Block(ours="X1", base="Z1", theirs="Y1"),
+    ]
+    member1 = [git_diff3.Diff3Block(
+        ours="M1C", base="M1B", theirs="M1R")]
+    member2 = [git_diff3.Diff3Block(
+        ours="M2C", base="M2B", theirs="M2R")]
+
+    def _dispatch(*a, **_k):
+        if a and a[0] == base_text:
+            return list(file_blocks)
+        if a and a[0] == "H\nM1B\nT":
+            return list(member1)
+        if a and a[0] == "H\nM2B\nT":
+            return list(member2)
+        return []
+
+    monkeypatch.setattr(git_diff3, "merge_file_diff3", _dispatch)
+    _refine_with_diff3([a1, a2, b], base_text, "cur", "rep")
+
+    r1 = a1.structural_metadata.get("diff3_refined")
+    assert r1 == {"current": "M1C", "base": "M1B", "replayed": "M1R"}
+    p1 = a1.structural_metadata.get("refined_placement")
+    assert p1 is not None
+    assert p1["prefix"] == ["H"] and p1["suffix"] == ["T"]
+    r2 = a2.structural_metadata.get("diff3_refined")
+    assert r2 == {"current": "M2C", "base": "M2B", "replayed": "M2R"}
+    # the FILE-level association is unchanged: B still refines through
+    # the whole-file blocks, and no whole-hunk stamp ever lands on a
+    # sub-unit (the RR-F-18 structural guarantee)
+    assert b.structural_metadata.get("diff3_refined") == {
+        "current": "X1", "base": "Z1", "replayed": "Y1"}
+
+
+def test_fu_rr_f18_member_refinement_survives_file_level_bail(monkeypatch):
+    """FU-RR-F18-REVIEW: the member pass runs BEFORE the file-level
+    gates — its coverage must not depend on the file association's
+    outcome. The three early returns below it (the beyond-±2 count
+    mismatch, the matcher bail, the base-substring validation) used to
+    swallow the member refinement wholesale: a split-only file whose
+    whole-file diff3 view coalesced differently (5 blocks vs 0 unsplit
+    units) refined NOTHING. The member pass is independent — it fires
+    regardless."""
+    from capybase.adapters import git_diff3
+    from capybase.conflict_extractor import _refine_with_diff3
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    def _mk(uid, cur, rep, base):
+        return ConflictUnit(
+            session_id="s", step_index=1, path="f.py", language="python",
+            conflict_type="UU", unit_id=uid, unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text=base),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+            original_worktree_text=cur,
+            structural_metadata={"parent_unit_id": "A",
+                                 "sub_unit_index": 0,
+                                 "sub_unit_count": 2},
+        )
+
+    a1 = _mk("A#s0", "H\nM1C\nT", "H\nM1R\nT", "H\nM1B\nT")
+    a2 = _mk("A#s1", "H\nM2C\nT", "H\nM2R\nT", "H\nM2B\nT")
+    base_text = "H\nM1B\nT\nH\nM2B\nT\n"
+    # the file-level view: five coalesced blocks vs ZERO unsplit units —
+    # beyond the ±2 gate, the early return
+    file_blocks = [git_diff3.Diff3Block(ours=f"c{i}", base=f"b{i}",
+                                        theirs=f"r{i}") for i in range(5)]
+
+    def _dispatch(*a, **_k):
+        if a and a[0] == base_text:
+            return list(file_blocks)
+        if a and a[0] == "H\nM1B\nT":
+            return [git_diff3.Diff3Block(
+                ours="M1C", base="M1B", theirs="M1R")]
+        if a and a[0] == "H\nM2B\nT":
+            return [git_diff3.Diff3Block(
+                ours="M2C", base="M2B", theirs="M2R")]
+        return []
+
+    monkeypatch.setattr(git_diff3, "merge_file_diff3", _dispatch)
+    _refine_with_diff3([a1, a2], base_text, "cur", "rep")
+    assert a1.structural_metadata.get("diff3_refined") == {
+        "current": "M1C", "base": "M1B", "replayed": "M1R"}
+    assert a2.structural_metadata.get("diff3_refined") == {
+        "current": "M2C", "base": "M2B", "replayed": "M2R"}
+
+
+def test_fu_rr_f18_zero_and_multi_block_members_decline(monkeypatch):
+    """CONTROLS: a member trio that merges CLEAN (zero blocks — no sides
+    to record) or that diff3 SPLITS (two blocks — a sub-unit carries a
+    single triple) keeps the honest raw-side decline."""
+    from capybase.adapters import git_diff3
+    from capybase.conflict_extractor import _refine_with_diff3
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    def _mk(uid):
+        return ConflictUnit(
+            session_id="s", step_index=1, path="f.py", language="python",
+            conflict_type="UU", unit_id=uid, unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text="B0"),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="C0"),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="R0"),
+            original_worktree_text="C0",
+            structural_metadata={"parent_unit_id": "A",
+                                 "sub_unit_index": 0,
+                                 "sub_unit_count": 2},
+        )
+
+    a1 = _mk("A#s0")   # clean member (zero blocks)
+    a2 = _mk("A#s1")   # split member (two blocks)
+
+    def _dispatch(*a, **_k):
+        if a and a[0] == "B0":
+            return []          # a1's trio merges clean
+        return [git_diff3.Diff3Block(ours="x", base="b", theirs="y"),
+                git_diff3.Diff3Block(ours="p", base="q", theirs="r")]
+
+    monkeypatch.setattr(git_diff3, "merge_file_diff3", _dispatch)
+    _refine_with_diff3([a1, a2], "file-base", "cur", "rep")
+    assert "diff3_refined" not in a1.structural_metadata
+    assert "diff3_refined" not in a2.structural_metadata
+
+
+def test_fu_rr_f18_placement_law_guards_the_member_stamp(monkeypatch):
+    """The S30-161a law at member level: a tighter member block whose
+    frames neither contain the other (no single contiguous placement)
+    must NOT stamp — the raw marker sides stay."""
+    from capybase.adapters import git_diff3
+    from capybase.conflict_extractor import _refine_with_diff3
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    a1 = ConflictUnit(
+        session_id="s", step_index=1, path="f.py", language="python",
+        conflict_type="UU", unit_id="A#s0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="B0"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="H\nX1\nT"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="K\nY1\nK2"),
+        original_worktree_text="H\nX1\nT",
+        structural_metadata={"parent_unit_id": "A", "sub_unit_index": 0,
+                             "sub_unit_count": 2},
+    )
+    member = [git_diff3.Diff3Block(
+        ours="X1", base="Z1", theirs="Y1")]
+
+    def _dispatch(*a, **_k):
+        return list(member) if a and a[0] != "file-base" else []
+
+    monkeypatch.setattr(git_diff3, "merge_file_diff3", _dispatch)
+    _refine_with_diff3([a1], "file-base", "cur", "rep")
+    assert "diff3_refined" not in a1.structural_metadata
+    assert "refined_placement" not in a1.structural_metadata

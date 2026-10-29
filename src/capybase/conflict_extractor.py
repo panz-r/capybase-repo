@@ -2130,6 +2130,62 @@ def _refine_with_diff3(
         u for u in units
         if "parent_unit_id" not in (u.structural_metadata or {})
     ]
+    # FU-RR-F18: per-sub-unit refinement — the split sub-units filtered
+    # out of the FILE-level association below keep raw marker sides ONLY
+    # because that association is split-unaware. This pass runs FIRST,
+    # before every file-level gate: the member refinement is independent
+    # of the file association's outcome, and the three early returns
+    # below (the beyond-±2 count mismatch, the matcher bail, the
+    # base-substring validation) must not swallow it. But each sub-unit carries its OWN
+    # sliced trio (the member split's fragments — sides at member points,
+    # bases fragment-or-empty), so running diff3 on THAT trio is
+    # association-by-construction: exactly ONE conflict block is the
+    # member's tightened view, and the same S30-161a placement law guards
+    # the stamp. Zero blocks (the member trio merges clean — there are no
+    # sides to record) or more than one (diff3 split the member; a
+    # sub-unit carries a single triple) keeps the honest raw decline.
+    # Cost: one merge-file subprocess per sub-unit, only for split files
+    # (the oversized class the member split exists for) — the coverage
+    # restored for every refined-preferring consumer (the hunk-scoped
+    # obligations, the union hunk bases, the resolver prompt).
+    for unit in (
+        u for u in units
+        if "parent_unit_id" in (u.structural_metadata or {})
+    ):
+        try:
+            sub_blocks = merge_file_diff3(
+                unit.base.text or "", unit.current.text or "",
+                unit.replayed.text or "",
+                diff_algorithm=diff_algorithm,
+            )
+        except Exception:  # noqa: BLE001 — advisory; the raw sides stay
+            continue
+        if not sub_blocks or len(sub_blocks) != 1:
+            continue
+        block = sub_blocks[0]
+        cur_lines = block.ours.count("\n") + 1 if block.ours else 0
+        wt_lines = (unit.current.text.count("\n") + 1
+                    if unit.current.text else 0)
+        rep_lines = block.theirs.count("\n") + 1 if block.theirs else 0
+        wt_rep_lines = (unit.replayed.text.count("\n") + 1
+                        if unit.replayed.text else 0)
+        sides_stripped = cur_lines < wt_lines or rep_lines < wt_rep_lines
+        if sides_stripped:
+            placement = _refined_placement(block, unit)
+            if placement is None:
+                continue
+            unit.structural_metadata["diff3_refined"] = {
+                "current": block.ours,
+                "base": block.base,
+                "replayed": block.theirs,
+            }
+            unit.structural_metadata["refined_placement"] = placement
+        elif block.base != unit.base.text:
+            unit.structural_metadata["diff3_refined"] = {
+                "current": block.ours,
+                "base": block.base,
+                "replayed": block.theirs,
+            }
     # Separator-projected pass: re-run diff3 on projected blobs
     # for brace/semicolon languages and prefer it when tighter. The projection
     # lets line-diff anchor on real statement/block boundaries.
