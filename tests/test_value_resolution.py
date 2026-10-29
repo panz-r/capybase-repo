@@ -349,3 +349,71 @@ def test_rr_n52_post_target_annotation_participates():
              "c").target == "t"
     assert c("int t = 10;", "long t = 30;", "int t = 20;",
              "c") is None
+
+
+# ---------------------------------------------------------------------------
+# RR-N-68: the Python single-statement constraint (Family-A's Phase 5.2 twin)
+# ---------------------------------------------------------------------------
+
+
+def test_rr_n68_python_multi_statement_sides_not_value_resolution():
+    """RR-N-68: the ast classifier compared only each side's LAST
+    statement — a side carrying extra preceding statements classified
+    on its tail alone, and the verifiers' value-resolution carve-outs
+    (PreservationHeuristic / BothSidesRepresented) then passed a
+    one-sided copy unconditionally: every extra statement of the other
+    side (side-effect calls, definitions) dropped SILENTLY. The
+    report's exact victim shape."""
+    r = classify_value_resolution(
+        "def get_id(user):\n    return user.old_id\n",
+        "    log('looking up')\n"
+        "    user_id = db.fetch_id(user)\n"
+        "    audit.record(user_id)\n"
+        "    return user_id\n",
+        "    log('looking up')\n"
+        "    user_uuid = db.fetch_uuid(user)\n"
+        "    cache.put(user_uuid)\n"
+        "    return user_uuid\n",
+        "python",
+    )
+    assert r is None, (
+        f"multi-statement sides wrongly classified on their tails: {r}")
+
+
+def test_rr_n68_python_two_statement_return_tail_declined():
+    """The bare two-statement shape (a preceding assignment + the return
+    tail): a one-sided merge drops the other side's divergent preceding
+    assignment — not a pure value resolution."""
+    r = classify_value_resolution(
+        "x = 1\nreturn 1", "x = 2\nreturn 2", "x = 3\nreturn 3", "python")
+    assert r is None, f"two-statement sides wrongly classified: {r}"
+
+
+def test_rr_n68_python_two_statement_assign_tail_declined():
+    """The assignment-tail variant: first statements diverge freely (y=0 /
+    z=2 / w=3) while the tails share the target — pre-fix licensed the
+    one-sided merge that drops the foreign first statement."""
+    r = classify_value_resolution(
+        "y = 0\nx = 1", "z = 2\nx = 2", "w = 3\nx = 3", "python")
+    assert r is None, f"two-statement assign-tail wrongly classified: {r}"
+
+
+def test_rr_n68_python_base_may_carry_the_signature():
+    """CONTROL (green both sides): base exempt from the single-statement
+    constraint — it may carry the enclosing signature (the
+    _deepest_last_stmt contract) while the sides are single-statement
+    hunk interiors. Both sides having already dropped base content is
+    shared intent, not something a one-sided pick changes."""
+    r = classify_value_resolution(
+        "def f():\n    return 1", "    return 2", "    return 3", "python")
+    assert r is not None and r.kind == "return"
+
+
+def test_rr_n68_python_one_compound_statement_still_qualifies():
+    """CONTROL (green both sides): ONE top-level compound statement is one
+    statement — a conditional with matching guards still classifies (the
+    interior statements of the copied side ride along verbatim)."""
+    r = classify_value_resolution(
+        "if flag:\n    y = 1", "if flag:\n    y = 2", "if flag:\n    y = 3",
+        "python")
+    assert r is not None and r.kind == "assignment" and r.target == "y"

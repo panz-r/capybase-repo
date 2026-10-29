@@ -184,6 +184,19 @@ def _classify_python(base: str, cur: str, rep: str) -> ValueResolution | None:
         return None
     if not (mb.body and mc.body and mr.body):
         return None
+    # RR-N-68: a value resolution licenses a ONE-SIDED merge as complete —
+    # so each side must be exactly ONE top-level statement. The classifier
+    # compared only each side's LAST statement, so a side carrying extra
+    # preceding statements (side-effect calls, definitions) classified on
+    # its tail alone and the verifiers' value-resolution carve-outs passed
+    # the one-sided copy unconditionally — the other side's extra statements
+    # dropped silently. The Python twin of Family-A's _is_single_statement
+    # (Phase 5.2). Base is exempt: it may carry the enclosing signature
+    # (the _deepest_last_stmt contract) — and both sides having already
+    # dropped base content is shared intent, not something a one-sided
+    # pick changes.
+    if len(mc.body) != 1 or len(mr.body) != 1:
+        return None
     bs, cs, rs = (
         _deepest_last_stmt(mb.body[-1]),
         _deepest_last_stmt(mc.body[-1]),
