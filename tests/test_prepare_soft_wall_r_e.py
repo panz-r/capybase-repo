@@ -95,3 +95,28 @@ def test_the_wall_kill_is_reachable_through_the_module_runner():
             pass
         else:
             raise AssertionError("the soft-wall kill path is unreachable")
+
+
+def test_prepare_loop_rides_the_trial_row_at_the_choke_point():
+    """R-e-REVIEW: the landing's first cut stamped only _classify_case's
+    rec — a DIFFERENT artifact from the CaseResult rows the trial census
+    reads (the php evidence rows). The marker rides EVERY trial row at
+    _stamp_row, the canonical finalizer; and the skip-existing
+    rehydration (filtered by __dataclass_fields__) accepts the new field
+    on resumed rows."""
+    mod = _load_module()
+    mod._PREPARE_DIAG["case-x"] = {"loop_killed": True, "timed_out": True}
+    res = mod.CaseResult(id="case-x", language="php", dataset="php-history")
+    out = mod._stamp_row(res)
+    assert out.prepare_loop is True
+    clean = mod._stamp_row(mod.CaseResult(
+        id="case-y", language="php", dataset="php-history"))
+    assert clean.prepare_loop is False
+    # the rehydration path: a prior row carrying the field loads back
+    fields = mod.CaseResult.__dataclass_fields__
+    assert "prepare_loop" in fields
+    row = {"id": "case-x", "language": "php", "dataset": "php-history",
+           "prepare_loop": True}
+    back = mod.CaseResult(**{k: v for k, v in row.items()
+                             if k in fields})
+    assert back.prepare_loop is True

@@ -129,9 +129,18 @@ def init_corpus_stamping(corpus_dir=None) -> str:
 
 def _stamp_row(res) -> None:
     """S30-127: stamp one results row (the manifest + the case's
-    content fingerprint) at every construction site."""
+    content fingerprint) at every construction site.
+
+    R-e-REVIEW: the prepare-loop class marker rides EVERY trial row here
+    — the choke point. The landing's first cut stamped only the classify
+    dict (_classify_case's rec), a DIFFERENT artifact from the CaseResult
+    rows the trial census reads; the php shapes would have stayed
+    invisible exactly where the registration wanted them readable.
+    """
     res.corpus_manifest = _CORPUS_STAMP
     res.case_fingerprint = _CASE_FINGERPRINTS.get(res.id, "")
+    res.prepare_loop = bool(
+        _PREPARE_DIAG.get(res.id, {}).get("loop_killed"))
     return res
 
 #: Minimum oracle similarity for PASS. Configurable via env var for
@@ -626,6 +635,11 @@ class CaseResult:
     elapsed: float = 0.0
     reason: str = ""
     verdict: str = ""  # PASS | WORKING | NEAR_MATCH | ORACLE_DIVERGENT | ESCALATE | ESCALATE_TOOLCHAIN | GATE_UNAVAILABLE | CASE_TIMEOUT
+    # R-e: the era's configure RE-EXEC loop was killed at the prepare
+    # soft wall (CAPYBASE_PREPARE_SOFT_WALL) — the session ran on the
+    # syntax-only gate. The census class marker (environmental, distinct
+    # from resolver failures); stamped at _stamp_row.
+    prepare_loop: bool = False
     # CASE_TIMEOUT (S30-241): the single user-set case budget expired —
     # distinct from GATE_UNAVAILABLE (a gate could not decide) and from
     # ESCALATE (the engine gave up inside the budget) in every counter
