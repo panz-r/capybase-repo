@@ -360,6 +360,74 @@ def test_rr_n33_pre_block_insertion_orders_before_replacement():
     assert out == {"f.py": "l1\nl2\nI\nR\nl6\nl7\nl8\n"}
 
 
+def test_rr_n64_the_walk_never_rolls_backward():
+    """RR-N-64 WITNESS (dispositioned already-fixed by RR-N-33; no
+    source change): the report claims the start-only sort lets the
+    emission cursor roll backward and DUPLICATE consumed lines. The
+    live sort is the (start, end) tie-break; these freeze the
+    claimed-broken behavior on the shapes the RR-N-33 pins don't
+    cover — the report's own single-line victim, the post-block
+    boundary walk, a hostile-order three-change walk (every
+    preserved line exactly once), and THE MOAT: end-touching region
+    overlap declines before the walk (the pairwise-complete
+    collision check that makes the cursor's monotonicity a theorem,
+    which is why no in-walk backward guard is needed)."""
+    from capybase.patch_map.eligibility import (
+        Eligibility, EligibilityKind, EligibilityReason)
+    from capybase.patch_map.transport import (
+        FilePlan, PlannedChange, TransportPlan, TransportVerdict,
+        materialize)
+    from capybase.patch_map.types import ChangeOp, Span
+
+    target = "\n".join(f"l{i}" for i in range(1, 9)) + "\n"
+    apply_e = Eligibility(EligibilityKind.APPLY,
+                          EligibilityReason.TARGET_MATCHES_PREIMAGE)
+
+    def run(changes):
+        plan = TransportPlan(
+            commit="deadbeef", target="cafe",
+            files=(FilePlan(path="f.py", changes=tuple(changes),
+                            applies=len(changes), satisfied=0),),
+            verdict=TransportVerdict.TRANSPORTABLE)
+        return materialize(plan, {"f.py": target},
+                           {"f.py": target.encode()})
+
+    def mk(cid, span, op, pre, post):
+        return PlannedChange(
+            change_id=cid, source_path="f.py", target_span=span,
+            operation=op, eligibility=apply_e, preimage=pre,
+            postimage=post, preimage_hash="x", postimage_hash="y")
+
+    # the report's exact victim, replacement FIRST in input order:
+    # single-line (3,3) replaced, (3,2) inserted before it — no
+    # duplication, the insertion lands before the replacement
+    assert run([mk("c1", Span(3, 3), ChangeOp.REPLACE, ("l3",), ("R",)),
+                mk("c2", Span(3, 2), ChangeOp.INSERT, (), ("I",))]) == {
+        "f.py": "l1\nl2\nI\nR\nl4\nl5\nl6\nl7\nl8\n"}
+    # the OTHER boundary edge through the walk: a post-block
+    # insertion (6,5) after the replaced region (3,5)
+    assert run([mk("c1", Span(3, 5), ChangeOp.REPLACE,
+                   ("l3", "l4", "l5"), ("R",)),
+                mk("c2", Span(6, 5), ChangeOp.INSERT, (), ("I",))]) == {
+        "f.py": "l1\nl2\nR\nI\nl6\nl7\nl8\n"}
+    # a hostile-order three-change walk: replace l2, pre-block
+    # insertion before l5, replace l5-l6 — every preserved target
+    # line exactly once, both edits on their correct side
+    assert run([mk("c1", Span(2, 2), ChangeOp.REPLACE, ("l2",), ("R2",)),
+                mk("c3", Span(5, 6), ChangeOp.REPLACE,
+                   ("l5", "l6"), ("R56",)),
+                mk("c2", Span(5, 4), ChangeOp.INSERT, (), ("I",))]) == {
+        "f.py": "l1\nR2\nl3\nl4\nI\nR56\nl7\nl8\n"}
+    # THE MOAT: end-touching regions (3,5)+(5,7) share line 5 — the
+    # half-open region check collides them BEFORE the walk; if this
+    # ever returns a buffer, the walk's monotonicity argument is
+    # broken and the missing in-walk guard becomes a live defect
+    assert run([mk("c1", Span(3, 5), ChangeOp.REPLACE,
+                   ("l3", "l4", "l5"), ("A",)),
+                mk("c2", Span(5, 7), ChangeOp.REPLACE,
+                   ("l5", "l6", "l7"), ("B",))]) is None
+
+
 def test_group_level_unsupported_blocks_whole_commit(tmp_path):
     """THE effect-completeness hole, pinned: a commit whose ONLY change
     is binary (or mode-only, or an empty created file) has NO line
