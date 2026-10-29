@@ -340,7 +340,10 @@ def test_fu_ph15_7r_units_state_alone_sources_the_probe(tmp_path):
     """CONTROL-sibling of the union: the orchestrator's own
     _units_by_path state (the unit loop's accumulation) sources the
     probe when the result channel is empty — the dict arm of the same
-    union, one source alone is enough (the live object had BOTH set)."""
+    union, one source alone is enough (the live step-1 plan-rescue
+    shape had ONLY _step_conflict_paths set: _resolve_step's rescue
+    arm returns at 18921, BEFORE _gather_step at 18928, so the unit
+    loop — and with it _units_by_path — never ran)."""
     orch = _ci_stub(tmp_path)
     run = _run(f"{_ERA_ERR}\n")
     shared = "src/vdbe.c:640:2: error: 'iMeta' undeclared here (not in a function)\n"
