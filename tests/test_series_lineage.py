@@ -242,3 +242,22 @@ def test_end_to_end_series(tmp_path):
         original_texts=ORIG_TEXTS, current_texts=drifted_texts)
     assert not verified2
     assert len(stale2) == 1
+
+
+def test_rr14_33_operator_entities_bracket():
+    """RR14-33 (fails pre-fix): the entity pattern's trailing \\b
+    demanded a WORD character after the entity — impossible for
+    punctuation-terminated C++ operators (operator+ followed by
+    whitespace/parens), so every operator lineage verified as stale
+    and cross-commit lineage tracking lost them. Lookaround
+    boundaries keep the word discipline (S29-273: send never matches
+    sender_note) without demanding word characters after punctuation."""
+    from capybase.series_lineage import _brackets_entity
+    lines = ["bool operator+(const Point& other);",
+             "T operator[](size_t idx);",
+             "int plain_fn(int);",
+             "void sender_note();"]
+    assert _brackets_entity(lines, (1, 1), "operator+")
+    assert _brackets_entity(lines, (2, 2), "operator[]")
+    assert _brackets_entity(lines, (3, 3), "plain_fn")
+    assert not _brackets_entity(lines, (4, 4), "send")

@@ -191,7 +191,12 @@ def _brackets_entity(lines: list[str], span: tuple[int, int],
     matches 'sender_note')."""
     if span[0] < 1 or span[1] > len(lines):
         return False
-    pat = re.compile(rf"\b{re.escape(entity)}\b")
+    # RR14-33: lookaround boundaries — a trailing \b after a
+    # punctuation-terminated entity (operator+, operator[]) demands a
+    # WORD character where the grammar has whitespace/parens, and no
+    # operator declaration ever matched. (?<!\w)...(?!\w) keeps the
+    # word-boundary discipline without that demand.
+    pat = re.compile(rf"(?<!\w){re.escape(entity)}(?!\w)")
     return any(pat.search(ln)
                for ln in lines[span[0] - 1:span[1]])
 
