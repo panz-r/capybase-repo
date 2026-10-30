@@ -146,7 +146,16 @@ class CounterexampleFabric:
             statement=ce.statement)
         self._all.append(stored)
         self._by_id[stored.counterexample_id] = stored
+        # RR6-34: ONE entry per implicated SHA — a dependency path may
+        # implicate the same earlier commit through several edges
+        # (multi-transition witnesses), and duplicates inflated the
+        # reconsideration tuple: double prompt context and double
+        # penalty weighting for the SAME counterexample.
+        _seen_earlier: set = set()
         for _, earlier, _ in stored.dependency_path:
+            if earlier in _seen_earlier:
+                continue
+            _seen_earlier.add(earlier)
             self._by_implicated.setdefault(earlier, []).append(stored)
         return stored
 

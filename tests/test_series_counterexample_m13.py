@@ -229,3 +229,24 @@ def test_fingerprints_are_id_content(tmp_path):
     assert len(fabric.for_reconsideration(shas["C1 add foo"])) == 2
     ctx = fabric.view(b, REPLAY_PLANNING)
     assert ctx["fingerprints"] == {"origin_tree": "oid-c4-NEW"}
+
+
+def test_rr6_34_one_entry_per_implicated_sha():
+    """RR6-34 (fails pre-fix): a dependency path implicating the SAME
+    earlier commit through several edges appended the counterexample
+    once PER EDGE — for_reconsideration returned duplicates, inflating
+    decision-prompt context and penalty weighting for one fact."""
+    from capybase.series_counterexample import (
+        CounterexampleFabric, SeriesCounterexample)
+    ce = SeriesCounterexample(
+        originating_commit="C9", failure_family="residual",
+        witness="w",
+        dependency_path=[("edge", "C1", []), ("edge", "C2", []),
+                         ("edge", "C1", [])],
+        implicated_regions=[], implicated_symbols=[],
+        fingerprints={})
+    fabric = CounterexampleFabric()
+    stored = fabric.record(ce)
+    got = fabric.for_reconsideration("C1")
+    assert len(got) == 1 and got[0] is stored
+    assert len(fabric.for_reconsideration("C2")) == 1
