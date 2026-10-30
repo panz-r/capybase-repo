@@ -211,3 +211,35 @@ def test_return_type_chunk_all_three_defect_classes(tmp_path):
         "static void Transform(Token &t) {", "Transform")
     assert not _looks_like_definition(
         "int x = Transform(t);", "Transform")
+
+
+def test_rr14_36_definitions_are_not_wrappers_of_themselves(tmp_path):
+    """RR14-36 (fails pre-fix): the wrapper strategy's
+    definition-exclusion knew only the column-0 qualified form —
+    `def target():`, `fn target() {`, and `void target(void) {` all
+    became call_in_body hits, so cluster repair saw every python/
+    rust/free-C function as a WRAPPER OF ITSELF. The keyword forms
+    (lstripped) and the return-type form join the exclusion; a REAL
+    wrapper call (return target()) and a semicolon call site stay
+    hits (the statement keywords are lookahead-rejected so
+    `return target(` is never read as a type-prefixed definition)."""
+    from capybase.search_expansion import SearchExpander
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "w.py").write_text(
+        "def target():\n    return 1\n\ndef wrapper():\n"
+        "    return target()\n")
+    (src / "w.rs").write_text(
+        "fn target() {\n    1\n}\n\nfn wrapper() {\n    target()\n}\n")
+    (src / "w.c").write_text(
+        "void target(void) {\n    return;\n}\n\nint caller(void) {\n"
+        "    target();\n    return 0;\n}\n")
+    hits = [(h.anchor.repo_path, h.anchor.line, h.line_text.strip())
+            for h in SearchExpander(str(src))._expand_wrapper("target").hits]
+    # the three definitions are NOT hits
+    assert ("w.py", 1, "def target():") not in hits
+    assert ("w.rs", 1, "fn target() {") not in hits
+    assert ("w.c", 1, "void target(void) {") not in hits
+    # the real call sites survive
+    assert ("w.py", 5, "return target()") in hits
+    assert ("w.c", 6, "target();") in hits

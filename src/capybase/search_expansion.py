@@ -213,9 +213,28 @@ class SearchExpander:
         res = ExpansionResult(strategy=STRATEGY_WRAPPER, symbol=symbol)
         call_rx = rf"\b{re.escape(symbol)}\s*\("
         for path, line, text in self._scan(call_rx):
-            if (not text.rstrip().endswith(";") and re.match(
-                    rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
-                    text)):
+            # RR14-36: the definition-exclusion must know the keyword
+            # and return-type forms — `def foo(`, `fn foo(`, `void
+            # foo(` never matched the bare foo(-headed pattern, and
+            # every python/rust/free-C definition became a wrapper of
+            # ITSELF (a call_in_body hit on its own head line). The
+            # keyword forms test the LSTRIPPED text; the type form
+            # demands a REAL prefix (a return-type chunk or a Qual::)
+            # so `return target()` and an indented bare call stay
+            # hits; the third clause is the pre-fix raw-text law
+            # (column-0 bare/qualified) unchanged.
+            _s = text.lstrip()
+            if (not text.rstrip().endswith(";")) and (
+                    re.match(rf"(?:def\s+|fn\s+){re.escape(symbol)}\s*\(",
+                             _s)
+                    or re.match(
+                        rf"(?!(?:return|let|else|if|while|for|switch"
+                        rf"|match)\b)"
+                        rf"(?:{_RET_TYPE_CHUNK}|\w[\w:<>,\s]*::)"
+                        rf"{re.escape(symbol)}\s*\(", _s)
+                    or re.match(
+                        rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
+                        text)):
                 continue  # the definition itself, not a wrapping call
             res.hits.append(self._hit(path, line, text, "call_in_body", symbol))
         res.evidence["scan_pattern"] = call_rx
