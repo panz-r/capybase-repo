@@ -329,3 +329,51 @@ def test_micro_re_gate_stage_flag_contract():
     assert orch._micro_re_gate(None) is False
     assert staged == ["a"]                          # failure never stages
     assert orch._micro_patched_paths == ["b"]       # the caller owns cleanup
+
+
+def test_rf06_review_micro_trio_and_linker_pair_unicode_quotes():
+    """RF-06 review pass (fails pre-fix): the micro-CEGIS extraction
+    trio was the last ASCII-quote-only diagnostic family outside the
+    report's three named modules — under a standard UTF-8 locale the
+    OPTIONAL ASCII quote class could not step over the U+2018 opener,
+    so the identifier never matched (micro-CEGIS blind on those
+    hosts), and the linker pair CAPTURED the Unicode quotes inside
+    the symbol (sym='‘foo’' — a corrupted fingerprint). Both quote
+    eras everywhere; the sym class excludes U+2018/U+2019."""
+    from capybase.orchestrator import (
+        _MICRO_REDEF_RE, _MICRO_UNUSED_RE, _MICRO_MISSING_RE)
+    from capybase.causal_validation import (
+        _LINKER_UNDEF_RE, _LINKER_DUP_RE)
+    U, R = "\u2018", "\u2019"
+    # victims: the UTF-8 shapes (None pre-fix; quoted symbols pre-fix)
+    assert _MICRO_REDEF_RE.search(
+        f"src/f.c:3:5: error: redefinition of {U}dup_fn{R}").group(1) \
+        == "dup_fn"
+    assert _MICRO_UNUSED_RE.search(
+        f"warning: {U}json_parse_double{R} defined but not used").group(1) \
+        == "json_parse_double"
+    assert _MICRO_MISSING_RE.search(
+        f"error: {U}Node{R} does not name a type").group(1) == "Node"
+    assert _LINKER_UNDEF_RE.search(
+        f"undefined reference to {U}foo{R} in function {U}bar{R}"
+    ).group("sym") == "foo"
+    assert _LINKER_DUP_RE.search(
+        f"ld: duplicate symbol {U}foo{R} in a.o").group("sym") == "foo"
+    # controls: ASCII and unquoted eras byte-identical
+    assert _MICRO_REDEF_RE.search(
+        "redefinition of 'dup_fn'").group(1) == "dup_fn"
+    assert _MICRO_UNUSED_RE.search(
+        "'json_parse_double' defined but not used").group(1) \
+        == "json_parse_double"
+    assert _MICRO_MISSING_RE.search(
+        "'Node' does not name a type").group(1) == "Node"
+    assert _LINKER_UNDEF_RE.search(
+        "undefined reference to 'foo' in function 'bar'").group("sym") \
+        == "foo"
+    assert _LINKER_DUP_RE.search(
+        "duplicate symbol 'foo' in bar.o").group("sym") == "foo"
+    assert _LINKER_UNDEF_RE.search(
+        "unresolved symbol: zed").group("sym") == "zed"
+    # control: the RR3-13 plural-English refusal still holds
+    assert _LINKER_UNDEF_RE.search(
+        "no undefined references to 'x' were found") is None

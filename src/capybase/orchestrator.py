@@ -2796,15 +2796,20 @@ def _is_lockfile_path(path: str) -> bool:
 
 
 # Sprint-20 S20.6 — micro-CEGIS at the compiler-authority gate.
-_MICRO_REDEF_RE = re.compile(r"redefinition of ['\"]?([A-Za-z_]\w*)")
+# RF-06 (review pass): both quote eras — gcc/clang under a standard
+# UTF-8 locale emit U+2018/U+2019, and the old ASCII-only optional
+# class could not step over the opening quote, so the identifier
+# never matched and micro-CEGIS went blind on exactly those hosts.
+_MICRO_REDEF_RE = re.compile(
+    r"redefinition of ['\"\u2018]?([A-Za-z_]\w*)")
 # Sprint-22 pre-eval: dead-code class — a -Werror=unused-function error
 # whose function block has no call sites in the merged file is
 # deterministically deletable (jsonc-0016: json_parse_double).
 _MICRO_UNUSED_RE = re.compile(
-    r"['\"]?([A-Za-z_]\w*)['\"]? defined but not used")
+    r"['\"\u2018]?([A-Za-z_]\w*)['\"\u2019]? defined but not used")
 _MICRO_MISSING_RE = re.compile(
-    r"['\"]([A-Za-z_]\w*)['\"] (?:does not name a type|was not declared"
-    r"|is not a member of)")
+    r"['\"\u2018]([A-Za-z_]\w*)['\"\u2019] "
+    r"(?:does not name a type|was not declared|is not a member of)")
 
 
 def _micro_extract_brace_block(

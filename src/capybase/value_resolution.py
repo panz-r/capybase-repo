@@ -38,9 +38,10 @@ class ValueResolution:
     """A conflict where the base operation is preserved and a value diverged.
 
     ``kind`` is ``"return"`` / ``"assignment"`` / ``"augassign"``. ``target`` is
-    the assignment target (e.g. ``"a"``, ``"self.x"``) for assignments, or ``""``
-    for returns (a return has no target). When present, a one-sided merge
-    (picking either side's value) is the correct resolution.
+    the assignment target (e.g. ``"a"``, ``"self.x"``; a chained assignment
+    carries the full agreed chain, e.g. ``"a = b"`` — RR13-14) for assignments,
+    or ``""`` for returns (a return has no target). When present, a one-sided
+    merge (picking either side's value) is the correct resolution.
     """
 
     kind: str

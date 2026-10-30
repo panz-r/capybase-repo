@@ -257,12 +257,16 @@ _RUSTC_SPAN_RE = re.compile(r"^\s*-->\s+(?P<path>\S+):(?P<line>\d+):(?P<col>\d+)
 # boundary and ANY trailing context is tolerated; the \b after
 # the prefix word keeps plural English ("undefined references to")
 # from partially matching where the old $ anchor used to refuse.
+# RF-06 (review pass): U+2018/U+2019 join both the optional wrapper
+# and the sym EXCLUSION set — under a UTF-8 locale the old class
+# captured the Unicode quotes INSIDE the symbol (sym='‘foo’').
 _LINKER_UNDEF_RE = re.compile(
     r"\b(?:undefined|unresolved)\s+(?:reference|symbol)\b\s*(?:to|:)?\s*"
-    r"[`'\"]?(?P<sym>[^`'\"\s]+)[`'\"]?",
+    r"[`'\"\u2018]?(?P<sym>[^`'\"\u2018\u2019\s]+)[`'\"\u2019]?",
     re.IGNORECASE)
 _LINKER_DUP_RE = re.compile(
-    r"\bduplicate\s+symbol\b[:\s]+[`'\"]?(?P<sym>[^`'\"\s]+)[`'\"]?",
+    r"\bduplicate\s+symbol\b[:\s]+"
+    r"[`'\"\u2018]?(?P<sym>[^`'\"\u2018\u2019\s]+)[`'\"\u2019]?",
     re.IGNORECASE)
 _PYTEST_RES_RE = re.compile(
     r"^(?P<sev>FAILED|ERROR)\s+(?P<node>\S+)(?:\s+-\s+(?P<msg>.*))?$")
