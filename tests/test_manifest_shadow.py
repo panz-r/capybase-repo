@@ -189,3 +189,32 @@ def test_shadow_manifest_agrees(name, resolved, missing, other):
         assert old.text == new.candidate, (
             f"{name}: applied texts differ:\n"
             f"  old: {old.text[:120]}\n  new: {new.candidate[:120]}")
+
+
+def test_rr6_32_hyphenated_and_dotted_crate_keys():
+    """RR6-32 (fails pre-fix): \\w+ truncated crate names at the first
+    hyphen/dot — tokio-util's key became "tokio", and its features
+    spliced INTO tokio's array (the prefix-parent corruption) or the
+    edit was silently lost. Crate names legally carry '-' and '.';
+    the interpolated keys are re.escape'd (a raw '.' would be a
+    wildcard — a hazard the wider key class itself introduces)."""
+    from capybase.manifest_union import _manifest_codec
+    codec = _manifest_codec()
+    both = '[dependencies]\ntokio = ["fs"]\ntokio-util = ["codec"]\n'
+    # VICTIM: the hyphenated crate edits ITS OWN array, never tokio's
+    out = codec.try_edit(both, 'tokio-util = ["net"]', "")
+    assert out is not None and out[0] > both.index("tokio-util"), (
+        f"tokio-util must edit its own array; got {out!r}")
+    assert '"codec", "net"' in out[2]
+    # the plain crate is untouched by the neighbor's edit
+    out2 = codec.try_edit(both, 'tokio = ["io"]', "")
+    assert out2 == (23, 29, '["fs", "io"]')
+    # hyphen-only manifests splice (pre-fix the edit was LOST: no prefix
+    # crate to mis-splice into)
+    only = '[dependencies]\ntokio-util = ["codec"]\n'
+    out3 = codec.try_edit(only, 'tokio-util = ["net"]', "")
+    assert out3 is not None and "net" in out3[2]
+    # dotted crates splice exactly (a raw '.' would wildcard)
+    out4 = codec.try_edit(
+        '[dependencies]\nfoo.bar = ["a"]\n', 'foo.bar = ["b"]', "")
+    assert out4 is not None and out4[2] == '["a", "b"]'

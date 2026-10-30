@@ -144,12 +144,14 @@ def _manifest_codec():
             if kind == "array":
                 for raw_line in text.splitlines(keepends=True):
                     line = raw_line.rstrip("\r\n")
-                    m_old = _re.match(rf"^\s*{item_key}\s*=\s*\[(.*)\]\s*$", line)
+                    m_old = _re.match(
+                        rf"^\s*{_re.escape(item_key)}\s*=\s*\[(.*)\]\s*$",
+                        line)
                     if m_old:
                         return _parse_toml_array_items(m_old.group(1))
                 return None
             m_feat = _re.search(
-                rf"{item_key}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
+                rf"{_re.escape(item_key)}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
                 text)
             if m_feat:
                 return _parse_toml_array_items(m_feat.group(1))
@@ -183,7 +185,14 @@ def _manifest_codec():
             return all(_toml_array_item_norm(v) in have for v in item_vals)
 
         def _item_key(self, item):
-            m = _re.match(r"\s*(\w+)", item.strip())
+            # RR6-32: crate names legally carry hyphens and dots —
+            # \w+ truncated tokio-util to "tokio" and tokio-util's
+            # features spliced INTO tokio's array (the prefix-parent
+            # corruption); a truncated-then-anchored key also silently
+            # lost the edit when no prefix crate existed. The escaped
+            # interpolations below are load-bearing now that the key
+            # can carry '.' (a raw dot is a regex wildcard).
+            m = _re.match(r"\s*([\w.-]+)", item.strip())
             return m.group(1) if m else ""
 
         def try_edit(self, text, item, context):
@@ -201,7 +210,9 @@ def _manifest_codec():
                 off = 0
                 for raw_line in text.splitlines(keepends=True):
                     line = raw_line.rstrip("\r\n")
-                    m_old = _re.match(rf"^\s*{item_key}\s*=\s*\[(.*)\]\s*$", line)
+                    m_old = _re.match(
+                        rf"^\s*{_re.escape(item_key)}\s*=\s*\[(.*)\]\s*$",
+                        line)
                     if m_old:
                         old_items = m_old.group(1)
                         merged = self._merge_raw(
@@ -214,7 +225,7 @@ def _manifest_codec():
                 return None
 
             m_feat = _re.search(
-                rf"{item_key}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
+                rf"{_re.escape(item_key)}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
                 text)
             if m_feat:
                 old_items = m_feat.group(1)
