@@ -322,3 +322,21 @@ def test_rr_n55_control_flow_statements_are_not_declarations():
     # controls: real declarations still found, usage lines still not
     assert find_declaration_line(
         ["\tParserCache cache;\n\tcache.Use();"], "cache") == "ParserCache cache;"
+
+
+def test_rr13_12_comment_tolerant_and_else_reserved():
+    """RR13-12 (fails pre-fix): the semicolon test ran on the RAW line
+    — a declaration with a trailing comment (ParserState state; //
+    note) was rejected, and the present-in-scope guard missed existing
+    commented declarations (duplicate injections). And the reserved
+    keyword set lacked the control-flow heads the typo class could
+    impersonate — 'else foo = 1;' classified as a declaration of foo.
+    The semicolon is judged on the comment-stripped code; the reserved
+    set covers else/if/for/while/switch/break/continue/typedef/
+    default."""
+    from capybase.signature_repair import find_declaration_lines as F
+    assert F(["ParserState state; // local\n"], "state") == [
+        "ParserState state; // local"]
+    assert F(["ParserState state;\n"], "state") == ["ParserState state;"]
+    for kw in ("else", "if", "while", "switch", "typedef"):
+        assert F([f"{kw} foo = 1;\n"], "foo") == [], kw

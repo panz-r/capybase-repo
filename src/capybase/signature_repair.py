@@ -60,6 +60,11 @@ _DECL_TYPO = r"[A-Za-z_][\w:<>,&*\s]*"
 _RESERVED_STATEMENT_KEYWORDS = frozenset({
     "return", "throw", "delete", "co_return", "co_yield", "goto",
     "case", "new", "sizeof",
+    # RR13-12: the control-flow heads the typo class could impersonate
+    # as a "type" — 'else foo = 1;' (and if/for/while/switch/typedef/
+    # break/continue/default shapes) classified as declarations.
+    "else", "if", "for", "while", "switch", "break", "continue",
+    "typedef", "default",
 })
 
 
@@ -128,7 +133,10 @@ def find_declaration_lines(
             s = line.rstrip()
             if s in seen or not s:
                 continue
-            if pat.match(s) and s.endswith(";"):
+            # RR13-12: judge the SEMICOLON on the code, not the
+            # trailing comment — 'Type X; // note' is a declaration.
+            s_code = re.sub(r"//.*$|/\*.*?\*/", "", s).strip()
+            if pat.match(s) and s_code.endswith(";"):
                 seen.add(s)
                 out.append(s.strip())
     self_contained = [ln for ln in out if "(" not in ln]
@@ -192,7 +200,10 @@ def inject_declaration(
     # scopes the usage demonstrably cannot see (gcc said so).
     lo = max(0, target - local_window)
     for line in lines[lo:target]:
-        if pat.match(line) and line.rstrip().endswith(";"):
+        # RR13-12: comment-tolerant — an existing declaration with a
+        # trailing comment still satisfies the present-in-scope guard.
+        _code = re.sub(r"//.*$|/\*.*?\*/", "", line).strip()
+        if pat.match(line) and _code.endswith(";"):
             return None
 
     usage = lines[target]
