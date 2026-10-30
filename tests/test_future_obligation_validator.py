@@ -143,3 +143,26 @@ def test_calibration_sees_future_obligation_features():
     from capybase.calibration import _FEATURE_KEYS
     assert "future_obligation_count" in _FEATURE_KEYS
     assert "future_obligation_dropped_count" in _FEATURE_KEYS
+
+
+def test_rr14_08_rust_import_shapes_registered():
+    """RR14-08 (fails pre-fix): _imports_from_added's tail-only grab
+    refused every idiomatic Rust import shape — group imports (the
+    tail was the literal "{Client, Server}"), `pub use` re-exports
+    (never matched by ^use), and aliases (the tail was "Client as
+    MyClient") — so a future commit importing our symbols yielded an
+    EMPTY required_symbols and a candidate silently deleting them
+    passed re-validation (E0432 at replay time). All three shapes
+    register; unknown symbols stay ignored."""
+    from capybase.future_obligations import _imports_from_added
+    defined = {"Client", "Server", "Config"}
+    got = _imports_from_added(
+        "use crate::network::{Client, Server};\n"
+        "pub use crate::network::Client;\n"
+        "use crate::net::Client as MyClient;\n"
+        "use crate::Config;\n", defined)
+    assert got == {"Client", "Server", "Config"}
+    # controls: unknown symbols ignored; python path unchanged
+    assert _imports_from_added("from net import Client, Other\n",
+                               defined) == {"Client"}
+    assert _imports_from_added("use crate::other::Thing;\n", defined) == set()

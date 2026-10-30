@@ -130,7 +130,8 @@ _DEF_RE = re.compile(
 _PY_IMPORT_RE = re.compile(
     r"^\s*from\s+\S+\s+import\s+(.+)|^\s*import\s+([A-Za-z_][\w.]*(?:\s+as\s+(\w+))?)"
 )
-_RS_USE_RE = re.compile(r"^\s*use\s+(.+?);")
+# RR14-08: pub use re-exports are imports of the symbol too
+_RS_USE_RE = re.compile(r"^\s*(?:pub\s+)?use\s+(.+?);")
 
 
 def _defined_symbols(resolved_text: str) -> set[str]:
@@ -208,9 +209,21 @@ def _imports_from_added(added: str, defined: set[str]) -> set[str]:
                     imported.add(n)
         rsm = _RS_USE_RE.match(line)
         if rsm:
-            tail = rsm.group(1).split("::")[-1].strip()
-            if tail in defined:
-                imported.add(tail)
+            # RR14-08: the three idiomatic shapes the old tail-only
+            # grab refused — group imports (`p::{A, B}`, the tail was
+            # the literal "{A, B}"), re-exports (`pub use`, never
+            # matched), and aliases (`A as B`, tail was "A as B").
+            body = rsm.group(1).strip()
+            if "{" in body and "}" in body:
+                inner = body[body.find("{") + 1: body.rfind("}")]
+                for item in inner.split(","):
+                    item_sym = item.strip().split(" as ")[0].strip()
+                    if item_sym in defined:
+                        imported.add(item_sym)
+            else:
+                tail = body.split("::")[-1].strip().split(" as ")[0].strip()
+                if tail in defined:
+                    imported.add(tail)
     return imported
 
 
