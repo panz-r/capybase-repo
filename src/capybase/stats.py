@@ -168,8 +168,16 @@ def isotonic_fit(
                 return means[i]
         return means[-1]
 
-    # Stash the breakpoints on the callable for callers that serialize the fit.
-    f.isotonic_points = list(zip(sx, sy))  # type: ignore[attr-defined]
+    # Stash the FITTED monotone step points for serialization — RR15-06:
+    # the old stash zipped the RAW sorted inputs (unpooled, non-monotone
+    # training noise), so persisted calibration profiles replayed the
+    # uncalibrated scores instead of the fitted thresholds (the huber
+    # sibling always stashed its fitted means).
+    pts: list[tuple[float, float]] = []
+    for x_h, m in zip(xs_hi, means):
+        if not pts or pts[-1][0] != x_h:
+            pts.append((x_h, m))
+    f.isotonic_points = pts  # type: ignore[attr-defined]
     return f
 
 

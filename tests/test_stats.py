@@ -361,3 +361,23 @@ def test_huber_isotonic_points_stashed():
     f = huber_isotonic_fit(xs, ys)
     pts = getattr(f, "isotonic_points", [])
     assert len(pts) == 3
+
+
+def test_rr15_06_isotonic_points_are_the_fitted_steps():
+    """RR15-06 (fails pre-fix): isotonic_fit stashed list(zip(sx, sy))
+    — the RAW sorted training pairs, unpooled and non-monotone — so
+    serialized calibration profiles (isotonic_points → to_dict → disk)
+    carried the uncalibrated noise instead of the fitted monotone
+    thresholds (the huber sibling always stashed its fitted means).
+    The stash is the deduplicated (x_hi, pooled-mean) breakpoints."""
+    from capybase.stats import isotonic_fit, isotonic_points
+    xs, ys = [1.0, 2.0, 3.0, 4.0], [0.1, 0.9, 0.2, 0.8]
+    f = isotonic_fit(xs, ys)
+    # pre-fix this was [(1,.1),(2,.9),(3,.2),(4,.8)] — the raw noise
+    assert f.isotonic_points == [(1.0, 0.1), (3.0, 0.55), (4.0, 0.8)]
+    # the stashed steps agree with the callable's values
+    assert f(2.0) == 0.55 and f(3.0) == 0.55
+    # control: monotone input — one breakpoint per point, unchanged
+    m = isotonic_fit([1.0, 2.0, 3.0], [0.1, 0.5, 0.9])
+    assert m.isotonic_points == [(1.0, 0.1), (2.0, 0.5), (3.0, 0.9)]
+    assert isotonic_points(xs, ys) == f.isotonic_points
