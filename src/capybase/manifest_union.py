@@ -150,8 +150,11 @@ def _manifest_codec():
                     if m_old:
                         return _parse_toml_array_items(m_old.group(1))
                 return None
+            # RR14-09: line-anchored — a bare search matched any crate
+            # whose name ENDS with item_key (custom_tokio for tokio)
+            # and spliced the features into the wrong dependency.
             m_feat = _re.search(
-                rf"{_re.escape(item_key)}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
+                rf"(?m)^\s*{_re.escape(item_key)}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
                 text)
             if m_feat:
                 return _parse_toml_array_items(m_feat.group(1))
@@ -224,8 +227,9 @@ def _manifest_codec():
                     off += len(raw_line)
                 return None
 
+            # RR14-09: line-anchored (the sibling _current_values law)
             m_feat = _re.search(
-                rf"{_re.escape(item_key)}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
+                rf"(?m)^\s*{_re.escape(item_key)}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
                 text)
             if m_feat:
                 old_items = m_feat.group(1)

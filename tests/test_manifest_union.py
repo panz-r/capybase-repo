@@ -169,3 +169,34 @@ class TestProposeManifestUnion:
         assert r.status == STATUS_APPLIED
         assert 'crate-b = ["y"]' in r.text, r.text   # untouched
         assert 'b = ["y", "z"]' in r.text, r.text    # the RIGHT array
+
+
+def test_rr14_09_substring_crate_never_takes_the_features():
+    """RR14-09 (fails pre-fix): the features search had no line anchor
+    or word boundary — an obligation for `tokio` matched FIRST inside
+    `custom_tokio = { ... features = [...] }` (any crate whose name
+    ENDS with the key), splicing tokio's features into the WRONG
+    dependency (probe pre-fix: custom_tokio gained "macros", tokio
+    kept ["rt"]). Both search sites are (?m)^\\s*-anchored now."""
+    from capybase.manifest_union import propose_manifest_union
+    from types import SimpleNamespace as NS
+
+    def ob(key, feats):
+        return NS(line=f'{key} = {{ features = '
+                        f'[{", ".join(repr(f) for f in feats)}] }}',
+                  operation="added", status="MISSING", exclusive=False)
+
+    text = ('[dependencies]\n'
+            'custom_tokio = { version = "0.2", features = ["compat"] }\n'
+            'tokio = { version = "1.38", features = ["rt"] }\n')
+    out = propose_manifest_union(text, [ob("tokio", ["macros"])])
+    res = out.text if hasattr(out, "text") else out
+    assert 'custom_tokio = { version = "0.2", features = ["compat"] }' in res
+    # each item keeps its OWN quoting (the _merge_raw law): our repr'd
+    # 'macros' rides beside the file's "rt"
+    assert "tokio = { version = \"1.38\", features = ['macros', \"rt\"] }" in res
+    # control: the plain shape still merges
+    out2 = propose_manifest_union(
+        '[dependencies]\ntokio = { version = "1", features = ["rt"] }\n',
+        [ob("tokio", ["macros"])])
+    assert "'macros'" in (out2.text if hasattr(out2, "text") else out2)
