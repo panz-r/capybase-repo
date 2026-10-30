@@ -203,7 +203,10 @@ def classify_claim_origin(
         return "origin_uncertain"
     # Normalize source variants the same way.
     norm_claim = " ".join(sorted(claim_tokens))
-    overlaps: list[tuple[float, str, set[str]]] = []  # (jaccard, norm_source, src_tokens)
+    # RR14-31: the RAW source rides the overlap tuple — recovering it
+    # by list.index against the UNFILTERED source_variants read the
+    # wrong variant whenever a tokenless variant shifted the indices.
+    overlaps: list[tuple[float, str, set[str], str]] = []  # (jaccard, norm_source, src_tokens, src)
     for src in source_variants:
         src_tokens = _tokenize(src)
         if not src_tokens:
@@ -211,17 +214,17 @@ def classify_claim_origin(
         norm_src = " ".join(sorted(src_tokens))
         union = claim_tokens | src_tokens
         jaccard = len(claim_tokens & src_tokens) / len(union) if union else 0.0
-        overlaps.append((jaccard, norm_src, src_tokens))
+        overlaps.append((jaccard, norm_src, src_tokens, src))
     if not overlaps:
         return "origin_uncertain"
     # Exact match (after normalization).
-    if any(norm_claim == norm_src for _, norm_src, _ in overlaps):
+    if any(norm_claim == norm_src for _, norm_src, _, _ in overlaps):
         return "inherited_exact"
     best_jaccard = max(o[0] for o in overlaps)
     if best_jaccard < 0.3:
         # Low overlap with all → check if it's a merge of ≥2 sources.
         sources_covering: set[str] = set()
-        for _j, _ns, st in overlaps:
+        for _j, _ns, st, _src in overlaps:
             # Does this source cover >50% of the claim's tokens?
             if len(claim_tokens & st) >= len(claim_tokens) * 0.5:
                 sources_covering.add(_ns)
@@ -234,7 +237,7 @@ def classify_claim_origin(
     if best_jaccard >= 0.4:
         # Moderate-high overlap — paraphrase, narrowed, or strengthened.
         if _STRENGTHENING_RE.search(claim_text) and not _STRENGTHENING_RE.search(
-            source_variants[overlaps.index(best)]
+            best[3]
         ):
             return "inherited_strengthened"
         # Is the claim a SUBSET of the source (fewer tokens → narrowed)?

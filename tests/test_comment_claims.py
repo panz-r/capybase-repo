@@ -169,3 +169,22 @@ def test_parse_atomized_claims_skips_empty_text():
     claims = parse_atomized_claims(raw, "LC1")
     assert len(claims) == 1
     assert claims[0].text == "valid claim"
+
+
+def test_rr14_31_tokenless_variants_do_not_shift_the_strengthening_read():
+    """RR14-31 (fails pre-fix): tokenless source variants are
+    SKIPPED in the overlap list — overlaps.index(best) then addressed
+    the UNFILTERED source_variants and the strengthening test read
+    the WRONG variant: with a tokenless variant first, a claim whose
+    best source ALREADY carried the strengthening word (must/always)
+    was falsely classified inherited_strengthened instead of
+    inherited_paraphrase. The raw source rides the overlap tuple."""
+    from capybase.comment_claims import classify_claim_origin
+    # victim: best source HAS 'must' — paraphrase, not strengthened
+    assert classify_claim_origin(
+        "you must always lock before calling",
+        ["// ---", "you must lock before calling"]) == "inherited_paraphrase"
+    # control: best source LACKS the word — genuinely strengthened
+    assert classify_claim_origin(
+        "you must always lock before calling",
+        ["// ---", "you lock before calling"]) == "inherited_strengthened"
