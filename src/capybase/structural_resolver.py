@@ -348,7 +348,17 @@ def resolve_structurally(unit: ConflictUnit) -> StructuralResolution:
     result = _resolve_structurally_core(unit)
     if result.resolved and result.text is not None and placement:
         prefix = placement["prefix"]
-        out = prefix + result.text.split("\n") + placement["suffix"]
+        # RR3-12: split("\n") on a trailing-newline text yields a
+        # trailing "" element — a spurious blank line before the
+        # suffix lines once joined. Drop exactly ONE trailing empty
+        # element (NOT splitlines() — its wider boundary class splits
+        # \x0c/\x0b/\u2028 inside string literals, a regression the
+        # landing's review caught; and NOT rstrip — a genuinely blank
+        # final line above the artifact must survive).
+        core_lines = result.text.split("\n")
+        if core_lines and core_lines[-1] == "":
+            core_lines.pop()
+        out = prefix + core_lines + placement["suffix"]
         updates: dict = {"text": "\n".join(out)}
         if prefix and result.deferred_core_offset is not None:
             # RR-F-17: the offset was recorded against the core's

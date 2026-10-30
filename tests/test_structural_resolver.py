@@ -2213,3 +2213,76 @@ def test_rr_n22_header_in_replaced_hunk_still_emitted():
     assert res is not None, "the entity rule declined the shape"
     assert res.count("class A:") == 1, res
     assert "def b(" in res and "def c(" in res
+
+
+def test_rr3_12_no_blank_line_before_suffix_on_trailing_newline_core(monkeypatch):
+    """RR3-12 (MEDIUM, fails pre-fix): the placement re-embed split the
+    core text with split("\\n") — a trailing-newline core yielded a
+    trailing "" element, and the join rendered a SPURIOUS BLANK LINE
+    before the suffix lines (corrupting formatted blocks and multiline
+    strings). splitlines() is identical on every current newline-free
+    producer and drops the artifact for any that carries one."""
+    from types import SimpleNamespace as NS
+    from dataclasses import replace as _dc_replace
+    import capybase.structural_resolver as sr
+
+    unit = NS(
+        structural_metadata={"refined_placement": {
+            "prefix": ["pre line"], "suffix": ["suf line"]}},
+        refined_sides=None)
+    core = sr.StructuralResolution(
+        rule="one_sided_change",
+        text="core a\ncore b\n",        # trailing newline — the hazard
+        deferred_core_offset=None)
+    monkeypatch.setattr(sr, "_resolve_structurally_core",
+                        lambda u: core)
+    out = sr.resolve_structurally(unit)
+    assert out.text == "pre line\ncore a\ncore b\nsuf line", repr(out.text)
+
+
+def test_rr3_12_newline_free_core_unchanged(monkeypatch):
+    """CONTROL: a newline-free core text re-embeds identically (every
+    current producer's convention — splitlines must not change it)."""
+    from types import SimpleNamespace as NS
+    import capybase.structural_resolver as sr
+
+    unit = NS(
+        structural_metadata={"refined_placement": {
+            "prefix": ["pre"], "suffix": ["suf"]}},
+        refined_sides=None)
+    core = sr.StructuralResolution(
+        rule="one_sided_change",
+        text="core a\ncore b", deferred_core_offset=None)
+    monkeypatch.setattr(sr, "_resolve_structurally_core",
+                        lambda u: core)
+    out = sr.resolve_structurally(unit)
+    assert out.text == "pre\ncore a\ncore b\nsuf", repr(out.text)
+
+
+def test_rr3_12_review_formfeed_stays_one_line(monkeypatch):
+    """THE LANDING'S REVIEW CATCH (fails under the first cut's
+    splitlines()): python-legal formfeed page breaks — and \\x0b/
+    \\u2028 inside string literals — are NOT line boundaries under
+    the splice's \\n contract; splitlines() split them, injecting
+    spurious line breaks INTO literals. The corrected law keeps
+    split("\\n") semantics and drops exactly ONE trailing empty."""
+    from types import SimpleNamespace as NS
+    import capybase.structural_resolver as sr
+
+    unit = NS(
+        structural_metadata={"refined_placement": {
+            "prefix": [], "suffix": ["suf"]}},
+        refined_sides=None)
+    core = sr.StructuralResolution(
+        rule="one_sided_change",
+        text="x = 1\x0c# page break\nval = 2", deferred_core_offset=None)
+    monkeypatch.setattr(sr, "_resolve_structurally_core", lambda u: core)
+    out = sr.resolve_structurally(unit)
+    assert out.text == "x = 1\x0c# page break\nval = 2\nsuf", repr(out.text)
+    # a genuinely blank final line above the artifact SURVIVES
+    core2 = sr.StructuralResolution(
+        rule="one_sided_change", text="a\n\n",
+        deferred_core_offset=None)
+    monkeypatch.setattr(sr, "_resolve_structurally_core", lambda u: core2)
+    out2 = sr.resolve_structurally(unit)
+    assert out2.text == "a\n\nsuf", repr(out2.text)
