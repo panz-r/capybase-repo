@@ -279,3 +279,49 @@ def test_numpy_cache_normalizes_vectors(tmp_path):
     arr = np.load(cache.array_path)
     # 3/5, 4/5 after normalization.
     assert arr[0] == pytest.approx([0.6, 0.8], abs=1e-6)
+
+
+def test_rr15_09_dimension_change_rewrites_manifest(tmp_path):
+    """RR15-09 (fails pre-fix): on an embedding DIMENSION change
+    (model switch), add() stacked nothing (shape mismatch) but still
+    APPENDED keys to the manifest — 110 manifest lines against a
+    10-row array in the report's shape; every subsequent load() saw
+    manifest/array drift and returned cold FOREVER (probe pre-fix:
+    permanently ([], []) after one 768->1536 add). A dimension change
+    rewrites the manifest with the surviving rows; same-dimension
+    appends are unchanged."""
+    from capybase.memory.vector_index import NumpyVectorCache
+    c = NumpyVectorCache(tmp_path)
+    c.add([[1.0] * 768] * 3, ["a", "b", "c"])
+    assert len(c.load()[0]) == 3
+    c.add([[1.0] * 1536] * 2, ["d", "e"])
+    vecs, keys = c.load()
+    assert (len(vecs), keys) == (2, ["d", "e"])
+    # control: same-dimension appends keep accumulating
+    c.add([[1.0] * 1536] * 1, ["f"])
+    vecs2, keys2 = c.load()
+    assert (len(vecs2), keys2) == (3, ["d", "e", "f"])
+
+
+def test_rr15_10_empty_table_dim_from_ddl(tmp_path):
+    """RR15-10 (fails pre-fix): _existing_dim read a SAMPLE ROW to
+    learn the table's dimension — an EMPTY-but-created table returned
+    None, the drop/recreate on a dimension change never fired, and
+    every insert of the new width failed silently inside add's except
+    (probe pre-fix: table created at float[4] empty; an 8-dim add
+    loaded zero rows back). The dimension comes from the TABLE DDL in
+    sqlite_master — defined whether or not rows exist."""
+    pytest.importorskip("sqlite_vec")
+    from capybase.memory.vector_index import SqliteVecCache
+    c = SqliteVecCache(tmp_path / "v.db")
+    c._ensure_table(4)
+    assert c._existing_dim() == 4          # the empty-table victim
+    c.add([[1.0] * 8] * 2, ["k1", "k2"])
+    vecs, keys = c.load()
+    assert (len(vecs), keys) == (2, ["k1", "k2"])
+    # controls: populated-table read and a populated-table switch
+    c2 = SqliteVecCache(tmp_path / "v2.db")
+    c2.add([[1.0] * 4] * 2, ["a", "b"])
+    assert c2._existing_dim() == 4
+    c2.add([[1.0] * 8] * 1, ["z"])
+    assert c2.load()[1] == ["z"]

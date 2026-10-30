@@ -141,11 +141,19 @@ class NumpyVectorCache(VectorCache):
             import numpy as np
 
             new = self._normalize(np.asarray(vectors, dtype="float32"))
+            # RR15-09: a DIMENSION change (model switch) discards the
+            # existing rows — the manifest must be REWRITTEN with them,
+            # or it keeps the old keys and every future load() sees
+            # manifest/array drift and returns cold forever (probe
+            # pre-fix: permanently ([], []) after one 768->1536 add).
+            append = True
             if self.array_path.is_file():
                 existing = np.load(self.array_path)
                 if existing.ndim == 2 and existing.shape[1] == new.shape[1]:
                     new = np.vstack([existing, new])
-            self._write(new, keys, append_manifest=True)
+                else:
+                    append = False
+            self._write(new, keys, append_manifest=append)
         except Exception:  # noqa: BLE001 - never break the run for a cache write
             pass
 
@@ -308,10 +316,21 @@ class SqliteVecCache(VectorCache):
         if not self._table_exists():
             return None
         try:
-            row = self.conn.execute("SELECT embedding FROM vec_examples LIMIT 1").fetchone()
+            # RR15-10: read the dimension from the TABLE DDL, not a
+            # sample row — an empty-but-created table returned None and
+            # the drop/recreate never fired, so every insert of a new
+            # dimension failed silently inside add's except (probe:
+            # table created at float[4], empty; an 8-dim add loaded
+            # zero rows back).
+            row = self.conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' "
+                "AND name='vec_examples'"
+            ).fetchone()
             if not row or not row[0]:
                 return None
-            return len(row[0]) // 4
+            import re
+            m = re.search(r"float\[(\d+)\]", row[0])
+            return int(m.group(1)) if m else None
         except Exception:  # noqa: BLE001
             return None
 
