@@ -46,6 +46,10 @@ class ConflictChain:
     name: str
     commit_indices: tuple[int, ...]
     escalated_count: int = 0
+    # RR15-18: the CONFLICT tally (one per observation) — distinct
+    # from len(commit_indices), which counts COMMITS; the old summary
+    # printed "2 conflicts (3 escalated)" — impossible math.
+    conflict_count: int = 0
 
     @property
     def coordinate(self) -> str:
@@ -59,8 +63,9 @@ class ConflictChain:
         """
         commits = ", ".join(str(i + 1) for i in self.commit_indices)  # 1-based for humans
         esc = f" ({self.escalated_count} escalated)" if self.escalated_count else ""
+        total = self.conflict_count or len(self.commit_indices)
         return (
-            f"{len(self.commit_indices)} conflicts in {self.coordinate} "
+            f"{total} conflict(s) in {self.coordinate} "
             f"across commit(s) {commits}{esc}"
         )
 
@@ -157,8 +162,9 @@ def detect_conflict_chains(
                 continue
             key = (obs.path, obs.kind, obs.name)
             bucket = groups.setdefault(
-                key, {"commits": set(), "escalated": 0}
+                key, {"commits": set(), "escalated": 0, "count": 0}
             )
+            bucket["count"] += 1
             bucket["commits"].add(obs.commit_index)
             if obs.escalated:
                 bucket["escalated"] += 1
@@ -172,6 +178,7 @@ def detect_conflict_chains(
                 path=path, kind=kind, name=name,
                 commit_indices=tuple(commits),
                 escalated_count=bucket["escalated"],
+                conflict_count=bucket["count"],
             ))
         # Largest chains first (by commit count, then coordinate for stability).
         chains.sort(key=lambda c: (-len(c.commit_indices), c.coordinate))

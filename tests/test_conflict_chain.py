@@ -202,3 +202,35 @@ def test_dryrun_summary_renders_chain_recommendation():
     assert "squash" in out.lower()
     # The overall recommended action uses the chain's recommendation too.
     assert "squash" in report._recommended_action().lower()
+
+
+def test_rr15_18_conflict_count_not_commit_count():
+    """RR15-18 (fails pre-fix): characterization() used
+    len(commit_indices) — the COMMIT tally — as the conflict total,
+    printing impossible math ("2 conflicts ... (3 escalated)") when
+    one commit carries multiple hunks. conflict_count counts
+    OBSERVATIONS (one per hunk); the summary reads the true total."""
+    from types import SimpleNamespace as NS
+    from capybase.conflict_chain import detect_conflict_chains
+    obs = [
+        NS(path="p.py", kind="function", name="f",
+           commit_index=0, escalated=True),
+        NS(path="p.py", kind="function", name="f",
+           commit_index=0, escalated=True),
+        NS(path="p.py", kind="function", name="f",
+           commit_index=1, escalated=True),
+    ]
+    ch = detect_conflict_chains(obs).chains[0]
+    text = ch.characterization()
+    assert text.startswith("3 conflict(s) in")
+    assert ch.conflict_count == 3 and ch.escalated_count == 3
+    # control: one hunk per commit — both tallies agree
+    obs2 = [
+        NS(path="q.py", kind="function", name="g",
+           commit_index=0, escalated=False),
+        NS(path="q.py", kind="function", name="g",
+           commit_index=1, escalated=False),
+    ]
+    ch2 = detect_conflict_chains(obs2).chains[0]
+    assert ch2.conflict_count == 2
+    assert "2 conflict(s) in" in ch2.characterization()
