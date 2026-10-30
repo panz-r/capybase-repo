@@ -258,3 +258,30 @@ class TestRrN58:
             resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
             base_text=resolved, other_side_text=other)
         assert r.status == STATUS_AMBIGUOUS
+
+
+def test_rr10_44_verbatim_block_preserves_drops_and_closers():
+    """RR10-44 (fails pre-fix): the inserted block was REASSEMBLED from
+    the obligation lines — the channel drops formatting lines (a bare
+    '}' vanished, leaving an unbalanced construct) and DEDUPLICATES by
+    normalized content (repeated '}' / break; / identical statements
+    collapsed to one). The block is the VERBATIM contiguous slice of
+    the other side, with trailing brace/blank lines absorbed past the
+    last obligation (the closing brace the channel never carried)."""
+    resolved = "int a = 1;\nint c = 3;\n"
+    other_side = ("int a = 1;\nif (cond) {\n    do_x();\n} else {\n"
+                  "    do_y();\n}\nint c = 3;\n")
+    missing = [_add_ob("if (cond) {"), _add_ob("    do_x();"),
+               _add_ob("} else {"), _add_ob("    do_y();")]
+    r = propose_block_insertion(resolved, missing, base_text=resolved,
+                                other_side_text=other_side)
+    assert r.status == STATUS_APPLIED, r.certificate
+    assert r.text == other_side          # byte-identical transplant
+    # the dedup leg: repeated case labels ride verbatim
+    other2 = "int a = 1;\ncase 1:\ncase 2:\ncase 3:\ncase 4:\n    break;\nint c = 3;\n"
+    m2 = [_add_ob("case 1:"), _add_ob("case 2:"), _add_ob("case 3:"),
+          _add_ob("case 4:"), _add_ob("    break;")]
+    r2 = propose_block_insertion(resolved, m2, base_text=resolved,
+                                 other_side_text=other2)
+    assert r2.status == STATUS_APPLIED, r2.certificate
+    assert r2.text.count("case") == 4

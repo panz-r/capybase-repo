@@ -139,6 +139,27 @@ def propose_block_insertion(
                              "before_hash": before_hash,
                              "after_hash": before_hash},
             )
+        # RR10-44 leg 2: the obligation channel drops formatting lines
+        # (a bare '}'), so the span can END before the block's own
+        # closing brace — absorb trailing closers so the verbatim slice
+        # carries the complete construct (an interior formatting line
+        # was already transparent in the finder). ONLY WHILE THE BLOCK
+        # IS BRACE-DEFICIENT (net open): a balanced block's following
+        # '}' is the ENCLOSING scope's closer — the candidate carries
+        # its own — and absorbing it unbalanced the insertion (the
+        # RR-F-31 statement-class batch regression, caught by the gate).
+        from capybase.change_accounting import classify_channel as _cc2
+
+        def _net_braces(ln: str) -> int:
+            return ln.count("{") - ln.count("}")
+
+        _net = sum(_net_braces(l)
+                   for l in other_lines[block_start:block_end + 1])
+        while (_net > 0 and block_end + 1 < len(other_lines)
+               and _cc2(other_lines[block_end + 1]) == "formatting"
+               and other_lines[block_end + 1].lstrip().startswith("}")):
+            block_end += 1
+            _net -= 1
 
         # The anchor lines: the nearest NON-BLANK line before and after
         # the block in the other side (RR-N-58: a start-of-hunk block
@@ -225,8 +246,16 @@ def propose_block_insertion(
         # (RR-N-58-REVIEW: block_text/anchor_line/ending were dead —
         # block_with_endings unconditionally newline-joins, and nothing
         # read the anchor-line ending; the whole block removed.)
+        # RR10-44: the block is the VERBATIM contiguous slice of the
+        # other side — reassembling from fresh_lines lost every line
+        # the obligations channel drops or dedups: a bare '}' (the
+        # formatting channel) vanished leaving an unbalanced block,
+        # and DUPLICATE lines (repeated '}' / break; / statements,
+        # deduped by seen_norm in change accounting) collapsed to one.
+        block_lines = other_lines[block_start:block_end + 1]
         block_with_endings = "".join(
-            line + "\n" for line in fresh_lines
+            (line if line.endswith("\n") else line + "\n")
+            for line in block_lines
         )
 
         edited_lines = (
