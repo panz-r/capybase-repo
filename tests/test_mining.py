@@ -206,3 +206,62 @@ def test_rr12_54_value_alignment_not_positional():
         "connect($v2)", "connect(0, $v2)")
     # a varying new column with no old origin declines (no-op rule)
     assert NG([("g(a)", "g(b)"), ("g(c)", "g(d)")]) is None
+
+
+def test_rr15_46_variable_bindings_must_agree_across_sides():
+    """RR15-46: _side_regex compiled $vN into anonymous uncaptured
+    wildcards and matches() evaluated the two sides INDEPENDENTLY — a
+    rule validated by exemplars that scramble variable values
+    (foo(alpha, beta) -> bar(gamma, delta)) matched at 1.0 consistency
+    and was promoted to the permanent registry, where it would rewrite
+    code with invented values (probe pre-fix: True on the scrambled
+    pair). Variables are named groups now; shared variables must bind
+    to identical text; same-side repeats are backreferences."""
+    from capybase.mining import CandidateRule
+
+    r = CandidateRule(pattern_old="foo($v0, $v1)",
+                      pattern_new="bar($v0, $v1)",
+                      mechanism="m", support=2)
+    assert r.matches("foo(alpha, beta)", "bar(alpha, beta)") is True
+    assert r.matches("foo(alpha, beta)", "bar(gamma, delta)") is False
+    assert r.matches("foo(alpha, beta)", "bar(alpha, delta)") is False
+
+    # cross-side swap: only a genuinely swapped pair matches
+    swap = CandidateRule(pattern_old="swap($v0, $v1)",
+                         pattern_new="swap($v1, $v0)",
+                         mechanism="m", support=1)
+    assert swap.matches("swap(a, b)", "swap(b, a)") is True
+    assert swap.matches("swap(a, b)", "swap(a, b)") is False
+
+    # same-side repeat is a backreference: pair(x, x) ok, pair(x, y) no
+    rep = CandidateRule(pattern_old="pair($v0, $v0)",
+                        pattern_new="dupe($v0)",
+                        mechanism="m", support=1)
+    assert rep.matches("pair(x, x)", "dupe(x)") is True
+    assert rep.matches("pair(x, y)", "dupe(x)") is False
+
+    # a variable on ONE side only stays free (dropped-argument shape)
+    one = CandidateRule(pattern_old="drop($v0, $v1)",
+                        pattern_new="drop($v0)",
+                        mechanism="m", support=1)
+    assert one.matches("drop(a, b)", "drop(a)") is True
+
+
+def test_rr15_46_mining_path_scramble_freeze():
+    """The promotion path is unreachable for the report's mining-level
+    victim: normalize_group (RR12-54's VALUE ALIGNMENT) declines any
+    group whose varying new-side column has no per-record-matching
+    old-side column BEFORE the consistency loop ever runs — token-
+    scrambled exemplars never produce a candidate rule. Frozen here so
+    the matches() hardening (the seam contract) can never be mistaken
+    for the only line of defense: two independent laws hold the
+    promotion gate."""
+    from capybase.mining import normalize_group
+
+    ok = [("run(alpha)", "walk(alpha)"), ("run(beta)", "walk(beta)")]
+    assert normalize_group(ok) == ("run($v2)", "walk($v2)")
+    # the scrambled group declines at normalization — no rule, no
+    # consistency score, no promotion
+    assert normalize_group(
+        [("run(alpha)", "walk(alpha)"),
+         ("run(beta)", "walk(UNRELATED)")]) is None

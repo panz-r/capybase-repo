@@ -123,26 +123,48 @@ class CandidateRule:
     guard: tuple = field(default_factory=tuple)
 
     @staticmethod
+    @staticmethod
     def _side_regex(pattern_text: str):
         """The side's anchored matcher: literal segments stay literal
         (re.split keeps $vN isolated, so no re-tokenization of glued
         markers — the probe caught that), each $vN matches any text
-        non-greedily."""
+        non-greedily.
+
+        RR15-46: each variable is a NAMED group (first occurrence) and
+        a BACKREFERENCE (repeats on the same side) — matches() then
+        demands identical bindings across the two sides, so a rule
+        whose exemplars scramble variable values can no longer certify
+        itself consistent."""
         parts = re.split(r"(\$v\d+)", pattern_text)
         out = ["^"]
         for part in parts:
-            out.append(re.escape(part) if not part.startswith("$v")
-                       else ".*?")
+            if part.startswith("$v") and part[2:].isdigit():
+                name = part[1:]
+                joined = "".join(out)
+                out.append(f"(?P={name})" if f"(?P<{name}>" in joined
+                           else f"(?P<{name}>.*?)")
+            else:
+                out.append(re.escape(part))
         out.append("$")
         return re.compile("".join(out), re.DOTALL)
 
     def matches(self, old: str, new: str) -> bool:
         """The pattern reproduces this transformation: anchored
-        literals on BOTH sides, $vN variables free (a glob over the
-        exact exemplar spacing)."""
-        return bool(self._side_regex(self.pattern_old)
-                    .match(old)) and \
-            bool(self._side_regex(self.pattern_new).match(new))
+        literals on BOTH sides, and every variable shared by the two
+        sides bound to IDENTICAL text — a rewrite that maps $v0 to a
+        different value on the new side invents content, and a rule
+        validated by such exemplars is corrupt (RR15-46: the old
+        independent-side matcher certified scrambled bindings as 1.0
+        consistency and promoted them to the permanent registry)."""
+        m_old = self._side_regex(self.pattern_old).match(old)
+        if not m_old:
+            return False
+        m_new = self._side_regex(self.pattern_new).match(new)
+        if not m_new:
+            return False
+        d_old, d_new = m_old.groupdict(), m_new.groupdict()
+        return all(d_old[v] == d_new[v]
+                   for v in set(d_old) & set(d_new))
 
 
 def mine_patterns(records, *, min_support: int = DEFAULT_MIN_SUPPORT) \
