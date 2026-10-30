@@ -224,7 +224,7 @@ class MergeContextBuilder:
         self,
         path: str,
         language: str | None,
-        base_text: str,
+        conflict_text: str,
         composed_buffer: str,
         failures: list,
         composed_ranges: list[tuple[int, int]] | None = None,
@@ -276,11 +276,15 @@ class MergeContextBuilder:
         windowed = "\n".join(blocks)
 
         # per-region side hunks: the ORIGINAL conflict blocks whose composed
-        # range overlaps the region (the sides' versions of exactly that code)
+        # range overlaps the region (the sides' versions of exactly that
+        # code). RR14-07: the parameter is the CONFLICTED worktree text —
+        # it was named base_text and the orchestrator handed it the
+        # pristine stage-1 ancestor blob, so parse_marker_blocks found no
+        # markers and every prompt said "(no marker blocks recorded)".
         hunks = []
         try:
             from capybase.adapters.parsers import parse_marker_blocks
-            mo_blocks = parse_marker_blocks(base_text or "")
+            mo_blocks = parse_marker_blocks(conflict_text or "")
             for i, b in enumerate(mo_blocks):
                 hunks.append(
                     f"-- original conflict block {i + 1} --\n"
@@ -320,7 +324,7 @@ Every shown region must appear exactly once; copy a region verbatim when it need
         self,
         path: str,
         language: str | None,
-        base_text: str,
+        conflict_text: str,
         composed_buffer: str,
         failures: list,
         composed_ranges: list[tuple[int, int]] | None = None,
@@ -338,7 +342,7 @@ Every shown region must appear exactly once; copy a region verbatim when it need
         the between-window context)."""
         for k in self.K_LADDER:
             prompt = self.build_prompt(
-                path, language, base_text, composed_buffer, failures,
+                path, language, conflict_text, composed_buffer, failures,
                 composed_ranges=composed_ranges, budget=budget, context_k=k)
             if prompt is not None:
                 return prompt, k

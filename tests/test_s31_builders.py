@@ -215,3 +215,46 @@ def test_rr7_37_replacement_splice_keeps_the_terminator():
     # a buffer WITHOUT the terminator keeps not having one
     out2 = MB.apply_replacements("a\nb\nc", [(1, 1)], {1: "B"})
     assert out2 == "a\nB\nc"
+
+
+def test_rr14_07_prompt_carries_the_conflicted_blocks():
+    import re
+    """RR14-07 (fails pre-fix): build_prompt parsed marker blocks from
+    its base_text parameter — the orchestrator handed it the pristine
+    stage-1 ANCESTOR blob (no markers), so every context-merge prompt
+    said '(no marker blocks recorded)' and the model resolved
+    context-owned failures blind to what the branches contested. The
+    parameter is conflict_text (the conflicted worktree buffer) and
+    the orchestrator passes `original`."""
+    from capybase.context_builder import MergeContextBuilder
+    from types import SimpleNamespace as NS
+    mb = MergeContextBuilder.__new__(MergeContextBuilder)
+    mb.core = NS(parse_failure_line=lambda f: None)
+    MARKED = ("fn main() {\n<<<<<<< HEAD\n    let a = 1;\n=======\n"
+              "    let a = 2;\n>>>>>>> REPLAY\n}\n")
+    failures = [NS(message="error: unresolved")]
+    p = mb.build_prompt("src/x.rs", "rust", MARKED, MARKED, failures)
+    assert "(no marker blocks recorded)" not in p
+    assert "original conflict block 1" in p
+    assert "let a = 1;" in p and "let a = 2;" in p
+    # control: a genuinely marker-free text still says so
+    p2 = mb.build_prompt("src/x.rs", "rust", "fn main() {}\n",
+                         "fn main() {}\n", failures)
+    assert "(no marker blocks recorded)" in p2
+    # WIRING leg 1: the parameter IS conflict_text (TypeError pre-fix)
+    import pytest
+    with pytest.raises(TypeError):
+        mb.fitted_prompt("src/x.rs", "rust", base_text=MARKED,
+                         composed_buffer=MARKED, failures=failures)
+    fit = mb.fitted_prompt("src/x.rs", "rust", conflict_text=MARKED,
+                           composed_buffer=MARKED, failures=failures)
+    assert fit is not None and "(no marker blocks recorded)" not in fit[0]
+    # WIRING leg 2: the orchestrator passes the conflicted ORIGINAL,
+    # not the stage-1 ancestor blob
+    import inspect
+    from capybase import orchestrator as orch_mod
+    src = inspect.getsource(orch_mod.Orchestrator._try_context_merge)
+    m = re.search(r"fitted_prompt\(\s*path, language, ([\w_]+) or \"\"",
+                  src)
+    assert m and m.group(1) == "original", \
+        "the context-merge prompt must receive the conflicted original"

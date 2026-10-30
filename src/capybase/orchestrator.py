@@ -18725,7 +18725,7 @@ class Orchestrator:
             _budget = self.merge_context_builder.core.window_budget(
                 self.config.model)
             _fit = self.merge_context_builder.fitted_prompt(
-                path, language, base_text or "", buffer or "",
+                path, language, original or "", buffer or "",
                 failures, composed_ranges=_ranges, budget=_budget)
             if _fit is None:
                 self.journal.emit(
