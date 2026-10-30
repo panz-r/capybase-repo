@@ -595,8 +595,19 @@ def _align_gen(oa: list[str], na: list[str], *, literal_check: bool,
     # own tokens into the new pattern as literals
     if len(oa) == len(na) and len(oa) > 1 and \
             sorted(oa) == sorted(na) and oa != na:
+        # RR13-11: occurrence-aware mapping — oa.index(t) returns the
+        # FIRST occurrence for duplicated argument names, collapsing
+        # every duplicate onto one capture variable and dropping the
+        # others.
+        _seen: dict[str, int] = {}
+        _map = []
+        for t in na:
+            _k = _seen.get(t, 0)
+            _starts = [i for i, x in enumerate(oa) if x == t]
+            _map.append(_starts[min(_k, len(_starts) - 1)] + 1)
+            _seen[t] = _k + 1
         return (", ".join(f"$a{i + 1}" for i in range(len(oa))),
-                ", ".join(f"$a{oa.index(t) + 1}" for t in na))
+                ", ".join(f"$a{i}" for i in _map))
     if len(oa) == len(na):
         # differing tokens at equal counts would generalize the OLD
         # token but literalize the NEW one — for definitions that is
@@ -658,8 +669,13 @@ def pattern_from_family(family: TransformationFamily, *,
                              _split_args(dn.group("args")),
                              literal_check=False)
             if gen:
-                built = (f"def {do_.group('name')}({gen[0]}):",
-                         f"def {dn.group('name')}({gen[1]}):")
+                # RR13-11: VERBATIM prefix/suffix reconstruction —
+                # each line keeps its OWN keyword and tail; the old
+                # hardcoded `def ...():` synthesized PYTHON signatures
+                # into Rust/Go files (a fn foo(x: i32) sync emitted
+                # `def foo(...):` — broken syntax in the target).
+                built = (o[:do_.start("args")] + gen[0] + o[do_.end("args"):],
+                         n[:dn.start("args")] + gen[1] + n[dn.end("args"):])
         else:
             mo, mn = _MEMBER_CALL_RE.match(o), _MEMBER_CALL_RE.match(n)
             bo, bn = _BARE_CALL_RE.match(o), _BARE_CALL_RE.match(n)

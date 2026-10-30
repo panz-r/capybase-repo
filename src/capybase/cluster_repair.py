@@ -412,12 +412,28 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                 # the COMPLETE import line is the injectable declaration
                 # (the same complete-lines-only doctrine)
                 for src in sources:
+                    _pending = None      # RR13-11: multiline import
                     for ln in src.splitlines():
                         s = ln.strip()
-                        if s.startswith(("from ", "import ")) and \
-                                re.search(rf"\b{re.escape(missing)}\b", s):
-                            decls = [s]
-                            break
+                        if _pending is not None:
+                            _pending += " " + s
+                            if _pending.count("(") <= _pending.count(")"):
+                                if re.search(
+                                        rf"\b{re.escape(missing)}\b",
+                                        _pending):
+                                    decls = [_pending]
+                                _pending = None
+                                if decls:
+                                    break
+                            continue
+                        if s.startswith(("from ", "import ")):
+                            if s.count("(") > s.count(")"):
+                                _pending = s   # unclosed — accumulate
+                                continue
+                            if re.search(
+                                    rf"\b{re.escape(missing)}\b", s):
+                                decls = [s]
+                                break
                     if decls:
                         break
             if not decls:

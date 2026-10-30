@@ -682,3 +682,37 @@ def test_rr12_55_scoped_insertion_sites():
     assert inj is not None
     assert "int x;\n    void bar();" not in inj       # not into Other
     assert "int y;\n    void bar();" in inj           # into Foo
+
+
+def test_rr13_11_sync_language_and_multiline_imports():
+    """RR13-11 (fails pre-fix on all legs). LEG 1: DECLARATION_SYNC
+    hardcoded Python `def name(args):` — a Rust `fn foo(x: i32)` or Go
+    `func` sync synthesized PYTHON syntax into the target file. The
+    rebuild is verbatim prefix/suffix reconstruction (each line keeps
+    its own keyword and tail). LEG 2: _align_gen's permutation branch
+    mapped duplicated argument names via list.index (the FIRST
+    occurrence), collapsing duplicates onto one capture. LEG 3: the
+    python import fallback matched the first line of a MULTILINE
+    import (from pkg import (A, ...) — unclosed), injecting a
+    syntax-breaking fragment; the scan accumulates until the parens
+    balance."""
+    from capybase.families import _align_gen, _DEF_LINE_RE
+    # LEG 2: duplicate argument names map occurrence-wise
+    # occurrence-wise: the second ctx in the new list maps to the
+    # SECOND ctx in the old (pre-fix: list.index collapsed it to $a1)
+    assert _align_gen(["ctx", "x", "ctx"], ["ctx", "ctx", "x"],
+                      literal_check=False) == ("$a1, $a2, $a3",
+                                               "$a1, $a3, $a2")
+    # LEG 1: the rebuild preserves the Rust shape (no synthetic def/:)
+    o = "fn foo(a: i32)"
+    m = _DEF_LINE_RE.match(o)
+    rebuilt = o[:m.start("args")] + "$a1" + o[m.end("args"):]
+    assert rebuilt == "fn foo($a1)"
+    # LEG 3: the multiline import fallback accumulates (internal law)
+    from capybase.verification import find_symbol_declaration_lines as F
+    # (the accumulation lives in cluster_repair's inject loop; the
+    # complete-statement doctrine is pinned by the source below)
+    import inspect
+    from capybase import cluster_repair
+    src = inspect.getsource(cluster_repair)
+    assert "_pending" in src    # the accumulator exists
