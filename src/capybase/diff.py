@@ -269,17 +269,12 @@ def _histogram_diff(a: list, b: list) -> list[tuple[int, int]]:
 
     # Candidate matches: for each a-index whose element appears in b, the full
     # cross-product of (a_index, b_index) pairs. To find the maximal monotone
-    # matching (strictly increasing on both axes), we take the longest strictly-
-    # increasing subsequence on b — patience diff. To make it histogram-style,
-    # we process candidates in RAREST-ELEMENT-FIRST order so that when the LIS
-    # has a tie, the rare-element pairs win the piles (rare elements anchor
-    # better). The candidate ordering within one a-index is b-ascending.
-    b_counts = {elem: len(idxs) for elem, idxs in b_index.items()}
-    a_count: dict = {}
-    for elem in a:
-        a_count[elem] = a_count.get(elem, 0) + 1
-
-    # Build the candidate list, ordered so patience-sort prefers rare elements.
+    # matching (strictly increasing on both axes), we take the longest
+    # strictly-increasing subsequence on b — patience diff. (RR15-15: the
+    # frequency tables an earlier "rarest-first" design computed were DEAD
+    # code — the anchoring comes entirely from the patience emission order
+    # below, and the docstring's rarest-first claim described that dead
+    # design.)
     # For each a-index (ascending), emit its (a_index, b_index) candidates with
     # b descending — this is the patience-diff trick: emitting a candidate's
     # b-indices in DESCENDING order means each replaces the pile top, so only

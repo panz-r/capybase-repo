@@ -494,3 +494,21 @@ def test_rr15_13_cosine_clamped_to_unit_range():
     # controls: the canonical values are unchanged
     assert cosine_similarity([1, 0], [0, 1]) == 0.0
     assert cosine_similarity([1, 0], [-1, 0]) == -1.0
+
+
+def test_rr15_15_histogram_validity_after_dead_code_removal():
+    """RR15-15: b_counts/a_count were computed and never read — dead
+    leftovers of an unbuilt rarest-first design whose claim also sat
+    in the docstring. Removed; the anchoring is the patience emission
+    order alone. This pin freezes the output contract the removal
+    must not disturb (the RR15-01 native pin covers the C side)."""
+    import random
+    from capybase.diff import _histogram_diff
+    rng = random.Random(5)
+    for _ in range(2000):
+        a = [rng.randint(0, 4) for _ in range(rng.randint(0, 10))]
+        b = [rng.randint(0, 4) for _ in range(rng.randint(0, 10))]
+        got = _histogram_diff(a, b)
+        assert all(a[i] == b[j] for i, j in got)
+        for (i1, j1), (i2, j2) in zip(got, got[1:]):
+            assert i1 < i2 and j1 < j2
