@@ -85,3 +85,22 @@ def test_duplicate_additions_collapse():
     r = propose_list_union("AUTHORS", BASE, cur, rep)
     # replayed's add duplicates current's → nothing new to union → decline
     assert not r.resolved
+
+
+def test_rr11_50_additions_join_their_run_by_key():
+    """RR11-50 (fails pre-fix): the sorted-merge flushed each run of
+    cur_lines BEFORE the additions were ever seen (cur + adds
+    concatenation) — every replayed addition landed in the LAST run:
+    Aaron sorted against Zach at the file's bottom, out of order, and
+    the global sort invariant broke on any file with a blank line.
+    Each addition now joins the FIRST run whose max key is >= its key
+    (the first run that could hold it in sorted position); past every
+    run's max, the last run."""
+    from capybase.list_union import propose_list_union as P
+    out = P("AUTHORS", "", "Alice\nBob\nCharlie\n\nZach\n",
+            "Aaron\nZach\n")
+    assert out.text == "Aaron\nAlice\nBob\nCharlie\n\nZach\n"
+    out2 = P("AUTHORS", "", "Alice\nBob\nCharlie\n\nZach\n", "Zelda\n")
+    assert out2.text == "Alice\nBob\nCharlie\n\nZach\nZelda\n"
+    out3 = P("AUTHORS", "", "Alice\nBob\n", "Aardvark\n")
+    assert out3.text == "Aardvark\nAlice\nBob\n"

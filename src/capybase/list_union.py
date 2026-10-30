@@ -102,20 +102,40 @@ def propose_list_union(
         # s27-66 review: sort contiguous non-blank runs in place — a global
         # sort hoists blank separators to the top and destroys the file's
         # section structure.
-        out = []
-        run: list[str] = []
-
-        def _flush_run():
-            out.extend(sorted(run, key=lambda l: l.casefold()))
-            run.clear()
-
-        for l in cur_lines + rep_adds:
+        # RR11-50: each addition joins the RUN IT BELONGS IN by key —
+        # the old cur+adds concatenation flushed every run BEFORE the
+        # adds were ever seen, trapping ALL additions in the LAST run
+        # (Aaron sorted against Zach at the file's bottom, out of
+        # order). An addition goes to the FIRST run whose max key is
+        # >= its key (the first run that could hold it in sorted
+        # position); past every run's max, the LAST run.
+        # items: a contiguous non-blank RUN (a list) or a blank
+        # separator (an empty list placeholder rendered as "").
+        items: list[list[str]] = []
+        for l in cur_lines:
             if l.strip():
-                run.append(l)
+                if items and items[-1]:
+                    items[-1].append(l)
+                else:
+                    items.append([l])
             else:
-                _flush_run()
-                out.append(l)
-        _flush_run()
+                items.append([])
+        run_maxes = [max(l.casefold() for l in it) for it in items if it]
+        nonempty = [it for it in items if it]
+        for add in rep_adds:
+            _k = add.casefold()
+            _target = nonempty[-1]
+            for _mx, _r in zip(run_maxes, nonempty):
+                if _mx >= _k:
+                    _target = _r
+                    break
+            _target.append(add)
+        out = []
+        for it in items:
+            if it:
+                out.extend(sorted(it, key=lambda l: l.casefold()))
+            else:
+                out.append("")
     else:
         out = cur_lines + rep_adds
     # Dedupe by normalized text, keeping each line's first occurrence's
