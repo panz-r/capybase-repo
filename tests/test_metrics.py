@@ -234,3 +234,36 @@ def test_metrics_cli_when_memory_disabled(repo):
     rc = _run_metrics(cfg, repo=str(repo), out=buf)
     assert rc == 0
     assert "not configured" in buf.getvalue()
+
+
+def test_rr15_05_rejected_outcomes_counted():
+    """RR15-05 (fails pre-fix): compute_metrics knew only accepted and
+    escalated — REJECTED resolutions (validator-refused ASTs, syntax
+    errors) were silently dropped from every bucket, and
+    total=accepted+escalated made a 90%-rejected mechanism report a
+    100% acceptance rate (probe pre-fix: 1 accepted + 9 rejected ->
+    rate 1.0). rejected is a first-class counter and part of total."""
+    from types import SimpleNamespace as NS
+    from capybase.metrics import compute_metrics
+
+    class FS:
+        def __init__(self, e):
+            self._e = e
+        def __iter__(self):
+            return iter(self._e)
+
+    exps = [NS(provenance="plain_llm", outcome="accepted",
+               validator_features={})] + \
+           [NS(provenance="plain_llm", outcome="rejected",
+               validator_features={}) for _ in range(9)]
+    m = compute_metrics(FS(exps)).by_mechanism["plain_llm"]
+    assert m.rejected == 9
+    assert m.total == 10
+    assert abs(m.accept_rate - 0.1) < 1e-9
+    # control: accepted/escalated-only shape unchanged
+    exps2 = [NS(provenance="plain_llm", outcome="accepted",
+                validator_features={}),
+             NS(provenance="plain_llm", outcome="escalated",
+                validator_features={})]
+    m2 = compute_metrics(FS(exps2)).by_mechanism["plain_llm"]
+    assert m2.total == 2 and abs(m2.accept_rate - 0.5) < 1e-9

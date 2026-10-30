@@ -36,6 +36,7 @@ class MechanismStats:
 
     provenance: str
     accepted: int = 0
+    rejected: int = 0
     escalated: int = 0
     later_probe_failures: int = 0
     later_test_failures: int = 0
@@ -50,7 +51,9 @@ class MechanismStats:
 
     @property
     def total(self) -> int:
-        return self.accepted + self.escalated
+        # RR15-05: rejected outcomes count — the old accepted+escalated
+        # total made a 90%-rejected mechanism read as 100% accepted.
+        return self.accepted + self.rejected + self.escalated
 
     @property
     def accept_rate(self) -> float:
@@ -139,6 +142,8 @@ def compute_metrics(store: "ExperienceStore | None") -> MetricsReport:
                     cur = by_mech.get(prov, MechanismStats(provenance=prov))
                     if exp.outcome == "accepted":
                         cur = _bump(cur, "accepted")
+                    elif exp.outcome == "rejected":
+                        cur = _bump(cur, "rejected")
                     elif exp.outcome == "escalated":
                         cur = _bump(cur, "escalated")
                     by_mech[prov] = cur
@@ -158,6 +163,8 @@ def compute_metrics(store: "ExperienceStore | None") -> MetricsReport:
                 # distinctly so the table shows reuse's hit rate.
                 if prov == "exact_history_reuse":
                     cur = _bump(cur, "reuse_hits")
+            elif exp.outcome == "rejected":
+                cur = _bump(cur, "rejected")
             elif exp.outcome == "escalated":
                 cur = _bump(cur, "escalated")
             by_mech[prov] = cur
@@ -171,6 +178,7 @@ def _bump(stats: MechanismStats, field_name: str) -> MechanismStats:
     vals = {
         "provenance": stats.provenance,
         "accepted": stats.accepted,
+        "rejected": stats.rejected,
         "escalated": stats.escalated,
         "later_probe_failures": stats.later_probe_failures,
         "later_test_failures": stats.later_test_failures,
