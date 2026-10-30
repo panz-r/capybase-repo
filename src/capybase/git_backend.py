@@ -698,9 +698,17 @@ class GitBackend:
         pathological commit/repo can't hang a rebase.
         """
         cmd = ["git", "-C", str(self.repo), *args]
+        # RR15-22: the same sanitization _run applies — stable locale,
+        # no pager, stdin closed — or a pager/credential helper in the
+        # environment could block on inherited stdin mid-blob-read.
+        full_env = os.environ.copy()
+        full_env.setdefault("LC_ALL", "C")
+        full_env["GIT_PAGER"] = "cat"
+        full_env["PAGER"] = "cat"
         try:
             proc = subprocess.run(
-                cmd, capture_output=True,
+                cmd, capture_output=True, env=full_env,
+                stdin=subprocess.DEVNULL,
                 timeout=self.timeout_seconds or None,
             )
         except subprocess.TimeoutExpired:
