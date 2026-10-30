@@ -395,7 +395,14 @@ Every shown region must appear exactly once; copy a region verbatim when it need
                  else "\n".join(buf_lines[s:e + 1])).splitlines())
             pos = e + 1
         out_lines.extend(buf_lines[pos:])
-        merged = "\n".join(out_lines)
+        # RR7-37: the buffer's POSIX trailing newline survives the
+        # splice — splitlines dropped the terminator element and the
+        # join never re-supplied it, so every merged buffer lost its
+        # final newline (the caller's byte-equality check failed on a
+        # one-character class, and the written file churned git with
+        # '\ No newline at end of file').
+        trailing = "\n" if (composed_buffer or "").endswith("\n") else ""
+        merged = "\n".join(out_lines) + trailing
         return merged if merged.strip() else None
 
 

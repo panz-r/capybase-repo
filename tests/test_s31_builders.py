@@ -200,3 +200,18 @@ def test_the_merge_site_threads_the_fitted_k():
     i_regions = src.index("regions_for", i_unpack)
     call = src[i_regions:i_regions + 200]
     assert "used_k" in call.split(")")[0] and "25" not in call.split(")")[0]
+
+
+def test_rr7_37_replacement_splice_keeps_the_terminator():
+    """RR7-37 (fails pre-fix): splitlines dropped the buffer's POSIX
+    trailing-newline element and the join never re-supplied it — every
+    merged buffer lost its final newline (the orchestrator's
+    merged == buffer byte check failed on the one-character class;
+    written files churned git with no-newline-at-EOF diffs)."""
+    from capybase.context_builder import MergeContextBuilder as MB
+    buf = "line0\nline1\nline2\n"
+    out = MB.apply_replacements(buf, [(1, 1)], {1: "EDITED"})
+    assert out == "line0\nEDITED\nline2\n"
+    # a buffer WITHOUT the terminator keeps not having one
+    out2 = MB.apply_replacements("a\nb\nc", [(1, 1)], {1: "B"})
+    assert out2 == "a\nB\nc"
