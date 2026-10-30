@@ -737,12 +737,17 @@ class ResolveContextBuilder:
             return ""
         if not parent:
             return ""
-        key = (oid, unit.path, unit.marker_span)
+        # RR14-12: a deserialized marker_span arrives as a LIST — the
+        # tuple key (and any downstream hashing) raises unhashable.
+        # Coerce once; the tuple is the typed contract everywhere.
+        span_key = (tuple(unit.marker_span)
+                    if unit.marker_span is not None else None)
+        key = (oid, unit.path, span_key)
         if key not in self._commit_intent_cache:
             from capybase.history import nonconflicting_commit_hunks
             self._commit_intent_cache[key] = nonconflicting_commit_hunks(
                 getattr(self.history_service, "_git", None),
-                oid, parent, unit.path, unit.marker_span,
+                oid, parent, unit.path, span_key,
                 replayed_text=unit.replayed.text or "")
         return self._commit_intent_cache[key]
 

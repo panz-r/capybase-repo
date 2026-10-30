@@ -392,3 +392,44 @@ def test_empty_body_with_finish_length_is_empty_not_truncated():
     engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
     cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
     assert cand.failure_kind == "empty"
+
+
+def test_rr14_12_list_marker_span_does_not_crash_intent_cache():
+    """RR14-12 (fails pre-fix with TypeError): a ConflictUnit
+    deserialized from JSON can carry marker_span as a LIST — the
+    commit-intent cache key (oid, path, marker_span) raised
+    unhashable type 'list' and took the whole context builder down
+    (the surrounding blocks are advisory-guarded; this one was not).
+    The span is coerced to its typed tuple form once, for the key AND
+    the hunks call — so list- and tuple-spanned units also share one
+    cache entry."""
+    from capybase.context_builder import ResolveContextBuilder
+    from types import SimpleNamespace as NS
+    import capybase.history as H
+
+    calls = []
+    def fake_hunks(git, oid, parent, path, span, replayed_text=""):
+        calls.append(span)
+        return "HUNKS"
+    orig = H.nonconflicting_commit_hunks
+    H.nonconflicting_commit_hunks = fake_hunks
+    try:
+        b = ResolveContextBuilder.__new__(ResolveContextBuilder)
+        b.commit_intent_enabled = True
+        b._commit_intent_cache = {}
+        b.history_service = NS(
+            _plan=NS(source_commits=[NS(oid="O1", parent_oid="P1")]),
+            _git=object())
+        unit = NS(structural_metadata={"replayed_commit_oid": "O1"},
+                  path="src/x.rs", marker_span=[12, 28],
+                  replayed=NS(text="fn f() {}\n"))
+        assert b._build_commit_intent_block(unit) == "HUNKS"
+        assert calls and isinstance(calls[0], tuple)
+        # control: a tuple-spanned unit shares the same cache entry
+        unit2 = NS(structural_metadata={"replayed_commit_oid": "O1"},
+                   path="src/x.rs", marker_span=(12, 28),
+                   replayed=NS(text="fn f() {}\n"))
+        b._build_commit_intent_block(unit2)
+        assert len(b._commit_intent_cache) == 1
+    finally:
+        H.nonconflicting_commit_hunks = orig
