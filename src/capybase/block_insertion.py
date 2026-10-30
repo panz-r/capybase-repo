@@ -151,6 +151,10 @@ def propose_block_insertion(
         from capybase.change_accounting import classify_channel as _cc2
 
         def _net_braces(ln: str) -> int:
+            # raw counts (unmasked): a brace inside a string in the
+            # block can mis-gate the absorption one closer either way —
+            # both directions end in the brace-balance validity DECLINE
+            # below, never in a corrupt insert.
             return ln.count("{") - ln.count("}")
 
         _net = sum(_net_braces(l)
