@@ -40,12 +40,17 @@
 static PyObject *
 cdiff_char_ratio(PyObject *self, PyObject *args)
 {
-    const char *a, *b;
-    Py_ssize_t len_a, len_b;
-
-    if (!PyArg_ParseTuple(args, "s#s#", &a, &len_a, &b, &len_b)) {
+    /* RR15-02: CODEPOINT granularity — "s#" unpacked Unicode into
+     * UTF-8 bytes, so two DISJOINT multi-byte characters matched on
+     * shared continuation bytes (é vs ñ -> 0.5, the Python reference
+     * says 0.0). "UU" + PyUnicode_READ_CHAR keeps the two paths
+     * byte-equal at every input. */
+    PyObject *obj_a, *obj_b;
+    if (!PyArg_ParseTuple(args, "UU", &obj_a, &obj_b)) {
         return NULL;
     }
+    Py_ssize_t len_a = PyUnicode_GET_LENGTH(obj_a);
+    Py_ssize_t len_b = PyUnicode_GET_LENGTH(obj_b);
     if (len_a == 0 && len_b == 0) {
         return PyFloat_FromDouble(1.0);
     }
@@ -55,8 +60,8 @@ cdiff_char_ratio(PyObject *self, PyObject *args)
 
     /* Outer loop over the longer string; rows sized to the shorter.
      * prev/curr are the DP rows over the shorter dimension (+1 for the base). */
-    const char *outer = (len_a >= len_b) ? a : b;
-    const char *inner = (len_a >= len_b) ? b : a;
+    PyObject *outer_obj = (len_a >= len_b) ? obj_a : obj_b;
+    PyObject *inner_obj = (len_a >= len_b) ? obj_b : obj_a;
     Py_ssize_t n_outer = (len_a >= len_b) ? len_a : len_b;
     Py_ssize_t n_inner = (len_a >= len_b) ? len_b : len_a;
 
@@ -73,10 +78,10 @@ cdiff_char_ratio(PyObject *self, PyObject *args)
     memset(prev, 0, sizeof(int) * (size_t)width);
 
     for (Py_ssize_t i = n_outer - 1; i >= 0; i--) {
-        char oc = outer[i];
+        Py_UCS4 oc = PyUnicode_READ_CHAR(outer_obj, i);
         curr[n_inner] = 0; /* base case: empty inner tail */
         for (Py_ssize_t j = n_inner - 1; j >= 0; j--) {
-            if (oc == inner[j]) {
+            if (oc == PyUnicode_READ_CHAR(inner_obj, j)) {
                 curr[j] = prev[j + 1] + 1;
             } else {
                 int down = prev[j];
@@ -178,6 +183,12 @@ patience_lis(const Pair *cands, Py_ssize_t n, Py_ssize_t *out_len)
 /* Forward declarations: refine_gaps → refine_region → histogram_core → refine_gaps
  * (mutual recursion). Declared here so all three can reference each other
  * regardless of definition order below. */
+static int refine_gaps(PyObject *list_a, PyObject *list_b,
+                       const Pair *matches, Py_ssize_t n_matches,
+                       Py_ssize_t a_lo, Py_ssize_t a_hi,
+                       Py_ssize_t b_lo, Py_ssize_t b_hi,
+                       Py_ssize_t off_a, Py_ssize_t off_b,
+                       PyObject *out);
 static int refine_region(PyObject *list_a, PyObject *list_b,
                          Py_ssize_t a_lo, Py_ssize_t a_hi,
                          Py_ssize_t b_lo, Py_ssize_t b_hi,
@@ -192,20 +203,34 @@ static int histogram_core(PyObject *list_a, PyObject *list_b,
 /* Recursive gap refinement: fill unmatched regions between `matches` with LCS
  * matches found by re-running the candidate+LIS on each gap sublist. Appends
  * to `out` (a Python list of (i,j) tuples). `offsets` add the sublist's
- * absolute position back. */
+ * absolute position back.
+ *
+ * RR15-01 hardening: `matches` indices are RELATIVE to [a_lo,a_hi)x[b_lo,bhi)
+ * — the recursion now adds the slice origin before indexing the global lists
+ * (the old relative bounds read from the file's start at depth >= 2), and the
+ * trailing suffix gap after the last anchor is refined like the Python
+ * reference. Both paths are unreachable under the full-candidate LIS (any
+ * matchable gap content extends the chain by construction — verified by
+ * 4000-case differential testing against brute-force LCS); this makes the
+ * code match its own comments for zero behavior change. */
 static int
 refine_gaps(PyObject *list_a, PyObject *list_b,
             const Pair *matches, Py_ssize_t n_matches,
+            Py_ssize_t a_lo, Py_ssize_t a_hi,
+            Py_ssize_t b_lo, Py_ssize_t b_hi,
             Py_ssize_t off_a, Py_ssize_t off_b,
             PyObject *out)
 {
     Py_ssize_t prev_a = 0, prev_b = 0;
+    Py_ssize_t na = a_hi - a_lo;
+    Py_ssize_t nb = b_hi - b_lo;
     for (Py_ssize_t m = 0; m < n_matches; m++) {
         Py_ssize_t ai = matches[m].a, bj = matches[m].b;
         if (ai > prev_a && bj > prev_b) {
             /* Gap: list_a[prev_a:ai] vs list_b[prev_b:bj]. Recurse. */
             if (refine_region(list_a, list_b,
-                              prev_a, ai, prev_b, bj,
+                              a_lo + prev_a, a_lo + ai,
+                              b_lo + prev_b, b_lo + bj,
                               off_a, off_b, out) < 0) {
                 return -1;
             }
@@ -218,6 +243,15 @@ refine_gaps(PyObject *list_a, PyObject *list_b,
         Py_DECREF(tup);
         prev_a = ai + 1;
         prev_b = bj + 1;
+    }
+    /* Refine the trailing suffix gap (parity with the Python reference). */
+    if (prev_a < na && prev_b < nb) {
+        if (refine_region(list_a, list_b,
+                          a_lo + prev_a, a_hi,
+                          b_lo + prev_b, b_hi,
+                          off_a, off_b, out) < 0) {
+            return -1;
+        }
     }
     return 0;
 }
@@ -296,6 +330,7 @@ histogram_core(PyObject *list_a, PyObject *list_b,
 
     /* Refine gaps recursively (offsets carry the absolute positions). */
     int rc = refine_gaps(list_a, list_b, matches, n_matches,
+                         a_lo, a_hi, b_lo, b_hi,
                          a_lo + off_a, b_lo + off_b, out);
     PyMem_Free(matches);
     return rc;

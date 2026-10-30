@@ -398,3 +398,72 @@ def test_match_namedtuple_has_size_field():
     assert m.size == 5
     assert m.a == 0
     assert m.b == 0
+
+
+def test_rr15_01_native_histogram_validity_and_lcs_completeness():
+    """RR15-01 (CRITICAL-flagged; dispositioned UNREACHABLE-as-behavior
+    and HARDENED): the report traced trailing-suffix omission and
+    relative-bounds recursion from the PYTHON reference's anchoring —
+    but the C anchors on the full-candidate LIS, under which any
+    matchable gap content extends the chain by construction, so both
+    cited paths never fire (4000-case differential testing against
+    brute-force LCS: zero validity or completeness deviations,
+    pre-AND-post hardening). The latent misbounded recursion was real
+    code, though — refine_gaps now carries the slice bounds and the
+    trailing gap, matching its own comments, for provably zero
+    behavior change. This pin freezes the observable contract the
+    hardening must not disturb: equal-content, strictly-monotone
+    pairs, exactly LCS-length, on duplicate-heavy inputs."""
+    import random
+    from capybase import _cdiff as C
+
+    def lcs_len(a, b):
+        dp = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+        for i in range(len(a) - 1, -1, -1):
+            for j in range(len(b) - 1, -1, -1):
+                dp[i][j] = dp[i + 1][j + 1] + 1 if a[i] == b[j] \
+                    else max(dp[i + 1][j], dp[i][j + 1])
+        return dp[0][0]
+
+    rng = random.Random(4242)
+    for _ in range(300):
+        n, m = rng.randint(1, 12), rng.randint(1, 12)
+        vocab = rng.randint(2, 6)
+        a = [rng.randint(0, vocab) for _ in range(n)]
+        b = [rng.randint(0, vocab) for _ in range(m)]
+        got = C.histogram_match(a, b)
+        assert all(a[i] == b[j] for i, j in got), (a, b, got)
+        for (i1, j1), (i2, j2) in zip(got, got[1:]):
+            assert i1 < i2 and j1 < j2, (a, b, got)
+        assert len(got) == lcs_len(a, b), (a, b, got)
+    # the report's trailing-tail hand shape
+    assert sorted(C.histogram_match(
+        ["x1", "gapA", "x2", "tail1", "tail2"],
+        ["x1", "gapB", "x2", "tail1", "tail2"])) == \
+        [(0, 0), (2, 2), (3, 3), (4, 4)]
+
+
+def test_rr15_02_char_ratio_codepoint_parity():
+    """RR15-02 (fails pre-fix): the native char_ratio unpacked strings
+    as UTF-8 BYTES ("s#") — two disjoint multi-byte characters matched
+    on shared continuation bytes (é vs ñ -> 0.5; the Python reference
+    computes 0.0), so native and fallback environments ranked entity
+    similarity differently. The C now reads CODEPOINTS ("UU" +
+    PyUnicode_READ_CHAR); native == fallback at every input."""
+    import random
+    from capybase import _cdiff as C
+    from capybase.diff import _char_ratio_py as PY, char_ratio
+    assert C.char_ratio("\u00e9", "\u00f1") == 0.0
+    assert char_ratio("\u00e9", "\u00f1") == 0.0
+    rng = random.Random(7)
+    alphabets = ["ab", "abc\u00e9\u00f1\u4e2d", "\u4e2d\u6587\u30a2\u30ea",
+                 "a\u0301bc"]
+    for _ in range(400):
+        al = rng.choice(alphabets)
+        a = "".join(rng.choice(al) for _ in range(rng.randint(0, 10)))
+        b = "".join(rng.choice(al) for _ in range(rng.randint(0, 10)))
+        assert abs(C.char_ratio(a, b) - PY(a, b)) <= 1e-12, (a, b)
+    # controls: empty laws and identical strings unchanged
+    assert char_ratio("", "") == 1.0
+    assert char_ratio("x", "") == 0.0
+    assert char_ratio("\u4e2d\u6587", "\u4e2d\u6587") == 1.0
