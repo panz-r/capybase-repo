@@ -187,6 +187,10 @@ def run_backtracking_session(
             continue
         if branch.outcome == BRANCH_PASSED:
             m.backtracks_succeeded += 1
+            # RR5-30: the closed-vocabulary rescue metric — defined
+            # since the metrics class, never incremented (telemetry
+            # permanently read 0 for rescued backtracking sessions).
+            m.escalations_rescued_by_backtracking += 1
             return SessionReport(
                 outcome=RESCUED, reason="past Cj under normal "
                 "policy", metrics=m, selected_origin=origin)

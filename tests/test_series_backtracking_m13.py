@@ -368,3 +368,26 @@ def test_the_session_records_every_executed_branch_rr_f37(tmp_path):
     assert r3.outcome == RESCUED
     assert hist2.seen(branch_key(shas["C1"], "alt-A", 5, ""))
     assert not hist2.seen(branch_key(shas["C1"], "alt-A", 4, ""))
+
+
+def test_rr5_30_rescue_metric_counts_rescued_sessions(tmp_path):
+    """RR5-30 (fails pre-fix): the closed-vocabulary metric
+    escalations_rescued_by_backtracking was defined but never
+    incremented — telemetry permanently read 0 for rescued
+    backtracking sessions. The RESCUED exit increments it; an
+    ORIGINAL_ESCALATION exit keeps it at zero."""
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [("alt-B", "tree-B", 0.9)],
+        branch_runner=lambda *a: _branch(BRANCH_PASSED, n_steps=5))
+    assert r.outcome == RESCUED
+    assert r.metrics.escalations_rescued_by_backtracking == 1
+    # the never-rescued shape stays zero
+    r2 = run_backtracking_session(
+        plan, 5, "ENVIRONMENT", True,
+        records=[_rec(plan, shas, "C1", "C5", CHANGED)],
+        branch_runner=lambda *a: _branch(BRANCH_PASSED))
+    assert r2.outcome == ORIGINAL_ESCALATION
+    assert r2.metrics.escalations_rescued_by_backtracking == 0
