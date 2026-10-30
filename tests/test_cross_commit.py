@@ -577,3 +577,70 @@ def test_rr_n12_both_sides_enumerate_recursively():
     assert "recursive=True" in inspect.getsource(_bec)
     assert "recursive=True" in inspect.getsource(
         Orchestrator._run_evolution_audit_on_completion)
+
+
+def test_rr15_52_prose_reference_is_not_a_stale_reference():
+    """RR15-52: the rename audit scanned the whole tree PER EDGE with
+    no language gate — a README/markdown mention of the old name read
+    as a live reference (referenced_symbols tokenizes prose words with
+    an empty keyword set), so a rename that was complete in ALL CODE
+    reported a spurious stale_reference break (probe pre-fix:
+    [('foo', 'stale_reference')] with foo living only in README.md).
+    The referenced-name index is precomputed once over structurally
+    supported code files only (also O(F+E), not O(E*F))."""
+    a = build_commit_symbols({"a.py": "def foo():\n    return 1\n"})
+    b = build_commit_symbols({"b.py": "def main():\n    return foo()\n"})
+    edges = build_dependency_graph({"A": a, "B": b}, ["A", "B"])
+    final = {
+        "b.py": structural.enumerate_entities(
+            "def main():\n    return bar()\n", "python"),
+        "a.py": structural.enumerate_entities(
+            "def bar():\n    return 1\n", "python"),
+    }
+    tree = {
+        "b.py": "def main():\n    return bar()\n",
+        "a.py": "def bar():\n    return 1\n",
+        "README.md": "# Guide\nCall foo() to boot the engine.\n",
+        "LICENSE": "foo appears in the license text too\n",
+    }
+    assert audit_cross_commit_dependencies(edges, final, final_tree_text=tree) == []
+
+
+def test_rr15_52_genuine_code_stale_reference_still_reported():
+    """Control: the user's call site still using the OLD name in code
+    is a genuine stale_reference — the gate must not swallow it."""
+    a = build_commit_symbols({"a.py": "def foo():\n    return 1\n"})
+    b = build_commit_symbols({"b.py": "def main():\n    return foo()\n"})
+    edges = build_dependency_graph({"A": a, "B": b}, ["A", "B"])
+    final = {
+        "b.py": structural.enumerate_entities(
+            "def main():\n    return foo()\n", "python"),
+        "a.py": structural.enumerate_entities(
+            "def bar():\n    return 1\n", "python"),
+    }
+    tree = {
+        "b.py": "def main():\n    return foo()\n",
+        "a.py": "def bar():\n    return 1\n",
+    }
+    breaks = audit_cross_commit_dependencies(edges, final, final_tree_text=tree)
+    assert [(x.symbol, x.break_type) for x in breaks] == \
+        [("foo", "stale_reference")]
+
+
+def test_rr15_52_clean_rename_stays_clean():
+    """Control: a fully consistent rename (old name gone from all code)
+    resolves with no breaks."""
+    a = build_commit_symbols({"a.py": "def foo():\n    return 1\n"})
+    b = build_commit_symbols({"b.py": "def main():\n    return foo()\n"})
+    edges = build_dependency_graph({"A": a, "B": b}, ["A", "B"])
+    final = {
+        "b.py": structural.enumerate_entities(
+            "def main():\n    return bar()\n", "python"),
+        "a.py": structural.enumerate_entities(
+            "def bar():\n    return 1\n", "python"),
+    }
+    tree = {
+        "b.py": "def main():\n    return bar()\n",
+        "a.py": "def bar():\n    return 1\n",
+    }
+    assert audit_cross_commit_dependencies(edges, final, final_tree_text=tree) == []

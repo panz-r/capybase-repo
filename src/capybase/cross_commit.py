@@ -330,6 +330,20 @@ def audit_cross_commit_dependencies(
             if bf:
                 final_by_body.setdefault((e.kind, bf), e.name)
 
+    # RR15-52: precompute the referenced-symbol index ONCE, over code
+    # files in structurally supported languages only — the old edge-loop
+    # re-tokenized the WHOLE tree per edge (O(E*F)), and with no
+    # is_available gate a markdown/README mention of the old name read
+    # as a live reference: a clean rename reported stale_reference.
+    referenced_names: set[str] = set()
+    if final_tree_text is not None:
+        for path, text in final_tree_text.items():
+            lang = _language_for_path(path)
+            if lang is None or not structural.is_available(lang):
+                continue
+            referenced_names.update(
+                structural.referenced_symbols(text, lang))
+
     breaks: list[DependencyBreak] = []
     seen: set[tuple[str, str, str]] = set()
     for edge in edges:
@@ -357,10 +371,7 @@ def audit_cross_commit_dependencies(
         # tree text; without it, fall through to the conservative report.
         if edge.body_fingerprint and edge.body_fingerprint in final_by_body:
             if final_tree_text is not None:
-                old_name_still_referenced = any(
-                    edge.symbol in structural.referenced_symbols(text, _language_for_path(path) or "")
-                    for path, text in final_tree_text.items()
-                )
+                old_name_still_referenced = edge.symbol in referenced_names
                 if not old_name_still_referenced:
                     continue  # consistent rename: old name gone, body survives → resolved
                 # Stale reference — report as informational, not missing_definition.
