@@ -245,3 +245,18 @@ def test_rr14_22_polyglot_test_suffixes_discovered():
     assert _is_test_path("test_x.py") and _is_test_path("tests/a.py")
     # the executable probe remains .py-only (the RR-N-56 runnability law)
     assert not is_executable_test_script("client_test.go")
+
+
+def test_rf13_jest_dot_conventions_discovered():
+    """RF-13 residual: the jest/vitest DOT conventions (foo.spec.ts,
+    foo.test.js) — the deliberately-broad path doctrine admits them;
+    transplant reuses this one predicate, so discovery and
+    transplantation stay in lockstep (the RF's divergence claim was
+    probed and found already unified)."""
+    from capybase.test_discovery import _is_test_path
+    for p in ("foo.spec.ts", "foo.test.ts", "foo.test.js",
+              "foo.spec.jsx", "foo.test.jsx"):
+        assert _is_test_path(p), p
+    # a source file named like the convention's TAIL still stays out
+    assert not _is_test_path("src/main.ts")
+    assert not _is_test_path("pkg/spec.ts".replace("spec.ts", "types.ts"))

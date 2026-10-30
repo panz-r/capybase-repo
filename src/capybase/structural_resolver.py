@@ -58,7 +58,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from capybase.conflict_model import ConflictUnit
+from capybase.conflict_model import ConflictUnit, reembed_in_placement
 from capybase.diff import line_matcher
 from capybase.merge_intent import classify_side, direction
 from capybase.langs import is_c_family
@@ -348,18 +348,11 @@ def resolve_structurally(unit: ConflictUnit) -> StructuralResolution:
     result = _resolve_structurally_core(unit)
     if result.resolved and result.text is not None and placement:
         prefix = placement["prefix"]
-        # RR3-12: split("\n") on a trailing-newline text yields a
-        # trailing "" element — a spurious blank line before the
-        # suffix lines once joined. Drop exactly ONE trailing empty
-        # element (NOT splitlines() — its wider boundary class splits
-        # \x0c/\x0b/\u2028 inside string literals, a regression the
-        # landing's review caught; and NOT rstrip — a genuinely blank
-        # final line above the artifact must survive).
-        core_lines = result.text.split("\n")
-        if core_lines and core_lines[-1] == "":
-            core_lines.pop()
-        out = prefix + core_lines + placement["suffix"]
-        updates: dict = {"text": "\n".join(out)}
+        # RF-15: the width contract's ONE implementation (the RR3-12
+        # trailing-"" law lives inside the helper) — the LLM seat
+        # (RR14-32) calls the same law.
+        updates: dict = {
+            "text": reembed_in_placement(result.text, placement)}
         if prefix and result.deferred_core_offset is not None:
             # RR-F-17: the offset was recorded against the core's
             # UNWRAPPED text; the prefix's lines (each + its newline)

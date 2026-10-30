@@ -5431,23 +5431,18 @@ class ResolutionEngine:
                     resp.text, failure_kind="parse_failed",
                 )
             resolved_text = expanded
-        # RR14-32: the model answered the REFINED block (the prompt
-        # carries the diff3-narrowed sides); its answer is spliced
-        # over the FULL marker_span downstream — without re-embedding
-        # in the refined_placement frame, every stripped common flank
-        # line drops from the file (redis-0049's assembly line loss).
-        # The S30-161a contract, now at the LLM seat too (the
-        # deterministic path has always wrapped in
-        # structural_resolver._resolve_structurally).
-        _placement = (getattr(unit, "structural_metadata", None)
-                      or {}).get("refined_placement")
-        if isinstance(_placement, dict) and _placement.get("prefix") is not None:
-            _core = resolved_text.split("\n")
-            if _core and _core[-1] == "":
-                _core.pop()   # the RR3-12 trailing-"" law, mirrored
-            resolved_text = "\n".join(
-                list(_placement.get("prefix") or []) + _core
-                + list(_placement.get("suffix") or []))
+        # RR14-32 / RF-15: the model answered the REFINED block (the
+        # prompt carries the diff3-narrowed sides); its answer is
+        # spliced over the FULL marker_span downstream — without
+        # re-embedding in the refined_placement frame, every stripped
+        # common flank line drops from the file (redis-0049's
+        # assembly line loss). The ONE law (conflict_model's
+        # reembed_in_placement) — the deterministic seat calls it too.
+        from capybase.conflict_model import reembed_in_placement
+        resolved_text = reembed_in_placement(
+            resolved_text,
+            (getattr(unit, "structural_metadata", None) or {}).get(
+                "refined_placement"))
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:{uuid.uuid4().hex[:6]}",
             unit_id=unit.unit_id,

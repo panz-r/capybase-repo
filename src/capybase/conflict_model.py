@@ -482,3 +482,32 @@ class JournalEvent(BaseModel):
     @staticmethod
     def now() -> datetime:
         return datetime.now(timezone.utc)
+
+
+def reembed_in_placement(text: str, placement: "dict | None") -> str:
+    """RF-15 / RR14-32: the S30-161a WIDTH CONTRACT, one law.
+
+    A resolution built from the diff3-refined sides must be re-embedded
+    in the ``refined_placement`` frame (the common-ground flanks the
+    refinement stripped) before it is spliced into the full
+    ``marker_span``, or every stripped common line drops from the file
+    (redis-0049's assembly line loss). The deterministic seat wrapped
+    in structural_resolver from S30-161a; the LLM seat joined at
+    RR14-32; this helper is the ONE implementation both call.
+
+    The RR3-12 trailing-"" law rides inside: exactly ONE trailing
+    empty element is dropped after the split (NOT splitlines — its
+    wider boundary class splits \\x0c/\\x0b/\\u2028 inside string
+    literals; and NOT rstrip — a genuinely blank final line above the
+    frame must survive). A falsy or prefix-less placement means
+    nothing was stripped — the text is width-safe and returns raw.
+    """
+    if not isinstance(placement, dict) or not placement:
+        return text
+    prefix = placement.get("prefix")
+    if prefix is None:
+        return text
+    core = text.split("\n")
+    if core and core[-1] == "":
+        core.pop()
+    return "\n".join(list(prefix) + core + list(placement.get("suffix") or []))

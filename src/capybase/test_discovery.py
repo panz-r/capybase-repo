@@ -81,8 +81,13 @@ def _is_test_path(path: str) -> bool:
     # left every Go repo with ZERO discovered tests.
     _TEST_SUFFIXES = ("_test.py", "_test.go", "_test.rs", "_test.cpp",
                       "_test.cc", "_test.c", "_test.ts", "_test.js")
+    # RF-13: the jest/vitest DOT conventions (foo.spec.ts,
+    # foo.test.js) — the deliberately-broad doctrine admits them.
+    _TEST_DOT_SUFFIXES = (".spec.ts", ".test.ts", ".spec.js", ".test.js",
+                          ".spec.jsx", ".test.jsx")
     if name.startswith("test_") or any(
-            name.endswith(ext) for ext in _TEST_SUFFIXES):
+            name.endswith(ext)
+            for ext in _TEST_SUFFIXES + _TEST_DOT_SUFFIXES):
         return True
     return "tests/" in path or path.startswith("tests/")
 
