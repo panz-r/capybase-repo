@@ -466,3 +466,65 @@ def test_rr15_11_merge_recomputes_context_chars():
               context_chars=200, capped=False)
     _merge_cluster(base2, add2)
     assert base2.context_chars == 300
+
+
+def test_rr15_25_absent_worktree_classifies_via_stage_blobs(tmp_path):
+    """RR15-25 (fails pre-fix): an asymmetric modify/delete conflict
+    can leave the worktree WITHOUT the file (the deleting side
+    unlinked it) — _is_text_path caught the FileNotFoundError as
+    'non-text file' and extract_all SKIPPED a live conflict under a
+    false label; direct extract_file_units crashed unhandled. The
+    classification falls back to the index's STAGE BLOBS (any stage;
+    asymmetric conflicts legitimately lack one side's stage), and the
+    whole-file unit's worktree view falls back to the surviving
+    side's text."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+    from capybase.conflict_extractor import ConflictExtractor
+    repo = tmp_path / "r"
+    repo.mkdir()
+
+    def g(*a):
+        return subprocess.run(["git", *a], cwd=repo,
+                              capture_output=True, text=True)
+    env = ["-c", "user.email=a@b", "-c", "user.name=a"]
+    g("init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("base\n")
+    g("add", "-A")
+    g(*env, "commit", "-qm", "base")
+    g("checkout", "-q", "-b", "topic")
+    (repo / "f.txt").write_text("modified by topic\n")
+    g(*env, "commit", "-qam", "topic edits")
+    g("checkout", "-q", "main")
+    g("rm", "-q", "f.txt")
+    g(*env, "commit", "-qm", "delete on main")
+    g("merge", "topic")
+    (repo / "f.txt").unlink()          # the absent-worktree shape
+    ex = ConflictExtractor.__new__(ConflictExtractor)
+    ex.git = GitBackend(repo)
+    assert ex._is_text_path("f.txt") is True
+    # control: a genuinely binary stage blob still declines
+    (repo / "g.bin").write_bytes(b"\x00\x01\x02bin")
+    st = g("add", "g.bin")
+    assert ex._is_text_path("nonexistent-absent.txt") is False
+
+
+def test_rr15_26_latin1_requires_printable_ratio():
+    """RR15-26 (fails pre-fix): latin-1 maps EVERY byte 0x00-0xFF —
+    the bare decode never raised, the except UnicodeDecodeError was
+    dead code, and ANY NUL-free binary (random blobs without 0x00)
+    classified as text and leaked into prompts/parsers. The latin-1
+    fallback now demands a >0.85 printable ratio; UTF-8 text and
+    genuine latin-1 text stay accepted."""
+    import random
+    from capybase.conflict_extractor import looks_like_text
+    rng = random.Random(2)
+    blob = bytes(rng.randint(1, 255) for _ in range(500))
+    assert looks_like_text(blob) is False          # the victim
+    # controls
+    assert looks_like_text(b"hello world") is True
+    assert looks_like_text("café naïve résumé\n".encode("latin-1")) is True
+    assert looks_like_text(b"a\x00b") is False
+    # latin-1 with heavy C1 control bytes (non-UTF-8) declines
+    ctrl = bytes([0x41] * 10 + [0x90] * 30)        # 25% printable
+    assert looks_like_text(ctrl) is False

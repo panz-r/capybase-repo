@@ -48,18 +48,23 @@ def detect_language(path: str) -> str | None:
 
 
 def looks_like_text(data: bytes) -> bool:
-    """Heuristic: reject NUL bytes (binary). Allow valid UTF-8 or latin-1."""
+    """Heuristic: reject NUL bytes (binary). Allow valid UTF-8; for
+    non-UTF-8 bytes, allow latin-1 ONLY when the decoded text is
+    predominantly printable — latin-1 maps every byte 0x00-0xFF, so a
+    bare decode can never raise and accepted ANY NUL-free binary
+    (RR15-26: random bytes classified as text and leaked into prompts)."""
     if b"\x00" in data:
         return False
     try:
         data.decode("utf-8")
         return True
     except UnicodeDecodeError:
-        try:
-            data.decode("latin-1")
+        text = data.decode("latin-1")
+        if not text:
             return True
-        except UnicodeDecodeError:
-            return False
+        printable = sum(1 for ch in text
+                        if ch.isprintable() or ch in "\r\n\t")
+        return printable / len(text) > 0.85
 
 
 class ConflictExtractor:
@@ -419,9 +424,15 @@ class ConflictExtractor:
             )
             replayed_text = ""
 
-        worktree_text = self.git.read_worktree_file(path).decode(
-            "utf-8", errors="replace"
-        )
+        # RR15-25: an asymmetric modify/delete conflict can leave the
+        # worktree WITHOUT the file (the deleting side unlinked it) —
+        # the surviving side's stage text IS the worktree view.
+        try:
+            worktree_text = self.git.read_worktree_file(path).decode(
+                "utf-8", errors="replace"
+            )
+        except OSError:
+            worktree_text = current_text or replayed_text or ""
 
         unit = ConflictUnit(
             session_id=session_id,
@@ -500,6 +511,17 @@ class ConflictExtractor:
         try:
             return looks_like_text(self.git.read_worktree_file(path))
         except Exception:  # noqa: BLE001
+            # RR15-25: an AU/UA modify/delete conflict can leave the
+            # worktree without the file — the classification falls
+            # back to the index's STAGE BLOBS (the conflict is real;
+            # "non-text file" was a false skip label for it).
+            for stage in (STAGE_CURRENT, STAGE_REPLAYED, STAGE_BASE):
+                try:
+                    blob = self.git.read_stage_blob(path, stage)
+                    if blob:
+                        return looks_like_text(blob)
+                except Exception:  # noqa: BLE001 - stage may not exist
+                    continue
             return False
 
 
