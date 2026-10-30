@@ -67,19 +67,30 @@ def _search_blocks(
     max_iterations: int, stagnation_limit: int, max_time: float,
     rng: random.Random,
 ) -> tuple[list[str] | None, float]:
-    """Best interleaving of two side line lists (shared by raw + refined)."""
+    """Best interleaving of two side line lists (shared by raw + refined).
+
+    RR15-47: the search runs over BLOCKS, not flattened lines — the old
+    code grouped into blocks and immediately discarded them, exploding
+    the space from C(blocks) to C(lines) and letting the interleaver
+    splice single lines between a control header and its body (probe:
+    a hill-climb seed settled init_c() right after the setup() header,
+    splitting the block). _group_into_blocks' docstring contract —
+    lines within a block stay together — is now the search's actual
+    unit; the winning block sequence flattens back to lines."""
     ob = _group_into_blocks(ours)
     tb = _group_into_blocks(theirs)
-    ol = [line for block in ob for line in block]
-    tl = [line for block in tb for line in block]
-    space = _interleaving_count(len(ol), len(tl))
+    space = _interleaving_count(len(ob), len(tb))
     if space == 0:
         return None, 0.0
-    if space <= EXHAUSTIVE_THRESHOLD and len(ol) + len(tl) <= 500:
-        return _exhaustive_best(ol, tl, floor=floor)
-    return _hill_climb_best(
-        ol, tl, floor=floor, max_iterations=max_iterations,
-        stagnation_limit=stagnation_limit, max_time=max_time, rng=rng)
+    if space <= EXHAUSTIVE_THRESHOLD and len(ob) + len(tb) <= 500:
+        res, score = _exhaustive_best(ob, tb, floor=floor)
+    else:
+        res, score = _hill_climb_best(
+            ob, tb, floor=floor, max_iterations=max_iterations,
+            stagnation_limit=stagnation_limit, max_time=max_time, rng=rng)
+    if res is None:
+        return None, score
+    return [line for block in res for line in block], score
 
 
 def _fill_skeleton(skeleton: str, fills: list[str]) -> str:
@@ -145,7 +156,9 @@ def _effective_base(unit: ConflictUnit) -> str:
     is what the empty/non-empty scope check should see. Missing keys are treated
     as "no refinement" (fall back to raw) — refinement is advisory.
     """
-    refined = unit.structural_metadata.get("diff3_refined")
+    # RR15-47: assignment-bypassed None (pydantic normalizes only at
+    # construction) — the advisory refinement falls back to the raw base.
+    refined = (unit.structural_metadata or {}).get("diff3_refined")
     if isinstance(refined, dict) and "base" in refined:
         return refined.get("base") or ""
     return unit.base.text or ""
@@ -197,7 +210,12 @@ def _ratio(a: list[str], b: list[str]) -> float:
     """
     if not a and not b:
         return 1.0
-    return char_ratio("\n".join(a), "\n".join(b))
+    # RR15-47: the search carries BLOCKS as items — flatten before
+    # joining so fitness measures the same text whichever granularity
+    # the candidate sequence is in.
+    fa = [x for it in a for x in (it if isinstance(it, list) else [it])]
+    fb = [x for it in b for x in (it if isinstance(it, list) else [it])]
+    return char_ratio("\n".join(fa), "\n".join(fb))
 
 
 def fitness(candidate: list[str], ours: list[str], theirs: list[str]) -> float:

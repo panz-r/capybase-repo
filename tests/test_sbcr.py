@@ -505,3 +505,79 @@ class TestRefinedBlockSearch:
         assert (not r.resolved) or r.mode in ("raw", "refined-blocks")
         if r.resolved:
             assert "ours0" in r.text or "theirs0" in r.text
+
+
+def test_rr15_47_blocks_are_atomic_in_the_interleaving():
+    """RR15-47: _search_blocks grouped lines into blocks and immediately
+    FLATTENED them back — the search interleaved raw lines, exploding
+    the space from C(blocks) to C(lines) and letting hill-climb settle
+    at local optima that splice single lines between a control header
+    and its body (probe pre-fix, seed 1: init_c() inserted right after
+    the setup() header, splitting the block). Blocks are the search's
+    unit now; the winner flattens back to lines."""
+    import random
+    from capybase.sbcr import _group_into_blocks, _search_blocks
+
+    def splits(result, ours, theirs):
+        # a block is intact iff its exact tuple appears as a CONTIGUOUS
+        # window of the result (first-line anchoring misfires on
+        # repeated openers/closers like '}')
+        seq = tuple(result)
+        for b in list(_group_into_blocks(ours)) + \
+                list(_group_into_blocks(theirs)):
+            blk = tuple(b)
+            n = len(blk)
+            if not any(seq[i:i + n] == blk
+                       for i in range(len(seq) - n + 1)):
+                return True
+        return False
+
+    # 18 lines -> C(18,12)=18564 interleavings > EXHAUSTIVE_THRESHOLD,
+    # so _search_blocks rides the HILL path (pre-fix: all 10 probed
+    # seeds split a block; the small 10-line shapes take exhaustive,
+    # whose optimum happened to be block-legal)
+    ours = ["int setup(void) {", "    init_a();", "    init_b();", "}",
+            "int run(void) {", "    step_a();", "    step_b();", "}",
+            "int close(void) {", "    fin_a();", "    fin_b();", "}"]
+    theirs = ["    init_c();", "    step_c();", "    fin_c();",
+              "int extra(void) {", "    ex_a();", "}"]
+    for seed in range(10):
+        r, score = _search_blocks(
+            ours, theirs, floor=0.0, max_iterations=60,
+            stagnation_limit=8, max_time=2.0, rng=random.Random(seed))
+        assert r is not None
+        assert not splits(r, ours, theirs), (seed, r)
+        # the union is preserved: every line of both sides survives
+        assert sorted(r) == sorted(ours + theirs)
+
+    # the exhaustive path is block-atomic too: a one-line theirs may
+    # land before or after a block, never inside it
+    r2, _ = _search_blocks(
+        ["if (cond) {", "    do_a();", "}"], ["int standby = 1;"],
+        floor=0.0, max_iterations=10, stagnation_limit=5, max_time=2.0,
+        rng=random.Random(0))
+    assert r2.index("int standby = 1;") in (0, r2.index("}") + 1)
+
+
+def test_rr15_47_effective_base_takes_none_metadata():
+    """RR15-47 leg 1: the advisory diff3 refinement read
+    structural_metadata.get() bare — an assignment-bypassed None
+    crashed with AttributeError (probe pre-fix). The raw base is the
+    documented fallback."""
+    from types import SimpleNamespace as NS
+    from capybase.conflict_model import ConflictUnit
+    from capybase.sbcr import _effective_base
+
+    u = ConflictUnit.model_construct(
+        base=NS(text="raw base text", label="BASE"))
+    u.structural_metadata = None            # the unvalidated mutation
+    assert _effective_base(u) == "raw base text"
+
+    # controls: refinement still wins when present; missing key falls back
+    u2 = ConflictUnit.model_construct(
+        base=NS(text="raw", label="BASE"),
+        structural_metadata={"diff3_refined": {"base": "refined"}})
+    assert _effective_base(u2) == "refined"
+    u3 = ConflictUnit.model_construct(
+        base=NS(text="raw", label="BASE"), structural_metadata={})
+    assert _effective_base(u3) == "raw"
