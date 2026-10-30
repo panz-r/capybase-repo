@@ -214,8 +214,15 @@ def _anchor_target_index(lines, missing_line, context, is_site):
     for j, cxl in enumerate(ctx_lines):
         if " ".join(cxl.split()) == norm:
             # Walk DOWN through the attribute stack to the declaration.
+            # RR14-18: doc comments and regular comments are part of
+            # the stack — idiomatic Rust interleaves /// between the
+            # derives and the item; stopping at the comment made the
+            # COMMENT the anchor instead of the declaration.
             k = j + 1
-            while k < len(ctx_lines) and ctx_lines[k].strip().startswith("#["):
+            while k < len(ctx_lines) and (
+                    ctx_lines[k].strip().startswith(("#[", "#!["))
+                    or ctx_lines[k].strip().startswith(
+                        ("///", "//!", "//"))):
                 k += 1
             anchor = " ".join(ctx_lines[k].split()) \
                 if k < len(ctx_lines) and ctx_lines[k].strip() else None
@@ -225,9 +232,13 @@ def _anchor_target_index(lines, missing_line, context, is_site):
     for i, cl in enumerate(lines):
         if " ".join(cl.split()) == anchor:
             # Walk UP through the attached stack; the first site is the
-            # union target.
+            # union target. RR14-18: interleaved comments ride the
+            # stack both ways — breaking AT a /// left the derive above
+            # it forever uninspected (the union declined).
             for u in range(i - 1, -1, -1):
-                if not lines[u].strip().startswith(("#[", "#![")):   # RR10-46: inner too
+                su = lines[u].strip()
+                if not (su.startswith(("#[", "#!["))          # RR10-46
+                        or su.startswith(("///", "//!", "//"))):
                     break
                 if is_site(lines[u]):
                     return u

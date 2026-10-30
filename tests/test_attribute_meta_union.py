@@ -242,3 +242,41 @@ def test_rr13_15_trailing_tokens_decline_not_crash():
                           "#[derive(Clone)]",
                           "#[derive(Clone)]\nfn f() {}\n")
     assert out2 is not None
+
+
+def test_rr14_18_interleaved_docs_ride_the_attribute_stack():
+    """RR14-18 (fails pre-fix): the stack walk treated doc comments as
+    stack terminators — walking DOWN stopped at a /// and made the
+    COMMENT the anchor (not the declaration), and walking UP broke at
+    a /// between the derive and the item, never inspecting the
+    derive above it — idiomatic interleaved stacks declined the union
+    and the obligation derive was dropped. Comments ride the stack
+    both ways now."""
+    from capybase.attribute_meta_union import _attribute_codec
+    codec = _attribute_codec()
+
+    def merged(cand, ob, ctx):
+        out = codec.try_edit(cand, ob, ctx)
+        if out is None:
+            return None
+        s, e, r = out
+        return cand[:s] + r + cand[e:]
+
+    # victim 1: the candidate's own doc sits between its derive and
+    # the struct (walk-UP broke at the ///)
+    ctx = "#[derive(Debug)]\npub struct Config {\n    timeout: u32,\n}\n"
+    cand = ("#[derive(Clone)]\n/// Configuration settings.\n"
+            "pub struct Config {\n    timeout: u32,\n}\n")
+    m = merged(cand, "#[derive(Debug)]\n", ctx)
+    assert m is not None and m.splitlines()[0] == "#[derive(Clone, Debug)]"
+    # victim 2: the context's stack carries the doc (walk-DOWN made
+    # the comment the anchor, absent from the plain candidate)
+    ctx3 = "#[derive(Debug)]\n/// doc line.\npub struct Config {\n}\n"
+    cand3 = "#[derive(Clone)]\npub struct Config {\n}\n"
+    m3 = merged(cand3, "#[derive(Debug)]\n", ctx3)
+    assert m3 is not None and m3.splitlines()[0] == "#[derive(Clone, Debug)]"
+    # control: the plain adjacent stack is unchanged
+    ctx2 = "#[derive(Debug)]\npub struct Config {\n}\n"
+    cand2 = "#[derive(Clone)]\npub struct Config {\n}\n"
+    m2 = merged(cand2, "#[derive(Debug)]\n", ctx2)
+    assert m2.splitlines()[0] == "#[derive(Clone, Debug)]"
