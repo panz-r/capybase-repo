@@ -2469,3 +2469,95 @@ def test_rr15_16_none_structural_metadata_never_crashes():
     u2.structural_metadata = None               # assignment bypass
     r = _resolve_structurally_core(u2)
     assert r is not None
+
+
+class _FakeOrchRR15_40:
+    """Minimal self for Orchestrator._resolve_deferred_core: one
+    scripted _resolve_unit outcome; journal only feeds the advisory
+    except paths."""
+
+    step = 0
+
+    def __init__(self, core_out):
+        from types import SimpleNamespace as NS
+        self.journal = NS(emit=lambda *a, **k: None)
+        self._core_out = core_out
+        self._unit_verify_time = 0.0
+        self.seen = None
+
+    def _resolve_unit(self, u):
+        self.seen = u
+        return self._core_out
+
+
+def _rr15_40_unit(meta):
+    from types import SimpleNamespace as NS
+    u = ConflictUnit.model_construct(
+        session_id="s", step_index=0, path="a.rs", language="rust",
+        conflict_type="text", unit_id="u0", unit_kind="text_marker_block",
+        base=NS(text="b", label="BASE"),
+        current=NS(text="c", label="CURRENT_UPSTREAM_SIDE"),
+        replayed=NS(text="r", label="REPLAYED_COMMIT_SIDE"),
+        original_worktree_text="fn a() {}", marker_span=(0, 0),
+        enclosing_symbol="fn a", risk_tags=[], severity="low",
+        structural_metadata=meta,
+    )
+    return u
+
+
+def test_rr15_40_none_metadata_builds_the_core_unit():
+    """RR15-40 legs 1-2: dict(None) raised TypeError at core_meta and
+    the broad advisory except converted the CRASH into a phantom
+    decline — the core unit was never built (probe pre-fix: seen is
+    None despite a perfectly resolvable core). The None-tolerant read
+    builds the core; the depth stamp reads core_meta (the same None
+    crashed the .get one line below)."""
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+
+    orch = _FakeOrchRR15_40(NS(accepted=NS(resolved_text="    x")))
+    u = _rr15_40_unit({})
+    u.structural_metadata = None            # unvalidated mutation
+    cand = NS(resolved_text="fn a() {\n    x\n}\n")
+    r = Orchestrator._resolve_deferred_core(
+        orch, u, cand, "b", "    x", "r", core_offset=9)
+    assert orch.seen is not None            # the core unit WAS built
+    assert orch.seen.structural_metadata["deferred_core_depth"] == 1
+    assert r == "fn a() {\n    x\n}\n"      # spliced normally
+
+    # control: the depth stamp still chains from the parent's depth
+    orch2 = _FakeOrchRR15_40(NS(accepted=NS(resolved_text="    x")))
+    Orchestrator._resolve_deferred_core(
+        orch2, _rr15_40_unit({"deferred_core_depth": 1}),
+        cand, "b", "    x", "r", core_offset=9)
+    assert orch2.seen.structural_metadata["deferred_core_depth"] == 2
+
+
+def test_rr15_40_unrepairable_imbalance_declines():
+    """RR15-40 leg 3: an imbalanced patched text whose repair FAILS
+    (single-shot declines code-line strays) fell through to
+    `return patched` — shipping code KNOWN brace-imbalanced as the
+    accepted resolution (probe pre-fix: 'fn a() {\\n    if d } }\\n}\\n'
+    returned). The decline keeps the conservative core_cur default."""
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+
+    # surplus close on a CODE line — _try_balance_braces refuses
+    orch = _FakeOrchRR15_40(NS(accepted=NS(resolved_text="    if d } }")))
+    cand = NS(resolved_text="fn a() {\n    x\n}\n")
+    assert Orchestrator._resolve_deferred_core(
+        orch, _rr15_40_unit({}), cand, "b", "    x", "r",
+        core_offset=9) is None
+
+    # control: a BALANCED core still returns the patched text
+    orch2 = _FakeOrchRR15_40(NS(accepted=NS(resolved_text="    let y = 2;")))
+    assert Orchestrator._resolve_deferred_core(
+        orch2, _rr15_40_unit({}), cand, "b", "    x", "r",
+        core_offset=9) == "fn a() {\n    let y = 2;\n}\n"
+
+    # control: a REPAIRABLE imbalance still returns the repair
+    orch3 = _FakeOrchRR15_40(NS(accepted=NS(resolved_text="    if d {")))
+    r3 = Orchestrator._resolve_deferred_core(
+        orch3, _rr15_40_unit({}), cand, "b", "    x", "r", core_offset=9)
+    assert r3 is not None
+    assert r3.count("{") == r3.count("}")

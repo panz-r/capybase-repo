@@ -9404,7 +9404,11 @@ class Orchestrator:
             # depth >= 2 resolve_structurally declines the mini-conflict
             # family (see _deferred_core_depth), so the core resolves via
             # portfolio/SBCR/LLM instead of recursing.
-            core_meta = dict(unit.structural_metadata)
+            # RR15-40: the model normalizes None -> {} (RR15-16) but
+            # unvalidated attribute mutation bypasses it — dict(None)
+            # raised TypeError here and the broad advisory except
+            # swallowed the WHOLE core resolution as a phantom decline.
+            core_meta = dict(unit.structural_metadata or {})
             # The near-miss stash belongs to THIS unit instance only: the
             # core fragment is a narrower unit and must not inherit the
             # parent's whole-unit draft.
@@ -9414,7 +9418,7 @@ class Orchestrator:
             core_meta.pop("_common_span_factoring", None)
             core_meta["deferred_core_context"] = "\n".join(pad_before + pad_after)
             core_meta["deferred_core_depth"] = (
-                int(unit.structural_metadata.get("deferred_core_depth", 0) or 0) + 1
+                int(core_meta.get("deferred_core_depth", 0) or 0) + 1
             )
 
             core_unit = CU(
@@ -9477,6 +9481,12 @@ class Orchestrator:
                     repaired = _try_balance_braces(patched, unit.language)
                     if repaired is not None and _brace_imbalance_line(repaired, unit.language) is None:
                         return repaired
+                    # RR15-40: the repair declined or failed revalidation —
+                    # shipping `patched` ships code KNOWN brace-imbalanced
+                    # (probe: a surplus close on a code line sailed through
+                    # as the accepted resolution). Decline: the conservative
+                    # core_cur default stays in place.
+                    return None
                 return patched
             return None
         except RecursionError:
