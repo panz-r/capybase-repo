@@ -774,7 +774,18 @@ def _window_resolved_text(resolved_text: str, comment_texts: list[str],
     scaffold exists.
     """
     file_lines = resolved_text.split("\n")
-    anchors = [t.strip() for t in comment_texts if t and t.strip()]
+    # RR13-13: anchors are PER-LINE fragments — a multiline comment
+    # (a docstring, a block comment) carries embedded newlines, and a
+    # multiline substring of a single line is ALWAYS False: no anchor
+    # hit, the window fell back to the whole file, and the prompt
+    # blew past the char cap (the exact S31-A3 HTTP-400 class the
+    # windowing exists to prevent).
+    anchors = [
+        _ln.strip()
+        for t in comment_texts if t
+        for _ln in t.split("\n")
+        if len(_ln.strip()) >= 3
+    ]
     if not anchors:
         return resolved_text
     hit = [i for i, ln in enumerate(file_lines)

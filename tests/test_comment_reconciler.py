@@ -1174,3 +1174,23 @@ def test_rr4_24_duplicate_lineage_actions_apply_once():
     assert "first rewrite is long long long" in result
     assert "second" not in result, "the duplicate must not splice"
     assert "old comment" not in result
+
+
+def test_rr13_13_multiline_comment_anchors_window():
+    """RR13-13 (fails pre-fix): window anchors were whole comment
+    texts — a MULTILINE comment (docstring, block comment) contains
+    newlines, and a multiline substring of a single file line is
+    always False: zero anchors hit, the window fell back to the ENTIRE
+    file, and large-file prompts blew past the char cap (the S31-A3
+    HTTP-400 class). Anchors are per-line fragments (>=3 chars)."""
+    from capybase.comment_reconciler import _window_resolved_text as W
+    big = "x = 1\n" * 200
+    doc = '"""A multi\nline docstring."""'
+    text = big + doc + "\n" + big
+    out = W(text, [doc], k=3)
+    assert len(out) < len(text)
+    assert "line docstring" in out
+    # single-line comments keep today's behavior (anchored window)
+    one = "keep me\n" + big
+    out2 = W(one, ["keep me"], k=2)
+    assert "keep me" in out2 and len(out2) < len(one)
