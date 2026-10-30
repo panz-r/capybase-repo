@@ -111,15 +111,47 @@ class RootLineage:
         self.downstream_symbols |= {
             sym for _p, sym in self.original if sym}
 
+    def advance(self, new_roots) -> None:
+        """RR12-53: the lineage advances to the CURRENT round's
+        frontier at every CONTINUE — the original set stays frozen at
+        round 0 while roots move on, so round 2's key measured against
+        round 0's (already eliminated) frontier: persistent read 0 for
+        a STALLED round-2 (falsely granting the conditional third
+        round) and scope growth read as fresh regression for a round 2
+        that legitimately eliminated the revealed root (falsely
+        stalling and rolling back a working repair)."""
+        self.original = tuple(
+            (getattr(d, "path", None), getattr(d, "symbol", ""))
+            for d in (new_roots or ()))
+        self.downstream_symbols |= {
+            sym for _p, sym in self.original if sym}
+
     def note_rewrite_family(self, rewrites) -> None:
         """The repair's rewrites OF lineage-owned names extend the
         family with both names (old and new) — the revealed frontier
-        may name either."""
+        may name either.
+
+        RR12-53: CALL/REGION rewrites carry full expressions, not bare
+        identifiers — the exact-match test was a no-op for every
+        non-rename mechanism (UPDATE_CALL, family, REPLACE_REGION), and
+        the new call form's symbol read as an unrelated root. A rewrite
+        whose old side MENTIONS a family name extends the family with
+        the NEW side's identifiers; the old side's unrelated tokens
+        (db, ctx) do not join — over-broadening would mask genuine
+        unrelated roots as downstream."""
+        import re as _re
         for old, new in rewrites or ():
-            if old and any(old == sym for _p, sym in self.original):
+            if not old:
+                continue
+            if any(old == sym for _p, sym in self.original):
                 self.downstream_symbols.add(old)
                 if new:
                     self.downstream_symbols.add(new)
+                continue
+            old_ids = set(_re.findall(r"[A-Za-z_]\w*", old))
+            if old_ids & self.downstream_symbols:
+                self.downstream_symbols |= set(
+                    _re.findall(r"[A-Za-z_]\w*", new or ""))
 
 
 def _root_weight(roots) -> int:

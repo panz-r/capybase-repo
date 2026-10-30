@@ -37042,7 +37042,20 @@ attach_brief_advisory(prompt, _brief, _window)
                             if op.file != e.file:
                                 continue
                             for o2, n2 in op.rewrites:
-                                if o2 and o2 in expected:
+                                # RR12-52: identifier-shaped pairs
+                                # rewrite with word boundaries (the
+                                # applier's own semantics) — the bare
+                                # substring replace turned init_ctx into
+                                # init_exec_ctx inside expected and the
+                                # accounting flagged preserved
+                                # obligations as regressed.
+                                if not o2:
+                                    continue
+                                if re.fullmatch(r"[A-Za-z_]\w*", o2):
+                                    expected = re.sub(
+                                        rf"\b{re.escape(o2)}\b", n2,
+                                        expected)
+                                elif o2 in expected:
                                     expected = expected.replace(
                                         o2, n2)
                         # same-file semantics (repair_erases_edits'
@@ -37172,6 +37185,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 roots = list(getattr(
                     getattr(self, "_last_causal_delta", None),
                     "root_new_diagnostics", []) or roots)
+                if lineage is not None:
+                    lineage.advance(roots)   # RR12-53: the frontier moves
                 prev_key = new_key
                 prev_scope = scope
             # RR-F-28: round exhaustion after a CONTINUE verdict — the

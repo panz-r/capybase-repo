@@ -613,10 +613,17 @@ def repair_erases_edits(application, edits) -> list[str]:
             continue
         expected = after
         for old, new in application.rewrites:
-            # identifier-shaped pairs take the whole-word boundary;
-            # call-texts (ending in non-word chars like ')') have no
-            # trailing boundary — plain containment applies there
-            if _re.search(rf"\b{_re.escape(old)}\b", expected):
+            # RR12-52: dispatch on the PAIR'S SHAPE, never on whether
+            # the whole-word form happened to match — an identifier
+            # rename (ctx -> exec_ctx) whose old name appears as a
+            # SUBSTRING of another identifier (init_ctx) fell into the
+            # plain-containment branch, rewrote expected to
+            # init_exec_ctx (absent from new_text, which the applier's
+            # own _rewrite_identifier boundaries left untouched), and
+            # the guard falsely rejected the valid rename.
+            if not old:
+                continue
+            if _IDENT_LINE_RE.fullmatch(old):
                 expected = _re.sub(rf"\b{_re.escape(old)}\b", new, expected)
             elif old in expected:
                 expected = expected.replace(old, new)

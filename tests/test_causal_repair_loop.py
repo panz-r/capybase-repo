@@ -1240,3 +1240,68 @@ def test_rr5_25_unmeasured_failed_gate_never_earns_progress():
     # against any dirty prev_key — exactly why synthesizing it was a bug
     from capybase.repair_loop import CONTINUE
     assert s.post_repair_verdict((0, 0, 0, 0, 0, 0), prev_key) == CONTINUE
+
+
+def test_rr12_52_identifier_rewrites_use_boundaries():
+    """RR12-52 (fails pre-fix): the obligation guard dispatched on
+    whether the whole-word form HAPPENED to match — an identifier
+    rename (ctx -> exec_ctx) whose old name rides as a SUBSTRING of
+    another identifier (init_ctx) fell into the plain-containment
+    branch, rewrote expected to init_exec_ctx, and the guard falsely
+    rejected the valid rename (the applier's own _rewrite_identifier
+    boundaries had left init_ctx untouched). The dispatch is on the
+    PAIR'S SHAPE now: identifier-shaped pairs always take word
+    boundaries; call-text pairs keep containment."""
+    from types import SimpleNamespace as NS
+    from capybase.cluster_repair import repair_erases_edits
+    app = NS(file="a.c", rewrites=[("ctx", "exec_ctx")],
+             new_text="ctx_old = exec_ctx(q);\nint k = init_ctx(y);\n")
+    edits = [NS(id="e1", file="a.c", before="x",
+                after="int k = init_ctx(y);")]
+    assert repair_erases_edits(app, edits) == []
+    # a whole-word occurrence still rewrites (the genuine rename case)
+    app2 = NS(file="a.c", rewrites=[("ctx", "exec_ctx")],
+              new_text="r = exec_ctx(1);\n")
+    edits2 = [NS(id="e2", file="a.c", before="x", after="r = ctx(1);")]
+    assert repair_erases_edits(app2, edits2) == []
+    # call-text rewrites keep containment semantics
+    app3 = NS(file="a.c", rewrites=[("foo(x)", "bar(x)")],
+              new_text="int r = bar(x);\n")
+    edits3 = [NS(id="e3", file="a.c", before="x", after="int r = foo(x);")]
+    assert repair_erases_edits(app3, edits3) == []
+
+
+def test_rr12_53_lineage_advances_and_call_rewrites_join():
+    """RR12-53 (fails pre-fix): the root lineage stayed frozen at round
+    0 while the frontier moved — round 2's key measured against the
+    already-eliminated round-0 roots: a STALLED round 2 read
+    persistent=0 (falsely granting the conditional third round), and a
+    round 2 that legitimately eliminated the revealed root read its
+    scope growth as fresh regression (falsely stalling + rolling back).
+    And note_rewrite_family's exact-match test was a NO-OP for
+    call/region rewrites (full expressions, not bare identifiers) —
+    the new call form's symbol read as an unrelated root."""
+    from types import SimpleNamespace as NS
+    from capybase.repair_loop import RootLineage, delta_progress_key
+    # LEG 1: the advance — a stalled round 2 counts persistent
+    lin = RootLineage(original=(("a.c", "R0"),))
+    lin.note_rewrite_family([("R0()", "R1()")])
+    d1 = NS(root_new_diagnostics=[
+        NS(path="a.c", symbol="R1", severity="error")])
+    lin.advance(d1.root_new_diagnostics)
+    k = delta_progress_key(d1, lineage=lin, scope_growth=0)
+    assert k[0] == 1, f"a stalled round-2 root is persistent; got {k}"
+    # LEG 2: a call rewrite whose old side mentions the family name —
+    # the new call form's symbol is downstream, not unrelated
+    lin2 = RootLineage(original=(("db.go", "HasDefaultDatabase"),))
+    lin2.note_rewrite_family(
+        [("db.HasDefaultDatabase(ctx)", "db.GetDefaultDatabase(ctx)")])
+    d2 = NS(root_new_diagnostics=[
+        NS(path="db.go", symbol="GetDefaultDatabase", severity="error")])
+    assert delta_progress_key(d2, lineage=lin2)[1] == 0
+    # a name in NEITHER side of the rewrite stays unrelated (the new
+    # side's tokens db/ctx DO join — the revealed frontier may name the
+    # new call form's qualifiers; old-side-only bystanders cannot)
+    d3 = NS(root_new_diagnostics=[
+        NS(path="other.go", symbol="totally_other", severity="error")])
+    assert delta_progress_key(d3, lineage=lin2)[1] == 1
