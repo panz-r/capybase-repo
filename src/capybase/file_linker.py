@@ -215,12 +215,18 @@ def _deduplicate_cpp_includes(text: str) -> tuple[str, int]:
                 pp_depth += 1
             elif re.match(r"^#\s*endif\b", stripped):
                 pp_depth = max(0, pp_depth - 1)
-            # Match #include <...> or #include "..." (exact directive).
-            m = re.match(r"^#\s*include\s+[<\"].+[>\"]\s*$", stripped)
+            # Match #include <...> or #include "..." — RR14-04: up to
+            # the closing delimiter, TOLERATING a trailing comment
+            # (the old \s*$ anchor refused `#include <vector> // x`,
+            # so the directive never entered `seen` and its later
+            # plain duplicate survived — redefinition failures).
+            m = re.match(r"^#\s*include\s+([<\"].+?[>\"])", stripped)
             if m and pp_depth == 0:
-                # Normalize whitespace for the dedup key so
-                # #include <vector> and #  include <vector> match.
-                normalized = re.sub(r"\s+", " ", stripped)
+                # The dedup key is the DIRECTIVE ALONE (whitespace-
+                # unified): `#  include <vector>` and `#include
+                # <vector>` and the commented form all share it.
+                header = m.group(1).strip()
+                normalized = f"#include {header}"
                 if normalized in seen:
                     removed_count += 1
                     continue  # exact duplicate — skip
@@ -284,9 +290,14 @@ def _rebuild_import_line(
         if vis:
             head += vis + " "
         path_str = "::".join(leaf.path)
+        # RR14-03: the single-leaf form keeps its trailing inline
+        # comment — `trailing` carries the semicolon + comment (the
+        # group form already preserved it; the hardcoded `;{ending}`
+        # silently deleted the annotation).
+        tail = trailing if trailing else ";"
         if leaf.alias:
-            return f"{head}use {path_str} as {leaf.alias};{ending}"
-        return f"{head}use {path_str};{ending}"
+            return f"{head}use {path_str} as {leaf.alias}{tail}{ending}"
+        return f"{head}use {path_str}{tail}{ending}"
 
     return None
 

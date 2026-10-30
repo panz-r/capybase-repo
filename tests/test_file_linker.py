@@ -263,3 +263,57 @@ def test_rr11_48_scope_and_cfg_blind_dedup():
     # CONTROL: genuine top-level rust duplicates still dedup
     out4, n4 = D("use std::io;\nuse std::fmt;\nuse std::io;\n", "rust")
     assert n4 == 1 and out4 == "use std::io;\nuse std::fmt;\n"
+
+
+def test_rr14_03_single_leaf_rebuild_keeps_trailing_comment():
+    """RR14-03 (fails pre-fix): the single-leaf branch of
+    _rebuild_import_line hardcoded `;{ending}` — any trailing inline
+    comment on the kept import (`use x::Y; // note`) was silently
+    DELETED during import deduplication, while the group form already
+    preserved its trailing text. `trailing` (semicolon + comment)
+    rides along on both the plain and alias shapes."""
+    from capybase.file_linker import _rebuild_import_line
+    from types import SimpleNamespace as NS
+    leaf = NS(path=["tokio", "sync", "Mutex"], alias=None, kind="name")
+    assert _rebuild_import_line(
+        "use tokio::sync::Mutex; // thread-safe sync\n", [leaf]) == \
+        "use tokio::sync::Mutex; // thread-safe sync\n"
+    leaf_a = NS(path=["tokio", "sync", "Mutex"], alias="M", kind="name")
+    assert _rebuild_import_line(
+        "use tokio::sync::Mutex as M; // keep\n", [leaf_a]) == \
+        "use tokio::sync::Mutex as M; // keep\n"
+    # controls: no comment — byte-identical to today
+    assert _rebuild_import_line("use tokio::sync::Mutex;\n", [leaf]) == \
+        "use tokio::sync::Mutex;\n"
+    assert _rebuild_import_line("use tokio::sync::Mutex as M;\n",
+                                [leaf_a]) == "use tokio::sync::Mutex as M;\n"
+
+
+def test_rr14_04_include_dedup_tolerates_trailing_comments():
+    """RR14-04 (fails pre-fix): the include matcher anchored \\s*$ —
+    a directive with a trailing comment (`#include <vector> // x`)
+    never matched, never entered `seen`, and its later plain
+    duplicate SURVIVED (redefinition failures). The dedup key is now
+    the directive ALONE (header extracted), which also unifies the
+    whitespace spellings `#  include` and `#include` (a second live
+    victim: the old re.sub key kept them distinct)."""
+    from capybase.file_linker import _deduplicate_cpp_includes as D
+    # victim: commented first copy
+    out, n = D('#include <vector> // STL vector\n#include <vector>\n')
+    assert n == 1 and out.count("#include <vector>") == 1
+    # victim 2: whitespace spelling + the commented second copy
+    assert D('#  include <vector>\n#include <vector>\n')[1] == 1
+    assert D('#include <vector>\n#include <vector> // dup\n')[1] == 1
+    assert D('#include <a.h> // x\n#include <a.h> // y\n')[1] == 1
+    # controls: plain duplicates, quoted form, distinct headers
+    assert D('#include <vector>\n#include <vector>\n')[1] == 1
+    assert D('#include "x.h" // cfg\n#include "x.h"\n')[1] == 1
+    assert D('#include <a.h>\n#include <b.h>\n')[1] == 0
+    # control: RR11-48's conditional-branch law survives (both kept)
+    t = ('#ifdef _WIN32\n#include <win_io.h> // w\n#else\n'
+         '#include <win_io.h>\n#endif\n#include <stdio.h>\n'
+         '#include <stdio.h>\n')
+    out2, n2 = D(t)
+    assert n2 == 1 and out2.count("win_io.h") == 2
+    # control: include text inside a CODE comment never matches
+    assert D('int x = 1; // #include <y.h>\nint y = 2;\n')[1] == 0
