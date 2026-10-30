@@ -426,7 +426,23 @@ def _extract_item_subtree(other_text: str, item_line: str) -> str | None:
     masked = blank_strings_and_comments(full_text, "rust")
     decl_start = sum(len(other_lines[j]) + 1 for j in range(start_idx))
     brace_idx = masked.find("{", decl_start)
-    semi_idx = masked.find(";", decl_start)
+    # RR5-27: the terminating `;` must be at BRACKET DEPTH 0 — the old
+    # bare find took the `;` inside an array type (`-> [u8; 32]` in a
+    # return type or a const-generic), which precedes the body's `{`,
+    # took the bodyless branch, and AMPUTATED the function at its
+    # signature (the transplanted item failed cargo). Parens ride the
+    # same depth: a `;` can never legally appear inside either.
+    semi_idx = -1
+    _depth = 0
+    for _i in range(decl_start, len(masked)):
+        _ch = masked[_i]
+        if _ch in "[(":
+            _depth += 1
+        elif _ch in "])":
+            _depth = max(0, _depth - 1)
+        elif _ch == ";" and _depth == 0:
+            semi_idx = _i
+            break
     if semi_idx != -1 and (brace_idx == -1 or semi_idx < brace_idx):
         # Bodyless item (trait method / associated const) — through
         # the SEMICOLON's line, preserving multi-line signatures.

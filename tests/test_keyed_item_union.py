@@ -330,3 +330,33 @@ def test_rr_n59_plain_shapes_unchanged():
     assert _extract_item_subtree(
         "#[test]\nfn t_basic() {\n    assert!(true);\n}\n",
         "fn t_basic() {") == "#[test]\nfn t_basic() {\n    assert!(true);\n}"
+
+
+def test_rr5_27_array_type_semicolon_does_not_amputate():
+    """RR5-27 (fails pre-fix): the item-subtree extractor's terminating
+    `;` search was depth-blind — the `;` inside an array return type
+    (`-> [u8; 32]`) preceded the body's `{`, took the bodyless branch,
+    and AMPUTATED the function at its signature line (the transplanted
+    item shipped without its body and failed cargo). The top-level
+    `;` is now the first one at bracket depth 0; bodyless items
+    (their `;` genuinely top-level) keep today's extraction."""
+    from capybase.keyed_item_union import _extract_item_subtree
+    other = (
+        "impl Foo {\n"
+        "    /// Compute the digest.\n"
+        "    fn hash(&self) -> [u8; 32] {\n"
+        "        let mut out = [0u8; 32];\n"
+        "        out[0] = 1;\n"
+        "        out\n"
+        "    }\n"
+        "}\n"
+    )
+    out = _extract_item_subtree(
+        other, "    fn hash(&self) -> [u8; 32] {")
+    assert out is not None and out.rstrip().endswith("}"), (
+        f"the body must survive; got {out!r}")
+    assert "let mut out" in out and "out[0] = 1;" in out
+    # CONTROL: a genuinely bodyless item — the ; IS top-level
+    other2 = "const SIZE: [u8; 4] = [0, 1, 2, 3];\n"
+    out2 = _extract_item_subtree(other2, "const SIZE: [u8; 4] = [0, 1, 2, 3];")
+    assert out2 is not None and "SIZE" in out2
