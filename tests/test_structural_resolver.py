@@ -2349,3 +2349,96 @@ def test_rr4_21_insertion_reference_check_respects_word_boundaries():
     # CONTROL: a dotted attribute reference still counts
     out3 = f(base, deleter, base.replace("    b = 2", "y = obj.get()\n    b = 2"))
     assert out3 is None, "a dotted reference is a dependency too"
+
+
+def test_rr13_02_zone_drops_and_macro_tokenizer():
+    """RR13-02 (fails pre-fix on both legs). LEG 1: when both sides
+    edit the same PRE/POST zone irreconcilably (double insertion at
+    one anchor — pure insertions have an empty range(i1,i2) so the
+    overlap detector never sees them), _resolve_zone fell back to
+    cur_z — replayed's insertion SILENTLY DROPPED while the rule
+    claimed resolution. The zone ladder now matches the core's
+    (disjoint, then zealous) and an unreconcilable both-changed zone
+    declines the rule. LEG 2: sem_text was the ONLY plain-tokenized
+    text in the macro-aware family — a macro in the semantic side
+    split into 6 tokens against the base's atomic token, breaking the
+    anchor-survival check and rejecting valid mechanical reapplies."""
+    from capybase.structural_resolver import (
+        _try_partial_disjoint_merge as PDM,
+        _try_mechanical_reapply_merge as MR)
+    # LEG 1: replayed's CUR-side insertion is never silently dropped
+    base = "c1\nc2\nc3\n"
+    cur = "CUR_INS\nc1\nC2cur\nc3\n"
+    rep = "REP_INS\nc1\nC2rep\nc3\n"
+    out = PDM(base, cur, rep)
+    if out is not None and getattr(out, "text", out):
+        text = getattr(out, "text", out)
+        # a resolution that ships must carry BOTH insertions' intent
+        # (merged or deferred) — never replayed's vanishing
+        assert "REP_INS" in text or out.deferred_core, text
+    # LEG 2: the macro rename re-applies onto the semantic rewrite
+    base2 = "MY_OLD(a, b);\nint calc(void) {\n    return slow(z);\n}\n"
+    mech = "MY_NEW(a, b);\nint calc(void) {\n    return slow(z);\n}\n"
+    sem = "MY_OLD(a, b);\nint calc(void) {\n    return fast(z) + hit;\n}\n"
+    out2 = MR(base2, mech, sem)
+    assert out2 is not None, "a valid mechanical reapply must not be rejected"
+    assert "MY_NEW(a, b);" in out2 and "fast(z)" in out2
+
+
+def test_rr13_03_path1_detects_small_lint_conflicts():
+    """RR13-03 (fails pre-fix): Path 1 diffed through _norm_tokens,
+    which folds every _TOKEN_EQUIV pair to equality — and every
+    _LINT_TRANSFORM is a _TOKEN_EQUIV pair — so a pure lint pass
+    produced EMPTY ops, the mechanical classification saw both sides
+    unchanged, and Path 1 never fired (only Path 2's >=5 frequency
+    threshold detected lint passes). RAW ops feed Path 1 now (one
+    helper, shared with Path 2); the blueprint's 5-tuple form was
+    rejected — the consumers take (i1, i2, replacement) 3-tuples."""
+    from capybase.structural_resolver import _try_lint_transform as L
+    base = ("void f(void) {\n    int *a = NULL;\n    int *b = NULL;\n"
+            "    g(a, b);\n    legacy_tail();\n}\n")
+    lint = base.replace("NULL", "nullptr")
+    refac = ("void f(void) {\n    int *a = NULL;\n    int *b = NULL;\n"
+             "    g(a, b);\n    modernized_tail(x, y);\n}\n")
+    expect = refac.replace("NULL", "nullptr")
+    assert L(base, lint, refac) == expect      # red pre-fix
+    assert L(base, refac, lint) == expect      # orientation-symmetric
+    # CONTROL: the refactor dropped every anchor — the lint is
+    # subsumed and the rule still declines (the LLM's call)
+    gone = "void f(void) {\n    auto [x, y] = make();\n    use(x, y);\n}\n"
+    assert L(base, lint, gone) is None
+
+
+def test_rr13_04_value_rule_preserves_structure():
+    """RR13-04 (fails pre-fix): the prose value rule tokenized with
+    split() and reconstructed with a bare " ".join — a formatted
+    multi-line block (a 3-line YAML value) resolved to ONE flattened
+    line, destroying newlines and indentation. The reconstruct re-wraps
+    on the BASE's line boundaries with each line's leading whitespace
+    (per-line token counts must match across sides — a reorganization
+    declines), and fully-disjoint edit positions decline (a two-value
+    conflict; the span overwrite would clobber the loser's edit —
+    unreachable through the public ladder today, hardened against
+    ladder reordering)."""
+    from capybase.structural_resolver import (
+        resolve_structurally, _try_text_value_resolution)
+    r = resolve_structurally(_unit(
+        "key: |\n  old value\n  tail\n",
+        "key: |\n  cur value\n  tail\n",
+        "key: |\n  rep value\n  tail\n"))
+    assert r.resolved and r.rule == "text_value_resolution"
+    assert r.text == "key: |\n  rep value\n  tail\n"    # red pre-fix
+    # the changelog shape keeps its blank-line structure
+    r2 = resolve_structurally(_unit(
+        "# Unreleased\n\n- some change\n",
+        "# 0.12.1\n\n- some change\n",
+        "# 0.13.0\n\n- some change\n"))
+    assert r2.resolved and r2.text == "# 0.13.0\n\n- some change\n"
+    # the hardening: fully-disjoint positions decline (internal pin)
+    assert _try_text_value_resolution.__name__  # exists
+    from types import SimpleNamespace as NS
+    u = NS(language="markdown", refined_sides=None,
+           base=NS(text="a b c d e"),
+           current=NS(text="X b c d e"),
+           replayed=NS(text="a b c d Y"))
+    assert _try_text_value_resolution(u) is None

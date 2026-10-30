@@ -1402,6 +1402,27 @@ def _detokenize(tokens: list[str]) -> str:
 # structural_metadata for other uses (prompt context, entity rules).
 
 
+def _raw_token_change_ops(
+        base_toks: list[str],
+        other_toks: list[str]) -> list[tuple[int, int, list[str]]]:
+    """RR13-03: the RAW (un-normalized) sibling of _token_change_ops.
+
+    _token_change_ops diffs through _norm_tokens, which maps every
+    _TOKEN_EQUIV pair to one canonical form — and every _LINT_TRANSFORM
+    IS a _TOKEN_EQUIV pair, so a pure lint pass produced EMPTY ops and
+    Path 1's mechanical classification saw an unchanged side (dead:
+    only Path 2's >=5 frequency threshold ever detected small lint
+    conflicts). Same (base_start, base_end_excl, replacement_toks)
+    shape, no equivalence folding."""
+    from capybase.diff import line_matcher as _lm_rto
+    ops: list[tuple[int, int, list[str]]] = []
+    m = _lm_rto(base_toks, other_toks)
+    for tag, i1, i2, j1, j2 in m.get_opcodes():
+        if tag != "equal":
+            ops.append((i1, i2, other_toks[j1:j2]))
+    return ops
+
+
 def _token_change_ops(base_toks: list[str], other_toks: list[str]) -> list[tuple[int, int, list[str]]]:
     """Non-equal regions between two token sequences, as ``(base_start, base_end_excl, replacement_toks)``.
 
@@ -1693,7 +1714,11 @@ def _try_mechanical_reapply_merge(
     # no base anchor to scope and are skipped, as before — the rewrite's
     # decision to drop that content stands (the tree still compiles
     # without it; clickhouse-0024's cast-insertion precedent).
-    sem_toks = _tokenize(sem_text)
+    # RR13-02: the SAME macro-aware tokenizer as every 'bt' in this
+    # family — a macro call in sem_text split into 6 plain tokens
+    # while the base carried it atomic broke SequenceMatcher
+    # alignment, rejecting valid mechanical reapplications.
+    sem_toks = _tokenize_with_macros(sem_text)
     import difflib as _dl_align
     _pos_map: dict[int, int] = {}
     for _tag, _a1, _a2, _b1, _b2 in _dl_align.SequenceMatcher(
@@ -1786,8 +1811,12 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
     bt = _tokenize_with_macros(base)
     ct = _tokenize_with_macros(current)
     rt = _tokenize_with_macros(replayed)
-    cur_ops = _token_change_ops(bt, ct)
-    rep_ops = _token_change_ops(bt, rt)
+    # RR13-03: RAW ops — the normalized diff folds every lint
+    # transform to equality (each _LINT_TRANSFORM is a _TOKEN_EQUIV
+    # pair), leaving a lint side's ops EMPTY and Path 1 dead for
+    # small lint conflicts (only the >=5 frequency path ever fired).
+    cur_ops = _raw_token_change_ops(bt, ct)
+    rep_ops = _raw_token_change_ops(bt, rt)
     # Note: don't bail when one side has no NORMALIZED ops — token equivalence
     # normalization (and→&&, NULL→nullptr) can make a side's changes invisible.
     # The frequency-based path (below) uses raw un-normalized ops which will
@@ -1815,16 +1844,8 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
     # _is_mechanical_side rejects both sides (too many ops).
     # Use a RAW (un-normalized) diff here, because _token_change_ops normalizes
     # tokens via _norm_tokens which maps and→&& — making lint transforms invisible.
-    from capybase.diff import line_matcher as _lm_lt
-    def _raw_ops(base_toks, other_toks):
-        ops_r = []
-        m = _lm_lt(base_toks, other_toks)
-        for tag, i1, i2, j1, j2 in m.get_opcodes():
-            if tag != "equal":
-                ops_r.append((i1, i2, other_toks[j1:j2]))
-        return ops_r
-    cur_raw_ops = _raw_ops(bt, ct)
-    rep_raw_ops = _raw_ops(bt, rt)
+    cur_raw_ops = _raw_token_change_ops(bt, ct)
+    rep_raw_ops = _raw_token_change_ops(bt, rt)
     cur_transforms = _detect_lint_transforms_from_ops(cur_raw_ops)
     rep_transforms = _detect_lint_transforms_from_ops(rep_raw_ops)
     # Count how many times each transform appears
@@ -2140,7 +2161,8 @@ def _try_partial_disjoint_merge(base: str, current: str, replayed: str) -> str |
     # Resolve each zone.
     # Pre/post zones: deterministic — pick whichever side changed (or base if
     # neither changed). Use the same _normalize comparison as one_sided_change.
-    def _resolve_zone(base_z: str, cur_z: str, rep_z: str) -> str:
+    def _resolve_zone(
+            base_z: str, cur_z: str, rep_z: str) -> "str | None":
         cur_diff = _normalize(cur_z) != _normalize(base_z)
         rep_diff = _normalize(rep_z) != _normalize(base_z)
         if cur_diff and not rep_diff:
@@ -2149,12 +2171,21 @@ def _try_partial_disjoint_merge(base: str, current: str, replayed: str) -> str |
             return rep_z
         if not cur_diff and not rep_diff:
             return base_z
-        # Both changed — try disjoint merge on the sub-zone.
+        # Both changed — the same ladder as the core: disjoint, then
+        # zealous. RR13-02: the old `else cur_z` fallback SILENTLY
+        # DROPPED replayed's zone edits while claiming the conflict
+        # resolved (the preservation cardinal sin) — an unreconcilable
+        # both-changed zone now declines the whole rule so the LLM
+        # (or escalation) decides with both sides visible.
         sub = _try_disjoint_merge(base_z, cur_z, rep_z)
-        return sub if sub is not None else cur_z  # conservative default
+        if sub is None:
+            sub = _try_zealous_merge(base_z, cur_z, rep_z)
+        return sub
 
     pre_resolved = _resolve_zone(pre_base, pre_cur, pre_rep)
     post_resolved = _resolve_zone(post_base, post_cur, post_rep)
+    if pre_resolved is None or post_resolved is None:
+        return None
 
     # Overlap core: try concession logic first (normalize-based).
     if _normalize(core_cur) == _normalize(core_base):
@@ -2465,9 +2496,18 @@ def _try_generalized_mini_conflict(
     # (RR-F-19: fate-based — insertions at their anchors, replacements by
     # fate, never positional side lookup)
     full_lines: list[str] = []
+    # RR13-01: with MULTIPLE cores the merged core carries the
+    # separating deterministic lines too — the outer walk must skip
+    # the WHOLE span (first run's start through last run's end), or
+    # the separators emit twice (once inside the core, once from the
+    # loop: probe pre-fix shipped C2/R3 duplicated).
     amb_ranges_set = set()
-    for s, e in amb_runs:
-        amb_ranges_set.update(range(s, e + 1))
+    if len(amb_runs) > 1:
+        amb_ranges_set.update(
+            range(amb_runs[0][0], amb_runs[-1][1] + 1))
+    else:
+        for s, e in amb_runs:
+            amb_ranges_set.update(range(s, e + 1))
 
     # For single core: core_offset = character position of core in full text
     core_char_offset = 0
@@ -2627,6 +2667,31 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
         return None  # one-sided — other rules handle this
     if cur_toks == rep_toks:
         return None  # identical_sides handles this
+    # RR13-04: the sides' changed positions must OVERLAP — fully
+    # disjoint positions are a TWO-value conflict (each side owns a
+    # different change) and the span overwrite would clobber the
+    # loser's edit. Overlapping-but-not-identical sets stay (a side
+    # may change version+date where the other changed only the date —
+    # the span winner is the rule's documented semantics). Through the
+    # public ladder disjoint shapes are caught by
+    # disjoint_edits/token_disjoint first; this hardens against ladder
+    # reordering.
+    _cur_dp = {i for i in range(len(base_toks))
+               if cur_toks[i] != base_toks[i]}
+    _rep_dp = {i for i in range(len(base_toks))
+               if rep_toks[i] != base_toks[i]}
+    if not (_cur_dp & _rep_dp):
+        return None
+    # RR13-04: a value bump keeps the STRUCTURE — per-line token
+    # counts must match across all three sides (a reorganization or
+    # line-shape change declines; the reconstruct below re-wraps on
+    # the base's line boundaries, so the counts are load-bearing).
+    def _line_tok_counts(t: str) -> list[int]:
+        return [len(ln.split()) for ln in t.split("\n")]
+    _btc = _line_tok_counts(base)
+    if (_btc != _line_tok_counts(current)
+            or _btc != _line_tok_counts(replayed)):
+        return None
     first_diff = -1
     last_diff = -1
     for i, (a, b) in enumerate(zip(cur_toks, rep_toks)):
@@ -2659,7 +2724,17 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
                    else cur_toks)
     merged_toks = list(cur_toks)
     merged_toks[first_diff : last_diff + 1] = winner_toks[first_diff : last_diff + 1]
-    return " ".join(merged_toks)
+    # RR13-04: re-wrap on the BASE's line boundaries — the merge
+    # substitutes token VALUES onto the shared structural scaffold;
+    # the old bare " ".join FLATTENED multi-line blocks (a formatted
+    # 3-line YAML value shipped as one line).
+    out_lines = []
+    _pos = 0
+    for _ln, _cnt in zip(base.split("\n"), _btc):
+        _lead = _ln[:len(_ln) - len(_ln.lstrip())]
+        out_lines.append(_lead + " ".join(merged_toks[_pos:_pos + _cnt]))
+        _pos += _cnt
+    return "\n".join(out_lines)
 
 
 def _semver_key(version: str) -> tuple:

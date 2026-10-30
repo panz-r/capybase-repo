@@ -88,3 +88,23 @@ def test_degenerate_core_emission_declined():
         nb_core = sum(
             1 for t in (core_c, core_r) for l in t.splitlines() if l.strip())
         assert nb_core < nb_in, "emitted a non-shrinking (fixpoint) core"
+
+
+def test_rr13_01_multi_core_separators_not_duplicated():
+    """RR13-01 (fails pre-fix): with multiple ambiguous cores the merged
+    core carries the separating deterministic lines, but the outer
+    reconstruction walk skipped only the AMBIGUOUS indices — the
+    separators emitted TWICE (once inside the core, once from the
+    loop). The walk now skips the whole span from the first run's
+    start through the last run's end; single-core shapes unchanged."""
+    from capybase.structural_resolver import _try_generalized_mini_conflict as M
+    base = "l0\nb1\nb2\nb3\nb4\nl5\n"
+    cur = "l0\nc1\nC2\nb3\nc4\nl5\n"
+    rep = "l0\nr1\nb2\nR3\nr4\nl5\n"
+    out = M(base, cur, rep)
+    assert out is not None
+    assert out.text == "l0\nc1\nC2\nR3\nc4\nl5"      # C2/R3 once
+    assert out.text.count("C2") == 1 and out.text.count("R3") == 1
+    # CONTROL: single-core unchanged
+    out2 = M("l0\nb1\nb2\nl3\n", "l0\nc1\nb2\nl3\n", "l0\nr1\nb2\nl3\n")
+    assert out2 is not None and out2.text == "l0\nc1\nb2\nl3"
