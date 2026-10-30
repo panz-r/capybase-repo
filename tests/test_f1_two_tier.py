@@ -86,3 +86,23 @@ def test_parse_confidence_string():
     # D2 lesson: model-typed confidence can be ""
     r = parse_f1_tier2_response('{"decision": "current", "confidence": ""}')
     assert r is not None and r[0] == "current" and r[1] == 0.0
+
+
+def test_rr7_35_nested_brace_reasons_parse():
+    """RR7-35 (fails pre-fix): the response regex could not nest — a
+    reason explaining itself with code (matches fn setup() {}) truncated
+    the match to the inner brace pair, parsed {}, and the VALID
+    adjudication declined as unparseable. raw_decode carries the JSON
+    grammar (string- and nesting-aware); the first decoded dict with a
+    decision wins; invalid decisions still decline."""
+    from capybase.f1_adjudication import parse_f1_tier2_response as f
+    nested = ('{"decision": "current", "confidence": 0.95, '
+              '"reason": "matches fn setup() {} exactly"}')
+    assert f(nested) == ("current", 0.95, "matches fn setup() {} exactly")
+    # prose-wrapped with nested braces reaches the object
+    assert f(f"Here you go:\\n{nested}\\nThanks")[0] == "current"
+    # controls: no braces, and an off-vocabulary decision, still None
+    assert f("no braces at all") is None
+    assert f('{"decision": "maybe", "confidence": 1, "reason": "x"}') is None
+    assert f('{"decision": "weave", "confidence": 0.5, "reason": "b"}') == (
+        "weave", 0.5, "b")

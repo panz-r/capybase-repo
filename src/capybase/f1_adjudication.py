@@ -133,13 +133,28 @@ def _changed_regions(base_text: str, side_text: str, label: str,
 
 
 def parse_f1_tier2_response(raw: str) -> tuple[str, float, str] | None:
-    """Parse the adjudication response. Returns (choice, conf, reason) or None."""
-    m = re.search(r"\{[^{}]*\}", raw or "", re.S)
-    if not m:
-        return None
-    try:
-        parsed = json.loads(m.group(0))
-    except (json.JSONDecodeError, ValueError):
+    """Parse the adjudication response. Returns (choice, conf, reason) or None.
+
+    RR7-35: the old ``\\{[^{}]*\\}`` regex could not nest — a reason
+    explaining itself with code (``matches fn setup() {}``) truncated
+    the match to the inner brace pair, parsed ``{}``, and the valid
+    adjudication declined as unparseable. raw_decode at each ``{``
+    carries the JSON grammar (string-aware, nesting-aware); the first
+    decoded dict carrying a ``decision`` wins."""
+    text = (raw or "").strip()
+    parsed = None
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            d, _ = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(d, dict) and "decision" in d:
+            parsed = d
+            break
+    if parsed is None:
         return None
     choice = str(parsed.get("decision", "")).strip().lower()
     conf = float(parsed.get("confidence", 0.0) or 0.0)
