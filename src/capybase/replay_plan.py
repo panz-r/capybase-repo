@@ -126,6 +126,11 @@ def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
     # boundaries don't collide.
     if a[1] == a[0] - 1 and b[1] == b[0] - 1:
         return a[0] == b[0]
+    # RR14-27: (0, 0) is the UNANCHORED/file-level sentinel (partial.py
+    # assigns it to unmapped changes), not a physical range — two
+    # file-level operations in one file must not "overlap".
+    if a == (0, 0) or b == (0, 0):
+        return False
     return not (a[1] < b[0] or b[1] < a[0])
 
 

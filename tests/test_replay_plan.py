@@ -273,3 +273,20 @@ def test_rr_n21_zero_count_candidate_falls_to_direct():
         ReplayObligationState.DIRECT_TRANSPORT
     op = next(o for o in plan.operations if o.obligation_id == "O9")
     assert op.content == ("unrelated text",)
+
+
+def test_rr14_27_unanchored_sentinels_do_not_collide():
+    """RR14-27 (fails pre-fix): (0, 0) is the UNANCHORED/file-level
+    sentinel (partial.py assigns it to unmapped changes) — the naive
+    interval test read it as a physical range, two file-level
+    operations in one file "overlapped", and verify_replay_plan
+    declined the whole valid multi-operation plan. Sentinels never
+    collide; the empty-insertion and real-overlap laws are frozen."""
+    from capybase.replay_plan import _overlaps
+    assert _overlaps((0, 0), (0, 0)) is False
+    assert _overlaps((0, 0), (3, 5)) is False
+    assert _overlaps((3, 5), (0, 0)) is False
+    # controls: the pinned overlap laws unchanged
+    assert _overlaps((3, 2), (3, 2)) is True    # same-line double insert
+    assert _overlaps((1, 4), (3, 6)) is True    # real overlap
+    assert _overlaps((1, 3), (4, 6)) is False   # adjacency
