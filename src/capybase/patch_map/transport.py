@@ -109,6 +109,18 @@ def plan_transport(
     for group in groups:
         src_path = group.old_path or group.new_path or ""
         mapped = mapped_by_path.get(src_path, [])
+        # RR15-07: effect-completeness guard — zip silently truncates a
+        # short mapped list, and a MISSING dict entry yields an empty
+        # one; either way unseen changes would make the commit read
+        # TRANSPORTABLE with nothing planned for them (probe: a group
+        # with changes and no mapping entry -> TRANSPORTABLE, no plan).
+        # The mapper's contract is 1:1 (classifier emits one stub per
+        # change even when unmapped); any mismatch blocks the commit.
+        if len(group.changes) != len(mapped):
+            if blocking is None:
+                blocking = Eligibility(
+                    EligibilityKind.UNSUPPORTED,
+                    EligibilityReason.FILE_MAPPING_UNSUPPORTED)
         target_lines = (target_texts.get(group.new_path or src_path)
                         or "").splitlines()
         # THE GROUP-LEVEL UNSUPPORTED CLASSES block BEFORE the change
@@ -163,6 +175,21 @@ def plan_transport(
             changes=tuple(planned), applies=applies, satisfied=satisfied))
         if group_blocking is not None and blocking is None:
             blocking = group_blocking
+    # RR15-08: collision checking is a PLANNING invariant, not a
+    # materialization surprise — the collision test lived only inside
+    # materialize(), so overlapping APPLY spans (or duplicated
+    # insertion points) read TRANSPORTABLE and the accounting trusted
+    # a plan that could never construct.
+    if blocking is None:
+        all_applies = [
+            (fp.path, ch.target_span)
+            for fp in files
+            for ch in fp.changes
+            if ch.eligibility.kind is EligibilityKind.APPLY
+        ]
+        collision = _check_collisions(all_applies)
+        if collision is not None:
+            blocking = collision
     verdict = (TransportVerdict.TRANSPORTABLE if blocking is None
                else TransportVerdict.INELIGIBLE_WHOLE_COMMIT)
     return TransportPlan(commit=commit, target=target, files=tuple(files),

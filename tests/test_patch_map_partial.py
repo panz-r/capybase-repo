@@ -691,3 +691,74 @@ def test_rr14_02_refined_sides_match_residual_triples():
     assert match_residual_units(ev, [unit(
         "u1", "other\n", "OTHER\n", refined=("y = 99\n", "", "nope\n"))
     ]) is None
+
+
+def test_rr15_07_mapping_count_mismatch_blocks_the_commit():
+    """RR15-07 (fails pre-fix): plan_transport zipped group.changes
+    against the mapped list with no length contract — a short list
+    silently truncated the unseen changes and a MISSING dict entry
+    yielded an empty list with the same effect: no plan for them, no
+    BLOCKED mark, verdict TRANSPORTABLE (probe pre-fix: a group with
+    two changes and no mapping entry -> TRANSPORTABLE). The mapper's
+    contract is 1:1 (the classifier emits one stub per change even
+    when unmapped); any mismatch now blocks the whole commit as
+    FILE_MAPPING_UNSUPPORTED — effect completeness by construction."""
+    from types import SimpleNamespace as NS
+    from capybase.patch_map.transport import plan_transport, TransportVerdict
+    hc = NS(op=NS(value="replace"), source_span=NS(start=1, end=1),
+            deleted_lines=["a\n"], inserted_lines=["b\n"])
+    group = NS(old_path="f.py", new_path="f.py", binary=False,
+               created=False, deleted=False, changes=[hc, hc])
+    plan = plan_transport(
+        commit=NS(oid="c1", message="m"), target="t1", groups=[group],
+        mapped_by_path={}, target_texts={"f.py": "x\ny\n"})
+    assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
+    assert plan.reject_reason is not None
+
+
+def test_rr15_08_planner_checks_collisions():
+    """RR15-08 (fails pre-fix): _check_collisions lived ONLY inside
+    materialize() — two overlapping APPLY spans (or duplicated
+    insertion points) each classified APPLY independently, the plan
+    read TRANSPORTABLE, and the accounting trusted a plan that could
+    never construct (probe pre-fix: spans (1,3)+(2,4) both APPLY,
+    verdict TRANSPORTABLE, materialize would return None). The
+    collision test is a PLANNING invariant now, run over every APPLY
+    across all files before the verdict."""
+    from types import SimpleNamespace as NS
+    from capybase.patch_map.transport import (
+        plan_transport, TransportVerdict)
+    from capybase.patch_map.types import Span, MappingKind
+    from capybase.patch_map.classifier import MappedChange
+    from capybase.patch_map.parser import ChangeOp
+
+    def mc(cid, s, e):
+        return MappedChange(
+            change_id=cid, source_path="f.py", source_span=Span(1, 1),
+            target_path="f.py", target_span=Span(s, e),
+            operation=ChangeOp.REPLACE, anchors=(),
+            mapping_kind=MappingKind.EXACT, reject_reason=None)
+
+    def h(deleted, inserted):
+        return NS(op=ChangeOp.REPLACE, source_span=Span(1, 1),
+                  deleted_lines=deleted, inserted_lines=inserted)
+
+    group = NS(old_path="f.py", new_path="f.py", binary=False,
+               created=False, deleted=False,
+               changes=[h(["a", "a", "a"], ["X"]),
+                        h(["a", "a", "a"], ["Y"])])
+    target = "a\na\na\na\n"
+    # victim: overlapping spans both APPLY -> must NOT be transportable
+    plan = plan_transport(
+        commit=NS(oid="c1", message="m"), target="t1", groups=[group],
+        mapped_by_path={"f.py": [mc("c1", 1, 3), mc("c2", 2, 4)]},
+        target_texts={"f.py": target})
+    assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
+    # control: disjoint spans with matching preimages stay transportable
+    g2 = NS(old_path="f.py", new_path="f.py", binary=False,
+            created=False, deleted=False,
+            changes=[h(["a", "a"], ["X"]), h(["a", "a"], ["Y"])])
+    assert plan_transport(
+        commit=NS(oid="c1", message="m"), target="t1", groups=[g2],
+        mapped_by_path={"f.py": [mc("c1", 1, 2), mc("c2", 3, 4)]},
+        target_texts={"f.py": target}).verdict is TransportVerdict.TRANSPORTABLE
