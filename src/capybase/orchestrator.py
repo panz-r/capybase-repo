@@ -36991,12 +36991,24 @@ attach_brief_advisory(prompt, _brief, _window)
                 ok = bool(self._run_tests("pre_continue", result,
                                           causal_decides=True))
                 new_delta = getattr(self, "_last_causal_delta", None)
+                # RR5-25: an UNMEASURED key must never claim progress.
+                # On a FAILED re-gate with no delta (fail-open, causal
+                # disabled, nothing parseable) the perfect lineage key
+                # (0,0,...) is strictly less than any measured prev_key
+                # — post_repair_verdict returned CONTINUE and the loop
+                # iterated on broken state it had no evidence about,
+                # while the P75 journal booked phantom eliminations
+                # (prev_key[0] - 0 roots 'eliminated'). Equality IS the
+                # honest synthesis: a stall, the RR-F-28 restore, the
+                # escalated journal. The PASS path (ok True) never
+                # reaches a verdict — the loop returns success above.
                 new_key = (delta_progress_key(new_delta,
                                               lineage=lineage,
                                               scope_growth=scope_growth)
                            if new_delta is not None else
-                           lineage_progress_key(persistent_roots=0,
-                                                unrelated_new_roots=0))
+                           (prev_key if not ok else
+                            lineage_progress_key(persistent_roots=0,
+                                                 unrelated_new_roots=0)))
                 state.record(fp, new_key)
                 # P75 Gate B: the lineage transition + the obligation
                 # accounting, per round

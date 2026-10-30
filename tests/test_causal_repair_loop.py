@@ -1213,3 +1213,30 @@ def test_rr_f28_banked_mutation_restored_on_later_decline(
     assert (repo / "manager.py").read_bytes() == before_bytes
     assert git(repo, "write-tree").stdout.strip() == before_tree
     assert git(repo, "status", "--porcelain").stdout == before_status
+
+
+def test_rr5_25_unmeasured_failed_gate_never_earns_progress():
+    """RR5-25 (wiring half; fails pre-fix): when the re-gate FAILS and
+    causal validation produced no delta (fail-open, disabled, or
+    nothing parseable), the site synthesized the PERFECT lineage key
+    (persistent=0, unrelated=0) — strictly less than any measured
+    prev_key — so post_repair_verdict returned CONTINUE and the loop
+    iterated on broken state it had no evidence about (and the P75
+    journal booked phantom root eliminations). The synthesis is now
+    EQUALITY (prev_key) on the failed-unmeasured shape: equality is a
+    STALL — the loop restores and escalates honestly."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator._try_causal_repair)
+    assert "prev_key if not ok else" in src, (
+        "the unmeasured failed gate must synthesize the PREVIOUS key "
+        "(equality -> STALL), not the perfect key")
+    # the contract through the real verdict: equality never continues
+    from capybase.repair_loop import LoopState, STALL
+    s = LoopState(max_rounds=2)
+    prev_key = (2, 1, 0, 0, 0, 0)         # a measured, dirty key
+    assert s.post_repair_verdict(prev_key, prev_key) == STALL
+    # and the phantom shape it must never be: the perfect key CONTINUES
+    # against any dirty prev_key — exactly why synthesizing it was a bug
+    from capybase.repair_loop import CONTINUE
+    assert s.post_repair_verdict((0, 0, 0, 0, 0, 0), prev_key) == CONTINUE
