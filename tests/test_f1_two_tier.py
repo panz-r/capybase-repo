@@ -106,3 +106,26 @@ def test_rr7_35_nested_brace_reasons_parse():
     assert f('{"decision": "maybe", "confidence": 1, "reason": "x"}') is None
     assert f('{"decision": "weave", "confidence": 0.5, "reason": "b"}') == (
         "weave", 0.5, "b")
+
+
+def test_rr14_13_qualitative_confidence_does_not_discard_the_adjudication():
+    """RR14-13 (fails pre-fix with ValueError): float(confidence)
+    crashed on qualitative labels ("high"), whitespace, and localized
+    numerals ("0,95") — the orchestrator's catch turned the crash
+    into f1_tier2_adjudication_failed and DISCARDED the model's valid
+    decision+reason entirely (fallback to destructive weaving or
+    escalation). An unmeasurable confidence reads as neutral 0.0;
+    the adjudication survives."""
+    from capybase.f1_adjudication import parse_f1_tier2_response
+    import json
+    for conf in ("high", " ", "0,95", [0.5]):
+        raw = json.dumps({"decision": "replayed", "confidence": conf,
+                          "reason": "upstream rewrote the module"})
+        assert parse_f1_tier2_response(raw) == \
+            ("replayed", 0.0, "upstream rewrote the module"), conf
+    # controls: numeric and absent confidences unchanged
+    raw = json.dumps({"decision": "weave", "confidence": "0.9", "reason": "r"})
+    assert parse_f1_tier2_response(raw) == ("weave", 0.9, "r")
+    raw2 = json.dumps({"decision": "current", "confidence": None,
+                       "reason": "r"})
+    assert parse_f1_tier2_response(raw2) == ("current", 0.0, "r")

@@ -157,7 +157,14 @@ def parse_f1_tier2_response(raw: str) -> tuple[str, float, str] | None:
     if parsed is None:
         return None
     choice = str(parsed.get("decision", "")).strip().lower()
-    conf = float(parsed.get("confidence", 0.0) or 0.0)
+    # RR14-13: qualitative labels ("high") and formatting noise (" ",
+    # "0,95") must not abort the parse — the DECISION and REASON are
+    # valid; an unmeasurable confidence reads as neutral 0.0 (the
+    # callers gate on it, never authorize on it).
+    try:
+        conf = float(parsed.get("confidence", 0.0) or 0.0)
+    except (ValueError, TypeError):
+        conf = 0.0
     reason = str(parsed.get("reason", ""))[:200]
     if choice in ("current", "replayed", "weave"):
         return (choice, conf, reason)
