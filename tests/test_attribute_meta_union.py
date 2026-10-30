@@ -221,3 +221,24 @@ def test_rr10_46_rust_comments_and_the_inner_bang():
                           "#[allow(unused)]",
                           "#[allow(unused)]\nfn f() {}\n")
     assert out3[2] == "#[allow(dead_code, unused)] // keep\n"
+
+
+def test_rr13_15_trailing_tokens_decline_not_crash():
+    """RR13-15 (fails pre-fix with AttributeError): the LOOSE
+    change-accounting derive gate has no end anchor, so a derive line
+    with trailing tokens (a struct header on the same line) entered
+    the union — the STRICT codec regex (end-anchored since RR10-46)
+    returned None and .group(3) crashed with an unhandled
+    AttributeError. The strict-miss shape declines the union."""
+    from capybase.attribute_meta_union import _attribute_codec
+    codec = _attribute_codec()
+    out = codec.try_edit(
+        "#[derive(Debug)]\nfn f() {}\n",
+        "#[derive(Clone)] pub struct Foo {",
+        "#[derive(Clone)] pub struct Foo {\nfn f() {}\n")
+    assert out is None
+    # CONTROL: the clean single-attribute line still unions
+    out2 = codec.try_edit("#[derive(Debug)]\nfn f() {}\n",
+                          "#[derive(Clone)]",
+                          "#[derive(Clone)]\nfn f() {}\n")
+    assert out2 is not None

@@ -272,8 +272,16 @@ def _try_union_one_attribute(
             risk_flags.append(
                 f"external_derive_union:{','.join(external)}")
         # Append new traits.
-        missing_raw = _split_meta_items(
-            _DERIVE_OUTER_RE.match(missing_line.strip()).group(3))
+        # RR13-15: the LOOSE change-accounting gate admits derive
+        # lines with TRAILING tokens (no end anchor) — the STRICT
+        # codec regex does not, and .group(3) on None crashed the
+        # union (an unhandled AttributeError for a line shape the
+        # gate just accepted). Decline: the pair shape is beyond this
+        # codec's strict grammar.
+        m_miss = _DERIVE_OUTER_RE.match(missing_line.strip())
+        if m_miss is None:
+            return None
+        missing_raw = _split_meta_items(m_miss.group(3))
         for raw in missing_raw:
             if raw.strip() in new_traits:
                 merged.append(raw.strip())
