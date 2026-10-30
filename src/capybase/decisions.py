@@ -980,7 +980,12 @@ class Budget:
             # cooldown elapsed: this ask is the half-open probe
         if self.session_asks >= self.questions_per_session:
             return "budget:session_questions_exhausted"
-        if (unit_key in self.unit_asks
+        # RR15-28: "session" is the GLOBAL fallback key, not a conflict
+        # unit — the per-unit cap choked session-level questions
+        # (investigations, stall diagnosis) at 8 of the 200-question
+        # session budget.
+        if (unit_key != "session"
+                and unit_key in self.unit_asks
                 and self.unit_asks[unit_key] >= self.questions_per_unit):
             return "budget:unit_questions_exhausted"
         if self.wall_spent >= self.ask_wall_seconds:

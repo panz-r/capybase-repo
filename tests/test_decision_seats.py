@@ -889,3 +889,22 @@ def test_rr3_11_empty_refined_side_stays_localized():
     u3 = NS(refined_sides=("x\n", "  \n", "y\n"),
             unit_kind="text_marker_block")
     assert localized_shape_texts(u3) is None
+
+
+def test_rr15_28_session_key_not_unit_capped():
+    """RR15-28 (fails pre-fix): Budget.refusal applied the per-UNIT
+    cap (default 8) to the "session" fallback key — session-level
+    decisions (investigations, stall diagnosis) choked at 8 of the
+    200-question session budget. "session" is the global key: only
+    the session cap governs it; real units keep their per-unit cap."""
+    from capybase.decisions import Budget
+    b = Budget(questions_per_unit=8, questions_per_session=200)
+    for _ in range(15):
+        b.session_asks += 1
+        b.unit_asks["session"] = b.unit_asks.get("session", 0) + 1
+    assert b.refusal("session") is None          # past 8, under 200
+    b.session_asks = 200
+    assert b.refusal("session") == "budget:session_questions_exhausted"
+    b2 = Budget()
+    b2.unit_asks["unit-1"] = 8
+    assert b2.refusal("unit-1") == "budget:unit_questions_exhausted"
