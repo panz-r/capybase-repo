@@ -173,7 +173,12 @@ def propose_deletion_application(
             certificate={
                 "primitive": "rust.deletion_application/v1",
                 "closed_obligations": closed,
-                "remaining_obligations": 0,
+                # RR14-11: the honest count — an obligation whose line
+                # is absent from the candidate is NOT closed, and the
+                # hardcoded 0 told the orchestrator the deletion phase
+                # was complete with dropped deletions outstanding.
+                "remaining_obligations": max(
+                    0, len(to_delete) - len(closed)),
                 "edits": [f"removed {len(remove_indices)} line(s)"],
                 "preconditions": {
                     "exact_match": True,

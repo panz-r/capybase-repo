@@ -208,3 +208,25 @@ class TestRRF33:
         assert res.status == STATUS_APPLIED
         assert "dead1" not in res.text and "dead2" not in res.text
         assert "let live = 3;" in res.text
+
+
+def test_rr14_11_remaining_obligations_counts_unmatched():
+    """RR14-11 (fails pre-fix): the certificate hardcoded
+    remaining_obligations: 0 — when a dropped-deletion line was
+    already absent from the candidate (partially unmatched), the
+    orchestrator read the deletion phase COMPLETE with an obligation
+    still outstanding. The count is len(to_delete) - len(closed)."""
+    from capybase.deletion_union import propose_deletion_application
+    from types import SimpleNamespace as NS
+
+    def ob(line):
+        return NS(status="DROPPED_DELETION", line=line)
+
+    text = "fn a() {\n    keep();\n    drop_me();\n}\n"
+    r = propose_deletion_application(
+        text, [ob("    drop_me();"), ob("    gone_already();")])
+    assert r.certificate["closed_obligations"] == ["drop_me();"]
+    assert r.certificate["remaining_obligations"] == 1
+    # control: all deletions matched -> 0 remains
+    r2 = propose_deletion_application(text, [ob("    drop_me();")])
+    assert r2.certificate["remaining_obligations"] == 0
