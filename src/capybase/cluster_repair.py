@@ -594,6 +594,32 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                     emit("registry_rule_applied", meta)
     return apps
 
+def project_expected_after_rewrites(
+        after_text: str, rewrites) -> str:
+    """RF-23 (the RR12-52 law, ONE place): project an obligation's
+    expected content through a repair's rewrite pairs with the SAME
+    boundary semantics the applier uses — identifier-shaped pairs
+    (``_IDENT_LINE_RE.fullmatch``) rewrite on word boundaries; every
+    other pair (call texts, region snippets — they end in non-word
+    characters and have no trailing boundary) rewrites by exact
+    substring. The dispatch is on the PAIR'S SHAPE, never on whether
+    the whole-word form happened to match: an identifier rename whose
+    old name rides inside a longer identifier (ctx in init_ctx) must
+    NOT fall into substring replacement (the guard would rewrite
+    content the applier's own boundaries left untouched, and reject
+    valid renames / flag preserved obligations as regressed)."""
+    import re as _re
+    expected = after_text
+    for old, new in rewrites or ():
+        if not old:
+            continue
+        if _IDENT_LINE_RE.fullmatch(old):
+            expected = _re.sub(rf"\b{_re.escape(old)}\b", new, expected)
+        elif old in expected:
+            expected = expected.replace(old, new)
+    return expected
+
+
 def repair_erases_edits(application, edits) -> list[str]:
     """P39(b)'s obligation guard, extracted: the edit ids whose
     INTRODUCED content the application would erase. The containment
@@ -611,22 +637,8 @@ def repair_erases_edits(application, edits) -> list[str]:
         after = (e.after or "").strip()
         if not after:
             continue
-        expected = after
-        for old, new in application.rewrites:
-            # RR12-52: dispatch on the PAIR'S SHAPE, never on whether
-            # the whole-word form happened to match — an identifier
-            # rename (ctx -> exec_ctx) whose old name appears as a
-            # SUBSTRING of another identifier (init_ctx) fell into the
-            # plain-containment branch, rewrote expected to
-            # init_exec_ctx (absent from new_text, which the applier's
-            # own _rewrite_identifier boundaries left untouched), and
-            # the guard falsely rejected the valid rename.
-            if not old:
-                continue
-            if _IDENT_LINE_RE.fullmatch(old):
-                expected = _re.sub(rf"\b{_re.escape(old)}\b", new, expected)
-            elif old in expected:
-                expected = expected.replace(old, new)
+        expected = project_expected_after_rewrites(
+            after, application.rewrites)
         if expected not in application.new_text:
             erased.append(e.id)
     return erased

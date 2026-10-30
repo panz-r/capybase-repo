@@ -1305,3 +1305,32 @@ def test_rr12_53_lineage_advances_and_call_rewrites_join():
     d3 = NS(root_new_diagnostics=[
         NS(path="other.go", symbol="totally_other", severity="error")])
     assert delta_progress_key(d3, lineage=lin2)[1] == 1
+
+
+def test_rf23_projection_helper_is_the_one_law():
+    """RF-23 (the RR12-52 law centralized): identifier-shaped pairs
+    project on word boundaries — an old name inside a longer
+    identifier stays untouched; non-identifier pairs (call texts) keep
+    exact-substring semantics; absent and empty olds are no-ops. And
+    BOTH former inline copies route through the helper — the guard's
+    and the orchestrator's obligations accounting (the drift-back
+    hazard is the whole point of the extraction)."""
+    from capybase.cluster_repair import project_expected_after_rewrites as P
+    # identifier: boundary-true occurrence rewrites, the substring
+    # inside init_ctx does NOT
+    assert P("r = ctx(1); int k = init_ctx(y);",
+             [("ctx", "exec_ctx")]) == "r = exec_ctx(1); int k = init_ctx(y);"
+    # call text: exact substring replacement
+    assert P("int r = foo(x);", [("foo(x)", "bar(x)")]) == "int r = bar(x);"
+    # absent old and empty old are no-ops
+    assert P("unchanged", [("absent", "x"), ("", "y")]) == "unchanged"
+    # the wiring: both sites call the shared helper, no inline dispatch
+    import inspect
+    from capybase import cluster_repair, orchestrator
+    guard_src = inspect.getsource(cluster_repair.repair_erases_edits)
+    assert "project_expected_after_rewrites(" in guard_src
+    assert "_IDENT_LINE_RE.fullmatch" not in guard_src
+    orch_src = inspect.getsource(
+        orchestrator.Orchestrator._try_causal_repair)
+    assert "project_expected_after_rewrites(" in orch_src
+    assert 're.fullmatch(r"[A-Za-z_]\\w*", o2)' not in orch_src

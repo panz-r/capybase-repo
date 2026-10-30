@@ -37041,23 +37041,12 @@ attach_brief_advisory(prompt, _brief, _window)
                         for op in plan.operations:
                             if op.file != e.file:
                                 continue
-                            for o2, n2 in op.rewrites:
-                                # RR12-52: identifier-shaped pairs
-                                # rewrite with word boundaries (the
-                                # applier's own semantics) — the bare
-                                # substring replace turned init_ctx into
-                                # init_exec_ctx inside expected and the
-                                # accounting flagged preserved
-                                # obligations as regressed.
-                                if not o2:
-                                    continue
-                                if re.fullmatch(r"[A-Za-z_]\w*", o2):
-                                    expected = re.sub(
-                                        rf"\b{re.escape(o2)}\b", n2,
-                                        expected)
-                                elif o2 in expected:
-                                    expected = expected.replace(
-                                        o2, n2)
+                            # RF-23: the projection law, ONE place —
+                            # the RR12-52 twin inline copy removed.
+                            from capybase.cluster_repair import (
+                                project_expected_after_rewrites)
+                            expected = project_expected_after_rewrites(
+                                expected, op.rewrites)
                         # same-file semantics (repair_erases_edits'
                         # contract): the edit's after-content belongs
                         # in ITS file, not anywhere in the tree
