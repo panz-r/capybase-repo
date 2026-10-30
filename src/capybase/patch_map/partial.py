@@ -229,6 +229,19 @@ def match_residual_units(evidence: list[dict], units) -> dict[str, str] | None:
             if cur == tuple(e["current"]) and rep == tuple(e["replayed"]):
                 matched = u.unit_id
                 break
+            # RR14-02: diff3 refinement narrows the ACTIVE sides —
+            # the residual triples are built on the plan's refined
+            # spans, so a unit whose markers carry common flanks (the
+            # refinement stripped them) matches on refined_sides, not
+            # the raw marker text. Order is (current, base, replayed).
+            refined = getattr(u, "refined_sides", None)
+            if refined is not None:
+                cur_ref = tuple((refined[0] or "").splitlines())
+                rep_ref = tuple((refined[2] or "").splitlines())
+                if cur_ref == tuple(e["current"]) and \
+                        rep_ref == tuple(e["replayed"]):
+                    matched = u.unit_id
+                    break
         if matched is None:
             return None
         by_unit.setdefault(matched, []).append(e["change_id"])

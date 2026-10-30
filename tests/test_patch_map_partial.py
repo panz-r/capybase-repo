@@ -658,3 +658,36 @@ def test_rr_f30_contradictory_ledger_fails_closed():
         preimage=(), postimage=("NEW",),
         state=ObligationState.SATISFIED, replacement=("NEW",))
     assert verify_accounting(t, t, [ob]) is False
+
+
+def test_rr14_02_refined_sides_match_residual_triples():
+    """RR14-02 (fails pre-fix): the matcher compared only the RAW
+    marker sides — diff3 refinement narrows the ACTIVE sides, and the
+    residual triples are built on the plan's refined spans, so any
+    unit whose markers carry common flanks (refinement stripped them)
+    failed triple matching and partial transport aborted for the WHOLE
+    file (unit_granularity_mismatch decline). The refined sides
+    (order: current, base, replayed) are checked after the raw text."""
+    from types import SimpleNamespace as NS
+    from capybase.patch_map.partial import match_residual_units
+
+    def unit(uid, cur, rep, refined=None):
+        u = NS(unit_id=uid, current=NS(text=cur), replayed=NS(text=rep),
+               path="f.py")
+        if refined is not None:
+            u.refined_sides = refined
+        return u
+
+    ev = [{"change_id": "f.py:replace:1", "path": "f.py",
+           "current": ["y = 99"], "replayed": ["Y = 20"]}]
+    # victim: markers carry common flanks; the triple is the refined view
+    assert match_residual_units(ev, [unit(
+        "u1", "ctx\ny = 99\nctx2\n", "ctx\nY = 20\nctx2\n",
+        refined=("y = 99\n", "", "Y = 20\n"))]) == {"f.py:replace:1": "u1"}
+    # control: the raw exact match (no refinement) is unchanged
+    assert match_residual_units(
+        ev, [unit("u1", "y = 99\n", "Y = 20\n")]) == {"f.py:replace:1": "u1"}
+    # control: a triple matching NEITHER raw nor refined still declines
+    assert match_residual_units(ev, [unit(
+        "u1", "other\n", "OTHER\n", refined=("y = 99\n", "", "nope\n"))
+    ]) is None
