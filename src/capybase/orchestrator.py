@@ -23659,8 +23659,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             # to its own writer).
             _added = [p for p in implicated + [path]
                       if p not in self._micro_patched_paths]
-            self._micro_patched_paths.extend(
-                implicated + [path])
+            self._micro_patched_paths.extend(_added)
             _write_all(texts)
             try:
                 ok = bool(self._micro_re_gate(result))

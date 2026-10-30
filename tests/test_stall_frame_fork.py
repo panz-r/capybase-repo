@@ -577,3 +577,30 @@ def test_multi_probes_gate_readonly_the_take_gates_staged():
     assert _run_multi(fake) is True
     # 2 single probes + 2 multi probes (read-only) then the take (staged)
     assert fake.gate_flags == [False, False, False, False, True]
+
+
+def test_multi_frame_take_no_duplicate_tracking():
+    """RR3-03 (fails pre-fix): the singles stage already appended the
+    frame path before the multi-probe runs, so every post-singles
+    multi-take DUPLICATED it in _micro_patched_paths (the extend used
+    the raw implicated+[path], not the deduped _added the RR-F-04
+    comment and the failed-re-gate cleanup both promise) — polluted
+    tracking and a leak the staged consumer iterates. The take tracks
+    exactly what it ADDS."""
+    fake = _MultiFake(
+        blobs={("HEAD", "pkg/other.c"): b"int cur_other;\n",
+               ("REBASE_HEAD", "pkg/other.c"): b"int rep_other;\n"},
+        clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
+                   "pkg/other.c": {"int cur_other;"}},
+    )
+    fake._last_gate_new_diagnostics = [
+        "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    fake._micro_patched_paths = [fake.path]   # the singles stage's entry
+    out = _run_multi(fake)
+    assert out is True
+    tracked = fake._micro_patched_paths
+    assert tracked.count(fake.path) == 1, \
+        f"duplicate tracking: {tracked}"
+    assert "pkg/other.c" in tracked
