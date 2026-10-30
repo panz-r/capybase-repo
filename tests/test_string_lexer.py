@@ -548,3 +548,29 @@ def test_mask_rust_nested_comment_tail_no_phantom_string():
     # The REAL raw string later in the file still spans: the line AFTER the
     # opener is interior; the opener's own line and the closer's are not.
     assert mask[4] is False and mask[5] is True and mask[6] is False, mask
+
+
+def test_rr9_43_escaped_newline_survives_masking():
+    """RR9-43 leg 2 (fails pre-fix): a backslash-newline (the line
+    continuation) inside a string was blanked to '_' with the rest of
+    the escape — the mask is length-preserving but NOT
+    line-structure-preserving, so masked line counts diverged from the
+    source and the brace-depth walkers IndexError'd off the end (the
+    report's _same_function crash). The escaped newline now stays a
+    newline; every other escaped char keeps today's blanking. (Leg 1 —
+    the cpp-raw backslash exemption — was NOT REPRODUCIBLE on today's
+    tree: both masking APIs close R"x(a\\)x" correctly, probe-verified;
+    dispositioned already-handled.)"""
+    from capybase.adapters.string_lexer import (
+        blank_strings_and_comments as B, blank_strings as BS)
+    src = 'const char *p = "a\\\n   b";\nint x = 1;\n'
+    for f in (B, BS):
+        m = f(src, "c")
+        assert m.count("\n") == src.count("\n"), repr(m)
+        assert len(m) == len(src)
+        assert m.split("\n")[0].endswith("___")   # the escape still blanks
+    # the report's downstream: depth lines == source lines
+    from capybase.verification import _brace_depths, _same_function
+    lines = src.split("\n")
+    assert len(_brace_depths(lines)) == len(lines)
+    assert _same_function(lines, 0, len(lines) - 1) is True

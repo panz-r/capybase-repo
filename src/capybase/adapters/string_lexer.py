@@ -364,7 +364,16 @@ def _blank_strings_and_comments_scan(
                     continue
                 out.append(string_char if blank_strings else ch)
                 if i + 1 < n:
-                    out.append(string_char if blank_strings else src[i + 1])
+                    # RR9-43: an escaped NEWLINE (the line-continuation
+                    # \<lf> inside a string) stays a NEWLINE — the mask
+                    # is length-preserving AND line-structure-preserving;
+                    # blanking it to '_' collapsed physical lines and
+                    # diverged masked line counts from the source (the
+                    # brace-depth walkers then IndexError'd off the end).
+                    _nxt = src[i + 1]
+                    out.append(
+                        "\n" if _nxt == "\n"
+                        else (string_char if blank_strings else _nxt))
                 i += 2
                 continue
             # Char-literal closer: 'X'
