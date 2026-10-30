@@ -317,3 +317,49 @@ def test_rr_n34_fully_refused_packet_keeps_precise_errors():
     assert [o.error for o in res.outcomes] == \
         ["too_many_options", "too_many_options"]
     assert all(o.attempts == 0 for o in res.outcomes)
+
+
+def test_rr4_23_local_refusal_is_not_a_wire_call():
+    """RR4-23 (fails pre-fix): the inner client's LOCAL guards (empty
+    options, bounds, kind, size) refuse without touching transport —
+    attempts is 0 exactly there, >= 1 on every wire event. Pre-fix the
+    cached holder counted the refusal as a wire call AND ticked the
+    ask-wall budget; ask_packet charges on the wire_calls delta, so a
+    guard-refused question CONSUMED packet budget it never used and
+    starved the next question (the report's failure mode). A real wire
+    ask still counts."""
+    from capybase.config import SystemOneConfig
+    from capybase.decisions import (
+        CachedClient, DecisionQuestion, QuestionPacket, SystemOneClient)
+
+    transport, calls = _rr_f15_stub()
+    cc = CachedClient(SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m",
+                        budget_questions_per_unit=100),
+        transport=transport))
+    bad = DecisionQuestion(text="no options", options=[], key="bad")
+    good = DecisionQuestion(text="real one", options=["a", "b"], key="good")
+
+    # the local refusal: not a wire call, not a tick, no transport hit
+    out = cc.ask(bad)
+    assert out.error == "empty_options"
+    assert len(calls) == 0, "a local refusal never reaches transport"
+    assert cc.wire_calls == 0, "a local refusal is not a wire call"
+
+    # the real ask still counts exactly once
+    cc.ask(good)
+    assert len(calls) == 1 and cc.wire_calls == 1
+
+    # THE PACKET VICTIM: budget sized for the good question only —
+    # pre-fix the refused question's phantom charge starved it
+    cc2 = CachedClient(SystemOneClient(
+        SystemOneConfig(base_url="http://x/v1", model="m",
+                        budget_questions_per_unit=100),
+        transport=_rr_f15_stub()[0]))
+    tight = good.packet_chars()
+    res = cc2.ask_packet(QuestionPacket(
+        questions=[bad, good], max_total_chars=tight))
+    assert res.outcomes[0].error == "empty_options"
+    assert res.outcomes[1].ok is True, (
+        f"the refusal must not eat the packet budget; "
+        f"got {res.outcomes[1].error}")

@@ -791,12 +791,24 @@ class CachedClient:
         if refusal is not None:
             return DecisionOutcome(
                 ok=False, error=refusal, question=question)
-        self.wire_calls += 1
         out = self.inner.ask(question)
-        self.budget._tick(
-            unit_key,
-            transport_failed=(outcome_class(out) == OUTCOME_UNINFORMED),
-            wall=out.latency_ms / 1000.0)
+        # RR4-23: a LOCAL refusal never reached the transport layer —
+        # the inner client's guard checks (empty/bounded options,
+        # context bounds, kind, size) refuse without a wire event, and
+        # attempts is 0 exactly there (>= 1 on every wire event: the
+        # retry loop counts each transport TRY, success or failure).
+        # Counting a refusal as a wire call depleted packet budgets
+        # (ask_packet charges on the wire_calls delta) and ticked the
+        # ask-wall budget — even RESETTING the breaker's failure
+        # streak — for questions that were never sent. The outer
+        # gates (not-ready, budget refusal) already returned above.
+        if out.attempts:
+            self.wire_calls += 1
+            self.budget._tick(
+                unit_key,
+                transport_failed=(
+                    outcome_class(out) == OUTCOME_UNINFORMED),
+                wall=out.latency_ms / 1000.0)
         if out.ok:
             self._cache[key] = out
         return out
