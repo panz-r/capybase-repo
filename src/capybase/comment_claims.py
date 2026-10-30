@@ -201,8 +201,13 @@ def classify_claim_origin(
     claim_tokens = _tokenize(claim_text)
     if not claim_tokens:
         return "origin_uncertain"
-    # Normalize source variants the same way.
-    norm_claim = " ".join(sorted(claim_tokens))
+    # RR15-36: verbatim means ORDER-SENSITIVE — the old sorted-bag
+    # compare certified word-order scrambles (and meaning flips:
+    # "never log before retry" vs "log before retry never") as
+    # inherited_exact. Normalization for the exact tier is case +
+    # whitespace only; punctuation drift falls to the paraphrase
+    # tier, where the Jaccard set comparison belongs.
+    norm_claim_verbatim = " ".join(claim_text.lower().split())
     # RR14-31: the RAW source rides the overlap tuple — recovering it
     # by list.index against the UNFILTERED source_variants read the
     # wrong variant whenever a tokenless variant shifted the indices.
@@ -218,7 +223,8 @@ def classify_claim_origin(
     if not overlaps:
         return "origin_uncertain"
     # Exact match (after normalization).
-    if any(norm_claim == norm_src for _, norm_src, _, _ in overlaps):
+    if any(norm_claim_verbatim == " ".join(src.lower().split())
+           for src in source_variants):
         return "inherited_exact"
     best_jaccard = max(o[0] for o in overlaps)
     if best_jaccard < 0.3:
@@ -234,7 +240,7 @@ def classify_claim_origin(
     # Find the best-matching source for strengthen/narrow detection.
     best = max(overlaps, key=lambda o: o[0])
     best_tokens = best[2]
-    if best_jaccard >= 0.4:
+    if best_jaccard >= 0.7:  # RR15-36: the documented 0.7 line
         # Moderate-high overlap — paraphrase, narrowed, or strengthened.
         if _STRENGTHENING_RE.search(claim_text) and not _STRENGTHENING_RE.search(
             best[3]

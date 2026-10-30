@@ -77,10 +77,18 @@ def test_classify_origin_inherited_exact():
 
 
 def test_classify_origin_inherited_paraphrase():
-    """High token overlap, different wording → inherited_paraphrase."""
+    """High token overlap (>=0.7 Jaccard, the documented line),
+    different wording → inherited_paraphrase. RR15-36 reshaped this
+    pin: the old pair ('failure' vs 'all errors' drift, J=0.5) sat in
+    the documented 0.3-0.7 uncertain band and only passed under the
+    undocumented 0.4 threshold."""
     claim = "Retries every transient failure three times"
-    src = "Retries all transient errors three times"
+    src = "Retries every transient error three times"
     assert classify_claim_origin(claim, [src]) == "inherited_paraphrase"
+    # the OLD pin's exact pair: 0.5 drift is UNCERTAIN under the
+    # documented law, not paraphrase
+    old_src = "Retries all transient errors three times"
+    assert classify_claim_origin(claim, [old_src]) == "origin_uncertain"
 
 
 def test_classify_origin_synthesized():
@@ -184,7 +192,63 @@ def test_rr14_31_tokenless_variants_do_not_shift_the_strengthening_read():
     assert classify_claim_origin(
         "you must always lock before calling",
         ["// ---", "you must lock before calling"]) == "inherited_paraphrase"
-    # control: best source LACKS the word — genuinely strengthened
+    # control: best source LACKS the word — genuinely strengthened.
+    # RR15-36 reshaped the pair: the old source shared only 4 of the
+    # claim's 6 tokens (J=0.67) — inside the documented 0.3-0.7
+    # uncertain band, unreachable by the strengthening check under the
+    # 0.7 law. A strengthening-word-free source sharing 6 of 7 (J=6/7)
+    # needs the claim to carry just ONE strengthening word, hence the
+    # new claim shape.
     assert classify_claim_origin(
-        "you must always lock before calling",
-        ["// ---", "you lock before calling"]) == "inherited_strengthened"
+        "you must lock before calling it twice",
+        ["// ---", "you lock before calling it twice"]) == "inherited_strengthened"
+
+
+def test_rr15_36_verbatim_is_order_sensitive():
+    """RR15-36 victims: the exact tier compared SORTED token bags, so
+    any word-order permutation — including meaning flips — certified
+    as inherited_exact verbatim. Verbatim now means case+whitespace
+    normalization with ORDER preserved; scrambles fall to the
+    paraphrase tier (J=1.0 set overlap, not verbatim)."""
+    from capybase.comment_claims import classify_claim_origin
+
+    # the report's own minimal shape
+    assert classify_claim_origin("b a", ["a b"]) == "inherited_paraphrase"
+    # a meaning flip: identical words, opposite instruction
+    assert classify_claim_origin(
+        "never log before retry", ["log before retry never"]
+    ) == "inherited_paraphrase"
+    # punctuation drift is no longer verbatim either
+    assert classify_claim_origin(
+        "Must retry, then log.", ["must retry then log"]
+    ) == "inherited_paraphrase"
+    # control: true verbatim (case+whitespace normalized) stays exact
+    assert classify_claim_origin(
+        "Log  before retrying.", ["log before retrying."]
+    ) == "inherited_exact"
+
+
+def test_rr15_36_paraphrase_threshold_is_the_documented_seven():
+    """The code granted inherited_paraphrase at >=0.4 Jaccard while the
+    docstring (and the uncertain-tier comment) drew the line at 0.7 —
+    60% token drift was certified as inherited, triggering the jury's
+    asymmetric protection. The 0.7 law now governs."""
+    from capybase.comment_claims import classify_claim_origin
+
+    # J = 3/7 ~= 0.43: the report's drift shape — uncertain, not paraphrase
+    assert classify_claim_origin(
+        "alpha beta gamma delta epsilon",
+        ["alpha beta gamma xray yankee"]) == "origin_uncertain"
+    # J = 0.5: mid-band drift — uncertain
+    assert classify_claim_origin(
+        "Retries every transient failure three times",
+        ["Retries all transient errors three times"]) == "origin_uncertain"
+    # J = 0.714: genuinely high overlap — paraphrase
+    assert classify_claim_origin(
+        "Retries every transient failure three times",
+        ["Retries every transient error three times"]
+    ) == "inherited_paraphrase"
+    # the narrowed tier is reachable at high overlap: proper subset
+    assert classify_claim_origin(
+        "you must retry the call",
+        ["you must retry the failed call"]) == "inherited_narrowed"
