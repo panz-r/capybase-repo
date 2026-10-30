@@ -216,8 +216,12 @@ def shadow_verdict(*, subject: str, normal_accepted: bool,
         would_reject=would_reject,
         silent_wrong_merge=bool(normal_accepted
                                 and would_reject),
-        counterexample_ids=tuple(
-            cx.counterexample_id for cx in witnesses),
+        # RR15-30: CANONICAL (sorted) order — the dedup key treats
+        # the witness set as a SET; encounter order is run timing,
+        # not identity, and replayed journals enumerated witnesses
+        # in differing orders and double-counted the shadow rate.
+        counterexample_ids=tuple(sorted(
+            cx.counterexample_id for cx in witnesses)),
         levels_run=levels,
         stop_reason=stop_reason)
 

@@ -228,3 +228,32 @@ def test_store_roundtrip(o17):
     del d["subject"]
     with pytest.raises(ValueError, match="SUBJECT"):
         ShadowVerdict.from_dict(d)
+
+
+def test_rr15_30_witness_ids_canonical_order():
+    """RR15-30 (fails pre-fix): ShadowVerdict stored witness ids in
+    ENCOUNTER order — two runs with the same witness set enumerated
+    in different orders produced distinct dedup keys, and replayed
+    journals double-counted the shadow rate. The ids are CANONICAL
+    (sorted); different subjects and different witness sets stay
+    distinct rows."""
+    from capybase.counterexample import Counterexample, ProbeRef
+    from capybase.ladder import STOP_COUNTEREXAMPLE_FOUND
+    from capybase.semantic_shadow import (
+        shadow_verdict, dedup_verdicts)
+    pr = ProbeRef(probe_id="p1")
+    def cx(cid):
+        return Counterexample(counterexample_id=cid, probe=pr)
+    def verdict(subject, cxs):
+        return shadow_verdict(subject=subject, normal_accepted=True,
+                              counterexamples=cxs, levels_run=[1],
+                              stop_reason=STOP_COUNTEREXAMPLE_FOUND)
+    a = verdict("s", [cx("A"), cx("B")])
+    b = verdict("s", [cx("B"), cx("A")])
+    assert a.counterexample_ids == b.counterexample_ids == ("A", "B")
+    assert len(dedup_verdicts([a, b])) == 1
+    # controls: subject identity and witness-set identity hold
+    c = verdict("other", [cx("A"), cx("B")])
+    d = verdict("s", [cx("A")])
+    assert len(dedup_verdicts([a, c])) == 2
+    assert len(dedup_verdicts([a, d])) == 2
