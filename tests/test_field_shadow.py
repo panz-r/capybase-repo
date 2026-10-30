@@ -191,3 +191,28 @@ def test_shadow_field_agrees(name, resolved, other, missing):
         assert old.text == new.candidate, (
             f"{name}: texts differ:\n  old: {old.text[:100]}\n"
             f"  new: {new.candidate[:100]}")
+
+
+def test_rr6_31_function_args_never_transplant_as_fields():
+    """RR6-31 (fails pre-fix): _FIELD_RE matches multi-line fn
+    signature parameters too, and the backward walk to the struct
+    header was depth-blind — it crossed the function's context and the
+    PRECEDING struct's closing brace, binding the parameter to that
+    struct and splicing a function argument in as a struct field
+    (severe syntax/type corruption). The walk is brace-bounded now: a
+    net closer on the way up means the line lives outside every
+    preceding struct; a genuine field's walk reaches its own header
+    (struct S { reads as -1, the opener)."""
+    from capybase.named_field_union import _field_codec
+    codec = _field_codec()
+    text = "pub struct Limits {\n    max: u32,\n}\n"
+    # VICTIM: the param rides a fn signature AFTER the struct closed
+    context = (
+        "pub struct Limits {\n    max: u32,\n}\n\n"
+        "pub fn wait(\n    timeout: Duration,\n) -> bool {\n    true\n}\n")
+    out = codec.try_edit(text, "    timeout: Duration,", context)
+    assert out is None, f"a function argument must not splice; got {out!r}"
+    # CONTROL: the field genuinely inside the struct body still splices
+    context2 = "pub struct Limits {\n    max: u32,\n    timeout: Duration,\n}\n"
+    out2 = codec.try_edit(text, "    timeout: Duration,", context2)
+    assert out2 is not None and "timeout: Duration" in out2[2]

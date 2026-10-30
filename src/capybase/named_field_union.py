@@ -133,10 +133,25 @@ def _field_codec():
             if field_line_idx is None:
                 return None
             # Walk backwards to the struct header in the other side.
+            # RR6-31: BRACE-BOUNDED — walking backward, a net closer
+            # (cumulative `}` over `{` goes positive) means the field
+            # line lives OUTSIDE every preceding struct's body: a
+            # multi-line fn signature's parameter (`timeout:
+            # Duration,`) matches _FIELD_RE, and the old depth-blind
+            # walk crossed the function's context AND the preceding
+            # struct's `}` to bind the parameter to that struct —
+            # splicing a function argument in as a struct field. A
+            # genuine field's walk stays at depth <= 0 until its own
+            # header line (`struct S {` reads as -1: the opener).
             struct_name = None
             struct_header_line = None
+            brace_depth = 0
             for j in range(field_line_idx - 1, -1, -1):
-                stripped = other_lines[j].strip()
+                line = other_lines[j]
+                brace_depth += line.count("}") - line.count("{")
+                if brace_depth > 0:
+                    break  # crossed a closer: outside any preceding struct
+                stripped = line.strip()
                 m = _STRUCT_HEADER_RE.match(stripped)
                 if m:
                     struct_name = m.group(2)
