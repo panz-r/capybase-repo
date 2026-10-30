@@ -215,7 +215,11 @@ def run_paired(policy, run_on, run_off) -> dict:
     (the stronger, reserved meaning)."""
     off_at, off_done, _ = run_off(policy)
     on_at, on_done, on_cost = run_on(policy)
-    rescued = off_at is not None and on_at is None
+    # RR15-23: past Cj means past Cj — ON completing the whole series
+    # (on_at None) OR escalating strictly LATER than OFF both got past
+    # Cj; the old `on_at is None` alone read a later-escalation rescue
+    # as a false negative, corrupting the backtracking telemetry.
+    rescued = off_at is not None and (on_at is None or on_at > off_at)
     return {
         "rescued": rescued,
         "series_completed_after_backtracking":

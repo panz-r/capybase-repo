@@ -391,3 +391,29 @@ def test_rr5_30_rescue_metric_counts_rescued_sessions(tmp_path):
         branch_runner=lambda *a: _branch(BRANCH_PASSED))
     assert r2.outcome == ORIGINAL_ESCALATION
     assert r2.metrics.escalations_rescued_by_backtracking == 0
+
+
+def test_rr15_23_later_escalation_is_a_rescue():
+    """RR15-23 (fails pre-fix): run_paired required on_at is None —
+    ON passing Cj and escalating strictly later (off_at=2, on_at=4)
+    read as rescued=False, a false negative against the function's
+    own documented hygiene law ("OFF escalates at Cj while ON gets
+    past Cj -> rescued"). Past Cj = completing the series OR
+    escalating later than OFF; series_completed stays the stronger,
+    reserved meaning (rescued AND on_done)."""
+    from capybase.series_backtracking import run_paired
+    # victim: the later-escalation rescue
+    r = run_paired(object(), lambda p: (4, False, 3.0),
+                   lambda p: (2, False, 1.0))
+    assert r["rescued"] is True
+    assert r["series_completed_after_backtracking"] == 0
+    # control: full completion keeps the stronger flag
+    r2 = run_paired(object(), lambda p: (None, True, 5.0),
+                    lambda p: (2, False, 1.0))
+    assert r2["rescued"] is True
+    assert r2["series_completed_after_backtracking"] == 1
+    # controls: same-escalation and no-escalation stay unrescued
+    assert run_paired(object(), lambda p: (2, False, 3.0),
+                      lambda p: (2, False, 1.0))["rescued"] is False
+    assert run_paired(object(), lambda p: (None, True, 3.0),
+                      lambda p: (None, True, 1.0))["rescued"] is False
