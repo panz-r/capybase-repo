@@ -105,11 +105,13 @@ def _symbol_diff(old_text: str, new_text: str, language):
         return None, None
 
 
-def _detect_language(path: str) -> str:
-    ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
-    return {".py": "python", "py": "python", "rs": "rust",
-            "c": "c", "h": "c", "cpp": "cpp", "hpp": "cpp",
-            "cc": "cpp", "hh": "cpp"}.get(ext, "")
+def _detect_language(path: str) -> str | None:
+    # RR14-06: the ONE source of truth — the old hardcoded map knew
+    # only python/rust/c-family, so every go/ts/js/java file aborted
+    # _symbol_diff (empty symbols_added/removed in the series facts).
+    # The shared detector also strips ':line:col' conflict-path tails.
+    from capybase.conflict_extractor import detect_language
+    return detect_language(path)
 
 
 def build_series_plan(repo, base: str, head: str) -> SeriesPlan:

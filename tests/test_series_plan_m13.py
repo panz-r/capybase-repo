@@ -199,3 +199,26 @@ def test_the_renames_parent_query_uses_the_old_path(tmp_path):
     m1 = build_downstream_map(plan, 1)
     assert symbol_region("a2.py", "foo") in m1.regions
     assert symbol_region("a2.py", "bar") in m1.regions
+
+
+def test_rr14_06_language_detection_uses_the_shared_map():
+    """RR14-06 (fails pre-fix): _detect_language hardcoded a
+    python/rust/c-family extension map — go/ts/js/java files returned
+    '' and _symbol_diff aborted, leaving the series facts with empty
+    symbols_added/removed for exactly those languages. The ONE source
+    of truth is conflict_extractor.detect_language (backed by
+    EXTENSION_TO_LANGUAGE), which also strips ':line:col' tails."""
+    from capybase.series_plan import _detect_language
+    assert _detect_language("a/b.go") == "go"
+    assert _detect_language("x.ts") == "typescript"
+    assert _detect_language("y.tsx") == "typescript"
+    assert _detect_language("z.js") == "javascript"
+    assert _detect_language("W.java") == "java"
+    # controls: the previously-covered languages are unchanged
+    assert _detect_language("k.py") == "python"
+    assert _detect_language("m.rs") == "rust"
+    assert _detect_language("n.cpp") == "cpp"
+    assert _detect_language("q.hpp") == "cpp"
+    # unknown stays falsy; conflict-path tails are tolerated
+    assert not _detect_language("noext")
+    assert _detect_language("src/f.rs:1:0") == "rust"
