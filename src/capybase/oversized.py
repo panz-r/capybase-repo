@@ -66,15 +66,30 @@ def _dedup_longer(ents):
 
 
 def _regions_of(ents, side_text: str) -> dict[str, EntityRegion]:
-    """Each entity's (first) exact-body span in the side text."""
+    """Each entity's exact-body span in the side text.
+
+    RR6-33: DISTINCT OCCURRENCES for identical bodies — the old
+    find-from-0 handed every duplicate body (multi-field declarations,
+    stub methods) the FIRST occurrence's span, so two entities shared
+    one span and reassembly spliced both components into the same
+    bytes. Each successive duplicate body consumes the NEXT
+    occurrence; a body with fewer occurrences than claimants declines
+    its extras (no span rather than a wrong span)."""
     out: dict[str, EntityRegion] = {}
+    occurrences: dict[str, int] = {}
     for e in ents:
         body = getattr(e, "body", "") or ""
         if not body:
             continue
-        i = side_text.find(body)
+        nth = occurrences.get(body, 0)
+        i = -1
+        for _ in range(nth + 1):
+            i = side_text.find(body, i + 1)
+            if i < 0:
+                break
         if i < 0:
             continue
+        occurrences[body] = nth + 1
         out[e.name] = EntityRegion(
             name=e.name, kind=e.kind, body=body, span=(i, i + len(body)))
     return out
@@ -198,6 +213,18 @@ def reassemble(current_text: str, components: list[Component],
         start = min(r.span[0] for r in c.current)
         end = max(r.span[1] for r in c.current)
         edits.append((start, end, body))
+    # RR6-33: reassembly NEVER splices overlapping spans — sequential
+    # application at already-spliced coordinates corrupts the file (two
+    # components claiming the same bytes, the duplicate-body disease's
+    # downstream). Sorted reverse, an edit is accepted only when it
+    # does not overlap an already-accepted one; the declined component
+    # stays residual (the residual law: unresolved rather than guessed).
+    accepted: list[tuple[int, int, str]] = []
     for start, end, body in sorted(edits, reverse=True):
+        if any(start < a_end and a_start < end
+               for a_start, a_end, _ in accepted):
+            continue
+        accepted.append((start, end, body))
+    for start, end, body in accepted:
         current_text = current_text[:start] + body + current_text[end:]
     return current_text

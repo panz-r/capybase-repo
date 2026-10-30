@@ -168,3 +168,53 @@ def test_one_sided_replayed_entities_are_measured():
     n = one_sided_replayed_bytes(cur, rep, CPP)
     assert n >= len("int added_by_replay() { return 2; }")
     assert one_sided_replayed_bytes(cur, cur, CPP) == 0
+
+
+def test_rr6_33_identical_bodies_get_distinct_spans():
+    """RR6-33 leg 1 (fails pre-fix): _regions_of find-from-0 handed
+    every duplicate body the FIRST occurrence's span — two entities
+    shared one span and reassembly spliced both components into the
+    same bytes. Each successive duplicate consumes the NEXT
+    occurrence; a claimant beyond the occurrence count declines (no
+    span rather than a wrong span)."""
+    from types import SimpleNamespace as NS
+    from capybase.oversized import _regions_of
+    ents = [
+        NS(name="alpha", kind="function", body="int stub(void) { return 0; }"),
+        NS(name="beta", kind="function", body="int stub(void) { return 0; }"),
+        NS(name="gamma", kind="function", body="int stub(void) { return 0; }"),
+    ]
+    side = ("int stub(void) { return 0; }\n"
+            "int other(void) { return 1; }\n"
+            "int stub(void) { return 0; }\n")
+    regions = _regions_of(ents, side)
+    spans = sorted(r.span for r in regions.values())
+    assert spans == [(0, 28), (59, 87)], spans    # DISTINCT occurrences
+    assert "gamma" not in regions                  # only two exist
+
+
+def test_rr6_33_reassemble_declines_overlapping_edits():
+    """RR6-33 leg 2 (fails pre-fix): reassembly applied edits at
+    already-spliced coordinates — overlapping components corrupted the
+    file. An edit overlapping an accepted one is declined and its
+    component stays residual (the residual law)."""
+    from capybase.oversized import reassemble, Component, EntityRegion
+
+    def _r(span):
+        return EntityRegion(name="x", kind="function",
+                            body="b", span=span)
+
+    # two components whose spans OVERLAP (the duplicate-body disease)
+    comps = [
+        Component(entities=["a"], identical=False, spliceable=True,
+                  current=[_r((0, 28))], replayed=[_r((0, 28))]),
+        Component(entities=["b"], identical=False, spliceable=True,
+                  current=[_r((0, 28))], replayed=[_r((0, 28))]),
+    ]
+    cur = "int stub(void) { return 0; }\nint tail(void) { return 2; }\n"
+    merged = {"a": "int a(void) { return 10; }",
+              "b": "int b(void) { return 20; }"}
+    out = reassemble(cur, comps, merged)
+    assert out.count("int a(void)") + out.count("int b(void)") == 1, (
+        f"exactly ONE component may claim the shared bytes; got {out!r}")
+    assert "int tail(void) { return 2; }" in out   # the tail survives
