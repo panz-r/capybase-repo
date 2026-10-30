@@ -230,3 +230,36 @@ def test_verify_file_whole_text_overrides_splice(tmp_path):
         f"override (deduped) should validate clean, got: {override_msgs}"
     )
 
+
+
+def test_rr11_48_scope_and_cfg_blind_dedup():
+    """RR11-48 (fails pre-fix): import dedup was scope-blind and
+    cfg-blind — the second of a rustfmt #[cfg] pair (the attribute on
+    the line ABOVE its use) was 'removed as duplicate', leaving the
+    attribute DANGLING on the next item (silently disabling a function
+    under the other feature); a use inside a multi-line mod/fn scope
+    was deleted against the file's top-level import (E0412/E0433); and
+    identical C/C++ includes in EXCLUSIVE #ifdef/#else branches were
+    deduped, orphaning the other platform. Only top-level,
+    attribute-free imports dedup now (Rust: brace depth 0 + no #[ above
+    + masked depth; C: conditional depth 0)."""
+    from capybase.file_linker import deduplicate_imports as D
+    # VICTIM 1: the cfg pair survives whole — no dangling attribute
+    t1 = ('#[cfg(feature = "a")]\nuse crate::spawn;\n'
+          '#[cfg(not(feature = "a"))]\nuse crate::spawn;\npub fn start() {}\n')
+    out1, n1 = D(t1, "rust")
+    assert n1 == 0 and out1 == t1
+    # VICTIM 2: mod-scoped uses are not duplicates of the top-level one
+    t2 = ('use crate::Error;\nmod client {\n    use crate::Error;\n}\n'
+          'mod server {\n    use crate::Error;\n}\n')
+    out2, n2 = D(t2, "rust")
+    assert n2 == 0 and out2.count("use crate::Error") == 3
+    # VICTIM 3: exclusive-branch cpp includes survive; top-level dups go
+    t3 = ("#ifdef _WIN32\n#include <win_io.h>\n#else\n#include <win_io.h>\n"
+          "#endif\n#include <stdio.h>\n#include <stdio.h>\n")
+    out3, n3 = D(t3, "c")
+    assert n3 == 1
+    assert out3.count("win_io.h") == 2 and out3.count("stdio.h") == 1
+    # CONTROL: genuine top-level rust duplicates still dedup
+    out4, n4 = D("use std::io;\nuse std::fmt;\nuse std::io;\n", "rust")
+    assert n4 == 1 and out4 == "use std::io;\nuse std::fmt;\n"

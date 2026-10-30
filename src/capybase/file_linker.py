@@ -72,15 +72,35 @@ def deduplicate_imports(
 
     try:
         lines = text.splitlines(keepends=True)
-        # Collect import lines with their indices.
+        # RR11-48: only TOP-LEVEL (brace depth 0) imports not preceded
+        # by an attribute line deduplicate — a use inside mod/fn scope
+        # does not share scope with the file's earlier imports (deleting
+        # it breaks the submodule: E0412/E0433), and rustfmt puts
+        # #[cfg(...)] on the line ABOVE its use: the second of a cfg
+        # pair is NOT a duplicate, and removing it left the attribute
+        # DANGLING on the next item (silently disabling a function
+        # under the other feature). Depth reads the length-preserving
+        # string/comment mask; the attribute check walks to the nearest
+        # non-blank line above.
+        from capybase.adapters.string_lexer import blank_strings_and_comments
+        masked_lines = blank_strings_and_comments(
+            "".join(lines), "rust").splitlines(keepends=True)
         import_indices: list[int] = []
+        depth = 0
         for i, ln in enumerate(lines):
             s = ln.strip()
             if (s.startswith("use ") or s.startswith("pub use ")
                     or s.startswith("pub(crate) use ")):
-                # Must be a single-line use (balanced braces).
-                if brackets_balanced(ln.rstrip("\n")):
+                prev_nonblank = next(
+                    (lines[k].strip() for k in range(i - 1, -1, -1)
+                     if lines[k].strip()), "")
+                if (depth == 0
+                        and not prev_nonblank.startswith("#[")
+                        and brackets_balanced(ln.rstrip("\n"))):
                     import_indices.append(i)
+            if i < len(masked_lines):
+                depth += (masked_lines[i].count("{")
+                          - masked_lines[i].count("}"))
 
         if not import_indices:
             return text, 0
@@ -182,11 +202,22 @@ def _deduplicate_cpp_includes(text: str) -> tuple[str, int]:
         seen: set[str] = set()
         removed_count = 0
         result_lines: list[str] = []
+        pp_depth = 0
         for ln in lines:
             stripped = ln.strip()
+            # RR11-48: an include inside a CONDITIONAL block never
+            # deduplicates — identical includes in EXCLUSIVE branches
+            # (#ifdef _WIN32 / #else) are alternatives, not duplicates,
+            # and removing the second orphaned the other platform
+            # (the first sat in a branch not compiled there). Only
+            # top-level (conditional depth 0) includes dedup.
+            if re.match(r"^#\s*(if|ifdef|ifndef)\b", stripped):
+                pp_depth += 1
+            elif re.match(r"^#\s*endif\b", stripped):
+                pp_depth = max(0, pp_depth - 1)
             # Match #include <...> or #include "..." (exact directive).
             m = re.match(r"^#\s*include\s+[<\"].+[>\"]\s*$", stripped)
-            if m:
+            if m and pp_depth == 0:
                 # Normalize whitespace for the dedup key so
                 # #include <vector> and #  include <vector> match.
                 normalized = re.sub(r"\s+", " ", stripped)
