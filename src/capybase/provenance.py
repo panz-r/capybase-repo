@@ -151,6 +151,10 @@ PROVENANCE_LABELS: dict[str, str] = {
     "deterministic_side_consistency_repair": "deterministic side-consistency repair",
     "deterministic_side_consensus_repair": "deterministic side-consensus repair",
     "deterministic_preprocessor_repair": "deterministic preprocessor repair",
+    "deterministic_dead_code_repair": (
+        "deterministic dead-statement deletion (S28-133; registered "
+        "retroactively — the rung stamped it since S28-133 through a "
+        "model_copy update dict whose syntax the source-scan missed)"),
     "deterministic_symbol_injection": "deterministic symbol injection (C1)",
     "deterministic_block_dedup": "identical-block dedup (S28-206: splice echo removal)",
     "deterministic_include_local_dedup": (
