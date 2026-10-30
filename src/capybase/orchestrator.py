@@ -23459,7 +23459,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         except Exception:  # noqa: BLE001 — fail closed: today's indictment
             return False
 
-    def _step_merged_paths(self, result) -> list:
+    def _step_merged_paths(self, result, *, step_scoped: bool = False) -> list:
         """FU-PH15-1b's union law, extracted (RR3-01/02): the merged
         paths of the CURRENT step through every channel — the
         StepResult's ``units_by_path`` (the gather path), the unit
@@ -23471,10 +23471,21 @@ attach_brief_advisory(prompt, _brief, _budget)
         files did this step merge" reads THIS, never the result
         channel alone (the attribution and the waiver learned this
         law the hard way; RR3-01/02 extend it to the stall path,
-        the frame fork, and micro-CEGIS)."""
+        the frame fork, and micro-CEGIS).
+
+        ``step_scoped=True`` drops the unit-loop channel: it
+        ACCUMULATES ACROSS STEPS (never cleared between them), and
+        a stale prior-step path is tolerable to name-based consumers
+        (the attribution's tolerance: it only ever attributes an
+        error naming that file) but toxic to COUNT-based ones —
+        ``_stall_attributed_path``'s exactly-one arm must count THIS
+        step's paths or a stale entry declines the fork's single-file
+        arm on multi-step rebases."""
         merged = list(getattr(result, "units_by_path", {}) or {})
-        for _src in (getattr(self, "_units_by_path", None) or {},
-                     getattr(self, "_step_conflict_paths", None) or ()):
+        channels = [getattr(self, "_step_conflict_paths", None) or ()]
+        if not step_scoped:
+            channels.insert(0, getattr(self, "_units_by_path", None) or {})
+        for _src in channels:
             for _p in (_src if isinstance(_src, dict) else _src):
                 if _p not in merged:
                     merged.append(_p)
@@ -23494,7 +23505,11 @@ attach_brief_advisory(prompt, _brief, _budget)
         -> decline). Multi-file or unattributable -> None.
         """
         try:
-            merged_paths = self._step_merged_paths(result)
+            # step_scoped: the exactly-one arm COUNTS paths, and the
+            # unit-loop channel is cross-step stale — a prior step's
+            # path must not break this step's count
+            merged_paths = self._step_merged_paths(
+                result, step_scoped=True)
             if not merged_paths:
                 return None
             if len(merged_paths) == 1:

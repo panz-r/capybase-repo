@@ -436,6 +436,22 @@ def test_rr3_every_merged_paths_consumer_reads_the_union():
                  "_try_micro_cegis", "_attribute_gate_errors",
                  "_indictment_content_independent"):
         src = inspect.getsource(getattr(Orchestrator, name))
-        assert "_step_merged_paths(result)" in src, name
+        assert "_step_merged_paths(" in src, name
         assert 'list(getattr(result, "units_by_path", {}) or {})' \
             not in src, f"{name} still reads the bare result channel"
+
+
+def test_rr3_review_stale_prior_step_path_breaks_no_count(tmp_path):
+    """THE RR3-01 LANDING'S REVIEW VICTIM: _units_by_path accumulates
+    ACROSS steps (never cleared), and the stall path's exactly-one arm
+    COUNTS paths — a stale prior-step path plus this step's single
+    conflict path read as TWO under the full union, declining the
+    fork's single-file arm on multi-step rebases where it used to
+    fire. The stall path reads STEP-SCOPED channels only; the stale
+    channel stays available to name-based consumers."""
+    orch = _union_stub(tmp_path, conflict_paths=("src/this_step.c",))
+    orch._units_by_path = {"src/prior_step.c": []}   # cross-step stale
+    assert orch._stall_attributed_path(_result(())) == "src/this_step.c"
+    # the full union (name-based consumers) still sees both channels
+    assert orch._step_merged_paths(_result(())) == [
+        "src/prior_step.c", "src/this_step.c"]
