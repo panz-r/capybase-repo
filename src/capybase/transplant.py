@@ -297,6 +297,24 @@ class ProtectedRegion:
     language: str
 
 
+def _brace_macro_end(lines: list, a: int, b: int) -> int:
+    """RR14-25: a brace MACRO (``assert! { ... };``) — the span broke
+    at the opening ``{`` (the terminator model's law: a rust/c body
+    lives inside braces and must not swallow what follows). The macro
+    BODY belongs to the assertion: when the span's net brace depth is
+    positive, extend through the line that closes it. A plain count
+    (not string-aware) — a brace inside a literal can only
+    OVER-extend, and over-protection merely declines an edit."""
+    depth = sum(l.count("{") - l.count("}") for l in lines[a - 1:b])
+    if depth <= 0:
+        return b
+    for idx in range(b, len(lines)):
+        depth += lines[idx].count("{") - lines[idx].count("}")
+        if depth <= 0:
+            return idx + 1
+    return len(lines)
+
+
 def protected_regions(text: str, *, language: str) -> list:
     """Every assertion logical line in the test text, as protected
     regions on source coordinates. Raises on an unsupported language
@@ -310,8 +328,10 @@ def protected_regions(text: str, *, language: str) -> list:
     out = []
     for a, b in _logical_spans(lines, language):
         if _is_assertion_statement(lines[a - 1].strip(), language):
+            end = _brace_macro_end(lines, a, b) if language != "python" \
+                else b
             out.append(ProtectedRegion(
-                start=a, end=b, text="\n".join(lines[a - 1:b]),
+                start=a, end=end, text="\n".join(lines[a - 1:end]),
                 language=language))
     return out
 
@@ -396,9 +416,13 @@ def _statements(text: str) -> list:
     the statement separators, so an inline smuggle
     (``x = 1; assert y == 2``, ``if cfg: assert y``) is checked
     with the same shapes a line-start would be."""
+    import re
     parts = []
     for semi in text.split(";"):
-        parts.extend(semi.split(":"))
+        # RR14-24: never split a :: path — Rust/C++ namespace tails
+        # (Mode::quit, Service::Exit) became bare fragments and the
+        # early-exit prefix test rejected the whole transplant plan.
+        parts.extend(re.split(r"(?<!:):(?!:)", semi))
     return [p.strip() for p in parts if p.strip()]
 
 

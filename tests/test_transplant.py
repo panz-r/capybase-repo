@@ -458,3 +458,50 @@ def test_rr14_10_debug_assert_family_protected():
               "debug_assert!(cond);", "#[should_panic]"):
         assert A(s, "rust"), s
     assert not A("let x = 1;", "rust")
+
+
+def test_rr14_24_namespace_paths_are_not_early_exits():
+    """RR14-24 (fails pre-fix): _statements split on EVERY colon — a
+    Rust/C++ :: path tail became a bare fragment (Mode::quit ->
+    'quit'), and the early-exit prefix test rejected the whole
+    transplant plan as vacuous-pass risk for a mere namespace
+    segment. The split is ::-aware now (lookbehind/lookahead)."""
+    from capybase.transplant import _statements, _introduces_early_exit
+    assert _statements("let m = Mode::quit;") == ["let m = Mode::quit"]
+    assert not _introduces_early_exit("let m = Mode::quit;")
+    assert not _introduces_early_exit("auto s = Service::Exit;")
+    assert not _introduces_early_exit(
+        "let c = Client::new(O { t: Duration::from_secs(5) });")
+    # controls: REAL early exits still flag (statement-initial)
+    assert _introduces_early_exit("x = 1; quit()")
+    assert _introduces_early_exit("do_thing(); return")
+
+
+def test_rr14_25_brace_macro_bodies_are_protected():
+    """RR14-25 (fails pre-fix): the rust terminator model ends a
+    logical line at `{` (the law that keeps function bodies from
+    swallowing what follows) — but a brace MACRO's body BELONGS to
+    the assertion: assert_eq! { ... }; protected only its first
+    line, leaving the comparison and closer fully unprotected (probe
+    pre-fix: one region, start=end=2). An assertion span whose net
+    brace depth is positive extends through the closing line."""
+    from capybase.transplant import protected_regions
+    test = ("fn t() {\n"
+            "    assert_eq! {\n"
+            "        result.status,\n"
+            "        Status::Ok\n"
+            "    };\n"
+            "    let x = 1;\n"
+            "}\n")
+    regs = protected_regions(test, language="rust")
+    assert len(regs) == 1
+    assert (regs[0].start, regs[0].end) == (2, 5)
+    assert "result.status" in regs[0].text and "Status::Ok" in regs[0].text
+    # controls: paren-multiline and single-line asserts unchanged;
+    # the non-assert statements stay unprotected
+    test2 = "fn t() {\n    assert_eq!(a,\n        b);\n    let y = 2;\n}\n"
+    regs2 = protected_regions(test2, language="rust")
+    assert [(r.start, r.end) for r in regs2] == [(2, 3)]
+    test3 = "def t():\n    assert x == 1\n"
+    assert [(r.start, r.end) for r in
+            protected_regions(test3, language="python")] == [(2, 2)]
