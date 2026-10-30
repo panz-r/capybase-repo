@@ -190,3 +190,34 @@ class TestProposeAttributeMetaUnion:
         assert r.status == STATUS_APPLIED
         assert "#[allow(dead_code)]\nfn a() {" in r.text
         assert "#[allow(dead_code, unused_imports)]\nfn b() {" in r.text
+
+
+def test_rr10_46_rust_comments_and_the_inner_bang():
+    """RR10-46 (fails pre-fix): the attribute regexes anchored the
+    trailing comment as Python '#...' — a Rust trailing comment
+    ('#[derive(Debug)] // serialize') matched the LOOSE change-
+    accounting gate but not the STRICT codec regex, and the union
+    crashed with AttributeError on None.group. The reconstructions
+    also hardcoded '#[' — an inner '#![allow(...)]' site rebuilt as an
+    OUTER attribute (a syntax error at crate root). Comments are Rust
+    '//' now, the bang is captured and reproduced, and the anchor's
+    attribute-stack walk recognizes inner '#![' sites."""
+    from capybase.attribute_meta_union import _attribute_codec
+    codec = _attribute_codec()
+    # VICTIM 1: commented derive — unions, comment and spacing intact
+    out = codec.try_edit("#[derive(Debug)] // serialize\nfn f() {}\n",
+                         "#[derive(Clone)]",
+                         "#[derive(Clone)]\nfn f() {}\n")
+    assert out is not None, "the commented derive must not crash or decline"
+    assert out[2] == "#[derive(Debug, Clone)] // serialize\n"
+    # VICTIM 2: INNER lint — the bang survives the reconstruction
+    out2 = codec.try_edit("#![allow(dead_code)]\nfn f() {}\n",
+                          "#![allow(unused)]",
+                          "#![allow(unused)]\nfn f() {}\n")
+    assert out2 is not None, "an inner lint site must union"
+    assert out2[2] == "#![allow(dead_code, unused)]\n"
+    # a commented lint line keeps its comment
+    out3 = codec.try_edit("#[allow(dead_code)] // keep\nfn f() {}\n",
+                          "#[allow(unused)]",
+                          "#[allow(unused)]\nfn f() {}\n")
+    assert out3[2] == "#[allow(dead_code, unused)] // keep\n"

@@ -38,13 +38,13 @@ _SAFE_BUILTIN_DERIVES = frozenset({
 
 #: Matches #[allow(...)] / #[warn(...)] / #[deny(...)] / #[forbid(...)]
 _LINT_ATTR_RE = re.compile(
-    r"^(\s*)#(?:\!?)\[(allow|warn|deny|forbid)\s*\(([^)]*)\)\]\s*(#.*)?$"
+    r"^(\s*)#(\!?)\[(allow|warn|deny|forbid)\s*\(([^)]*)\)\](\s*(?://.*|#.*))?$"
 )
 
 #: Matches #[derive(...)] (outer or inner).
 #: Reuses the pattern from change_accounting._DERIVE_RE.
 _DERIVE_OUTER_RE = re.compile(
-    r"^(\s*)#!?\[derive\s*\(([^)]*)\)\]\s*(#.*)?$"
+    r"^(\s*)#(\!?)\[derive\s*\(([^)]*)\)\](\s*(?://.*|#.*))?$"
 )
 
 
@@ -227,7 +227,7 @@ def _anchor_target_index(lines, missing_line, context, is_site):
             # Walk UP through the attached stack; the first site is the
             # union target.
             for u in range(i - 1, -1, -1):
-                if not lines[u].strip().startswith("#["):
+                if not lines[u].strip().startswith(("#[", "#![")):   # RR10-46: inner too
                     break
                 if is_site(lines[u]):
                     return u
@@ -264,9 +264,8 @@ def _try_union_one_attribute(
         if not new_traits:
             return None  # all traits already present (anchored site)
         # Build merged list: candidate order + new appended.
-        merged = [t for t in _split_meta_items(
-            _DERIVE_OUTER_RE.match(cl.rstrip("\n")).group(2)
-        )]
+        _dm = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
+        merged = [t for t in _split_meta_items(_dm.group(3))]
         # Check for external derives → Tier-B risk flag.
         external = [t for t in new_traits if t not in _SAFE_BUILTIN_DERIVES]
         if external:
@@ -274,51 +273,57 @@ def _try_union_one_attribute(
                 f"external_derive_union:{','.join(external)}")
         # Append new traits.
         missing_raw = _split_meta_items(
-            _DERIVE_OUTER_RE.match(missing_line.strip()).group(2)
-        )
+            _DERIVE_OUTER_RE.match(missing_line.strip()).group(3))
         for raw in missing_raw:
             if raw.strip() in new_traits:
                 merged.append(raw.strip())
         # Reconstruct the line.
         m = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
         indent = m.group(1)
-        trailing = m.group(3) or ""
+        trailing = m.group(4) or ""
         inner = ", ".join(merged)
         ending = "\n" if cl.endswith("\n") else ""
-        lines[i] = f"{indent}#[derive({inner})]{trailing}{ending}"
+        _bang = m.group(2)   # RR10-46: the inner bang survives
+        lines[i] = (f"{indent}#{_bang}[derive({inner})]"
+                    f"{trailing}{ending}")
         return lines
 
     # Case 2: #[allow(...)] / #[warn(...)] lint union (same level only).
     lm = _LINT_ATTR_RE.match(missing_line.strip())
-    if lm and lm.group(2) in ("allow", "warn"):
-        missing_level = lm.group(2)
-        missing_items = set(_split_meta_items(lm.group(3)))
+    if lm and lm.group(3) in ("allow", "warn"):
+        missing_level = lm.group(3)
+        missing_items = set(_split_meta_items(lm.group(4)))
         if not missing_items:
             return None
 
         def _lint_site(cl):
             cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
-            return bool(cm) and cm.group(2) == missing_level
+            return bool(cm) and cm.group(3) == missing_level
 
         i = _anchor_target_index(lines, missing_line, context, _lint_site)
         if i is None:
             return None
         cl = lines[i]
         cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
-        cand_items = set(_split_meta_items(cm.group(3)))
+        cand_items = set(_split_meta_items(cm.group(4)))
         new_items = missing_items - cand_items
         if not new_items:
             return None  # all items already present (anchored site)
-        merged = [t for t in _split_meta_items(cm.group(3))]
-        missing_raw = _split_meta_items(lm.group(3))
+        merged = [t for t in _split_meta_items(cm.group(4))]
+        missing_raw = _split_meta_items(lm.group(4))
         for raw in missing_raw:
             if raw.strip() in new_items:
                 merged.append(raw.strip())
         indent = cm.group(1)
-        trailing = cm.group(4) or ""
+        trailing = cm.group(5) or ""
         inner = ", ".join(merged)
         ending = "\n" if cl.endswith("\n") else ""
-        lines[i] = f"{indent}#[{missing_level}({inner})]{trailing}{ending}"
+        # RR10-46: reproduce the BANG — an inner #![allow(...)] site
+        # reconstructed as an outer attribute (syntax error at
+        # crate root: "an inner attribute is wanted here").
+        _bang = cm.group(2)
+        lines[i] = (f"{indent}#{_bang}[{missing_level}({inner})]"
+                    f"{trailing}{ending}")
         return lines
 
     # deny, forbid, cfg, repr, serde, etc. → never unioned.
