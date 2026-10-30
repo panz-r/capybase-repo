@@ -660,3 +660,78 @@ def test_rr_n70_indexed_occurrence_declaration_unchanged():
     assert app is not None, reason
     assert app.changed_lines == (2,)
     assert app.new_text == "use(m.old_call(1))\nuse(m.new_call(1))\n"
+
+
+def test_rr8_39_misplaced_declaration_masked_and_word_bounded():
+    """RR8-39 (fails pre-fix): the misplaced-declaration hunt counted
+    braces through a hand-rolled comment walk — multi-line comment
+    braces (when */ was absent), single-line '/* { */' braces, and
+    string-literal braces ALL created phantom depth, and symbol
+    matching was raw substring ('foo' matched 'foobar('). The caller
+    DELETES the returned line, so phantom depth above a VALID
+    file-scope declaration amputated it from the merged file. Depth
+    reads the masked text now; matching is word-bounded; the genuine
+    misplaced declaration is still found."""
+    from capybase.verification import find_misplaced_declaration as f
+    err = "error: invalid storage class for function 'target'"
+    # VICTIM 1: single-line block comment with a brace — no flag
+    assert f("/* configuration { legacy */\n"
+             "int ok(void);\nvoid target(void);\n", err) is None
+    # VICTIM 2: substring match — 'foo' must not match 'foobar('
+    assert f("void wrap(void) {\n    int foobar(void);\n}\n",
+             "error: invalid storage class for function 'foo'") is None
+    # multi-line comment braces and string-literal braces never count
+    assert f("/* multi\n   { open\n*/\nvoid target(void);\n", err) is None
+    # CONTROL: the genuine misplaced declaration (and a string brace
+    # inside the same body does not derail it)
+    assert f("void wrap(void) {\n    int target(void);\n}\n", err) == (
+        1, "int target(void);")
+    assert f('void w(void) {\n    const char *p = "{";\n'
+             "    int target(void);\n}\n", err) == (2, "int target(void);")
+
+
+def test_rr8_40_tmpfile_normalization_all_extensions_and_dirs():
+    """RR8-40 (fails pre-fix): the temp-path stripper hardcoded /tmp/
+    and C-family extensions — TMPDIR-redirected paths (/var/tmp under
+    the gate discipline's own redirection) matched MID-PATH (the
+    unanchored regex ate the /tmp/ suffix, leaving '/var<file>:'), and
+    .rs/.py/.go paths never stripped at all. Any path-like token ending
+    in a code extension strips uniformly; real repo paths strip too
+    (both sides of every equality comparison normalize identically)."""
+    from capybase.verification import (
+        _first_error_line as f, _last_error_line as l)
+    for c in ("/tmp/tmpA.c:3:1: error: X",
+              "/var/tmp/tmpB.c:3:1: error: X",
+              "/tmp/tmpC.rs:4:5: error[E0425]: not found",
+              "/tmp/tmpD.py:2:8: error: invalid syntax",
+              "/var/folders/9q/tmpE.tsx:1:1: error: Y"):
+        assert f(c) == c.split(":", 1)[1].join(["<file>:", ""]) or f(c).startswith(
+            "<file>:"), f"{c} -> {f(c)!r}"
+    # cross-directory and cross-extension equality (the excusing law)
+    assert f("/tmp/a.c:3:1: error: X") == f("/var/tmp/b.c:3:1: error: X")
+    assert l("/tmp/a.rs:4:5: error: X") == l("/var/tmp/b.rs:4:5: error: X")
+
+
+def test_rr9_41_balance_sanity_never_crashes_and_masks():
+    """RR9-41 DISPOSITION (expression TRUE, flow UNREACHABLE) + control:
+    the old sanity block computed depth as sum() over a single INTEGER
+    — verbatim-verified TypeError — but the block is DEAD CODE: every
+    path satisfying its entry condition (current != text AND balanced)
+    early-returns at the loop top first (imb is None → return), so the
+    crash could never fire in production. The block is hardened in
+    place (linear running depth over MASKED lines, the quadratic
+    first-occurrence byte-index gone) against the day someone makes it
+    reachable. This pin is the COMPLETION control: keyword lines in
+    the repaired body pass, file-scope keywords revert, string braces
+    never count — passing on both sides by design."""
+    from capybase.verification import _try_balance_braces_iterated as f
+    # VICTIM: keyword line INSIDE the body — pre-fix this raised
+    # TypeError (sum over an int); post-fix the repair completes
+    out = f("int main() {\nif (x) y();\n", "c")
+    assert out == "int main() {\nif (x) y();\n}\n"
+    # CONTROL: a keyword at FILE SCOPE in the repaired result reverts
+    out2 = f("int main() {\n}\nreturn 0;\n", "c")
+    assert out2 is None or "return 0" not in (out2 or "")
+    # a brace inside a string literal never counts toward depth
+    out3 = f('void w(void) {\n    const char *p = "{";\n', "c")
+    assert out3 is not None and out3.count("{") == 2  # fn + literal, depth real

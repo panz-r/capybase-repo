@@ -24702,7 +24702,8 @@ attach_brief_advisory(
                     # v2 (the 0126 lesson): a declaration that EXISTS but
                     # sits below the first use is HOISTED — a move, not an
                     # insert (inserting a second declaration conflicted).
-                    hoisted = hoist_local_declaration(spliced, symbol)
+                    hoisted = hoist_local_declaration(
+                        spliced, symbol, use_idx_hint=_fail_line)
                     if hoisted is not None and hoisted != spliced:
                         wf_unit = unit.model_copy(
                             update={"marker_span": None,
@@ -24733,7 +24734,9 @@ attach_brief_advisory(
                         symbol, language,
                         sides.get("current", ""), sides.get("replayed", ""),
                         base_text or "")
-                    _existing = _declaration_line_idx(_spliced_lines, symbol)
+                    _existing = _declaration_line_idx(  # RR9-42: scoped
+                        _spliced_lines, symbol,
+                        in_scope_with=_fail_line)
                     if _existing is not None:
                         # a declaration in the FAILING USE's own scope blocks;
                         # every other function's declaration does not (each

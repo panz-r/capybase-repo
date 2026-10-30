@@ -524,3 +524,25 @@ def test_single_line_dedup_scope_aware():
                   "}\n")
     assert inject_local_declaration(
         same_scope, "ParserCache cache;", "cache", use_idx_hint=2) is None
+
+
+def test_rr9_42_donor_declaration_does_not_capture_the_hoist():
+    """RR9-42 (fails pre-fix): the hoist's declaration lookup was
+    file-wide first-match — a DONOR function's declaration of a common
+    name (cache/state/tokens) bound the lookup, and the donor's own
+    earlier use then aborted the hoist ('already ordered') before the
+    TARGET function's out-of-order pair was ever examined. The lookup
+    is scoped to the failing use's function (use_idx_hint), and the
+    same-function check precedes the order check."""
+    from capybase.verification import hoist_local_declaration as h
+    buf = ("void donor(void) {\n    int cache = 1;\n    use(cache);\n}\n"
+           "void target(void) {\n    work(cache);\n    int cache = 2;\n}\n")
+    # VICTIM: the donor's decl no longer captures — the target's own
+    # decl hoists above ITS use; the donor block is untouched
+    out = h(buf, "cache", use_idx_hint=5)
+    assert out is not None
+    assert out == ("void donor(void) {\n    int cache = 1;\n    use(cache);\n}\n"
+                   "void target(void) {\n    int cache = 2;\n    work(cache);\n}\n")
+    # CONTROL: the no-hint default keeps today's behavior (the
+    # file-wide lookup sees the donor first and declines)
+    assert h(buf, "cache") is None

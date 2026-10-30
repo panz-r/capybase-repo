@@ -52,10 +52,19 @@ class VerificationContext:
     repo_root: str = ""
 
 
-#: A temp-file path prefix on a gcc/clang diagnostic line. Every standalone
-#: compile writes its own temp file, so baseline-vs-candidate comparisons
-#: must strip the path to compare the diagnostic itself.
-_CC_TMPFILE_RE = re.compile(r"/tmp/\S+\.(c|cc|cpp|h|hpp):")
+#: A temp-file path prefix on a compiler/interpreter diagnostic line.
+#: Every standalone compile writes its own temp file (tempfile honors
+#: TMPDIR — /tmp, /var/tmp under redirected runs), so baseline-vs-
+#: candidate comparisons must strip the path to compare the diagnostic
+#: itself. RR8-40: any path-like token (contains a separator) ending
+#: in a known code extension — the old /tmp/+C-family pattern left
+#: TMPDIR-redirected paths UNSTRIPPED-AT-THE-TAIL (the unanchored
+#: regex matched the /tmp/ SUFFIX mid-path, leaving '/var<file>:') and
+#: ignored .rs/.py/.go entirely. Over-stripping a REAL repo path is
+#: safe: both sides of every comparison normalize identically.
+_CC_TMPFILE_RE = re.compile(
+    r"\S*[\\/]\S*\.(?:c|cc|cpp|cxx|h|hpp|hh|hxx|rs|py|go|java|ts|tsx|js|cs|kt|swift):",
+    re.IGNORECASE)
 
 #: The full position prefix of a gcc/clang diagnostic (``file:line:col:``) —
 #: used by the multiset excuse, where the MESSAGE (not the position) is the
@@ -2727,13 +2736,24 @@ _NON_DECL_KEYWORDS = frozenset((
 _DECL_SHAPE_TEMPLATE = r"^\s*(?:auto\s*&?|[\w:<>]+(?:\s*[&*])?)\s*\b{sym}\s*(?:\(|=|;)"
 
 
-def _declaration_line_idx(lines: list[str], symbol: str) -> int | None:
+def _declaration_line_idx(
+        lines: list[str], symbol: str,
+        in_scope_with: int | None = None) -> int | None:
     """Index of the first line that DECLARES ``symbol`` (the declaration
-    shape: `Type sym(`, `Type sym =`, `Type sym;`, `auto& sym =`)."""
+    shape: `Type sym(`, `Type sym =`, `Type sym;`, `auto& sym =`).
+
+    RR9-42: with ``in_scope_with``, only a declaration in the SAME
+    function as that line counts — a common name declared in a DONOR
+    function earlier in the file must not capture the lookup (it
+    aborted the hoist as 'already ordered' and made the orchestrator's
+    existing-declaration guard miss the target's own scope, feeding
+    duplicate-declaration injections)."""
     pat = re.compile(_DECL_SHAPE_TEMPLATE.format(sym=re.escape(symbol)))
     for i, ln in enumerate(lines):
         if pat.match(ln):
-            return i
+            if in_scope_with is None or _same_function(
+                    lines, i, in_scope_with):
+                return i
     return None
 
 
@@ -2770,14 +2790,25 @@ def _same_function(lines: list[str], a: int, b: int) -> bool:
     return True
 
 
-def hoist_local_declaration(buffer: str, symbol: str) -> str | None:
+def hoist_local_declaration(
+        buffer: str, symbol: str,
+        use_idx_hint: int | None = None) -> str | None:
     """S28-197 v2: MOVE an existing declaration above the symbol's first
     use — the out-of-order subclass, SAME FUNCTION ONLY (0126: `auto&
     cache = GetCache();` existed in an earlier function; a cross-function
     hoist would break the donor, and the use's scope still needs its own
-    local). A move, not an insert: no new content enters the file."""
+    local). A move, not an insert: no new content enters the file.
+
+    RR9-42: the declaration lookup is SCOPED to the failing use's
+    function (use_idx_hint) — the old file-wide first-match bound a
+    DONOR function's declaration of a common name, whose earlier use
+    then aborted the hoist ('already ordered') before the target's own
+    out-of-order pair was ever examined. The scope check now precedes
+    the order check: a different function's use is never evidence
+    about ours."""
     lines = (buffer or "").splitlines()
-    decl_idx = _declaration_line_idx(lines, symbol)
+    decl_idx = _declaration_line_idx(
+        lines, symbol, in_scope_with=use_idx_hint)
     if decl_idx is None:
         return None
     use_pat = re.compile(rf"\b{re.escape(symbol)}\b")
@@ -2785,10 +2816,10 @@ def hoist_local_declaration(buffer: str, symbol: str) -> str | None:
         if i == decl_idx:
             continue
         if use_pat.search(ln):
-            if i > decl_idx:
-                return None  # already ordered
             if not _same_function(lines, decl_idx, i):
                 continue  # a different function's use — not ours to fix
+            if i > decl_idx:
+                return None  # already ordered (in scope)
             decl_line = lines.pop(decl_idx)
             lines.insert(i, decl_line)
             return "\n".join(lines) + ("\n" if (buffer or "").endswith("\n") else "")
@@ -3386,7 +3417,18 @@ def _try_balance_braces_iterated(
         # A quick heuristic: the result shouldn't have syntax-keyword lines
         # at brace-depth 0 that don't look like top-level constructs.
         if is_c_family(language):
-            for i, line in enumerate(current.split("\n")):
+            # RR9-41: the old depth check crashed — sum() over a single
+            # INTEGER (TypeError: 'int' object is not iterable) on the
+            # FIRST keyword line any repaired candidate carried, and its
+            # current.index(line) was a first-occurrence BYTE index even
+            # absent the crash. A linear running depth over the MASKED
+            # lines (braces inside strings/comments never counted) —
+            # the depth BEFORE each line, as the check always meant.
+            _masked = _mask_strings_and_comments(current, language)
+            _mlines = _masked.split("\n")
+            running_depth = 0
+            for i, (line, mline) in enumerate(
+                    zip(current.split("\n"), _mlines)):
                 stripped = line.strip()
                 # A line starting with 'if' or 'for' at depth 0 (no
                 # enclosing brace) is a syntax error in C (statements
@@ -3394,11 +3436,9 @@ def _try_balance_braces_iterated(
                 if (stripped.startswith(("if ", "if(", "for ", "for(",
                                           "while ", "while(", "return"))
                         and i > 0):
-                    # Check if we're at file scope (no enclosing brace)
-                    depth = sum(current[:current.index(line)].count("{")
-                                - current[:current.index(line)].count("}"))
-                    if depth == 0:
+                    if running_depth == 0:
                         return None  # bad insertion — revert
+                running_depth += mline.count("{") - mline.count("}")
         return current
     return None
 
@@ -9942,28 +9982,28 @@ def find_misplaced_declaration(
     if not m:
         return None
     symbol = m.group(1)
+    # RR8-39: brace depth and symbol matching read the MASKED text —
+    # the old hand-rolled comment walk (a) counted braces inside
+    # MULTI-LINE comments when '*/' was absent (permanent phantom
+    # depth), (b) never stripped SINGLE-LINE '/* { */' comments (their
+    # braces entered the depth), and (c) never masked STRING literals
+    # at all. The caller DELETES the returned line — phantom depth
+    # above a VALID file-scope declaration amputated it. The mask is
+    # length-preserving (indices transfer); matching is word-bounded
+    # ('foo' no longer matches 'foobar(').
+    masked = _mask_strings_and_comments(buffer, "c")
+    mlines = masked.split("\n")
     lines = buffer.split("\n")
+    sym_pat = _re.compile(rf"\b{_re.escape(symbol)}\b")
     depth = 0
-    in_comment = False
-    for i, raw in enumerate(lines):
-        line = raw
-        if in_comment:
-            if "*/" in line:
-                in_comment = False
-                line = line.split("*/", 1)[1]
-            else:
-                depth += line.count("{") - line.count("}")
-                continue
-        if "/*" in line and "*/" not in line:
-            in_comment = True
-            line = line.split("/*")[0]
-        s = line.strip()
+    for i, mline in enumerate(mlines):
+        s = lines[i].strip()
         if s.startswith("#"):
             continue
-        if depth > 0 and s.endswith(";") and symbol in s and "(" in s:
+        if depth > 0 and s.endswith(";") and sym_pat.search(s) and "(" in s:
             # A declaration of the symbol at non-file scope.
             return i, s
-        depth += line.count("{") - line.count("}")
+        depth += mline.count("{") - mline.count("}")
     return None
 
 
