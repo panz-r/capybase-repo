@@ -826,3 +826,58 @@ def test_rr13_09_injections_anchor_through_the_one_law():
     assert A(guard, ["stdio.h"]) == (
         "#ifndef GUARD_H\n#define GUARD_H\n#include \"stdio.h\"\n"
         "int f(void);\n#endif\n")
+
+
+def test_rf06_verification_unicode_quote_diagnostics():
+    """RF-06 (fails pre-fix): verification.py's C diagnostic shapes
+    were the last ASCII-quote-only parsers (evolution.py and
+    causal_validation.py were Unicode-classed by RR13-10/19) — under
+    a standard UTF-8 locale gcc emits U+2018/U+2019, and the
+    struct-member, passing-argument, and type-defaults shapes went
+    UNPARSED (parse_missing_symbols [] — the deterministic repair
+    beam blind to the exact diagnostics it targets); the member
+    regex ALSO existed as two inline duplicates at the
+    receiver-adaptation and cross-TU-injection remedies (drift-prone
+    since M12-7) — now ONE module constant (_CC_NO_MEMBER_RE, the C
+    twin of RUST_NOT_FOUND_SYM's one-source law), both quote eras."""
+    from capybase.verification import (
+        parse_missing_symbols, _CC_NO_MEMBER_RE,
+        _try_inject_missing_member)
+    U, R = "\u2018", "\u2019"
+    # victims: the three Unicode-blind parse shapes (all [] pre-fix)
+    assert parse_missing_symbols(
+        f"src/config.c:88:13: error: {U}struct config{R} has no member "
+        f"named {U}interactive{R}", "c") == ["interactive"]
+    assert parse_missing_symbols(
+        f"src/help.c:12:5: error: passing argument 2 of {U}output_help{R} "
+        f"from incompatible pointer type", "c") == ["output_help"]
+    assert parse_missing_symbols(
+        f"src/x.c:3:1: error: type defaults to {U}int{R} in declaration "
+        f"of {U}flags{R}", "c") == ["flags"]
+    # victim: the shared member regex, both eras, ::-qualified owner
+    assert _CC_NO_MEMBER_RE.search(
+        f"{U}struct duckdb::ParserCache{R} has no member named "
+        f"{U}GetTokenizer{R}").groups() == \
+        ("duckdb::ParserCache", "GetTokenizer")
+    assert _CC_NO_MEMBER_RE.search(
+        "'class TokenizerBehavior' has no member named 'keyword_helper'"
+    ).groups() == ("TokenizerBehavior", "keyword_helper")
+    # victim: the cross-TU injection declined a Unicode diagnostic
+    whole = ("struct ParserCache {\n    int a;\n};\nint main() {\n"
+             "    ParserCache c; c.GetTokenizer();\n}\n")
+    side = ("struct ParserCache {\n    int a;\n"
+            "    void GetTokenizer();\n};\n")
+    out = _try_inject_missing_member(
+        whole, f"src/x.c:5:27: error: {U}struct ParserCache{R} has no "
+        f"member named {U}GetTokenizer{R}", [side])
+    assert out and "void GetTokenizer();" in out
+    # controls: the ASCII era is byte-identical on every shape
+    assert parse_missing_symbols(
+        "src/config.c:88:13: error: 'struct config' has no member named "
+        "'interactive'", "c") == ["interactive"]
+    assert parse_missing_symbols(
+        "src/help.c:12:5: error: passing argument 2 of 'output_help' "
+        "from incompatible pointer type", "c") == ["output_help"]
+    assert parse_missing_symbols(
+        "src/x.c:3:1: error: type defaults to 'int' in declaration of "
+        "'flags'", "c") == ["flags"]

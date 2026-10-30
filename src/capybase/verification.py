@@ -2510,18 +2510,21 @@ _MISSING_SYMBOL_PATTERNS: tuple[tuple[str, "re.Pattern[str]"], ...] = (
     ("c", re.compile(
         r"unknown type name ['\u2018]([A-Za-z_]\w*)['\u2019]")),
     ("c", re.compile(
-        r"type defaults to 'int' in declaration of ['\u2018]([A-Za-z_]\w*)")),
+        r"type defaults to ['\u2018]int['\u2019] in declaration of "
+        r"['\u2018]([A-Za-z_]\w*)")),
     # P4b (sprint-24): struct-member pattern — redis-0047's
     # "'struct config' has no member named 'interactive'" → inject
     # the member declaration from the parent that has it
     ("c", re.compile(
-        r"'struct (?:\w+)' has no member named '(\w+)'")),
+        r"['\u2018]struct (?:\w+)['\u2019] has no member named "
+        r"['\u2018](\w+)['\u2019]")),
     # P4c (sprint-24): incompatible-pointer errors — extract the
     # function name so C1b can search parents for the correct call
     # (redis-0040: "passing argument 2 of 'output_help' from
     # incompatible pointer type" → the correct call exists in replayed)
     ("c", re.compile(
-        r"passing argument \d+ of '([A-Za-z_]\w*)' from incompatible")),
+        r"passing argument \d+ of ['\u2018]([A-Za-z_]\w*)['\u2019] "
+        r"from incompatible")),
     # S30-118b: the NOT-FOUND phrase mirrors THE ONE shared source
     # (RUST_NOT_FOUND_SYM, at the use rung) — both quote eras and
     # the compound constructor form (the S30-115b probe) — plus
@@ -2641,18 +2644,15 @@ def find_symbol_declaration_lines(
 def symbol_injection_point(buffer: str, language: str | None) -> int:
     """0-based line index where an import/declaration line belongs.
 
-    rust: after the file's leading attribute/comment block and the
-    LAST contiguous ``use``/``mod`` line near the top. C: after the
-    last leading ``#include`` line. Fallback: 0 (top of file)."""
-    lang = (language or "").lower()
+    RF-01/RR13-09: ONE anchor law for the whole codebase — families'
+    ``import_insert_at`` (after the LAST top-level import/include —
+    multiline imports extended to their closer; when the file has
+    none, after the leading META region: ``#``-directives, comments,
+    blanks — NEVER line 0, which displaced shebangs, landed before
+    ``#![no_std]`` (E0753) and outside C include guards). The
+    ``language`` parameter is retained for API stability and ignored
+    — the law is language-shaped by the lines themselves."""
     lines = (buffer or "").splitlines()
-    # RR13-09: ONE anchor law — families' import_insert_at (RR12-55
-    # hardened: top-level depth only, multiline imports extended to
-    # their closer, the leading META region for files with no
-    # imports). The old private scan fell back to LINE 0 (Rust:
-    # injecting before #![no_std] is E0753) and matched `use` lines
-    # at ANY depth (a mod-tests-only file anchored INSIDE the tests
-    # module).
     from capybase.families import import_insert_at
     return import_insert_at(lines)
 
@@ -4042,6 +4042,15 @@ RUST_NOT_FOUND_SYM = re.compile(
     r"(?:, tuple struct or tuple variant)?)"
     r" [\x60'\u2018](\w+)[\x60'\u2019] in this scope")
 
+# RF-06 (the C twin of the house law above): gcc/clang member
+# diagnostics, BOTH quote eras (ASCII and the U+2018/U+2019 a
+# standard UTF-8 locale emits). Consumers: the receiver-adaptation
+# remedy and the cross-TU member injection — one source, no drift
+# (the two were inline duplicates drifting apart since M12-7).
+_CC_NO_MEMBER_RE = re.compile(
+    r"['\u2018](?:struct|class)\s+([\w:]+)['\u2019] has no member "
+    r"named ['\u2018](\w+)['\u2019]")
+
 # S30-115: the fire-site filter — the shared source above (admission
 # only; the rung's extraction stays the truth via the same regex).
 
@@ -4196,9 +4205,7 @@ def _try_adapt_member_receiver(whole: str, error_msg: str, sides):
     arrow receiver matches a side's dot receiver, the real 0126
     shape). One call per fire; None on any precondition failure."""
     import re as _ra
-    m = _ra.search(
-        r"'(?:struct|class)\s+([\w:]+)' has no member named '(\w+)'",
-        error_msg or "")
+    m = _CC_NO_MEMBER_RE.search(error_msg or "")
     if not m:
         return None
     member = m.group(2)
@@ -4271,9 +4278,7 @@ def _try_inject_missing_member(whole: str, error_msg: str, sides):
     merged text. One member per fire — the re-gate's next error
     drives the next insert. None when any precondition fails."""
     import re as _rm
-    m = _rm.search(
-        r"'(?:struct|class)\s+([\w:]+)' has no member named '(\w+)'",
-        error_msg or "")
+    m = _CC_NO_MEMBER_RE.search(error_msg or "")
     if not m:
         return None
     qual, member = m.group(1), m.group(2)
