@@ -420,3 +420,19 @@ def test_rr_n37_bare_cr_convention():
     cr = _CRLF_MACRO.replace("\n", "\r")
     sk = extract_skeleton(cr)
     assert sk.functions == ["later_fn(void)"], sk.functions
+
+
+def test_rr14_30_forward_declarations_are_not_globals():
+    """RR14-30 (fails pre-fix): the forward-declaration branch noted
+    "don't record (too noisy)" but had NO return — the buffer fell
+    through to the global-variable detector and every forward-
+    declared TYPE TAG (struct epoll_event;, union semun;) was
+    cataloged as a global variable, feeding the model false variable
+    inventory. The return fires when the tag is the LAST identifier;
+    a struct-typed global (struct config_t cfg;) still falls through
+    and records cfg."""
+    from capybase.adapters.c_skeleton import extract_skeleton
+    code = ("struct epoll_event;\nunion semun;\nenum engine_state;\n"
+            "int real_global;\nstruct config_t cfg;\nvoid fn() {}\n")
+    sk = extract_skeleton(code)
+    assert sk.globals == ["real_global", "cfg"]

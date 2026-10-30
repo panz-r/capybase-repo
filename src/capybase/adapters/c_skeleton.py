@@ -439,7 +439,15 @@ def _classify_buffer(
                     if next_ident not in structs:
                         structs.append(next_ident)
                     return
-                # Forward declaration: struct Foo; — don't record (too noisy).
+                # Forward declaration: struct Foo; — don't record (too
+                # noisy). RR14-30: RETURN when the tag is the LAST
+                # identifier — falling through cataloged every forward-
+                # declared TYPE TAG as a global variable. When further
+                # identifiers follow (struct Foo bar; — a struct-typed
+                # global), the fall-through to the global detector is
+                # the correct path and stays.
+                if j + 2 >= len(idents):
+                    return
 
     # Find a function pattern: identifier followed by ( at depth 0 in the buffer.
     # Walk the buffer tracking paren depth.
