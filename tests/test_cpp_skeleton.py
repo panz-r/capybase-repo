@@ -319,3 +319,25 @@ def test_rr_n37_crlf_macro_shared_tokenizer():
     )
     sk = extract_skeleton(src)
     assert "cpp_later_fn" in sk.render(max_tokens=400)
+
+
+def test_rr14_29_export_macros_never_become_class_names():
+    """RR14-29 (fails pre-fix): an export macro between the class
+    keyword and the name (class CAPY_API QueryEngine { — the ALL-CAPS
+    dllexport/visibility convention) was extracted AS the class name,
+    prefixing every member with the macro (CAPY_API::execute()) and
+    breaking symbol-churn telemetry and cluster attribution. A
+    no-lowercase identifier with a FURTHER identifier after it is the
+    macro, never the name; a genuinely all-caps class name (nothing
+    after) still binds. The [[...]] attribute shapes already extract
+    correctly and are frozen."""
+    from capybase.adapters.cpp_skeleton import extract_skeleton
+    code = (
+        "class [[deprecated]] LegacyParser {\n    void parse();\n};\n"
+        "class CAPY_API QueryEngine {\n    void execute();\n};\n"
+        "struct [[nodiscard]] StatusCode {\n    int code();\n};\n"
+        "struct FOO_EXPORT Widget : public Base {\n    void draw();\n};\n"
+        "class LEGACY {\n    void old();\n};\n")
+    fns = extract_skeleton(code).functions
+    assert fns == ["LegacyParser::parse()", "QueryEngine::execute()",
+                   "StatusCode::code()", "Widget::draw()", "LEGACY::old()"]

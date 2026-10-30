@@ -472,6 +472,17 @@ def _extract_class_name(buf: list) -> str | None:
             idents.append(tok.text)
     if not idents:
         return None
+    # RR14-29: an EXPORT MACRO (CAPY_API, FOO_EXPORT — the ALL-CAPS
+    # dllexport/visibility convention) sits between the class keyword
+    # and the real name: `class CAPY_API QueryEngine {`. A no-lowercase
+    # identifier that has a FURTHER identifier after it is the macro,
+    # never the name (a genuinely all-caps class name has nothing
+    # after it). The [[...]] attribute shape is already excluded by
+    # the lexer's bracket handling.
+    _macs = {i for i, nm in enumerate(idents)
+             if nm.isupper() and i + 1 < len(idents)
+             and any(c.isalpha() for c in nm)}
+    idents = [nm for i, nm in enumerate(idents) if i not in _macs]
     # Find the class/struct/union keyword, then take the next non-keyword ident.
     for j, name in enumerate(idents):
         if name in _CPP_CLASS_KEYWORDS:
