@@ -135,3 +135,45 @@ def test_rr10_45_region_anchored_by_the_splice_not_the_markers():
     assert "int after" not in region, (
         f"the region must not swallow following functions; got {region!r}")
     assert region.startswith("int frag(void)")
+
+
+def test_rr15_42_straddle_lands_at_the_change_start():
+    """RR15-42: _map_idx's straddle branch returned idx + shift +
+    (j1 - i1) — double-counting the accumulated shift (j1 - i1 == shift
+    by opcode construction), and with shift == 0 returning idx UNMAPPED:
+    a region boundary inside a multi-line delete run (consecutive stray
+    closers removed by the brace repair) sliced the FOLLOWING FUNCTION
+    into the region (probe pre-fix: region carried 'int b(void) { return
+    3; }' — the RR10-45 corruption class reborn through the straddle
+    branch). The straddle lands at j1, the change's start in sp-space."""
+    from capybase.verification import splice_level_delimiter_repair as f
+
+    wt = ("int a(void) {\n"
+          "<<<<<<< H\n"
+          "    x = 1;\n"
+          "=======\n"
+          "    x = 2;\n"
+          ">>>>>>> b\n"
+          "}\n"
+          "int b(void) { return 3; }\n")
+    # victim: the resolved text's surplus closers + the tail's closer
+    # form one delete run the region end falls inside
+    out = f(wt, (1, 5), "    x = 1;\n}\n}\n",
+            ["a.c:8:1: error: unmatched '}'"], "c")
+    assert out is not None
+    region, shape = out
+    assert shape == "brace"
+    assert region == "    x = 1;\n}"
+    assert "int b" not in region
+
+    # deeper run (three surplus closers) — same law
+    out2 = f(wt, (1, 5), "    x = 1;\n}\n}\n}\n",
+             ["a.c:9:1: error: unmatched '}'"], "c")
+    assert out2 is not None
+    assert out2[0] == "    x = 1;\n}"
+
+    # control: a single stray at the region boundary (no straddle) —
+    # the wholly-before branch, unchanged
+    out3 = f(wt, (1, 5), "    x = 1;\n}\n",
+             ["a.c:7:1: error: unmatched '}'"], "c")
+    assert out3 == ("    x = 1;\n}", "brace")

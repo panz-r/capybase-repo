@@ -368,9 +368,12 @@ def _classify_exclusive_choice(
     merge_direction) that are already computed at extraction time.
     """
     unit = ctx.unit
-    cf = unit.structural_metadata.get("conflict_features")
+    # RR15-44: pydantic normalizes None -> {} at construction but not
+    # on attribute assignment — every metadata read takes the None.
+    meta = unit.structural_metadata or {}
+    cf = meta.get("conflict_features")
     cf = cf if isinstance(cf, dict) else {}
-    md = unit.structural_metadata.get("merge_direction")
+    md = meta.get("merge_direction")
     md = md if isinstance(md, dict) else {}
     path = unit.path or ""
     lang = unit.language or ""
@@ -444,7 +447,7 @@ class PreservationHeuristicValidator:
         # SYNTHESIZED resolution (neither side verbatim) is NOT automatically
         # safe even for a value-resolution conflict; it could drop a side-effect
         # call. Phase 5.1: enforce the one-sided-merge contract at the carve-out.
-        cf = ctx.unit.structural_metadata.get("conflict_features")
+        cf = (ctx.unit.structural_metadata or {}).get("conflict_features")
         if (
             isinstance(cf, dict)
             and cf.get("value_resolution")
@@ -490,7 +493,7 @@ class PreservationHeuristicValidator:
                 # This mirrors _value_resolution_of's base-text derivation
                 # (conflict_extractor.py:704-718).
                 base_raw = ctx.unit.base.text or ""
-                refined = ctx.unit.structural_metadata.get("diff3_refined")
+                refined = (ctx.unit.structural_metadata or {}).get("diff3_refined")
                 if isinstance(refined, dict) and refined.get("base") is not None:
                     base_raw = refined["base"]
                 else:
@@ -700,7 +703,7 @@ class PreservationHeuristicValidator:
             try:
                 from capybase.change_accounting import derive_missing_obligations
                 base_raw = ctx.unit.base.text or ""
-                refined = ctx.unit.structural_metadata.get("diff3_refined")
+                refined = (ctx.unit.structural_metadata or {}).get("diff3_refined")
                 if isinstance(refined, dict) and refined.get("base") is not None:
                     base_raw = refined["base"]
                 else:
@@ -849,7 +852,7 @@ class BothSidesRepresentedValidator:
             (bool(cur_text) and resolved_text == cur_text)
             or (bool(rep_text) and resolved_text == rep_text)
         )
-        cf = ctx.unit.structural_metadata.get("conflict_features")
+        cf = (ctx.unit.structural_metadata or {}).get("conflict_features")
         if (
             isinstance(cf, dict)
             and cf.get("value_resolution")
@@ -1524,7 +1527,7 @@ class VerifierModelValidator:
             (bool(cur_text) and resolved_text == cur_text)
             or (bool(rep_text) and resolved_text == rep_text)
         )
-        cf = ctx.unit.structural_metadata.get("conflict_features")
+        cf = (ctx.unit.structural_metadata or {}).get("conflict_features")
         if (
             isinstance(cf, dict)
             and cf.get("value_resolution")
@@ -3725,7 +3728,14 @@ def splice_level_delimiter_repair(
                 if i2 <= idx:          # wholly before the boundary
                     shift += (j2 - j1) - (i2 - i1)
                 elif i1 < idx:         # straddles: land at the change's start
-                    return idx + shift + (j1 - i1)
+                    # RR15-42: the change's start in sp-space IS j1 —
+                    # the old idx + shift + (j1 - i1) double-counted the
+                    # accumulated shift (j1 - i1 == shift by opcode
+                    # construction: idx + 2*shift), and with shift == 0
+                    # it returned idx UNMAPPED — a straddling delete run
+                    # sliced the FOLLOWING FUNCTION into the region (the
+                    # RR10-45 corruption class, live-probed).
+                    return j1
                 else:
                     break
             return idx + shift
@@ -5534,7 +5544,8 @@ class AstPreservationValidator:
                 message="ast preservation skipped (no language or span)",
                 features={"ast_checked": False},
             )
-        base_outside = unit.structural_metadata.get("ast_fingerprint_base_outside")
+        base_outside = (unit.structural_metadata or {}).get(
+            "ast_fingerprint_base_outside")
         if not base_outside:
             # Structural context was off or the grammar was unavailable when the
             # unit was extracted. Nothing to compare against — pass silently.
@@ -5989,6 +6000,20 @@ def _py_duplicate_definitions(source: str) -> list[tuple[str, str, list[int]]] |
             kind = _PY_DEF_KIND.get(type(stmt))
             name = getattr(stmt, "name", None)
             if kind and name:
+                # RR15-43: accessor and overload decorators make
+                # same-named defs LEGAL — @x.setter/@x.deleter carry the
+                # getter's name by design, and @overload stubs repeat
+                # the implementation's name. Only the undecorated def
+                # (the getter, the implementation) is recorded.
+                decs = [
+                    d.attr if isinstance(d, ast.Attribute)
+                    else getattr(d, "id", "")
+                    for d in getattr(stmt, "decorator_list", [])
+                ]
+                if any(dec in ("setter", "deleter", "overload")
+                       for dec in decs):
+                    _scan_scope(getattr(stmt, "body", []))
+                    continue
                 seen.setdefault((kind, name), []).append(stmt.lineno)
                 # Recurse into the def's own body (methods, nested classes).
                 _scan_scope(getattr(stmt, "body", []))
@@ -7629,7 +7654,7 @@ class VerificationEngine:
         # router — stable across validators and present even when all validators
         # pass (so accepted merges are still labeled with their inputs). Validator
         # features are merged on top and never overwrite these conflict-level keys.
-        cf = unit.structural_metadata.get("conflict_features")
+        cf = (unit.structural_metadata or {}).get("conflict_features")
         if isinstance(cf, dict):
             for k, val in cf.items():
                 features[k] = val
