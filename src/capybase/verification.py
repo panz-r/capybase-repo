@@ -2980,11 +2980,14 @@ def find_replacement_line(
     import difflib as _dl
     import re as _re_c1b
 
-    def _stem(p: str) -> str:
-        # basename + extension strip via string ops (the sandboxed os
-        # module is restricted; only path tails are needed here)
-        tail = p.replace("\\", "/").rsplit("/", 1)[-1]
-        return _re_c1b.sub(r"\.[^.]+$", "", tail)
+    def _basename(p: str) -> str:
+        # RR15-38: EXACT basename, extension kept — the extension-
+        # stripping _stem conflated an included header with its
+        # implementation file (lexer.h:42 anchored lexer.c's line 42
+        # and the rung replaced an innocent line with parent text).
+        # Case-insensitive: compilers normalize path case on some
+        # toolchains; the extension still discriminates.
+        return p.replace("\\", "/").rsplit("/", 1)[-1].lower()
 
     lines = buffer.split("\n")
     # Locate the error line — attributed (a): among ALL file:line:col
@@ -2993,9 +2996,9 @@ def find_replacement_line(
     err_line = None
     matches = list(_re_c1b.finditer(r"(\S+?):(\d+):\d+", error_text))
     if file_path:
-        want = _stem(file_path)
+        want = _basename(file_path)
         for m in matches:
-            if _stem(m.group(1)) == want:
+            if _basename(m.group(1)) == want:
                 err_line = int(m.group(2)) - 1  # 0-based
                 break
         if err_line is None:
@@ -3152,13 +3155,51 @@ def _dedup_rust_use_statements(text: str) -> str | None:
         if not s.startswith(("use ", "pub use ", "pub(crate) use ")):
             i += 1
             continue
+        # RR15-39 (leg 2): multi-line attributes — #[cfg(\n  feature
+        # = "x"\n)] — the old scan required every attribute line to
+        # start with #[, so the closer `)]` stopped it and a dropped
+        # duplicate orphaned the attribute above it (live probe). The
+        # blueprint's walk was rejected: its continuation test
+        # (`not prev.endswith("]")`) absorbs ANY preceding code line
+        # not ending in `]` — a use/stmt above the attribute included.
+        # Backward state machine instead: a `]`-ending non-#[ line is
+        # a multi-line CLOSER; its opener must be found above, and an
+        # unfinished walk (stray `]` with no opener) reverts to the
+        # last COMPLETE attribute boundary — never swallows code.
         attrs_start = i
-        while attrs_start > 0 and lines[attrs_start - 1].strip().startswith("#["):
-            attrs_start -= 1
+        last_complete = i
+        in_attr = False
+        while attrs_start > 0:
+            prev = lines[attrs_start - 1].strip()
+            if in_attr:
+                attrs_start -= 1
+                if prev.startswith("#["):
+                    in_attr = False
+                    last_complete = attrs_start
+                continue
+            if prev.startswith("#["):
+                attrs_start -= 1
+                if prev.endswith("]"):
+                    last_complete = attrs_start  # single-line attribute
+                continue
+            if prev.endswith("]"):
+                attrs_start -= 1
+                in_attr = True
+                continue
+            break
+        attrs_start = last_complete
         stmt_lines = [ln]
         depth = ln.count("{") - ln.count("}")
         j = i
-        while (depth > 0 or not stmt_lines[-1].rstrip().endswith(";")) and j + 1 < n:
+        # RR15-39 (leg 1): strip trailing // comments before the
+        # terminator test — `use a::B; // shared` ends with "shared",
+        # and the old test swallowed the FOLLOWING statement into the
+        # use span (hiding a duplicate use from dedup entirely; on a
+        # key collision the swallowed statement was deleted with the
+        # duplicate).
+        while (depth > 0 or not re.sub(
+                r"//.*$", "", stmt_lines[-1]).rstrip().endswith(";")) \
+                and j + 1 < n:
             j += 1
             stmt_lines.append(lines[j])
             depth += lines[j].count("{") - lines[j].count("}")
@@ -6016,14 +6057,21 @@ def _py_unreachable_spans(
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             _check_body(stmt.body, stmt.name)
             return
-        for attr in ("body", "orelse", "finalbody", "handlers"):
+        # RR15-37: a compound body is a statement SEQUENCE with its own
+        # sibling-after-terminator structure — it must be CHECKED
+        # (_check_body), not merely descended statement-by-statement.
+        # The old per-item _descend never set ``terminated`` inside a
+        # branch, so unreachable code after return/raise in ANY
+        # compound body was invisible. (The old "handlers" loop was
+        # doubly dead: ExceptHandler is not an ast.stmt, so the
+        # isinstance filter dropped every handler before this fix.)
+        for attr in ("body", "orelse", "finalbody"):
             val = getattr(stmt, attr, None)
             if isinstance(val, list):
-                for item in val:
-                    if isinstance(item, ast.stmt):
-                        _descend(item, owner)
-            elif isinstance(val, ast.ExceptHandler):
-                _descend(val, owner)
+                _check_body(val, owner)
+        if isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+            for h in stmt.handlers:
+                _check_body(h.body, owner)
 
     def _is_trivial_after_terminator(stmt: ast.stmt) -> bool:
         if isinstance(stmt, _PY_TRIVIAL_AFTER_TERMINATOR):
@@ -6033,10 +6081,16 @@ def _py_unreachable_spans(
             return True
         return False
 
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            _check_body(node.body, node.name)
+    # RR15-37: the module scan must enter ClassDef bodies — the old
+    # top-level-only loop left every class method unanalyzed.
+    def _scan_top(nodes: list[ast.stmt]) -> None:
+        for node in nodes:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _check_body(node.body, node.name)
+            elif isinstance(node, ast.ClassDef):
+                _scan_top(node.body)
 
+    _scan_top(tree.body)
     return findings
 
 

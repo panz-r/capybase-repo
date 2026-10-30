@@ -175,3 +175,89 @@ def test_beam_rung_fault_idx_bounds():
     # fault_idx beyond the accepted list → None (the beam's own guard)
     assert _try_deterministic_dead_code_repair(
         [_failure(3)], [(unit, cand)], 5) is None
+
+
+def test_rr15_37_compound_statement_bodies_are_checked():
+    """RR15-37 (CRITICAL): _descend walked compound bodies per-STATEMENT
+    (_descend(item)) instead of passing the sequence to _check_body, so
+    ``terminated`` was never set inside a branch — unreachable code
+    after return/raise/break/continue in if/while/for/try/except/
+    finally/with/else bodies was 100% invisible (all probes returned
+    [] pre-fix). The sequence is the unit: _check_body(val, owner)."""
+    from capybase.verification import _py_unreachable_spans
+
+    assert _py_unreachable_spans(
+        "def f():\n    if True:\n        return 1\n        print(2)\n"
+    ) == [("f", "return", 4, 4)]
+    assert _py_unreachable_spans(
+        "def f():\n    while True:\n        continue\n        log(1)\n"
+    ) == [("f", "continue", 4, 4)]
+    assert _py_unreachable_spans(
+        "def f():\n    with open('x') as g:\n        return\n        log(1)\n"
+    ) == [("f", "return", 4, 4)]
+    # else and finally bodies are sequences too
+    assert _py_unreachable_spans(
+        "def f(xs):\n    for x in xs:\n        break\n        print(2)\n"
+        "    else:\n        return\n        print(3)\n"
+    ) == [("f", "break", 4, 4), ("f", "return", 7, 7)]
+    assert _py_unreachable_spans(
+        "def f():\n    try:\n        pass\n    finally:\n"
+        "        return 1\n        log(1)\n"
+    ) == [("f", "return", 6, 6)]
+
+
+def test_rr15_37_try_handlers_are_checked():
+    """The except leg: the old attr loop carried "handlers" but dropped
+    every item — ExceptHandler is not an ast.stmt, so the isinstance
+    filter ate it (doubly dead with the dangling elif). Handler bodies
+    are now checked like any other sequence."""
+    from capybase.verification import _py_unreachable_spans
+
+    spans = _py_unreachable_spans(
+        "def f():\n    try:\n        return 1\n        print(2)\n"
+        "    except ValueError:\n        raise\n        print(3)\n"
+    )
+    assert spans == [("f", "return", 4, 4), ("f", "raise", 7, 7)]
+
+
+def test_rr15_37_class_methods_are_analyzed():
+    """RR15-37 leg 2: the module scan iterated tree.body for FunctionDef
+    only — ClassDef was never entered, so EVERY class method was
+    unanalyzed ([] pre-fix, probe). Methods now report their own owner
+    name, nested classes included."""
+    from capybase.verification import _py_unreachable_spans
+
+    assert _py_unreachable_spans(
+        "class C:\n    def m(self):\n        return 1\n        print(2)\n"
+    ) == [("m", "return", 4, 4)]
+    # class nested in class
+    assert _py_unreachable_spans(
+        "class Outer:\n    class Inner:\n"
+        "        def m(self):\n            return 1\n            log(2)\n"
+    ) == [("m", "return", 5, 5)]
+    # class nested in a function (was reachable pre-fix via the old
+    # per-item descent — frozen as a control)
+    assert _py_unreachable_spans(
+        "def f():\n    class C:\n"
+        "        def m(self):\n            return 1\n            log(2)\n"
+        "    return C\n"
+    ) == [("m", "return", 5, 5)]
+
+
+def test_rr15_37_function_level_and_clean_controls_unchanged():
+    """Controls: the shapes that always worked still work, and clean/
+    trivial code stays clean — the fix adds detection, never flags the
+    terminator's own nested block (the docstring law)."""
+    from capybase.verification import _py_unreachable_spans
+
+    assert _py_unreachable_spans(
+        "def f():\n    return 1\n    print(2)\n"
+    ) == [("f", "return", 3, 3)]
+    assert _py_unreachable_spans(
+        "def f(c):\n    if c:\n        return 1\n    return 2\n") == []
+    assert _py_unreachable_spans(
+        "def f():\n    return 1\n    pass\n") == []
+    # the terminator's own nested block is never flagged
+    assert _py_unreachable_spans(
+        "def f(c):\n    if c:\n        return f'{g()}'\n    return 3\n"
+    ) == []

@@ -92,3 +92,41 @@ def test_legitimate_replacement_still_fires():
         buffer, error, "c", parent,
         file_path="/tree/src/util.cpp")
     assert got == (1, "static int flags = SET_FLAGS(1);")
+
+
+def test_rr15_38_header_error_never_anchors_the_source_file():
+    """RR15-38: the attribution guard matched files by EXTENSION-STRIPPED
+    stem, so an error in an included header (lexer.h:1) matched the
+    conflict file (lexer.c), anchored its line 1, and the rung replaced
+    an innocent line in the SOURCE with parent text (probe pre-fix:
+    (0, 'int good_fn(unsigned x) {') — live). The exact basename
+    (extension kept) is the law: header and implementation are
+    different files."""
+    from capybase.verification import find_replacement_line
+
+    buffer = "int good_fn(void) {\n    return 1;\n}\n"
+    parent = "int good_fn(unsigned x) {\n    return 2;\n}\n"
+    # victim: the diagnostic names the HEADER, not the conflict file
+    assert find_replacement_line(
+        buffer, "src/lexer.h:1:1: error: type defaults to 'int'",
+        "c", parent, file_path="src/lexer.c") is None
+    # .hpp/.hxx shapes decline identically
+    assert find_replacement_line(
+        buffer, "inc/lexer.hpp:1:1: error: x", "c", parent,
+        file_path="src/lexer.cpp") is None
+    # controls: the error naming the conflict file itself still anchors
+    r = find_replacement_line(
+        buffer, "src/lexer.c:1:1: error: type defaults to 'int'",
+        "c", parent, file_path="src/lexer.c")
+    assert r == (0, "int good_fn(unsigned x) {")
+    # ...including compiler path drift and case drift
+    assert find_replacement_line(
+        buffer, "lexer.c:1:1: error: type defaults to 'int'",
+        "c", parent, file_path="src/lexer.c") == r
+    assert find_replacement_line(
+        buffer, "SRC/LEXER.C:1:1: error: type defaults to 'int'",
+        "c", parent, file_path="src/lexer.c") == r
+    # a different stem was already declined — frozen
+    assert find_replacement_line(
+        buffer, "src/other.h:1:1: error: type defaults to 'int'",
+        "c", parent, file_path="src/lexer.c") is None

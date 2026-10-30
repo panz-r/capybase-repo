@@ -268,3 +268,65 @@ def test_subset_with_different_cfg_not_collapsed():
         "pub use crate::{Alpha};\n"
     )
     assert _dedup_rust_use_statements(text) is None
+
+
+def test_rr15_39_trailing_comment_never_bundles_the_next_statement():
+    """RR15-39 leg 1: the logical-statement terminator test read
+    ``endswith(';')`` on the RAW line — ``use a::B; // shared`` ends
+    with 'shared', and the swallow loop pulled the FOLLOWING statement
+    into the use span. Two live harms (probe pre-fix): a duplicate use
+    hidden inside a preceding commented use's span never collided with
+    its twin (the 'defined multiple times' error stood), and on a key
+    collision the swallowed statement was deleted with the duplicate.
+    Comments are stripped before the terminator test now."""
+    from capybase.verification import _dedup_rust_use_statements
+
+    # the missed-dedup victim: use a::D's duplicate pair must collide
+    # even when a commented use precedes it (pre-fix: None — no dedup)
+    t = "use a::B; // shared handle\nuse a::D;\nuse a::D;\n"
+    assert _dedup_rust_use_statements(t) == \
+        "use a::B; // shared handle\nuse a::D;\n"
+
+    # the report's own shape: the fns are never part of any use span
+    # — only the duplicate use line drops (pre-fix: both swallowed
+    # spans keyed differently, or a twin was deleted)
+    t2 = "use a::B; // c\nfn keep_me() {}\nuse a::B; // c\nfn keep_me2() {}\n"
+    assert _dedup_rust_use_statements(t2) == \
+        "use a::B; // c\nfn keep_me() {}\nfn keep_me2() {}\n"
+
+
+def test_rr15_39_multiline_attribute_drops_with_its_duplicate():
+    """RR15-39 leg 2: the attribute backward scan required every
+    attribute line to start with #[ — a multi-line cfg's closer `)]`
+    stopped it, so a dropped duplicate orphaned the attribute above it
+    (live probe pre-fix: the use deleted, the #[cfg(\\n...\\n)] left
+    dangling). The walk is a state machine now: a ]-ending non-#[ line
+    is a multi-line CLOSER, its opener must be found above, and an
+    unfinished walk reverts to the last complete attribute boundary.
+    THE BLUEPRINT'S WALK WAS REJECTED: its continuation test
+    (``not prev.endswith(']')``) absorbs any preceding code line not
+    ending in ] — a statement above the attribute included."""
+    from capybase.verification import _dedup_rust_use_statements
+
+    # victim: both duplicates carry the same multi-line attribute —
+    # the second drops WITH its attribute, fn kept, no orphan
+    t = ('#[cfg(\n    feature = "foo"\n)]\nuse bar::Baz;\n\n'
+         'fn keep() {}\n\n'
+         '#[cfg(\n    feature = "foo"\n)]\nuse bar::Baz;\n')
+    assert _dedup_rust_use_statements(t) == \
+        '#[cfg(\n    feature = "foo"\n)]\nuse bar::Baz;\n\nfn keep() {}\n\n'
+
+    # a stray ] line above a use must NEVER absorb preceding code
+    # (the revert law — pre-fix the scan stopped at it harmlessly,
+    # the blueprint's walk would have eaten fn code_above)
+    t2 = "fn code_above() {}\n]\nuse x::Y;\nuse x::Y;\n"
+    assert _dedup_rust_use_statements(t2) == \
+        "fn code_above() {}\n]\nuse x::Y;\n"
+
+    # controls: attributed vs bare never collide (attrs are identity)
+    assert _dedup_rust_use_statements(
+        '#[cfg(test)]\nuse x::Y;\nuse x::Y;\n') is None
+    # stacked attributes (single + multi-line) parse as one attrs block
+    assert _dedup_rust_use_statements(
+        '#[cfg(a)]\n#[cfg(\n    b\n)]\nuse x::Y;\n\n'
+        '#[cfg(a)]\n#[cfg(\n    b\n)]\nuse x::Y;\n') is not None
