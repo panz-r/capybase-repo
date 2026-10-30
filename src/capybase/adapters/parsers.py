@@ -338,8 +338,20 @@ def splice_all_resolutions(
         # RR-F-07: an EMPTY resolution (a whole-block delete) occupies
         # ZERO lines — appending "" would insert a spurious blank line
         # where the block was (splice_resolution's own `[]` convention).
+        # RR3-14, CONTEXT-DEPENDENT: a trailing "" split element is the
+        # JOIN-MODEL'S FILE TERMINATOR, not always an artifact. When
+        # original lines FOLLOW the span, keeping it renders a spurious
+        # blank between block and successor — pop it (the RR3-12 law:
+        # split on "\n", never splitlines' wider boundary class). When
+        # the span is the TAIL (no original line follows), the element
+        # IS the file's POSIX terminator (whole-file candidates carry
+        # "text\n" and the gate judges exactly that — the terminal-beam
+        # contract); keeping it is load-bearing.
         if text:
-            out.append(text)
+            part = text.split("\n")
+            if (part and part[-1] == "" and end + 1 < n):
+                part.pop()
+            out.extend(part)
         cursor = end + 1
     out.extend(lines[cursor:])
     return "\n".join(out)

@@ -1168,3 +1168,42 @@ def test_attribution_prefers_composed_coordinates_the_0099_shape():
     inside = "matcher.cpp:20:2: error: bad"
     assert _attribute_whole_file_failure(
         [_Fail(inside)], [unit], [entries[0][1]]) == 0
+
+
+def test_rr3_14_trailing_newline_resolution_no_blank_line():
+    """RR3-14 (HIGH, fails pre-fix): a resolution text carrying a
+    trailing newline was APPENDED raw into the lines list — the join
+    rendered a spurious blank line after the block ("l1\\na\\nb\\n\\nl3");
+    a "\\n"-only resolution rendered TWO blanks. The RR3-12 law applies:
+    split on "\\n", drop exactly ONE trailing empty."""
+    from capybase.adapters.parsers import splice_all_resolutions
+    orig = "l1\n<<<\nm1\n>>>\nl3\n"
+    # span covers the marker lines (1..2); text carries a trailing \n
+    out = splice_all_resolutions(orig, [((1, 3), "a\nb\n")])
+    assert out == "l1\na\nb\nl3\n", repr(out)
+    # a "\n"-only resolution = ONE blank line
+    out2 = splice_all_resolutions(orig, [((1, 3), "\n")])
+    assert out2 == "l1\n\nl3\n", repr(out2)
+    # a real blank final line above the artifact SURVIVES
+    out3 = splice_all_resolutions(orig, [((1, 3), "a\n\n")])
+    assert out3 == "l1\na\n\nl3\n", repr(out3)
+    # CONTROL: the no-trailing-newline convention (today's correct join)
+    out4 = splice_all_resolutions(orig, [((1, 3), "a\nb")])
+    assert out4 == "l1\na\nb\nl3\n", repr(out4)
+
+
+def test_rr3_14_tail_span_keeps_the_file_terminator():
+    """THE CONTEXT LAW'S OTHER HALF (the terminal-beam contract the
+    first cut broke): a TAIL span's trailing newline is the file's
+    POSIX terminator — the trailing-\"\" split element IS the
+    terminator in this lines model. A whole-file candidate carrying
+    'fixed\\n' splices to a file that still ENDS with the newline the
+    gate judges."""
+    from capybase.adapters.parsers import splice_all_resolutions
+    orig = "old1\nold2\nold3\n"        # lines 0..2 + terminator
+    out = splice_all_resolutions(orig, [((0, 2), "fixed\n")])
+    assert out == "fixed\n", repr(out)
+    # a mid-file span followed only by the original's terminator line:
+    # the successor supplies it — pop stays correct
+    out2 = splice_all_resolutions(orig, [((0, 1), "a\n")])
+    assert out2 == "a\nold3\n", repr(out2)
