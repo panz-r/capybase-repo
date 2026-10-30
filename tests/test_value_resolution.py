@@ -458,3 +458,34 @@ def test_rr_n69_genuine_assignment_still_classifies():
     r2 = classify_value_resolution(
         "let ok = a == b;", "let ok = a == b;", "let ok = c == d;", "rust")
     assert r2 is not None and r2.target == "ok"
+
+
+def test_rr11_51_interior_chains_must_be_single_statement():
+    """RR11-51 (fails pre-fix): _classify_python checked single-statement
+    only at the MODULE level, then _deepest_last_stmt descended through
+    MULTI-statement interior bodies comparing only the deepest return —
+    a side's preceding statements (validate_auth vs audit_log) and
+    else/except arms were invisible, and the one-sided ValueResolution
+    license (bypassing both preservation validators) silently dropped
+    them. The sides descend only through single-statement chains with
+    no else/handlers/finalbody now (base keeps the enclosing-signature
+    descent), and Return enforces bare-vs-valued parity."""
+    from capybase.value_resolution import classify_value_resolution as C
+    # VICTIM: differing preceding statements — declines
+    assert C("def process(x):\n    return x + 0\n",
+             "def process(x):\n    validate_auth(x)\n    return x + 1\n",
+             "def process(x):\n    audit_log(x)\n    return x + 2\n",
+             "python") is None
+    # else-arm content — declines
+    assert C("if a:\n    return 1\n",
+             "if a:\n    return 1\nelse:\n    return 2\n",
+             "if a:\n    return 3\n", "python") is None
+    # bare-vs-valued return parity — declines
+    assert C("def f(x):\n    return\n",
+             "def f(x):\n    return 1\n",
+             "def f(x):\n    return 2\n", "python") is None
+    # CONTROL: the genuine single-statement shape still licenses
+    assert C("def f(x):\n    return x + 0\n",
+             "def f(x):\n    return x + 1\n",
+             "def f(x):\n    return x + 2\n",
+             "python") is not None

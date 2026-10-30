@@ -94,6 +94,27 @@ def _safe_parse_fragment(text: str, *, unwrap: bool = True) -> ast.Module | None
     return ast.Module(body=list(body), type_ignores=[])
 
 
+def _single_stmt_leaf(node: ast.stmt) -> "ast.stmt | None":
+    """RR11-51: descend to the last leaf ONLY through SINGLE-STATEMENT
+    bodies carrying no else/except/finally arms — a multi-statement
+    interior means the side carries content beyond the value change (a
+    preceding validate_auth(x) vs audit_log(x)), and a one-sided pick
+    would silently drop it; an else/handlers/finalbody arm is content a
+    pick drops whole. None = the chain is not a pure value shape."""
+    cur = node
+    while True:
+        for _attr in ("orelse", "handlers", "finalbody"):
+            if getattr(cur, _attr, None):
+                return None
+        body = getattr(cur, "body", None)
+        if isinstance(body, list):
+            if len(body) != 1:
+                return None
+            cur = body[0]
+            continue
+        return cur
+
+
 def _deepest_last_stmt(node: ast.stmt) -> ast.stmt:
     """Descend into a container's body to its last leaf statement.
 
@@ -201,11 +222,16 @@ def _classify_python(base: str, cur: str, rep: str) -> ValueResolution | None:
     # pick changes.
     if len(mc.body) != 1 or len(mr.body) != 1:
         return None
-    bs, cs, rs = (
-        _deepest_last_stmt(mb.body[-1]),
-        _deepest_last_stmt(mc.body[-1]),
-        _deepest_last_stmt(mr.body[-1]),
-    )
+    # RR11-51: the SIDES descend only through single-statement chains
+    # (an interior multi-statement body or an else/except arm is extra
+    # content a one-sided pick drops — the deepest-last statement alone
+    # must never license it). Base keeps the full deepest-last descent
+    # (the enclosing-signature contract).
+    cs = _single_stmt_leaf(mc.body[-1])
+    rs = _single_stmt_leaf(mr.body[-1])
+    if cs is None or rs is None:
+        return None
+    bs = _deepest_last_stmt(mb.body[-1])
     # All three must be the same statement type.
     if not (type(bs) is type(cs) is type(rs)):
         return None
@@ -234,6 +260,11 @@ def _classify_python(base: str, cur: str, rep: str) -> ValueResolution | None:
         if not (sb == sc == sr):
             return None
     if isinstance(bs, ast.Return):
+        # RR11-51: bare-vs-valued parity (Family-A's law at its Python
+        # twin) — return vs return None is a semantic difference.
+        if not ((bs.value is None) == (cs.value is None)
+                == (rs.value is None)):
+            return None
         return ValueResolution(kind="return", target="")
     if isinstance(bs, ast.Assign):
         try:
