@@ -18113,12 +18113,20 @@ class Orchestrator:
                 # missing-symbol micro-patch, re-gated by the same
                 # command) — a buffer this close to the oracle deserves
                 # one tiny repair before the honest stop. Only on the
-                # indictment path: a required-gate policy failure is not
-                # the attributed-error shape.
+                # indictment path (the attribution names the shape; a
+                # policy failure without attribution never arms it).
+                # RR3-04: the `not tests.required` exclusion dropped —
+                # the indictment sets under required gates too (a
+                # required gate that runs a build fails with attributed
+                # compile errors), _micro_re_gate re-runs THE SAME
+                # pre_continue command so a pass is the required gate
+                # genuinely passing (the causal rung's own policy-safety
+                # argument, one rung cheaper and deterministic-first),
+                # and skipping the cheapest rung under required starved
+                # it straight to the LLM causal loop or the escalate.
                 _micro_repaired = (
-                    not self.config.tests.required
-                    and bool(getattr(self, "_last_tests_compiler_indictment",
-                                     False))
+                    bool(getattr(self, "_last_tests_compiler_indictment",
+                                 False))
                     and self._try_micro_cegis(result))
                 if _micro_repaired:
                     test_ok = True  # re-gate clean — proceed, don't escalate
@@ -28963,7 +28971,11 @@ attach_brief_advisory(prompt, _brief, _window)
             return state.brief
         brief = self._cascade_mechanism(
             "semantic_investigation",
-            lambda u: (inv.brief_for(u) or None), unit)
+            # RR3-05: step rides the call — brief_for threads it into
+            # every inner journal emit (step_index), keeping the unit
+            # seat's events on the rebase timeline (the merge-site
+            # sibling already passes it)
+            lambda u: (inv.brief_for(u, step=self.step) or None), unit)
         return brief or ""
 
     def _m15_merge_brief(self, path, seed_unit):

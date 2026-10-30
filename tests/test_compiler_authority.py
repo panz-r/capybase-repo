@@ -455,3 +455,60 @@ def test_rr3_review_stale_prior_step_path_breaks_no_count(tmp_path):
     # the full union (name-based consumers) still sees both channels
     assert orch._step_merged_paths(_result(())) == [
         "src/prior_step.c", "src/this_step.c"]
+
+
+def test_rr3_04_indictment_sets_under_required_gates():
+    """RR3-04's PREMISE (the load-bearing pin): the compiler indictment
+    sets under tests.required=True — a required gate that runs a build
+    fails with attributed compile errors just like an advisory one, so
+    the `not required` exclusion starved micro-CEGIS on exactly the
+    production CI shape, sending trivial breakages to the LLM causal
+    loop or the escalate instead of the deterministic-first rung."""
+    orch = _StubOrch(tests_required=True)
+    run = _run(f"{_ERA_ERR}\n")
+    orch = _attach(orch, run)
+    orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
+    assert orch._last_tests_compiler_indictment is True
+
+
+def test_rr3_04_the_rung_is_indiction_only():
+    """WIRING (getsource precedent): the micro-CEGIS rung's condition
+    carries no `not tests.required` exclusion — the attribution is the
+    shape gate; the re-gate (the same pre_continue command via
+    _run_tests) is the policy guarantee."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator.run)
+    needle = "_micro_repaired = ("
+    i = src.index(needle)
+    block = src[i:i + 400]
+    assert "not self.config.tests.required" not in block
+    assert "_last_tests_compiler_indictment" in block
+    assert "_try_micro_cegis(result)" in block
+
+
+def test_rr3_05_the_unit_brief_rides_the_step(tmp_path):
+    """RR3-05 (LOW, telemetry): _m15_unit_brief omitted step=, so every
+    investigation event under the unit seat journaled step_index=None —
+    off the rebase timeline. The merge-site sibling already passed it.
+    Behavioral pin: a recording investigator sees the kwarg."""
+    orch = _ci_stub(tmp_path)
+    orch.step = 7
+    seen = {}
+
+    class _Inv:
+        unit_states = {}
+
+        def brief_for(self, unit, *, step=None):
+            seen["step"] = step
+            return "brief"
+
+    orch._m15_investigator = _Inv()
+    orch._cascade_mechanism = lambda name, fn, unit: fn(unit)
+
+    class _U:
+        unit_id = "x.c:1:0"
+        path = "x.c"
+
+    assert orch._m15_unit_brief(_U()) == "brief"
+    assert seen["step"] == 7
