@@ -321,3 +321,26 @@ def test_beam_rung_repairs_dead_code_in_the_composed_buffer():
     # without the original text the composed leg cannot run (defer)
     assert _try_deterministic_dead_code_repair(
         [_failure(4)], [(unit, cand)], 0, original=None) is None
+
+
+def test_review_match_case_bodies_are_checked():
+    """Review pass over RR15-37: ast.Match has NO 'body' attr (subject +
+    cases), so match/case bodies were the same doubly-dead shape the
+    except handlers were — dead code after return/raise inside any case
+    body was invisible ([] pre-fix, probe). Case bodies are sequences
+    like any other compound body."""
+    from capybase.verification import _py_unreachable_spans
+
+    assert _py_unreachable_spans(
+        "def f(x):\n    match x:\n        case 1:\n"
+        "            return 1\n            print(2)\n    return 0\n"
+    ) == [("f", "return", 5, 5)]
+    assert _py_unreachable_spans(
+        "def f(x):\n    match x:\n        case 1:\n"
+        "            return 1\n        case 2:\n"
+        "            raise ValueError\n            log(3)\n    return 0\n"
+    ) == [("f", "raise", 7, 7)]
+    # controls: clean match stays clean, the match subject is never flagged
+    assert _py_unreachable_spans(
+        "def f(x):\n    match x:\n        case 1:\n            return 1\n"
+        "    return 0\n") == []

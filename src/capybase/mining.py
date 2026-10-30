@@ -123,7 +123,6 @@ class CandidateRule:
     guard: tuple = field(default_factory=tuple)
 
     @staticmethod
-    @staticmethod
     def _side_regex(pattern_text: str):
         """The side's anchored matcher: literal segments stay literal
         (re.split keeps $vN isolated, so no re-tokenization of glued

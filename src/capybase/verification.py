@@ -3201,7 +3201,8 @@ def _dedup_rust_use_statements(text: str) -> str | None:
         # key collision the swallowed statement was deleted with the
         # duplicate).
         while (depth > 0 or not re.sub(
-                r"//.*$", "", stmt_lines[-1]).rstrip().endswith(";")) \
+                r"//.*$|/\*.*?\*/", "", stmt_lines[-1]).rstrip()
+                .endswith(";")) \
                 and j + 1 < n:
             j += 1
             stmt_lines.append(lines[j])
@@ -6110,6 +6111,14 @@ def _py_unreachable_spans(
         if isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
             for h in stmt.handlers:
                 _check_body(h.body, owner)
+        # RR15-37 review pass: Match has NO 'body' attr (subject + cases),
+        # so match/case bodies were the same doubly-dead shape the except
+        # handlers were — dead code after return/raise inside any case
+        # was invisible (probe: [] on a case-body print-after-return).
+        _match_t = getattr(ast, "Match", None)
+        if _match_t is not None and isinstance(stmt, _match_t):
+            for case in stmt.cases:
+                _check_body(case.body, owner)
 
     def _is_trivial_after_terminator(stmt: ast.stmt) -> bool:
         if isinstance(stmt, _PY_TRIVIAL_AFTER_TERMINATOR):

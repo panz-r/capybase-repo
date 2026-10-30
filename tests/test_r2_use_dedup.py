@@ -330,3 +330,19 @@ def test_rr15_39_multiline_attribute_drops_with_its_duplicate():
     assert _dedup_rust_use_statements(
         '#[cfg(a)]\n#[cfg(\n    b\n)]\nuse x::Y;\n\n'
         '#[cfg(a)]\n#[cfg(\n    b\n)]\nuse x::Y;\n') is not None
+
+
+def test_review_block_comment_tail_does_not_hide_duplicates():
+    """Review pass over RR15-39: the terminator strip handled // only —
+    a trailing /* ... */ block comment kept the swallow alive and hid
+    the next statement's duplicate pair from dedup exactly like the
+    line-comment victim (probe pre-extension: None). Both comment
+    forms strip now; multi-line use groups are untouched."""
+    from capybase.verification import _dedup_rust_use_statements
+
+    t = "use a::B; /* shared */\nuse a::D;\nuse a::D;\n"
+    assert _dedup_rust_use_statements(t) == "use a::B; /* shared */\nuse a::D;\n"
+    # multi-line group spanning a /* inside braces still parses as one stmt
+    t2 = "use a::{\n    B, /* keep */\n};\nuse a::{B};\n"
+    r2 = _dedup_rust_use_statements(t2)
+    assert r2 is None or "use a::{" in r2  # no corruption either way

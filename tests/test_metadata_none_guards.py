@@ -39,7 +39,8 @@ def test_rr15_44_all_metadata_reads_are_guarded():
     the diff3_refined reads x2, the conflict_features reads, the
     AstPreservationValidator fingerprint, the engine's own read)."""
     from pathlib import Path
-    src = Path("src/capybase/verification.py").read_text()
+    _repo = Path(__file__).resolve().parent.parent
+    src = (_repo / "src" / "capybase" / "verification.py").read_text()
     for i, line in enumerate(src.splitlines(), 1):
         st = line.strip()
         if "structural_metadata" in st and ".get(" in st:
