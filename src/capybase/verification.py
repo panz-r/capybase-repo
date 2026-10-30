@@ -5578,6 +5578,11 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess:
         tf.write(source)
         tmp_path = tf.name
     try:
+        # RR7-38 disposition: deliberately NO timeout — S30-240's
+        # documented doctrine (see _ccs_compile_flags) that syntax
+        # compiles stay unbounded because heavy inputs legitimately
+        # exceed any fixed cap; the eval harness's outer case timeout
+        # is the wedge backstop.
         return subprocess.run(
             ["python3", "-m", "py_compile", tmp_path],
             capture_output=True,
@@ -6026,6 +6031,10 @@ def _rustc_metadata_compile(
     # access to the output dir; a throwaway path in the same tempdir is safe).
     out_path = tmp_path + ".rmeta"
     try:
+        # RR7-38 disposition: deliberately NO timeout — S30-240's
+        # documented doctrine (see _ccs_compile_flags): heavy macro
+        # expansion legitimately exceeds any fixed cap; the eval
+        # harness's outer case timeout is the wedge backstop.
         proc = subprocess.run(
             [
                 rustc_path,
