@@ -114,9 +114,16 @@ class TestParseUseLeaves:
         assert leaves[0].kind == "rename"
         assert leaves[0].alias == "_"
 
-    def test_glob_returns_none(self):
-        # Globs are interaction risks; the parser refuses to classify them.
-        assert parse_use_leaves("use foo::*;") is None
+    def test_glob_parses_as_glob_leaf(self):
+        # RR15-31: globs PARSE (kind="glob") — the old parser left the
+        # trailing "::" and rejected every glob form; the CODEC still
+        # declines glob leaves by policy (contains_glob), but with an
+        # honest certificate instead of "unparseable use tree".
+        leaves = parse_use_leaves("use foo::*;")
+        assert leaves is not None
+        assert leaves[0].kind == "glob"
+        assert leaves[0].path == ("foo",)
+        assert leaves[0].raw_path_text == "foo::*"
 
     def test_pub_visibility(self):
         leaves = parse_use_leaves("pub use foo::Client;")
@@ -664,15 +671,34 @@ def test_rr_n65_rename_leaf_parses_with_its_binding():
         ("std", "io", "Result"), "IoResult", "rename", "IoResult")
 
 
-def test_rr_n65_no_glob_form_parses():
-    """The parse model today: every glob-bearing line is unparseable —
-    glob leaves never reach the codec through the obligation flow
-    (registered observation; the renderers keep glob branches so the
-    shared tail law stays model-complete)."""
-    for line in ("use std::collections::hash_map::*;",
-                 "use std::*;",
-                 "use std::collections::{hash_map::*};"):
-        assert parse_use_leaves(line) is None, line
+def test_rr15_31_glob_forms_parse():
+    """RR15-31 supersedes RR-N-65's registered observation ("every
+    glob-bearing line is unparseable"): the glob tail now strips its
+    trailing separator, every glob form parses as a kind="glob" leaf
+    (top-level, star-only, group-embedded — with correctly joined
+    raw_path_text), and the CODEC's own glob decline (the deliberate
+    interaction-risk policy) is reachable with its contains_glob
+    precondition instead of STATUS_AMBIGUOUS "unparseable use tree"."""
+    top = parse_use_leaves("use std::collections::hash_map::*;")
+    assert top and top[0].kind == "glob" \
+        and top[0].path == ("std", "collections", "hash_map") \
+        and top[0].raw_path_text == "std::collections::hash_map::*"
+    star = parse_use_leaves("use std::*;")
+    assert star and star[0].kind == "glob" and star[0].path == ("std",)
+    grp = parse_use_leaves("use std::collections::{hash_map::*};")
+    assert grp and grp[0].kind == "glob" \
+        and grp[0].path == ("std", "collections", "hash_map") \
+        and grp[0].raw_path_text == "std::collections::hash_map::*"
+    # a glob BEFORE the tail is a different, still-refused shape
+    assert parse_use_leaves("use crate::mod::*::sub;") is None
+    # the codec declines globs BY POLICY, certificate-honest
+    from types import SimpleNamespace as NS
+    from capybase.import_union import propose_import_union
+    ob = NS(line="use std::io::*;", operation="added",
+            status="MISSING", exclusive=False)
+    r = propose_import_union("use std::fmt;\nfn main() {}\n", [ob])
+    assert r.status == "NOT_APPLICABLE"  # the policy decline
+    assert r.text == "use std::fmt;\nfn main() {}\n"  # untouched
 
 
 def test_rr_n65_rename_obligation_keeps_its_alias():

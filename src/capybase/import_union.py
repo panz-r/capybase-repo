@@ -261,7 +261,11 @@ def _parse_use_tree(
 
     # Glob: only at the very end of a path, not inside a rename.
     if body.endswith("*"):
-        path_segs = _path_segments(body[:-1])
+        # RR15-31: strip the trailing separator too — body[:-1] left
+        # "std::io::" whose empty final segment failed _path_segments,
+        # so EVERY glob form was unparseable and the codec read
+        # STATUS_AMBIGUOUS instead of its own contains_glob decline.
+        path_segs = _path_segments(body[:-1].rstrip(":"))
         if path_segs is None:
             return None
         full = prefix + tuple(path_segs)
@@ -269,7 +273,9 @@ def _parse_use_tree(
             return None
         return [ImportLeaf(
             path=full, binding="", visibility=vis, cfg=cfg,
-            kind="glob", raw_path_text=raw_prefix + "::".join(path_segs) + "::*",
+            kind="glob",
+            raw_path_text=(raw_prefix + ("::" if raw_prefix else "")
+                           + "::".join(path_segs) + "::*"),
         )]
 
     # Brace group: path::{...}
