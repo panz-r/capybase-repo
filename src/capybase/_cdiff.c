@@ -77,11 +77,19 @@ cdiff_char_ratio(PyObject *self, PyObject *args)
     }
     memset(prev, 0, sizeof(int) * (size_t)width);
 
+    /* RR15-02 follow-up (the perf pin): hoist kind/data once — the
+     * per-comparison PyUnicode_READ_CHAR re-derived them 2*n*m times
+     * and drove the pin's shape to 5.6s against its 5s budget. */
+    int kind_o = PyUnicode_KIND(outer_obj);
+    int kind_i = PyUnicode_KIND(inner_obj);
+    void *data_o = PyUnicode_DATA(outer_obj);
+    void *data_i = PyUnicode_DATA(inner_obj);
+
     for (Py_ssize_t i = n_outer - 1; i >= 0; i--) {
-        Py_UCS4 oc = PyUnicode_READ_CHAR(outer_obj, i);
+        Py_UCS4 oc = PyUnicode_READ(kind_o, data_o, i);
         curr[n_inner] = 0; /* base case: empty inner tail */
         for (Py_ssize_t j = n_inner - 1; j >= 0; j--) {
-            if (oc == PyUnicode_READ_CHAR(inner_obj, j)) {
+            if (oc == PyUnicode_READ(kind_i, data_i, j)) {
                 curr[j] = prev[j + 1] + 1;
             } else {
                 int down = prev[j];
