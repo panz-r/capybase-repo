@@ -724,3 +724,23 @@ def test_rr_f13_escalated_diagnostic_is_repair_feedback():
     assert len(rep.new_diagnostics) == 1
     assert rep.new_diagnostics[0].message == "unused variable 'x'"
     assert effective_severity(rep.new_diagnostics[0]) == "fatal"
+
+
+def test_rr3_07_columnless_diagnostics_keep_root_attribution():
+    """RR3-07 (HIGH, fails pre-fix): a mandatory column group demoted
+    `path:line: severity:` lines (older GCC, -fno-diagnostics-show-caret)
+    out of _GCC_DIAG_RE — the causal root attribution lost, the errors
+    derivative noise, repair loops stalled. The column is optional;
+    col=0 is the sentinel (the position suffixes are truthiness-guarded
+    and skip it)."""
+    from capybase.causal_validation import parse_gcc_diagnostics
+    d = parse_gcc_diagnostics(
+        "src/engine.c:142: error: unknown type name 'size_t'")
+    assert len(d) == 1
+    assert d[0].role == "root_cause"
+    assert d[0].line == 142 and d[0].col == 0
+    # the with-column shape unchanged
+    d2 = parse_gcc_diagnostics("src/engine.c:142:5: error: unknown type")
+    assert d2[0].col == 5 and d2[0].role == "root_cause"
+    # notes still never stand alone
+    assert parse_gcc_diagnostics("src/engine.c:142: note: detail") == []

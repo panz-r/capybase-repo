@@ -239,8 +239,12 @@ def parse_position_prefix(message: str) -> tuple[str | None, int | None, int | N
 # everything else becomes a generic whole-line diagnostic)
 # ---------------------------------------------------------------------------
 
+# RR3-07: the column group is OPTIONAL — older GCC and
+# -fno-diagnostics-show-caret emit `path:line: severity: ...`; a
+# mandatory column demoted those to derivative noise, losing causal
+# root attribution (col 0 = the no-column sentinel downstream).
 _GCC_DIAG_RE = re.compile(
-    r"^(?P<path>[^:\n<][^:\n]*?):(?P<line>\d+):(?P<col>\d+): "
+    r"^(?P<path>[^:\n<][^:\n]*?):(?P<line>\d+)(?::(?P<col>\d+))?: "
     r"(?P<sev>fatal error|error|warning|note): (?P<msg>.*)$")
 _RUSTC_HEAD_RE = re.compile(
     r"^(?P<sev>error|warning)(?:\[(?P<code>E\d+)\])?: (?P<msg>.*)$")
@@ -321,7 +325,8 @@ def parse_gcc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diagno
             tool="gcc", message=msg,
             symbol=_first_symbol(m.group("msg")),
             path=normalize_path(m.group("path"), roots),
-            line=int(m.group("line")), col=int(m.group("col")),
+            line=int(m.group("line")),
+            col=int(m.group("col") or 0),
             severity="error" if m.group("sev") == "fatal error" or
             m.group("sev") == "error" else "warning",
             role=ROLE_ROOT))
