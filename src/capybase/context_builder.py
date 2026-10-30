@@ -527,7 +527,9 @@ class ResolveContextBuilder:
         # (def/impl) it is merging inside — sharper than an arbitrary text
         # slice that may truncate mid-function. The line window remains the
         # fallback when the node is absent or too large.
-        meta = unit.structural_metadata
+        # RR15-32: the model normalizes None -> {} (RR15-16) but
+        # plain attribute assignment skips validation — tolerate None.
+        meta = unit.structural_metadata or {}
         if meta.get("enclosing_node_type"):
             structural_view["enclosing_node_type"] = meta["enclosing_node_type"]
             if meta.get("enclosing_node_signature"):
@@ -723,7 +725,8 @@ class ResolveContextBuilder:
         """
         if not self.commit_intent_enabled or self.history_service is None:
             return ""
-        oid = unit.structural_metadata.get("replayed_commit_oid") or ""
+        oid = (unit.structural_metadata or {}).get(
+            "replayed_commit_oid") or ""
         if not oid:
             return ""
         parent = ""
@@ -823,7 +826,7 @@ def _sanitize_subject(subject: str, max_len: int = 80) -> str:
 
 def _sibling_spans(unit: ConflictUnit) -> list[tuple[int, int]]:
     """The marker spans of the *other* conflict units in this file, if any."""
-    raw = unit.structural_metadata.get("sibling_units")
+    raw = (unit.structural_metadata or {}).get("sibling_units")
     if not raw:
         return []
     out: list[tuple[int, int]] = []
@@ -924,7 +927,8 @@ def _enclosing_name(unit: ConflictUnit) -> str | None:
     with conflict_extractor._entity_name_from_signature so the two cannot drift).
     """
     from capybase.adapters.structural import declaration_name
-    sig = unit.structural_metadata.get("enclosing_node_signature") or unit.enclosing_symbol
+    sig = ((unit.structural_metadata or {}).get(
+        "enclosing_node_signature") or unit.enclosing_symbol)
     return declaration_name(sig)
 
 
@@ -1042,13 +1046,27 @@ def _is_context_comment(stripped: str, language: str | None) -> bool:
     return stripped.startswith(adapter_for(language).comment_line_prefixes)
 
 
-def _extract_existing_imports(text: str) -> list[str]:
-    """Extract existing ``use`` / ``pub use`` lines from the full file text.
+# RR15-32: import-line openers for every language the adapters serve.
+# Matched on the STRIPPED line, so a comment marker ("//", "#") leads the
+# line and excludes it — only bare import statements match. Go's block
+# form (quoted paths inside parens) has no bare opener and is not
+# matched; its single-line ``import "pkg"`` form is.
+_IMPORT_OPENERS = (
+    "use ", "pub use ", "pub(crate) use ",   # Rust
+    "import ", "from ",                      # Python / Go / TS / Java
+    "#include",                              # C / C++
+)
 
-    Returns a deduplicated list of import lines (stripped), limited to 30
-    entries to avoid bloating the context. These are shown to the model so it
-    doesn't add a duplicate import that already exists outside the conflict
-    hunk — the #1 cause of whole-file cargo-check failures.
+
+def _extract_existing_imports(text: str) -> list[str]:
+    """Extract existing import lines from the full file text, polyglot.
+
+    Covers Rust ``use``, Python ``import``/``from``, C/C++ ``#include``,
+    and the Go/TS/Java single-line ``import`` forms. Returns a
+    deduplicated list of import lines (stripped), limited to 30 entries
+    to avoid bloating the context. These are shown to the model so it
+    doesn't add a duplicate import that already exists outside the
+    conflict hunk — the #1 cause of whole-file compile failures.
     """
     if not text:
         return []
@@ -1058,8 +1076,7 @@ def _extract_existing_imports(text: str) -> list[str]:
         s = line.strip()
         if not s:
             continue
-        # Rust use statements
-        if s.startswith("use ") or s.startswith("pub use ") or s.startswith("pub(crate) use "):
+        if s.startswith(_IMPORT_OPENERS):
             if s not in seen:
                 seen.add(s)
                 imports.append(s)
