@@ -76,7 +76,13 @@ class TestProvenance(Enum):
 #: use :func:`is_executable_test_script`.
 def _is_test_path(path: str) -> bool:
     name = PurePosixPath(path).name
-    if name.startswith("test_") or name.endswith("_test.py"):
+    # RR14-22: the polyglot _test suffix family — Go's convention
+    # (_test.go, in-package beside the source, never under tests/)
+    # left every Go repo with ZERO discovered tests.
+    _TEST_SUFFIXES = ("_test.py", "_test.go", "_test.rs", "_test.cpp",
+                      "_test.cc", "_test.c", "_test.ts", "_test.js")
+    if name.startswith("test_") or any(
+            name.endswith(ext) for ext in _TEST_SUFFIXES):
         return True
     return "tests/" in path or path.startswith("tests/")
 

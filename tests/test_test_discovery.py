@@ -224,3 +224,24 @@ def test_rr_n56_shared_test_path_predicate_stays_broad():
     assert _is_test_path("tests/Makefile") is True
     assert _is_test_path("tests/data.json") is True
     assert _is_test_path("tests/fixtures/sample.json") is True
+
+
+def test_rr14_22_polyglot_test_suffixes_discovered():
+    """RR14-22 (fails pre-fix): _is_test_path hardcoded the PYTHON
+    suffixes — Go's convention (_test.go, in-package beside the
+    source, never under tests/) meant discover_tests found ZERO tests
+    across every Go rebase (no provenance, no semantic assurance).
+    The full _test suffix family matches; the executable-probe
+    sibling keeps its .py-only RUNNABILITY law."""
+    from capybase.test_discovery import _is_test_path
+    from capybase.test_discovery import is_executable_test_script
+    for p in ("pkg/api/client_test.go", "a_test.rs", "a_test.cpp",
+              "a_test.cc", "a_test.c", "a_test.ts", "a_test.js",
+              "x_test.py"):
+        assert _is_test_path(p), p
+    # controls: source files stay out; the old shapes still match
+    assert not _is_test_path("src/main.rs")
+    assert not _is_test_path("pkg/api/client.go")
+    assert _is_test_path("test_x.py") and _is_test_path("tests/a.py")
+    # the executable probe remains .py-only (the RR-N-56 runnability law)
+    assert not is_executable_test_script("client_test.go")
