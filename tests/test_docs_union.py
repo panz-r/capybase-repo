@@ -95,3 +95,37 @@ def test_path_gate_extensionless_changelog():
     assert is_changelog_path("doc/whats_new/v0.20.rst")
     assert not is_changelog_path("src/main.rs")
     assert not is_changelog_path("changelog_parser.py")  # word + extension
+
+
+def test_rr11_49_runs_ride_blanks_and_structure():
+    """RR11-49 (fails pre-fix): per-line placement dropped every blank
+    separator (the last bullet jammed against the next heading —
+    invalid RST), skipped structural lines whose normalized text
+    matched an existing line (an RST underline, a ### Fixed subheading,
+    a closing fence), and misanchored entries into the WRONG section
+    when a subheading normalized equal under two sections. Additions
+    place as CONTIGUOUS RUNS (blanks and structure ride whole); an
+    anchor ambiguous in the replayed file is skipped in the walk and
+    transparent in the extension; lines already in the output (the
+    shared section heading) ride out of the block."""
+    from capybase.docs_union import propose_docs_union
+    base = "# Changelog\n\n## [1.0] - old\n- first entry\n"
+    cur = ("# Changelog\n\n## [1.1] - new\n- cur adds this\n\n"
+           "## [1.0] - old\n- first entry\n")
+    rep = ("# Changelog\n\n## [1.1] - new\n- rep adds that\n\n"
+           "## [1.0] - old\n- first entry\n")
+    out = propose_docs_union("CHANGELOG.md", base, cur, rep).text
+    # the replayed entry sits in the SAME section, blank-separated from
+    # the next heading (pre-fix: jammed, and per-line)
+    assert "- rep adds that" in out
+    assert "\n- rep adds that\n\n## [1.0]" in out.replace("\n\n\n", "\n\n")
+    assert out.count("## [1.1]") == 1     # one section, not two headings
+    # the misanchor victim: the subheading exists under BOTH sections
+    base2 = "# Changelog\n\n## [1.0] - old\n### Fixed\n- first fix\n"
+    cur2 = ("# Changelog\n\n## [1.1] - new\n### Fixed\n- cur fix\n\n"
+            "## [1.0] - old\n### Fixed\n- first fix\n")
+    rep2 = ("# Changelog\n\n## [1.1] - new\n### Fixed\n- rep fix\n\n"
+            "## [1.0] - old\n### Fixed\n- first fix\n")
+    out2 = propose_docs_union("CHANGELOG.md", base2, cur2, rep2).text
+    assert out2.index("- cur fix") < out2.index("- rep fix") < \
+        out2.index("## [1.0]"), out2   # inside 1.1, before 1.0

@@ -147,37 +147,90 @@ def propose_docs_union(
     if not cur_adds or not rep_adds:
         return DocsUnionResult(None, "one-sided additions (source portfolio's job)")
 
+    # RR11-49: additions place as CONTIGUOUS RUNS, never as isolated
+    # lines — the per-line loop dropped every blank separator (jamming
+    # the last bullet against the next heading) and skipped structural
+    # lines (an RST underline of the same length, a `### Fixed`
+    # subheading, a closing fence) whose NORMALIZED text matched an
+    # existing line. A run is the added lines plus the blanks and
+    # structural lines interleaved among them; it rides whole, placed
+    # at its FIRST entry's anchor. An ANCHOR whose normalized text
+    # appears more than once in the replayed file is ambiguous (the
+    # duplicated `### Fixed` under two sections misanchored an entry
+    # into the WRONG section) — the walk continues to an unambiguous
+    # one. A run whose every ENTRY line is already present is the true
+    # duplicate (structural lines never decide duplication).
+    from collections import Counter
+    rep_norm_count = Counter(n for n in rep_norm if n)
+    added_idx = [i for i, l in enumerate(rep_lines)
+                 if rep_norm[i] and rep_norm[i] not in base_set]
+    runs: list[list[int]] = []
+    for i in added_idx:
+        if runs and runs[-1][-1] >= i - 1:
+            runs[-1].append(i)
+        else:
+            runs.append([i])
+    # widen each run over interleaved blanks and adjacent structural
+    # lines (an underline/fence directly above/below an added line)
+    widened: list[list[int]] = []
+    for run in runs:
+        lo, hi = run[0], run[-1]
+        while lo - 1 >= 0 and not rep_norm[lo - 1]:
+            lo -= 1
+        while hi + 1 < len(rep_lines) and not rep_norm[hi + 1]:
+            hi += 1
+        widened.append(list(range(lo, hi + 1)))
+
     out = list(cur_lines)
     out_norm = [_norm(l) for l in out]
     inserted = skipped_dup = 0
-    for pos, add in rep_adds:
-        add_n = rep_norm[pos]
-        if add_n in out_norm:
+    for run in widened:
+        raw_block = [rep_lines[i] for i in run]
+        entry_norms = [
+            rep_norm[i] for i in run
+            if rep_norm[i] and rep_norm[i] not in base_set
+            and _ENTRY_LINE.match(rep_lines[i])]
+        if not entry_norms:
+            continue            # structural-only run — nothing to place
+        if all(n in out_norm for n in entry_norms):
             skipped_dup += 1
-            continue
-        # Anchor: nearest preceding BASE line in the replayed file.
+            continue            # every entry already present
+        # lines already present in the output ride OUT of the block
+        # (both sides added the same section heading — one section,
+        # not two); blanks always ride; a block-leading blank drops
+        # when the output already ends in one (no doubled separators).
+        block = [l for l in raw_block
+                 if not _norm(l) or _norm(l) not in out_norm]
+        while (block and not _norm(block[0])
+               and out and not _norm(out[-1])):
+            block.pop(0)
+        # Anchor: nearest preceding UNAMBIGUOUS base line in rep.
         anchor = None
-        for j in range(pos - 1, -1, -1):
-            if rep_norm[j] and rep_norm[j] in base_set:
-                anchor = rep_norm[j]
+        for j in range(run[0] - 1, -1, -1):
+            _n = rep_norm[j]
+            if _n and _n in base_set and rep_norm_count[_n] == 1:
+                anchor = _n
                 break
-        placed = False
         if anchor is not None and anchor in out_norm:
             # Insert after the LAST occurrence of the anchor, extended
             # past any contiguous non-base lines already following it
-            # (groups a side's entries under one anchor).
-            i = len(out_norm) - 1 - out_norm[::-1].index(anchor)
-            k = i + 1
-            while k < len(out_norm) and out_norm[k] not in base_set:
+            # (groups a side's entries under one anchor). A BASE line
+            # that is ambiguous in the replayed file (the `### Fixed`
+            # subheading under two sections) is TRANSPARENT here — it
+            # is this section's own furniture, not a boundary.
+            i2 = len(out_norm) - 1 - out_norm[::-1].index(anchor)
+            k = i2 + 1
+            while k < len(out_norm) and (
+                    out_norm[k] not in base_set
+                    or rep_norm_count.get(out_norm[k], 0) > 1):
                 k += 1
-            out.insert(k, add)
-            out_norm.insert(k, add_n)
-            placed = True
-        if not placed:
+            out[k:k] = block
+            out_norm[k:k] = [_norm(l) for l in block]
+        else:
             # No anchor in the output (a brand-new section): append.
-            out.append(add)
-            out_norm.append(add_n)
-        inserted += 1
+            out.extend(block)
+            out_norm.extend(_norm(l) for l in block)
+        inserted += len(block)
 
     return DocsUnionResult(
         "\n".join(out) + ("\n" if current.endswith("\n") else ""),
