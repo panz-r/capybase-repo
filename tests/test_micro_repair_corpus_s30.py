@@ -181,17 +181,19 @@ def _freeze_flight(tmp_path, *, tamper=None, drop_debug=False,
         {"event_type": "unit_variant_freeze_declined", "path": "a.py",
          "unit_id": "a.py:1:0",
          "payload": {"family": "closer",
-                     # the rung's true accounting: 0-based lines, the
-                     # candidate's trailing newline extending the
-                     # splice region (the S30-16 lesson — [2,3] not
-                     # [2,2])
-                     "changed_lines": tamper or [6],
-                     "region": [2, 3]}},
+                     # the rung's true accounting under the RR4-16
+                     # context law: the candidate's trailing newline
+                     # renders NO artifact line — the region is exactly
+                     # the resolved lines ([2,2], no S30-16-era [2,3]
+                     # inflation) and the defect line keeps its true
+                     # index (no artifact shift)
+                     "changed_lines": tamper or [5],
+                     "region": [2, 2]}},
         {"event_type": "unit_variant_freeze_declined", "path": "a.py",
          "unit_id": "a.py:1:0",
          "payload": {"family": "closer",
-                     "changed_lines": tamper or [6],
-                     "region": [2, 3]}},
+                     "changed_lines": tamper or [5],
+                     "region": [2, 2]}},
     ]
     if single_record:
         # keep the validation + exactly ONE freeze decline (drop the
@@ -223,7 +225,7 @@ def test_replay_reproduces_the_recorded_freeze_decline(tmp_path):
     sd = tmp_path / "synthetic-freeze" / "s1"
     r = _m.replay_entry(entries[0], sd)
     assert r["verdict"] == "reproduced", r
-    _expect = [{"changed_lines": [6], "region": [2, 3]}] * 2
+    _expect = [{"changed_lines": [5], "region": [2, 2]}] * 2
     assert r["observed"] == _expect
     assert r["recorded"] == r["observed"]
 
@@ -238,9 +240,9 @@ def test_replay_detects_divergence(tmp_path):
                         tmp_path / "synthetic-freeze" / "s1")
     assert r["verdict"] == "diverged"
     assert r["recorded"] == [{"changed_lines": [9],
-                              "region": [2, 3]}] * 2
-    assert r["observed"] == [{"changed_lines": [6],
-                              "region": [2, 3]}] * 2
+                              "region": [2, 2]}] * 2
+    assert r["observed"] == [{"changed_lines": [5],
+                              "region": [2, 2]}] * 2
 
 
 def test_replay_count_drift_diverges(tmp_path):
@@ -502,15 +504,16 @@ def _padded_freeze_flight(tmp_path):
              "opening parenthesis '[' (at line 46)"]}},
         {"event_type": "unit_variant_freeze_declined", "path": "a.py",
          "unit_id": "a.py:1:0",
-         # the rung's true accounting (derived by running it): the
-         # defect line 44 (')' closing while '[' pends), the region
-         # [41, 42] for the span [41, 43]
-         "payload": {"family": "closer", "changed_lines": [44],
-                     "region": [41, 42]}},
+         # the rung's true accounting under the RR4-16 context law
+         # (derived by running it): no artifact line — the 3-line span
+         # collapses to ONE rendered line, the defect (')' closing
+         # while '[' pends, 0-based 45) lands at 43, region [41, 41]
+         "payload": {"family": "closer", "changed_lines": [43],
+                     "region": [41, 41]}},
         {"event_type": "unit_variant_freeze_declined", "path": "a.py",
          "unit_id": "a.py:1:0",
-         "payload": {"family": "closer", "changed_lines": [44],
-                     "region": [41, 42]}},
+         "payload": {"family": "closer", "changed_lines": [43],
+                     "region": [41, 41]}},
     ]
     root = _session(
         tmp_path, "synthetic-pad", "s1", events,

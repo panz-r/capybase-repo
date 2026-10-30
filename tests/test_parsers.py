@@ -651,3 +651,58 @@ def test_rr_f16_parse_replacements_accepts_think_wrapped_answer():
     resp = ('<think>the right merge keeps region 2 as base</think>\n'
             '{"regions": [{"id": 2, "replacement": "x = 1"}]}')
     assert MergeContextBuilder.parse_replacements(resp) == {2: "x = 1"}
+
+
+def test_rr4_15_preprocessor_noop_on_valid_json():
+    """RR4-15 DISPOSITION FREEZE (FALSE): the pre-processor cannot corrupt
+    syntactically valid model JSON. The law: a bare " inside a match's
+    inner group implies the input was ALREADY invalid JSON (valid string
+    values carry " only escaped, and the protection restores those
+    verbatim) — so every substitution on valid input reproduces its
+    matched span byte-identically. The report's exact hazard shape —
+    an escaped quote directly FOLLOWED BY a comma (where the regex's
+    early close fires inside \\",") — is the tightest witness."""
+    from capybase.adapters.parsers import _escape_code_quotes
+    import json as _json
+    doc = _json.dumps(
+        {"resolved_text": 'printf("hello", world);', "reason": "r", "n": 1}
+    )
+    assert '\\"hello\\",' in doc  # the hazard shape is really in there
+    assert _escape_code_quotes(doc) == doc
+    data, warns = parse_resolution_json(doc)
+    assert data["resolved_text"] == 'printf("hello", world);'
+    assert warns == []  # strict fast path — no salvage ever needed
+
+
+def test_rr4_15_no_truncation_repair_salvages():
+    """RR4-15's other leg — "truncating the JSON string" — is also false:
+    re.sub re-emits every matched span and leaves unmatched text alone,
+    so nothing is ever LOST (the report's own case GROWS by one escape
+    byte). Already-invalid payloads fall to the repair tier and the full
+    content survives end-to-end."""
+    from capybase.adapters.parsers import _escape_code_quotes
+    raw = '{"code": "printf("hello", world);", "n": 1}'
+    out = _escape_code_quotes(raw)
+    assert len(out) >= len(raw)            # nothing dropped
+    assert raw[20:] in out                 # the tail is verbatim
+    data, _ = parse_resolution_json(raw)
+    assert data.get("code") == 'printf("hello", world);'
+
+
+def test_rr4_16_single_span_context_law():
+    """RR4-16: splice_resolution is the single-span sibling of RR3-14's
+    context law. A trailing-newline resolution spliced MID-file rendered a
+    spurious blank (the trailing-"" artifact); a TAIL span's newline is
+    the file terminator and must survive; a genuinely blank final line
+    above the artifact survives (pop exactly one, never rstrip)."""
+    from capybase.adapters.parsers import splice_resolution
+    # victim, mid-file: the blank is gone
+    assert splice_resolution("l1\nMARK\nl3\n", (1, 1), "a\nb\n") == "l1\na\nb\nl3\n"
+    # victim, tail span before the terminator line: exactly one terminator
+    assert splice_resolution("l1\nMARK\nl3\n", (2, 2), "x\n") == "l1\nMARK\nx\n"
+    # control, span through the terminator: the text's own terminator lives
+    assert splice_resolution("l1\nMARK\n", (1, 2), "fixed\n") == "l1\nfixed\n"
+    # control, no trailing newline: unchanged
+    assert splice_resolution("l1\nMARK\nl3\n", (1, 1), "a\nb") == "l1\na\nb\nl3\n"
+    # blank FINAL line above the artifact survives (pop one only)
+    assert splice_resolution("l1\nMARK\nl3\n", (1, 1), "a\n\n") == "l1\na\n\nl3\n"

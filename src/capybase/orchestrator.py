@@ -16233,7 +16233,10 @@ class Orchestrator:
         special authority. Returns the candidate or None.
         """
         import re as _re_uv
-        from capybase.adapters.parsers import splice_resolution as _sr_uv
+        from capybase.adapters.parsers import (
+            splice_resolution as _sr_uv,
+            _resolved_splice_lines as _rsl_uv,
+        )
         from capybase.verification import _blank_markers
 
         msgs = "\n".join(
@@ -16246,7 +16249,17 @@ class Orchestrator:
                 _sr_uv(unit.original_worktree_text, unit.marker_span, text),
                 unit.language)
             _region_start = unit.marker_span[0]
-            _region_len = len(text.split("\n")) if text else 0
+            # RR4-16 alignment: the region is the lines the splice
+            # ACTUALLY renders — through the same shared helper the
+            # splice uses, never the raw split count (the artifact
+            # trailing-"" used to inflate the region past the splice's
+            # real footprint, swallowing the original's next line into
+            # the freeze's inside). `followed` is the splice's own
+            # predicate: original lines exist past the span's end.
+            _region_len = len(_rsl_uv(
+                text,
+                followed=unit.marker_span[1] + 1 < len(
+                    unit.original_worktree_text.split("\n"))))
             _region_end = _region_start + _region_len - 1
         else:
             spliced = _blank_markers(text, unit.language)

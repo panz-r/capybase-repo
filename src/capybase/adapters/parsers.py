@@ -267,6 +267,24 @@ def contains_markers(text: str) -> bool:
     return False
 
 
+def _resolved_splice_lines(text: str, *, followed: bool) -> list[str]:
+    """RR-F-07 + the RR3-14/RR4-16 CONTEXT law, in ONE place: the line
+    elements a resolution renders when spliced. Empty text -> ``[]`` (a
+    whole-block delete occupies zero lines). The trailing-``""`` split
+    element is the join model's file TERMINATOR — rendered as a line
+    only when original lines FOLLOW the span (``followed``); when the
+    span is the tail it IS the POSIX terminator and joins invisibly.
+    Never splitlines(): its wider boundary class splits \x0c/\x0b/
+    \u2028 inside literals (the RR3-12 review's catch).
+    """
+    if not text:
+        return []
+    part = text.split("\n")
+    if part[-1] == "" and followed:
+        part.pop()
+    return part
+
+
 def splice_resolution(
     worktree_text: str, marker_span: tuple[int, int], resolved_text: str
 ) -> str:
@@ -281,9 +299,11 @@ def splice_resolution(
         raise ValueError(
             f"marker_span {marker_span} out of range for {len(lines)} lines"
         )
-    # Preserve whether the original block included a trailing newline by
-    # joining resolved text lines into the same list shape.
-    resolved_lines = resolved_text.split("\n") if resolved_text != "" else []
+    # RR-F-07 (zero lines for a delete) + the RR4-16/RR3-14 context law,
+    # through the ONE shared helper so the splice and every downstream
+    # line-count consumer (the variant freeze's region) cannot drift.
+    resolved_lines = _resolved_splice_lines(
+        resolved_text, followed=end + 1 < len(lines))
     new_lines = lines[:start] + resolved_lines + lines[end + 1 :]
     return "\n".join(new_lines)
 
@@ -335,23 +355,9 @@ def splice_all_resolutions(
     cursor = 0  # next raw line index to copy (inclusive)
     for start, end, text in spans:
         out.extend(lines[cursor:start])
-        # RR-F-07: an EMPTY resolution (a whole-block delete) occupies
-        # ZERO lines — appending "" would insert a spurious blank line
-        # where the block was (splice_resolution's own `[]` convention).
-        # RR3-14, CONTEXT-DEPENDENT: a trailing "" split element is the
-        # JOIN-MODEL'S FILE TERMINATOR, not always an artifact. When
-        # original lines FOLLOW the span, keeping it renders a spurious
-        # blank between block and successor — pop it (the RR3-12 law:
-        # split on "\n", never splitlines' wider boundary class). When
-        # the span is the TAIL (no original line follows), the element
-        # IS the file's POSIX terminator (whole-file candidates carry
-        # "text\n" and the gate judges exactly that — the terminal-beam
-        # contract); keeping it is load-bearing.
-        if text:
-            part = text.split("\n")
-            if (part and part[-1] == "" and end + 1 < n):
-                part.pop()
-            out.extend(part)
+        # RR-F-07 (zero lines for a delete) + the RR3-14 context law,
+        # through the ONE shared helper (see splice_resolution).
+        out.extend(_resolved_splice_lines(text, followed=end + 1 < n))
         cursor = end + 1
     out.extend(lines[cursor:])
     return "\n".join(out)

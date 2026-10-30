@@ -136,10 +136,12 @@ def test_freeze_declines_out_of_region_repairs():
     declines = [e.payload for e in orch.journal.read_events()
                 if e.event_type == "unit_variant_freeze_declined"]
     assert declines, "the out-of-region repair must be journaled"
-    # the candidate's trailing newline contributes an empty line to the
-    # region ([2, 3]); the mismatch line (idx 4) falls OUTSIDE it.
-    assert declines[0]["region"] == [2, 3]
-    assert declines[0]["changed_lines"] == [4]
+    # RR4-16 geometry: the splice no longer renders the trailing
+    # newline as an artifact line — the region is exactly the lines the
+    # resolution occupies ([2, 2]) and the mismatch line is the
+    # original's own ')' at its true index (idx 3), OUTSIDE it.
+    assert declines[0]["region"] == [2, 2]
+    assert declines[0]["changed_lines"] == [3]
 
 
 def test_stale_pending_slot_does_not_block_later_units(conflicted_repo):
