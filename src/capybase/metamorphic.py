@@ -57,10 +57,15 @@ SOURCES = ("test", "assertion", "branch_example", "api_evolution",
            "structural_contract")
 
 #: the result kinds that count as a real behavior (not an
-#: error, not the unknown sentinel)
+#: error, not the unknown sentinel, and NOT a timeout — RR15-51: a
+#: timed-out probe observes nothing; two empty observations are two
+#: identical NON-observations, and 'two identical failures are not
+#: evidence — all read ABSENT' is this module's own law. With TIMEOUT
+#: counted as behavior, two hangs compared ''=='' and manufactured a
+#: binding HELD obligation that flagged every HEALTHY candidate as a
+#: violation.)
 _BEHAVIOR_KINDS = frozenset({
     ResultKind.VALUE, ResultKind.OUTPUT, ResultKind.STATE_DELTA,
-    ResultKind.TIMEOUT,
 })
 _ERROR_KINDS = frozenset({
     ResultKind.EXCEPTION, ResultKind.EXIT_STATUS,

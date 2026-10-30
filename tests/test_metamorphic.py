@@ -49,8 +49,13 @@ def test_status_table():
     """The honest untestable rule: equality of two behaviors
     holds; a difference fails; UNKNOWN, one-sided errors (the
     surface on only one side), and double errors (two identical
-    failures are not evidence) all read ABSENT; a TIMEOUT is a
-    real behavior, not an absence."""
+    failures are not evidence) all read ABSENT. RR15-51: a TIMEOUT
+    is NOT a real behavior — a timed-out probe observes nothing, so
+    timeout pairs and timeout-vs-behavior pairs read ABSENT (the old
+    law counted TIMEOUT as behavior: two hangs compared ''=='' and
+    manufactured a binding HELD obligation that flagged every
+    HEALTHY candidate as a violation; a timeout-vs-output pair read
+    FAILED, judging a healthy side against a hang)."""
     assert relation_status(_obs("output", "A"),
                            _obs("output", "A")) == HELD
     assert relation_status(_obs("output", "A"),
@@ -61,10 +66,10 @@ def test_status_table():
                            _obs("exception", "X")) == ABSENT
     assert relation_status(_obs("unknown", "?"),
                            _obs("output", "A")) == ABSENT
+    assert relation_status(_obs("timeout", ""),
+                           _obs("timeout", "")) == ABSENT
     assert relation_status(_obs("timeout", "T"),
-                           _obs("timeout", "T")) == HELD
-    assert relation_status(_obs("timeout", "T"),
-                           _obs("output", "A")) == FAILED
+                           _obs("output", "A")) == ABSENT
 
 
 def test_ir_and_store():
