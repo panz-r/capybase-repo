@@ -720,9 +720,12 @@ def apply_use_line(whole: str, use_line: str) -> "str | None":
         return None
     lines = whole.split("\n")
     last_use = -1
+    depth = 0
     for i, ln in enumerate(lines):
-        if ln.lstrip().startswith("use ") and ln.rstrip().endswith(";"):
-            last_use = i
+        if (depth == 0 and ln.lstrip().startswith("use ")
+                and ln.rstrip().endswith(";")):
+            last_use = i   # RR12-55: never inside mod tests scope
+        depth += ln.count("{") - ln.count("}")
     if last_use >= 0:
         out = lines[:last_use + 1] + [use_line] + lines[last_use + 1:]
         return "\n".join(out)

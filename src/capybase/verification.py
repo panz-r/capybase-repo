@@ -4281,12 +4281,28 @@ def _try_inject_missing_member(whole: str, error_msg: str, sides):
     if decl is None:
         return None
     lines = whole.split("\n")
+    masked_all = _mask_strings_and_comments(whole, "cpp").split("\n")
     struct_idx = None
     for i, ln in enumerate(lines):
-        if _rm.search(
+        if not _rm.search(
                 rf"\b(struct|class)\s+{re.escape(short)}\b", ln):
-            struct_idx = i
-            break
+            continue
+        # RR12-55: skip FORWARD declarations — a `struct Foo;`
+        # terminated before any '{' is a declaration, not the
+        # definition; binding it walked past into the NEXT struct and
+        # injected Foo's member into the wrong type.
+        _fwd = False
+        for k in range(i, len(lines)):
+            mln = masked_all[k] if k < len(masked_all) else ""
+            if "{" in mln:
+                break
+            if mln.rstrip().endswith(";"):
+                _fwd = True
+                break
+        if _fwd:
+            continue
+        struct_idx = i
+        break
     if struct_idx is None:
         return None
     # the struct's closing brace: masked walk from the opening brace

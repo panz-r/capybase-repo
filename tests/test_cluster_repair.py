@@ -651,3 +651,34 @@ def test_rr_f28_coalesced_slice_diagnostic_still_matches():
         diagnostics=[diag])
     assert apps, "the D1-prefixed key must still find its diagnostic"
     assert "GetDefaultDatabase" in apps[0].new_text
+
+
+def test_rr12_55_scoped_insertion_sites():
+    """RR12-55 (fails pre-fix): three unscoped scans. (1) import_insert_at
+    matched the OPENING line of a multiline import — the insertion
+    landed INSIDE the unclosed paren/brace list; and a `use` inside
+    `#[cfg(test)] mod tests` moved it into the nested scope. (2)
+    apply_use_line's last-use scan had the same mod-tests blindness.
+    (3) _try_inject_missing_member bound a FORWARD declaration
+    (`struct Foo;`) and the brace walk continued into the NEXT struct —
+    Foo's member injected into the wrong type. Matches require top
+    level depth, multiline imports extend to their closing line, and
+    forward declarations are skipped for the definition."""
+    from capybase.families import import_insert_at
+    from capybase.verification import _try_inject_missing_member as F
+    lines = ("import os\nfrom typing import (\n    Any,\n    Optional,\n)\n"
+             "def f(): pass\n").split("\n")
+    assert import_insert_at(lines) == 5          # AFTER the closing paren
+    lines2 = ("use a::b;\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n").split("\n")
+    assert import_insert_at(lines2) == 1         # outside the mod
+    from capybase.member_lookup import apply_use_line
+    out = apply_use_line("use a::b;\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n",
+                         "use c::d;")
+    assert out.index("use c::d;") < out.index("mod tests")
+    # the forward declaration is skipped — Foo's member lands in FOO
+    whole = ("struct Foo;\nstruct Other {\n    int x;\n};\n"
+             "struct Foo {\n    int y;\n};\n")
+    inj = F(whole, "'struct Foo' has no member named 'bar'", ["void bar();"])
+    assert inj is not None
+    assert "int x;\n    void bar();" not in inj       # not into Other
+    assert "int y;\n    void bar();" in inj           # into Foo

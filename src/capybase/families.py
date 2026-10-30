@@ -91,9 +91,27 @@ def import_insert_at(lines: list[str]) -> int:
     the scan (S30-114b: inserting between an attribute and its item
     orphans it) — the insertion lands before it, never between."""
     insert_at = 0
+    # RR12-55: matches only at TOP-LEVEL brace depth (a `use` inside
+    # `#[cfg(test)] mod tests` is nested scope), and a MULTILINE
+    # import (`from typing import (` / `use x::{`) extends the match
+    # to its CLOSING line — the insertion lands after the block, never
+    # inside the unclosed delimiter list.
+    depth = 0
     for i, ln in enumerate(lines):
-        if re.match(r"^\s*(#include|import |use |from )", ln):
+        delta = ln.count("{") - ln.count("}")
+        if depth == 0 and re.match(
+                r"^\s*(#include|import |use |from )", ln):
             insert_at = i + 1
+            opens = (ln.count("(") - ln.count(")")
+                     + ln.count("{") - ln.count("}"))
+            j = i
+            while opens > 0 and j + 1 < len(lines):
+                j += 1
+                nxt = lines[j]
+                opens += (nxt.count("(") - nxt.count(")")
+                          + nxt.count("{") - nxt.count("}"))
+                insert_at = j + 1
+        depth += delta
     if insert_at > 0:
         return insert_at
     for i, ln in enumerate(lines):
