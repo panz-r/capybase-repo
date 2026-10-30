@@ -280,3 +280,53 @@ def test_rr14_18_interleaved_docs_ride_the_attribute_stack():
     cand2 = "#[derive(Clone)]\npub struct Config {\n}\n"
     m2 = merged(cand2, "#[derive(Debug)]\n", ctx2)
     assert m2.splitlines()[0] == "#[derive(Clone, Debug)]"
+
+
+def test_rr15_35_candidate_block_comment_declines_not_crashes():
+    """RR15-35: the CANDIDATE leg of RR13-15's law. The loose
+    change-accounting gate (_is_derive_attr, no end anchor) admits a
+    derive line with a trailing block comment; the STRICT codec regex
+    (end-anchored, // or # trailing only) rejects it — and
+    _try_union_one_attribute called .group(3) on that None
+    (AttributeError, live-probed pre-fix). The codec must DECLINE the
+    pair shape, not raise."""
+    from capybase.attribute_meta_union import _try_union_one_attribute
+
+    lines = ["#[derive(Debug)] /* flags */\n",
+             "struct Client {\n",
+             "}\n"]
+    context = "#[derive(Debug, Clone)] /* flags */\nstruct Client {\n}\n"
+    out = _try_union_one_attribute(lines, "#[derive(Clone)]\n", context, [])
+    assert out is None  # structured decline, no exception
+
+    # control: the plain shape (no trailing tokens) still unions
+    lines2 = ["#[derive(Debug)]\n", "struct Client {\n", "}\n"]
+    out2 = _try_union_one_attribute(lines2, "#[derive(Clone)]\n",
+                                    context, [])
+    assert out2 is not None
+    assert out2[0].strip() == "#[derive(Debug, Clone)]"
+
+
+def test_rr15_35_wire_outcome_stable():
+    """The engine already wrapped the AttributeError into a decline —
+    the wire outcome (NOT_APPLICABLE, text untouched) is frozen so the
+    fix is provably behavior-neutral at the boundary while removing
+    the exception-as-control-flow inside it."""
+    from capybase.change_accounting import BranchObligation, classify_channel
+    from capybase.attribute_meta_union import propose_attribute_meta_union
+
+    ob = BranchObligation(line="#[derive(Clone)]",
+                          channel=classify_channel("#[derive(Clone)]"),
+                          status="MISSING", side="replayed",
+                          operation="added", exclusive=False)
+    resolved = ("#[derive(Debug)] /* flags */\n"
+                "struct Client {\n"
+                "    x: u8,\n"
+                "}\n")
+    other = ("#[derive(Debug, Clone)] /* flags */\n"
+             "struct Client {\n"
+             "    x: u8,\n"
+             "}\n")
+    r = propose_attribute_meta_union(resolved, [ob], other_side_text=other)
+    assert r.status == "NOT_APPLICABLE"
+    assert r.text == resolved

@@ -276,6 +276,15 @@ def _try_union_one_attribute(
             return None  # all traits already present (anchored site)
         # Build merged list: candidate order + new appended.
         _dm = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
+        # RR15-35: the CANDIDATE leg of RR13-15's law — the loose
+        # change-accounting gate admits derive lines with trailing
+        # tokens (a block comment, any non-// syntax) that the strict
+        # codec regex end-anchor rejects; _dm is None for exactly the
+        # shapes _derive_site just accepted. Decline (the engine then
+        # declines the union) instead of raising AttributeError —
+        # which the engine catches as generic control flow.
+        if _dm is None:
+            return None
         merged = [t for t in _split_meta_items(_dm.group(3))]
         # Check for external derives → Tier-B risk flag.
         external = [t for t in new_traits if t not in _SAFE_BUILTIN_DERIVES]
