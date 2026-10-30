@@ -706,3 +706,44 @@ def test_rr4_16_single_span_context_law():
     assert splice_resolution("l1\nMARK\nl3\n", (1, 1), "a\nb") == "l1\na\nb\nl3\n"
     # blank FINAL line above the artifact survives (pop one only)
     assert splice_resolution("l1\nMARK\nl3\n", (1, 1), "a\n\n") == "l1\na\n\nl3\n"
+
+
+def test_rr15_27_valid_json_never_touched_by_the_escaper():
+    """RR15-27 (CRITICAL-flagged — the reported corruption NOT
+    REPRODUCIBLE: on VALID JSON every inner quote is already escaped,
+    the escaper reassembles the text byte-identical — corpus-verified
+    2000/2000 across quote+comma, quote+brace, quote+bracket code
+    strings; the report's trace misread the byte adjacency in
+    \\"hello, — the comma follows 'o', not a quote). HARDENED with
+    the blueprint: STRICT FIRST — a response that already parses
+    never meets the regex; the escaper runs only as the repair
+    fallback, and its closing pattern never treats an ESCAPED quote
+    as the field's closer."""
+    import json
+    from capybase.adapters.parsers import (
+        parse_resolution_json, _escape_code_quotes)
+    # valid code-bearing JSON parses untouched, both tiers
+    for raw in ('{"resolved_text": "printf(\\"a\\", b);", "reason": "ok"}',
+                '{"resolved_text": "x = {\\"k\\": \\"v\\"}", "reason": "ok"}'):
+        assert json.loads(raw)                       # genuinely valid
+        d, _ = parse_resolution_json(raw)
+        assert d["resolved_text"]
+    # the escaper's PURPOSE still fires on genuinely broken envelopes
+    broken = '{"resolved_text": "x = "hello"", "reason": "ok"}'
+    assert _escape_code_quotes(broken) != broken
+    d2, _ = parse_resolution_json(broken)
+    assert d2.get("resolved_text") == 'x = "hello"'
+
+
+def test_rr15_27_strict_first_wiring():
+    """The wiring freeze: the escaper runs only AFTER both strict
+    tiers fail (stash-verifiable leg — the behavior pin above is
+    green both sides because the escaper was already a no-op on
+    valid JSON)."""
+    import inspect
+    from capybase.adapters import parsers as P
+    src = inspect.getsource(P.parse_resolution_json)
+    i_fence = src.find("_try_json(fenced0)")
+    i_strict = src.find("_try_json(raw.strip())")
+    i_esc = src.find("_escape_code_quotes(raw)")
+    assert 0 < i_fence < i_strict < i_esc

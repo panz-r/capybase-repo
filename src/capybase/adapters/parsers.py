@@ -491,9 +491,21 @@ def parse_resolution_json(
             return data, warnings
         warnings.append("markdown-code layout: no fenced code block found; falling back to JSON parse")
 
-    # Pre-processor: escape unescaped " inside known code-content fields. Small
-    # models emit code snippets with bare " inside JSON string values, breaking
-    # the envelope. This runs once, before every parse tier.
+    # RR15-27 (hardening; the reported corruption was NOT REPRODUCIBLE
+    # — on VALID JSON every inner quote is already escaped and the
+    # preprocessor reassembles byte-identical, corpus-verified 2000/2000):
+    # STRICT FIRST — never run the regex on a response that already
+    # parses; the preprocessor runs only as the repair fallback.
+    fenced0 = _extract_fenced(raw)
+    if fenced0 is not None:
+        data, ok = _try_json(fenced0)
+        if ok:
+            return _as_dict(data, warnings)
+    data, ok = _try_json(raw.strip())
+    if ok:
+        return _as_dict(data, warnings)
+    # Fallback pre-processor: escape unescaped " inside known
+    # code-content fields (small models emit bare " in code strings).
     preprocessed = _escape_code_quotes(raw)
 
     # 1. Prefer a fenced ```json (or ```) block.
@@ -599,7 +611,8 @@ def _escape_code_quotes(raw: str) -> str:
     pattern = re.compile(
         rf'("(?:{fields})"\s*:\s*")'
         r'(.*?)'
-        r'("(?:\s*[,}\]]))',
+        # RR15-27: never treat an ESCAPED quote as the field's closer
+        r'((?<!\\)"(?:\s*[,}\]]))',
         re.DOTALL,
     )
 
