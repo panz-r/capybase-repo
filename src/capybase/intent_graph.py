@@ -173,11 +173,18 @@ def derive_candidate_transforms(intent_edges, obligations=()) \
     import re as _re
 
     for o in obligations or ():
-        preimage = "\n".join(getattr(o, "preimage", ()) or ())
+        # RR14-14: the REPLAYED content rides in postimage (empty
+        # preimage for insertions — the walk was blind to every
+        # newly added stale call); replacement is the uniform
+        # channel across states. Both sides are inspected.
+        post = getattr(o, "postimage", ()) or \
+            getattr(o, "replacement", ()) or ()
+        pre = getattr(o, "preimage", ()) or ()
+        content = "\n".join((*post, *pre))
         # the WORD-BOUNDARY doctrine (the S29-273 lesson): 'compute'
         # inside 'compute_fast' is not a use of the old form
         uses_old = any(
-            _re.search(rf"\b{_re.escape(old)}\b", preimage)
+            _re.search(rf"\b{_re.escape(old)}\b", content)
             for old in evolved)
         if not uses_old:
             continue    # the replayed content does not use any

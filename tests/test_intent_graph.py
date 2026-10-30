@@ -225,3 +225,45 @@ def test_ambiguity_is_a_list_never_a_collapse():
     assert "migrated call site x.py:7 uses 'baz'" \
         in by_new["baz"]
     assert "migrated call site x.py:7 uses 'bar'" in by_new["bar"]
+
+
+def test_rr14_14_insertions_carry_their_stale_calls_in_postimage():
+    """RR14-14 (fails pre-fix): the walk searched only `preimage` —
+    EMPTY for insertions — so a replayed commit adding a call to an
+    API the target evolved (`return compute(cfg, 10)` under a proven
+    compute -> compute_fast edge) derived ZERO candidate transforms
+    and materialized unadapted, breaking the CEGIS compile gauntlet.
+    The docstring said postimage all along; the code disagreed. Both
+    sides are inspected now (postimage/replacement first — the
+    replayed content — then preimage)."""
+    from capybase.intent_graph import (
+        IntentEdge, derive_candidate_transforms,
+        EDGE_EVOLVED_TO, EDGE_OBLIGATION_AFFECTS, EDGE_MODIFIED_BY)
+    from capybase.patch_map.partial import PatchObligation, ObligationState
+    edges = [
+        IntentEdge(EDGE_OBLIGATION_AFFECTS, "obligation:ob1",
+                   "change:c1", tier=1),
+        IntentEdge(EDGE_MODIFIED_BY, "change:c1", "symbol:compute", tier=1),
+        IntentEdge(EDGE_EVOLVED_TO, "symbol:compute", "symbol:compute_fast",
+                   tier=1, evidence=("ledger:1",)),
+    ]
+
+    def mk(pre, post):
+        return PatchObligation(
+            obligation_id="ob1", path="src/x.rs", operation="ADD",
+            source_span=(1, 1), target_span=(1, 1), preimage=pre,
+            postimage=post, state=ObligationState.TRANSPORTED)
+
+    # victim: the stale call lives in the (insertion's) postimage
+    got = derive_candidate_transforms(
+        edges, [mk((), ("    return compute(cfg, 10);",))])
+    assert [(t.old_symbol, t.new_symbol) for t in got] == \
+        [("compute", "compute_fast")]
+    # controls: the preimage shape; the word boundary; no old form
+    got2 = derive_candidate_transforms(edges, [mk(("    compute(cfg);",), ())])
+    assert [(t.old_symbol, t.new_symbol) for t in got2] == \
+        [("compute", "compute_fast")]
+    assert derive_candidate_transforms(
+        edges, [mk((), ("    compute_fast(cfg);",))]) == []
+    assert derive_candidate_transforms(
+        edges, [mk((), ("    other();",))]) == []
