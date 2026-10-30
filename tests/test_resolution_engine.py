@@ -433,3 +433,41 @@ def test_rr14_12_list_marker_span_does_not_crash_intent_cache():
         assert len(b._commit_intent_cache) == 1
     finally:
         H.nonconflicting_commit_hunks = orig
+
+
+def test_rr14_32_llm_candidates_reembed_in_refined_placement():
+    """RR14-32 (fails pre-fix): the LLM prompt carries the
+    diff3-NARROWED sides, but the candidate's resolved_text was
+    stored RAW — spliced over the FULL marker_span it dropped every
+    stripped common flank line (redis-0049's assembly line loss
+    class). The S30-161a re-embed contract existed only on the
+    deterministic path (structural_resolver's wrapper); the LLM seat
+    now wraps at candidate creation, mirroring the deterministic law
+    exactly (including the RR3-12 trailing-"" pop)."""
+    from types import SimpleNamespace as NS
+    import json
+    from capybase.resolution_engine import ResolutionEngine
+    eng = ResolutionEngine.__new__(ResolutionEngine)
+    eng.config = NS(model="m")
+    unit = NS(unit_id="u1", structural_metadata={
+        "refined_placement": {"prefix": ["ctx_a();", "ctx_b();"],
+                              "suffix": ["tail_x();"]}})
+    resp = NS(text=json.dumps({"resolved_text": "merged_core();",
+                               "explanation": "e"}),
+              finish_reason="stop", raw={}, mean_token_entropy=0.0)
+    cand = eng._candidate_from_response(unit, "v1", resp)
+    assert cand.resolved_text == ("ctx_a();\nctx_b();\nmerged_core();\n"
+                                  "tail_x();")
+    # the RR3-12 trailing-"" law: no spurious blank before the suffix
+    resp2 = NS(text=json.dumps({"resolved_text": "core();\n",
+                                "explanation": "e"}),
+               finish_reason="stop", raw={}, mean_token_entropy=0.0)
+    unit2 = NS(unit_id="u2", structural_metadata={
+        "refined_placement": {"prefix": ["a();"], "suffix": ["z();"]}})
+    assert eng._candidate_from_response(unit2, "v1", resp2).resolved_text \
+        == "a();\ncore();\nz();"
+    # control: refinement without placement — nothing was stripped,
+    # the raw answer is width-safe and stays raw
+    unit3 = NS(unit_id="u3", structural_metadata={})
+    assert eng._candidate_from_response(unit3, "v1", resp).resolved_text \
+        == "merged_core();"
