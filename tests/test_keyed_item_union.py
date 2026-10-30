@@ -360,3 +360,133 @@ def test_rr5_27_array_type_semicolon_does_not_amputate():
     other2 = "const SIZE: [u8; 4] = [0, 1, 2, 3];\n"
     out2 = _extract_item_subtree(other2, "const SIZE: [u8; 4] = [0, 1, 2, 3];")
     assert out2 is not None and "SIZE" in out2
+
+
+class TestRR15_34ImplContainers:
+
+    def _ob2(self, line):
+        return BranchObligation(
+            line=line, channel=classify_channel(line), status="MISSING",
+            side="replayed", operation="added", exclusive=False,
+        )
+
+    def test_impl_destination_scoped_not_file_scoped(self):
+        """RR15-34 victim: an impl destination's collision scope is the
+        impl's OWN body. _is_rust_item never matched `impl` (it
+        declares no name), so the backward scan fell to line 0 for
+        every impl destination and Config::new falsely collided with
+        a new() added to impl Client — the transplant declined."""
+        resolved = ("impl Config {\n"
+                    "    pub fn new() -> Self {\n"
+                    "        Config {}\n"
+                    "    }\n"
+                    "}\n"
+                    "\n"
+                    "impl Client {\n"
+                    "    fn encode(&self) -> Vec<u8> {\n"
+                    "        vec![]\n"
+                    "    }\n"
+                    "}\n")
+        other = ("impl Config {\n"
+                 "    pub fn new() -> Self {\n"
+                 "        Config {}\n"
+                 "    }\n"
+                 "}\n"
+                 "\n"
+                 "impl Client {\n"
+                 "    fn encode(&self) -> Vec<u8> {\n"
+                 "        vec![]\n"
+                 "    }\n"
+                 "\n"
+                 "    pub fn new(cfg: &Config) -> Self {\n"
+                 "        Client {}\n"
+                 "    }\n"
+                 "}\n")
+        r = propose_keyed_item_union(
+            resolved, [self._ob2("    pub fn new(cfg: &Config) -> Self {")],
+            other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert "Client {}" in r.text          # the transplant landed
+        assert "Config {}" in r.text          # the earlier new preserved
+        assert r.text.count("impl") == 2      # both containers intact
+
+    def test_genuine_same_container_collision_still_refused(self):
+        """Control: the SAME name already in the DESTINATION impl
+        declines — scoping to the container must not excuse a real
+        collision inside it (even when the name also lives in another
+        earlier container)."""
+        resolved = ("impl Config {\n"
+                    "    pub fn encode(&self) -> Vec<u8> { vec![] }\n"
+                    "}\n"
+                    "\n"
+                    "impl Client {\n"
+                    "    pub fn encode(&self) -> Vec<u8> { vec![] }\n"
+                    "}\n")
+        other = ("impl Config {\n"
+                 "    pub fn encode(&self) -> Vec<u8> { vec![] }\n"
+                 "}\n"
+                 "\n"
+                 "impl Client {\n"
+                 "    pub fn encode(&self) -> Vec<u8> { vec![] }\n"
+                 "\n"
+                 "    pub fn encode(&self) -> Vec<u8> { vec![1] }\n"
+                 "}\n")
+        r = propose_keyed_item_union(
+            resolved, [self._ob2("    pub fn encode(&self) -> Vec<u8> { vec![1] }")],
+            other_side_text=other)
+        assert r.status == STATUS_NOT_APPLICABLE
+
+    def test_identical_lines_still_bind_first_container(self):
+        """RR14-16 freeze: when the added line is IDENTICAL to an
+        earlier container's line, the exact-normalized match binds the
+        FIRST container — the obligation is Config's, and the
+        collision there is genuine. The RR15-34 scoping must not
+        re-route it."""
+        resolved = ("impl Config {\n"
+                    "    pub fn new() -> Self {\n"
+                    "        Config {}\n"
+                    "    }\n"
+                    "}\n"
+                    "\n"
+                    "impl Client {\n"
+                    "}\n")
+        other = ("impl Config {\n"
+                 "    pub fn new() -> Self {\n"
+                 "        Config {}\n"
+                 "    }\n"
+                 "}\n"
+                 "\n"
+                 "impl Client {\n"
+                 "    pub fn new() -> Self {\n"
+                 "        Client {}\n"
+                 "    }\n"
+                 "}\n")
+        r = propose_keyed_item_union(
+            resolved, [self._ob2("    pub fn new() -> Self {")],
+            other_side_text=other)
+        assert r.status == STATUS_NOT_APPLICABLE
+
+    def test_generic_impl_destination(self):
+        """Control: impl<T> heads (RR14-17's container-head law) route
+        through the same _CONTAINER_HEAD_RE scan."""
+        resolved = "impl<T> Holder<T> {\n    fn get(&self) -> &T { self.v }\n}\n"
+        other = ("impl<T> Holder<T> {\n"
+                 "    fn get(&self) -> &T { self.v }\n"
+                 "\n"
+                 "    fn len(&self) -> usize { 1 }\n"
+                 "}\n")
+        r = propose_keyed_item_union(
+            resolved, [self._ob2("    fn len(&self) -> usize {")],
+            other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert "fn len" in r.text
+
+    def test_file_scope_collision_still_refused(self):
+        """Control: the file-level leg (no container header above the
+        insert point) keeps declining a same-named top-level item."""
+        resolved = "fn helper() {}\nstruct S;\n"
+        other = "fn helper() {}\n\nfn helper(x: u8) {}\nstruct S;\n"
+        r = propose_keyed_item_union(
+            resolved, [self._ob2("fn helper(x: u8) {}")],
+            other_side_text=other)
+        assert r.status == STATUS_NOT_APPLICABLE

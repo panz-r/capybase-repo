@@ -149,9 +149,15 @@ def _item_codec():
             # by scanning backward for the first impl/mod/trait line.
             cand = text.splitlines()
             container_start = 0
+            # RR15-34: a container head is matched by
+            # _CONTAINER_HEAD_RE, not by _is_rust_item — an `impl`
+            # block declares no name, so the item regex never matched
+            # it and the backward scan fell through to line 0 for
+            # EVERY impl destination, filing scope-qualified
+            # collisions against unrelated earlier containers
+            # (Config::new vs a new() added to impl Client).
             for k in range(container_close_line - 1, -1, -1):
-                if _is_rust_item(cand[k]) and any(
-                        kw in cand[k] for kw in ("impl ", "mod ", "trait ")):
+                if _CONTAINER_HEAD_RE.match(cand[k].strip()):
                     container_start = k
                     break
             for k in range(container_start, container_close_line):
@@ -161,9 +167,8 @@ def _item_codec():
             # collision scope is the WHOLE remaining file above the insert
             # point — a same-named top-level item anywhere is a collision.
             if container_start == 0 and not any(
-                    kw in cand[k] for k in range(0, container_close_line)
-                    for kw in ("impl ", "mod ", "trait ")
-                    if _is_rust_item(cand[k])):
+                    _CONTAINER_HEAD_RE.match(cand[k].strip())
+                    for k in range(0, container_close_line)):
                 for k in range(0, container_close_line):
                     if _item_name(cand[k]) == item_name_str:
                         return None
