@@ -97,8 +97,12 @@ def find_container_close_line(
     full_text = "\n".join(lines)
     # Find the first { at or after the header line's start.
     char_offset = sum(len(lines[j]) + 1 for j in range(header_line_idx))
-    # Search for { starting from the header line.
-    open_idx = full_text.find("{", char_offset)
+    # RR15-15-19: search the MASKED text — the opener must be a CODE
+    # brace, never one inside a comment/string (the raw find's masked
+    # opener was inert in the depth loop — masked strays contribute
+    # nothing — so behavior is byte-equivalent; this pins the intent).
+    open_idx = _mask_strings_and_comments(
+        full_text, language).find("{", char_offset)
     if open_idx == -1:
         return None
     close_idx = find_closing_brace(full_text, open_idx, language=language)
