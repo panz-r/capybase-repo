@@ -59,6 +59,13 @@ class MechanismStats:
     def accept_rate(self) -> float:
         return (self.accepted / self.total) if self.total else 0.0
 
+    @property
+    def reject_rate(self) -> float:
+        # RF-20: the rejection ledger beside the acceptance rate — a
+        # mechanism's rejects are its repair-loop cost, and RR15-05's
+        # honest total deserves the mirror display.
+        return (self.rejected / self.total) if self.total else 0.0
+
 
 @dataclass(frozen=True)
 class MetricsReport:

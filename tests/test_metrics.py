@@ -267,3 +267,15 @@ def test_rr15_05_rejected_outcomes_counted():
                 validator_features={})]
     m2 = compute_metrics(FS(exps2)).by_mechanism["plain_llm"]
     assert m2.total == 2 and abs(m2.accept_rate - 0.5) < 1e-9
+
+
+def test_rf20_reject_rate_mirror():
+    """RF-20: the rejection rate beside the acceptance rate — same
+    honest total (RR15-05's accepted+rejected+escalated)."""
+    from capybase.metrics import MechanismStats
+    s = MechanismStats(provenance="p", accepted=2, rejected=6, escalated=2)
+    assert s.accept_rate == 0.2
+    assert s.reject_rate == 0.6
+    assert s.accept_rate + s.reject_rate <= 1.0
+    z = MechanismStats(provenance="p")
+    assert z.reject_rate == 0.0

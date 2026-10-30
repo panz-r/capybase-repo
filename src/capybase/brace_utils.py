@@ -114,6 +114,7 @@ def find_container_close_line(
 
 
 __all__ = [
+    "brackets_balanced",
     "find_closing_brace",
     "find_container_close_line",
 ]
