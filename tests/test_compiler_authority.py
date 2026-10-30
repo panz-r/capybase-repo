@@ -441,6 +441,68 @@ def test_rr3_every_merged_paths_consumer_reads_the_union():
             not in src, f"{name} still reads the bare result channel"
 
 
+def test_rr4_17_pre_continue_stash_spares_union_resolved(tmp_path):
+    """RR4-17 (fails pre-fix at the classification): rescue/transport
+    arms produce fresh StepResults whose units_by_path is EMPTY — the
+    step's resolved paths live in the unit-loop accumulation and the
+    step conflict paths. The pre-continue stash's old result-channel-only
+    exclusion classified EVERY dirty file as non-resolution and stashed
+    the step's own resolutions away (the continue shipped without them).
+    The union (deliberately NOT step_scoped: a membership filter over a
+    fresh dirty list — a stale extra entry is inert, a missing resolved
+    path loses the resolution) spares them."""
+    orch = _union_stub(tmp_path, units_state={"src/resolved.c": []})
+    orch._step_conflict_paths = ("src/resolved.c",)
+    result = _result(())                      # the transport shape: empty channel
+    dirty = ["src/resolved.c", "config.h.in"]  # resolution + build artifact
+    spared = set(orch._step_merged_paths(result))
+    stash = [f for f in dirty if f not in spared]
+    assert stash == ["config.h.in"]           # only the artifact is stashed
+
+
+def test_rr4_18_causal_repair_and_validation_read_the_union():
+    """RR4-18 WIRING (the getsource precedent): _try_causal_repair's
+    graph path set (and its transaction snapshot's initial file set)
+    plus _run_tests' TWO causal gate analyses (the first comparison and
+    the stability confirmation rerun) all starve on transport-shaped
+    steps when they read the result channel alone — units_by_path is
+    EMPTY there by design, the paths live in the unit-loop
+    accumulation and the step conflict paths."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    for name in ("_try_causal_repair", "_run_tests"):
+        src = inspect.getsource(getattr(Orchestrator, name))
+        assert "self._step_merged_paths(result)" in src, name
+        assert 'getattr(result, "units_by_path"' not in src, (
+            f"{name} still reads the bare result channel")
+
+
+def test_rr4_18_transport_step_paths_reach_the_causal_context(tmp_path):
+    """RR4-18 CONTRACT (fails pre-fix at the wiring; the classification
+    through the real helper): on a transport-shaped step (empty result
+    channel) the causal machinery's path context still carries the
+    step's merged files — the graph's candidate set and the gate
+    analysis's merged_paths are FED, not starved."""
+    orch = _union_stub(tmp_path, units_state={"src/merged.c": []})
+    orch._step_conflict_paths = ("src/merged.c",)
+    merged = list(orch._step_merged_paths(_result(())))
+    assert merged == ["src/merged.c"]
+    # the graph's path set is the union ∪ diag paths — not diag-only
+    diag = ["src/diag.c"]
+    assert sorted(set(merged) | set(diag)) == ["src/diag.c", "src/merged.c"]
+
+
+def test_rr4_17_run_reads_the_union_at_the_stash_site():
+    """WIRING (the RR3 getsource precedent, targeted at the site): the
+    continue-stash block inside run() classifies through the union —
+    the bare `set(result.units_by_path.keys())` read is gone."""
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator.run)
+    assert "self._step_merged_paths(result)" in src
+    assert "set(result.units_by_path.keys())" not in src
+
+
 def test_rr3_review_stale_prior_step_path_breaks_no_count(tmp_path):
     """THE RR3-01 LANDING'S REVIEW VICTIM: _units_by_path accumulates
     ACROSS steps (never cleared), and the stall path's exactly-one arm

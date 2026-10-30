@@ -18220,7 +18220,18 @@ class Orchestrator:
             # stderr-only journal). Stash the non-resolution dirty files
             # (recoverable; what a human would run) before continuing.
             try:
-                _resolved_paths = set(result.units_by_path.keys())
+                # RR4-17: the union law, not the result channel alone —
+                # rescue/transport arms produce fresh StepResults whose
+                # units_by_path is EMPTY (the paths live in the unit-loop
+                # accumulation and _step_conflict_paths), so the old
+                # units_by_path-only set classified EVERY dirty file as
+                # non-resolution and stashed the step's own resolutions
+                # away (the continue then shipped without them). Full
+                # union deliberately NOT step_scoped: this is a MEMBERSHIP
+                # filter over a freshly-evaluated dirty list — a stale
+                # extra entry is inert (that file is not dirty), while a
+                # missing resolved path loses the resolution.
+                _resolved_paths = set(self._step_merged_paths(result))
                 _dirty = [
                     f for f in self.git.dirty_tracked_files()
                     if f not in _resolved_paths
@@ -36601,8 +36612,15 @@ attach_brief_advisory(prompt, _brief, _window)
         # attempt-created — capturing its bytes before its FIRST
         # mutation (== its pre-invocation bytes; nothing else writes
         # between) keeps the restore from deleting a pre-existing file.
+        # RR4-18: the union law — on transport/rescue steps the result
+        # channel is EMPTY by design (the paths live in the unit-loop
+        # accumulation and _step_conflict_paths); the snapshot's initial
+        # set read the channel alone and starved both the rollback scope
+        # and (below) the repair graph's candidate path set, declining
+        # the loop immediately. NOT step_scoped: path-set membership —
+        # a stale entry never participates, a missing path starves.
         _initial_paths = sorted(
-            set(list(getattr(result, "units_by_path", {}) or {}))
+            set(self._step_merged_paths(result))
             | {d.path for d in roots if d.path})
         _initial_snapshot = self._snapshot_candidate_state(_initial_paths)
         _causal_applied_files: set[str] = set()
@@ -36621,7 +36639,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # third round executes only when post_repair_verdict
             # grants it (the ceiling is absolute at three)
             for _round in range(state.max_rounds + 1):
-                merged = list(getattr(result, "units_by_path", {}) or {})
+                merged = self._step_merged_paths(result)  # RR4-18 union
                 diag_paths = sorted({d.path for d in roots if d.path})
                 paths = sorted(set(merged) | set(diag_paths))
                 import subprocess
@@ -38312,8 +38330,7 @@ attach_brief_advisory(prompt, _brief, _window)
             try:
                 causal_conclusion, delta = self._causal_gate_analysis(
                     label, cmd, run, test_cwd,
-                    merged_paths=list(
-                        getattr(result, "units_by_path", {}) or {}))
+                    merged_paths=self._step_merged_paths(result))
             except Exception as exc:  # noqa: BLE001 — fail-open, always
                 self.journal.emit(
                     "causal_validation_error",
@@ -38338,8 +38355,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 run2 = self._run_test_command(cmd, cwd=test_cwd)
                 conclusion2, delta2 = self._causal_gate_analysis(
                     label, cmd, run2, test_cwd, confirmation_run=True,
-                    merged_paths=list(
-                        getattr(result, "units_by_path", {}) or {}))
+                    merged_paths=self._step_merged_paths(result))
                 if conclusion2 is ValidationConclusion.CANDIDATE_REGRESSION:
                     self.journal.emit(
                         "causal_confirmation_confirmed",
