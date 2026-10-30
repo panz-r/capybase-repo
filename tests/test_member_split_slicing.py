@@ -155,3 +155,27 @@ def test_rr4_19_semicolon_scan_reads_masked_lines():
         + [f"    /* filler {i} */" for i in range(30)])
     assert m._statement_split_points_side(
         internal, "c", max_lines=10, min_splits=1) == []
+
+
+def test_rr5_26_initializer_seams_are_symmetric():
+    """RR5-26 (fails pre-fix): the oversized-C-table seam gate watches
+    the larger SIDE (either side may carry the table) but minted seams
+    for cur_pts ONLY — a REPLAYED-side initializer stayed structureless
+    and the split declined whole (the oversized unit exhausted LLM
+    windows), and both-sides initializers hit the count-mismatch
+    decline through pure asymmetry. Both sides now get their own
+    seams."""
+    from capybase.conflict_extractor import _split_unit_at_entities
+    rows = "\n".join(
+        f"    /* ePragTyp: */ {{{i}, {i + 1}}}," for i in range(240))
+    table = "static const struct T tbl[] = {\n" + rows + "\n};\n"
+    # VICTIM: the table rides the REPLAYED side — pre-fix unsplit
+    subs = _split_unit_at_entities(
+        _class_unit("#include <new.h>\n", table),
+        min_region_lines=40, min_sub_lines=4)
+    assert len(subs) > 1, "a replayed-side initializer must split at seams"
+    # CONTROL: both sides carry the table — symmetric seams align
+    subs2 = _split_unit_at_entities(
+        _class_unit(table, table),
+        min_region_lines=40, min_sub_lines=4)
+    assert len(subs2) > 1

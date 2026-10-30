@@ -1247,7 +1247,14 @@ def _split_unit_at_entities(
     _side_lines = max(len((cur_text or "").splitlines()),
                       len((rep_text or "").splitlines()))
     if _side_lines > 200 and is_c_family(lang):
+        # RR5-26: SYMMETRICALLY — the gate watches the larger SIDE
+        # (either side may carry the oversized table), but the seams
+        # were minted for cur_pts only: a REPLAYED-side initializer
+        # stayed unsplit (the split declined structureless), and
+        # both-sides initializers hit the count-mismatch decline
+        # through pure asymmetry. Both sides get their own seams.
         cur_pts = sorted(set(cur_pts) | set(_initializer_seam_points(cur_text, lang)))
+        rep_pts = sorted(set(rep_pts) | set(_initializer_seam_points(rep_text, lang)))
     # FU-RR-F05: the statement-level FALLBACK point source. The oversized
     # single-entity giant (zero interior entity boundaries on either side
     # — the corpus census: 117 of 460 oversized regions; one side carries
