@@ -2286,3 +2286,66 @@ def test_rr3_12_review_formfeed_stays_one_line(monkeypatch):
     monkeypatch.setattr(sr, "_resolve_structurally_core", lambda u: core2)
     out2 = sr.resolve_structurally(unit)
     assert out2.text == "a\n\nsuf", repr(out2.text)
+
+
+def test_rr4_20_version_spans_compare_semantically():
+    """RR4-20 (fails pre-fix): the prose value rule picked the winner
+    by RAW string comparison — at the two-digit crossing raw says
+    "1.9.0" > "1.10.0", so the merge REVERTED the bump (the older
+    version won). Version-like spans now compare through _semver_key;
+    every other prose span (dates, URLs, words) keeps the documented
+    lexicographic pick via the key's non-numeric fallback."""
+    # VICTIM: current carries the true newer 1.10.0 — pre-fix the
+    # merge shipped the replayed 1.9.0 (the revert)
+    r = resolve_structurally(_unit(
+        "## [1.9.0] - 2024-01-01",
+        "## [1.10.0] - 2024-02-01",
+        "## [1.9.0] - 2024-03-01"))
+    assert r.resolved, f"should resolve; got rule={r.rule}"
+    assert "1.10.0" in r.text, f"the newer version must win; got {r.text!r}"
+    # the patch-digit crossing too
+    r2 = resolve_structurally(_unit(
+        "## [2.0.9] - 2024-01-01",
+        "## [2.0.9] - 2024-01-02",
+        "## [2.0.10] - 2024-01-03"))
+    assert r2.resolved and "2.0.10" in r2.text, (
+        f"patch crossing too; got {getattr(r2, 'text', None)!r}")
+    # CONTROL: a pure prose bump keeps the lexicographic pick (zz wins)
+    r3 = resolve_structurally(_unit(
+        "value aaa", "value zzz", "value mmm"))
+    assert r3.resolved and "zzz" in r3.text
+
+
+def test_rr4_20_same_version_later_date_still_wins():
+    """The tie-break law: equal versions (only the date token moved)
+    keep the lexicographically-later span — the version key dominates,
+    the raw span breaks the tie exactly as before."""
+    r = resolve_structurally(_unit(
+        "## [1.10.0] - 2024-01-01",
+        "## [1.10.0] - 2024-02-01",
+        "## [1.10.0] - 2024-03-01"))
+    assert r.resolved and "2024-03-01" in r.text, (
+        f"equal versions keep the later date; got {getattr(r, 'text', None)!r}")
+
+
+def test_rr4_21_insertion_reference_check_respects_word_boundaries():
+    """RR4-21 (fails pre-fix): the deleted-names dependency check used
+    raw substring containment — a deleted 'get' collided with an
+    inserted 'widget' (substring), declining a benign merge to the LLM.
+    Word-boundary matching fixes the false decline; REAL references
+    (a call, a dotted attribute — \b holds after '.') still decline.
+    The deletion is 5 lines: the rule's own min_deletion_lines gate."""
+    from capybase.structural_resolver import _try_insertion_within_deletion as f
+    base = ("def get():\n    a = 1\n    b = 2\n    c = 3\n"
+            "    return a + b + c\n\nx = 1\n")
+    deleter = "\nx = 1\n"
+    # VICTIM: 'widget' merely CONTAINS 'get' — must resolve
+    out = f(base, deleter, base.replace("    b = 2", "widget = 1\n    b = 2"))
+    assert out is not None and "widget = 1" in out and "def get" not in out, (
+        f"substring containment must not decline; got {out!r}")
+    # CONTROL: the insertion genuinely calls the deleted name — declines
+    out2 = f(base, deleter, base.replace("    b = 2", "y = get()\n    b = 2"))
+    assert out2 is None, "a real reference to a deleted name must decline"
+    # CONTROL: a dotted attribute reference still counts
+    out3 = f(base, deleter, base.replace("    b = 2", "y = obj.get()\n    b = 2"))
+    assert out3 is None, "a dotted reference is a dependency too"

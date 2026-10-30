@@ -1030,7 +1030,12 @@ def _try_insertion_within_deletion(
         inserted_text = "\n".join(
             ln for lines in ins_by_block.values() for ln in lines)
         for name in actually_deleted_names:
-            if name in inserted_text:
+            # RR4-21: WORD-BOUNDARY reference check — the raw substring
+            # test declined on any textual containment (a deleted 'get'
+            # colliding with 'widget', an 'id' with 'identity'), sending
+            # benign merges to the LLM. A dotted reference (obj.get)
+            # still matches: \b holds after the dot.
+            if _re_p4.search(rf"\b{_re_p4.escape(name)}\b", inserted_text):
                 return None  # the insertion depends on deleted content
 
         # Resolution: the deleting side's text (deletion honored), each
@@ -2557,9 +2562,10 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
       This is the "same context, one value changed" shape (a version string,
       a date, a URL).
 
-    When all conditions hold, the merge takes the lexicographically-later of
-    current/replayed for the differing span (the winner). Declines (returns
-    None) otherwise.
+    When all conditions hold, the merge takes the later of current/replayed
+    for the differing span (the winner) — semantically for version-like
+    spans (_semver_key: ``1.10.0`` beats ``1.9.0``), lexicographically
+    for every other prose value. Declines (returns None) otherwise.
 
     The motivating case: CHANGELOG.md / release-notes prose conflicts (version-
     string bumps) that every code-shaped rule declines and the LLM struggles
@@ -2640,7 +2646,17 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
     # a version on one side and prose on the other. Decline the mixed case.
     if _is_version_like(cur_span) != _is_version_like(rep_span):
         return None  # one side is a version, the other is prose — reorg, not a bump
-    winner_toks = rep_toks if rep_span > cur_span else cur_toks
+    # RR4-20: version-bearing spans compare their EXTRACTED version
+    # semantically — raw span ordering reverts the bump at the
+    # two-digit crossing ("[1.9.0] …" > "[1.10.0] …" lexically, the
+    # older version winning; the guard above already ensured both
+    # spans are version-like or both are prose). The raw span rides
+    # as the tie-break: equal versions (only the date moved) keep
+    # today's later-span pick, and pure prose (no dotted number)
+    # reduces to exactly today's lexicographic choice.
+    winner_toks = (rep_toks
+                   if _span_order_key(rep_span) > _span_order_key(cur_span)
+                   else cur_toks)
     merged_toks = list(cur_toks)
     merged_toks[first_diff : last_diff + 1] = winner_toks[first_diff : last_diff + 1]
     return " ".join(merged_toks)
@@ -2675,6 +2691,23 @@ def _semver_key(version: str) -> tuple:
     # one (semver rule); represent "no suffix" as a high-sentinel so it wins.
     suffix_key = (1, "") if suffix == "" else (0, suffix)
     return (1, nums, suffix_key)
+
+
+def _span_order_key(span: str) -> tuple:
+    """RR4-20: the winner-order key for a text-value differing span.
+
+    The first dotted number in the span (``[1.10.0] - 2024-02-01`` →
+    ``1.10.0``) is extracted and keyed through :func:`_semver_key` —
+    numeric components compare numerically, so the two-digit crossing
+    orders correctly. The raw span rides as the tie-break: equal
+    versions keep the lexicographically-later span, and a span with no
+    dotted number reduces to exactly the raw comparison (the prose
+    pick the rule always documented).
+    """
+    import re as _re
+    m = _re.search(r"\d+(?:\.\d+)+", span)
+    version_key = _semver_key(m.group(0)) if m else (0, "", ())
+    return (version_key, span)
 
 
 def _try_dependency_version_resolution(unit: ConflictUnit) -> str | None:
