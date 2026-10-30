@@ -229,26 +229,34 @@ def _expand_to_safe_boundary(
                    "#define", "#include", "#ifdef", "#ifndef", "#if ", "#endif",
                    "#else", "#elif", "#pragma")
 
-    # Expand lo upward (find a safe start).
+    # Expand lo upward (find a safe start). RR13-18: every exit here
+    # returned hi UNCHANGED — the hi expansion only ran when the lo
+    # walk exhausted (never, for any safe-started window line), so the
+    # window's lower edge cut mid-comment/mid-macro while the upper
+    # edge never moved at all. Compute lo, THEN expand hi.
+    new_lo = max(0, lo)
     for i in range(lo, max(lo - 10, -1), -1):
         if i < 0:
-            return 0, hi
+            new_lo = 0
+            break
         stripped = lines[i].strip() if i < len(lines) else ""
         # Blank line is always safe.
         if not stripped:
-            return i, hi
+            new_lo = i
+            break
         # Line that starts a structural unit is safe.
         if any(stripped.startswith(s) for s in safe_starts):
-            return i, hi
-        # Backslash continuation: the line above ends with \, so this line
-        # is part of a macro. Keep expanding.
+            new_lo = i
+            break
+        # Backslash continuation: the line above ends with \, so this
+        # line is part of a macro. Keep expanding.
         if i > 0 and lines[i - 1].rstrip().endswith("\\"):
             continue
         # Closing brace at column 0 is safe (end of function/struct).
         if lines[i].startswith("}"):
-            return i, hi
-
-    return max(0, lo), _expand_hi_to_safe_boundary(lines, hi)
+            new_lo = i
+            break
+    return new_lo, _expand_hi_to_safe_boundary(lines, hi)
 
 
 def _expand_hi_to_safe_boundary(

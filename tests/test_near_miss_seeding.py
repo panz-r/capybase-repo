@@ -776,3 +776,25 @@ def test_rr7_36_window_splice_context_law():
                  + "    return 1" + NL), prompt)
     assert out2.resolved_text == ("x = 1" + NL + "def fixed():" + NL
                                   + "    return 9" + NL)
+
+
+def test_rr13_18_hi_expansion_runs_after_lo_expansion():
+    """RR13-18 (fails pre-fix): every successful exit from the lo walk
+    returned hi UNCHANGED — the hi expansion only ran when the lo walk
+    exhausted its 10 lines, so a window whose lower edge settled (any
+    safe-started or blank line nearby) never expanded its UPPER edge:
+    the window cut mid-comment / mid-macro while both edges were
+    supposed to reach safe boundaries. lo is computed first, then hi
+    expands (the blueprint's restructure; the early-return ladder
+    became break-and-continue)."""
+    from capybase.resolution_engine import _expand_to_safe_boundary as E
+    # hi lands MID-COMMENT: pre-fix returned (1, 2); post-fix hi
+    # reaches the blank line at 4
+    lines = ("int a;\nint target;\n// tail comment line one\n"
+             "// tail comment line two\n\n").splitlines()
+    assert E(lines, 1, 2) == (1, 4)
+    # lo expansion still works (blank above an unsafe-start window
+    # line), and hi expands in the SAME call
+    lines2 = ("\n    continuation_of_stmt;\n// tail one\n\n").splitlines()
+    out = E(lines2, 1, 2)
+    assert out == (0, 3)     # lo up to the blank, hi down to the blank
