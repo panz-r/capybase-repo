@@ -168,10 +168,19 @@ def propose_docs_union(
     # added_idx skips blanks, so each blank split the additions into
     # separate runs, and BOTH neighbors' widening claimed the SAME
     # blank (every separator spliced twice).
+    # RR14-19: a base-identical ENTRY line STRICTLY BETWEEN two
+    # additions of one run rides the run — rep RE-USED the phrase in
+    # its new list (added_idx's base-set exclusion left it behind and
+    # the entry silently vanished from the new section). Only ENTRY
+    # lines: a structural line between additions (a section heading)
+    # still splits — absorbing it would duplicate the heading.
     runs: list[list[int]] = []
     for i in added_idx:
-        if runs and all(not rep_norm[j]
-                        for j in range(runs[-1][-1] + 1, i)):
+        if runs and all(
+                not rep_norm[j]
+                or (rep_norm[j] in base_set
+                    and _ENTRY_LINE.match(rep_lines[j]))
+                for j in range(runs[-1][-1] + 1, i)):
             runs[-1].extend(range(runs[-1][-1] + 1, i + 1))
         else:
             runs.append([i])
@@ -188,6 +197,12 @@ def propose_docs_union(
 
     out = list(cur_lines)
     out_norm = [_norm(l) for l in out]
+    # RR14-19: the block filter dedups against what CURRENT ADDED in
+    # THIS conflict (the both-sides law) — never against the whole
+    # historical file, where a release note reused years later was
+    # silently stripped from the new section. Entry lines only;
+    # structural lines ride regardless.
+    cur_add_norms = {_norm(l) for l in cur_adds}
     inserted = skipped_dup = 0
     for run in widened:
         raw_block = [rep_lines[i] for i in run]
@@ -205,7 +220,7 @@ def propose_docs_union(
         # not two); blanks always ride; a block-leading blank drops
         # when the output already ends in one (no doubled separators).
         block = [l for l in raw_block
-                 if not _norm(l) or _norm(l) not in out_norm]
+                 if not _norm(l) or _norm(l) not in cur_add_norms]
         # Anchor: nearest preceding UNAMBIGUOUS base line in rep.
         anchor = None
         for j in range(run[0] - 1, -1, -1):

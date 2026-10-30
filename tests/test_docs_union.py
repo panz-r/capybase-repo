@@ -147,3 +147,33 @@ def test_rr13_17_blank_separated_additions_ride_once():
     assert out == ("# Log\n\n## [1.1]\n- cur entry\n\n- add A\n\n"
                    "- add B\n\n## [1.0]\n- seed\n")
     assert "\n\n\n" not in out
+
+
+def test_rr14_19_reused_release_entries_ride_the_new_section():
+    """RR14-19 (fails pre-fix): two mechanisms dropped a release note
+    re-using a phrase from HISTORY — (1) the block filter compared
+    against out_norm (the ENTIRE historical changelog in current), so
+    an entry matching a years-old line was stripped from the new
+    section; (2) deeper: added_idx excludes base-identical lines, so
+    the reused entry never entered any run at all. The filter dedups
+    against CURRENT'S ADDITIONS only (the both-sides law — the
+    blueprint's structural-line clause was REJECTED: it duplicated
+    both-sides-added headings, breaking the RR11-49 pin), and a
+    base-identical ENTRY line strictly BETWEEN two additions of one
+    run rides the run (rep re-used the phrase in its new list)."""
+    from capybase.docs_union import propose_docs_union as P
+    base = "# Log\n\n## [1.0]\n- Bug fixes and performance improvements.\n"
+    cur = ("# Log\n\n## [3.4]\n- New feature.\n\n## [1.0]\n"
+           "- Bug fixes and performance improvements.\n")
+    rep = ("# Log\n\n## [3.4]\n- New feature.\n"
+           "- Bug fixes and performance improvements.\n"
+           "- Updated dependencies.\n\n## [1.0]\n"
+           "- Bug fixes and performance improvements.\n")
+    out = P("CHANGELOG.md", base, cur, rep).text
+    new_section = out.split("## [1.0]")[0]
+    assert "- Bug fixes and performance improvements." in new_section
+    assert "- Updated dependencies." in new_section
+    # history keeps its own copy (once in the new section, once in [1.0])
+    assert out.count("- Bug fixes and performance improvements.") == 2
+    # controls: the both-sides-added heading stays deduplicated
+    assert out.count("## [3.4]") == 1
