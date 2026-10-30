@@ -28182,9 +28182,15 @@ attach_brief_advisory(prompt, _brief, _window)
                 from capybase.keyed_item_union import propose_keyed_item_union
                 _run_primitive(propose_keyed_item_union, "keyed_item_union", needs_other=True)
 
-            from capybase.block_insertion import propose_block_insertion
-            _run_primitive(propose_block_insertion, "block_insertion",
-                           needs_other=True, base_text=base_text)
+            # RR14-35: block_insertion is Rust-shaped throughout (use
+            # lines, brace balancing, the rust.block_insertion/v1
+            # certificate) — unguarded it spliced unindented blocks
+            # into python/YAML/shell files and certified a Rust
+            # primitive that never ran. Guarded like its siblings.
+            if lang == "rust" and True:
+                from capybase.block_insertion import propose_block_insertion
+                _run_primitive(propose_block_insertion, "block_insertion",
+                               needs_other=True, base_text=base_text)
             if lang == "toml" and True:
                 from capybase.manifest_union import propose_manifest_union
                 _run_primitive(propose_manifest_union, "manifest_union",

@@ -305,3 +305,27 @@ class TestRRF31SideSelectedOtherText:
         assert "emit_y();" in result.resolved_text
         assert "fn helper" in result.resolved_text
         assert "+block_insertion" in (result.provenance or "")
+
+
+def test_rr14_35_block_insertion_gated_to_rust():
+    """RR14-35 (fails pre-fix): block_insertion dispatched
+    unconditionally in _apply_deterministic_closure while its
+    rust-native siblings (named_field/keyed_item/attribute_meta) were
+    lang-gated — the primitive is Rust-shaped throughout (use-line
+    detection, brace balancing, the rust.block_insertion/v1
+    certificate) and on python/YAML/shell files it spliced
+    unindented blocks AND certified a Rust primitive that never ran.
+    The guard now matches its siblings."""
+    import inspect
+    import re
+    from capybase import orchestrator as orch_mod
+    src = inspect.getsource(
+        orch_mod.Orchestrator._apply_deterministic_closure)
+    guarded = re.search(
+        r'if lang == "rust" and True:\s*\n\s*from capybase\.'
+        r'block_insertion import propose_block_insertion', src)
+    assert guarded, "block_insertion must be lang-gated like its siblings"
+    # no UNGUARDED dispatch remains anywhere in the closure
+    assert not re.search(
+        r'(?<!if lang == "rust" and True:\s)\n\s{13}from capybase\.'
+        r'block_insertion', src)
