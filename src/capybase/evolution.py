@@ -36,8 +36,17 @@ MAX_APPLICABILITY_USES = 64
 # The member/attribute diagnostic shapes, with the owner parsed out —
 # the entity both names hang off (DatabaseManager in the golden case).
 _OWNER_RES = (
-    # gcc/clang: 'DatabaseManager' has no member 'HasDefaultDatabase'
-    re.compile(r"'(?P<owner>[A-Za-z_]\w*)' has no member "),
+    # gcc/clang: 'DatabaseManager' has no member 'HasDefaultDatabase' —
+    # RR13-10: real C++ diagnostics carry the class/struct prefix and
+    # namespace qualifiers ('class duckdb::DatabaseManager') and GCC
+    # emits Unicode quotes; the bare [A-Za-z_]\w* owner never matched,
+    # starving member mining on exactly the C++ corpora it exists for.
+    re.compile(r"['\u2018](?:(?:class|struct)\s+)?"
+               r"(?P<owner>[\w:]+)['\u2019] has no member "),
+    # clang: no member named 'x' in 'duckdb::Config'
+    re.compile(r"no member named ['\u2018](?P<member>[^'\u2018]+)['\u2019] "
+               r"in ['\u2018](?:(?:class|struct)\s+)?"
+               r"(?P<owner>[^'\u2019]+)['\u2019]"),
     # python: 'X' object has no attribute 'y' (or type/class object)
     re.compile(r"'(?P<owner>[A-Za-z_]\w*)' "
                r"(?:object|type object|class) has no attribute "),

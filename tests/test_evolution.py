@@ -274,3 +274,21 @@ def test_owner_shapes_across_toolchains():
     assert _owner_from_message(
         "no method named `x` found for struct `Db`") == ("Db", True)
     assert _owner_from_message("unknown identifier x") == ("", False)
+
+
+def test_rr13_10_owner_matches_real_cpp_diagnostics():
+    """RR13-10 (fails pre-fix): the GCC/clang owner regex accepted a
+    bare ASCII-quoted identifier — real C++ diagnostics carry the
+    class/struct prefix and namespace qualifiers
+    ('class duckdb::DatabaseManager'), GCC emits Unicode quotes, and
+    clang phrases it "no member named 'x' in 'y'". None matched;
+    member mining starved on exactly the C++ corpora it exists for."""
+    from capybase.evolution import _owner_from_message as O
+    assert O("error: 'class duckdb::DatabaseManager' has no member 'Get'") == (
+        "duckdb::DatabaseManager", True)
+    assert O("error: \u2018struct Config\u2019 has no member named 'timeout'") == (
+        "Config", True)
+    assert O("note: no member named 'x' in 'duckdb::Config'") == (
+        "duckdb::Config", True)
+    # CONTROL: the plain historical shape still parses
+    assert O("error: 'Plain' has no member 'thing'") == ("Plain", True)
