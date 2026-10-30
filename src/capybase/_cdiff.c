@@ -296,8 +296,17 @@ histogram_core(PyObject *list_a, PyObject *list_b,
      * We scan b once per a-element via linear equality check. For typical
      * conflict-hunk sizes (5-50 lines) this is fine; the patience LIS is the
      * algorithmic work. */
-    /* Upper bound on candidates: na * nb (every a vs every b). Allocate that. */
-    Pair *cands = (Pair *)PyMem_Malloc(sizeof(Pair) * (size_t)na * (size_t)nb);
+    /* RF-16: GROW the candidate buffer from small instead of
+     * reserving the na*nb upper bound — sparse matches (the common
+     * case: near-identical texts have O(n) matches, not O(n^2))
+     * previously over-allocated catastrophically (two 2000-char texts
+     * reserved ~64MB for a few thousand pairs). Capacity doubles; the
+     * ceiling stays the true upper bound by construction. */
+    Py_ssize_t cands_cap = 256;
+    if (cands_cap > na * nb) {
+        cands_cap = na * nb;
+    }
+    Pair *cands = (Pair *)PyMem_Malloc(sizeof(Pair) * (size_t)cands_cap);
     if (cands == NULL) {
         PyErr_NoMemory();
         return -1;
@@ -314,6 +323,21 @@ histogram_core(PyObject *list_a, PyObject *list_b,
             int eq = PyObject_RichCompareBool(ea, eb, Py_EQ);
             if (eq < 0) { PyMem_Free(cands); return -1; }
             if (eq) {
+                if (n_cands == cands_cap) {
+                    Py_ssize_t new_cap = cands_cap * 2;
+                    if (new_cap > na * nb) {
+                        new_cap = na * nb;
+                    }
+                    Pair *grown = (Pair *)PyMem_Realloc(
+                        cands, sizeof(Pair) * (size_t)new_cap);
+                    if (grown == NULL) {
+                        PyMem_Free(cands);
+                        PyErr_NoMemory();
+                        return -1;
+                    }
+                    cands = grown;
+                    cands_cap = new_cap;
+                }
                 cands[n_cands].a = i - a_lo;
                 cands[n_cands].b = j - b_lo;
                 n_cands++;
