@@ -126,7 +126,13 @@ class UpstreamReport:
 
 
 def _lines(text: str) -> list[str]:
-    return (text or "").split("\n")
+    # RR14-23: a MISSING file is NO lines — (None or "").split("\n")
+    # fabricated a phantom blank line that matched any empty
+    # postimage and certified deletions satisfied in a file that
+    # does not exist in the target tree.
+    if text is None:
+        return []
+    return text.split("\n")
 
 
 def _find_block(hay: list[str], block) -> "tuple[int, int] | None":
