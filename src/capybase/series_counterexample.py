@@ -137,8 +137,12 @@ class CounterexampleFabric:
             originating_commit=ce.originating_commit,
             failure_family=ce.failure_family,
             witness=ce.witness,
-            dependency_path=[(l, e, list(ev))
-                             for l, e, ev in ce.dependency_path],
+            # RR14-26: the orchestrator's edge evidence is a single
+            # formatted STRING ("dependent", "; ".join(...)) — the
+            # blind list() cast shredded it into characters.
+            dependency_path=[
+                (l, e, [ev] if isinstance(ev, str) else list(ev))
+                for l, e, ev in ce.dependency_path],
             implicated_regions=list(ce.implicated_regions),
             implicated_symbols=list(ce.implicated_symbols),
             fingerprints=dict(ce.fingerprints),

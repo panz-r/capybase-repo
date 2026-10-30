@@ -250,3 +250,22 @@ def test_rr6_34_one_entry_per_implicated_sha():
     got = fabric.for_reconsideration("C1")
     assert len(got) == 1 and got[0] is stored
     assert len(fabric.for_reconsideration("C2")) == 1
+
+
+def test_rr14_26_string_evidence_not_shredded():
+    """RR14-26 (fails pre-fix): the fabric's defensive copy ran
+    list(ev) on every dependency-path evidence — the orchestrator's
+    evidence is a single formatted STRING ("dependent"), and the
+    cast shredded it into characters (['d','e','p',...]) for every
+    downstream prompt and serialization. A string wraps as a
+    one-element list; real iterables copy as before."""
+    from capybase.series_counterexample import (
+        SeriesCounterexample, CounterexampleFabric)
+    ce = SeriesCounterexample(
+        originating_commit="c1", failure_family="dep", witness="w",
+        dependency_path=[("a", "b", "dependent"),
+                         ("b", "c", ("e1", "e2"))],
+        implicated_regions=[], implicated_symbols=[], fingerprints={})
+    stored = CounterexampleFabric().record(ce)
+    assert stored.dependency_path[0][2] == ["dependent"]
+    assert stored.dependency_path[1][2] == ["e1", "e2"]
