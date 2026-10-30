@@ -260,3 +260,29 @@ def test_one_shot_iterator_stream(portfolio_repo):
                                     "A": pr["candidates"]["A"]})
     assert report.decision is Adjudication.WINNER
     assert report.winner == "B"
+
+
+def test_rr15_17_duplicate_witness_ids_deduped(portfolio_repo):
+    """RR15-17 (fails pre-fix): two candidates failing the same probe
+    with the same observable violation produce CONTENT-DERIVED
+    counterexample ids that collide — adjudicate() concatenated them
+    blindly, and cegis_gate's one-id-one-witness law (the store
+    integrity guard) then RAISED ValueError on the report's own
+    witnesses. The extension dedups by counterexample_id (first
+    stands — the second is the same evidence twice)."""
+    from capybase.cegis import cegis_gate
+    pr = portfolio_repo
+    probes = [_spec("pr-f", "pf.py", "f"), _spec("pr-h", "ph.py", "h")]
+    # two candidates failing the SAME probe with the same observable
+    report = adjudicate(pr["git"], probes, versions=pr["versions"],
+                        candidates={"A1": pr["candidates"]["A"],
+                                    "A2": pr["candidates"]["A"]})
+    assert report.counterexamples
+    ids = [cx.counterexample_id for cx in report.counterexamples]
+    assert len(ids) == len(set(ids)), ids
+    # the deduped witnesses pass the gate's one-id-one-witness law
+    cegis_gate(pr["git"], list(report.counterexamples),
+               versions={**pr["versions"],
+                         BehaviorVersion.CANDIDATE:
+                             pr["candidates"]["A"]},
+               candidate_oid=pr["candidates"]["A"])

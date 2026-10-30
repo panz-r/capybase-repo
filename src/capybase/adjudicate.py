@@ -272,7 +272,16 @@ def adjudicate(git, probes, *, versions: dict,
                                timeout=timeout)
         shapes = tuple(LossShape(record.shape)
                        for record in run.records)
-        counterexamples.extend(run.candidates)
+        # RR15-17: dedup by content-derived id — two candidates
+        # failing the same probe with the same observable produce
+        # IDENTICAL counterexample ids, and cegis_gate's
+        # one-id-one-witness law (the store integrity guard) raises
+        # on the report's own witnesses. First stands: the second is
+        # the same evidence twice.
+        for cx in run.candidates:
+            if not any(e.counterexample_id == cx.counterexample_id
+                       for e in counterexamples):
+                counterexamples.append(cx)
         profiles.append(CandidateVerdicts(candidate=label,
                                           shapes=shapes))
     report = decide(profiles)
