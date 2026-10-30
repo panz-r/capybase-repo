@@ -441,3 +441,20 @@ def test_plan_roundtrip():
                  "tests/test_parse_basic.py", [])
     assert verify_transplant(move, SOURCE) == []
     assert render_transplant(move, SOURCE) == SOURCE
+
+
+def test_rr14_10_debug_assert_family_protected():
+    """RR14-10 (fails pre-fix): the rust assertion list omitted
+    debug_assert_eq! and debug_assert_ne! — _word_start's prefix
+    check cannot stretch debug_assert! over them (the next char is
+    `_`, not `!`), so those assertion lines were UNPROTECTED and an
+    adaptation plan could alter or delete them past verify_plan —
+    against the module's own docstring, which names debug_assert*."""
+    from capybase.transplant import _is_assertion_statement as A
+    assert A("debug_assert_eq!(result.status, 200);", "rust")
+    assert A("debug_assert_ne!(token.len(), 0);", "rust")
+    # controls: the already-protected family; a non-assertion stays out
+    for s in ("assert!(x);", "assert_eq!(a, b);", "assert_ne!(a, b);",
+              "debug_assert!(cond);", "#[should_panic]"):
+        assert A(s, "rust"), s
+    assert not A("let x = 1;", "rust")

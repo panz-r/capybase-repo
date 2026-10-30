@@ -145,8 +145,11 @@ def _is_assertion_statement(stripped: str, language: str) -> bool:
     if language == "rust":
         if stripped.startswith("#[should_panic"):
             return True
+        # RR14-10: the full debug family — _word_start's prefix check
+        # could not stretch debug_assert! over debug_assert_eq!/ne!
         return any(_word_start(stripped, mac) for mac in (
-            "assert!", "assert_eq!", "assert_ne!", "debug_assert!"))
+            "assert!", "assert_eq!", "assert_ne!",
+            "debug_assert!", "debug_assert_eq!", "debug_assert_ne!"))
     if language == "c":
         for mac in ("ASSERT_", "EXPECT_"):
             if stripped.startswith(mac):
