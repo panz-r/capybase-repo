@@ -197,6 +197,13 @@ def _field_codec():
                 cand_lines_plain, header_idx, language="rust")
             if close_line is None:
                 return None
+            if close_line <= header_idx:
+                # RR14-21: single-line struct (close on the header's
+                # own line) — inserting at close_line would place the
+                # field BEFORE the struct header. Expanding a
+                # single-line struct needs an AST reformatter this
+                # codec is not; decline.
+                return None
             # SCOPE-QUALIFIED collision (claim 3): the name must not
             # exist in THIS struct — not anywhere in the file.
             for k in range(header_idx + 1, close_line):

@@ -300,3 +300,24 @@ def test_rr14_17_container_heads_cover_generics_visibility_unsafe():
     assert _find_destination_container(
         "impl Foo {\n}\n", "    fn a(&self) {}\n",
         "impl Foo {\n    fn a(&self) {}\n}\n") == (1, "    ")
+
+
+def test_rr14_21_single_line_struct_declines_not_corrupts():
+    """RR14-21 (fails pre-fix): close_line == header_idx on a
+    single-line struct (pub struct Point { x: f32, y: f32 }) — the
+    insert at close_line placed the field BEFORE the struct header
+    (probe pre-fix: '    z: f32,\\npub struct Point {...}' — a syntax
+    error). Expanding a single-line struct needs an AST reformatter
+    this codec is not; the codec declines and the item routes on."""
+    from capybase.named_field_union import _field_codec
+    codec = _field_codec()
+    cand = "pub struct Point { x: f32, y: f32 }\nfn main() {}\n"
+    ctx = "struct Point {\n    x: f32,\n    y: f32,\n    z: f32,\n}\n"
+    assert codec.try_edit(cand, "    z: f32,", ctx) is None
+    # control: the multi-line candidate still unions, inside the braces
+    cand2 = "pub struct Point {\n    x: f32,\n}\n"
+    out = codec.try_edit(cand2, "    z: f32,", ctx)
+    s, e, r = out
+    merged = cand2[:s] + r + cand2[e:]
+    assert "    z: f32," in merged and merged.index("z: f32,") > \
+        merged.index("struct Point")
