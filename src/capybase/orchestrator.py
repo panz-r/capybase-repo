@@ -5078,6 +5078,7 @@ def _try_deterministic_dead_code_repair(
     failures: list,
     accepted: list[tuple[ConflictUnit, CandidateResolution]],
     fault_idx: int,
+    original: str | None = None,
 ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
     """Attempt a deterministic dead-statement deletion before the LLM.
 
@@ -5088,6 +5089,18 @@ def _try_deterministic_dead_code_repair(
     candidate's resolved text — zero model calls — and the beam
     re-validates the file before landing. Returns the replacement
     ``accepted`` list, or ``None`` to defer to the LLM path.
+
+    RR15-37 follow-up — THE COMPOSED-BUFFER LEG: the detector validates
+    the SPLICED FILE, but dead code can sit in the shared context beyond
+    the unit's own text (the model's resolution ends with its own
+    return; the original body's return survives the splice one line
+    below — unreachable INSIDE the method, invisible to a unit-text
+    repair and unparseable as a bare fragment). When the unit-text leg
+    declines, repair the COMPOSED buffer and return a whole-file unit
+    (the preprocessor rung's contract). Without this leg the phase-2
+    rungs all declined and the side fallback silently swapped the file
+    to one side — erasing replayed obligations without ever meeting the
+    causal obligation guard (p39b: the whole point of that guard).
     """
     from capybase.verification import whole_file_dead_code_repair
 
@@ -5095,21 +5108,46 @@ def _try_deterministic_dead_code_repair(
         return None
     unit, cand = accepted[fault_idx]
     repaired = whole_file_dead_code_repair(cand.resolved_text or "", failures)
-    if repaired is None:
+    if repaired is not None:
+        text, _deleted = repaired
+        new_cand = cand.model_copy(update={
+            "resolved_text": text,
+            "candidate_id": cand.candidate_id + ":dead-code-repair",
+            "provenance": "deterministic_dead_code_repair",
+            "self_reported_confidence": 0.8,
+            "explanation": (
+                "S28-133: unreachable statements after the unconditional "
+                "terminator deleted"),
+        })
+        new_accepted = list(accepted)
+        new_accepted[fault_idx] = (unit, new_cand)
+        return new_accepted
+    # the composed-buffer leg: dead code beyond the unit's own text
+    if original is None:
         return None
-    text, _deleted = repaired
-    new_cand = cand.model_copy(update={
-        "resolved_text": text,
-        "candidate_id": cand.candidate_id + ":dead-code-repair",
-        "provenance": "deterministic_dead_code_repair",
-        "self_reported_confidence": 0.8,
-        "explanation": (
-            "S28-133: unreachable statements after the unconditional "
-            "terminator deleted"),
-    })
-    new_accepted = list(accepted)
-    new_accepted[fault_idx] = (unit, new_cand)
-    return new_accepted
+    try:
+        spliced = _resolved_buffer(original, accepted)
+    except Exception:  # noqa: BLE001 — splice may fail on bad spans
+        return None
+    composed = whole_file_dead_code_repair(spliced, failures)
+    if composed is None:
+        return None
+    wf_unit = unit.model_copy(update={
+        "marker_span": None, "unit_kind": "whole_file"})
+    wf_cand = CandidateResolution(
+        candidate_id=(getattr(cand, "candidate_id", unit.unit_id)
+                      or unit.unit_id) + ":dead-code-repair",
+        unit_id=unit.unit_id,
+        model_name=getattr(cand, "model_name", "deterministic")
+        or "deterministic",
+        resolved_text=composed[0],
+        prompt_version="deterministic_dead_code_repair",
+        provenance="deterministic_dead_code_repair",
+        self_reported_confidence=0.0,
+        explanation=("S28-133/RR15-37: unreachable statements deleted "
+                     "from the composed buffer (cross-unit splice)"),
+    )
+    return [(wf_unit, wf_cand)]
 
 
 def _try_deterministic_preprocessor_repair(
@@ -26894,7 +26932,7 @@ attach_brief_advisory(
             # merges hard-fail the unreachable_code validator; the flagged
             # dead statements are deleted mechanically — zero model calls.
             _dead = _try_deterministic_dead_code_repair(
-                failures, accepted, fault_idx
+                failures, accepted, fault_idx, original=original
             )
             if _dead is not None:
                 got = self._accept_wf_deterministic_repair(

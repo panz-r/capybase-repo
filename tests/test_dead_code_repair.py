@@ -261,3 +261,63 @@ def test_rr15_37_function_level_and_clean_controls_unchanged():
     assert _py_unreachable_spans(
         "def f(c):\n    if c:\n        return f'{g()}'\n    return 3\n"
     ) == []
+
+
+def test_beam_rung_repairs_dead_code_in_the_composed_buffer():
+    """RR15-37 follow-up: the unreachable_code detector validates the
+    SPLICED FILE, but the rung's unit-text leg repaired only the unit's
+    own resolved_text — dead code in the SHARED CONTEXT beyond the unit
+    (the original body's return one line below the model's own return)
+    declined: an indented fragment doesn't parse alone, every phase-2
+    rung deferred, and the side fallback swapped the whole file to one
+    side — silently erasing replayed obligations without ever meeting
+    the causal obligation guard (the p39b regression, live-probed). The
+    composed-buffer leg repairs the spliced file and returns a
+    whole-file unit (the preprocessor rung's contract)."""
+    from capybase.orchestrator import _try_deterministic_dead_code_repair
+
+    original = ("class DatabaseManager:\n"
+                "<<<<<<< CURRENT\n"
+                "    def CurrentDefaultDatabase(self):\n"
+                "=======\n"
+                "    def GetDefaultDatabase(self):\n"
+                ">>>>>>> REPLAYED\n"
+                "        return 'default'\n")
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="manager.py", language="python",
+        conflict_type="UU", unit_id="manager.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(
+            label="CURRENT_UPSTREAM_SIDE",
+            text="    def CurrentDefaultDatabase(self):\n"),
+        replayed=ConflictSide(
+            label="REPLAYED_COMMIT_SIDE",
+            text="    def GetDefaultDatabase(self):\n"),
+        original_worktree_text=original, marker_span=(1, 5))
+    frag = "    def dflt(self):\n        return 'x'"
+    cand = CandidateResolution(
+        candidate_id="c1", unit_id=unit.unit_id, model_name="m",
+        prompt_version="v", resolved_text=frag)
+
+    # the unit-text leg declines: the fragment doesn't parse alone
+    assert _try_deterministic_dead_code_repair(
+        [_failure(4)], [(unit, cand)], 0) is None
+
+    # the composed leg repairs the spliced buffer
+    out = _try_deterministic_dead_code_repair(
+        [_failure(4)], [(unit, cand)], 0, original=original)
+    assert out is not None
+    wf_unit, wf_cand = out[0]
+    assert wf_cand.provenance == "deterministic_dead_code_repair"
+    assert wf_unit.unit_kind == "whole_file"
+    assert wf_unit.marker_span is None
+    assert "def dflt" in wf_cand.resolved_text       # the model's opinion kept
+    assert "return 'default'" not in wf_cand.resolved_text  # the dead line gone
+    assert "return 'x'" in wf_cand.resolved_text
+    from capybase.verification import _py_unreachable_spans
+    assert _py_unreachable_spans(wf_cand.resolved_text) == []
+
+    # without the original text the composed leg cannot run (defer)
+    assert _try_deterministic_dead_code_repair(
+        [_failure(4)], [(unit, cand)], 0, original=None) is None
