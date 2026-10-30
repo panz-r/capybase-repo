@@ -458,3 +458,41 @@ def test_set_outline_variant_preserves_non_outline_axes():
         assert live.output_layout == pp.OutputLayout.JSON_V6
     finally:
         pp.set_active_profile(profile)
+
+
+def test_rr15_50_all_ten_axes_read_from_env(monkeypatch):
+    """RR15-50: PromptProfile declares ten behavioral axes but
+    profile_from_env read only five — rule_emphasis, conflict_summary,
+    side_ordering, parse_repair, and retry_schedule env vars were
+    silently ignored, locking live A/B evals into the defaults (probe
+    pre-fix: CAPYBASE_PROMPT_SIDE_ORDERING=base_first still yielded
+    CURRENT_FIRST)."""
+    from capybase.prompt_profile import (
+        ConflictSummaryMode, ParseRepairMode, PromptProfile, RetrySchedule,
+        RuleEmphasis, SideOrdering, profile_from_env,
+    )
+
+    monkeypatch.setenv("CAPYBASE_PROMPT_SIDE_ORDERING", "base_first")
+    monkeypatch.setenv("CAPYBASE_PROMPT_RULE_EMPHASIS", "formatted")
+    monkeypatch.setenv("CAPYBASE_PROMPT_CONFLICT_SUMMARY", "intent_only")
+    monkeypatch.setenv("CAPYBASE_PROMPT_PARSE_REPAIR", "strict")
+    monkeypatch.setenv("CAPYBASE_PROMPT_RETRY_SCHEDULE", "light")
+    p = profile_from_env()
+    assert p.side_ordering is SideOrdering.BASE_FIRST
+    assert p.rule_emphasis is RuleEmphasis.FORMATTED
+    assert p.conflict_summary_mode is ConflictSummaryMode.INTENT_ONLY
+    assert p.parse_repair_mode is ParseRepairMode.STRICT
+    assert p.retry_schedule is RetrySchedule.LIGHT
+
+    # unset -> every axis keeps its documented default; a typo is
+    # ignored (the axis keeps the default, never an unparseable value)
+    for var in ("CAPYBASE_PROMPT_SIDE_ORDERING",
+                "CAPYBASE_PROMPT_RULE_EMPHASIS",
+                "CAPYBASE_PROMPT_CONFLICT_SUMMARY",
+                "CAPYBASE_PROMPT_PARSE_REPAIR",
+                "CAPYBASE_PROMPT_RETRY_SCHEDULE"):
+        monkeypatch.delenv(var, raising=False)
+    d = profile_from_env()
+    assert d == PromptProfile()
+    monkeypatch.setenv("CAPYBASE_PROMPT_SIDE_ORDERING", "nonsense")
+    assert profile_from_env().side_ordering is SideOrdering.CURRENT_FIRST

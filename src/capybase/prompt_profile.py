@@ -430,6 +430,11 @@ def profile_from_env() -> PromptProfile:
     - ``CAPYBASE_PROMPT_OUTLINE``     → ``none`` / ``v1``..``v5``
     - ``CAPYBASE_PROMPT_EXAMPLES``    → int (few-shot example cap)
     - ``CAPYBASE_PROMPT_VARIANT``     → legacy alias for the outline axis (1-5)
+    - ``CAPYBASE_PROMPT_RULE_EMPHASIS`` → ``plain`` / ``formatted``
+    - ``CAPYBASE_PROMPT_CONFLICT_SUMMARY`` → ``full`` / ``intent_only`` / ``none``
+    - ``CAPYBASE_PROMPT_SIDE_ORDERING`` → ``current_first`` / ``base_first``
+    - ``CAPYBASE_PROMPT_PARSE_REPAIR``  → ``auto_repair`` / ``strict``
+    - ``CAPYBASE_PROMPT_RETRY_SCHEDULE`` → ``standard`` / ``light`` / ``aggressive``
 
     Unknown values are ignored (the axis keeps its default) so a typo never
     produces an unparseable profile.
@@ -451,10 +456,31 @@ def profile_from_env() -> PromptProfile:
         example_limit = int(os.environ.get("CAPYBASE_PROMPT_EXAMPLES", "2"))
     except (TypeError, ValueError):
         example_limit = 2
+    # RR15-50: the five axes profile_from_env never read — live A/B runs
+    # set the env vars and silently evaluated under the defaults.
+    rule_emphasis = _env_enum(
+        RuleEmphasis, "CAPYBASE_PROMPT_RULE_EMPHASIS", RuleEmphasis.PLAIN)
+    conflict_summary = _env_enum(
+        ConflictSummaryMode, "CAPYBASE_PROMPT_CONFLICT_SUMMARY",
+        ConflictSummaryMode.FULL)
+    side_ordering = _env_enum(
+        SideOrdering, "CAPYBASE_PROMPT_SIDE_ORDERING",
+        SideOrdering.CURRENT_FIRST)
+    parse_repair = _env_enum(
+        ParseRepairMode, "CAPYBASE_PROMPT_PARSE_REPAIR",
+        ParseRepairMode.AUTO_REPAIR)
+    retry_schedule = _env_enum(
+        RetrySchedule, "CAPYBASE_PROMPT_RETRY_SCHEDULE",
+        RetrySchedule.STANDARD)
     return PromptProfile(
         output_layout=layout,
         history_framing=history,
         instruction_position=position,
         outline=outline,
         example_limit=example_limit,
+        rule_emphasis=rule_emphasis,
+        conflict_summary_mode=conflict_summary,
+        side_ordering=side_ordering,
+        parse_repair_mode=parse_repair,
+        retry_schedule=retry_schedule,
     )
