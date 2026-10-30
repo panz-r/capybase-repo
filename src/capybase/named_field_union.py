@@ -62,9 +62,20 @@ def _field_name(line: str) -> str | None:
 
 
 def _is_tuple_struct(header: str) -> bool:
-    """True for ``struct Foo(`` — tuple structs have positional fields."""
-    return "struct " in header and "(" in header.split("struct")[1].split("{")[0] \
-        if "struct" in header else False
+    """True for ``struct Foo(...)`` — tuple structs have positional fields.
+
+    RR15-45: generic parameters are stripped first — a named-field
+    struct with trait bounds carrying parens (``struct H<F: Fn(i32) ->
+    i32> {``) is NOT a tuple struct; the old raw scan saw Fn's parens
+    and declined the union, forcing an LLM call for a deterministic
+    merge."""
+    import re as _re
+    stripped = _re.sub(r"<[^<>]*>", "", header)
+    while "<" in stripped and ">" in stripped:
+        stripped = _re.sub(r"<[^<>]*>", "", stripped)
+    if "struct" not in stripped:
+        return False
+    return "(" in stripped.split("struct", 1)[1].split("{", 1)[0]
 
 
 def _field_codec():

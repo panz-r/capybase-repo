@@ -220,3 +220,54 @@ pub struct ClientConfig {
         # decline must NOT be "already present" (that's the old bug).
         assert "already present" not in str(result.certificate), (
             f"declined with the OLD global-scan reason: {result.certificate}")
+
+
+def test_rr15_45_generic_fn_bounds_are_not_tuple_structs():
+    """RR15-45: _is_tuple_struct scanned the RAW header for '(' before
+    '{' — a named-field struct whose generic bounds carry parens
+    (struct H<F: Fn(i32) -> i32> {) was misclassified as a tuple
+    struct and named_field_union declined the deterministic merge
+    (probe pre-fix: True on the report's exact header). Generic
+    parameters are stripped (innermost-first) before the scan."""
+    from capybase.named_field_union import _is_tuple_struct
+
+    assert _is_tuple_struct(
+        "pub struct TaskRunner<F: FnOnce() -> Result<()>> {") is False
+    assert _is_tuple_struct(
+        "struct Handler<F: Fn(i32) -> i32> {") is False
+    assert _is_tuple_struct("struct S<A: Trait<B>, C> {") is False
+    # controls: true tuple structs still detected — plain, generic,
+    # and generic-with-tuple-in-bounds
+    assert _is_tuple_struct("struct Foo(i32);") is True
+    assert _is_tuple_struct("struct Wrapper<T>(T, i32);") is True
+    assert _is_tuple_struct("struct Foo<T: Trait<(i32,)>> (T);") is True
+    # non-struct headers and plain named structs unchanged
+    assert _is_tuple_struct("not a struct") is False
+    assert _is_tuple_struct("pub struct Config {") is False
+
+
+def test_rr15_45_generic_named_struct_union_no_longer_declines():
+    """End-to-end: a missing named field on a generic named-field
+    struct with Fn bounds unions deterministically (pre-fix the
+    tuple misclassification declined the merge — an LLM call for a
+    Tier-A shape)."""
+    from capybase.change_accounting import BranchObligation, classify_channel
+    from capybase.named_field_union import propose_named_field_union
+
+    def ob(line):
+        return BranchObligation(
+            line=line, channel=classify_channel(line), status="MISSING",
+            side="replayed", operation="added", exclusive=False)
+
+    resolved = ("pub struct TaskRunner<F: FnOnce() -> Result<()>> {\n"
+                "    pub name: String,\n"
+                "}\n")
+    other = ("pub struct TaskRunner<F: FnOnce() -> Result<()>> {\n"
+             "    pub name: String,\n"
+             "    pub retries: u8,\n"
+             "}\n")
+    r = propose_named_field_union(
+        resolved, [ob("    pub retries: u8,")], other_side_text=other)
+    from capybase.import_union import STATUS_APPLIED
+    assert r.status == STATUS_APPLIED
+    assert "retries" in r.text
