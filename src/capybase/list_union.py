@@ -122,14 +122,20 @@ def propose_list_union(
                 items.append([])
         run_maxes = [max(l.casefold() for l in it) for it in items if it]
         nonempty = [it for it in items if it]
-        for add in rep_adds:
-            _k = add.casefold()
-            _target = nonempty[-1]
-            for _mx, _r in zip(run_maxes, nonempty):
-                if _mx >= _k:
-                    _target = _r
-                    break
-            _target.append(add)
+        if not nonempty:
+            # RR14-20: an EMPTY (or blank-only) current has no run to
+            # join — the additions form the file's own runs, rendered
+            # sorted (the old nonempty[-1] crashed with IndexError).
+            items = [[add] for add in rep_adds]
+        else:
+            for add in rep_adds:
+                _k = add.casefold()
+                _target = nonempty[-1]
+                for _mx, _r in zip(run_maxes, nonempty):
+                    if _mx >= _k:
+                        _target = _r
+                        break
+                _target.append(add)
         out = []
         for it in items:
             if it:

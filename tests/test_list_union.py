@@ -104,3 +104,19 @@ def test_rr11_50_additions_join_their_run_by_key():
     assert out2.text == "Alice\nBob\nCharlie\n\nZach\nZelda\n"
     out3 = P("AUTHORS", "", "Alice\nBob\n", "Aardvark\n")
     assert out3.text == "Aardvark\nAlice\nBob\n"
+
+
+def test_rr14_20_empty_current_forms_its_own_runs():
+    """RR14-20 (fails pre-fix with IndexError): an empty (or
+    blank-only) current side has no run to join — nonempty[-1]
+    crashed the codec and the resolution step. The additions form
+    the file's own runs, rendered sorted."""
+    from capybase.list_union import propose_list_union as P
+    r = P("AUTHORS", "", "", "Mallory Knox\nZed Aorta\n")
+    assert r.text == "Mallory Knox\nZed Aorta"
+    r2 = P("AUTHORS", "", "\n\n", "Mallory Knox\nZed Aorta\n")
+    assert r2.text == "Mallory Knox\nZed Aorta\n"
+    # control: the normal one-run merge is unchanged
+    r3 = P("AUTHORS", "Aaron Aardvark\n", "Aaron Aardvark\n",
+           "Zed Aorta\n")
+    assert r3.text == "Aaron Aardvark\nZed Aorta\n"
