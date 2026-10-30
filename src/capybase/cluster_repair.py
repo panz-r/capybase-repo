@@ -414,7 +414,9 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
             capps = []
             # RR14-15: a relation's applicability scopes the rewrite
             # to the stale uses it attests; files it never names get
-            # an empty target set (no rewrite at all)
+            # an EMPTY target set (no rewrite at all) — .get's None
+            # default would mean whole-file, the exact corruption the
+            # applicability exists to prevent (review catch).
             lines_by_path: dict[str, set[int]] = {}
             if app:
                 for p, ln_ in app:
@@ -423,7 +425,7 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                 text = candidate_texts.get(cf.path) or ""
                 new_text, changed = _rewrite_identifier(
                     text, sym_old, sym,
-                    target_lines=(lines_by_path.get(cf.path)
+                    target_lines=(lines_by_path.get(cf.path, set())
                                   if app is not None else None))
                 if changed:
                     capps.append(RepairApplication(

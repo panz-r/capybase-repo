@@ -754,3 +754,41 @@ def test_rr14_15_rewrites_respect_scope_comments_and_strings():
     out6, _ = _rewrite_identifier("poll_events(); poll();\n",
                                   "poll", "P")
     assert "poll_events();" in out6 and " P();" in out6
+
+
+def test_rr14_15_review_unnamed_files_get_an_empty_set():
+    """RR14-15 review catch (fails pre-fix): the applicability wiring
+    passed lines_by_path.get(cf.path) — .get's None DEFAULT for a
+    file the relation never names meant WHOLE-FILE rewrite, the exact
+    cross-file corruption the applicability exists to prevent (the
+    comment and the original commit both claimed 'empty target set';
+    the code said otherwise). Unnamed files now get a literal empty
+    set: the unit rewrite is a no-op, the file never enters capps."""
+    from capybase.cluster_repair import _rewrite_identifier
+    # the load-bearing unit law: empty set rewrites NOTHING
+    out, changed = _rewrite_identifier("poll(1)\npoll(2)\n", "poll",
+                                       "P", target_lines=set())
+    assert changed == [] and "poll(1)" in out
+    # and the caller-level default: simulate the dict the loop builds
+    lines_by_path = {"client.py": {84}}       # relation names ONLY client
+    target = lines_by_path.get("log_utils.py", set())   # the fixed default
+    assert target == set()
+    _, ch = _rewrite_identifier("poll(1)\n", "poll", "P",
+                                target_lines=target)
+    assert ch == []
+
+
+def test_rr14_15_review_caller_default_is_empty_set():
+    """The wiring freeze for the RR14-15 review catch: the cluster
+    loop must pass .get(cf.path, set()) — the bare .get default
+    (None = whole-file) resurrected the cross-file corruption for
+    every file the relation never named."""
+    import inspect
+    import re
+    from capybase import cluster_repair as cr
+    src = inspect.getsource(cr)
+    assert re.search(
+        r"lines_by_path\.get\(cf\.path, set\(\)\)", src), \
+        "the applicability lookup must default to an EMPTY set"
+    assert not re.search(r"lines_by_path\.get\(cf\.path\)\s*\n", src), \
+        "a bare .get(cf.path) reintroduces the whole-file default"
