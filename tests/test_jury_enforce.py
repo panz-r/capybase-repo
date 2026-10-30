@@ -161,7 +161,8 @@ class TestFourTypedRoutes:
                evidence_ids=[ev.id],
                witness={"precondition": "x", "observed_behavior": "y",
                         "conflicting_claim_fragment": "z"}),
-            _v(cid="LC4.1", evidence_ids=[src.id], juror="provenance"),
+            _v(cid="LC4.1", verdict="CONTRADICTED", evidence_ids=[src.id],
+               juror="provenance"),  # RR15-04: quorum needs BOTH
             packet, ctx)
         assert isinstance(out, CodeReopenOutcome)
         assert out.evidence_quorum_met is True
@@ -363,7 +364,8 @@ class TestCodeReopenQuorum:
                evidence_ids=[ev.id],
                witness={"precondition": "x", "observed_behavior": "y",
                         "conflicting_claim_fragment": "z"}),
-            _v(cid="LC5.1", evidence_ids=[src.id], juror="provenance"),
+            _v(cid="LC5.1", verdict="CONTRADICTED", evidence_ids=[src.id],
+               juror="provenance"),  # RR15-04: quorum needs BOTH
             packet, ctx)
         assert isinstance(out, HumanReviewOutcome)
         assert out.route != "accept"

@@ -371,7 +371,17 @@ class DeterministicChair:
     ) -> RoutingDecision:
         """Apply the §9 routing matrix to one claim."""
         cid = claim.claim_id
-        # If either verdict is missing (model failure), abstain.
+        # If either verdict is missing (model failure), fail closed to
+        # abstain — RR15-03: the comment said abstain but the check was
+        # never written; the fall-through mapped missing verdicts to
+        # NON_CHECKABLE and the matrix ACCEPTED every origin on a full
+        # model outage (probe pre-fix: "accept" on None, None) — the
+        # exact fail-open Invariants 2/3 forbid.
+        if contradiction_verdict is None or provenance_verdict is None:
+            return RoutingDecision(
+                claim_id=cid, route="abstain",
+                reason=f"claim {cid}: model failure (missing juror "
+                       f"verdict) -> abstain")
         c_verdict = contradiction_verdict.verdict if contradiction_verdict else None
         p_verdict = provenance_verdict.verdict if provenance_verdict else None
         origin = claim.origin
@@ -513,8 +523,13 @@ class DeterministicChair:
         )
         if not has_executable:
             return False
-        # The provenance juror must NOT classify it as merely unverifiable.
-        if p_verdict and p_verdict.verdict == "UNVERIFIABLE_INHERITED_CLAIM":
+        # RR15-04: quorum requires the SECOND judgment too — the old
+        # check only refused UNVERIFIABLE, so a split 1-1 (contradiction
+        # vs SUPPORTED) and even a MISSING provenance verdict counted
+        # as "≥2 independent contradiction judgments", violating
+        # Invariant 4 (a single juror vote never reopens executable
+        # code).
+        if not p_verdict or p_verdict.verdict != "CONTRADICTED":
             return False
         return True
 

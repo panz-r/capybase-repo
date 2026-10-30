@@ -197,8 +197,17 @@ def test_chair_inherited_contract_contradicted_code_reopen():
         evidence_ids=["CODE:f:L1-3", "TEST:t1"], juror="contradiction",
         witness={"precondition": "auth fails", "observed_behavior": "retries"},
     )
-    p = JurorVerdict(claim_id="C1", verdict="SUPPORTED", juror="provenance")  # inherited, so supported
+    # RR15-04: the split 1-1 (provenance SUPPORTED) is a SINGLE
+    # contradiction vote — Invariant 4 forbids it reopening code; the
+    # matrix's code_reopen downgrades to a comment counterexample.
+    p_split = JurorVerdict(claim_id="C1", verdict="SUPPORTED", juror="provenance")
     packet = build_evidence_packet(claim, "fn f() {\n    retry()\n}\n", [], lang="rust")
+    d_split = chair.route(claim, c, p_split, packet)
+    assert d_split.route == "comment_counterexample"
+    assert d_split.evidence_quorum_met is False
+    # the quorum-met shape: BOTH jurors contradict
+    p = JurorVerdict(claim_id="C1", verdict="CONTRADICTED",
+                    evidence_ids=["CODE:f:L1-3"], juror="provenance")
     d = chair.route(claim, c, p, packet)
     assert d.route == "code_reopen"
     assert d.evidence_quorum_met is True
@@ -291,3 +300,53 @@ def test_chair_inherited_ungrounded_routes_to_human_review():
     packet = build_evidence_packet(claim, "fn f() { 1 }", [], lang="rust")
     d = chair.route(claim, c, p, packet)
     assert d.route == "human_review"
+
+
+def test_rr15_03_missing_jurors_fail_closed():
+    """RR15-03 (fails pre-fix): the route() comment said "If either
+    verdict is missing (model failure), abstain" — but the CHECK was
+    never written: the fall-through mapped missing verdicts to
+    NON_CHECKABLE and the routing matrix ACCEPTED every origin on a
+    full model outage (probe pre-fix: route "accept" on None, None) —
+    the exact fail-open Invariants 2/3 forbid (acceptance impossible
+    when a required juror failed; no path converts unknown into
+    acceptance). Missing either juror abstains; both present keeps
+    today's matrix routing."""
+    from capybase.shadow_jury import (
+        DeterministicChair, Claim, JurorVerdict)
+    claim = Claim(claim_id="c1", lineage_id="l1", text="bounded",
+                  origin="synthesized")
+    chair = DeterministicChair(shadow_mode=False)
+    d = chair.route(claim, None, None, None)
+    assert d.route == "abstain"
+    assert "model failure" in d.reason
+    # one juror down is still a model failure
+    v = JurorVerdict(claim_id="c1", verdict="SUPPORTED")
+    assert chair.route(claim, None, v, None).route == "abstain"
+    assert chair.route(claim, v, None, None).route == "abstain"
+    # control: both present routes through the matrix as before
+    assert chair.route(claim, v, v, None).route == "accept"
+
+
+def test_rr15_04_quorum_requires_both_jurors():
+    """RR15-04 (fails pre-fix): _evidence_quorum only refused an
+    UNVERIFIABLE provenance verdict — a split 1-1 (contradiction vs
+    SUPPORTED) counted as the '>=2 independent contradiction
+    judgments' of Design §6, and even a MISSING provenance verdict
+    counted (probe pre-fix: both True), so a single juror vote
+    reopened executable code — exactly what Invariant 4 (verbatim in
+    jury_enforce.py:27: 'a single contradiction, confidence score, or
+    juror vote never reopens executable code — the full evidence
+    quorum is required') forbids. Quorum requires the second
+    CONTRADICTION; the three pins that encoded the lax law were
+    updated with this change."""
+    from capybase.shadow_jury import DeterministicChair, JurorVerdict
+    chair = DeterministicChair(shadow_mode=False)
+    c = JurorVerdict(claim_id="c1", verdict="CONTRADICTED",
+                     evidence_ids=["CODE:foo:L10-15"])
+    assert chair._evidence_quorum(
+        c, JurorVerdict(claim_id="c1", verdict="SUPPORTED")) is False
+    assert chair._evidence_quorum(c, None) is False
+    assert chair._evidence_quorum(
+        c, JurorVerdict(claim_id="c1", verdict="CONTRADICTED",
+                        evidence_ids=["CODE:x"])) is True
