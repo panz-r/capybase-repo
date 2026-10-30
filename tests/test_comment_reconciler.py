@@ -1194,3 +1194,23 @@ def test_rr13_13_multiline_comment_anchors_window():
     one = "keep me\n" + big
     out2 = W(one, ["keep me"], k=2)
     assert "keep me" in out2 and len(out2) < len(one)
+
+
+def test_rr14_34_jsdoc_enclosing_delimiters_not_nested():
+    """RR14-34 (fails pre-fix): a model replacement that already
+    carried its own /** ... */ delimiters re-wrapped into NESTED
+    delimiters (probe pre-fix: '/** /** Validates input. */ */') —
+    the first */ closed the comment early and the trailing */ became
+    live operators, tripping the executable-token invariant and
+    rolling back the whole reconciliation. The enclosing delimiters
+    are stripped first (the /* and docstring branches already did)."""
+    from capybase.comment_reconciler import _format_comment
+    assert _format_comment("/** Validates input. */", "/** old */",
+                           "javascript") == "/** Validates input. */"
+    assert _format_comment("/**\n * Validates.\n */", "/** old */",
+                           "javascript") == "/** Validates. */"
+    # controls: bare bodies are wrapped exactly as before
+    assert _format_comment("Validates input.", "/** old */",
+                           "javascript") == "/** Validates input. */"
+    assert _format_comment("* Validates.", "/** old */",
+                           "javascript") == "/** Validates. */"

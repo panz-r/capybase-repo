@@ -586,7 +586,14 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
 
     # JSDoc: /** ... */ (must check BEFORE /* since /** startswith /*).
     if stripped_orig.startswith("/**"):
-        body = _strip_line_prefixes(new_text, ("*",))
+        # RR14-34: strip the model's OWN enclosing delimiters first —
+        # a replacement that already carries /** ... */ re-wrapped
+        # into nested delimiters (/** /** x */ */), and the first */
+        # closed the comment early, leaving the trailing */ as live
+        # operators — the hard invariant then rolled back the whole
+        # reconciliation.
+        enclosed = _strip_enclosing(new_text, "/**", "*/")
+        body = _strip_line_prefixes(enclosed, ("*",))
         lines = body.split("\n")
         if len(lines) == 1:
             return f"/** {body} */"
