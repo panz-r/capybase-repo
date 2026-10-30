@@ -3639,23 +3639,48 @@ def splice_level_delimiter_repair(
     # Remap the marker span through the line diff (the brace repair may
     # have deleted lines; the paren repair is single-char, indices never
     # move but the remap is harmless for it).
+    # RR10-45: the region is anchored in SPLICED coordinates by the
+    # SPLICE ITSELF — the resolved text renders its OWN line count
+    # (almost always fewer than the marker block it replaces; the
+    # markers add three-plus lines), and the old end-anchored slice
+    # measured the ORIGINAL marker extent, swallowing every line
+    # between the region's true end and the old marker end into the
+    # unit's text (whole following functions DUPLICATED into the file
+    # on the back-splice). The diff remap is bidirectional now: an
+    # insert before the region shifts it right (the old delete-only
+    # accounting truncated inserted closers off the region's tail).
     start, end = marker_span
+    from capybase.adapters.parsers import _resolved_splice_lines
+    rendered = len(_resolved_splice_lines(
+        resolved_text, followed=(end + 1) < len(
+            original_worktree_text.split("\n"))))
+    reg_start = start                 # [reg_start, reg_end) in SPLICED space
+    reg_end = start + rendered
     sp_lines = repaired.split("\n")
     orig_lines = spliced.split("\n")
-    del_before = del_inside = 0
     if len(orig_lines) != len(sp_lines):
         import difflib as _dl
 
         sm = _dl.SequenceMatcher(None, orig_lines, sp_lines, autojunk=False)
-        for tag, i1, i2, _j1, _j2 in sm.get_opcodes():
-            if tag == "delete":
-                if i2 <= start:
-                    del_before += i2 - i1
-                elif i1 < end + 1:
-                    del_inside += min(i2, end + 1) - max(i1, start)
-    rs = start - del_before
-    re_ = end - del_before - del_inside
-    region = "\n".join(sp_lines[rs:re_ + 1])
+
+        def _map_idx(idx: int) -> int:
+            shift = 0
+            for _tag, i1, i2, j1, j2 in sm.get_opcodes():
+                if _tag == "equal":
+                    continue
+                if i2 <= idx:          # wholly before the boundary
+                    shift += (j2 - j1) - (i2 - i1)
+                elif i1 < idx:         # straddles: land at the change's start
+                    return idx + shift + (j1 - i1)
+                else:
+                    break
+            return idx + shift
+
+        rs = _map_idx(reg_start)
+        re_ = _map_idx(reg_end)
+    else:
+        rs, re_ = reg_start, reg_end
+    region = "\n".join(sp_lines[rs:max(rs, re_)])
     if not region.strip():
         return None
     return region, shape

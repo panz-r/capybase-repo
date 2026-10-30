@@ -107,3 +107,31 @@ def test_churn_guard_declines_symmetric(tmp_path, monkeypatch):
 def test_churn_guard_none_when_sides_missing(tmp_path, monkeypatch):
     orch = _orch_with_sides(monkeypatch, "", "", "")
     assert orch._side_pick_churn_ok("f.py") is None
+
+
+def test_rr10_45_region_anchored_by_the_splice_not_the_markers():
+    """RR10-45 (fails pre-fix): the repaired region was sliced at the
+    ORIGINAL marker extent — the resolved text renders its OWN (usually
+    shorter) line count, so the slice swallowed every line between the
+    region's true end and the old marker end (probe pre-fix: the unit's
+    text carried the FOLLOWING FUNCTION — duplicated into the file on
+    the back-splice). The region is anchored in spliced coordinates by
+    the splice itself, and the repair-diff remap is bidirectional (an
+    in-region insert — the pp branch's #endif — rides INSIDE the
+    region instead of being truncated off its tail)."""
+    from capybase.verification import splice_level_delimiter_repair as f
+    wt = ("int top(void) {\n"
+          "<<<<<<< H\n"
+          "int frag(void) {\n"
+          "=======\n"
+          ">>>>>>> b\n"
+          "int after(void) { return 9; }\n"
+          "int after2(void) { return 8; }\n")
+    out = f(wt, (1, 4), "int frag(void) {\n",
+            ["main.c:5:1: error: unmatched '}'"], "c")
+    assert out is not None
+    region, shape = out
+    assert shape == "brace"
+    assert "int after" not in region, (
+        f"the region must not swallow following functions; got {region!r}")
+    assert region.startswith("int frag(void)")
