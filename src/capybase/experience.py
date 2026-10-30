@@ -127,10 +127,15 @@ class RepairExperience:
             problem_evidence=tuple(evidence[:8]),
             plan_id=plan.plan_id,
             plan_origin="replay-planner",
-            mechanisms=tuple(op.via for op in plan.operations),
+            # RR12-54: mechanisms align PER PAIR (see the causal
+            # record's twin) — the miner's zip must never misattribute.
+            rewrites=tuple(pairs),
+            mechanisms=(tuple(
+                op.via for op in plan.operations
+                for _ in getattr(op, "rewrites", ()) or ()) or tuple(
+                op.via for op in plan.operations)),
             files=tuple(sorted({op.file for op
                                 in plan.operations})),
-            rewrites=tuple(pairs),
             rounds=0,          # discharged pre-resolver — no rounds
             candidate_fingerprint=stopped_oid,
             obligations=tuple(sorted(plan.obligation_states)))

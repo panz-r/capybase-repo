@@ -67,14 +67,30 @@ def normalize_group(pairs: list[tuple[str, str]]) \
     spans_new = _token_spans(pairs[0][1])
     out_old: list[str] = []
     out_new: list[str] = []
+    # RR12-54: VALUE ALIGNMENT, never positional index — a varying
+    # new-side column binds to the OLD-side column whose per-record
+    # captured values match (a token inserted before a variable shifted
+    # the new side's indices: $v4 bound whatever sat at old index 4,
+    # silently misbinding the variable and promoting a corrupt rule;
+    # an argument SWAP erased entirely — old and new patterns came out
+    # IDENTICAL). A varying new-side column with NO matching old-side
+    # column declines the group (content with no origin).
+    var_by_col: dict[tuple[str, ...], str] = {}
     for i in range(n_old):
-        olds = {t[i] for t, _ in tokenized}
-        out_old.append(spans_old[i][0] if len(olds) == 1
-                       else f"$v{i}")
+        col = tuple(t[i] for t, _ in tokenized)
+        if len(set(col)) == 1:
+            out_old.append(spans_old[i][0])
+        else:
+            out_old.append(var_by_col.setdefault(col, f"$v{i}"))
     for i in range(n_new):
-        news = {t[i] for _, t in tokenized}
-        out_new.append(spans_new[i][0] if len(news) == 1
-                       else f"$v{i}")
+        col = tuple(t[i] for _, t in tokenized)
+        if len(set(col)) == 1:
+            out_new.append(spans_new[i][0])
+            continue
+        vname = var_by_col.get(col)
+        if vname is None:
+            return None        # varying new content with no old origin
+        out_new.append(vname)
     # the ANCHOR rule: a pattern with no literal position on a side
     # carries no information (any shape washes to all-variables) —
     # decline it; the group needs genuinely shared structure

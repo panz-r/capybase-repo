@@ -183,3 +183,26 @@ def test_member_shapes_coalesce_by_the_callee_head():
     assert rules[0].pattern_old == "$v0.old(x)"
     assert rules[0].pattern_new == "$v0.new(x)"
     assert rules[0].consistency == 1.0
+
+
+def test_rr12_54_value_alignment_not_positional():
+    """RR12-54 (fails pre-fix): normalize_group named varying new-side
+    columns by their POSITIONAL INDEX — a token inserted before a
+    variable shifted the indices and $v4 bound whatever sat at old
+    index 4 (silently misbinding, passing the matcher, and promoting a
+    corrupt rule); an argument SWAP erased entirely (old and new
+    patterns came out identical). Varying columns bind by VALUE
+    ALIGNMENT now — the old-side column whose per-record captured
+    values match — and a varying new-side column with NO old origin
+    declines (the honest no-op-rule rejection)."""
+    from capybase.mining import normalize_group as NG
+    # VICTIM: the swap is PRESERVED, not erased
+    assert NG([("f(x1, y1)", "f(y1, x1)"),
+               ("f(x2, y2)", "f(y2, x2)")]) == (
+        "f($v2, $v4)", "f($v4, $v2)")
+    # VICTIM: the inserted-token shape binds the OLD variable's name
+    assert NG([("connect(a)", "connect(0, a)"),
+               ("connect(b)", "connect(0, b)")]) == (
+        "connect($v2)", "connect(0, $v2)")
+    # a varying new column with no old origin declines (no-op rule)
+    assert NG([("g(a)", "g(b)"), ("g(c)", "g(d)")]) is None

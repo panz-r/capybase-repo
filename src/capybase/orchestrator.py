@@ -37116,13 +37116,22 @@ attach_brief_advisory(prompt, _brief, _window)
                             problem_evidence=problem_evidence,
                             plan_id=plan.plan_id,
                             plan_origin=plan.origin,
-                            mechanisms=tuple(
-                                a.mechanism for a in plan.operations),
-                            files=tuple(
-                                a.file for a in plan.operations),
+                            # RR12-54: mechanisms align PER PAIR — one
+                            # entry per rewrite pair (the applier's own
+                            # mechanism), else the miner's zip
+                            # misattributes pairs of multi-site
+                            # operations and DROPS pairs beyond the
+                            # operation count. No pairs at all: keep
+                            # the per-operation census form.
                             rewrites=tuple(
                                 pair for a in plan.operations
                                 for pair in a.rewrites),
+                            mechanisms=(tuple(
+                                a.mechanism for a in plan.operations
+                                for _ in a.rewrites) or tuple(
+                                a.mechanism for a in plan.operations)),
+                            files=tuple(
+                                a.file for a in plan.operations),
                             rounds=state.rounds,
                             candidate_fingerprint=fp)
                         store = ExperienceStore(
