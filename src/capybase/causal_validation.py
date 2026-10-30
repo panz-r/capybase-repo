@@ -268,7 +268,8 @@ _PYTEST_RES_RE = re.compile(
     r"^(?P<sev>FAILED|ERROR)\s+(?P<node>\S+)(?:\s+-\s+(?P<msg>.*))?$")
 
 _BACKTICK_RE = re.compile(r"`([^`]+)`")
-_SQUOTE_RE = re.compile(r"'([^']{1,80})'")
+# gcc/clang under a UTF-8 locale quote entities with U+2018/U+2019
+_SQUOTE_RE = re.compile(r"['\u2018]([^'\u2019]{1,80})['\u2019]")
 
 #: A python-runtime exception line (the gate's PRIMARY failure — a
 #: root cause, not driver fallout): "AttributeError: ..." etc.
@@ -278,9 +279,12 @@ _EXC_RE = re.compile(
 #: diagnostic itself).
 _PY_FILE_RE = re.compile(r'^\s*File "([^"]+)", line (\d+)')
 #: Member-access failure shapes — the MISSING member is the subject.
+#: gcc says "has no member named 'x'" (the ``named`` token is part of
+#: the phrase; without it the identifier grab catches ``named`` itself).
 _MEMBER_MISSING_RE = re.compile(
-    r"(?:no attribute|has no member|no member|undeclared)"
-    r"\s+[`'\"]?([A-Za-z_]\w*)")
+    r"(?:no attribute|has no member(?:\s+named)?|no member(?:\s+named)?"
+    r"|undeclared)"
+    r"\s+[`'\"\u2018]?([A-Za-z_]\w*)")
 
 
 def _first_symbol(msg: str) -> str | None:

@@ -769,3 +769,39 @@ def test_rr3_13_linker_regexes_tolerate_trailing_context():
     # plural English does not partially match
     assert _LINKER_UNDEF_RE.search(
         "no undefined references to 'x' were found") is None
+
+
+def test_rr13_19_gcc_unicode_quotes_and_named_phrasing():
+    """RR13-19 (HIGH, fails pre-fix): gcc under a UTF-8 locale quotes
+    entities with U+2018/U+2019 — _SQUOTE_RE matched only ASCII quotes,
+    so _first_symbol returned None and fingerprints lost their entity.
+    Worse: on gcc's 'has no member named x' phrasing the old
+    _MEMBER_MISSING_RE matched the 'has no member' prefix and the
+    identifier grab captured the literal word 'named' — every
+    member-missing diagnostic collided into symbol='named'."""
+    from capybase.causal_validation import (
+        _SQUOTE_RE, _MEMBER_MISSING_RE, _first_symbol)
+    u1 = "error: \u2018DatabaseManager\u2019 was not declared in this scope"
+    u2 = "error: \u2018struct Config\u2019 has no member named \u2018timeout\u2019"
+    # victims: Unicode-quoted entities resolve (None pre-fix)
+    assert _first_symbol(u1) == "DatabaseManager"
+    assert _first_symbol(u2) == "struct Config"
+    # victim: 'named' phrasing captures the member, not the word named
+    assert _MEMBER_MISSING_RE.search(u2).group(1) == "timeout"
+    assert _MEMBER_MISSING_RE.search(
+        "'Config' has no member named 'timeout'").group(1) == "timeout"
+    assert _MEMBER_MISSING_RE.search(
+        "no member named `x` found for struct `Y`").group(1) == "x"
+    # victim: a Unicode-quoted bare member was invisible pre-fix
+    assert _MEMBER_MISSING_RE.search(
+        "has no member \u2018timeout\u2019").group(1) == "timeout"
+    # controls: the pre-existing shapes are byte-identical
+    assert _first_symbol("'DatabaseManager' was not declared") == \
+        "DatabaseManager"
+    assert _SQUOTE_RE.search("'DatabaseManager' was not declared").group(1) \
+        == "DatabaseManager"
+    assert _MEMBER_MISSING_RE.search(
+        "'Config' has no member 'timeout'").group(1) == "timeout"
+    assert _MEMBER_MISSING_RE.search(
+        "'X' object has no attribute 'y'").group(1) == "y"
+    assert _MEMBER_MISSING_RE.search("undeclared `bar`").group(1) == "bar"
