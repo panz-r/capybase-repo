@@ -249,12 +249,20 @@ _GCC_DIAG_RE = re.compile(
 _RUSTC_HEAD_RE = re.compile(
     r"^(?P<sev>error|warning)(?:\[(?P<code>E\d+)\])?: (?P<msg>.*)$")
 _RUSTC_SPAN_RE = re.compile(r"^\s*-->\s+(?P<path>\S+):(?P<line>\d+):(?P<col>\d+)")
+# RR3-13: no end anchor — GNU ld/lld append trailing context
+# ("undefined reference to 'bar' in function 'baz'", "duplicate
+# symbol 'foo' in bar.o"); the \s*$ anchors demoted those to
+# unparsed noise. The symbol is a WHITESPACE-FREE TOKEN (linkage
+# names carry no spaces), so the sym class stops at its natural
+# boundary and ANY trailing context is tolerated; the \b after
+# the prefix word keeps plural English ("undefined references to")
+# from partially matching where the old $ anchor used to refuse.
 _LINKER_UNDEF_RE = re.compile(
-    r"\b(?:undefined|unresolved)\s+(?:reference|symbol)\s*(?:to|:)?\s*"
-    r"[`'\"]?(?P<sym>[^`'\"]+?)[`'\"]?\s*$",
+    r"\b(?:undefined|unresolved)\s+(?:reference|symbol)\b\s*(?:to|:)?\s*"
+    r"[`'\"]?(?P<sym>[^`'\"\s]+)[`'\"]?",
     re.IGNORECASE)
 _LINKER_DUP_RE = re.compile(
-    r"\bduplicate\s+symbol[:\s]+[`'\"]?(?P<sym>[^`'\"]+?)[`'\"]?\s*$",
+    r"\bduplicate\s+symbol\b[:\s]+[`'\"]?(?P<sym>[^`'\"\s]+)[`'\"]?",
     re.IGNORECASE)
 _PYTEST_RES_RE = re.compile(
     r"^(?P<sev>FAILED|ERROR)\s+(?P<node>\S+)(?:\s+-\s+(?P<msg>.*))?$")

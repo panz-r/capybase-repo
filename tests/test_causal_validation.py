@@ -744,3 +744,28 @@ def test_rr3_07_columnless_diagnostics_keep_root_attribution():
     assert d2[0].col == 5 and d2[0].role == "root_cause"
     # notes still never stand alone
     assert parse_gcc_diagnostics("src/engine.c:142: note: detail") == []
+
+
+def test_rr3_13_linker_regexes_tolerate_trailing_context():
+    """RR3-13 (HIGH, fails pre-fix): GNU ld/lld append trailing context
+    ('undefined reference to 'bar' in function 'baz'', 'duplicate
+    symbol 'foo' in bar.o') — the \\s*$ anchors refused them, demoting
+    unresolved/duplicate symbols to derivative noise and blinding
+    CEGIS. The symbol is a whitespace-free token; any trailing context
+    is tolerated; the \\b prefix guard keeps plural English out."""
+    from capybase.causal_validation import (
+        _LINKER_UNDEF_RE, _LINKER_DUP_RE, parse_linker_diagnostics)
+    m = _LINKER_UNDEF_RE.search(
+        "undefined reference to 'bar' in function 'baz'")
+    assert m and m.group("sym") == "bar"
+    m = _LINKER_DUP_RE.search("lld: duplicate symbol 'foo' in bar.o")
+    assert m and m.group("sym") == "foo"
+    # unquoted dyld form
+    m = _LINKER_UNDEF_RE.search("unresolved symbol: zed")
+    assert m and m.group("sym") == "zed"
+    # the bare forms still match (today's law)
+    ds = parse_linker_diagnostics("undefined reference to 'bar'")
+    assert ds and ds[0].symbol == "bar"
+    # plural English does not partially match
+    assert _LINKER_UNDEF_RE.search(
+        "no undefined references to 'x' were found") is None
