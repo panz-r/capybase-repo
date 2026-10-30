@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # ---------------------------------------------------------------------------
 # Conflict domain
@@ -96,6 +96,16 @@ class ConflictUnit(BaseModel):
 
     enclosing_symbol: str | None = None
     structural_metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("structural_metadata", mode="before")
+    @classmethod
+    def _metadata_none_to_dict(cls, v):
+        # RR15-16: deserialized payloads can carry an explicit null —
+        # normalize to {} so the field's dict contract holds for every
+        # validating path (construction, model_validate_json); the
+        # model_copy/assignment bypass stays covered by the `or {}`
+        # guards at the read sites.
+        return {} if v is None else v
     risk_tags: list[str] = Field(default_factory=list)
     # Graded severity computed at extraction from cheap pre-LLM
     # signals (hunk size, definition-touching, both-sides-changed-same-lines).
@@ -124,7 +134,7 @@ class ConflictUnit(BaseModel):
         assembly line loss). ``resolve_structurally`` enforces this; other
         consumers must too.
         """
-        refined = self.structural_metadata.get("diff3_refined")
+        refined = (self.structural_metadata or {}).get("diff3_refined")
         if not refined:
             return None
         try:

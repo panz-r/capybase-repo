@@ -2442,3 +2442,30 @@ def test_rr13_04_value_rule_preserves_structure():
            current=NS(text="X b c d e"),
            replayed=NS(text="a b c d Y"))
     assert _try_text_value_resolution(u) is None
+
+
+def test_rr15_16_none_structural_metadata_never_crashes():
+    """RR15-16: a JSON payload with "structural_metadata": null is
+    NORMALIZED to {} by a before-validator (the field's dict contract
+    holds for every validating path), and the two report-named read
+    sites carry `or {}` guards for the model_copy/assignment bypass
+    (pydantic never validates those — the documented leak path).
+    Pre-fix: pydantic REJECTED null at construction (the report's
+    premise was half-blocked at the door) — but refined_sides and
+    _resolve_structurally_core crashed on any copy-path None."""
+    from capybase.conflict_model import ConflictUnit, ConflictSide
+    from capybase.structural_resolver import _resolve_structurally_core
+    mk = lambda l: ConflictSide(label=l, text="")
+    sides = dict(base=mk("BASE"), current=mk("CURRENT_UPSTREAM_SIDE"),
+                 replayed=mk("REPLAYED_COMMIT_SIDE"))
+    u = ConflictUnit(session_id="s", step_index=1, unit_id="u",
+                     path="p", language="rust",
+                     original_worktree_text="",
+                     structural_metadata=None, **sides)
+    assert u.structural_metadata == {}          # the validator
+    assert u.refined_sides is None
+    u2 = u.model_copy(update={"structural_metadata": None})  # bypass
+    assert u2.refined_sides is None             # the guarded read
+    u2.structural_metadata = None               # assignment bypass
+    r = _resolve_structurally_core(u2)
+    assert r is not None

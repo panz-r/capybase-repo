@@ -402,7 +402,8 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
     # gets a chance. (Catches the nlohmann-0020 pattern where entity splitting
     # made each sub-unit look like pure insertion while the parent had 102
     # deleted lines on one side.)
-    _skip_union_rules = unit.structural_metadata.get("parent_has_asymmetry", False)
+    _skip_union_rules = (unit.structural_metadata or {}).get(
+        "parent_has_asymmetry", False)
 
     # Rule 1: modify/delete — one side deliberately deleted the block and the
     # other side did NOT add anything that the deletion would clobber. The safe
