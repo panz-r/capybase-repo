@@ -55,7 +55,8 @@ _SKIP_DIRS = {".git", ".rebase-agent", "build", "target", "node_modules",
               "__pycache__", ".m15-baseline"}
 _TEXT_EXTS = {
     ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".hh", ".rs", ".py",
-    ".ts", ".js", ".java", ".go", ".rb", ".m", ".mm", ".sql",
+    ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs",
+    ".java", ".go", ".rb", ".m", ".mm", ".sql", ".hxx", ".inl", ".tpp",
 }
 
 

@@ -243,3 +243,20 @@ def test_rr14_36_definitions_are_not_wrappers_of_themselves(tmp_path):
     # the real call sites survive
     assert ("w.py", 5, "return target()") in hits
     assert ("w.c", 6, "target();") in hits
+
+
+def test_rr15_14_polyglot_extensions_scanned(tmp_path):
+    """RR15-14 (fails pre-fix): _TEXT_EXTS omitted the web and modern
+    C++ extensions — .tsx/.jsx (React), .mts/.cts/.mjs/.cjs (Node
+    ESM/CJS), .hxx/.inl/.tpp (template inline headers) — so the
+    search expander yielded ZERO hits for moved/renamed symbols in
+    those codebases (probe pre-fix: a .tsx carrying the symbol
+    scanned 0 files)."""
+    from capybase.search_expansion import SearchExpander
+    for name in ("a.tsx", "b.jsx", "c.mts", "d.cts", "e.mjs",
+                 "f.cjs", "g.hxx", "h.inl", "i.tpp"):
+        (tmp_path / name).write_text("target()\n")
+    hits = sorted(p.name for p, _l, _t in
+                  SearchExpander(str(tmp_path))._scan(r"target"))
+    assert hits == ["a.tsx", "b.jsx", "c.mts", "d.cts", "e.mjs",
+                    "f.cjs", "g.hxx", "h.inl", "i.tpp"]
