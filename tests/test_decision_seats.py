@@ -864,3 +864,28 @@ def test_seatb_wire_question_carries_retention_lines():
     asked_q = client.asks[0][0]
     aj = "\n".join(asked_q.context)
     assert "measured base-line retention: current" in aj
+
+
+def test_rr3_11_empty_refined_side_stays_localized():
+    """RR3-11 (MEDIUM, fails pre-fix): a refined side of "" (that side
+    DELETED the hunk — a valid diff3 outcome) failed the truthiness
+    check, dropping legitimate localized deletions to whole-file
+    sides. The base keeps its decline law (a blank base has no
+    retention evidence); the sides are always strings."""
+    from types import SimpleNamespace as NS
+    from capybase.decision_seats import localized_shape_texts
+
+    # current deleted the hunk
+    u = NS(refined_sides=("", "base line\n", "kept line\n"),
+           unit_kind="text_marker_block")
+    assert localized_shape_texts(u) == ("base line\n", "",
+                                        "kept line\n")
+    # replayed deleted the hunk
+    u2 = NS(refined_sides=("kept line\n", "base line\n", ""),
+            unit_kind="text_marker_block")
+    assert localized_shape_texts(u2) == ("base line\n", "kept line\n",
+                                         "")
+    # CONTROL: the blank-base decline stands (no retention evidence)
+    u3 = NS(refined_sides=("x\n", "  \n", "y\n"),
+            unit_kind="text_marker_block")
+    assert localized_shape_texts(u3) is None

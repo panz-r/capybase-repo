@@ -119,7 +119,15 @@ def localized_shape_texts(unit) -> "tuple[str, str, str] | None":
     refined = getattr(unit, "refined_sides", None)
     if refined:
         base = refined[1]
-        if base and base.strip() and refined[0] and refined[2]:
+        # RR3-11: an EMPTY refined side is a VALID outcome (that side
+        # deleted the hunk) — truthiness rejected it, dropping
+        # legitimate localized deletions to whole-file sides (the
+        # token bloat + mislocalization the seat exists to prevent).
+        # Only the BASE carries a decline law (a blank base has no
+        # retention evidence — the rule above); the sides are always
+        # strings per the property's contract (policy_v0 already
+        # accepts empties).
+        if base and base.strip():
             return (base, refined[0], refined[2])
     if getattr(unit, "unit_kind", "") == "whole_file":
         text = (getattr(unit.base, "text", "") or "")
