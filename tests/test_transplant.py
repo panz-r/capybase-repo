@@ -505,3 +505,87 @@ def test_rr14_25_brace_macro_bodies_are_protected():
     test3 = "def t():\n    assert x == 1\n"
     assert [(r.start, r.end) for r in
             protected_regions(test3, language="python")] == [(2, 2)]
+
+
+def test_rr15_33_lifetimes_and_labels_do_not_swallow_terminators():
+    """RR15-33: a Rust lifetime ('static, 'a) or loop label ('scan:) is
+    an identifier prefix, not a string opener. Scanned as an unclosed
+    quote, the line's ';'/'}' was consumed and the FOLLOWING assertion
+    merged into a non-assertion span — silently dropped from
+    protection (probe pre-fix: regions == [] for both victims)."""
+    from capybase.transplant import protected_regions
+
+    # victim 1: a single 'static — the ';' of the let is swallowed
+    static_src = ("fn f() {\n"
+                  "    let s: &'static str = g();\n"
+                  "    assert!(!s.is_empty());\n"
+                  "}\n")
+    regs = protected_regions(static_src, language="rust")
+    assert [(r.start, r.end) for r in regs] == [(3, 3)]
+    assert "assert!" in regs[0].text
+
+    # victim 2: a loop label — the '{' of the loop is swallowed
+    label_src = ("fn f() {\n"
+                 "    'scan: loop {\n"
+                 "        assert!(true);\n"
+                 "        break 'scan;\n"
+                 "    }\n"
+                 "}\n")
+    regs = protected_regions(label_src, language="rust")
+    assert [(r.start, r.end) for r in regs] == [(3, 3)]
+
+    # victim 3: an impl with ONE lifetime param merges its fn header
+    impl_src = ("impl Runner<'a> {\n"
+                "    fn t(&self) {\n"
+                "        assert_eq!(self.x, 1);\n"
+                "    }\n"
+                "}\n")
+    regs = protected_regions(impl_src, language="rust")
+    assert [(r.start, r.end) for r in regs] == [(3, 3)]
+
+
+def test_rr15_33_char_literals_still_quote_scanned():
+    """Controls: a CHAR literal ('x', '\\n', '_') carries its closing
+    quote one char ahead — it MUST keep riding the quote scanner, and
+    assertions containing char literals stay protected."""
+    from capybase.transplant import protected_regions
+
+    src = ("fn f() {\n"
+           "    let c = 'x';\n"
+           "    assert_eq!(c, 'x');\n"
+           "}\n")
+    regs = protected_regions(src, language="rust")
+    assert [(r.start, r.end) for r in regs] == [(3, 3)]
+    assert regs[0].text.strip() == "assert_eq!(c, 'x');"
+
+    # escaped char literal: '\\n' — backslash is not an identifier
+    # start, so it falls through to the quote scanner
+    src2 = "fn f() {\n    let n = '\\n';\n    assert!(n != ' ');\n}\n"
+    regs2 = protected_regions(src2, language="rust")
+    assert [(r.start, r.end) for r in regs2] == [(3, 3)]
+
+
+def test_rr15_33_two_lifetimes_and_python_unchanged():
+    """The report's own attempt-2 shape (TWO lifetimes on one line)
+    never reproduced — the second lifetime's quote closes the first's
+    string, so the brace survived pre-fix too; frozen as a control so
+    the guard never regresses it. Python quotes are untouched by the
+    rust-gated branch."""
+    from capybase.transplant import protected_regions
+
+    two_lt = ("impl<'a> TestRunner<'a> {\n"
+              "    assert!(runner.is_ready());\n"
+              "}\n")
+    assert [(r.start, r.end) for r in
+            protected_regions(two_lt, language="rust")] == [(2, 2)]
+
+    fn_lt = ("fn parse<'a>(s: &'a str) {\n"
+             "    assert!(!s.is_empty());\n"
+             "}\n")
+    assert [(r.start, r.end) for r in
+            protected_regions(fn_lt, language="rust")] == [(2, 2)]
+
+    py = "def t():\n    s = 'unterminated\n    assert x == 1\n"
+    # python: the quote rule is unchanged (span merge is the OLD law
+    # for python unterminated strings — only rust got the guard)
+    assert protected_regions(py, language="python") is not None

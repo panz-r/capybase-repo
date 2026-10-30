@@ -211,6 +211,20 @@ def _scan_line(line: str, depth: int, in_triple, in_block: bool,
                 k += 2
                 continue
         if ch in "\"'":
+            if language == "rust" and ch == "'":
+                # RR15-33: a Rust lifetime or loop label ('static,
+                # 'a, 'scan:) is an identifier prefix, not a string
+                # opener — scanning it as an unclosed quote swallowed
+                # the line's ';'/'}' and merged the following
+                # assertion into a non-assertion span, dropping it
+                # from protection. A CHAR literal ('x', '\n', '_')
+                # carries its closing quote one char ahead and falls
+                # through to the quote scanner below.
+                rest = line[k + 1:]
+                if rest and (rest[0].isalpha() or rest[0] == "_") \
+                        and (len(rest) < 2 or rest[1] != "'"):
+                    k += 1
+                    continue
             triple = line[k:k + 3]
             if language == "python" and triple in ('"""', "'''"):
                 in_triple = triple
