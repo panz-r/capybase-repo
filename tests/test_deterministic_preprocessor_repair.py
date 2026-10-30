@@ -403,3 +403,61 @@ def test_composition_decline_records_passes():
     out = _try_balance_preprocessor("#ifdef A\nint a;\n#endif\n#endif\n", decline)
     assert out is None
     assert decline[-1] == "truncated_slice"
+
+
+def test_rr15_41_balanced_else_does_not_discard_the_multipass_repair():
+    """RR15-41: the else-scan on the already-balanced exit fired on ANY
+    #else in the text — a balanced #if/#else/#endif polluted the census
+    (else_without_if on clean input), and in the composed fixpoint the
+    pass-1 re-entry on a FULLY REPAIRED buffer saw the non-empty
+    pass_decline and discarded the repair (probe pre-fix: pass 0
+    balanced the text, the fixpoint returned None with
+    ['else_without_if', 'multi_imbalance_passes=2']). The hunt runs
+    only when the PDA flags an imbalance, and only at directive depth
+    0 — an #else under an open #if is legal."""
+    from capybase.verification import (
+        _preprocessor_imbalance_line,
+        _try_balance_preprocessor,
+        _try_balance_preprocessor_once,
+    )
+
+    # the victim: pass 0 inserts the missing #endif; the re-entry must
+    # certify balance, not discard the repair
+    t = ("#if OUTER\n"
+         "int a = 1;\n"
+         "#if COND\n"
+         "int b = 1;\n"
+         "#else\n"
+         "int b = 0;\n"
+         "#endif\n")
+    assert _preprocessor_imbalance_line(t) is not None
+    decline = []
+    r = _try_balance_preprocessor(t, decline)
+    assert r is not None
+    assert r.endswith("#endif")
+    assert _preprocessor_imbalance_line(r) is None
+    assert decline == []
+
+    # a BALANCED #if/#else/#endif is already-balanced with an EMPTY
+    # decline (pre-fix: ['else_without_if'] — the census lie)
+    clean = "#if A\nint x = 1;\n#else\nint x = 0;\n#endif\n"
+    d2: list = []
+    assert _try_balance_preprocessor_once(clean, d2) is None
+    assert d2 == []
+    d3: list = []
+    assert _try_balance_preprocessor(clean, d3) is None
+    assert d3 == []
+
+    # a GENUINE stray #else (no open #if above it) keeps the census
+    # reason — the S28-262 shape the scan exists to name
+    stray = "int a = 1;\n#else\nint b = 2;\n"
+    d4: list = []
+    assert _try_balance_preprocessor_once(stray, d4) is None
+    assert d4 == ["else_without_if"]
+
+    # an #else LEGALLY nested under an open #if is never the shape,
+    # even when the file is imbalanced for another reason
+    nested = "#if A\n#else\nint x = 0;\n#endif\n#endif\n"
+    d5: list = []
+    _try_balance_preprocessor_once(nested, d5)
+    assert "else_without_if" not in d5

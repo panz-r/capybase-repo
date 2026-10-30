@@ -4674,11 +4674,24 @@ def _try_balance_preprocessor_once(
     # depth walk above only counts OPEN/CLOSE — an #else-imbalance lands
     # here looking "already balanced". Name it so the census can count
     # the shape (single-edit unfixable by construction).
-    for line in physical:
-        if _PP_ELSE_RE.match(line):
-            if decline is not None:
-                decline.append("else_without_if")
-            break
+    # RR15-41: the old scan fired on ANY #else in the text — a BALANCED
+    # #if/#else/#endif polluted the census with else_without_if, and in
+    # the composed fixpoint the pass-N re-entry on a fully repaired
+    # buffer saw the non-empty decline and DISCARDED the repair
+    # (multi-pass repair never converged on any #else-bearing file).
+    # Hunt the shape only when the PDA flags something, and only at
+    # directive depth 0 — an #else under an open #if is legal.
+    if _preprocessor_imbalance_line(text) is not None:
+        _else_depth = 0
+        for line in physical:
+            if _PP_OPEN_RE.match(line):
+                _else_depth += 1
+            elif _PP_CLOSE_RE.match(line):
+                _else_depth -= 1
+            elif _PP_ELSE_RE.match(line) and _else_depth <= 0:
+                if decline is not None:
+                    decline.append("else_without_if")
+                break
 
     # Already balanced.
     return None
