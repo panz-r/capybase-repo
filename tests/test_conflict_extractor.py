@@ -438,3 +438,31 @@ def test_fu_rr_f18_placement_law_guards_the_member_stamp(monkeypatch):
     _refine_with_diff3([a1], "file-base", "cur", "rep")
     assert "diff3_refined" not in a1.structural_metadata
     assert "refined_placement" not in a1.structural_metadata
+
+
+def test_rr15_11_merge_recomputes_context_chars():
+    """RR15-11 (fails pre-fix): _merge_cluster deduplicated the FILE
+    list by path but blindly SUMMED context_chars — two clusters
+    sharing one 15k-char file read 30k after the merge, and the
+    inflated budget triggered spurious context truncation in the
+    repair-loop prompt builders. The count is recomputed from the
+    deduplicated snippets."""
+    from types import SimpleNamespace as NS
+    from capybase.coalesce import _merge_cluster, ClusterFile
+    base = NS(files=(ClusterFile("db.rs", ("w1",), "x" * 15000),),
+              edits=(), obligations=(), residuals=(), symbols=(),
+              context_chars=15000, capped=False)
+    add = NS(files=(ClusterFile("db.rs", ("w2",), "x" * 15000),),
+             edits=(), obligations=(), residuals=(), symbols=(),
+             context_chars=15000, capped=False)
+    _merge_cluster(base, add)
+    assert len(base.files) == 1 and base.context_chars == 15000
+    # control: disjoint files still sum
+    base2 = NS(files=(ClusterFile("a.rs", ("w",), "x" * 100),),
+               edits=(), obligations=(), residuals=(), symbols=(),
+               context_chars=100, capped=False)
+    add2 = NS(files=(ClusterFile("b.rs", ("w",), "y" * 200),),
+              edits=(), obligations=(), residuals=(), symbols=(),
+              context_chars=200, capped=False)
+    _merge_cluster(base2, add2)
+    assert base2.context_chars == 300

@@ -213,7 +213,7 @@ def test_union_cluster_merges_without_losing_justification():
                              before="a", after="b"),),
         obligations=("PC-1",), residuals=(),
         files=(ClusterFile(path="a.py", why=("OCCURS_IN",),
-                           snippet="a"),),
+                           snippet="x" * 10),),
         context_chars=10, capped=False)
     c2 = RepairCluster(
         diagnostic="D1:b.py:sym", symbols=("sym", "other"),
@@ -221,10 +221,10 @@ def test_union_cluster_merges_without_losing_justification():
                              before="c", after="d"),),
         obligations=("PC-1", "PC-2"), residuals=("r1",),
         files=(ClusterFile(path="a.py", why=("DEFINES sym",),
-                           snippet="a"),
+                           snippet="x" * 10),
                ClusterFile(path="b.py", why=("OCCURS_IN",),
-                           snippet="b")),
-        context_chars=5, capped=True)
+                           snippet="y" * 5)),
+        context_chars=15, capped=True)
     problems = coalesce_roots(["D0:a.py:sym", "D1:b.py:sym"],
                               [Diagnostic(tool="t", symbol="sym",
                                           path="a.py", line=1,
@@ -241,6 +241,9 @@ def test_union_cluster_merges_without_losing_justification():
     assert "OCCURS_IN" in a_file.why and "DEFINES sym" in a_file.why
     assert merged.obligations == ("PC-1", "PC-2")
     assert merged.residuals == ("r1",)
+    # RR15-11: a.py is SHARED — its 10 chars count once; b.py's 5
+    # join: 15 (the fixture now carries the invariant
+    # context_chars == sum(len(snippet)) of repair_graph)
     assert merged.context_chars == 15
     assert merged.capped is True
 

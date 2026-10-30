@@ -80,7 +80,11 @@ def _merge_cluster(base: RepairCluster, add: RepairCluster) -> None:
     base.residuals = tuple(dict.fromkeys(
         base.residuals + add.residuals))
     base.symbols = tuple(dict.fromkeys(base.symbols + add.symbols))
-    base.context_chars += add.context_chars
+    # RR15-11: recomputed from the DEDUPLICATED files — the blind sum
+    # double-counted every shared file's snippet (probe: two clusters
+    # sharing one 15k-char file read 30k) and the inflated budget
+    # triggered spurious context truncation downstream.
+    base.context_chars = sum(len(f.snippet) for f in base.files)
     base.capped = base.capped or add.capped
 
 
