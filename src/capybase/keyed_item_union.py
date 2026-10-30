@@ -45,6 +45,14 @@ _ITEM_NAME_RE = re.compile(
     r"(?:fn|const|static|type|struct|enum|trait|mod)\s+"
     r"([A-Za-z_]\w*)"
 )
+#: RR14-17: container heads — generic impls (impl<T>, no space before
+#: the bracket), visibility-qualified mods/traits (pub mod, pub(crate)
+#: mod, pub trait), and unsafe impls all start the block; the old
+#: bare startswith("impl ") prefix tests refused every one.
+_CONTAINER_HEAD_RE = re.compile(
+    r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+)?"
+    r"(?:impl(?:<|\s)|mod\s|trait\s)"
+)
 #: macro_rules! name extraction
 _MACRO_NAME_RE = re.compile(r"^\s*macro_rules!\s+([A-Za-z_]\w*)")
 
@@ -295,10 +303,21 @@ def _find_destination_container(
 
     other_lines = other_side_text.splitlines()
     item_line_idx = None
+    # RR14-16: the EXACT-normalized item line is matched FIRST (the
+    # named_field_union RR13-16 law) — a bare-name match bound the
+    # FIRST container carrying that name (Request::new hijacked
+    # Response::new's obligation); the bare-name fallback stays for
+    # formatting drift.
+    _norm_item = " ".join(item_line.split())
     for i, ol in enumerate(other_lines):
-        if _item_name(ol) == item_name:
+        if " ".join(ol.split()) == _norm_item:
             item_line_idx = i
             break
+    if item_line_idx is None:
+        for i, ol in enumerate(other_lines):
+            if _item_name(ol) == item_name:
+                item_line_idx = i
+                break
     if item_line_idx is None:
         return None
 
@@ -320,9 +339,7 @@ def _find_destination_container(
         line = other_lines[j]
         depth -= line.count("}") - line.count("{")
         stripped = line.strip()
-        if depth > 0 and (stripped.startswith("impl ")
-                          or stripped.startswith("mod ")
-                          or stripped.startswith("trait ")):
+        if depth > 0 and _CONTAINER_HEAD_RE.match(stripped):
             container_header = stripped
             break
     if container_header is None:
@@ -390,10 +407,17 @@ def _extract_item_subtree(other_text: str, item_line: str) -> str | None:
         return None
 
     start_idx = None
+    # RR14-16: exact line first, bare name second (the RR13-16 law)
+    _norm_item = " ".join(item_line.split())
     for i, ol in enumerate(other_lines):
-        if _item_name(ol) == item_name:
+        if " ".join(ol.split()) == _norm_item:
             start_idx = i
             break
+    if start_idx is None:
+        for i, ol in enumerate(other_lines):
+            if _item_name(ol) == item_name:
+                start_idx = i
+                break
     if start_idx is None:
         return None
 

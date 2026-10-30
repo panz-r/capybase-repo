@@ -237,3 +237,66 @@ def test_rr13_16_exact_obligation_line_names_its_struct():
     edited = text[:out[0]] + out[2] + text[out[1]:]
     assert "id: String" in edited.split("struct Entry")[1]   # Entry
     assert "id: String" not in edited.split("struct Entry")[0]
+
+
+def test_rr14_16_exact_item_line_binds_its_own_container():
+    """RR14-16 (fails pre-fix): the item lookup matched the BARE NAME
+    — with two impls carrying same-name methods (Request::new and
+    Response::new), the FIRST one captured the binding and the
+    destination container was impl Request while the obligation named
+    Response's method (probe pre-fix: close idx 2 = Request's brace).
+    The EXACT-normalized item line is matched first (the RR13-16
+    named_field_union law); the bare-name fallback stays second for
+    true formatting drift."""
+    from capybase.keyed_item_union import _find_destination_container
+    cand = ("impl Request {\n"
+            "    pub fn new(url: &str) -> Self { Request {} }\n"
+            "}\n"
+            "impl Response {\n"
+            "}\n")
+    other = ("impl Request {\n"
+             "    pub fn new(url: &str) -> Self { Request {} }\n"
+             "}\n"
+             "impl Response {\n"
+             "    pub fn new(status: u16) -> Self { Response {} }\n"
+             "}\n")
+    item = "    pub fn new(status: u16) -> Self { Response {} }"
+    # victim: binds impl Response's close (idx 4), not Request's (idx 2)
+    assert _find_destination_container(cand, item, other) == (4, "    ")
+    # control: a single container still binds it
+    assert _find_destination_container(
+        "impl A {\n}\n", "    fn id(&self) {}\n",
+        "impl A {\n    fn id(&self) {}\n}\n") == (1, "    ")
+    # control: true interior drift falls back to the bare-name law
+    drift = "pub fn  new(status: u16) -> Self { Response {} }"
+    out = _find_destination_container(cand, drift, other)
+    assert out is not None   # today's fallback behavior preserved
+
+
+def test_rr14_17_container_heads_cover_generics_visibility_unsafe():
+    """RR14-17 (fails pre-fix): the container-header detector used
+    bare startswith("impl ")/("mod ")/("trait ") prefix tests —
+    generic impls (impl<T: Clone> — no space before the bracket),
+    visibility-qualified mods/traits (pub mod, pub(crate) mod, pub
+    trait), and unsafe impls all failed the test, container_header
+    stayed None, and the Tier-A codec declined (the item silently
+    routed away). The head regex admits the modifier prefixes and
+    impl<|impl-spaces alike."""
+    from capybase.keyed_item_union import _find_destination_container
+    shapes = {
+        "generic impl": ("impl<T: Clone> Container<T> {",
+                         "    pub fn is_empty(&self) -> bool { false }"),
+        "pub mod": ("pub mod api {", "    pub fn route() {}"),
+        "pub trait": ("pub trait Send {", "    fn send(&self);"),
+        "unsafe impl": ("unsafe impl Foo {", "    fn raw(&self) {}"),
+        "pub(crate) mod": ("pub(crate) mod inner {", "    fn helper() {}"),
+    }
+    for name, (head, item) in shapes.items():
+        other = head + "\n" + item + "\n}\n"
+        cand = head + "\n}\n"
+        assert _find_destination_container(cand, item, other) == \
+            (1, "    "), name
+    # controls: the plain impl; an fn line is never a container head
+    assert _find_destination_container(
+        "impl Foo {\n}\n", "    fn a(&self) {}\n",
+        "impl Foo {\n    fn a(&self) {}\n}\n") == (1, "    ")
