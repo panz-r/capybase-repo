@@ -86,8 +86,11 @@ class SeriesCounterexample:
         material = "|".join((
             self.originating_commit, self.failure_family,
             self.witness,
-            ",".join(self.implicated_regions),
-            ",".join(self.implicated_symbols),
+            # RR15-49: canonical order — regions/symbols arrive from
+            # sets and walkers in iteration order; the fingerprints
+            # one line below already sort for exactly this reason.
+            ",".join(sorted(self.implicated_regions)),
+            ",".join(sorted(self.implicated_symbols)),
             "->".join(f"{l}->{e}" for l, e, _
                       in self.dependency_path),
             repr(sorted(self.fingerprints.items()))))
