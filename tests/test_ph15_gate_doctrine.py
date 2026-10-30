@@ -360,3 +360,33 @@ def test_restore_plan_rescue_landing_without_snapshot_cleans_writes(tmp_path):
     ok = orch._restore_plan_rescue_landing(None, ["new_file.c"])
     assert ok is True
     assert orch.git.checkouts == ["new_file.c"]
+
+
+def test_rr5_29_stem_collisions_attribute_by_basename(tmp_path):
+    """RR5-29 (fails pre-fix): a stem claimed by TWO merged paths
+    (include/parser.h + src/parser.c) made attribution an
+    order-dependent coin flip — the stem dict kept the LAST path, the
+    micro scan returned the FIRST, and a header's error could splice a
+    repair into the implementation. The diagnostic's own basename (the
+    regex always carries the extension) now attributes exactly; a stem
+    still claimed by two paths names NEITHER."""
+    orch = _FakeOrch(_repo_with_amalgamation(tmp_path))
+    # the header FIRST: pre-fix the last-write-wins stem dict kept
+    # src/parser.c — the header's error attributed to the implementation
+    result = SimpleNamespace(units_by_path={
+        "include/parser.h": object(), "src/parser.c": object()})
+    lines, paths, localized, declines = orch._attribute_gate_errors(
+        ["include/parser.h:12:1: error: unknown type name 'T'"],
+        result, None)
+    assert paths == ["include/parser.h"], (lines, paths, declines)
+
+
+def test_rr5_29_micro_path_ambiguous_stem_declines(tmp_path):
+    """The micro-repair seam: an ambiguous stem returns None (no
+    wrong-file splice) under BOTH list orders; a unique stem keeps
+    today's match."""
+    from capybase.orchestrator import Orchestrator
+    f = Orchestrator._micro_path_for_stem   # unbound: uses no self state
+    assert f(object(), ["src/parser.c", "include/parser.h"], "parser") is None
+    assert f(object(), ["include/parser.h", "src/parser.c"], "parser") is None
+    assert f(object(), ["src/parser.c", "include/other.h"], "parser") == "src/parser.c"

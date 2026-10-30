@@ -23188,9 +23188,14 @@ attach_brief_advisory(prompt, _brief, _budget)
     def _micro_path_for_stem(self, merged_paths, stem) -> str | None:
         if stem is None:
             return None
-        for p in merged_paths:
-            if Path(p).stem == stem:
-                return p
+        # RR5-29: a stem claimed by TWO merged paths (include/parser.h
+        # + src/parser.c) names NEITHER — the old first-match returned
+        # whichever the list order favored, splicing a header's repair
+        # into the implementation. Ambiguous stems decline; the unique
+        # shape keeps today's behavior.
+        hits = [p for p in merged_paths if Path(p).stem == stem]
+        if len(hits) == 1:
+            return hits[0]
         return None
 
     def _micro_inject_missing_symbols(self, merged_paths, errors) -> bool:
@@ -37903,7 +37908,27 @@ attach_brief_advisory(prompt, _brief, _window)
         # union law lives in _step_merged_paths (RR3-01/02
         # extended it to every merged-paths consumer).
         _merged_paths = self._step_merged_paths(result)
-        _merged_by_stem = {Path(p).stem: p for p in _merged_paths}
+        # RR5-29: EXTENSION-AWARE FIRST. The diagnostic's own basename
+        # (include/parser.h vs src/parser.c) disambiguates what the
+        # bare-stem map cannot — a stem claimed by two merged paths
+        # mapped to whichever the dict comprehension kept LAST (an
+        # order-dependent coin flip that attributed a header's error to
+        # the implementation and seeded repairs in the wrong file).
+        # Basename-exact matches attribute; still-ambiguous stems are
+        # PRUNED from the stem map (wrong-file attribution is worse
+        # than none — the line falls through to the amalgamation
+        # localization or declines).
+        from capybase.verification import _DIAG_LOC_RE
+        _merged_by_basename: dict[str, str] = {}
+        _merged_by_stem: dict[str, str] = {}
+        _stem_counts: dict[str, int] = {}
+        for _p in _merged_paths:
+            _merged_by_basename.setdefault(Path(_p).name, _p)
+            _st = Path(_p).stem
+            _stem_counts[_st] = _stem_counts.get(_st, 0) + 1
+            _merged_by_stem[_st] = _p
+        for _st in [k for k, n in _stem_counts.items() if n > 1]:
+            del _merged_by_stem[_st]        # claimed twice: names neither
         _merged_stems = set(_merged_by_stem)
         attributed: list[str] = []
         attributed_paths: list[str] = []
@@ -37921,6 +37946,14 @@ attach_brief_advisory(prompt, _brief, _window)
             # stop, and the case escalated 3x at 0.98 while the eval's
             # own build check passed it (compiles=True).
             if _is_cc_werror_warning(ln):
+                continue
+            # RR5-29: the extension-bearing match first — the regex's
+            # file group carries the basename the stem-only parser drops
+            _m = _DIAG_LOC_RE.search(ln)
+            _fname = (_m.group("p1") or _m.group("p2")) if _m else None
+            if _fname and Path(_fname).name in _merged_by_basename:
+                attributed.append(ln)
+                attributed_paths.append(_merged_by_basename[Path(_fname).name])
                 continue
             stem, _line_no = _parse_cc_error_location(ln)
             if stem is not None and stem in _merged_stems:
