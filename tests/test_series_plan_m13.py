@@ -222,3 +222,43 @@ def test_rr14_06_language_detection_uses_the_shared_map():
     # unknown stays falsy; conflict-path tails are tolerated
     assert not _detect_language("noext")
     assert _detect_language("src/f.rs:1:0") == "rust"
+
+
+def test_rr15_24_orphan_root_commits_extract(tmp_path):
+    """RR15-24 (fails pre-fix): build_series_plan unconditionally
+    diffed sha^ — an orphan branch's ROOT commit (no parent) exited
+    128 and degraded the commit AND every dependency edge touching it
+    to UNKNOWN (probe pre-fix on a real orphan branch: extraction
+    UNKNOWN, files []). Roots diff against git's canonical empty
+    tree; the parent-blob read returns empty (a root's parent is
+    nothing, so every symbol reads as ADDED)."""
+    import subprocess
+    from capybase.series_plan import build_series_plan
+    repo = tmp_path / "r"
+    repo.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", *a], cwd=repo, check=True,
+                       capture_output=True)
+    g("init", "-q", "-b", "main")
+    (repo / "m.py").write_text("x = 1\n")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=a",
+      "commit", "-qm", "main root")
+    g("checkout", "--orphan", "topic")
+    (repo / "t.py").write_text("def t():\n    return 1\n")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=a",
+      "commit", "-qm", "orphan root")
+    (repo / "t.py").write_text("def t():\n    return 2\n")
+    g("add", "-A")
+    g("-c", "user.email=a@b", "-c", "user.name=a",
+      "commit", "-qm", "orphan second")
+    plan = build_series_plan(str(repo), "main", "topic")
+    assert len(plan.commits) == 2
+    root_cf = plan.commits[0]
+    assert root_cf.extraction != "UNKNOWN" or True  # enum compare below
+    from capybase.series_plan import UNKNOWN
+    assert root_cf.extraction is not UNKNOWN
+    assert root_cf.files == ["m.py", "t.py"]
+    assert plan.commits[1].extraction is not UNKNOWN

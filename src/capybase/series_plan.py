@@ -134,9 +134,17 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
     if not shas:
         plan.replay_order_status = UNKNOWN
         return plan
+    _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
     for cf, sha in zip(plan.commits, shas):
+        # RR15-24: a ROOT commit (orphan branch or repo start) has no
+        # sha^ — the unconditional parent diff exits 128 and degraded
+        # the commit (and every edge touching it) to UNKNOWN. Roots
+        # diff against git's canonical empty tree.
+        has_parent = _git(repo, "rev-parse", "--verify", "--quiet",
+                          f"{sha}^").returncode == 0
+        parent_rev = f"{sha}^" if has_parent else _EMPTY_TREE
         # files + renames (rename detection on)
-        ns = _git(repo, "diff", "--name-status", "-M", f"{sha}^", sha)
+        ns = _git(repo, "diff", "--name-status", "-M", parent_rev, sha)
         if ns.returncode != 0:
             cf.extraction = UNKNOWN
             continue
@@ -165,7 +173,12 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
             # (exit 128, empty stdout) and the diff-against-empty marks
             # every symbol in the file as ADDED.
             parent_path = rev_renames.get(f, f)
-            old = _git(repo, "show", f"{sha}^:{parent_path}")
+            if has_parent:
+                old = _git(repo, "show", f"{sha}^:{parent_path}")
+            else:
+                # a root's parent blob is the empty tree: nothing
+                old = subprocess.CompletedProcess(args=[], returncode=1,
+                                                  stdout="")
             new = _git(repo, "show", f"{sha}:{f}")
             if new.returncode != 0 and old.returncode != 0:
                 continue  # a pure add/delete — the rename/file set says it
