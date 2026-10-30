@@ -467,3 +467,30 @@ def test_rr15_02_char_ratio_codepoint_parity():
     assert char_ratio("", "") == 1.0
     assert char_ratio("x", "") == 0.0
     assert char_ratio("\u4e2d\u6587", "\u4e2d\u6587") == 1.0
+
+
+def test_rr15_13_cosine_clamped_to_unit_range():
+    """RR15-13 (fails pre-fix): the raw dot/(|a||b|) quotient drifts
+    past 1.0 on near-identical large-magnitude vectors (measured
+    1.0000000000000007 in a 200k random hunt), and any downstream
+    math.acos raises a domain error on the overshoot. Clamped to
+    [-1, 1]; the inner per-call `import math` moved to module level."""
+    import math
+    from capybase.diff import cosine_similarity
+    # the measured drift shape: identical large-magnitude vectors
+    a = [987654.321, -123456.789, 555555.555, -777777.777]
+    assert cosine_similarity(a, a) <= 1.0
+    # exhaustive hunt stays in range and acos never raises
+    import random
+    rng = random.Random(11)
+    for _ in range(20000):
+        n = rng.randint(2, 8)
+        v = [rng.uniform(-1e6, 1e6) for _ in range(n)]
+        w = v[:] if rng.random() < 0.5 else [
+            x + rng.uniform(-1e-3, 1e-3) for x in v]
+        c = cosine_similarity(v, w)
+        assert -1.0 <= c <= 1.0
+        math.acos(c)
+    # controls: the canonical values are unchanged
+    assert cosine_similarity([1, 0], [0, 1]) == 0.0
+    assert cosine_similarity([1, 0], [-1, 0]) == -1.0

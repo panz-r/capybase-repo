@@ -44,6 +44,7 @@ construction.
 
 from __future__ import annotations
 
+import math
 from collections import namedtuple
 from typing import Hashable, Sequence
 
@@ -101,9 +102,12 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
         nb += y * y
     if na <= 0.0 or nb <= 0.0:
         return 0.0
-    import math
-
-    return dot / (math.sqrt(na) * math.sqrt(nb))
+    # RR15-13: clamped to [-1, 1] — the raw quotient drifts past 1.0
+    # on near-identical large-magnitude vectors (measured
+    # 1.0000000000000007), and downstream math.acos raises domain
+    # errors on the overshoot.
+    val = dot / (math.sqrt(na) * math.sqrt(nb))
+    return max(-1.0, min(1.0, val))
 
 
 def _char_ratio_py(a: str, b: str) -> float:
