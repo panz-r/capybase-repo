@@ -489,3 +489,17 @@ def test_rr11_51_interior_chains_must_be_single_statement():
              "def f(x):\n    return x + 1\n",
              "def f(x):\n    return x + 2\n",
              "python") is not None
+
+
+def test_rr13_14_chained_assignments_need_full_target_match():
+    """RR13-14 (fails pre-fix): the assignment classifier compared
+    only targets[0] — replayed's chained a = b = 3 vs current's a = 2
+    classified as a value bump for 'a', licensing a one-sided pick
+    that silently discarded the assignment to b. ALL targets must
+    match (same count, same names); a genuine same-chain bump still
+    licenses."""
+    from capybase.value_resolution import classify_value_resolution as C
+    assert C("a = 1\n", "a = 2\n", "a = b = 3\n", "python") is None
+    assert C("a = 1\n", "a = 2\n", "a = 3\n", "python") is not None
+    assert C("a = b = 1\n", "a = b = 2\n", "a = b = 3\n",
+             "python") is not None

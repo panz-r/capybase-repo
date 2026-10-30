@@ -267,14 +267,22 @@ def _classify_python(base: str, cur: str, rep: str) -> ValueResolution | None:
             return None
         return ValueResolution(kind="return", target="")
     if isinstance(bs, ast.Assign):
+        # RR13-14: ALL targets compare — targets[0]-only licensed a
+        # one-sided pick on a CHAINED assignment (replayed's
+        # a = b = 3 vs current's a = 2 classified as a value bump for
+        # 'a', and the assignment to b silently discarded).
+        if not (len(bs.targets) == len(cs.targets)
+                == len(rs.targets)):
+            return None
         try:
-            tb = ast.unparse(bs.targets[0])
-            tc = ast.unparse(cs.targets[0])
-            tr = ast.unparse(rs.targets[0])
+            tbs = [ast.unparse(t) for t in bs.targets]
+            tcs = [ast.unparse(t) for t in cs.targets]
+            trs = [ast.unparse(t) for t in rs.targets]
         except Exception:  # noqa: BLE001 - unparse can fail on exotic nodes
             return None
-        if tb == tc == tr:
-            return ValueResolution(kind="assignment", target=tb)
+        if tbs == tcs == trs:
+            return ValueResolution(
+                kind="assignment", target=" = ".join(tbs))
         return None
     if isinstance(bs, ast.AugAssign):
         try:
