@@ -200,3 +200,21 @@ def test_rr14_09_substring_crate_never_takes_the_features():
         '[dependencies]\ntokio = { version = "1", features = ["rt"] }\n',
         [ob("tokio", ["macros"])])
     assert "'macros'" in (out2.text if hasattr(out2, "text") else out2)
+
+
+def test_rr15_20_commas_inside_quotes_not_split():
+    """RR15-20 (fails pre-fix): _parse_toml_array_items tracked only
+    bracket depth — a comma INSIDE a quoted item ("foo,bar") split
+    the item in two ('"foo' + 'bar"'), corrupting manifest arrays
+    (members, features) into invalid Cargo.toml. Quote tracking
+    (escape-aware — a backslash inside a quote never toggles state)
+    keeps quoted commas as item content."""
+    from capybase.manifest_union import _parse_toml_array_items
+    assert _parse_toml_array_items('"foo,bar", "baz"') == \
+        ['"foo,bar"', '"baz"']
+    assert _parse_toml_array_items('"it\\"s,ok", x') == \
+        ['"it\\"s,ok"', 'x']
+    # controls: plain quoted, bare, and mixed items unchanged
+    assert _parse_toml_array_items('"serde", "alloc"') == \
+        ['"serde"', '"alloc"']
+    assert _parse_toml_array_items("a, b, c") == ["a", "b", "c"]

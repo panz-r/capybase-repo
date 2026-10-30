@@ -63,15 +63,34 @@ def _parse_toml_array_items(content: str) -> list[str]:
     """
     items: list[str] = []
     depth = 0
+    # RR15-20: quote tracking — a comma inside a quoted item
+    # ("foo,bar") is ITEM CONTENT, not a separator (the old split
+    # shredded it into '"foo' + 'bar"', corrupting the manifest).
+    in_quote: str | None = None
+    escaped = False
     cur: list[str] = []
     for ch in content:
-        if ch in "[{":
+        if escaped:
+            escaped = False
+            cur.append(ch)
+            continue
+        if in_quote is not None and ch == "\\":
+            escaped = True
+            cur.append(ch)
+            continue
+        if ch in ('"', "'"):
+            if in_quote == ch:
+                in_quote = None
+            elif in_quote is None:
+                in_quote = ch
+            cur.append(ch)
+        elif in_quote is None and ch in "[{":
             depth += 1
             cur.append(ch)
-        elif ch in "]}":
+        elif in_quote is None and ch in "]}":
             depth -= 1
             cur.append(ch)
-        elif ch == "," and depth == 0:
+        elif in_quote is None and ch == "," and depth == 0:
             item = "".join(cur).strip()
             if item:
                 items.append(item)
