@@ -536,3 +536,38 @@ def test_rr14_05_sibling_items_across_containers_not_exclusive():
         'const VERSION: &str = "1.0";', 'const VERSION: &str = "2.0";',
         'const VERSION: &str = "1.5";', 'const VERSION: &str = "2.1";')
     assert obs4 == []
+
+
+def test_rr14_05_review_fn_containers_are_containers():
+    """Deep-review extension of RR14-05: FN headers are containers —
+    without them, two same-name LOCALS in different fns of ONE impl
+    resolved to the same 'impl X' container and the later local was
+    flagged exclusive (one-sided) / silently DROPPED (genuine) — fn
+    c's `let v = 3` vanished from the obligations while fn b legally
+    carries its own `let v`. All RR14-05 controls re-frozen."""
+    from capybase.change_accounting import derive_missing_obligations
+    base = "impl X {\n    fn a() {\n        let v = 1;\n    }\n}\n"
+    current = ("impl X {\n    fn a() {\n        let v = 1;\n    }\n"
+               "    fn b() {\n        let v = 2;\n    }\n}\n")
+    replayed = ("impl X {\n    fn a() {\n        let v = 1;\n    }\n"
+                "    fn c() {\n        let v = 3;\n    }\n}\n")
+    obs = derive_missing_obligations(base, current, replayed, current)
+    v3 = [o for o in obs if "v = 3" in o.line]
+    assert v3 and v3[0].exclusive is False
+    gen = derive_missing_obligations(base, current, replayed,
+                                     current + "// n\n")
+    assert any("v = 3" in o.line for o in gen)
+    # controls: the same-fn/same-impl exclusive and the pinned shapes
+    c3 = "impl X {\n    fn m() { 2 }\n}\n"
+    r3 = "impl X {\n    fn m() { 3 }\n}\n"
+    b3 = "impl X {\n    fn m() { 1 }\n}\n"
+    m = [o for o in derive_missing_obligations(b3, c3, r3, c3)
+         if "fn m" in o.line]
+    assert m and m[0].exclusive is True
+    assert derive_missing_obligations(
+        "fn a() { 1 }\n", "fn a() { 2 }\n", "fn a() { 3 }\n",
+        "fn a() { 4 }\n") == []
+    assert derive_missing_obligations(
+        'const VERSION: &str = "1.0";', 'const VERSION: &str = "2.0";',
+        'const VERSION: &str = "1.5";',
+        'const VERSION: &str = "2.1";') == []

@@ -256,17 +256,23 @@ def _is_item_definition(line: str) -> bool:
 
 
 _CONTAINER_HEAD_RE = re.compile(
-    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+)?"
-    r"(?:impl|trait|class)\s+[A-Za-z_][\w:]*")
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+|async\s+)*"
+    r"(?:impl|trait|class|fn)\s+[A-Za-z_<(\[]"
+)
 
 
 def _enclosing_container(lines: list[str], idx: int) -> str | None:
-    """The nearest impl/trait/class header enclosing line ``idx``,
+    """The nearest impl/trait/class/FN header enclosing line ``idx``,
     brace-depth walked; None at top level. RR14-05's sibling law:
     same-name items in DIFFERENT containers are siblings (impl Foo's
-    ``new`` vs impl Bar's ``new``), never exclusive choices. Brace
-    languages only — Python methods are containerless here (no
-    finding has forced indentation tracking)."""
+    ``new`` vs impl Bar's ``new``), never exclusive choices. The deep
+    review's extension: FN headers are containers too — without them,
+    two same-name LOCALS in different fns of one impl read as the
+    same container and the later one was silently dropped as
+    "exclusive" (probe: let v = 3 in fn c vanished from the genuine
+    obligations). Rust fns (fn NAME); C return-typed fns and Python's
+    brace-less defs stay containerless (no finding has forced their
+    tracking)."""
     depth = 0
     for j in range(idx):
         depth += lines[j].count("{") - lines[j].count("}")
