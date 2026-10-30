@@ -216,3 +216,24 @@ def test_rr6_31_function_args_never_transplant_as_fields():
     context2 = "pub struct Limits {\n    max: u32,\n    timeout: Duration,\n}\n"
     out2 = codec.try_edit(text, "    timeout: Duration,", context2)
     assert out2 is not None and "timeout: Duration" in out2[2]
+
+
+def test_rr13_16_exact_obligation_line_names_its_struct():
+    """RR13-16 (fails pre-fix): the field lookup matched the BARE NAME
+    first — with two structs carrying the same field name (Header.id:
+    u64 and the obligation's id: String for Entry), the walk bound
+    Header and the insert landed in the WRONG struct (probe pre-fix:
+    Header gained id: String; Entry never received it). The
+    exact-normalized obligation line is matched first; the bare-name
+    fallback stays for formatting drift."""
+    from capybase.named_field_union import _field_codec
+    codec = _field_codec()
+    context = ("struct Header {\n    id: u64,\n}\n\n"
+               "struct Entry {\n    id: String,\n    name: String,\n}\n")
+    text = ("struct Header {\n    ver: u32,\n}\n\n"
+            "struct Entry {\n    name: String,\n}\n")
+    out = codec.try_edit(text, "    id: String,", context)
+    assert out is not None
+    edited = text[:out[0]] + out[2] + text[out[1]:]
+    assert "id: String" in edited.split("struct Entry")[1]   # Entry
+    assert "id: String" not in edited.split("struct Entry")[0]

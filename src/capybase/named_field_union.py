@@ -125,11 +125,24 @@ def _field_codec():
             if not context:
                 return None
             other_lines = context.splitlines()
+            # RR13-16: EXACT-LINE match first — the bare field NAME
+            # bound the FIRST struct carrying that name (Header.id
+            # hijacked Entry's id: String obligation: the walk bound
+            # Header, the insert landed in Header, and Entry never
+            # received its field). The exact-normalized obligation
+            # line names ITS OWN struct; the bare-name fallback stays
+            # for formatting drift, where today's behavior continues.
             field_line_idx = None
+            _norm_item = " ".join(item.split())
             for i, ol in enumerate(other_lines):
-                if _field_name(ol) == field_name:
+                if " ".join(ol.split()) == _norm_item:
                     field_line_idx = i
                     break
+            if field_line_idx is None:
+                for i, ol in enumerate(other_lines):
+                    if _field_name(ol) == field_name:
+                        field_line_idx = i
+                        break
             if field_line_idx is None:
                 return None
             # Walk backwards to the struct header in the other side.
