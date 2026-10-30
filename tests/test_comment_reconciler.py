@@ -1146,3 +1146,31 @@ def test_rr4_22_top_level_comment_delete_never_gains_pass():
     text2 = "def f():\n    # sole"
     e2 = NS(start=text2.index("#"), end=len(text2), text="# sole")
     assert g(text2, e2) == "pass", "the emptied suite keeps its pass"
+
+
+def test_rr4_24_duplicate_lineage_actions_apply_once():
+    """RR4-24 (fails pre-fix): duplicate actions for one lineage spliced
+    at identical offsets against an already-spliced buffer — the first
+    edit shifted the region and the second sliced stale offsets,
+    INTERLEAVING the two texts ('// secondte is long long long') into a
+    corrupted comment that shipped silently (the executable-token
+    invariant is blind to comments). The first action now applies
+    exactly once; distinct lineages are unaffected."""
+    from capybase.comment_reconciler import (
+        build_comment_ledger, select_comment_frontier,
+        CommentPlan, CommentAction, apply_comment_plan)
+    resolved = "fn foo() {\n    // old comment\n    let x = 1;\n}\n"
+    base_diff = "fn foo() {\n    // DIFFERENT\n    let x = 1;\n}\n"
+    ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "rust")
+    frontier = select_comment_frontier(ledger)
+    lid = [e for e in frontier if e.version == "resolved"][0].lineage_id
+    plan = CommentPlan(actions=[
+        CommentAction(lineage_id=lid, operation="rewrite",
+                      text="first rewrite is long long long", confidence=0.9),
+        CommentAction(lineage_id=lid, operation="rewrite",
+                      text="second", confidence=0.5),
+    ])
+    result, skipped = apply_comment_plan(resolved, frontier, plan, "rust")
+    assert "first rewrite is long long long" in result
+    assert "second" not in result, "the duplicate must not splice"
+    assert "old comment" not in result

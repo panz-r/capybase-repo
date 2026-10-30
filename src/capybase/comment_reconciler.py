@@ -665,10 +665,21 @@ def apply_comment_plan(
     # so earlier offsets aren't shifted by later edits).
     edits: list[tuple[int, int, str]] = []
     skipped: list[tuple[str, str, int]] = []
+    seen_lineage: set[str] = set()
     for action in plan.actions:
         entry = by_lineage.get(action.lineage_id)
         if entry is None:
             continue  # action targets a non-resolved entry (deleted comment) — skip
+        # RR4-24: at most ONE action per lineage — duplicate actions
+        # spliced at identical offsets against an already-spliced buffer
+        # (the first edit shifts the region, the second slices stale
+        # offsets), interleaving the two replacement texts into
+        # corrupted comments the executable-token invariant is blind
+        # to (comments are not executable tokens). The FIRST action
+        # wins; later duplicates are ignored.
+        if action.lineage_id in seen_lineage:
+            continue
+        seen_lineage.add(action.lineage_id)
         if action.operation == "keep" or action.operation == "preserve_verbatim":
             continue  # no-op
         _region_lines = (
