@@ -76,12 +76,22 @@ def project_separators(text: str, language: str | None) -> str:
     if not any(c in text for c in _SEPARATORS):
         return text
     out_lines: list[str] = []
-    for line in text.split("\n"):
-        out_lines.extend(_split_line(line))
+    # RR10-47: the split decisions read a LENGTH-PRESERVING mask of
+    # strings and comments (the canonical lexer — every quote form and
+    # comment style), the fragments come from the ORIGINAL line: a
+    # separator inside a string literal or comment never splits
+    # (printf("ok; (3); {done}") was shredded into a dozen lines of
+    # broken-string prompt). The mask preserves newlines, so the line
+    # indices align 1:1.
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    masked_lines = blank_strings_and_comments(text, language).split("\n")
+    for idx, line in enumerate(text.split("\n")):
+        mline = masked_lines[idx] if idx < len(masked_lines) else line
+        out_lines.extend(_split_line(line, mline))
     return "\n".join(out_lines)
 
 
-def _split_line(line: str) -> list[str]:
+def _split_line(line: str, masked: str | None = None) -> list[str]:
     """Split a single line on separator chars, keeping each separator on its line.
 
     ``"fn f() { x; }"`` → ``["fn f", "(", ")", "{", " x", ";", " }"]``. Non-
@@ -89,11 +99,18 @@ def _split_line(line: str) -> list[str]:
     spaces); empty fragments between adjacent separators become bare separator
     lines (e.g. ``"()"`` → ``["(", ")"]``), which is exactly what the merger
     needs to treat each delimiter as independent.
+
+    ``masked`` (RR10-47): the length-preserving string/comment mask of
+    the same line — a separator is a SPLIT POINT only where the mask
+    still shows it (inside a string literal or comment the mask blanks
+    it, and the fragment rides verbatim). Positions align 1:1.
     """
     parts: list[str] = []
     buf = ""
-    for ch in line:
-        if ch in _SEPARATORS:
+    for pos, ch in enumerate(line):
+        if ch in _SEPARATORS and (
+                masked is None or (
+                    pos < len(masked) and masked[pos] == ch)):
             parts.append(buf)
             parts.append(ch)
             buf = ""

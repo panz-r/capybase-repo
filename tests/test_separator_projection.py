@@ -181,3 +181,21 @@ def test_config_has_project_separators_field():
     assert cfg.project_separators is True
     cfg2 = StructuralConfig(project_separators=False)
     assert cfg2.project_separators is False
+
+
+def test_rr10_47_separators_inside_strings_and_comments_never_split():
+    """RR10-47 (fails pre-fix): the projection split on every separator
+    UNCONDITIONALLY — a printf carrying "; (3); {done}" shredded into a
+    dozen lines of broken-string prompt (the LLM sees malformed code
+    with unclosed quotes and hallucinates escapes). Split decisions now
+    read the length-preserving string/comment mask; fragments come from
+    the original line — literals and comments ride verbatim, the
+    structural splits outside them are unchanged."""
+    from capybase.adapters.separator_projection import project_separators as P
+    out = P('printf("Status: ok; items: (3); info: {done}");', "c")
+    assert '"Status: ok; items: (3); info: {done}"' in out
+    assert out.count("\n") == 4          # printf ( str ) ; — five lines
+    out2 = P("int x = 1; // note; (paren)\n", "c")
+    assert "// note; (paren)" in out2    # the comment rides verbatim
+    # the structural case is unchanged
+    assert P("fn f() { x; }", "rust") == "fn f\n(\n)\n \n{\n x\n;\n \n}"
