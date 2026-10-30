@@ -123,3 +123,35 @@ def test_statement_split_block_is_gone_not_dead_code():
     import capybase.conflict_extractor as m
     assert hasattr(m, "_statement_split_points_side")
     assert not hasattr(m, "_find_statement_split_points")
+
+
+def test_rr4_19_semicolon_scan_reads_masked_lines():
+    """RR4-19 (fails pre-fix): the ;-termination scan read RAW lines, so
+    a comment ending in ';' minted a FALSE statement terminator — the
+    docstring always claimed the masked law ("a ; inside either never
+    mints a point"). The victim side: no real terminators at all, one
+    comment ending ';' — pre-fix minted a split point; post-fix the
+    side carries no structure (points []). A string literal's trailing
+    ';' (OUTSIDE the quotes) stays a legitimate terminator: the masker
+    blanks string CONTENT, not the terminating semicolon."""
+    import capybase.conflict_extractor as m
+    # VICTIM: the only raw-';' line is a comment — no structure exists
+    victim = "\n".join(
+        ["int f(void) {", "    // setup;", "    return g(1)", "}"]
+        + [f"    /* filler {i} note */" for i in range(30)])
+    assert m._statement_split_points_side(
+        victim, "c", max_lines=10, min_splits=1) == []
+    # CONTROL: the terminator is real (a string's ';' inside quotes is
+    # blanked by the masker; the terminating ; outside survives)
+    real = "\n".join(
+        ["int f(void) {", '    const char *s = "x;";', "    return s", "}"]
+        + [f"    /* filler {i} */" for i in range(30)])
+    pts = m._statement_split_points_side(real, "c", max_lines=10, min_splits=1)
+    assert pts, "a real terminator must still mint split points"
+    # and the string-internal ';' alone (nothing outside the quotes)
+    # mints nothing:
+    internal = "\n".join(
+        ["int f(void) {", '    const char *t = "ends;inside"', "    return t", "}"]
+        + [f"    /* filler {i} */" for i in range(30)])
+    assert m._statement_split_points_side(
+        internal, "c", max_lines=10, min_splits=1) == []

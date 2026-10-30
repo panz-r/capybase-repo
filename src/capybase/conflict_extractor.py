@@ -1481,7 +1481,11 @@ def _statement_split_points_side(
         d += ln.count("{") - ln.count("}")
         depths.append(d)
     non_blank = [i for i, ln in enumerate(lines) if ln.strip()]
-    stmt = [i for i in non_blank if lines[i].rstrip().endswith(";")]
+    # RR4-19: the ;-termination scan reads the MASKED lines (indices
+    # transfer 1:1) — a comment or string literal ending in ';' is not
+    # a statement terminator, and the raw scan minted false split
+    # points on exactly those (the docstring always claimed this law).
+    stmt = [i for i in non_blank if mlines[i].rstrip().endswith(";")]
     if not stmt:
         return []
     top = min(depths[i] for i in stmt)
