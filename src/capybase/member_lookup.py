@@ -523,7 +523,11 @@ def apply_include_rows(whole: str, headers: list) -> "str | None":
             last_inc = i
     inserts = [f'#include "{h}"' for h in missing]
     if last_inc < 0:
-        return "\n".join(inserts) + "\n" + whole
+        # RR13-09: never line 0 — delegate to families' anchor (the
+        # #ifndef guard region is a C header's include territory).
+        from capybase.families import import_insert_at
+        idx = import_insert_at(lines)
+        return "\n".join(lines[:idx] + inserts + lines[idx:])
     out = lines[:last_inc + 1] + inserts + lines[last_inc + 1:]
     return "\n".join(out)
 

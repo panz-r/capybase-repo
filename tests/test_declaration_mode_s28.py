@@ -546,3 +546,32 @@ def test_rr9_42_donor_declaration_does_not_capture_the_hoist():
     # CONTROL: the no-hint default keeps today's behavior (the
     # file-wide lookup sees the donor first and declines)
     assert h(buf, "cache") is None
+
+
+def test_rr13_08_keyword_exclusion_and_directional_visibility():
+    """RR13-08 (fails pre-fix on both legs). LEG 1: _DECL_SHAPE_TEMPLATE
+    accepted any identifier as the "type" — `return sym;` matched as a
+    declaration of sym and the hoist moved the RETURN above the use,
+    terminating the function early. Statement keywords never head a
+    declaration now. LEG 2: _same_function's base keyed on the
+    EARLIER line — when the hoist passed decl-after-use (the
+    out-of-order shape) the base came from the use's nested block and
+    a function-scope declaration read as out of scope. The base is
+    the DECLARATION's enclosing depth (the contract was always
+    directional: a-decl visible at b-use); the block-visibility law
+    (a block-local dies with its block) is preserved."""
+    from capybase.verification import hoist_local_declaration as H
+    # LEG 1: `return x;` is not a declaration — no hoist
+    assert H("int target(void) {\n    use(x);\n    return x;\n}\n",
+             "x") is None
+    # LEG 2: a function-scope decl below an if-block use hoists
+    buf = ("void f(void) {\n    if (c) {\n        use(sym);\n    }\n"
+           "    int sym = 1;\n}\n")
+    out = H(buf, "sym", use_idx_hint=2)
+    assert out is not None and out.index("int sym") < out.index("use(sym)")
+    # the block-visibility law stands (pinned above, re-frozen here)
+    from capybase.verification import _same_function
+    src = ["void f() {", "  if (x) {", "    Tokenizer t(a, b);",
+           "  }", "  t.use();", "}"]
+    assert _same_function(src, 2, 4) is False
+    assert _same_function(src, 1, 4) is True

@@ -735,3 +735,94 @@ def test_rr9_41_balance_sanity_never_crashes_and_masks():
     # a brace inside a string literal never counts toward depth
     out3 = f('void w(void) {\n    const char *p = "{";\n', "c")
     assert out3 is not None and out3.count("{") == 2  # fn + literal, depth real
+
+
+def test_rr13_05_member_injection_anchors():
+    """RR13-05 (fails pre-fix on both legs). LEG 1: the struct search
+    matched `struct Foo` MID-LINE — a function signature taking
+    `struct Foo *f` bound the FUNCTION as the struct (its own `{`
+    defeated the forward-decl walk) and the member injected into the
+    function body. The introducer now anchors at line start (typedef
+    tolerated, pointer/reference reference excluded). LEG 2: the
+    declaration search required `member(` — FIELD declarations
+    (int timeout;) were invisible. A declaration SHAPE (type tokens
+    before the member, then `(` or `;`) matches both methods and
+    fields; call statements stay excluded."""
+    from capybase.verification import _try_inject_missing_member as F
+    whole = ("void init(struct Foo *f) {\n    work(f);\n}\n"
+             "struct Foo {\n    int y;\n};\n")
+    out = F(whole, "'struct Foo' has no member named 'bar'", ["void bar();"])
+    assert out is not None
+    assert out == ("void init(struct Foo *f) {\n    work(f);\n}\n"
+                   "struct Foo {\n    int y;\n    void bar();\n};\n")
+    # LEG 2: fields inject
+    out2 = F("struct Foo {\n    int y;\n};\n",
+             "'struct Foo' has no member named 'timeout'", ["int timeout;"])
+    assert out2 == "struct Foo {\n    int y;\n    int timeout;\n};\n"
+    # CONTROLS: methods unchanged; calls still excluded
+    out3 = F("struct Foo {\n    int y;\n};\n",
+             "'struct Foo' has no member named 'GetTokenizer'",
+             ["void GetTokenizer();"])
+    assert out3 == "struct Foo {\n    int y;\n    void GetTokenizer();\n};\n"
+    assert F("struct Foo {\n    int y;\n};\n",
+             "'struct Foo' has no member named 'GetTokenizer'",
+             ["return c.GetTokenizer();"]) is None
+
+
+def test_rr13_06_stray_collection_respects_nesting():
+    """RR13-06 (fails pre-fix): the stray-#endif collection scanned
+    flat — with a stray before a nested #ifdef..#endif block and one
+    after, the block's OWN closer was eaten as the second stray (the
+    trailing stray kept, everything after the block trapped inside
+    the #if). The scan is nesting-aware: an opener opened after the
+    divergence owns its closer; only UNMATCHED closers count toward
+    the deficit."""
+    from capybase.verification import _try_balance_preprocessor_once as B
+    text = ("#endif\nint a = 1;\n#ifdef FOO\nint b = 2;\n#endif\n"
+            "int c = 3;\n#endif\n")
+    assert B(text, []) == ("int a = 1;\n#ifdef FOO\nint b = 2;\n"
+                           "#endif\nint c = 3;\n")
+    # CONTROL: consecutive strays at the top still collapse
+    assert B("#endif\n#endif\nint a;\n#ifdef F\nint b;\n#endif\n", []) == (
+        "int a;\n#ifdef F\nint b;\n#endif\n")
+
+
+def test_rr13_07_calls_are_not_prototypes():
+    """RR13-07 (fails pre-fix): find_symbol_declaration_lines matched
+    any ;-terminated `symbol(` line — bare calls (foo(a, b);) and
+    return-call statements returned as the symbol's 'declaration', and
+    the injector either aborted (the call already in the file) or
+    spliced the CALL at file scope. A prototype now needs type/storage
+    tokens before the symbol (the RR13-05 shape family); statement
+    keywords never qualify."""
+    from capybase.verification import find_symbol_declaration_lines as F
+    body = "int main(void) {\n    foo(a, b);\n    return foo(x);\n}\n"
+    assert F("foo", "c", body, "", "") == []
+    assert F("foo", "c", body, "extern int foo(int x);\n", "") == [
+        "extern int foo(int x);"]
+    assert F("foo", "c", body, "std::string foo(int);\n", "") == [
+        "std::string foo(int);"]
+
+
+def test_rr13_09_injections_anchor_through_the_one_law():
+    """RR13-09 (fails pre-fix on all three legs): naive line-0
+    fallbacks — Rust symbol injection anchored BEFORE #![no_std]
+    (E0753) or inside a mod-tests-only file's module; C include
+    restoration/rows prepended at index 0, outside the #ifndef guard
+    region. All three sites delegate to families' import_insert_at
+    (the RR12-55-hardened anchor: top-level depth, multiline
+    continuation, the leading META region for import-less files)."""
+    from capybase.verification import (
+        symbol_injection_point as S, _try_restore_side_includes as R)
+    from capybase.member_lookup import apply_include_rows as A
+    assert S("#![no_std]\n#![allow(dead_code)]\nfn main() {}\n", "rust") == 2
+    assert S("fn prod() {}\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n",
+             "rust") == 0      # top level, NOT inside mod tests
+    assert S("use a::b;\nuse c::d;\nfn f() {}\n", "rust") == 2
+    guard = "#ifndef GUARD_H\n#define GUARD_H\nint f(void);\n#endif\n"
+    assert R(guard, ["#include <stdio.h>\n"]) == (
+        "#ifndef GUARD_H\n#define GUARD_H\n#include <stdio.h>\n"
+        "int f(void);\n#endif\n")
+    assert A(guard, ["stdio.h"]) == (
+        "#ifndef GUARD_H\n#define GUARD_H\n#include \"stdio.h\"\n"
+        "int f(void);\n#endif\n")

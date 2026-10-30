@@ -2607,8 +2607,18 @@ def find_symbol_declaration_lines(
                 idents = re.findall(r"[A-Za-z_]\w*", s)
                 if symbol not in idents:
                     continue
-                # prototype: symbol immediately before '('
-                if re.search(rf"\b{re.escape(symbol)}\s*\(", s):
+                # RR13-07: a DECLARATION SHAPE, never a call — the old
+                # bare `symbol(` test matched `foo(a, b);` and
+                # `return foo(x);`, and the caller injected the CALL at
+                # file scope (or aborted believing it present). A
+                # prototype has type/storage tokens before the symbol
+                # (the RR13-05 shape family); statement keywords never.
+                if re.match(r"\s*(?:return|if|while|for|switch)\b", s):
+                    continue
+                if re.match(
+                        rf"\s*(?:(?:extern|static|inline|virtual)\s+)*"
+                        rf"(?:[\w:*&<>]+\s+)+"
+                        rf"\b{re.escape(symbol)}\s*\(", s):
                     out.append(s)
                 elif s.startswith("typedef") and idents[-1] == symbol:
                     out.append(s)
@@ -2636,27 +2646,15 @@ def symbol_injection_point(buffer: str, language: str | None) -> int:
     last leading ``#include`` line. Fallback: 0 (top of file)."""
     lang = (language or "").lower()
     lines = (buffer or "").splitlines()
-    anchor = 0
-    if lang == "rust":
-        in_imports = False
-        for i, raw in enumerate(lines[:400]):
-            s = raw.strip()
-            if s.startswith(("use ", "mod ")) and s.endswith(";"):
-                anchor = i + 1
-                in_imports = True
-            elif in_imports and (not s or s.startswith(("//", "#["))):
-                # blank/comment INSIDE or right after the import block —
-                # keep scanning; a later use block extends the anchor.
-                continue
-            elif in_imports and s and not s.startswith(("//", "#[")):
-                break  # first real item after imports — stop
-    else:
-        for i, raw in enumerate(lines[:400]):
-            s = raw.strip()
-            if s.startswith("#include"):
-                anchor = i + 1
-    return anchor
-
+    # RR13-09: ONE anchor law — families' import_insert_at (RR12-55
+    # hardened: top-level depth only, multiline imports extended to
+    # their closer, the leading META region for files with no
+    # imports). The old private scan fell back to LINE 0 (Rust:
+    # injecting before #![no_std] is E0753) and matched `use` lines
+    # at ANY depth (a mod-tests-only file anchored INSIDE the tests
+    # module).
+    from capybase.families import import_insert_at
+    return import_insert_at(lines)
 
 def inject_symbol_declaration(
     buffer: str, decl_line: str, language: str | None,
@@ -2733,7 +2731,13 @@ _NON_DECL_KEYWORDS = frozenset((
     "do", "delete", "new", "throw", "co_return", "co_await", "co_yield"))
 
 
-_DECL_SHAPE_TEMPLATE = r"^\s*(?:auto\s*&?|[\w:<>]+(?:\s*[&*])?)\s*\b{sym}\s*(?:\(|=|;)"
+# RR13-08: statement keywords never head a declaration — `return
+# sym;` matched the shape with `return` as the "type" and the hoist
+# moved the RETURN above the use, terminating the function early.
+_DECL_SHAPE_TEMPLATE = (
+    r"^\s*(?!(?:" + "|".join(_NON_DECL_KEYWORDS) + r")\b)"
+    r"(?:auto\s*&?|[\w:<>]+(?:\s*[&*])?)\s*\b{sym}\s*(?:\(|=|;)"
+)
 
 
 def _declaration_line_idx(
@@ -2783,7 +2787,16 @@ def _same_function(lines: list[str], a: int, b: int) -> bool:
     declaration (depth 1) stays visible across the functions between."""
     depths = _brace_depths(lines)
     lo, hi = min(a, b), max(a, b)
-    base = depths[lo - 1] if lo > 0 else 0
+    # RR13-08: the DECLARATION's enclosing depth is the floor — the
+    # contract is directional ("a declaration at line a is in scope at
+    # line b"), but the old base keyed on the EARLIER line: when the
+    # hoist passed decl-after-use (the out-of-order shape, a's whole
+    # purpose) the base came from the use's nested block, its close
+    # dipped below it, and a perfectly in-scope function-scope
+    # declaration read as a different function. The block-visibility
+    # law (a block-local is dead after its block closes) is preserved:
+    # a's enclosing depth is exactly what closing must not dip below.
+    base = depths[a - 1] if a > 0 else 0
     for i in range(lo, hi + 1):
         if depths[i] < base:
             return False
@@ -4237,7 +4250,12 @@ def _try_restore_side_includes(whole: str, sides) -> str | None:
         if ln.lstrip().startswith("#include"):
             last_inc = i
     if last_inc < 0:
-        return "\n".join(missing) + "\n" + whole
+        # RR13-09: never line 0 — inside the #ifndef guard region is
+        # the C header's legal include territory (families' anchor
+        # knows the guard/pragma/meta shapes).
+        from capybase.families import import_insert_at
+        idx = import_insert_at(lines)
+        return "\n".join(lines[:idx] + missing + lines[idx:])
     out = lines[:last_inc + 1] + missing + lines[last_inc + 1:]
     return "\n".join(out)
 
@@ -4270,8 +4288,18 @@ def _try_inject_missing_member(whole: str, error_msg: str, sides):
             # 'return c.GetTokenizer();' also contains the member and
             # ends with ';' — inserting a call into the struct was the
             # weak guard's failure shape).
+            # RR13-05: a DECLARATION SHAPE, not a call — the member
+            # at declaration position (type tokens before it, the line
+            # starting with the type), taking either a parameter list
+            # or a bare `;`. The old `member\s*\(` test was blind to
+            # FIELD declarations (int timeout;) and a call whose
+            # result sat at line start could pass; the shape test
+            # excludes both, and the access-operator guard stays
+            # (defense in depth).
             if (s.endswith(";")
-                    and _rm.search(rf"\b{re.escape(member)}\s*\(", s)
+                    and _rm.match(
+                        rf"\s*(?:[\w:*&<>]+\s+)+"
+                        rf"\b{re.escape(member)}\b\s*(?:\(|;)", s)
                     and not _rm.search(rf"[.>]\s*{re.escape(member)}\b", s)
                     and "=" not in s.split(member)[0]):
                 decl = s
@@ -4284,8 +4312,14 @@ def _try_inject_missing_member(whole: str, error_msg: str, sides):
     masked_all = _mask_strings_and_comments(whole, "cpp").split("\n")
     struct_idx = None
     for i, ln in enumerate(lines):
-        if not _rm.search(
-                rf"\b(struct|class)\s+{re.escape(short)}\b", ln):
+        # RR13-05: the introducer at LINE START — a function signature
+        # taking/returning `struct Foo *` mid-line also matched the
+        # bare word test, bound the FUNCTION as the struct (its own
+        # `{` defeated the forward-decl walk), and the member was
+        # injected into the function body.
+        if not _rm.match(
+                rf"\s*(?:typedef\s+)?(struct|class)\s+"
+                rf"{re.escape(short)}\b(?!\s*[*&])", ln):
             continue
         # RR12-55: skip FORWARD declarations — a `struct Foo;`
         # terminated before any '{' is a declaration, not the
@@ -4498,14 +4532,27 @@ def _try_balance_preprocessor_once(
         to_remove: list[int] = []
         deficit = abs(depth) if depth < 0 else 1  # how many stray #endif to drop
         i = neg_line
+        # RR13-06: NESTING-AWARE collection — a #if/#ifdef opened after
+        # the divergence owns its own closer; the old flat scan ate a
+        # nested block's legitimate #endif as a stray (a stray before
+        # the block + one after: the block's closer was deleted, the
+        # trailing stray kept, and everything after the block rode
+        # INSIDE the #if).
+        local_depth = 0
         while i < len(lines) and deficit > 0:
             raw = lines[i]
             m = _mask_strings_and_comments(raw, "c")
             stripped = m.strip()
+            if _PP_OPEN_RE.match(stripped) or _PP_OPEN_RE.match(raw.strip()):
+                local_depth += 1
             # A bare #endif line: optional leading ws, #endif, optional comment.
-            if _PP_CLOSE_RE.match(stripped) or _PP_CLOSE_RE.match(raw.strip()):
-                to_remove.append(i)
-                deficit -= 1
+            elif (_PP_CLOSE_RE.match(stripped)
+                    or _PP_CLOSE_RE.match(raw.strip())):
+                if local_depth > 0:
+                    local_depth -= 1   # a nested block's own closer
+                else:
+                    to_remove.append(i)
+                    deficit -= 1
             # S28-262/278: real code between strays no longer aborts the
             # collection — the php-0005 measurement showed the assembled
             # buffer holds SEVERAL imbalances with code between them, and
