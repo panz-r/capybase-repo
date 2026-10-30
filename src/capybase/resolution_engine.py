@@ -3760,6 +3760,17 @@ def apply_search_replace(
             # Map the normalized span back to the raw text by walking characters.
             raw_start = _denorm_index(text, nidx)
             raw_end = _denorm_index(text, nidx + len(norm_search))
+            # RR3-09: when the search began at a line's FIRST
+            # non-whitespace token and the replacement carries its own
+            # leading indentation, align raw_start to the line start —
+            # the replacement's indent takes over. Without this the
+            # preserved original indent (in text[:raw_start]) plus the
+            # replacement's own yields DOUBLE indentation (the model
+            # echoing the context's indent is the common shape).
+            if replace[:1].isspace() and raw_start > 0:
+                _ls = text.rfind("\n", 0, raw_start) + 1
+                if _ls < raw_start and text[_ls:raw_start].isspace():
+                    raw_start = _ls
             text = text[:raw_start] + replace + text[raw_end:]
             continue
         warnings.append(f"edit {i}: search block not found; skipped")

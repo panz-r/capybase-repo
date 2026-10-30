@@ -722,3 +722,43 @@ def test_the_scikit_0005_query_reconstruction():
     assert "dtype, selected=\"all\", copy=True" in prompt
     assert "sit at/after line" in prompt
     assert "suspected_validator_error" in prompt
+
+
+def test_rr3_09_fuzzy_replace_own_indent_takes_over():
+    """RR3-09 (HIGH, fails pre-fix): a fuzzy SEARCH/REPLACE whose search
+    begins at a line's first non-whitespace token and whose replacement
+    carries its own leading indentation produced DOUBLE indentation —
+    the preserved original indent (text[:raw_start]) plus the replace's
+    own. The fix aligns raw_start to the line start so the replacement's
+    indent takes over."""
+    # the exact-match path must NOT fire (the text has drifted spacing)
+    text = "def f():\n    return  1\n"        # two spaces -> fuzzy
+    edit = {"search": "return 1", "replace": "    return 2"}
+    out, warns = apply_search_replace(text, [edit])
+    assert out == "def f():\n    return 2\n", repr(out)
+    assert not warns
+
+
+def test_rr3_09_unindented_replace_keeps_original_indent():
+    """CONTROL: a replacement WITHOUT its own indentation keeps the
+    original line's indent (today's law — the original indent in
+    text[:raw_start] is the replacement's)."""
+    text = "def f():\n    return  1\n"
+    edit = {"search": "return 1", "replace": "return 2"}
+    out, _ = apply_search_replace(text, [edit])
+    assert out == "def f():\n    return 2\n", repr(out)
+
+
+def test_rr3_09_mid_line_span_not_aligned():
+    """CONTROL: a span that begins MID-LINE (after a token, not the
+    line's first) is never line-aligned — the double-indent hazard is
+    specific to line-first spans, and mid-line alignment would eat
+    preceding tokens."""
+    # drifted spacing forces the FUZZY path (the review's catch: the
+    # first cut's search appeared verbatim and pinned nothing)
+    text = "x = calc(  1 ) + 2\n"
+    edit = {"search": "calc( 1 )", "replace": "  calc(2)"}
+    out, _ = apply_search_replace(text, [edit])
+    # mid-line: no alignment — the line's own prefix survives and the
+    # replace lands where the span was
+    assert out == "x =   calc(2) + 2\n", repr(out)
