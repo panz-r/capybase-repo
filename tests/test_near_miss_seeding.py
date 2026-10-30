@@ -743,3 +743,36 @@ def test_shattered_window_ignores_caret_diagnostics_in_the_error():
     snippet = "\n".join(f"{i + 1:5d}| line {i}" for i in range(20, 37))
     prompt = f"error: {err}\n\n```\n{snippet}\n```\n"
     assert _shattered_window_from_prompt(prompt) == (20, 37)
+
+
+def test_rr7_36_window_splice_context_law():
+    """RR7-36 (fails pre-fix): the shattered answer's trailing-""
+    split element spliced verbatim — a markdown-fenced answer (ends
+    with a newline) injected a spurious BLANK between the window and
+    the following lines. The RR3-14/RR4-16 context law through the
+    shared helper: pop the element only when previous lines follow the
+    window; a window running to the previous candidate's end KEEPS it
+    (the answer's newline IS the file terminator)."""
+    from types import SimpleNamespace as NS
+    from capybase.resolution_engine import _apply_shattered_window
+    from capybase.conflict_model import CandidateResolution
+    NL = chr(10)
+    prompt = ("The failing region follows." + NL + "```" + NL
+              + "    2|def a():" + NL + "    3|    return 1" + NL
+              + "```" + NL + "Correct ONLY these lines." + NL)
+    cand = CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m", prompt_version="v",
+        resolved_text="def fixed():" + NL + "    return 9" + NL,
+        provenance="plain_llm")
+    out = _apply_shattered_window(
+        cand, NS(resolved_text="x = 1" + NL + "def a():" + NL
+                 + "    return 1" + NL + "y = 2" + NL),
+        prompt)
+    assert out.resolved_text == ("x = 1" + NL + "def fixed():" + NL
+                                 + "    return 9" + NL + "y = 2" + NL)
+    # CONTROL: window to EOF — the answer's terminator survives
+    out2 = _apply_shattered_window(
+        cand, NS(resolved_text="x = 1" + NL + "def a():" + NL
+                 + "    return 1" + NL), prompt)
+    assert out2.resolved_text == ("x = 1" + NL + "def fixed():" + NL
+                                  + "    return 9" + NL)

@@ -5562,9 +5562,18 @@ def _apply_shattered_window(cand, prev_candidate, prompt: str):
         return cand
     hi = min(hi, len(prev_lines))
     import re as _re
+    # RR7-36: the answer's trailing-"" split element is the join
+    # model's TERMINATOR, not always an artifact — the RR3-14/RR4-16
+    # context law through the ONE shared helper (never splitlines':
+    # its wider boundary class splits \x0c/\x0b/\u2028 inside
+    # literals): pop it only when previous lines FOLLOW the window (a
+    # spurious blank would render mid-file); keep it when the window
+    # runs to the previous candidate's end (it IS the file terminator).
+    from capybase.adapters.parsers import _resolved_splice_lines
     ans_lines = [
         _re.sub(r"^\s*\d{1,6}\| ?", "", ln)
-        for ln in (cand.resolved_text or "").split("\n")]
+        for ln in _resolved_splice_lines(
+            cand.resolved_text or "", followed=bool(prev_lines[hi:]))]
     new_text = "\n".join(prev_lines[:lo] + ans_lines + prev_lines[hi:])
     return cand.model_copy(update={
         "resolved_text": new_text,
