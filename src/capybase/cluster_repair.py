@@ -100,42 +100,103 @@ class RepairApplication:
     rewrites: tuple[tuple[str, str], ...] = ()
 
 
-def _rewrite_identifier(text: str, old: str, new: str):
+def _string_spans(ln: str) -> list[tuple[int, int]]:
+    """Spans of ``ln`` inside string literals (quote-aware, escapes
+    honored; an unterminated quote masks to end-of-line — the
+    conservative direction, it only declines a rewrite)."""
+    spans: list[tuple[int, int]] = []
+    i, n = 0, len(ln)
+    while i < n:
+        ch = ln[i]
+        if ch in ('"', "'"):
+            j = i + 1
+            while j < n:
+                if ln[j] == "\\":
+                    j += 2
+                    continue
+                if ln[j] == ch:
+                    break
+                j += 1
+            spans.append((i, min(j, n)))
+            i = min(j, n - 1) + 1
+        else:
+            i += 1
+    return spans
+
+
+def _rewrite_identifier(text: str, old: str, new: str,
+                        target_lines: "set[int] | None" = None):
     """Whole-word replace; returns (new_text, changed 1-based lines).
-    Substring occurrences inside longer identifiers are NOT touched."""
+    Substring occurrences inside longer identifiers are NOT touched.
+    RR14-15: comment-LED lines are never rewritten, occurrences
+    inside string literals are masked, and ``target_lines`` (a
+    relation's applicability) scopes the rewrite to the stale uses
+    the relation itself attests — an evolution relation for
+    client.py:84 must not touch log_utils.py's strings or models.py's
+    fields."""
     rx = re.compile(rf"\b{re.escape(old)}\b")
     lines_out: list[str] = []
     changed: list[int] = []
     for i, ln in enumerate(text.splitlines(keepends=True), start=1):
-        if rx.search(ln):
-            changed.append(i)
-            lines_out.append(rx.sub(new, ln))
-        else:
+        if target_lines is not None and i not in target_lines:
             lines_out.append(ln)
+            continue
+        stripped = ln.lstrip()
+        if rx.search(ln) and not stripped.startswith(
+                ("#", "//", "/*", "*", "<!--")):
+            # substitute only OUTSIDE string literals
+            masked = _string_spans(ln)
+            segs: list[str] = []
+            pos = 0
+            hit = False
+            for s, e in masked:
+                code = ln[pos:s]
+                if rx.search(code):
+                    hit = True
+                    code = rx.sub(new, code)
+                segs.append(code)
+                segs.append(ln[s:e])
+                pos = e
+            tail = ln[pos:]
+            if rx.search(tail):
+                hit = True
+                tail = rx.sub(new, tail)
+            segs.append(tail)
+            if hit:
+                changed.append(i)
+                lines_out.append("".join(segs))
+                continue
+        lines_out.append(ln)
     return "".join(lines_out), changed
 
 
 def _substitution_candidates(cluster: RepairCluster, graph,
                              diagnostics: list, old: str, relations=()) \
-        -> list[tuple[str, list[str]]]:
+        -> list[tuple[str, list[str], "set[tuple[str, int]] | None"]]:
     """ALL viable successors for a stale symbol — the portfolio's
     rename hypotheses (P63 retains every admissible hypothesis; the
     ambiguity verdict belongs to resolve_portfolio, not here).
-    (candidate, evidence) sorted by name; evidence ledgers MERGE when
-    a relation and a vote name the same successor. GUARDED: the stale
-    name must be GONE from the candidate (defined nowhere C-side) — a
-    name that still exists in C is a member-access/signature mismatch
-    that belongs to the model task (P36), never to a whole-word
-    rewrite."""
+    (candidate, evidence, applicability) sorted by name; evidence
+    ledgers MERGE when a relation and a vote name the same successor
+    (applicability merges with them). GUARDED: the stale name must be
+    GONE from the candidate (defined nowhere C-side) — a name that
+    still exists in C is a member-access/signature mismatch that
+    belongs to the model task (P36), never to a whole-word rewrite."""
     if graph.files_defining_in_candidate(old):
         return []
     cands: dict[str, list[str]] = {}
+    # RR14-15: a relation-backed candidate carries its APPLICABILITY
+    # — the (path, line) stale uses the relation scopes its rewrites
+    # to; vote/diagnostic-only candidates keep the whole-file scope.
+    apps: dict[str, set[tuple[str, int]]] = {}
     # P60: a PROVEN evolution relation IS a substitution proof — its
     # retained evidence ledger rides the application whole
     from capybase.evolution import is_proven
     for rel in relations:
         if rel.old == old and is_proven(rel) and rel.new != old:
             cands.setdefault(rel.new, []).extend(rel.evidence)
+            if rel.applicability:
+                apps.setdefault(rel.new, set()).update(rel.applicability)
     # M1: the diagnostic's own suggestion
     for d in diagnostics:
         if d.path and d.symbol == old:
@@ -162,14 +223,14 @@ def _substitution_candidates(cluster: RepairCluster, graph,
                         f"{', '.join(sorted(graph.files_defining(old)))})")
     else:
         removed_base = f"'{old}' is not defined anywhere in the candidate"
-    out: list[tuple[str, list[str]]] = []
+    out: list[tuple[str, list[str], "set[tuple[str, int]] | None"]] = []
     for sym in sorted(viable):
         ev = list(viable[sym])
         removed = removed_base if not any(
             "is absent from the candidate" in x for x in ev) else None
         if removed:
             ev.append(removed)
-        out.append((sym, ev))
+        out.append((sym, ev, apps.get(sym)))
     return out
 
 
@@ -349,12 +410,21 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
     for sym_old in root_symbols:
         candidates = _substitution_candidates(
             cluster, graph, diagnostics, sym_old, relations=relations)
-        for sym, ev in candidates:
+        for sym, ev, app in candidates:
             capps = []
+            # RR14-15: a relation's applicability scopes the rewrite
+            # to the stale uses it attests; files it never names get
+            # an empty target set (no rewrite at all)
+            lines_by_path: dict[str, set[int]] = {}
+            if app:
+                for p, ln_ in app:
+                    lines_by_path.setdefault(p, set()).add(ln_)
             for cf in cluster.files:
                 text = candidate_texts.get(cf.path) or ""
-                new_text, changed = _rewrite_identifier(text, sym_old,
-                                                        sym)
+                new_text, changed = _rewrite_identifier(
+                    text, sym_old, sym,
+                    target_lines=(lines_by_path.get(cf.path)
+                                  if app is not None else None))
                 if changed:
                     capps.append(RepairApplication(
                         file=cf.path, new_text=new_text,

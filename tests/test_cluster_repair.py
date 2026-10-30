@@ -716,3 +716,41 @@ def test_rr13_11_sync_language_and_multiline_imports():
     from capybase import cluster_repair
     src = inspect.getsource(cluster_repair)
     assert "_pending" in src    # the accumulator exists
+
+
+def test_rr14_15_rewrites_respect_scope_comments_and_strings():
+    """RR14-15 (fails pre-fix): _rewrite_identifier was an
+    indiscriminate whole-buffer regex — it rewrote COMMENT lines
+    (# poll loop comment), STRING literals ("starting poll cycle"),
+    and every file in the cluster regardless of the evolution
+    relation's applicability ((path, line) pairs the relation itself
+    scopes its rewrites to — the field existed and was ignored).
+    Comment-led lines are skipped, string spans are masked
+    (escape-aware), and target_lines scopes the rewrite; the
+    relation-backed candidates carry their applicability into the
+    cluster loop (files never named get an empty target set)."""
+    from capybase.cluster_repair import _rewrite_identifier
+    text = ("def run():\n"
+            "    # poll loop comment\n"
+            '    logger.info("starting poll cycle")\n'
+            "    return poll(1)\n")
+    out, changed = _rewrite_identifier(text, "poll", "poll_events")
+    assert changed == [4]
+    assert "# poll loop comment" in out
+    assert '"starting poll cycle"' in out
+    assert "return poll_events(1)" in out
+    # scoping: only the attested line; an empty set rewrites nothing
+    _, ch4 = _rewrite_identifier(text, "poll", "poll_events",
+                                 target_lines={4})
+    assert ch4 == [4]
+    _, ch0 = _rewrite_identifier(text, "poll", "poll_events",
+                                 target_lines=set())
+    assert ch0 == []
+    # escape-aware masking: the quoted occurrence stays, the call goes
+    out5, _ = _rewrite_identifier(
+        'msg = "say \\"poll\\" now"; x = poll(2)\n', "poll", "P")
+    assert '"say \\"poll\\" now"' in out5 and "x = P(2)" in out5
+    # whole-word law unchanged
+    out6, _ = _rewrite_identifier("poll_events(); poll();\n",
+                                  "poll", "P")
+    assert "poll_events();" in out6 and " P();" in out6
