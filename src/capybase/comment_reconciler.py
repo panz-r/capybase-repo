@@ -518,6 +518,8 @@ def _python_delete_pass_guard(
     if before.strip():
         return None            # mid-line — not a sole statement
     indent = before[: len(before) - len(before.lstrip(" \t"))]
+    if not indent:
+        return None        # RR4-22: top level — no suite to empty
     tail = resolved_text[entry.end:]
     for raw in tail.split("\n"):
         if not raw.strip():

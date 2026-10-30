@@ -1129,3 +1129,20 @@ def test_rr3_06_urls_and_issue_refs_are_not_style_leakage():
     assert bad and bad[0].kind == "STYLE_VIOLATION"
     assert _run("# outer # inner nested")
     assert _run("// see # pragma inside")  # bare # not before digits
+
+
+def test_rr4_22_top_level_comment_delete_never_gains_pass():
+    """RR4-22 (fails pre-fix): a TOP-LEVEL comment (indent 0) is never
+    the sole statement of a suite — the pass guard's own contract. The
+    loop-exhaustion fall-through (comment at EOF, only blanks after)
+    returned 'pass' for exactly that shape, splicing an executable
+    token where a comment was deleted. An INDENTED sole comment of a
+    would-be-emptied suite keeps its pass (the guard's purpose)."""
+    from types import SimpleNamespace as NS
+    from capybase.comment_reconciler import _python_delete_pass_guard as g
+    text = "x = 1\n# stale note"
+    entry = NS(start=text.index("#"), end=len(text), text="# stale note")
+    assert g(text, entry) is None, "top level has no suite to empty"
+    text2 = "def f():\n    # sole"
+    e2 = NS(start=text2.index("#"), end=len(text2), text="# sole")
+    assert g(text2, e2) == "pass", "the emptied suite keeps its pass"
