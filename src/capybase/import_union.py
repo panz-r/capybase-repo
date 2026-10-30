@@ -192,10 +192,12 @@ def _parse_visibility_and_attrs(line: str) -> ParsedUseHeader | None:
     vm = _VIS_RE.match(rest)
     if not vm:
         return None
-    vis = (vm.group(1) or "").strip()
-    vis = "pub(crate)" if vis.startswith("pub(crate)") else (vis or "").replace("(", "").replace(")", "")
-    # Normalize: "pub(crate)" may come through as "pub(crate)"; keep it clean.
-    vis_norm = re.sub(r"\s+", "", vis).replace("pub(crate)", "pub(crate)")
+    # RR14-28: the visibility is kept VERBATIM (whitespace-collapsed)
+    # — the old code special-cased pub(crate) and stripped parens
+    # from every OTHER scope, emitting `pubsuper use ...` (invalid
+    # syntax; the round-trip parse then failed and BLOCKED the
+    # union). pub(super)/pub(self)/pub(in path) are legal grammar.
+    vis = re.sub(r"\s+", " ", (vm.group(1) or "").strip())
     after = rest[vm.end():]
     # Must end with a semicolon (single-line use). A use tree spanning
     # multiple lines won't be a single ``line`` here, but guard anyway.
@@ -206,7 +208,7 @@ def _parse_visibility_and_attrs(line: str) -> ParsedUseHeader | None:
     trailing = after[semi:]
     if "\n" in body:
         return None  # multi-line body inside one logical line — bail
-    return ParsedUseHeader(indent, vis_norm, cfg, body, trailing)
+    return ParsedUseHeader(indent, vis, cfg, body, trailing)
 
 
 def _split_top_level(s: str, sep: str) -> list[str]:

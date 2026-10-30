@@ -717,3 +717,31 @@ def test_rr_n65_roundtrip_demands_the_full_leaf_identity():
     plain = _leaf(["std", "io", "Error"], "Error")
     assert _roundtrip_confirms(
         "use std::io::Error;\n", [plain]) is True
+
+
+def test_rr14_28_scoped_visibility_preserved_verbatim():
+    """RR14-28 (fails pre-fix): the old normalization special-cased
+    pub(crate) and STRIPPED parens from every other scope —
+    pub(super) became the invalid token `pubsuper`, the rendered
+    `pubsuper use ...` failed the round-trip parse, and the union
+    rolled back BLOCKED. The visibility is kept verbatim
+    (whitespace-collapsed); pub(super)/pub(self)/pub(in path) are
+    legal Rust grammar and a symmetric scoped union APPLIES."""
+    from capybase.import_union import (
+        propose_import_union, _parse_visibility_and_attrs as P)
+    from types import SimpleNamespace as NS
+    for line, vis in (
+            ("pub(super) use a::B;", "pub(super)"),
+            ("pub(self) use a::B;", "pub(self)"),
+            ("pub(in crate::svc) use a::B;", "pub(in crate::svc)"),
+            ("pub use a::B;", "pub"),
+            ("pub(crate) use a::B;", "pub(crate)"),
+            ("use a::B;", "")):
+        assert P(line).vis == vis, line
+    # end-to-end: the symmetric scoped union applies, visibility intact
+    ob = NS(line="pub(super) use crate::model::NewType;",
+            operation="added", status="MISSING", exclusive=False)
+    cand = "pub(super) use crate::model::{Config};\nfn main() {}\n"
+    r = propose_import_union(cand, [ob])
+    assert r.status == "APPLIED"
+    assert "pub(super) use crate::model::{Config, NewType};" in r.text
