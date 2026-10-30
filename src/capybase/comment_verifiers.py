@@ -308,7 +308,15 @@ def _check_style_violation(plan, frontier_by_id) -> list[CommentFailure]:
             stripped = line.lstrip()
             # Find // or # not at the start (a nested comment marker).
             mid = stripped[1:] if len(stripped) > 1 else ""
-            if "//" in mid or (mid and "#" in mid):
+            # RR3-06: URL schemes and issue references are LEGITIMATE
+            # comment content (`// See https://github.com/o/r/i/42`,
+            # `#42`), not nested markers — strip scheme prefixes before
+            # the `//` hunt, and accept `#` followed by digits or
+            # preceded by a word char (C#): only a bare marker-looking
+            # `#` (not before digits, not word-prefixed) is leakage.
+            import re as _re3
+            mid_nc = _re3.sub(r"[a-zA-Z][a-zA-Z0-9+.\-]*://", "", mid)
+            if "//" in mid_nc or _re3.search(r"(?<!\w)#(?!\d)", mid):
                 issues.append(
                     f"rewrite contains comment-syntax (// or #) mid-line: "
                     f"{line.strip()[:60]!r}"

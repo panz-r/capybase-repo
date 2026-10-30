@@ -1098,3 +1098,34 @@ def test_rr_f27_review_style_conditional_strip():
     # cross-style echoes stay content (a `#` line under a // original)
     assert _format_comment("# hash content", "// old", "rust") == (
         "// # hash content")
+
+
+def test_rr3_06_urls_and_issue_refs_are_not_style_leakage():
+    """RR3-06 (MEDIUM, fails pre-fix): the raw substring check flagged
+    `//` from URL schemes and `#` from issue references — high-value
+    documentation rewrites (`// See https://github.com/org/repo/issues/42`)
+    were discarded by the style verifier. The fixed law: scheme
+    prefixes strip before the `//` hunt; `#<digits>` (issue refs) and
+    word-prefixed `#` (C#) are content; a bare marker-looking `#` and
+    a genuine nested `//` stay leakage."""
+    from types import SimpleNamespace as NS
+    from capybase.comment_verifiers import _check_style_violation
+
+    def _run(text, source=None):
+        # a source variant at least as long as the rewrite — the
+        # rambling check must stay out of the way (its own law)
+        source = source or ("x" * max(12, len(text)))
+        plan = NS(actions=[NS(operation="rewrite", text=text,
+                              lineage_id="L1")])
+        frontier = {"L1": [NS(text=source)]}
+        return _check_style_violation(plan, frontier)
+
+    # victims (pre-fix: each flagged)
+    assert _run("// See https://github.com/org/repo/issues/42 for context") == []
+    assert _run("// refs #42 and C# interop notes") == []
+    assert _run("# see issue #42 (also http://x/y) for details") == []
+    # controls: genuine nested markers still caught
+    bad = _run("// outer // inner nested")
+    assert bad and bad[0].kind == "STYLE_VIOLATION"
+    assert _run("# outer # inner nested")
+    assert _run("// see # pragma inside")  # bare # not before digits
