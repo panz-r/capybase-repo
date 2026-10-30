@@ -340,8 +340,10 @@ def same_violation(baseline: BehaviorClassification):
     different bug; this predicate refuses it. The SA11 wiring
     composes it: input -> run_behavior_probe -> classify_behavior
     -> this predicate."""
-    base_candidate = (baseline.witness or {}).get(
-        "normalized", {}).get("candidate", "")
+    # RR15-29: explicit-None-safe (dict.get's default only fires
+    # on ABSENT keys; a null "normalized" crashed the minimizer)
+    base_candidate = ((baseline.witness or {}).get(
+        "normalized") or {}).get("candidate", "")
 
     def matches(other: BehaviorClassification) -> bool:
         if other.classification is not baseline.classification:
@@ -350,8 +352,8 @@ def same_violation(baseline: BehaviorClassification):
             return False
         if other.expected != baseline.expected:
             return False
-        other_candidate = (other.witness or {}).get(
-            "normalized", {}).get("candidate", "")
+        other_candidate = ((other.witness or {}).get(
+            "normalized") or {}).get("candidate", "")
         return other_candidate == base_candidate
 
     return matches

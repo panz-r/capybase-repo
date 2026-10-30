@@ -447,8 +447,10 @@ def counterexample_from(classification: BehaviorClassification,
         return None       # belt: no violated expectation, no CX
 
     witness = classification.witness or {}
-    kinds = witness.get("result_kinds", {})
-    norms = witness.get("normalized", {})
+    # RR15-29: explicit-None-safe (a null witness entry is an
+    # empty view, not a crash)
+    kinds = witness.get("result_kinds") or {}
+    norms = witness.get("normalized") or {}
 
     def snap(key: str) -> BehaviorSnapshot:
         return BehaviorSnapshot(

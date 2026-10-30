@@ -287,3 +287,24 @@ def test_report_roundtrip():
                       "final_recheck_passed"}
     rebuilt = MinimizationReport(**d)
     assert rebuilt == rep
+
+
+def test_rr15_29_null_witness_entries_are_empty_views():
+    """RR15-29 (fails pre-fix with AttributeError): a witness record
+    mapping "normalized" to EXPLICIT None (a probe without normalized
+    output) crashed the chained .get — dict.get's default only fires
+    on ABSENT keys, not null values. Null entries are empty views."""
+    from types import SimpleNamespace as NS
+    from capybase.minimize import same_violation
+    base = NS(witness={"normalized": None}, classification="X",
+              candidate_preserved=False, expected="e")
+    m = same_violation(base)
+    other = NS(witness={"normalized": None}, classification="X",
+               candidate_preserved=False, expected="e")
+    assert m(other) is True
+    # the counterexample builder carries the same law (source freeze)
+    import inspect
+    from capybase.counterexample import counterexample_from
+    src = inspect.getsource(counterexample_from)
+    assert 'witness.get("result_kinds") or {}' in src
+    assert 'witness.get("normalized") or {}' in src
