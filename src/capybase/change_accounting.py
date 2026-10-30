@@ -475,7 +475,19 @@ def derive_missing_obligations(
                 if not exclusive and not _is_item_definition(changed) \
                         and not _is_invocation_line(changed):
                     suffix = _structural_suffix(changed)
-                    if suffix and len(suffix) >= 4:
+                    # RR14-01: rename exclusivity needs COMPOUND
+                    # delimiters (a constructor body ``{ ... }`` or an
+                    # argument group ``(...)``) — a bare type annotation
+                    # (``: u32,``) or scalar literal (`` = 0;``) suffix
+                    # is shared by every sibling field/variable of that
+                    # type, and the old len>=4-only gate flagged them
+                    # all as mutual renames, disabling the Tier-A
+                    # codecs for plain field additions. Type-annotation
+                    # suffixes are excluded even when compound
+                    # (``: (u32, u32),`` carries parens legitimately).
+                    if (suffix and len(suffix) >= 6
+                            and any(c in suffix for c in "{(")
+                            and not suffix.startswith(":")):
                         for res_line in res.splitlines():
                             if (_structural_suffix(res_line) == suffix
                                     and _norm(res_line) != norm

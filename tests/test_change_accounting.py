@@ -455,3 +455,38 @@ def test_rr_n49_independent_let_additions_are_not_exclusive():
     assert any(o.line.strip() == "let c = 3;" and not o.exclusive
                for o in missing), [(o.line.strip(), o.exclusive)
                                    for o in missing]
+
+
+def test_rr14_01_shared_type_fields_are_not_rename_exclusive():
+    """RR14-01 (CRITICAL, fails pre-fix): the rename-exclusivity suffix
+    rule flagged a plain field addition as a rename of any sibling
+    field SHARING ITS TYPE — ``timeout: u32,`` vs the candidate's
+    ``retries: u32,`` both reduce to suffix ``: u32,`` (>= 4 chars),
+    so the obligation went out exclusive=True and every Tier-A codec
+    (named_field_union, block_insertion, import_union) declined it —
+    the field silently dropped, compile error, LLM fallback. Rename
+    exclusivity now requires a COMPOUND delimiter (``{`` or ``(``) in
+    the suffix and never a type annotation (``:``-leading — even the
+    tuple-typed ``: (u32, u32),`` carries its parens legitimately)."""
+    from capybase.change_accounting import derive_missing_obligations
+    base = "struct Config {\n    name: String,\n}\n"
+    cur = "struct Config {\n    name: String,\n    retries: u32,\n}\n"
+    rep = "struct Config {\n    name: String,\n    timeout: u32,\n}\n"
+    obs = derive_missing_obligations(base, cur, rep, cur)
+    vict = [o for o in obs if "timeout" in o.line]
+    assert vict and vict[0].exclusive is False
+    assert vict[0].status == "MISSING"
+    # victim 2: the tuple-typed compound (the ':' guard's own case)
+    cur_t = "struct C {\n    a: String,\n    opts: (u32, u32),\n}\n"
+    rep_t = "struct C {\n    a: String,\n    pair: (u32, u32),\n}\n"
+    obs_t = derive_missing_obligations(
+        "struct C {\n    a: String,\n}\n", cur_t, rep_t, cur_t)
+    vict_t = [o for o in obs_t if "pair" in o.line]
+    assert vict_t and vict_t[0].exclusive is False
+    # control: the canonical rename shape (constructor body) still fires
+    cur_r = "fn build() {\n    Self { stream };\n}\n"
+    rep_r = "fn build() {\n    Sse { stream };\n}\n"
+    obs_r = derive_missing_obligations(
+        "fn build() {\n    old();\n}\n", cur_r, rep_r, cur_r)
+    ren = [o for o in obs_r if "Sse" in o.line]
+    assert ren and ren[0].exclusive is True
