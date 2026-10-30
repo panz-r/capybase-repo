@@ -247,11 +247,15 @@ def test_stream_gates(o17_repo):
     an empty focus names NO entity, so the candidate's
     diagnostic falls back to the probe id instead of carrying a
     falsy '' symbol."""
+    # RR15-12: duplicate ids DEDUP first-wins — one id still one
+    # probe run (the audit-integrity law the raise guarded), but the
+    # run no longer aborts when a generator emits repeated ids.
     probes = [_spec("pr-1", "probe.py"),
               _spec("pr-1", "probe.py")]
-    with pytest.raises(ValueError, match="duplicate probe id"):
-        differential_run(o17_repo["git"], probes,
-                         versions=o17_repo["versions"])
+    report = differential_run(o17_repo["git"], probes,
+                              versions=o17_repo["versions"])
+    assert len(report.records) == 1
+    assert all(r.probe_id == "pr-1" for r in report.records)
 
     report = differential_run(
         o17_repo["git"], [_spec("pr-nofocus", "probe.py",
@@ -260,3 +264,19 @@ def test_stream_gates(o17_repo):
     (cx,) = report.candidates
     assert cx.involved_entities == ()
     assert cx.to_diagnostic().symbol == "pr-nofocus"
+
+
+def test_rr15_12_duplicate_probe_ids_dedup_not_crash(o17_repo):
+    """RR15-12 (fails pre-fix with ValueError): the uniqueness law
+    raised unhandled — a generator emitting repeated ids (test
+    discovery, parameter sweeps) aborted the ENTIRE differential run
+    and the adjudication pipeline above it. The stream dedups
+    first-wins: the probe still runs ONCE (the audit-integrity
+    rationale the raise guarded — one id, one run, no duplicate
+    rows), and the run proceeds."""
+    probes = [_spec("dup-1", "probe.py"), _spec("dup-1", "probe.py"),
+              _spec("dup-2", "probe.py")]
+    report = differential_run(o17_repo["git"], probes,
+                              versions=o17_repo["versions"])
+    ids = [r.probe_id for r in report.records]
+    assert sorted(ids) == ["dup-1", "dup-2"]

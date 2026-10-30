@@ -285,18 +285,20 @@ def differential_run(git, probes, *, versions: dict,
                 f"a differential run needs all four version "
                 f"anchors; missing {anchor.value}")
     stream = list(probes)[:max(0, top_k)]
-    # one id, one probe run: a stream with duplicate probe ids
-    # would emit duplicate audit rows and duplicate artifacts
-    # under one name (the live probe's find: two candidates
-    # with the SAME counterexample id rode one report)
+    # one id, one probe run: duplicate probe ids would emit duplicate
+    # audit rows and duplicate artifacts under one name (the live
+    # probe's find: two candidates with the SAME counterexample id
+    # rode one report). RR15-12: the stream is DEDUPED first-wins —
+    # the integrity law stands (the probe runs once) without the old
+    # unhandled ValueError aborting the whole run when a generator
+    # (test discovery, parameter sweeps) emits repeated ids.
     seen_ids: set = set()
+    deduped = []
     for spec in stream:
-        if spec.probe_id in seen_ids:
-            raise ValueError(
-                f"duplicate probe id {spec.probe_id!r} in the "
-                f"stream — one id, one probe run; relabel the "
-                f"probes or dedup the stream")
-        seen_ids.add(spec.probe_id)
+        if spec.probe_id not in seen_ids:
+            seen_ids.add(spec.probe_id)
+            deduped.append(spec)
+    stream = deduped
     records: list = []
     candidates: list = []
     for spec in stream:
