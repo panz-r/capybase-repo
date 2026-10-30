@@ -37977,7 +37977,14 @@ attach_brief_advisory(prompt, _brief, _window)
                 continue
             if cur and rep:
                 out[p] = (cur, rep)
-        self._step_conflict_paths = list(out)
+        # RR5-28: the conflict-path channel carries EVERY unmerged
+        # path, not just the both-sided ones — a delete/modify or
+        # modify/delete path is as much a merge decision this step as
+        # a both-sides conflict, and _step_merged_paths' consumers
+        # (the attribution, the waiver, the RR4-17 stash exclusion,
+        # the stall path) must see it. The BLOBS dict stays
+        # both-sides-only: the line invariant genuinely needs both.
+        self._step_conflict_paths = list(paths or [])
         return out or None
 
     def _both_sides_line_check(self, capture) -> None:

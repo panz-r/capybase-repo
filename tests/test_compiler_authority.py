@@ -574,3 +574,28 @@ def test_rr3_05_the_unit_brief_rides_the_step(tmp_path):
 
     assert orch._m15_unit_brief(_U()) == "brief"
     assert seen["step"] == 7
+
+
+def test_rr5_28_single_sided_conflicts_reach_the_path_channel():
+    """RR5-28 (fails pre-fix): _step_conflict_paths recorded only the
+    BOTH-SIDED paths (the blob dict's membership leaked into the path
+    channel) — a delete/modify path in conflict was invisible to every
+    _step_merged_paths consumer: the gate-error attribution, the
+    indictment waiver, the RR4-17 stash exclusion, the stall path. The
+    channel now carries every unmerged path; the BLOBS capture stays
+    both-sides-only (the line invariant needs both sides)."""
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+
+    def _read_stage(p, stage):
+        if p == "src/deleted.c" and stage == 3:
+            raise FileNotFoundError("delete/modify: no stage 3")
+        return b"side"
+
+    orch = NS(git=NS(
+        unmerged_paths=lambda: ["src/both.c", "src/deleted.c"],
+        read_stage_blob=_read_stage), _step_conflict_paths=())
+    cap = Orchestrator._capture_both_sides_for_step(orch)
+    assert list(cap) == ["src/both.c"]          # blobs: both-sides only
+    assert orch._step_conflict_paths == [
+        "src/both.c", "src/deleted.c"]          # paths: every unmerged
