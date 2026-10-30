@@ -490,3 +490,49 @@ def test_rr14_01_shared_type_fields_are_not_rename_exclusive():
         "fn build() {\n    old();\n}\n", cur_r, rep_r, cur_r)
     ren = [o for o in obs_r if "Sse" in o.line]
     assert ren and ren[0].exclusive is True
+
+
+def test_rr14_05_sibling_items_across_containers_not_exclusive():
+    """RR14-05 (fails pre-fix): res_anchors kept ONE line per
+    identifier — a sibling item sharing the name (impl Bar's `new`
+    when the candidate already has impl Foo's `new`) hit the
+    anchor-exclusivity rule: the GENUINE-merge path silently DROPPED
+    the obligation entirely (the method went missing from the merge
+    with no signal), and the one-sided path flagged exclusive=True
+    (every Tier-A codec then declined it). The law is now
+    CONTAINER-scoped: same-name items in DIFFERENT impl/trait/class
+    blocks are siblings (an addition to integrate); same container or
+    both top-level keeps the exclusive reading. The blueprint's
+    blanket _is_item_definition exemption was REJECTED — it broke the
+    pinned same-scope exclusives (const VERSION, the synthesized
+    third-body fn)."""
+    from capybase.change_accounting import derive_missing_obligations
+    base = "struct Foo {}\nstruct Bar {}\n"
+    cur = ("struct Foo {}\nstruct Bar {}\nimpl Foo {\n"
+           "    pub fn new() -> Self { Foo {} }\n}\n")
+    rep = ("struct Foo {}\nstruct Bar {}\nimpl Bar {\n"
+           "    pub fn new() -> Self { Bar {} }\n}\n")
+    # victim 1: genuine merge — the obligation exists (dropped pre-fix)
+    obs = derive_missing_obligations(base, cur, rep, cur + "// note\n")
+    vict = [o for o in obs if "Bar {}" in o.line]
+    assert vict and vict[0].status == "MISSING"
+    # victim 2: one-sided copy — the flag is cleared
+    obs2 = derive_missing_obligations(base, cur, rep, cur)
+    vict2 = [o for o in obs2 if "Bar {}" in o.line]
+    assert vict2 and vict2[0].exclusive is False
+    # control: same top-level fn, synthesized third body — still exclusive
+    assert derive_missing_obligations(
+        "fn a() { 1 }\n", "fn a() { 2 }\n", "fn a() { 3 }\n",
+        "fn a() { 4 }\n") == []
+    # control: same-name items in the SAME impl — still exclusive
+    b3 = "impl X {\n    fn m() { 1 }\n}\n"
+    c3 = "impl X {\n    fn m() { 2 }\n}\n"
+    r3 = "impl X {\n    fn m() { 3 }\n}\n"
+    obs3 = derive_missing_obligations(b3, c3, r3, c3)
+    m = [o for o in obs3 if "fn m" in o.line]
+    assert m and m[0].exclusive is True
+    # control: same-name consts (pinned shape) — still exclusive
+    obs4 = derive_missing_obligations(
+        'const VERSION: &str = "1.0";', 'const VERSION: &str = "2.0";',
+        'const VERSION: &str = "1.5";', 'const VERSION: &str = "2.1";')
+    assert obs4 == []

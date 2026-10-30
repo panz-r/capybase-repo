@@ -255,6 +255,51 @@ def _is_item_definition(line: str) -> bool:
         or _re.match(r"^\s*(?:async\s+)?def\s+\w+|^\s*class\s+\w+", s))
 
 
+_CONTAINER_HEAD_RE = re.compile(
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+)?"
+    r"(?:impl|trait|class)\s+[A-Za-z_][\w:]*")
+
+
+def _enclosing_container(lines: list[str], idx: int) -> str | None:
+    """The nearest impl/trait/class header enclosing line ``idx``,
+    brace-depth walked; None at top level. RR14-05's sibling law:
+    same-name items in DIFFERENT containers are siblings (impl Foo's
+    ``new`` vs impl Bar's ``new``), never exclusive choices. Brace
+    languages only — Python methods are containerless here (no
+    finding has forced indentation tracking)."""
+    depth = 0
+    for j in range(idx):
+        depth += lines[j].count("{") - lines[j].count("}")
+    if depth <= 0:
+        return None
+    d = depth
+    for j in range(idx - 1, -1, -1):
+        d -= lines[j].count("{") - lines[j].count("}")
+        if d < depth and _CONTAINER_HEAD_RE.match(lines[j]):
+            return " ".join(lines[j].split())
+        if d <= 0:
+            return None
+    return None
+
+
+def _same_container_as_any(
+    changed: str, side_lines: list[str],
+    res_lines: list[str], res_indices: list[int],
+) -> bool:
+    """True when the changed side line lives in the SAME enclosing
+    container as any candidate line at its anchor (or both are
+    top-level) — the exclusive-choice shape. A first-occurrence index
+    locates the changed line in its own side (duplicate lines share a
+    container by construction)."""
+    try:
+        sidx = side_lines.index(changed)
+    except ValueError:  # pragma: no cover - diff lines come from the side
+        return True
+    cont = _enclosing_container(side_lines, sidx)
+    return any(_enclosing_container(res_lines, i) == cont
+               for i in res_indices)
+
+
 def _is_invocation_line(line: str) -> bool:
     """True for a CALL/expression line (``foo(db).await?;``) — its
     trailing suffix matches every sibling call, which says nothing
@@ -372,11 +417,17 @@ def derive_missing_obligations(
     # The candidate's anchor → line map (for EXCLUSIVE detection: a missing
     # line whose anchor matches a candidate line at the same position is an
     # alternative, not an addition).
-    res_anchors: dict[str, str] = {}
-    for l in res.splitlines():
+    # RR14-05: per-anchor INDICES — one identifier may legally belong
+    # to several items (sibling `new` constructors on different
+    # impls); a first-line-only map called every later sharer an
+    # exclusive. The indices feed the enclosing-container lookup that
+    # separates siblings from same-scope exclusives.
+    res_lines = res.splitlines()
+    res_anchors: dict[str, list[int]] = {}
+    for _i, l in enumerate(res_lines):
         a = _anchor_of(l)
         if a and l.strip():
-            res_anchors.setdefault(a, _norm(l))
+            res_anchors.setdefault(a, []).append(_i)
 
     obligations: list[BranchObligation] = []
     seen_norm: set[str] = set()  # dedupe by normalized content (a line modified
@@ -414,9 +465,16 @@ def derive_missing_obligations(
                 # not an integration task — flag it so the feedback tells the
                 # model to CHOOSE, not integrate.
                 anchor = _anchor_of(changed)
+                # RR14-05: the SIBLING law — an addition whose anchor
+                # names an item living in a DIFFERENT container (impl
+                # Bar's `new` vs the candidate's impl Foo's `new`) is
+                # a sibling definition, not an exclusive choice. Same
+                # container (or both top-level) keeps the exclusive
+                # reading (the model chose between same-scope items).
                 exclusive = bool(
                     anchor and anchor in res_anchors
-                    and res_anchors[anchor] != norm
+                    and _same_container_as_any(
+                        changed, other_lines, res_lines, res_anchors[anchor])
                 )
                 # Import-list refinement: two ``path::{a, b}`` lines with the
                 # same path prefix but different brace items are ADDITIVE (one
@@ -565,11 +623,19 @@ def _derive_missing_for_genuine_merge(
     # addition has the SAME anchor as an existing candidate line with a
     # DIFFERENT value, it's an exclusive choice (the model picked the other
     # side's value), not a dropped addition. Skip it.
-    res_anchors: dict[str, str] = {}
-    for l in res.splitlines():
+    # RR14-05: per-anchor INDICES — a single first-line-per-identifier
+    # map called every name-sharing sibling (a `new` constructor on a
+    # SECOND impl) an exclusive choice and SILENTLY DROPPED its
+    # obligation entirely (no line, no signal — the method simply went
+    # missing from the merge). The indices feed the container lookup:
+    # an anchor living in a DIFFERENT container is a sibling item, and
+    # only same-container (or both top-level) anchors are exclusive.
+    res_lines = res.splitlines()
+    res_anchors: dict[str, list[int]] = {}
+    for _i, l in enumerate(res_lines):
         a = _anchor_of(l)
         if a and l.strip():
-            res_anchors.setdefault(a, _norm(l))
+            res_anchors.setdefault(a, []).append(_i)
 
     obligations: list[BranchObligation] = []
     seen_norm: set[str] = set()
@@ -596,16 +662,23 @@ def _derive_missing_for_genuine_merge(
             # same anchor with a DIFFERENT value? If so, this is a mutually-
             # exclusive choice (the model picked the other side), not a
             # dropped addition. Skip it — the proof-class system handles these.
+            # RR14-05: only when the candidate's anchor lives in the SAME
+            # container (or both top-level) — a sibling item in a different
+            # impl/trait/class is an addition to integrate, never a choice.
             anchor = _anchor_of(changed)
-            if anchor and anchor in res_anchors and res_anchors[anchor] != norm:
+            if (anchor and anchor in res_anchors
+                    and _same_container_as_any(
+                        changed, side_lines, res_lines,
+                        res_anchors[anchor])):
                 # Subtle case: the candidate line at this anchor might be a
                 # UNION of both sides' values (e.g. a merged list/set). If
                 # the side's distinctive content (the part that differs from
-                # base) appears as a substring of the candidate's line, it's
-                # preserved, not dropped. Check this before skipping.
-                cand_at_anchor = res_anchors[anchor]
-                if _value_substring_preserved(changed, cand_at_anchor, base_lines):
-                    continue  # value IS in the merged line — not dropped
+                # base) appears as a substring of any candidate line at this
+                # anchor, it's preserved, not dropped.
+                if any(_value_substring_preserved(
+                        changed, res_lines[_i], base_lines)
+                        for _i in res_anchors[anchor]):
+                    continue  # value IS in a merged line — not dropped
                 continue  # exclusive choice — not a dropped addition
             # MISSING — this side's addition was dropped from the merge.
             seen_norm.add(norm)
