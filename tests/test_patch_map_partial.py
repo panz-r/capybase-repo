@@ -762,3 +762,40 @@ def test_rr15_08_planner_checks_collisions():
         commit=NS(oid="c1", message="m"), target="t1", groups=[g2],
         mapped_by_path={"f.py": [mc("c1", 1, 2), mc("c2", 3, 4)]},
         target_texts={"f.py": target}).verdict is TransportVerdict.TRANSPORTABLE
+
+
+def test_rr15_21_root_commit_rescue_maps_empty_tree(tmp_path):
+    """RR15-21 (fails pre-fix): rev-parse <root>^ fails on a root
+    commit (no parent) and both rescue_bundle and
+    shadow_report_for_commit returned None — the rescue/shadow
+    machinery dead on the very first commit of a repository or an
+    orphaned branch, even though commit_patch's diff-tree --root
+    handles roots fine. The parent lookup now falls back to git's
+    canonical EMPTY TREE hash."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+    from capybase.patch_map.mapper import rescue_bundle
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def g(*a):
+        subprocess.run(["git", *a], cwd=repo, check=True,
+                       capture_output=True)
+    g("init", "-q", "-b", "main")
+    (repo / "f.py").write_text("x = 1\n")
+    g("add", "-A")
+    g("commit", "-qm", "root")
+    (repo / "f.py").write_text("x = 2\n")
+    g("add", "-A")
+    g("commit", "-qm", "second")
+    root = subprocess.run(["git", "rev-parse", "HEAD~1"], cwd=repo,
+                          capture_output=True, text=True).stdout.strip()
+    head_tree = subprocess.run(
+        ["git", "rev-parse", "HEAD^{tree}"], cwd=repo,
+        capture_output=True, text=True).stdout.strip()
+    out = rescue_bundle(GitBackend(repo), root, head_tree)
+    assert out is not None and len(out[0]) >= 1
+    # control: a NON-root commit still resolves its real parent
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                          capture_output=True, text=True).stdout.strip()
+    out2 = rescue_bundle(GitBackend(repo), head, head_tree)
+    assert out2 is not None

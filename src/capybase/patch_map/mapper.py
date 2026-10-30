@@ -151,9 +151,11 @@ def shadow_report_for_commit(
         return None
     parent = git._run(["rev-parse", f"{commit_oid}^"],
                       what="shadow commit parent")
-    if not parent.ok:
-        return None
-    source_tree = parent.stdout.strip()
+    # RR15-21: a ROOT commit (no parent) maps against git's canonical
+    # EMPTY TREE — commit_patch's diff-tree --root already supports
+    # roots; the old hard None aborted the whole report.
+    source_tree = (parent.stdout.strip() if parent.ok
+                   else "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
     report = map_versions(
         git, source_tree, target_tree,
         [(g.old_path, g.new_path) for g in groups])
@@ -212,9 +214,11 @@ def rescue_bundle(
         return None
     parent = git._run(["rev-parse", f"{commit_oid}^"],
                       what="rescue commit parent")
-    if not parent.ok:
-        return None
-    source_tree = parent.stdout.strip()
+    # RR15-21: root commits map against the EMPTY TREE (the shadow
+    # sibling's law) — the hard None aborted rescue on the very first
+    # commit of a repository or orphaned branch.
+    source_tree = (parent.stdout.strip() if parent.ok
+                   else "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
     report = map_versions(
         git, source_tree, target_tree,
         [(g.old_path, g.new_path) for g in groups])
