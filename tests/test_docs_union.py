@@ -129,3 +129,21 @@ def test_rr11_49_runs_ride_blanks_and_structure():
     out2 = propose_docs_union("CHANGELOG.md", base2, cur2, rep2).text
     assert out2.index("- cur fix") < out2.index("- rep fix") < \
         out2.index("## [1.0]"), out2   # inside 1.1, before 1.0
+
+
+def test_rr13_17_blank_separated_additions_ride_once():
+    """RR13-17 (fails pre-fix): added_idx skips blank lines, so each
+    blank split the additions into separate runs — and BOTH neighbors'
+    widening claimed the SAME blank: every separator spliced TWICE
+    (A\\n\\n\\nB), and the block-leading blank doubled the separator at
+    the join point. Runs absorb their interleaved blanks at build
+    time; the leading-blank trim is place-aware (against the splice
+    point, not the array end)."""
+    from capybase.docs_union import propose_docs_union as P
+    base = "# Log\n\n## [1.0]\n- seed\n"
+    cur = "# Log\n\n## [1.1]\n- cur entry\n\n## [1.0]\n- seed\n"
+    rep = "# Log\n\n## [1.1]\n- add A\n\n- add B\n\n## [1.0]\n- seed\n"
+    out = P("CHANGELOG.md", base, cur, rep).text
+    assert out == ("# Log\n\n## [1.1]\n- cur entry\n\n- add A\n\n"
+                   "- add B\n\n## [1.0]\n- seed\n")
+    assert "\n\n\n" not in out

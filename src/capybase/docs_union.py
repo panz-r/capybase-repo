@@ -164,10 +164,15 @@ def propose_docs_union(
     rep_norm_count = Counter(n for n in rep_norm if n)
     added_idx = [i for i, l in enumerate(rep_lines)
                  if rep_norm[i] and rep_norm[i] not in base_set]
+    # RR13-17: runs absorb their INTERLEAVED BLANKS at build time —
+    # added_idx skips blanks, so each blank split the additions into
+    # separate runs, and BOTH neighbors' widening claimed the SAME
+    # blank (every separator spliced twice).
     runs: list[list[int]] = []
     for i in added_idx:
-        if runs and runs[-1][-1] >= i - 1:
-            runs[-1].append(i)
+        if runs and all(not rep_norm[j]
+                        for j in range(runs[-1][-1] + 1, i)):
+            runs[-1].extend(range(runs[-1][-1] + 1, i + 1))
         else:
             runs.append([i])
     # widen each run over interleaved blanks and adjacent structural
@@ -201,9 +206,6 @@ def propose_docs_union(
         # when the output already ends in one (no doubled separators).
         block = [l for l in raw_block
                  if not _norm(l) or _norm(l) not in out_norm]
-        while (block and not _norm(block[0])
-               and out and not _norm(out[-1])):
-            block.pop(0)
         # Anchor: nearest preceding UNAMBIGUOUS base line in rep.
         anchor = None
         for j in range(run[0] - 1, -1, -1):
@@ -224,6 +226,13 @@ def propose_docs_union(
                     out_norm[k] not in base_set
                     or rep_norm_count.get(out_norm[k], 0) > 1):
                 k += 1
+            # RR13-17: place-aware leading-blank trim — the join
+            # point is out[k-1], not the array end (a block-leading
+            # blank doubled the separator when the splice followed
+            # cur's own trailing blank).
+            while (block and not _norm(block[0]) and k > 0
+                   and not _norm(out[k - 1])):
+                block.pop(0)
             out[k:k] = block
             out_norm[k:k] = [_norm(l) for l in block]
         else:
