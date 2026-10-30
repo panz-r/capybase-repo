@@ -799,3 +799,46 @@ def test_rr15_21_root_commit_rescue_maps_empty_tree(tmp_path):
                           capture_output=True, text=True).stdout.strip()
     out2 = rescue_bundle(GitBackend(repo), head, head_tree)
     assert out2 is not None
+
+
+def test_rr15_48_concurrent_empty_insertions_at_one_boundary():
+    """RR15-48: the collision checks covered overlapping non-empty
+    regions and asymmetric empty-vs-non-empty pairs, but TWO empty
+    spans anchored at the same boundary with different b coords
+    ((5,4) and (5,0)) slipped every check — the non-empty leg needs
+    b >= a, the asymmetric leg needs exactly one empty, and `seen`
+    only catches exact tuple equality — so two concurrent insertions
+    at one boundary verified as unambiguous (probe pre-fix: True)."""
+    from capybase.patch_map.partial import (
+        ObligationState, PatchObligation, verify_accounting,
+    )
+
+    def ob(oid, span, rep):
+        return PatchObligation(
+            obligation_id=oid, path="f.txt", operation="insert",
+            source_span=(0, 0), target_span=span, preimage=(),
+            postimage=rep, state=ObligationState.TRANSPORTED,
+            replacement=rep)
+
+    t = "l1\nl2\nl3\nl4\nl5\nl6\n"
+    # the victim: rebuild equality holds, both replacements land, and
+    # pre-fix the pair verified — the insertion order at the shared
+    # boundary is exactly the ambiguity the verifier exists to reject
+    assert verify_accounting(
+        "l1\nl2\nl3\nl4\nY\nX\nl5\nl6\n", t,
+        [ob("o1", (5, 4), ("X",)), ob("o2", (5, 0), ("Y",))]
+    ) is False
+    # the report's exact span pair, opposite assignment
+    assert verify_accounting(
+        "l1\nl2\nl3\nl4\nX\nY\nl5\nl6\n", t,
+        [ob("o1", (5, 0), ("X",)), ob("o2", (5, 4), ("Y",))]
+    ) is False
+
+    # controls: a single empty insertion still verifies (the guard
+    # must not fire on the SELF-pair), and distinct boundaries verify
+    assert verify_accounting(
+        "l1\nl2\nl3\nl4\nZ\nl5\nl6\n", t,
+        [ob("o1", (5, 4), ("Z",))]) is True
+    assert verify_accounting(
+        "l1\nl2\nW\nl3\nl4\nZ\nl5\nl6\n", t,
+        [ob("o3", (5, 4), ("Z",)), ob("o4", (3, 2), ("W",))]) is True

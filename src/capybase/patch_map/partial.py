@@ -369,6 +369,17 @@ def verify_accounting(
             # reproduce the same corruption on both sides of the
             # equality, so the collision must be rejected here.
             empty1, empty2 = b1 < a1, b2 < a2
+            # RR15-48: two EMPTY spans anchored at the same boundary
+            # (a1 == a2, different b coords) slipped every check — the
+            # non-empty overlap needs b >= a, the asymmetric leg needs
+            # exactly one empty, and `seen` only catches exact tuple
+            # equality — so two concurrent insertions at one boundary
+            # verified as unambiguous (probe pre-fix: True).
+            if empty1 and empty2 and a1 == a2 \
+                    and (a1, b1) != (a2, b2):
+                # (a1 == a2 alone also matches the SELF-pair — every
+                # single empty insertion would fail; distinct pairs only)
+                return False  # concurrent insertions at one boundary
             if empty1 != empty2:
                 if empty1:
                     k, na, nb = a1, a2, b2
