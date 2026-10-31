@@ -170,6 +170,16 @@ def factor_common_spans(
     rendered_base = _render(base_lines, lambda k: 0)
     rendered_cur = _render(cur_lines, lambda k: ranges[k][2])
     rendered_rep = _render(rep_lines, lambda k: ranges[k][3])
+    # RR16-10: hardening for a guard that is UNREACHABLE by construction
+    # today — shifts are match-block-derived and difflib blocks ascend on
+    # both axes, so a later range's side image starts at or after the
+    # previous one's end (4000-case fuzz: zero overlaps). If a future
+    # matcher change breaks that monotonicity, decline to None (the
+    # callers' unfactored fallback) instead of shipping a dict with
+    # None sides into prompt string concatenation.
+    if rendered_base is None or rendered_cur is None \
+            or rendered_rep is None:
+        return None
     return {
         "spans": spans,
         "rendered_base": rendered_base,

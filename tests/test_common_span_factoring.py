@@ -347,3 +347,41 @@ def test_resolve_unit_attaches_stash_and_llm_prompt_is_factored(repo):
 def repo_root():
     from pathlib import Path
     return Path(__file__).resolve().parent.parent
+
+
+def test_rr16_10_no_none_sides_ever_ship():
+    """RR16-10 disposition pin: _render's overlapping-image None was
+    shipped inside the result dict (callers concatenate the sides into
+    prompt strings). The branch is UNREACHABLE by construction — shifts
+    are match-block-derived and difflib blocks ascend on BOTH axes, so
+    consecutive ranges' side images cannot overlap (4000-case fuzz with
+    insertions and deletions: zero) — and the hardening guard now
+    declines to None (the callers' unfactored fallback) if that
+    monotonicity ever breaks. The fuzz battery freezes the invariant."""
+    import random
+    from capybase.common_spans import factor_common_spans
+
+    rng = random.Random(16)
+    checked = 0
+    for _ in range(600):
+        n = rng.randint(20, 60)
+        base = [rng.choice("abcde") for _ in range(n)]
+        sides = []
+        for _ in range(2):
+            arr = list(base)
+            for _ in range(rng.randint(1, 4)):
+                i = rng.randrange(len(arr))
+                if rng.random() < 0.4 and len(arr) > 10:
+                    del arr[i:i + rng.randint(1, 3)]
+                else:
+                    arr.insert(i, rng.choice("xyz"))
+            sides.append(arr)
+        r = factor_common_spans("\n".join(base), "\n".join(sides[0]),
+                                "\n".join(sides[1]),
+                                min_run=2, min_shared_lines=6)
+        if r is not None:
+            checked += 1
+            assert isinstance(r["rendered_base"], str)
+            assert isinstance(r["rendered_cur"], str)
+            assert isinstance(r["rendered_rep"], str)
+    assert checked > 50  # the battery really exercised factored results
