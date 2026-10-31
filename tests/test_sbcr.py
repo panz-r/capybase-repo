@@ -639,3 +639,40 @@ def test_rr16_28_disposition_freeze_the_block_search_is_real():
     # no line of one block separated from its block mates by the
     # other side's lines
     assert "if a {" in res and "    do_a()" in res and "}" in res
+
+
+def test_rr18_30_stagnation_counts_restarts_not_neighbors(monkeypatch):
+    """RR18-30 (fails pre-fix): stagnation incremented per
+    non-improving NEIGHBOR, so a first-improvement climb whose
+    next move sat deeper than the limit aborted the ENTIRE search
+    — probe pre-fix: 11 of 200 fitness evaluations consumed, zero
+    random restarts, 94% of the budget wasted. Post-fix
+    stagnation advances once per restart that peaks without
+    improving the global best."""
+    import capybase.sbcr as S
+    calls = {"n": 0}
+    real = S.fitness
+
+    def counting(cand, ours, theirs):
+        calls["n"] += 1
+        return real(cand, ours, theirs)
+
+    monkeypatch.setattr(S, "fitness", counting)
+    ours = [f"def o{i}(): pass" for i in range(12)]
+    theirs = [f"def t{i}(): pass" for i in range(12)]
+    best, fit = S._hill_climb_best(
+        ours, theirs, floor=0.0, max_iterations=200,
+        rng=__import__("random").Random(7), max_time=10.0)
+    # the budget is actually spent on climbing + restarts (pre-fix
+    # this exact scenario consumed 11 evaluations)
+    assert calls["n"] >= 40, calls["n"]
+    assert calls["n"] <= 200
+    assert best is not None and fit > 0.0
+    # and a climb still terminates: the plateau exit fires after
+    # stagnation_limit restarts fail to improve the global best
+    calls["n"] = 0
+    out = S._hill_climb_best(
+        ours, theirs, floor=0.0, max_iterations=1000,
+        rng=__import__("random").Random(7), max_time=10.0,
+        stagnation_limit=3)
+    assert out[1] > 0.0  # terminates, returns honest fitness

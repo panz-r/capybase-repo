@@ -414,8 +414,9 @@ def _hill_climb_best(
     best: list[str] | None = None
     best_fit = -1.0
     iters = 0
-    # Consecutive non-improving evaluations since the last global best improved.
-    # When this exceeds stagnation_limit, the search has plateaued → stop.
+    # Consecutive restarts that reached their local peak without improving
+    # the global best (reset to 0 whenever the best improves). When this
+    # exceeds stagnation_limit, the search has plateaued → stop.
     stagnation = 0
 
     def _time_up() -> bool:
@@ -428,8 +429,6 @@ def _hill_climb_best(
         if current_fit > best_fit:
             best_fit, best = current_fit, list(current)
             stagnation = 0
-        else:
-            stagnation += 1
         # Climb until no neighbor improves (first-improvement move).
         improved = True
         while improved and iters < max_iterations and stagnation < stagnation_limit and not _time_up():
@@ -446,13 +445,14 @@ def _hill_climb_best(
                     current, cur_orig, current_fit = nb, no, f
                     improved = True
                     break  # first-improvement: re-scan neighbors from the new current
-                # Only count as stagnation when the neighbor didn't improve
-                # over EITHER the global best or the local current. A neighbor
-                # that improved the local climbing position is active progress,
-                # not stagnation — counting it would prematurely terminate.
-                if f <= best_fit:
-                    stagnation += 1
-        # random restart (stagnation carries across restarts, bounding churn)
+        # RR18-30: stagnation counts RESTARTS, not neighbor evals — a
+        # first-improvement climb must scan past any number of
+        # non-improving neighbors to find its next move (counting
+        # those aborted the whole search after 11 of 200 evals, and
+        # the random restarts the design exists for never ran).
+        # stagnation carries across restarts, bounding churn.
+        if not improved:
+            stagnation += 1
     if best is None or best_fit < floor:
         return None, best_fit
     return best, best_fit
