@@ -324,3 +324,28 @@ def test_rr16_26_non_creation_shapes_on_absent_files_stay_rejected(
         {}, [_op("n:create:1", (1, 0), ("a", "b")),
              _op("n:create:2", (1, 0), ("c",))])
     assert any("overlaps another operation" in r for r in double)
+
+
+def test_rr18_36_structural_failure_still_journals_every_stage(sim_repo):
+    """RR18-36 DISPOSITIONED ALREADY-FIXED (the report quotes the
+    pre-round-17 tree): the gate is never called on an empty tree
+    oid — pinned byte-exactly by the existing review pin above. This
+    witness freezes the OTHER half of the design the report's
+    early-return blueprint would have removed: a structurally-
+    failing simulation still journals obligation_accounting and
+    cheap_validators (their own outcomes on the partially-applied
+    texts are evidence), and ok is False from the structural fail
+    alone."""
+    plan, _ = _plan(sim_repo, span=(99, 100))
+    report = simulate_plan(plan, sim_repo["git"],
+                           gate=lambda oid, texts: ["never runs"])
+    assert report.stage("structural").outcome == "fail"
+    assert report.stage("gate").outcome == "skipped"
+    # the stages the early-return blueprint would have skipped are
+    # all journaled with their own outcomes
+    for stage in ("construction", "structural",
+                  "obligation_accounting", "cheap_validators",
+                  "gate"):
+        assert report.stage(stage) is not None, stage
+    assert not report.ok
+    assert not any("never runs" in r for r in report.reasons)
