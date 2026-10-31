@@ -632,3 +632,33 @@ def test_rr16_34_string_braces_do_not_swallow_the_function():
     regs = protected_regions(brace, language="rust")
     assert [(r.start, r.end) for r in regs] == [(2, 4)]
     assert 'msg.contains("{")' in regs[0].text
+
+
+def test_rr16_57_gtest_family_protected_through_the_cpp_routing():
+    """RR16-57 DISPOSITIONED NOT-REPRODUCIBLE (stale quote): the
+    report quotes 'if language in (c, cpp): _word_start(...,
+    EXPECT_)' — which cannot match EXPECT_TRUE (the word-boundary
+    enforcer rejects the alphanumeric suffix). The LIVE code has no
+    such shape: the C-family branch (language == 'c' — the one
+    C/C++ slot; _language_for routes .cpp/.cc/.cxx/.h/.hpp to it,
+    and protected_regions raises on 'cpp' fail-closed) recognizes
+    the gtest family by prefix + UPPER/underscore rest, which
+    EXPECT_TRUE/ASSERT_EQ satisfy by construction. The existing
+    rust_and_c_decls pin freezes EXPECT_EQ/ASSERT_TRUE end-to-end;
+    this freeze adds the report's exact pair through the real
+    .cpp routing."""
+    from capybase.transplant import (
+        _is_assertion_statement, _language_for, protected_regions,
+    )
+
+    lang = _language_for("tests/test_engine.cpp")
+    assert lang == "c"
+    assert _is_assertion_statement(
+        "EXPECT_TRUE(result.is_ok());", lang)
+    assert _is_assertion_statement("ASSERT_EQ(engine.init(), 0);", lang)
+    regions = protected_regions(
+        "TEST(EngineTest, Init) {\n"
+        "    ASSERT_EQ(engine.init(), 0);\n"
+        "    EXPECT_TRUE(engine.is_active());\n"
+        "}\n", language=lang)
+    assert [(r.start, r.end) for r in regions] == [(2, 2), (3, 3)]
