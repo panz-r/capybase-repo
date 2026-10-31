@@ -1666,3 +1666,100 @@ def test_rr45rb_parse_failure_line_reads_new_errors_detail():
     top = _Fail("x", detail={"brace_imbalance_line": 9, "new_errors": [
         "anything (line 1)"]})
     assert _parse_failure_line(top) == 9
+
+
+def test_rr17_11_trailing_newline_does_not_drift_the_spliced_span():
+    """RR17-11: the post-splice span counted the resolution's lines
+    with a raw split('\\n') — the trailing terminator counted as a
+    line, so a newline-terminated resolution spanned one line MORE
+    than the splice actually inserted, the first UNTOUCHED code line
+    below the conflict was classified INSIDE, dropped from the
+    outside fingerprint, and a fully correct merge FALSE-FAILED
+    (probe pre-fix with an adjacent sibling function). The count now
+    rides the splice's OWN model (_resolved_splice_lines — the one
+    shared helper; splitlines() would be a different boundary class
+    than the join model, the RR3-12 law)."""
+    from capybase.adapters import structural as S
+    from capybase.verification import (
+        _blank_markers, VerificationContext, AstPreservationValidator,
+        ValidationConfig,
+    )
+    worktree = (
+        "def greet():\n"
+        "<<<<<<< H\n    return 'hi'\n"
+        "=======\n    return 'howdy'\n"
+        ">>>>>>> b\n"
+        "def farewell():\n    return 'bye'\n"
+    )
+    unit = _unit(
+        "def greet():\n    return 'hi'\n"
+        "def farewell():\n    return 'bye'\n",
+        "    return 'hi'", "    return 'howdy'", worktree, span=(1, 5))
+    cand = _candidate("    return ('hi', 'howdy')\n")   # trailing \n
+    base_outside, _ = S.fingerprint_region(
+        _blank_markers(worktree, "python"), "python", (1, 5))
+    unit.structural_metadata["ast_fingerprint_base_outside"] = base_outside
+    ctx = VerificationContext(unit=unit, candidate=cand,
+                              config=ValidationConfig())
+    result = AstPreservationValidator().verify(ctx)
+    assert result.passed, (
+        f"trailing-newline drift → false FAIL on a correct merge: "
+        f"{result.message}")
+    # the no-newline shape stays green (the r41 law, both sides)
+    cand2 = _candidate("    return ('hi', 'howdy')")
+    ctx2 = VerificationContext(
+        unit=unit, candidate=cand2, config=ValidationConfig())
+    assert AstPreservationValidator().verify(ctx2).passed
+
+
+def test_rr17_13_symlinks_survive_the_worktree_swap():
+    """RR17-13: temp_worktree_file read `exists()` for its saved
+    state — a BROKEN symlink reads as not-existing, so the swap
+    replaced the link with a regular file and the finally UNLINKED
+    it: the tracked symlink was permanently destroyed (probe
+    pre-fix). A VALID link had the temp text written THROUGH it,
+    mutating whatever the link points at. Links are unlinked for the
+    swap and re-created on restore; their bytes never ride `saved`.
+    (The report's permission leg is NOT reproducible — write_text
+    truncates the existing inode in place and the 0o755 mode
+    survives; verified in this pin's control.)"""
+    import os
+    import tempfile
+    from pathlib import Path
+    from capybase.verification import temp_worktree_file
+
+    d = Path(tempfile.mkdtemp(prefix="rr17-13-"))
+    try:
+        # the victim: a broken symlink is preserved byte-for-link
+        # (the target name is UNIQUE per run — a pre-existing target
+        # anywhere on the resolution path would mask the disease)
+        link = d / "link.sh"
+        os.symlink(f"missing-{os.getpid()}", link)
+        with temp_worktree_file(d, "link.sh", "temp\n"):
+            assert (d / "link.sh").is_file()   # swapped: a real file
+        assert link.is_symlink()
+        assert os.readlink(link) == f"missing-{os.getpid()}"
+        # and the broken target was NOT materialized by the swap
+        assert not (d / f"missing-{os.getpid()}").exists()
+
+        # a VALID link: the link survives, its TARGET untouched
+        real = d / "real.txt"
+        real.write_text("original\n")
+        link2 = d / "link2.txt"
+        os.symlink("real.txt", link2)
+        with temp_worktree_file(d, "link2.txt", "temp\n"):
+            pass
+        assert link2.is_symlink()
+        assert real.read_text() == "original\n"
+
+        # the regular-file round trip: content AND mode preserved
+        f = d / "run.sh"
+        f.write_text("#!/bin/sh\nhi\n")
+        f.chmod(0o755)
+        with temp_worktree_file(d, "run.sh", "temp\n"):
+            pass
+        assert f.read_text() == "#!/bin/sh\nhi\n"
+        assert f.stat().st_mode & 0o777 == 0o755
+    finally:
+        import shutil
+        shutil.rmtree(d)

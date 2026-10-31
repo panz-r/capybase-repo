@@ -1132,6 +1132,12 @@ class ObligationValidator:
         )
 
 
+#: RR17-12: the `key =` / `key:` presence shape (mirrors
+#: future_obligations._KEY_RE — the extractor's own law).
+_KEY_PRESENCE_RE = re.compile(
+    r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)\s*[:=]")
+
+
 class FutureObligationValidator:
     """Future-obligation contract (#idea 7): a candidate must keep symbols later
     source commits depend on.
@@ -1200,9 +1206,20 @@ class FutureObligationValidator:
                 "future_obligation_dropped_imports": len(
                     [o for o in obls.obligations if o.kind == "import" and o.symbol in dropped]
                 ),
-                "future_obligation_dropped_keys": len(
-                    [k for k in expected_keys if not satisfied]
-                ),
+                # RR17-12: count keys GENUINELY absent from the
+                # resolved text — the old `if not satisfied` guard
+                # (a BOOL about required SYMBOLS) attributed EVERY
+                # expected key as dropped whenever one deprecated
+                # symbol legitimately vanished (probe: port+host
+                # intact, metric said 2). The blueprint's hardcoded
+                # 0 rejected — it kills the metric; the honest count
+                # re-checks each key's presence with the same
+                # `key =`/`key:` shape the extractor keyed on.
+                "future_obligation_dropped_keys": len(expected_keys - {
+                    m.group(1)
+                    for m in _KEY_PRESENCE_RE.finditer(
+                        ctx.candidate.resolved_text or "")
+                }),
             },
         )
 
@@ -5590,7 +5607,21 @@ class AstPreservationValidator:
         # OUTSIDE the original span became INSIDE the shifted one and was dropped
         # from the outside fingerprint, producing a spurious mismatch (false FAIL
         # the model could never satisfy).
-        resolved_lines = ctx.candidate.resolved_text.split("\n")
+        # RR17-11: count the lines through the SPLICE'S own model —
+        # _resolved_splice_lines (the one shared helper). The raw
+        # split("\n") counted the trailing terminator as a line, so a
+        # 2-line newline-terminated resolution spanned 3 lines and the
+        # outside fingerprint excluded the first UNTOUCHED line below
+        # the conflict — a spurious before/after mismatch (false FAIL
+        # the model could never satisfy). splitlines() (the
+        # blueprint's) is close but a DIFFERENT boundary class than
+        # the splice's own join model (\x0c/\x0b/\u2028 — the
+        # RR3-12 review's law); the exact count is the splice's.
+        from capybase.adapters.parsers import _resolved_splice_lines
+        _wt_lines = unit.original_worktree_text.split("\n")
+        _followed = unit.marker_span[1] + 1 < len(_wt_lines)
+        resolved_lines = _resolved_splice_lines(
+            ctx.candidate.resolved_text, followed=_followed)
         spliced_span = (
             unit.marker_span[0],
             unit.marker_span[0] + max(0, len(resolved_lines) - 1),
@@ -10051,13 +10082,31 @@ def temp_worktree_file(repo_root: str, path: str, text: str) -> Iterator[Path]:
     Yields the ``Path`` of the written file.
     """
     target = Path(repo_root) / path
-    saved = target.read_bytes() if target.exists() else None
+    # RR17-13: a SYMLINK is its own state — a broken link reads as
+    # not-existing (saved=None) and the old flow replaced the link
+    # with a regular file, then UNLINKED it: the tracked symlink was
+    # permanently destroyed. Worse, a VALID link would have the temp
+    # text written THROUGH it, mutating whatever the link points at.
+    # A link is unlinked for the swap and re-created on restore; its
+ # bytes never ride `saved`. (The report's PERMISSION leg is not
+    # reproducible: write_text truncates the existing inode in place,
+    # so the mode — 0o755 included — survives the round trip.)
+    import os as _os
+    is_symlink = target.is_symlink()
+    symlink_dest = _os.readlink(target) if is_symlink else None
+    saved = (target.read_bytes()
+             if target.exists() and not is_symlink else None)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
+        if is_symlink:
+            target.unlink()
         target.write_text(text, encoding="utf-8")
         yield target
     finally:
-        if saved is not None:
+        if is_symlink and symlink_dest is not None:
+            target.unlink(missing_ok=True)
+            _os.symlink(symlink_dest, target)
+        elif saved is not None:
             target.write_bytes(saved)
         elif target.exists():
             target.unlink(missing_ok=True)

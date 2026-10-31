@@ -166,3 +166,41 @@ def test_rr14_08_rust_import_shapes_registered():
     assert _imports_from_added("from net import Client, Other\n",
                                defined) == {"Client"}
     assert _imports_from_added("use crate::other::Thing;\n", defined) == set()
+
+
+def test_rr17_12_dropped_keys_counts_absent_keys_not_the_bool():
+    """RR17-12: the dropped-KEYS metric gated on `not satisfied` — a
+    BOOL about required SYMBOLS — so one legitimately dropped
+    deprecated symbol attributed EVERY expected config key as dropped
+    (probe shape: port+host intact, metric 2). The count is each
+    expected key GENUINELY absent from the resolved text (same
+    `key =`/`key:` presence shape the extractor keyed on); the
+    blueprint's hardcoded 0 rejected — it kills the metric."""
+    from types import SimpleNamespace
+    from capybase.future_obligations import (
+        FutureObligation, FutureObligations,
+    )
+    v = FutureObligationValidator()
+    v.set_obligations(FutureObligations(obligations=[
+        FutureObligation(kind="symbol_survival", symbol="helper",
+                         commit_subject="use helper", required=True),
+        FutureObligation(kind="key_edit", key="port",
+                         commit_subject="tune", required=False),
+        FutureObligation(kind="key_edit", key="host",
+                         commit_subject="tune", required=False),
+    ]))
+    # the victim: helper legitimately dropped, port+host INTACT
+    ctx = SimpleNamespace(
+        unit=_unit(), candidate=_cand("port = 1\nhost = 2\n"),
+        config=ValidationConfig(),
+    )
+    f = v.verify(ctx).features
+    assert f["future_obligation_dropped_count"] == 1     # helper
+    assert f["future_obligation_dropped_keys"] == 0      # pre-fix: 2
+    # a genuinely dropped key counts — exactly once
+    ctx2 = SimpleNamespace(
+        unit=_unit(), candidate=_cand("port = 1\n"),
+        config=ValidationConfig(),
+    )
+    f2 = v.verify(ctx2).features
+    assert f2["future_obligation_dropped_keys"] == 1
