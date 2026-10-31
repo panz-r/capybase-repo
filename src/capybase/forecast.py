@@ -145,7 +145,13 @@ def forecast_future_conflicts(dmap=None, lookahead=None,
                     label=MEDIUM, basis="LOOKAHEAD",
                     sensitive_regions=len(beyond),
                     unknown_reasons=[
-                        "sensitive regions touched only beyond the "
+                        # RR17-33: the test is existential (ANY touch
+                        # beyond the horizon) — a region touched both
+                        # within AND beyond still counts (the beyond
+                        # touch is unproven), so the message must not
+                        # say "only", which would read as the dry run
+                        # never having exercised the region.
+                        "sensitive regions touched at or beyond the "
                         "lookahead horizon"])
         return FutureConflictForecast(
             label=LOW, basis="LOOKAHEAD",

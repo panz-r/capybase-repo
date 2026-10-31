@@ -236,3 +236,30 @@ def test_the_forecast_is_pure_no_budget_no_repo(tmp_path):
     f = forecast_future_conflicts(lookahead=[e1], remaining=1)
     assert f.label == LOW
     assert b.spent == spent_before    # the forecast spent nothing
+
+
+def test_rr17_33_a_region_touched_within_and_beyond_reads_at_or_beyond(tmp_path):
+    """RR17-33 (fails pre-fix): the horizon test is existential — a
+    region touched by BOTH a simulated (within-horizon, proven
+    clean) commit AND a future (beyond-horizon) commit still reads
+    MEDIUM, but the reason string said 'touched ONLY beyond',
+    telling the operator the dry run never exercised the region.
+    The wording now matches the quantifier: 'at or beyond'."""
+    # C2 AND C3 both touch a.py; only C2 is simulated
+    repo, base, shas = _repo_with(tmp_path, "m13-rr33-", [
+        ("C1 add foo", {"a.py": "def foo():\n    return 1\n"}),
+        ("C2 edit foo", {"a.py": "def foo():\n    return 2\n"}),
+        ("C3 edit foo again", {"a.py": "def foo():\n    return 3\n"}),
+    ])
+    plan = build_series_plan(repo, base, "HEAD")
+    dmap = build_downstream_map(plan, 0)
+    tree_a = _git(repo, "rev-parse",
+                  f"{shas[0]}^{{tree}}").stdout.strip()
+    p = LookaheadProvider(repo)
+    e1 = p.simulate_next(tree_a, shas[1], Budget(64))
+    assert e1.classification == "CLEAN" and e1.commit == shas[1]
+    f = forecast_future_conflicts(dmap=dmap, lookahead=[e1],
+                                  remaining=2)
+    assert f.label == MEDIUM
+    assert any("at or beyond" in r for r in f.unknown_reasons)
+    assert not any("only beyond" in r for r in f.unknown_reasons)
