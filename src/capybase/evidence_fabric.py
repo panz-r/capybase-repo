@@ -635,10 +635,14 @@ class Fabric:
             "records": [r.to_dict() for r in self.records],
             "claims": [[c.predicate, c.subject.text, c.obj.text]
                        for c in self.claims],
-            "attachments": {
-                "|".join(k): sorted(v)
+            # RR18-14: structured triples — the pipe-joined key
+            # collided with pipe-bearing TEXTS (symbol signatures:
+            # 'int | str', Rust closures '|x| ...'), and the split
+            # re-parse silently dropped those attachments on load
+            "attachments": [
+                {"claim": list(k), "evidence_ids": sorted(v)}
                 for k, v in sorted(self._attachments.items())
-                if v},
+                if v],
         }
 
     @classmethod
@@ -656,13 +660,32 @@ class Fabric:
                             str(triple[2]))
             except (KeyError, TypeError, ValueError, IndexError):
                 continue
-        for joined, ids in (d.get("attachments") or {}).items():
-            parts = tuple(joined.split("|", 2))
-            if len(parts) != 3 or parts not in fab._claims:
-                continue
-            for i in ids or ():
-                if i in fab._records:
-                    fab._attachments[parts].add(str(i))
+        # RR18-14: the structured list is the canonical form; the
+        # legacy pipe-joined dict still loads (migration — old
+        # fabric files stay readable; pipe-free keys parse ident)
+        raw_att = d.get("attachments") or ()
+        if isinstance(raw_att, list):
+            for entry in raw_att:
+                if not isinstance(entry, dict):
+                    continue
+                claim_triple = entry.get("claim")
+                if not isinstance(claim_triple, (list, tuple)) \
+                        or len(claim_triple) != 3:
+                    continue
+                parts = tuple(str(x) for x in claim_triple)
+                if parts not in fab._claims:
+                    continue
+                for i in entry.get("evidence_ids") or ():
+                    if i in fab._records:
+                        fab._attachments[parts].add(str(i))
+        elif isinstance(raw_att, dict):
+            for joined, ids in raw_att.items():
+                parts = tuple(joined.split("|", 2))
+                if len(parts) != 3 or parts not in fab._claims:
+                    continue
+                for i in ids or ():
+                    if i in fab._records:
+                        fab._attachments[parts].add(str(i))
         return fab
 
     def save(self, path: Path | str) -> None:

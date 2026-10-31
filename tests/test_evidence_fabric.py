@@ -310,7 +310,11 @@ def test_save_load_round_trip_and_tolerance(tmp_path):
     assert Fabric.load(bad).records == ()
     d = fab.to_dict()
     d["records"].append({"id": 42, "producer": None})
-    d["attachments"]["alien|x|y"] = ["nope", "e1"]
+    # RR18-14: attachments are the structured list; an alien claim
+    # triple and unknown evidence ids all skip (the legacy dict's
+    # 'alien|x|y' shape rides the legacy-format leg below)
+    d["attachments"].append(
+        {"claim": ["alien", "x", "y"], "evidence_ids": ["nope", "e1"]})
     fab2 = Fabric.from_dict(d)
     assert len(fab2.records) == 6
     assert fab2.claim_state(claim) == ClaimState.CONTESTED
@@ -579,3 +583,35 @@ def test_s31_d5_store_round_trip(tmp_path):
     assert len(back.records) == len(fab.records) == 1
     assert len(back.claims) == len(fab.claims) == 1
     assert back.records[0].assertion == "moved"  # the tuple view
+
+
+def test_rr18_14_pipe_bearing_claims_roundtrip():
+    """RR18-14 (fails pre-fix): attachment keys were pipe-joined
+    strings, but subject/obj TEXTS carry pipes in modern syntax
+    (int | str unions, Rust |x| closures) — the split('|', 2)
+    re-parse mis-split those keys and SILENTLY dropped the
+    attachments on load: the claim reloaded with zero evidence and
+    ESTABLISHED read UNKNOWN. The canonical form is the structured
+    triple list; the legacy pipe-joined dict still loads
+    (migration; pipe-free keys parse identically)."""
+    import json
+    from capybase.evidence_fabric import EntityRef, Fabric
+    fab = Fabric()
+    claim = fab.declare(
+        "SATISFIED_BY",
+        EntityRef("symbol", "parse_value(int | str)"),
+        EntityRef("candidate", "c1"))
+    fab.observe(_rec("w1"), claims=[claim])
+    rt = Fabric.from_dict(json.loads(json.dumps(fab.to_dict())))
+    key = claim.key
+    assert sorted(rt._attachments.get(key, ())) == ["w1"]  # pre: []
+    # the legacy pipe-joined dict (pipe-FREE key) still loads
+    plain = Fabric()
+    pc = plain.declare("SATISFIED_BY", EntityRef("symbol", "plain"),
+                       EntityRef("candidate", "c1"))
+    plain.observe(_rec("w9"), claims=[pc])
+    pd = plain.to_dict()
+    legacy = {"records": pd["records"], "claims": pd["claims"],
+              "attachments": {"|".join(pc.key): ["w9"]}}
+    lrt = Fabric.from_dict(legacy)
+    assert sorted(lrt._attachments.get(pc.key, ())) == ["w9"]
