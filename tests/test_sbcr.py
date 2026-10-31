@@ -619,3 +619,23 @@ def test_rr16_30_skeleton_fill_misalignment_declines_not_leaks():
     assert _fill_skeleton(
         "a\n<<<<<<< H\nTitle\n=======\nOther\n>>>>>>> s\nb\n",
         ["Title\n======="]) == "a\nTitle\n=======\nb\n"
+
+
+def test_rr16_28_disposition_freeze_the_block_search_is_real():
+    """RR16-28 DISPOSITIONED ALREADY-FIXED (= RR15-47, 24e6580):
+    _search_blocks runs over BLOCKS — space computed on block counts,
+    the search's unit is the block, flattening only at the end. The
+    live probe: the RR15-47 docstring names this exact repair; this
+    freeze states it under RR16-28's ID for the round's sweep."""
+    from capybase.sbcr import _search_blocks
+
+    ours = ["if a {", "    do_a()", "}", "if b {", "    do_b()", "}"]
+    theirs = ["if c {", "    do_c()", "}"]
+    res, score = _search_blocks(
+        ours, theirs, floor=0.0, max_iterations=50,
+        stagnation_limit=5, max_time=2.0, rng=__import__("random").Random(7))
+    assert res is not None
+    # the winner flattens back to lines with EVERY block intact —
+    # no line of one block separated from its block mates by the
+    # other side's lines
+    assert "if a {" in res and "    do_a()" in res and "}" in res

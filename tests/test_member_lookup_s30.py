@@ -801,3 +801,45 @@ def test_the_cross_file_rung_guards_the_derived_form(tmp_path):
     assert out2 is not None
     assert '#include "util/widget.h"' in out2
     assert '"src/util/widget.h"' not in out2
+
+
+def test_rr16_54_disposition_freeze_the_suffix_temptation_stays_refused():
+    """RR16-54 DISPOSITIONED REJECTED (frozen law): the S30-123
+    exact-match boundary deliberately refuses the suffix temptation
+    — a bare basename sharing a suffix with the repository-relative
+    header path is NOT the same header (a different root's
+    same-name header silently breaks the build when wrongly read as
+    'already included'); the INCLUDE-default (a redundant but
+    compiling insert, guarded by include guards) is the safe
+    direction. The full boundary pin lives above
+    (test_the_include_union_exact_match_boundary); this freeze
+    states it under RR16-54's ID for the round's sweep."""
+    from capybase.member_lookup import (
+        ACTION_INCLUDE, cross_file_plan, locate_member,
+    )
+    import subprocess
+    from pathlib import Path
+    import tempfile
+    repo = Path(tempfile.mkdtemp(prefix="rr16-54-"))
+    def git(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True, text=True)
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (repo / "widget.h").write_text(
+        "class GetParseResult {\npublic:\n    int run();\n};\n")
+    (repo / "get").mkdir()
+    (repo / "get" / "widget.h").write_text("// different header\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "c"],
+                   check=True)
+    sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                         capture_output=True, text=True).stdout.strip()
+    loc = locate_member(repo, sha, "GetParseResult")
+    # a same-suffix DIFFERENT path is not the header -> INCLUDE
+    plan = cross_file_plan(
+        loc, '#include "get/widget.h"\nint main() {}\n')
+    assert plan.rows[0].action == ACTION_INCLUDE
+    import shutil
+    shutil.rmtree(repo)

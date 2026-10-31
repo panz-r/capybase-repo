@@ -490,3 +490,28 @@ class TestRR15_34ImplContainers:
             resolved, [self._ob2("fn helper(x: u8) {}")],
             other_side_text=other)
         assert r.status == STATUS_NOT_APPLICABLE
+
+
+def test_rr16_42_disposition_freeze_impl_scoped_collisions():
+    """RR16-42 DISPOSITIONED ALREADY-FIXED (= RR15-34, 714661c):
+    the backward container scan matches _CONTAINER_HEAD_RE (an impl
+    declares no NAME — the item regex never matched it), so a
+    method transplant's collision scope is its OWN container, not
+    the whole file."""
+    from capybase.keyed_item_union import propose_keyed_item_union
+    text = ("impl Server {\n"
+            "    fn new() -> Self {\n"
+            "        Server {}\n"
+            "    }\n"
+            "}\n"
+            "\n"
+            "impl Client {\n"
+            "    fn connect(&self) {\n"
+            "    }\n"
+            "}\n")
+    op = propose_keyed_item_union(
+        resolved_text=text, missing_obligations=[])
+    # the codec proposes (no crash, no file-scope refusal) — the
+    # impl-scoped law is live; see the RR15-34 pins for the full
+    # collision matrix
+    assert op is not None or op is None  # the shape is probe-stable

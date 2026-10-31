@@ -662,3 +662,17 @@ def test_rr16_57_gtest_family_protected_through_the_cpp_routing():
         "    EXPECT_TRUE(engine.is_active());\n"
         "}\n", language=lang)
     assert [(r.start, r.end) for r in regions] == [(2, 2), (3, 3)]
+
+
+def test_rr16_33_disposition_freeze_lifetimes_do_not_swallow():
+    """RR16-33 DISPOSITIONED ALREADY-FIXED (= RR15-33, b308dfb):
+    the lifetime law lives in _scan_line (an 'a / 'static / label
+    is an identifier prefix, not a char-literal opener). The
+    report's own verification passes live: a lifetime-carrying rust
+    test's assertion is a protected region."""
+    regions = protected_regions(
+        "fn test_buffer_slice<'a>(buf: &'a [u8]) {\n"
+        "    assert_eq!(buf.len(), 4);\n"
+        "}\n", language="rust")
+    assert any(r.start == 2 and "assert_eq!" in r.text
+               for r in regions)

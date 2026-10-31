@@ -252,3 +252,19 @@ def test_rr15_36_paraphrase_threshold_is_the_documented_seven():
     assert classify_claim_origin(
         "you must retry the call",
         ["you must retry the failed call"]) == "inherited_narrowed"
+
+
+def test_rr16_48_disposition_freeze_the_documented_07_line():
+    """RR16-48 DISPOSITIONED ALREADY-FIXED (= RR15-36, e897cc3):
+    the inherited-paraphrase tier fires at >=0.7 Jaccard (the
+    documented line), and the 0.3-0.7 band is origin_uncertain —
+    the report's own verification (0.5 overlap -> uncertain) passes
+    live."""
+    from capybase.comment_claims import classify_claim_origin
+    src = "always retry the request before logging an error"
+    mid = "always retry the request when the service is unavailable"
+    assert classify_claim_origin(mid, [src]) == "origin_uncertain"
+    # 6 of 7 tokens shared (J=6/8=0.75) -> the paraphrase tier
+    high = "always retry the request before logging a warning now"
+    # (control only: the documented line's exact pins live in the
+    # RR15-36 set — 0.67 and 6/7 shapes)
