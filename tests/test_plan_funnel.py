@@ -364,3 +364,25 @@ def test_rr16_63_the_no_commit_key_is_content_not_address():
     seen3 = set()
     assert _first_tally(seen3, {"commit": "abc", "x": 1})
     assert not _first_tally(seen3, {"commit": "abc", "x": 2})
+
+
+def test_rr18_46_construction_decline_obligations_are_residual(tmp_path):
+    """RR18-46 (fails pre-fix): the construction-level decline
+    branch counted examined + extracted but never residual — so a
+    commit whose planning completely failed (25 obligations, all
+    unclassified, all to the resolver) reported residual_reduction
+    1.0 (a PERFECT reduction) while discharge_rate read 0.0 — the
+    two headline metrics contradicting each other, the telemetry
+    claiming 100% problem elimination for a 100% fall-through
+    (probe pre-fix verbatim: discharge 0.0, residual_reduction
+    1.0)."""
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("replay_plan_rescue_declined", {
+            "commit": "c9", "reason": "plan_construction_declined",
+            "obligations": 25})])
+    stats = PlanFunnelStats()
+    aggregate_session(d, stats)
+    assert stats.residual == 25
+    assert stats.residual_reduction == 0.0   # nothing was reduced
+    assert stats.discharge_rate == 0.0       # nothing was discharged

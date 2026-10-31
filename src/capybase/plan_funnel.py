@@ -363,10 +363,17 @@ def _count_commit_once(payload: dict,
         _fold_states_no_commit(payload, stats)
     elif payload.get("obligations"):
         # the construction-level decline: examined + extracted,
-        # every obligation unclassified => the resolver's
+        # every obligation unclassified => the resolver's. RR18-46:
+        # unclassified obligations are RESIDUAL (the terminal
+        # still-needs-work state) — extracted-but-never-classified
+        # left residual at 0 and residual_reduction read 1.0 (a
+        # PERFECT reduction for a commit whose planning completely
+        # failed, while discharge read 0.0 — the two headlines
+        # contradicting each other).
+        n_ob = int(payload["obligations"] or 0)
         stats.commits_examined += 1
-        stats.obligations_extracted += int(payload["obligations"]
-                                           or 0)
+        stats.obligations_extracted += n_ob
+        stats.residual += n_ob
 
 
 def _fold_states_no_commit(payload: dict,
