@@ -595,9 +595,19 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
             return None, (f"occurrence {tt.occurrence} claimed but "
                           f"only {occurrences} exist(s)")
         if tt.occurrence:
-            pos = -1
-            for _ in range(tt.occurrence):
-                pos = text.find(tt.old_text, pos + 1)
+            # RR16-58: NON-OVERLAPPING occurrences — count() above and
+            # the replace-all walk below both advance by len(old_text)
+            # (str.replace's own semantics, the RR-N-51 law), but this
+            # walk advanced by 1: for self-overlapping preimages
+            # ('--' in '----', 'aa' in 'aaaa') occurrence N resolved
+            # INTO an earlier occurrence's interior (occurrence 2 of
+            # 'aa' in 'aaaa' spliced at index 1 — 'aXXa' for the
+            # model's second delimiter, not 'aaXX').
+            pos = text.find(tt.old_text)
+            for _ in range(tt.occurrence - 1):
+                if pos == -1:
+                    break
+                pos = text.find(tt.old_text, pos + len(tt.old_text))
             new_text = text[:pos] + tt.new_text + \
                 text[pos + len(tt.old_text):]
             start_line = text.count("\n", 0, pos) + 1

@@ -881,3 +881,40 @@ def test_rf06_verification_unicode_quote_diagnostics():
     assert parse_missing_symbols(
         "src/x.c:3:1: error: type defaults to 'int' in declaration of "
         "'flags'", "c") == ["flags"]
+
+
+def test_rr16_58_occurrence_indexing_is_non_overlapping():
+    """RR16-58: the occurrence walk advanced by pos+1 (OVERLAPPING
+    finds) while the occurrence BUDGET (text.count) and the
+    replace-all walk both count NON-overlapping (len(old_text) —
+    str.replace's own semantics, the RR-N-51 law): occurrence 2 of
+    'aa' in 'aaaa' spliced at index 1 — INSIDE the first occurrence
+    ('aXXa' for the model's second delimiter; probe pre-fix), and
+    4-space-indentation preimages matched 1 space into the first
+    block. The walk now advances by len(old_text), harmonized with
+    count() and replace-all."""
+    import json
+    from capybase.repair_task import apply_typed_transform, \
+        parse_transform_response
+
+    cluster, g, _, texts, _ = _duckdb()
+
+    def run(old, new, occ, text):
+        t = dict(texts)
+        t["caller.py"] = text
+        tt = parse_transform_response(json.dumps({
+            "kind": "REPLACE_REGION", "file": "caller.py",
+            "old_text": old, "new_text": new, "occurrence": occ}))
+        app, reason = apply_typed_transform(tt, cluster, g, t)
+        return app.new_text if app else f"DECLINED: {reason}"
+
+    # the report's verification shape: second occurrence at index 2
+    assert run("aa", "XX", 2, "aaaa\n") == "aaXX\n"   # pre-fix: aXXa
+    # self-overlapping delimiter blocks: the SECOND block, not the
+    # tail of the first
+    assert run("--", "==", 2, "----\n----\n") == "--==\n----\n"
+    # first occurrence and replace-all unchanged
+    assert run("aa", "XX", 1, "aaaa\n") == "XXaa\n"
+    assert run("aa", "XX", 0, "aaaa\n") == "XXXX\n"
+    # the budget check still declines (2 non-overlapping exist, not 3)
+    assert run("aa", "XX", 3, "aaaa\n").startswith("DECLINED")
