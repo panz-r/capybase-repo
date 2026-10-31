@@ -267,3 +267,92 @@ def test_rr14_14_insertions_carry_their_stale_calls_in_postimage():
         edges, [mk((), ("    compute_fast(cfg);",))]) == []
     assert derive_candidate_transforms(
         edges, [mk((), ("    other();",))]) == []
+
+
+def test_rr17_01_the_ground_check_is_per_symbol():
+    """RR17-01: the old gate asked whether the content used ANY
+    evolved symbol GLOBALLY — an unrelated evolved name in a comment
+    (probe: 'render_ui' while the obligation's symbol is
+    compute_tax, absent from the content) authorized
+    transformations for symbols the content never uses: ungrounded
+    candidates flooding the solver's ambiguity lists with
+    adaptations that can never apply. The ground check is PER
+    SYMBOL now (subsuming the old gate)."""
+    from capybase.intent_graph import (
+        IntentEdge, derive_candidate_transforms,
+        EDGE_EVOLVED_TO, EDGE_OBLIGATION_AFFECTS, EDGE_MODIFIED_BY)
+    from capybase.patch_map.partial import PatchObligation, ObligationState
+
+    edges = [
+        IntentEdge(EDGE_OBLIGATION_AFFECTS, "obligation:ob1",
+                   "change:c1", tier=1),
+        IntentEdge(EDGE_MODIFIED_BY, "change:c1",
+                   "symbol:compute_tax", tier=1),
+        IntentEdge(EDGE_EVOLVED_TO, "symbol:compute_tax",
+                   "symbol:calc_tax", tier=1, evidence=("l:1",)),
+        # an UNRELATED symbol evolved elsewhere
+        IntentEdge(EDGE_EVOLVED_TO, "symbol:render_ui",
+                   "symbol:render_view", tier=1, evidence=("l:2",)),
+    ]
+
+    def mk(post):
+        return PatchObligation(
+            obligation_id="ob1", path="src/x.rs", operation="ADD",
+            source_span=(1, 1), target_span=(1, 1), preimage=(),
+            postimage=post, state=ObligationState.TRANSPORTED)
+
+    # the victim: only the unrelated evolved name appears -> silence
+    # (pre-fix: [compute_tax -> calc_tax])
+    assert derive_candidate_transforms(
+        edges, [mk(("    // see render_ui for styling",))]) == []
+    # grounded: the obligation's own old form IS in the content
+    got = derive_candidate_transforms(edges, [mk(("    compute_tax(x)",))])
+    assert [(t.old_symbol, t.new_symbol) for t in got] == \
+        [("compute_tax", "calc_tax")]
+    # word-boundary discipline rides per symbol
+    assert derive_candidate_transforms(
+        edges, [mk(("    calc_tax_legacy(x)",))]) == []
+
+
+def test_rr17_02_multi_edit_obligations_link_every_edit():
+    """RR17-02: build_intent_graph indexed edit_nodes[0] for the
+    OBLIGATION_AFFECTS edge — a multi-edit obligation (two hunks,
+    both attributed) linked only its FIRST edit; the rest were
+    orphaned from the walk (probe pre-fix: one affects edge for
+    OB->E1, E2 unreachable from the obligation). Every attributed
+    edit carries the edge now."""
+    from capybase.causal_validation import Diagnostic
+    from capybase.repair_graph import build_repair_graph, CandidateEdit
+    from capybase.patch_map.partial import PatchObligation, ObligationState
+    from capybase.intent_graph import build_intent_graph, \
+        EDGE_OBLIGATION_AFFECTS
+
+    def edit(eid, span, before, after):
+        return CandidateEdit(
+            id=eid, file="svc.py", span=span, before=before,
+            after=after, provenance="resolver",
+            obligation_ids=("OB",))
+
+    g = build_repair_graph(
+        candidate_texts={"svc.py": "def compute_fast(a):\n"
+                          "    return a\n"
+                          "def other():\n    x = compute_fast(1)\n"},
+        target_texts={"svc.py": "def compute(a):\n    return a\n"
+                      "def other():\n    x = compute(1)\n"},
+        edits=[edit("E1", (2, 2), "def compute(a):",
+                    "def compute_fast(a):"),
+               edit("E2", (5, 5), "x = compute(1)",
+                    "x = compute_fast(1)")],
+        new_diagnostics=[Diagnostic(
+            tool="pyright", message="compute gone",
+            symbol="compute", path="svc.py", line=2)])
+    ob = PatchObligation(
+        obligation_id="OB", path="svc.py", operation="MODIFY",
+        source_span=(2, 5), target_span=(2, 5),
+        preimage=("x = compute(1)",), postimage=("x = compute(1)",),
+        state=ObligationState.RESOLVED_RESIDUAL,
+        replacement=("x = compute_fast(1)",))
+    intent = build_intent_graph(g, obligations=[ob], relations=[])
+    dsts = sorted(e.dst for e in intent
+                  if e.kind == EDGE_OBLIGATION_AFFECTS)
+    assert dsts == ["change:E1", "change:E2"]   # pre-fix: E1 only

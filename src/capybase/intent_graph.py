@@ -113,16 +113,23 @@ def build_intent_graph(graph, obligations=(), relations=()) \
         edit_nodes = list(_obligation_edit_edges(graph, o))
         if not edit_nodes:
             continue
-        out.append(IntentEdge(
-            kind=EDGE_OBLIGATION_AFFECTS,
-            src=f"patch_obligation:{o.obligation_id}",
-            dst=f"change:{edit_nodes[0].key}",
-            provenance="p18-ledger",
-            tier=1,
-            evidence=(f"obligation {o.obligation_id} accounts "
-                      f"{o.operation} at {o.path} "
-                      f"{o.target_span[0]}-{o.target_span[1]} "
-                      f"as {o.state.value}",)))
+        # RR17-02: EVERY attributed edit gets the affects edge — the
+        # old edit_nodes[0] indexing orphaned the rest of a
+        # multi-edit obligation's edits (an obligation spanning two
+        # hunks linked only its first edit; the walk never reached
+        # the others' symbols, and reachability queries from the
+        # obligation stopped at edit #1).
+        for edit_node in edit_nodes:
+            out.append(IntentEdge(
+                kind=EDGE_OBLIGATION_AFFECTS,
+                src=f"patch_obligation:{o.obligation_id}",
+                dst=f"change:{edit_node.key}",
+                provenance="p18-ledger",
+                tier=1,
+                evidence=(f"obligation {o.obligation_id} accounts "
+                          f"{o.operation} at {o.path} "
+                          f"{o.target_span[0]}-{o.target_span[1]} "
+                          f"as {o.state.value}",)))
         for edit_node in edit_nodes:
             for ref in _edit_symbol_refs(graph, edit_node):
                 out.append(IntentEdge(
@@ -182,16 +189,20 @@ def derive_candidate_transforms(intent_edges, obligations=()) \
         pre = getattr(o, "preimage", ()) or ()
         content = "\n".join((*post, *pre))
         # the WORD-BOUNDARY doctrine (the S29-273 lesson): 'compute'
-        # inside 'compute_fast' is not a use of the old form
-        uses_old = any(
-            _re.search(rf"\b{_re.escape(old)}\b", content)
-            for old in evolved)
-        if not uses_old:
-            continue    # the replayed content does not use any
-            # evolved old form — nothing to adapt
+        # inside 'compute_fast' is not a use of the old form.
+        # RR17-01: the ground check is PER SYMBOL — the old global
+        # any-evolved-symbol gate let an UNRELATED evolved name in a
+        # comment authorize transformations for symbols the content
+        # never uses (probe: 'render_ui' in a comment emitted
+        # compute_tax->calc_tax for content with no compute_tax) —
+        # ungrounded candidates flooding the solver's ambiguity lists
+        # with adaptations that can never apply. The per-symbol check
+        # subsumes the old gate entirely.
         for change in by_obligation.get(o.obligation_id, ()):
             for sym_ref in change_symbols.get(change, ()):
                 sym = sym_ref.split(":", 1)[1]
+                if not _re.search(rf"\b{_re.escape(sym)}\b", content):
+                    continue   # this old form is not used here
                 for new_sym, evidence in evolved.get(sym, ()):
                     out.append(CandidateTransformation(
                         obligation_id=o.obligation_id,
