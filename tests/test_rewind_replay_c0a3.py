@@ -175,14 +175,20 @@ def test_the_resolves_cleanly_class_is_named(tmp_path):
     r = _git(repo, "rebase", "upstream", check=False)
     assert r.returncode != 0                # stopped in conflict
     assert capture_stopped_state(repo) is not None
-    # move the upstream branch under the stop — the re-drive now
-    # merges cleanly (the topic's change is disjoint from the alt)
+    # RR16-18: the replay targets the ONTO OID captured before the
+    # abort — the round trip is DETERMINISTIC over immutable history.
+    # The old pin moved the upstream BRANCH mid-stop and expected a
+    # clean re-drive: that class existed only because the replay
+    # chased the hardcoded NAME "upstream" (a movable ref); under OID
+    # semantics the branch move changes nothing, and even moving the
+    # topic ref is erased by rebase --abort's ORIG_HEAD restore. The
+    # determinism is the law now — pinned directly.
     alt = _git(repo, "rev-parse", "upstream-alt").stdout.strip()
     _git(repo, "branch", "-f", "upstream", alt)
     result = rewind_round_trip(repo)
-    assert result.ok is False
-    assert "resolved cleanly" in result.reason
-    assert "did not reproduce" in result.reason
+    assert result.ok is True            # the stop reproduces exactly
+    assert result.reason == ("the round trip reproduced the "
+                             "stopped state")
 
 
 def test_the_delete_class_stage_law(tmp_path):

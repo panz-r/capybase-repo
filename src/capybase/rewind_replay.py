@@ -200,11 +200,26 @@ def rewind_round_trip(repo) -> RoundTripResult:
     if before is None:
         return RoundTripResult(
             reason="the repo is not a rebase stopped in conflict")
+    # RR16-18: capture the onto target BEFORE the abort — --abort
+    # destroys .git/rebase-merge/, and the old code then replayed onto
+    # a branch LITERALLY named "upstream" (fatal: invalid upstream on
+    # every production repo whose target is main/master/dev/...). The
+    # existing harness passed only because its materialized contexts
+    # happened to name their target "upstream".
+    onto = ""
+    gm = _git(repo, "rev-parse", "--git-path", "rebase-merge")
+    if gm.returncode == 0 and gm.stdout.strip():
+        onto_path = os.path.join(
+            str(repo), gm.stdout.strip(), "onto")
+        if os.path.exists(onto_path):
+            onto = open(onto_path, encoding="utf-8").read().strip()
+    if not onto:
+        onto = "HEAD"
     if _git(repo, "rebase", "--abort").returncode != 0:
         return RoundTripResult(
             before=before,
             reason="the rewind (rebase --abort) failed")
-    r = _git(repo, "rebase", "upstream")
+    r = _git(repo, "rebase", onto)
     after = capture_stopped_state(repo)
     if r.returncode == 0:
         return RoundTripResult(
