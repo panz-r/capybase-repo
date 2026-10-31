@@ -908,3 +908,32 @@ def test_rr15_28_session_key_not_unit_capped():
     b2 = Budget()
     b2.unit_asks["unit-1"] = 8
     assert b2.refusal("unit-1") == "budget:unit_questions_exhausted"
+
+
+def test_rr17_04_disposition_freeze_absent_choice_key_stands():
+    """RR17-04 DISPOSITIONED REJECTED (frozen law, round 2 of
+    report-4's RR16-63): the report demands declining when
+    chosen_key is absent from probabilities — the OPPOSITE of the
+    deliberately-pinned None-contract ('a chosen key with no entry
+    is the same unmeasured state: confidence can only abstain, and
+    unmeasured confidence cannot'). The report's headline harm is
+    already impossible at the seat: _parse_answer membership-
+    validates the choice against the offered vocabulary
+    (ERR_CHOICE_OUT_OF_OPTIONS) BEFORE the guard runs — a
+    hallucinated key never reaches boundary_margin_ok; what remains
+    is the genuinely unmeasured in-vocabulary state the None-
+    contract rules on. This freeze states the stance under RR17-04's
+    ID for the round's sweep."""
+    from capybase.decisions import ERR_CHOICE_OUT_OF_OPTIONS, _parse_answer
+    from capybase.decision_seats import boundary_margin_ok
+
+    probs = {"CANDIDATE_A": 0.65, "CANDIDATE_B": 0.25,
+             "NONE_OF_THE_ABOVE": 0.10}
+    # the frozen stance: the unmeasured in-vocab choice passes
+    assert boundary_margin_ok(probs, chosen_key="CANDIDATE_Z") is True
+    # and the out-of-vocabulary harm is refused upstream, pre-guard
+    _ans, err, detail = _parse_answer(
+        {"choice": "CANDIDATE_Z", "probabilities": probs},
+        allowed=set(probs))
+    assert err == ERR_CHOICE_OUT_OF_OPTIONS
+    assert detail == "CANDIDATE_Z"
