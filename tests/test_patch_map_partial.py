@@ -842,3 +842,63 @@ def test_rr15_48_concurrent_empty_insertions_at_one_boundary():
     assert verify_accounting(
         "l1\nl2\nW\nl3\nl4\nZ\nl5\nl6\n", t,
         [ob("o3", (5, 4), ("Z",)), ob("o4", (3, 2), ("W",))]) is True
+
+
+def test_rr16_38_shadow_report_records_a_tree_oid_not_a_commit_oid(
+        tmp_path):
+    """RR16-38: shadow_report_for_commit resolved <commit>^ — the
+    parent COMMIT oid — into MapReport.source_tree, whose name and
+    sibling target_tree are TREE oids. Reads kept working (git
+    resolves commit:path through its tree) but the RECORDED identity
+    was the wrong kind, and a source_tree == target_tree parity
+    check could never fire. The blueprint's ^{tree} fix was wrong a
+    SECOND way — it resolves the commit's OWN tree (the post-state);
+    the parent's tree is ~1^{tree}."""
+    import subprocess
+    from pathlib import Path
+    from capybase.git_backend import GitBackend
+    from capybase.patch_map.mapper import shadow_report_for_commit
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    for cmd in (["git", "init", "-q", "-b", "main"],
+                ["git", "config", "user.email", "t@t"],
+                ["git", "config", "user.name", "t"]):
+        subprocess.run(cmd, cwd=repo, check=True)
+    (repo / "a.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=repo,
+                   check=True)
+    base = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo,
+        capture_output=True, text=True).stdout.strip()
+    (repo / "b.py").write_text("y = 2\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "c2"], cwd=repo,
+                   check=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo,
+        capture_output=True, text=True).stdout.strip()
+
+    def tree_of(oid):
+        return subprocess.run(
+            ["git", "rev-parse", f"{oid}^{{tree}}"], cwd=repo,
+            capture_output=True, text=True).stdout.strip()
+
+    rep = shadow_report_for_commit(
+        GitBackend(repo), head, tree_of(base))
+    assert rep is not None
+    # the parent's TREE — not the parent commit, not the own tree
+    assert rep["source_tree"] == tree_of(base)
+    assert rep["source_tree"] != base
+    assert rep["source_tree"] != tree_of(head)
+    # the parity check the report exists for, now capable of firing
+    assert rep["source_tree"] == rep["target_tree"]
+    # reads still resolve and mappings exist (behavior unchanged)
+    assert len(rep["file_mappings"]) >= 1
+
+    # the root-commit leg: ~1 fails, the RR15-21 empty-tree
+    # fallback stands
+    rep_root = shadow_report_for_commit(
+        GitBackend(repo), base, tree_of(base))
+    assert rep_root is not None

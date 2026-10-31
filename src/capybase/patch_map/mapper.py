@@ -149,8 +149,16 @@ def shadow_report_for_commit(
     groups = parse_patch(patch)
     if not groups:
         return None
-    parent = git._run(["rev-parse", f"{commit_oid}^"],
-                      what="shadow commit parent")
+    # RR16-38: ~1^{tree} — the field's name and its sibling
+    # target_tree are TREE oids; the bare ^ handed map_versions the
+    # parent COMMIT oid (reads still resolved through commit:path,
+    # but the RECORDED identity was the wrong kind, and any
+    # source_tree == target_tree parity check could never fire).
+    # The blueprint's ^{tree} was WRONG a second way — it resolves
+    # the commit's OWN tree (the post-state), not the parent's.
+    parent = git._run(
+        ["rev-parse", "--verify", f"{commit_oid}~1^{{tree}}"],
+        what="shadow commit parent")
     # RR15-21: a ROOT commit (no parent) maps against git's canonical
     # EMPTY TREE — commit_patch's diff-tree --root already supports
     # roots; the old hard None aborted the whole report.
