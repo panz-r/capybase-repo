@@ -229,3 +229,29 @@ def test_the_canonical_iterator_is_the_one_parser():
         encoding="utf-8")
     assert list(iter_journal_events(j)) == [("s1", "x", {"a": 1})]
     assert list(iter_journal_events(d / "nowhere")) == []
+
+
+def test_rr16_62_generator_paths_do_not_census_to_zero(tmp_path):
+    """RR16-62: census() consumed the paths iterable TWICE —
+    _journal_files on the first pass, iter_events (which re-expands
+    via _journal_files) on the second — so a generator input
+    (rglob/glob/iglob, the natural CI-analysis shape) exhausted on
+    the first pass and the event walk saw NOTHING: a valid journal
+    tree census'd to zero events (probe pre-fix: generator -> 0
+    events, list -> 1). Paths materialize once; every input shape
+    (generator, list, single str, single Path) reads the same
+    journal set."""
+    import json
+    from pathlib import Path
+    from capybase.repair_census import census
+
+    sess = tmp_path / "session_a"
+    sess.mkdir()
+    (sess / "journal.jsonl").write_text(json.dumps(
+        {"event_type": "regressions_detected",
+         "payload": {"n": 1}}) + "\n")
+
+    assert census(p for p in [str(tmp_path)])["headline"]["events"] == 1
+    assert census([str(tmp_path)])["headline"]["events"] == 1
+    assert census(str(tmp_path))["headline"]["events"] == 1
+    assert census(tmp_path)["headline"]["events"] == 1

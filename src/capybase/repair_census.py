@@ -68,7 +68,13 @@ def census(paths: Iterable[Path | str]) -> dict:
     mechanism histograms, the registry loop, and the headline
     metrics. JSON-ready (the report is the machine surface; render()
     is the human one)."""
-    journals = _journal_files(paths)
+    # RR16-62: materialize ONCE (a single path keeps its scalar
+    # shape) — _journal_files consumed the iterable on the first
+    # pass and iter_events' second pass saw an exhausted generator:
+    # a valid journal tree census'd to zero events.
+    path_list = [paths] if isinstance(paths, (str, Path)) \
+        else tuple(paths)
+    journals = _journal_files(path_list)
     sessions: set[str] = set()
     events = 0
     funnel = {
@@ -103,7 +109,7 @@ def census(paths: Iterable[Path | str]) -> dict:
     }
     rounds_sessions: set[str] = set()
     succeeded_sessions: set[str] = set()
-    for session_id, et, p in iter_events(paths):
+    for session_id, et, p in iter_events(path_list):
         events += 1
         if session_id:
             sessions.add(session_id)
