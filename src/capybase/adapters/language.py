@@ -397,16 +397,15 @@ class LanguageAdapterRegistry:
     gets the correct adapter (not NullAdapter with the wrong ``comment_prefix``).
     """
 
-    #: Short-form aliases → canonical language name. Mirrors the aliases in
-    #: ``abstract_parser._LANG_FAMILY`` so every parser-supported language
-    #: resolves to a real adapter.
+    #: Short-form aliases → canonical language name. DERIVED from the
+    #: catalog (RR18-57): the hand-maintained dict drifted exactly as
+    #: the module header warns — 'rs' and 'golang' were catalog
+    #: aliases but not registry aliases, and adapter_for('rs')
+    #: returned NullAdapter (# comments, no braces) for a Rust unit.
     _ALIASES: dict[str, str] = {
-        "js": "javascript",
-        "ts": "typescript",
-        "jsx": "javascript",
-        "tsx": "typescript",
-        "c++": "cpp",
-        "cs": "csharp",
+        alias: spec.language_id
+        for spec in _LANGUAGE_CATALOG
+        for alias in spec.aliases
     }
 
     def __init__(self) -> None:

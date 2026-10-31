@@ -765,3 +765,28 @@ def test_catalog_alias_must_not_be_canonical_name():
                 f"alias {alias!r} of {spec.language_id!r} collides with a "
                 f"canonical language id"
             )
+
+
+def test_rr18_57_registry_aliases_derive_from_the_catalog():
+    """RR18-57 (fails pre-fix): _ALIASES was hand-maintained and
+    drifted from the catalog exactly as the module header warns
+    against — 'rs' and 'golang' were catalog aliases but not
+    registry aliases, and adapter_for('rs') returned NullAdapter
+    (comment_prefix '#', container_has_braces False) for a RUST
+    unit: # comments blanked into rust sources, rustc rejecting
+    the candidate. The derivation makes the drift class
+    impossible: every catalog alias resolves."""
+    from capybase.adapters.language import (
+        _LANGUAGE_CATALOG, adapter_for,
+    )
+    for spec in _LANGUAGE_CATALOG:
+        for alias in spec.aliases:
+            a = adapter_for(alias)
+            canon = adapter_for(spec.language_id)
+            assert a.name == canon.name, (alias, a.name, canon.name)
+            assert a.comment_prefix == canon.comment_prefix, alias
+    # the two named victims, byte-explicit
+    assert adapter_for("rs").name == "rust"
+    assert adapter_for("rs").comment_prefix == "//"
+    assert adapter_for("golang").name == "go"
+    assert adapter_for("golang").container_has_braces is True
