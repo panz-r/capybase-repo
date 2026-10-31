@@ -581,3 +581,41 @@ def test_rr15_47_effective_base_takes_none_metadata():
     u3 = ConflictUnit.model_construct(
         base=NS(text="raw", label="BASE"), structural_metadata={})
     assert _effective_base(u3) == "raw"
+
+
+def test_rr16_30_skeleton_fill_misalignment_declines_not_leaks():
+    """RR16-30: _fill_skeleton's fill loop only replaced a conflict
+    region while fills remained — a skeleton with MORE regions than
+    fills copied the excess region's raw markers (``<<<<<<<`` …
+    ``>>>>>>>``) verbatim into the "resolved" text, and a skeleton
+    with FEWER regions silently DROPPED the surplus fill (a
+    clean-looking file missing a whole resolution). Both shapes now
+    decline (None): the caller falls back to the raw path — the
+    subsystem's own skip discipline — rather than splice markers or
+    crash mid-loop (the blueprint's ValueError rejected: no exception
+    barrier exists at the orchestrator seat)."""
+    from capybase.sbcr import _fill_skeleton
+
+    two_regions = (
+        "clean1\n"
+        "<<<<<<< HEAD\nours1\n=======\ntheirs1\n>>>>>>> s\n"
+        "mid\n"
+        "<<<<<<< HEAD\nours2\n=======\ntheirs2\n>>>>>>> s\n"
+        "clean2\n")
+    # the leak victim: region 2 keeps its raw markers — pre-fix the
+    # returned text CONTAINED them
+    assert _fill_skeleton(two_regions, ["R1"]) is None
+    # the drop victim: fill R2 vanishes without a trace — pre-fix the
+    # output was the clean-looking 'a\nR1\nb\n'
+    assert _fill_skeleton(
+        "a\n<<<<<<< H\no\n=======\nt\n>>>>>>> s\nb\n",
+        ["R1", "R2"]) is None
+    # the aligned control (green both sides): both regions filled
+    assert _fill_skeleton(two_regions, ["R1", "R2"]) == \
+        "clean1\nR1\nmid\nR2\nclean2\n"
+    # ======= as CONTENT rides lawfully: every real leak retains its
+    # region delimiters, so the lone separator is not a decline
+    # trigger (markdown setext / RST underlines in the fills)
+    assert _fill_skeleton(
+        "a\n<<<<<<< H\nTitle\n=======\nOther\n>>>>>>> s\nb\n",
+        ["Title\n======="]) == "a\nTitle\n=======\nb\n"

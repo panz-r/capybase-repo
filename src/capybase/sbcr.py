@@ -93,12 +93,22 @@ def _search_blocks(
     return [line for block in res for line in block], score
 
 
-def _fill_skeleton(skeleton: str, fills: list[str]) -> str:
+def _fill_skeleton(skeleton: str, fills: list[str]) -> str | None:
     """Replace the skeleton's conflict blocks with resolutions, in order.
 
     Everything outside the ``<<<<<<< … >>>>>>>`` regions — the clean merge
     git already produced — passes through untouched.
-    """
+
+    RR16-30: returns None when the skeleton and the fills do not
+    align — more conflict regions than fills (the excess region's raw
+    markers used to leak verbatim into the "resolved" text), or fewer
+    (the surplus fill used to vanish silently, a clean-looking file
+    missing a whole resolution). The caller declines; it never splices
+    markers and never crashes mid-loop. ``=======`` is deliberately
+    NOT a decline trigger: every real leak retains its region
+    delimiters (``<<<<<<<``/``|||||||``/``>>>>>>>``), while a lone
+    ``=======`` line is legitimate content (markdown setext, RST
+    underlines) that the fills may lawfully carry."""
     from capybase.adapters.parsers import is_marker_line
     lines = skeleton.split("\n")
     out: list[str] = []
@@ -114,6 +124,10 @@ def _fill_skeleton(skeleton: str, fills: list[str]) -> str:
         else:
             out.append(lines[i])
             i += 1
+    if k != len(fills) or any(
+            is_marker_line(ln) in ("<<<<<<<", "|||||||", ">>>>>>>")
+            for ln in out):
+        return None
     return "\n".join(out)
 
 
@@ -494,7 +508,13 @@ def _refined_block_search(
             return None  # below floor — leave the unit to the raw path
         worst = min(worst, best_fit)
         fills.append("\n".join(best))
-    return _fill_skeleton(skeleton, fills), worst
+    filled = _fill_skeleton(skeleton, fills)
+    if filled is None:
+        # RR16-30: skeleton/fills misalignment — marker leakage or a
+        # dropped fill. Decline to the raw path rather than splice raw
+        # conflict markers into a "resolved" file.
+        return None
+    return filled, worst
 
 
 def resolve_by_combination_search(
