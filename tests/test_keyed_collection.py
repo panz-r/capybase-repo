@@ -187,3 +187,31 @@ def test_rr_n47_ascending_insertions_accumulate():
     # (starts at 310): only the first shift applies
     assert _running_to_original(200, edits) == 190
     assert _running_to_original(50, edits) == 50
+
+
+def test_rr17_37_interior_of_a_replacement_keeps_the_frozen_law():
+    """RR17-37 DISPOSITIONED REJECTED-AS-FROZEN-LAW (REPORT-5, HIGH):
+    the report's scenario — running 500 interior to a (10,20,+500)
+    replacement — demands the span start (returning ps), but
+    RR-N-47's interior law (pinned directly above: 'an INTERIOR
+    position does not shift') freezes the opposite: interior
+    coordinates pass through UNCHANGED, and the blueprint's
+    `return ps` would break that byte-exact pin (150 -> 100 for the
+    insertion shape). The break-at-first-blocked-edit is also sound
+    for the caller's disjoint-destination edits: any LATER edit j
+    (pe_j >= pe_i) has run_end_j >= run_end_i > pos, so it could
+    never have shifted pos anyway — pinned here with the between-
+    regions position (525: past edit 1's end, below edit 2's start)
+    mapping through the break exactly."""
+    from capybase.keyed_collection import _running_to_original
+    # the report's exact numbers: interior -> unshifted (the law)
+    assert _running_to_original(500, [(10, 20, 500), (30, 40, 0)]) \
+        == 500
+    # a position BETWEEN the two regions (past edit 1's running end
+    # 520, below edit 2's running start 530): the break fires at
+    # edit 2 and edit 1's shift is already accumulated — 25
+    assert _running_to_original(525, [(10, 20, 500), (30, 40, 0)]) \
+        == 25
+    # past both regions: both shifts accumulate
+    assert _running_to_original(540, [(10, 20, 500), (30, 40, 0)]) \
+        == 40
