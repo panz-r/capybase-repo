@@ -406,6 +406,9 @@ def probe_max_tokens(client: Any, model_cfg: ModelConfig) -> tuple[ProbeResult, 
     messages = _resolve_probe_messages()
     latencies: list[float] = []
     tried: list[int] = []
+    errors: list[str] = []   # RR17-56: transport failures named, not
+    #                       # flattened into 'no parseable answer' —
+    #                       # an auth expiry read as a budget problem
     for budget in _MAX_TOKENS_LADDER:
         tried.append(budget)
         t0 = time.monotonic()
@@ -423,6 +426,8 @@ def probe_max_tokens(client: Any, model_cfg: ModelConfig) -> tuple[ProbeResult, 
                 json_mode=False,
             )
         except Exception as exc:  # noqa: BLE001 - try next rung
+            errors.append(f"{budget}: {type(exc).__name__}: "
+                          f"{str(exc)[:60]}")
             continue
         elapsed_ms = (time.monotonic() - t0) * 1000.0
         finish = _finish_reason(resp)
@@ -457,8 +462,10 @@ def probe_max_tokens(client: Any, model_cfg: ModelConfig) -> tuple[ProbeResult, 
         ProbeResult(
             "max_tokens",
             ok=False,
-            detail=f"no rung produced a complete parseable answer (tried {tried}); "
-            f"falling back to {_DEFAULT_MAX_TOKENS}",
+            detail=f"no rung produced a complete parseable answer "
+            f"(tried {tried}"
+            + (f"; errors {errors[-3:]}" if errors else "")
+            + f"); falling back to {_DEFAULT_MAX_TOKENS}",
             latencies_ms=latencies,
         ),
         _DEFAULT_MAX_TOKENS,

@@ -1249,3 +1249,36 @@ def test_mirror_self_consistency_keeps_batch():
     assert client.calls == 3, (
         f"self-consistency must draw the full batch, got {client.calls}")
     assert winner is not None
+
+
+def test_rr17_56_transport_errors_are_named_in_the_failure_detail():
+    """RR17-56 (fails pre-fix): every rung's exception was discarded
+    — a mid-calibration auth expiry (401 on every rung) reported
+    'no rung produced a complete parseable answer (tried ...)' and
+    the operator tuned budgets instead of fixing the credential.
+    The failure detail now carries the last few transport errors
+    with their rung, type and message; a clean (unparseable-only)
+    failure keeps the old detail shape."""
+    from capybase.config import ModelConfig
+
+    class _AuthExpired:
+        def complete(self, *a, **k):
+            raise RuntimeError("401 Unauthorized: token expired")
+
+    result, fallback, _lat, first = probe_max_tokens(
+        _AuthExpired(), ModelConfig())
+    assert result.ok is False and first == 0
+    assert "401 Unauthorized" in result.detail       # pre-fix: absent
+    assert "RuntimeError" in result.detail
+    from capybase.probes import _MAX_TOKENS_LADDER
+    assert str(_MAX_TOKENS_LADDER[0]) in result.detail  # rung named
+    # the unparseable-only shape keeps the old message (no errors list)
+    class _Gibberish:
+        def complete(self, *a, **k):
+            from types import SimpleNamespace as NS
+            return NS(text="not json", finish_reason="stop")
+
+    result2, _fb2, _l2, _f2 = probe_max_tokens(
+        _Gibberish(), ModelConfig())
+    assert "errors" not in result2.detail
+    assert "no rung produced" in result2.detail
