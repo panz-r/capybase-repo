@@ -20,28 +20,51 @@ the audit.
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
+#: RR17-34: the ceiling that makes the docstring's eviction counter
+#: real. Session-scale flows (the per-unit obligation digests, the
+#: only wired consumer) sit far below it — the bound is a safety
+#: net against unbounded growth in long-running multi-commit
+#: sessions, not a behavioral change for realistic flows.
+DEFAULT_MAX_ENTRIES = 4096
+
 
 class FreshnessCache:
     """A keyed cache with hit/miss/eviction counters — the
-    work-avoided proof is a counter, not a claim."""
+    work-avoided proof is a counter, not a claim.
 
-    def __init__(self, name: str):
+    Bounded LRU (RR17-34): the store is an OrderedDict, a get/put
+    moves the key to the hot end, and a put past ``max_entries``
+    evicts the coldest — the eviction count is part of the audit
+    (``stats()``), never a silent drop."""
+
+    def __init__(self, name: str, max_entries: int = DEFAULT_MAX_ENTRIES):
         self.name = name
-        self._store: dict = {}
+        self.max_entries = max_entries
+        self._store: OrderedDict = OrderedDict()
         self.hits = 0
         self.misses = 0
+        self.evictions = 0
 
     def get(self, key: str):
         if key in self._store:
+            self._store.move_to_end(key)
             self.hits += 1
             return self._store[key]
         self.misses += 1
         return None
 
     def put(self, key: str, value) -> None:
+        if key in self._store:
+            self._store.move_to_end(key)
         self._store[key] = value
+        if len(self._store) > self.max_entries:
+            self._store.popitem(last=False)
+            self.evictions += 1
 
     def stats(self) -> dict:
         return {"name": self.name, "hits": self.hits,
                 "misses": self.misses,
+                "evictions": self.evictions,
                 "entries": len(self._store)}

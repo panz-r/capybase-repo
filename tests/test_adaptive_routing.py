@@ -499,7 +499,8 @@ def test_the_freshness_cache_avoids_work():
     assert c.get("k") == "v" and c.hits == 2
     assert c.get("k2") is None and c.misses == 2  # a change
     assert c.stats() == {"name": "test", "hits": 2,
-                         "misses": 2, "entries": 1}
+                         "misses": 2, "evictions": 0,
+                         "entries": 1}
 
 
 def test_the_obligations_digest_rides_the_cache():
@@ -1040,3 +1041,28 @@ def test_the_harvest_manifest_stamp(tmp_path, monkeypatch):
     started2 = [e["payload"] for e in _events(r2)
                 if e["event_type"] == "session_started"]
     assert "harvest_manifest" not in started2[0]
+
+
+def test_rr17_34_the_cache_is_a_bounded_lru():
+    """RR17-34 (fails pre-fix): the class docstring promised
+    hit/miss/EVICTION counters while the store was a raw unbounded
+    dict — long-running sessions grew it monotonically and stats()
+    carried no eviction key at all. The store is now a bounded LRU:
+    past max_entries the coldest key is evicted (counted, never
+    silent) and a get/put refreshes recency."""
+    from capybase.freshness_cache import FreshnessCache
+
+    c = FreshnessCache("bounded", max_entries=3)
+    for k in ("a", "b", "c"):
+        c.put(k, k)
+    assert c.stats()["entries"] == 3 and c.stats()["evictions"] == 0
+    c.put("d", "d")                       # evicts the coldest ('a')
+    assert c.stats() == {"name": "bounded", "hits": 0, "misses": 0,
+                         "evictions": 1, "entries": 3}
+    assert c.get("a") is None             # evicted: a miss
+    assert c.get("b") == "b"              # refreshed: now hot
+    c.put("e", "e")                       # evicts 'c', NOT 'b'
+    st = c.stats()
+    assert st["evictions"] == 2 and st["entries"] == 3
+    assert c.get("b") == "b" and c.get("c") is None \
+        and c.get("e") == "e"
