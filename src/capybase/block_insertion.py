@@ -51,6 +51,7 @@ def _is_import_line(line: str) -> bool:
 def propose_block_insertion(
     resolved_text: str, missing_obligations: list,
     *, base_text: str = "", other_side_text: str = "",
+    language: str = "rust",
 ) -> ImportUnionResult:
     """Propose a deterministic block transplant into a merge candidate.
 
@@ -65,6 +66,11 @@ def propose_block_insertion(
             anchors can't be computed → NOT_APPLICABLE.
         other_side_text: the dropped side's full hunk text (for locating the
             block in context). When empty, we work from the obligations alone.
+        language: selects the brace-mask comment style (RR18-38: the
+            default-less call masked with python '# ' rules, so a
+            ``// format!('{}', x)`` comment's braces counted as code and
+            pristine insertions BLOCKED as imbalanced). Defaults to
+            "rust" — the primitive's own certificate identity.
 
     Returns an :class:`ImportUnionResult`. Never raises.
     """
@@ -202,15 +208,41 @@ def propose_block_insertion(
 
         insert_after_idx = None
         if before_anchor and after_anchor:
-            best = None
+            # RR18-37: collect every before-occurrence's nearest
+            # after-occurrence FIRST. When BOTH anchors are
+            # structurally trivial (bare braces/semicolons — the
+            # rust/c ambient: every scope ends in one) and MULTIPLE
+            # pairs exist, minimal distance is uninformative: a
+            # nested ``}\n}`` adjacency (distance 1) beats the true
+            # site everywhere, and the block spliced into an
+            # unrelated function's body (probe: an impl-tail method
+            # landed INSIDE an earlier fn's nested block, balanced
+            # braces, wrong scope). A distinctive anchor (fn
+            # signature, statement) keeps the nearest-pair law.
+            pairs: list[tuple[int, int]] = []
             for i, cl in enumerate(candidate_lines_list):
                 if _normalize(cl) != before_norm:
                     continue
                 for j in range(i + 1, len(candidate_lines_list)):
                     if _normalize(candidate_lines_list[j]) == after_norm:
-                        if best is None or (j - i) < (best[1] - best[0]):
-                            best = (i, j)
+                        pairs.append((i, j))
                         break
+            _TRIVIAL_ANCHORS = {"}", "};", "{", "()", "{}", ";"}
+            if (before_norm in _TRIVIAL_ANCHORS
+                    and after_norm in _TRIVIAL_ANCHORS
+                    and len(pairs) > 1):
+                return ImportUnionResult(
+                    status=STATUS_AMBIGUOUS, text=resolved_text,
+                    certificate={"reason": "trivial brace anchors "
+                                 "matched multiple candidate scopes "
+                                 "(structurally ambiguous)",
+                                 "before_hash": before_hash,
+                                 "after_hash": before_hash},
+                )
+            best = None
+            for pair in pairs:
+                if best is None or (pair[1] - pair[0]) < (best[1] - best[0]):
+                    best = pair
             if best is None:
                 return ImportUnionResult(
                     status=STATUS_AMBIGUOUS, text=resolved_text,
@@ -279,7 +311,8 @@ def propose_block_insertion(
 
         # --- Local validity: brace balance. ---
         if not edit_preserves_balance(
-                "", block_with_endings, edited_text):
+                "", block_with_endings, edited_text,
+                language=language or None):
             return ImportUnionResult(
                 status=STATUS_BLOCKED, text=resolved_text,
                 certificate={"reason": "brace imbalance after insertion",

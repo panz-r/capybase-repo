@@ -317,3 +317,60 @@ class TestRR16_14:
             other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert r.text == "let a = 1;\nlet b = 2;\nlet c = 3;\n"
+
+
+def test_rr18_37_trivial_brace_anchor_pairs_decline():
+    """RR18-37 (fails pre-fix): nearest-pair binding minimized
+    (j - i) with no structural-distinctiveness requirement — when
+    BOTH anchors are trivial closers (the rust/c ambient: every
+    scope ends in one), a nested ``}\\n}`` adjacency (distance 1)
+    beat the true site everywhere: probe pre-fix, an impl-tail
+    method insertion (before = fn a's closer, after = the impl's
+    closer) landed INSIDE an earlier fn's nested block — balanced
+    braces, wrong scope, APPLIED."""
+    cand = ("fn outer() {\n    if x {\n    }\n}\n"
+            "impl Foo {\n    fn a() {\n    }\n    // trailing note\n}\n")
+    other = ("impl Foo {\n    fn a() {\n    }\n"
+             "    fn new_method() {\n        BLOCK1;\n    }\n}\n")
+    obs = [_add_ob("    fn new_method() {"),
+           _add_ob("        BLOCK1;"), _add_ob("    }")]
+    r = propose_block_insertion(cand, obs, base_text=cand,
+                                other_side_text=other)
+    assert r.status == STATUS_AMBIGUOUS
+    assert "trivial brace anchors" in (r.certificate or {})["reason"]
+    # the single-pair shape stays mechanical: one before-occurrence
+    # + one after-occurrence is UNambiguous, nearest-pair is exact
+    cand2 = ("impl Foo {\n    fn a() {\n    }\n    // note\n}\n")
+    r2 = propose_block_insertion(cand2, obs, base_text=cand2,
+                                 other_side_text=other)
+    assert r2.status == STATUS_APPLIED
+    lines = r2.text.splitlines()
+    assert lines.index("    }") < lines.index("    fn new_method() {") \
+        < lines.index("}")
+
+
+def test_rr18_38_brace_mask_uses_the_real_comment_language():
+    """RR18-38 (fails pre-fix): the brace gate called
+    edit_preserves_balance with NO language — the fallback masked
+    with python '#' comment rules, so a `// format!('{}', x)`
+    comment's braces counted as active code and a pristine rust/c
+    insertion BLOCKED as 'brace imbalance after insertion' (probe
+    pre-fix: RR10-44's own canonical shape + one brace-carrying
+    comment line inside the block → BLOCKED; the identical shape
+    with a plain comment → APPLIED)."""
+    resolved = "int a = 1;\nint c = 3;\n"
+    other_side = ("int a = 1;\nif (cond) {\n"
+                  "    // format!(\"{}\", x) placeholder {\n"
+                  "    do_x();\n} else {\n    do_y();\n}\nint c = 3;\n")
+    missing = [_add_ob("if (cond) {"), _add_ob("    do_x();"),
+               _add_ob("} else {"), _add_ob("    do_y();")]
+    r = propose_block_insertion(resolved, missing, base_text=resolved,
+                                other_side_text=other_side)
+    assert r.status == STATUS_APPLIED, r.certificate
+    assert r.text == other_side  # byte-identical transplant
+    # a GENUINELY unbalanced block still blocks (the gate's purpose)
+    other_bad = "int a = 1;\nif (cond) {\n    do_x();\nint c = 3;\n"
+    m2 = [_add_ob("if (cond) {"), _add_ob("    do_x();")]
+    r2 = propose_block_insertion(resolved, m2, base_text=resolved,
+                                 other_side_text=other_bad)
+    assert r2.status == STATUS_BLOCKED
