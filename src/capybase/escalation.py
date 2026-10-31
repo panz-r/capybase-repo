@@ -274,7 +274,12 @@ def _annotated_side_header(unit: ConflictUnit, display_label: str, side_key: str
     parts = [display_label]
     if annotation:
         parts.append(f"— {annotation}")
-    n = (getattr(_side(unit, side_key), "text", "") or "").count("\n") + 1
+    # RR17-30: the house line model is splitlines — an EMPTY side is
+    # 0 lines (the old count("\n")+1 said 1), and a single
+    # newline-terminated line is 1 (the old form said 2: it counted
+    # the terminator as a line of content).
+    text = getattr(_side(unit, side_key), "text", "") or ""
+    n = len(text.splitlines())
     parts.append(f"({n} lines)")
     prov = (unit.structural_metadata.get("provenance") or {}).get(side_key) or {}
     subject = prov.get("subject")

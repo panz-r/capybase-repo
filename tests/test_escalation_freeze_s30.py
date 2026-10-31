@@ -113,3 +113,27 @@ def test_the_run_loop_calls_the_freeze():
     tail = src[src.index("self._freeze_escalation_snapshot"):
                src.index("self._freeze_escalation_snapshot") + 200]
     assert "self._freeze_escalation_snapshot(result)" in tail
+
+
+def test_rr17_30_side_headers_count_lines_by_splitlines():
+    """RR17-30 (fails pre-fix): the side header's line count used
+    count("\\n")+1 — an EMPTY side (a deletion) advertised '(1 lines)'
+    and a single newline-terminated line advertised '(2 lines)',
+    misleading the operator (and any model prompt consumer) about
+    the side's content size. The house line model is splitlines."""
+    from types import SimpleNamespace as NS
+    from capybase.escalation import _annotated_side_header
+
+    unit = NS(
+        current=NS(text=""),
+        replayed=NS(text="return False\n"),
+        base=NS(text="a\nb\nc\n"),
+        structural_metadata={
+            "merge_direction": {"replayed": "deleted"},
+            "provenance": {}})
+    assert _annotated_side_header(unit, "Replayed", "replayed") == \
+        "### Replayed — DELETED this block (1 lines)"  # pre-fix: 2
+    assert _annotated_side_header(unit, "Current", "current") == \
+        "### Current (0 lines)"                        # pre-fix: 1
+    assert _annotated_side_header(unit, "Base", "base") == \
+        "### Base (3 lines)"                           # pre-fix: 4
