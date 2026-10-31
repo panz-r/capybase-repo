@@ -20,8 +20,8 @@ class FakeJournal:
     def __init__(self):
         self.events = []
 
-    def emit(self, name, payload):
-        self.events.append((name, payload))
+    def emit(self, name, payload, **fields):
+        self.events.append((name, payload, fields))
 
 
 BASE = "\n".join(f"line_{i}" for i in range(100)) + "\n"
@@ -374,3 +374,23 @@ def test_phase_reexecution_not_preempted_by_tier1():
     cf.set_compiling_sides({"current": True, "replayed": True})
     d = pipe.execute(Stage.POST_REPAIR_EXHAUSTION, ctx)
     assert d is not None and d.mechanism == "churn_fallback_takeover"
+
+
+def test_rr18_18_pipeline_events_carry_the_execution_context():
+    """RR18-18 (fails pre-fix): pipeline_mechanism events carried
+    the stage/mechanism/status in the PAYLOAD but left the
+    top-level step_index and path slots None — step- and
+    path-filtered journal queries (the post-mortem paths) never
+    found which mechanism fired at which rebase step. The context
+    rides the slots now."""
+    journal = FakeJournal()
+    p = Pipeline(journal=journal)
+    p.register(F1Tier1Takeover())
+    ctx = _ctx(cur=_side(80), rep=_side(5))
+    p.execute(Stage.POST_REPAIR_EXHAUSTION, ctx)
+    mech = [e for e in journal.events
+            if e[0] == "pipeline_mechanism"]
+    assert mech
+    _name, _payload, fields = mech[0]
+    assert fields.get("step_index") == ctx.step_index   # pre: None
+    assert fields.get("path") == ctx.path               # pre: None

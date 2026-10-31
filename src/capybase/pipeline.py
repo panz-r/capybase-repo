@@ -247,7 +247,8 @@ class Pipeline:
             result = mech.engage(context)
         except Exception as exc:  # noqa: BLE001 — mechanisms are best-effort
             self._journal(
-                stage, mech.name, "error", {"error": str(exc)[:120]})
+                stage, mech.name, "error",
+                {"error": str(exc)[:120]}, context=context)
             return None
 
         if result is not None:
@@ -256,24 +257,37 @@ class Pipeline:
                     "action": result.action,
                     **({k: v for k, v in result.metadata.items()
                         if isinstance(v, (str, int, float, bool))}),
-                })
+                }, context=context)
         else:
-            self._journal(stage, mech.name, "declined", {})
+            self._journal(stage, mech.name, "declined", {},
+                          context=context)
 
         return result
 
     def _journal(
         self, stage: Stage, name: str, status: str,
-        payload: dict[str, Any],
+        payload: dict[str, Any], *,
+        context: "StageContext | None" = None,
     ) -> None:
-        """Emit a journal event if a journal is available."""
+        """Emit a journal event if a journal is available.
+
+        RR18-18: the execution CONTEXT rides the event's top-level
+        slots (step_index, path) — the old payload-only emit left
+        both None, so step- and path-filtered queries (the
+        post-mortem paths) never found which mechanism fired."""
         if self.journal is None:
             return
         try:
+            fields: dict[str, Any] = {}
+            if context is not None:
+                fields["step_index"] = context.step_index
+                if context.path:
+                    fields["path"] = context.path
             self.journal.emit(
                 "pipeline_mechanism",
                 {"stage": stage.value, "mechanism": name,
                  "status": status, **payload},
+                **fields,
             )
         except Exception:  # noqa: BLE001 — journaling is best-effort
             pass
