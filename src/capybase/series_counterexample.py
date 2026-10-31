@@ -37,6 +37,7 @@ re-recording the same content is idempotent.
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 
 #: the view purposes (closed)
@@ -88,12 +89,20 @@ class SeriesCounterexample:
             self.witness,
             # RR15-49: canonical order — regions/symbols arrive from
             # sets and walkers in iteration order; the fingerprints
-            # one line below already sort for exactly this reason.
+            # one line below sort for exactly this reason.
             ",".join(sorted(self.implicated_regions)),
             ",".join(sorted(self.implicated_symbols)),
             "->".join(f"{l}->{e}" for l, e, _
                       in self.dependency_path),
-            repr(sorted(self.fingerprints.items()))))
+            # RR16-36-follow-on / RR16-35: RECURSIVE canonical order.
+            # repr(sorted(items())) sorted the OUTER keys only — a
+            # nested dict (path_heads: {path: head}) hashed in
+            # insertion order, so equal content addressed differently
+            # by build order and the "same content, same
+            # counterexample" idempotency never fired for it.
+            # json.dumps(sort_keys=True) sorts at EVERY level.
+            json.dumps(self.fingerprints, sort_keys=True,
+                       default=repr)))
         self.counterexample_id = hashlib.sha256(
             material.encode()).hexdigest()[:16]
         self.statement = DEAD_END_STATEMENT
@@ -121,17 +130,26 @@ class CounterexampleFabric:
         statement could violate the may-law; a spoofed id could
         silently collide). The store keeps a DEFENSIVE COPY: the
         caller's object may be mutated freely after recording
-        without desynchronizing the index."""
+        without desynchronizing the index.
+
+        RR16-35: re-recording the SAME (finalized) instance is the
+        idempotency the class promises, not a spoof — record()
+        finalizes in place, so the second call arrives stamped. An
+        id the store knows returns the stored record; the untraced
+        refusal runs BEFORE finalize so a rejected record leaves the
+        caller's instance unstamped and a corrected retry legal."""
+        if counterexample.counterexample_id in self._by_id:
+            return self._by_id[counterexample.counterexample_id]
         if counterexample.counterexample_id or counterexample.statement:
             raise ValueError(
                 "counterexample_id and statement are GENERATED — "
                 "supply the content only")
-        ce = counterexample.finalize()
-        if not ce.dependency_path:
+        if not counterexample.dependency_path:
             raise ValueError(
                 "an untraced counterexample implicates nothing — "
                 "the dependency path to the earlier realization is "
                 "required at record time")
+        ce = counterexample.finalize()
         existing = self._by_id.get(ce.counterexample_id)
         if existing is not None:
             return existing      # idempotent: same content, same
