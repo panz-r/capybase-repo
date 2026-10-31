@@ -167,7 +167,15 @@ def _check_target_resolves(git: "GitBackend", target: str) -> PreflightCheck:
 
 
 def _check_not_self_rebase(git: "GitBackend", target: str) -> PreflightCheck:
-    """Reject rebasing a branch onto itself (a no-op that confuses state)."""
+    """Reject rebasing a branch onto ITSELF (a no-op that confuses
+    state) — the target NAMES the current branch (or HEAD).
+
+    RR16-64: the refusal keyed on OID EQUALITY — but a freshly-cut
+    branch (zero commits ahead of its upstream) shares the upstream's
+    OID, and 'capybase rebase main' on it was BLOCKED as a self-
+    rebase: the standard up-to-date no-op CI shape failed preflight
+    with a false negative. OID identity is up-to-date, not self;
+    _check_ff_report handles it explicitly."""
     target_oid = git.resolve_ref(target)
     head_oid = git.resolve_ref("HEAD")
     if target_oid is None or head_oid is None:
@@ -176,10 +184,10 @@ def _check_not_self_rebase(git: "GitBackend", target: str) -> PreflightCheck:
             name="not-self-rebase", ok=True, blocking=True,
             detail="target/HEAD unresolvable (see earlier checks)",
         )
-    if target_oid == head_oid:
+    if target == (git.current_branch() or "") or target == "HEAD":
         return PreflightCheck(
             name="not-self-rebase", ok=False, blocking=True,
-            detail=f"target {target!r} is the current HEAD; rebasing onto itself is a no-op",
+            detail=f"target {target!r} is the current branch; rebasing onto itself is a no-op",
         )
     return PreflightCheck(
         name="not-self-rebase", ok=True, blocking=True,

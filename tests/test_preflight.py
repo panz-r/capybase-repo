@@ -219,3 +219,38 @@ def test_preflight_uptodate_report(repo: Path):
     report = run_rebase_preflight(_backend(repo), _cfg(), "upstream", llm_ping=False)
     shape = [c for c in report.checks if c.name == "rebase-shape"]
     assert shape and not shape[0].blocking
+
+
+def test_rr16_64_up_to_date_is_not_a_self_rebase(tmp_path):
+    """RR16-64: the refusal keyed on OID equality — a freshly-cut
+    branch (zero commits ahead of its upstream) SHARES the
+    upstream's OID, so 'capybase rebase main' on it was BLOCKED as a
+    self-rebase with a GitError (probe pre-fix: ok=False for target
+    'main' while on 'feature/auth' cut from main at the same OID) —
+    the standard up-to-date no-op CI shape failed preflight. A true
+    self-rebase is the target NAMING the current branch (or HEAD);
+    OID identity is up-to-date (_check_ff_report's explicit case)."""
+    import subprocess
+    from pathlib import Path
+    from capybase.git_backend import GitBackend
+    from capybase.preflight import _check_not_self_rebase
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    for cmd in (["git", "init", "-q", "-b", "main"],
+                ["git", "config", "user.email", "t@t"],
+                ["git", "config", "user.name", "t"]):
+        subprocess.run(cmd, cwd=repo, check=True)
+    (repo / "a.txt").write_text("x\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "c1"], cwd=repo,
+                   check=True)
+    subprocess.run(["git", "checkout", "-q", "-b", "feature/auth"],
+                   cwd=repo, check=True)
+    gb = GitBackend(repo)
+    # the victim: up-to-date branch onto its upstream (same OID)
+    r = _check_not_self_rebase(gb, "main")
+    assert r.ok and "target differs" in r.detail
+    # the true self-rebase shapes still refuse
+    assert not _check_not_self_rebase(gb, "feature/auth").ok
+    assert not _check_not_self_rebase(gb, "HEAD").ok
