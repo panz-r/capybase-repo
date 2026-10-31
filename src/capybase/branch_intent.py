@@ -49,6 +49,13 @@ _DEF_RE = re.compile(
 # regex above already carried const|static — the ADD/REM pair lagged).
 _ADD_DEF_RE = re.compile(r"^\+\s*(?:pub\s+|async\s+)*(?:fn|func|def|struct|enum|trait|class|const|static)\s+(" + _IDENT + r")")
 _REM_DEF_RE = re.compile(r"^-\s*(?:pub\s+|async\s+)*(?:fn|func|def|struct|enum|trait|class|const|static)\s+(" + _IDENT + r")")
+#: RR18-21: git stamps each hunk header with the ENCLOSING
+#: definition's head (the @@ tail context) — a body-only edit
+#: (no def-line change) still names its function here, so the
+#: file never vanishes from the intent over pure bug-fix branches.
+_HUNK_CTX_RE = re.compile(
+    r"^@@.*?@@\s*(?:pub\s+|async\s+)*"
+    r"(?:def|fn|func|class|struct|enum|trait)\s+(" + _IDENT + r")")
 
 
 @dataclass(frozen=True)
@@ -118,7 +125,15 @@ def _parse_file_patch(patch: bytes) -> tuple[set[str], set[str]]:
     text = patch.decode("utf-8", errors="replace")
     added: set[str] = set()
     removed: set[str] = set()
+    # RR18-21: hunk-header contexts — body-only edits changed no
+    # definition line, and with symbols empty the FILE vanished
+    # from the branch intent entirely (a pure bug-fix branch
+    # rendered no intent block at all)
+    contexts: set[str] = set()
     for line in text.split("\n"):
+        m = _HUNK_CTX_RE.match(line)
+        if m:
+            contexts.add(m.group(1))
         m = _ADD_DEF_RE.match(line)
         if m:
             added.add(m.group(1))
@@ -126,7 +141,7 @@ def _parse_file_patch(patch: bytes) -> tuple[set[str], set[str]]:
         m = _REM_DEF_RE.match(line)
         if m:
             removed.add(m.group(1))
-    return added, removed
+    return added, removed, contexts
 
 
 def build_branch_intent(
@@ -160,17 +175,28 @@ def build_branch_intent(
                      "positions": []},
                 )
                 bucket["positions"].append(pos)
-                added, removed = _parse_file_patch(fpatch)
-                for name in added | removed:
+                added, removed, contexts = _parse_file_patch(fpatch)
+                for name in added | removed | contexts:
                     bucket["symbols"].setdefault(name, set()).add(pos)
+                # RR18-19/20: a name BOTH added and removed in the SAME
+                # commit is a SIGNATURE MODIFICATION — the function
+                # still exists; it lands in neither net set and the
+                # renderer's own 'changed' tag names it. The old
+                # removed-loop ran after the added-loop and the
+                # modification read as a REMOVAL — the prompt then
+                # told the model the branch deleted the function,
+                # and it obligingly deleted every call site.
+                modified = added & removed
+                net_added = added - modified
+                net_removed = removed - modified
                 # Net add/remove across the branch: a name added in some commit
                 # and removed in a later one cancels. We track the LAST seen
                 # state per name (the tip's view).
-                for name in added:
+                for name in net_added:
                     if name in bucket["removed"]:
                         bucket["removed"].discard(name)  # re-added later
                     bucket["added"].add(name)
-                for name in removed:
+                for name in net_removed:
                     if name in bucket["added"]:
                         # Removed after being added earlier in the branch → net
                         # change, not a clean add. Drop from added, keep in both

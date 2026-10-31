@@ -229,3 +229,61 @@ def test_rr16_04_deletions_keep_their_path_and_go_defs_visible():
     assert _ADD_DEF_RE.match("+static int helper(void) {") is not None
     assert _ADD_DEF_RE.match("+def foo():").group(1) == "foo"
     assert _ADD_DEF_RE.match("+pub fn encode(&self) {").group(1) == "encode"
+
+
+def test_rr18_20_signature_modifications_render_changed():
+    """RR18-20 (fails pre-fix): a commit modifying a function's
+    SIGNATURE (-def execute(query): / +def execute(query,
+    timeout=None):) put the name in BOTH per-commit sets, the
+    removed-loop ran after the added-loop, and the net state read
+    REMOVED — the intent prompt then told the model the branch
+    deleted the function, and it obligingly deleted every call
+    site. A same-commit add+remove is a modification: the name
+    lands in NEITHER net set and the renderer's own 'changed' tag
+    names it."""
+    c1 = _commit("c1", "sig change", ["q.py"], 1)
+    plan = _plan([c1])
+    patch = (
+        "diff --git a/q.py b/q.py\n--- a/q.py\n+++ b/q.py\n"
+        "@@ -1,1 +1,1 @@\n"
+        "-def execute(query):\n-    pass\n"
+        "+def execute(query, timeout=None):\n+    pass\n"
+    ).encode()
+    intent = build_branch_intent(plan, {"c1": patch})
+    f = intent.files[0]
+    assert "execute" not in f.removed          # pre-fix: removed
+    assert "execute" not in f.added            # not a clean add
+    block = f.render()
+    assert "- execute: changed" in block       # the honest tag
+    # and a GENUINE removal (remove-only) still reads removed
+    c2 = _commit("c2", "rm", ["cfg.py"], 1)
+    p2 = _plan([c2])
+    intent2 = build_branch_intent(
+        p2, {"c2": _patch("cfg.py", removed=["old_helper"])})
+    assert "old_helper" in intent2.files[0].removed
+
+
+def test_rr18_21_body_only_edits_keep_the_file_in_the_intent():
+    """RR18-21 (fails pre-fix): the parser scanned only added/
+    removed DEFINITION lines — a branch of pure body edits (bug
+    fixes inside existing functions, no def-line change) produced
+    zero symbols, and `if not b['symbols']: continue` dropped the
+    FILE entirely: a pure bug-fix branch rendered no intent block
+    at all. Git stamps each hunk header with the enclosing
+    definition's head (the @@ tail), so the context names the
+    function: it rides the symbols record and renders 'changed'."""
+    c1 = _commit("c1", "fix validation", ["server.py"], 1)
+    plan = _plan([c1])
+    patch = (
+        "diff --git a/server.py b/server.py\n--- a/server.py\n"
+        "+++ b/server.py\n@@ -12,7 +12,7 @@ def handle_request(req):\n"
+        "-    if not check(token):\n+    if not verify_strict(token):\n"
+    ).encode()
+    intent = build_branch_intent(plan, {"c1": patch})
+    assert not intent.empty                     # pre-fix: empty
+    f = intent.files[0]
+    assert f.path == "server.py"
+    # the symbols record keys the render (FileIntent exposes
+    # added/removed; the changed names ride the render)
+    block = f.render()
+    assert "- handle_request: changed" in block
