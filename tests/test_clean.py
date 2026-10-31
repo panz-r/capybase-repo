@@ -600,3 +600,46 @@ def test_rr16_31_session_branches_clean_without_crashing(tmp_path):
     from capybase.git_backend import GitError
     with pytest.raises(GitError, match="refuses to delete"):
         GitBackend(repo).delete_ref("feature-user")
+
+
+def test_rr18_35_attributed_rebase_aborts_in_linked_worktree(tmp_path):
+    """RR18-35 (fails pre-fix): the state-dir probe hardcoded
+    repo/.git/rebase-merge — in a LINKED WORKTREE `.git` is a
+    pointer FILE, so both .exists() checks read False and every
+    attributable worktree rebase silently declined (probe pre-fix:
+    _try_abort_capybase_rebase returned '' with a live rebase, an
+    unfinished journal, and the recovery ref all present) — the
+    caller then refused to clean: 'a rebase is already in
+    progress'."""
+    import tempfile
+    repo = _repo(tmp_path)
+    subprocess.run(["git", "checkout", "-q", "-b", "other"], cwd=repo, check=True)
+    (repo / "f.txt").write_text("two\n")
+    subprocess.run(["git", "commit", "-aqm", "c2"], cwd=repo, check=True)
+    subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+    (repo / "f.txt").write_text("three\n")
+    subprocess.run(["git", "commit", "-aqm", "c3"], cwd=repo, check=True)
+    wt = Path(tempfile.mkdtemp(prefix="capybase-wt-"))
+    subprocess.run(["git", "worktree", "add", str(wt), "other"],
+                   cwd=repo, check=True)
+    assert (wt / ".git").is_file()  # the linked-worktree shape
+    r = subprocess.run(["git", "-C", str(wt), "rebase", "main"],
+                       capture_output=True, text=True)
+    assert r.returncode != 0  # stopped mid-rebase
+    from capybase.git_backend import GitBackend
+    assert GitBackend(wt).operation_in_progress() == "rebase"
+    # capybase's crashed-session records, read FROM the worktree
+    d = wt / ".rebase-agent" / "sessions" / "sess-wt1"
+    d.mkdir(parents=True)
+    (d / "journal.jsonl").write_text(
+        '{"event_type": "session_started"}\n'
+        '{"event_type": "step_started"}\n')
+    subprocess.run(
+        ["git", "update-ref", "refs/rebase-agent/sess-wt1/start",
+         subprocess.run(["git", "rev-parse", "main~1"], cwd=repo,
+                        capture_output=True, text=True).stdout.strip()],
+        cwd=repo, check=True)
+    from capybase.cleanup import _try_abort_capybase_rebase
+    got = _try_abort_capybase_rebase(GitBackend(wt), wt)
+    assert got == "sess-wt1", repr(got)
+    assert GitBackend(wt).operation_in_progress() is None

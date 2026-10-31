@@ -275,10 +275,25 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     # Contemporaneity: the rebase state dir must not predate the journal
     # by more than the slack window (both are written during the same
     # run; a user rebase started later leaves the journal far older).
-    rm = repo / ".git" / "rebase-merge"
-    ra = repo / ".git" / "rebase-apply"
-    state_dir = rm if rm.exists() else ra
-    if not state_dir.exists():
+    # RR18-35: resolve the state dirs via rev-parse --git-path — in a
+    # LINKED WORKTREE `.git` is a pointer FILE, so repo/.git/rebase-merge
+    # never existed, both .exists() checks read False, and every
+    # attributable worktree rebase silently declined (the caller then
+    # refused: "a rebase is already in progress"). The s27-85 law; the
+    # hand-rolled .git-file parse is the path the house already rejected.
+    state_dir: Path | None = None
+    for name in ("rebase-merge", "rebase-apply"):
+        r = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--git-path", name],
+            capture_output=True, text=True, timeout=30)
+        rel = r.stdout.strip() if r.returncode == 0 else ""
+        if not rel:
+            continue
+        p = Path(rel) if Path(rel).is_absolute() else repo / rel
+        if p.exists():
+            state_dir = p
+            break
+    if state_dir is None:
         return ""
     if journal_mtime < state_dir.stat().st_mtime - 300:
         return ""
