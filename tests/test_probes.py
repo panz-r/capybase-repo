@@ -1276,7 +1276,8 @@ def test_rr17_56_transport_errors_are_named_in_the_failure_detail():
     class _Gibberish:
         def complete(self, *a, **k):
             from types import SimpleNamespace as NS
-            return NS(text="not json", finish_reason="stop")
+            return NS(text="not json", raw={
+                "choices": [{"finish_reason": "stop"}]})
 
     result2, _fb2, _l2, _f2 = probe_max_tokens(
         _Gibberish(), ModelConfig())
