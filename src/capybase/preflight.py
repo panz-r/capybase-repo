@@ -92,6 +92,17 @@ def _check_git_worktree(git: "GitBackend") -> PreflightCheck:
 
 def _check_git_version(git: "GitBackend") -> PreflightCheck:
     ver = git.git_version()
+    # RR18-44: (0, 0) is UNKNOWN, not old — git_version's own
+    # contract ("the preflight then warns rather than crashing")
+    # and this module's baseline note ("below this we warn") both
+    # forbid a blocking failure on unparseable output (wrapper
+    # prefixes, nonstandard builds, git missing from PATH).
+    if ver == (0, 0):
+        return PreflightCheck(
+            name="git-version", ok=True, blocking=False,
+            detail="git version unreadable (wrapper or nonstandard "
+                   "output) — continuing with a warning; the parse "
+                   "treats this as unknown, not old")
     ok = ver >= MIN_GIT_VERSION
     detail = (
         f"git {ver[0]}.{ver[1]} >= {MIN_GIT_VERSION[0]}.{MIN_GIT_VERSION[1]}"

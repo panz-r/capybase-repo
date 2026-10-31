@@ -254,3 +254,26 @@ def test_rr16_64_up_to_date_is_not_a_self_rebase(tmp_path):
     # the true self-rebase shapes still refuse
     assert not _check_not_self_rebase(gb, "feature/auth").ok
     assert not _check_not_self_rebase(gb, "HEAD").ok
+
+
+def test_rr18_44_unparseable_git_version_warns_not_blocks():
+    """RR18-44 (fails pre-fix): git_version() returns (0, 0) for
+    unqueryable/unparseable output — its own contract says 'the
+    preflight then warns rather than crashing' — but
+    _check_git_version hardcode blocking=True, so (0,0) >= (2,30)
+    was False, the BLOCKING check failed, and run_rebase_preflight
+    aborted the whole rebase ('git 0.0 is older than the supported
+    2.30 baseline') in every wrapper/nonstandard-git environment."""
+    from types import SimpleNamespace
+
+    from capybase.preflight import PreflightReport, _check_git_version
+
+    unkn = _check_git_version(SimpleNamespace(git_version=lambda: (0, 0)))
+    assert unkn.ok and not unkn.blocking
+    assert "unreadable" in unkn.detail
+    assert PreflightReport(checks=[unkn]).passed
+    old = _check_git_version(SimpleNamespace(git_version=lambda: (2, 20)))
+    assert not old.ok and old.blocking  # a KNOWN-old git still blocks
+    assert not PreflightReport(checks=[old]).passed
+    new = _check_git_version(SimpleNamespace(git_version=lambda: (2, 45)))
+    assert new.ok and new.blocking
