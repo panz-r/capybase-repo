@@ -228,3 +228,36 @@ def test_dryrun_report_has_summary():
     s = r.summary()
     assert "DRY RUN: would succeed" in s
     assert "step 1 [ACCEPT]" in s
+
+
+def test_rr18_58_step_zero_is_a_real_step(tmp_path):
+    """RR18-58 (fails pre-fix): `step_idx = ev.get('step_index') or 0`
+    followed by `elif et == 'step_started' and step_idx:` — 0 is
+    falsy, so the FIRST commit of every rebase (step_index=0) never
+    got its RehearsalStep, and with an empty step stack every
+    conflict_detected/candidate_accepted/exact_reuse event of
+    step 0 was silently discarded (probe pre-fix: a 2-step journal
+    summarized to just step 1 — step 0's conflict and acceptance
+    gone, a single-commit dry-run reporting 0 commits replayed)."""
+    import json
+
+    from capybase.dryrun import RehearsalReport, _summarize_journal
+
+    j = tmp_path / "journal.jsonl"
+    events = [
+        {"event_type": "step_started", "step_index": 0,
+         "payload": {"step": 0}},
+        {"event_type": "conflict_detected", "step_index": 0,
+         "payload": {"paths": ["a.py"]}},
+        {"event_type": "candidate_accepted", "step_index": 0,
+         "payload": {"provenance": "llm"}},
+        {"event_type": "step_started", "step_index": 1,
+         "payload": {"step": 1}},
+        {"event_type": "conflict_detected", "step_index": 1,
+         "payload": {"paths": ["b.py"]}},
+    ]
+    j.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+    rep = RehearsalReport()
+    _summarize_journal(j, rep)
+    assert [(s.step, s.files, s.accepted) for s in rep.steps] == [
+        (0, ["a.py"], True), (1, ["b.py"], False)]

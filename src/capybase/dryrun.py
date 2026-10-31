@@ -227,10 +227,17 @@ def _summarize_journal(journal_path: Path, report: RehearsalReport) -> None:
             continue
         et = ev.get("event_type", "")
         payload = ev.get("payload", {})
-        step_idx = ev.get("step_index") or 0
+        # RR18-58: step_index 0 is a REAL step (the first commit of
+        # every rebase) — the old `or 0` + `and step_idx` guards
+        # were falsy traps that dropped step 0's RehearsalStep and,
+        # with no step on the stack, every conflict/acceptance event
+        # of the first commit.
+        step_idx = ev.get("step_index")
+        if step_idx is None:
+            step_idx = payload.get("step", 0)
         if et == "candidate_generated":
             report.llm_calls += 1
-        elif et == "step_started" and step_idx:
+        elif et == "step_started":
             report.steps.append(RehearsalStep(step=step_idx))
         elif et == "conflict_detected" and report.steps:
             report.steps[-1].files.extend(payload.get("paths", []) or [])
