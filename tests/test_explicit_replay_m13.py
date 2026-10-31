@@ -337,3 +337,35 @@ def test_rr18_60_start_zero_span_never_wraps():
         verdict=TransportVerdict.TRANSPORTABLE)
     out = materialize(plan, {"f.py": t}, {"f.py": t.encode()})
     assert out == {"f.py": "hdr\nl1\nl2\nl3\n"}, out
+
+
+def test_rr18_60_empty_target_insertion_keeps_posix_newline():
+    """RR18-60 leg 2 / RF-193: an insertion into an EMPTY target
+    (b'') produced 'hdr\\nl1' with no trailing newline — an empty
+    file carries no convention to preserve, and POSIX/git
+    convention terminates the last line (probe pre-fix)."""
+    import hashlib
+
+    from capybase.patch_map.eligibility import (
+        Eligibility, EligibilityKind, EligibilityReason)
+    from capybase.patch_map.transport import (
+        FilePlan, PlannedChange, TransportPlan, TransportVerdict,
+        materialize)
+    from capybase.patch_map.types import Span
+
+    h = (lambda l:
+         hashlib.sha256("\n".join(l).encode()).hexdigest()[:16])
+    ch = PlannedChange(
+        change_id="c", source_path="f", target_span=Span(1, 0),
+        operation="INSERT",
+        eligibility=Eligibility(
+            EligibilityKind.APPLY,
+            EligibilityReason.TARGET_MATCHES_PREIMAGE),
+        preimage=(), postimage=("hdr", "l1"),
+        preimage_hash=h([]), postimage_hash=h(["hdr", "l1"]))
+    plan = TransportPlan(
+        commit="c", target="t",
+        files=(FilePlan("f", (ch,), 1, 0),),
+        verdict=TransportVerdict.TRANSPORTABLE)
+    out = materialize(plan, {"f": ""}, {"f": b""})
+    assert out == {"f": "hdr\nl1\n"}, out

@@ -314,6 +314,12 @@ def materialize(
             out.extend(ch.postimage)
             prev = e0
         out.extend(target_lines[prev:])
-        trailing = target_raw.endswith(b"\n")
+        # RR18-60's second leg (RF-193): an EMPTY target carries no
+        # newline convention to preserve — the insertion's lines are
+        # the whole file, and POSIX/git convention terminates the
+        # last line (probe pre-fix: inserting into b'' produced
+        # 'hdr\nl1' with no trailing newline). A target that
+        # deliberately lacks one keeps lacking it.
+        trailing = target_raw.endswith(b"\n") or not target_raw
         results[path] = "\n".join(out) + ("\n" if out and trailing else "")
     return results
