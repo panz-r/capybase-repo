@@ -102,6 +102,15 @@ def mine_repeated_sites(path: str, before_text: str,
         report.ambiguous = True
         report.note = "no change — nothing to mine"
         return report
+    # RR16-16: the size bound enforced at the function boundary —
+    # callers honor MAX_LINES, but a direct harness call on a giant
+    # file hit the quadratic SequenceMatcher unguarded (minutes of
+    # CPU). Oversized is REPORTED (ambiguous), never silently dropped
+    # — the module's own convention.
+    if max(len(before_lines), len(after_lines)) > MAX_LINES:
+        report.ambiguous = True
+        report.note = f"file exceeds size bound ({MAX_LINES} lines)"
+        return report
     # the diff ops; a "replace" op is a removed-run + added-run
     pairs: dict = {}
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
