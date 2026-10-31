@@ -328,10 +328,27 @@ class PlannerStrictPolicy(PlannerPolicy):
             k for k in keys
             if k[0] == PREDICATE_FOR_PLAN_STATE[
                 ReplayObligationState.ALREADY_SATISFIED]]
+        from capybase.evidence_fabric import (
+            ESTABLISHING_CLASSES, FRESH, POLARITY_SUPPORT, freshness,
+        )
         for k in satisfied_keys:
+            # RR18-15: the proof test gates on ALL THREE semantic
+            # axes — POLARITY (a contradicting upstream-check record
+            # is evidence AGAINST satisfaction, and the old
+            # producer-prefix match counted it as proof), CLASS (an
+            # ADVISORY/HEURISTIC record never upgrades an
+            # obligation), and FRESHNESS (stale evidence from a
+            # prior tree satisfies nothing when current fingerprints
+            # were supplied).
+            recs = fabric.evidence_for(k)
+            if current is not None:
+                recs = [r for r in recs
+                        if freshness(r, current) == FRESH]
             has_proof = any(
                 r.producer.startswith("upstream-check/")
-                for r in fabric.evidence_for(k))
+                and r.polarity == POLARITY_SUPPORT
+                and r.evidence_class in ESTABLISHING_CLASSES
+                for r in recs)
             if not has_proof:
                 return self._decision(
                     "DEFERRED_TO_RESOLVER", keys,

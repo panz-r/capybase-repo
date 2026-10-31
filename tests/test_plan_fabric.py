@@ -303,3 +303,52 @@ def test_records_ride_the_live_decision_and_replay_offline(
     planner_diverged = [d for d in strict["diverged"]
                         if d.get("policy") == "PlannerPolicy"]
     assert not planner_diverged, strict
+
+
+def test_rr18_15_upstream_proof_gates_polarity_class_freshness():
+    """RR18-15 (fails pre-fix): the strict policy's proof test
+    matched the producer prefix ALONE — an upstream-check record
+    with CONTRADICT polarity (the checker found the effect MISSING)
+    counted as proof of satisfaction, and an ADVISORY-class record
+    upgraded the obligation. Both semantic axes gate now: SUPPORT
+    polarity and an establishing class (the freshness axis rides
+    freshness()'s own law when current is supplied)."""
+    from capybase.evidence_fabric import (
+        CLASS_ADVISORY, CLASS_PROOF, POLARITY_CONTRADICT,
+        POLARITY_SUPPORT, EvidenceRecord,
+    )
+    obligations = [_ob("O17", post=("C2",))]
+    plan = build_replay_plan(
+        obligations, source_commit="cafe", target_tree="tree1",
+        satisfied_oids=["O17"])
+    assert plan is not None
+    keys = plan_claim_keys(plan, _cand())
+    sat = [k for k in keys if "SATISFIED" in k[0]]
+    assert sat
+
+    def _fab_with(polarity, cls):
+        fab = adapt_replay_plan(plan, stopped_oid="c0",
+                                candidate_ref=_cand())
+        for k in sat:
+            fab.observe(
+                EvidenceRecord(
+                    id=f"r-{polarity}-{cls}",
+                    producer="upstream-check/ast",
+                    assertion="upstream check", polarity=polarity,
+                    evidence_class=cls, independence_group="",
+                    subjects=(_cand(),)),
+                claims=[k])
+        return fab
+
+    # a CONTRADICT record from the same producer is NOT proof
+    assert PlannerStrictPolicy().decide_keys(
+        _fab_with(POLARITY_CONTRADICT, CLASS_PROOF),
+        keys).result == "DEFERRED_TO_RESOLVER"
+    # an ADVISORY-class SUPPORT record is not proof either
+    assert PlannerStrictPolicy().decide_keys(
+        _fab_with(POLARITY_SUPPORT, CLASS_ADVISORY),
+        keys).result == "DEFERRED_TO_RESOLVER"
+    # the honest shape passes: SUPPORT + PROOF
+    assert PlannerStrictPolicy().decide_keys(
+        _fab_with(POLARITY_SUPPORT, CLASS_PROOF),
+        keys).result == "RESCUE_ALLOWED"
