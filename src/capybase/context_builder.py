@@ -1072,9 +1072,37 @@ def _extract_existing_imports(text: str) -> list[str]:
         return []
     imports: list[str] = []
     seen: set[str] = set()
+    in_doc = False    # inside a python docstring (""" or ''')
+    in_block = False  # inside a /* */ block comment
     for line in text.splitlines():
         s = line.strip()
         if not s:
+            continue
+        # RR17-24: docstrings and block comments are not import sites
+        # — the bare opener-prefix scan read EXAMPLE imports out of
+        # prose (a docstring's "from legacy import X") and could spend
+        # the 30-entry quota before the file's real header. The
+        # triple-quote toggle counts DELIMITER occurrences, so a
+        # same-line open+close (\"\"\"one-liner\"\"\") nets out.
+        if '"""' in s or "'''" in s:
+            for q in ('"""', "'''"):
+                if s.count(q) % 2:
+                    in_doc = not in_doc
+            continue
+        if in_doc:
+            continue
+        if in_block:
+            if "*/" in s:
+                in_block = False
+            continue
+        if s.startswith("/*"):
+            in_block = s.count("/*") > s.count("*/")
+            continue
+        if s.startswith(("//", "*")):
+            continue
+        # '#' is a python comment opener but '#include' is a C import
+        # — the import form wins (RR15-32's polyglot law)
+        if s.startswith("#") and not s.startswith("#include"):
             continue
         if s.startswith(_IMPORT_OPENERS):
             if s not in seen:

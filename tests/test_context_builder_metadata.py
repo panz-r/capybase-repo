@@ -123,3 +123,41 @@ def test_rr15_32_import_extractor_contract_unchanged():
     assert _extract_existing_imports("") == []
     many = [f"import m{i}" for i in range(50)]
     assert len(_extract_existing_imports("\n".join(many))) == 30
+
+
+def test_rr17_24_docstrings_and_block_comments_are_not_import_sites():
+    """RR17-24 (fails pre-fix): the bare opener-prefix scan read
+    EXAMPLE imports out of prose — a module docstring's "from legacy
+    import X" reached the model as an active import, and a long
+    example block could spend the 30-entry quota before the file's
+    real header. Docstrings (per-quote parity toggle, so a same-line
+    open+close nets out) and /* */ blocks are masked; '#' stays a
+    python comment opener while '#include' remains a C import."""
+    # the report's victim: docstring examples masked, real import kept
+    doc = (
+        '"""\n'
+        "Example:\n"
+        "    from fake_module import fake_func\n"
+        "    import deprecated_module\n"
+        '"""\n'
+        "import real_module\n")
+    got = _extract_existing_imports(doc)
+    assert got == ["import real_module"]        # pre-fix: 3 entries
+
+    # same-line open+close: the toggle nets out, nothing leaks
+    one = '"""from a import b"""\nimport real2\n'
+    assert _extract_existing_imports(one) == ["import real2"]
+
+    # a C block comment's #include example is masked
+    c = ("/* legacy:\n"
+         "   #include <gone.h>\n"
+         "*/\n"
+         "#include <real.h>\n")
+    assert _extract_existing_imports(c) == ["#include <real.h>"]
+
+    # the quota leg: 35 docstring examples spend nothing
+    quota = '"""\n'
+    for i in range(35):
+        quota += f"    from ex{i} import f{i}\n"
+    quota += '"""\nimport the_real_one\n'
+    assert _extract_existing_imports(quota) == ["import the_real_one"]
