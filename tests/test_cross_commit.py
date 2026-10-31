@@ -644,3 +644,56 @@ def test_rr15_52_clean_rename_stays_clean():
         "a.py": "def bar():\n    return 1\n",
     }
     assert audit_cross_commit_dependencies(edges, final, final_tree_text=tree) == []
+
+
+def test_rr17_10_unrelated_same_name_module_never_masks_deletion():
+    """RR17-10 (CRITICAL): the final-tree name index was
+    PATH-UNSCOPED — dashboard.py's render() deleted by a commit was
+    certified 'still defined' because an UNRELATED template.py
+    defined its own render (probe pre-fix: same-name-kind anywhere
+    -> resolved; the breaking commit merged silently under the
+    stop-policy guardian). The resolution is PATH-QUALIFIED: with
+    definer paths known (build_commit_symbols now carries
+    defines_by_path; edges carry definer_paths), the name check is
+    satisfied only by a definition surviving in the definer's OWN
+    files — a genuine MOVE keeps the body and resolves through the
+    rename check. Pathless edges (hand-built, older shapes) keep
+    the historical unscoped check."""
+    from types import SimpleNamespace as NS
+    from capybase.cross_commit import (
+        audit_cross_commit_dependencies, build_commit_symbols,
+        build_dependency_graph,
+    )
+
+    c0 = build_commit_symbols(files={
+        "src/ui/dashboard.py": "def render():\n    return 'dash'\n"})
+    c1 = build_commit_symbols(
+        files={"src/ui/dashboard.py":
+               "def render():\n    return 'dash'\n\nx = 1\n"},
+        added_text={"src/ui/dashboard.py": "y = render()\n"})
+    edges = build_dependency_graph({"c0": c0, "c1": c1}, ["c0", "c1"])
+    assert edges and edges[0].definer_paths == \
+        frozenset({"src/ui/dashboard.py"})
+
+    # the victim: home deleted, an unrelated module same-names it
+    final = {
+        "src/ui/dashboard.py":
+            [NS(name="other", kind="function", body="")],
+        "src/backend/template.py":
+            [NS(name="render", kind="function", body="unrelated")],
+    }
+    breaks = audit_cross_commit_dependencies(edges, final)
+    assert [(b.break_type, b.symbol) for b in breaks] == \
+        [("missing_definition", "render")]
+
+    # the control: the definition SURVIVES in its home -> resolved
+    final2 = {
+        "src/ui/dashboard.py":
+            [NS(name="render", kind="function", body="dash")],
+    }
+    assert audit_cross_commit_dependencies(edges, final2) == []
+
+    # pathless edges (older hand-built shape): unscoped check stands
+    from capybase.cross_commit import DependencyEdge
+    legacy = [DependencyEdge(symbol="render", definer="c0", user="c1")]
+    assert audit_cross_commit_dependencies(legacy, final) == []

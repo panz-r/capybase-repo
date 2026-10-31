@@ -103,6 +103,11 @@ class CommitSymbols:
 
     defines: frozenset[tuple[str, str]] = field(default_factory=frozenset)
     uses: frozenset[str] = field(default_factory=frozenset)
+    # RR17-10: the PATH-QUALIFIED picture — name-only sets let an
+    # unrelated module's same-name definition mask a deletion in the
+    # definer's own module. {path: {(kind, name)}}.
+    defines_by_path: Mapping[str, frozenset[tuple[str, str]]] = \
+        field(default_factory=dict)
     # name → (kind, body_fingerprint) for each defined entity. Used by the audit
     # to recognize a CONSISTENT rename: a symbol gone by name but whose body
     # survives under a different name (and whose call sites were updated) is not
@@ -119,12 +124,18 @@ class DependencyEdge:
     ``(kind, body_fp)`` of the definer's original definition, used by the audit
     to recognize a consistent rename (the symbol survives under a new name with
     the same body, and the user's call site was updated).
+    ``definer_paths`` (RR17-10) are the definer commit's files that defined the
+    symbol — the resolution checks the symbol survives THERE first; an
+    unrelated module's same-name definition never masks a deletion (a genuine
+    MOVE keeps the body and resolves through the rename check). Empty (older
+    hand-built edges) falls back to the historical unscoped name check.
     """
 
     symbol: str
     definer: str
     user: str
     body_fingerprint: tuple[str, str] | None = None
+    definer_paths: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -182,6 +193,7 @@ def build_commit_symbols(
 
     defines: set[tuple[str, str]] = set()
     defines_body: dict[str, tuple[str, str]] = {}
+    defines_by_path: dict[str, set[tuple[str, str]]] = {}
     for path, text in files.items():
         lang = _language_for_path(path)
         if lang is None or not structural.is_available(lang):
@@ -195,6 +207,8 @@ def build_commit_symbols(
         for e in ents:
             if e.kind in defined_kinds:
                 defines.add((e.kind, e.name))
+                defines_by_path.setdefault(path, set()).add(
+                    (e.kind, e.name))
                 bf = structural.entity_body_fingerprint(e, "") or ""
                 if bf:
                     defines_body.setdefault(e.name, (e.kind, bf))
@@ -230,6 +244,8 @@ def build_commit_symbols(
     return CommitSymbols(
         defines=frozenset(defines), uses=frozenset(uses),
         defines_body=dict(defines_body),
+        defines_by_path={k: frozenset(v)
+                         for k, v in defines_by_path.items()},
     )
 
 
@@ -257,6 +273,9 @@ def build_dependency_graph(
     # definer's (kind, body_fingerprint) for consistent-rename recognition.
     first_definer: dict[str, str] = {}
     first_definer_body: dict[str, tuple[str, str] | None] = {}
+    # RR17-10: the definer's own files that define each name — the
+    # resolution's home-scope.
+    definer_name_paths: dict[str, frozenset[str]] = {}
     position: dict[str, int] = {oid: i for i, oid in enumerate(commit_order)}
     for oid in commit_order:
         syms = commit_symbols.get(oid)
@@ -266,6 +285,10 @@ def build_dependency_graph(
             if name not in first_definer:
                 first_definer[name] = oid
                 first_definer_body[name] = syms.defines_body.get(name)
+                definer_name_paths[name] = frozenset(
+                    path for path, pairs
+                    in syms.defines_by_path.items()
+                    if any(n == name for _k, n in pairs))
     edges: list[DependencyEdge] = []
     for user in commit_order:
         syms = commit_symbols.get(user)
@@ -285,6 +308,8 @@ def build_dependency_graph(
                 edges.append(DependencyEdge(
                     symbol=name, definer=definer, user=user,
                     body_fingerprint=first_definer_body.get(name),
+                    definer_paths=definer_name_paths.get(
+                        name, frozenset()),
                 ))
     return edges
 
@@ -352,7 +377,27 @@ def audit_cross_commit_dependencies(
         # survive under the SAME kind — a kind change at the same name is a
         # behavior change, not a resolution.
         edge_kind = edge.body_fingerprint[0] if edge.body_fingerprint else None
-        if edge.symbol in final_names:
+        # RR17-10: PATH-QUALIFIED resolution. With definer paths known,
+        # the name check is satisfied only by a definition surviving in
+        # one of the definer's OWN files — an unrelated module's
+        # same-name definition never masks a deletion (the report's
+        # render/dashboard case). A genuine MOVE keeps the body and
+        # resolves through the rename check below. Pathless edges
+        # (older hand-built shapes) keep the historical unscoped check.
+        if edge.definer_paths:
+            home_alive = False
+            for path in edge.definer_paths:
+                for e2 in final_tree_entities.get(path, ()):
+                    if e2.name != edge.symbol:
+                        continue
+                    if edge_kind is None or e2.kind == edge_kind:
+                        home_alive = True
+                        break
+                if home_alive:
+                    break
+            if home_alive:
+                continue  # survived in the definer's own module → resolved
+        elif edge.symbol in final_names:
             if edge_kind is None or (edge.symbol, edge_kind) in final_name_kinds:
                 continue  # still defined by name (and same kind) → resolved
             # Same name, DIFFERENT kind → fall through to the missing/rename
