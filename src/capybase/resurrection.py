@@ -197,11 +197,28 @@ def scan_resurrections(
                 # first distinctive line of the deleted content — so
                 # a later cosmetic edit to the same file cannot
                 # hijack the "removed by" attribution.
+                # RR18-17: 'distinctive' is enforced, not assumed —
+                # the old first-non-blank pick grabbed trivial
+                # tokens ('}', 'pass', 'return None', 'import os'),
+                # and git log -S<trivial> matches ANY commit that
+                # changed that token's count in the file, so a
+                # cosmetic reformat hijacked the attribution anyway.
+                # A needle must be long enough to be rare and not a
+                # structural delimiter; blocks with no such line
+                # attribute no subject (honest None beats a wrong
+                # name).
+                _TRIVIAL_TOKENS = frozenset({
+                    "}", "{", "pass", "return", "return None",
+                    "break", "continue", "else:", "endif", "end",
+                    ");", "]", "import os", "return 0",
+                })
                 needle = ""
                 for blk in stable_blocks:
                     for ln in blk.text.splitlines():
-                        if ln.strip():
-                            needle = ln.strip()
+                        candidate = ln.strip()
+                        if (len(candidate) >= 8
+                                and candidate not in _TRIVIAL_TOKENS):
+                            needle = candidate
                             break
                     if needle:
                         break

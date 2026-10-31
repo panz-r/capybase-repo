@@ -555,3 +555,54 @@ def test_rr17_08_dual_side_findings_merge_by_path():
     assert "do_a()" in texts and "do_b()" in texts
     import shutil
     shutil.rmtree(d)
+
+
+def test_rr18_17_the_pickaxe_needle_is_distinctive(tmp_path):
+    """RR18-17 (fails pre-fix): the needle was the FIRST NON-BLANK
+    line of the deleted block — a deleted helper whose body starts
+    with 'pass' or '}' pickaxed a trivial token, and git log -S}
+    matches the most recent commit that changed ANY brace count in
+    the file, so a cosmetic reformat hijacked the 'removed by'
+    attribution exactly as before RR16-47. A needle must be >= 8
+    chars and not a structural delimiter; the def line (the
+    block's genuinely distinctive text) is what pickaxes."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+    from capybase.resurrection import _deleting_commit_subject
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def git(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True, text=True)
+    git("init", "-q", "-b", "main")
+    # the deleted block's FIRST line is 'pass' (trivial)
+    (repo / "auth.py").write_text(
+        "def keep():\n    return 1\n\n"
+        "def legacy_auth_routine():\n    pass\n    return None\n")
+    git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t",
+                          "commit", "-qm", "base")
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                          capture_output=True, text=True).stdout.strip()
+    (repo / "auth.py").write_text("def keep():\n    return 1\n")
+    git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t",
+                          "commit", "-qm", "A: deprecate auth routine")
+    # a LATER cosmetic commit whose edit changes a 'pass' count in
+    # the same file — the trivial-token hijacker
+    (repo / "auth.py").write_text(
+        "def keep():\n    pass\n    return 1\n")
+    git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t",
+                          "commit", "-qm", "B: reformat handlers")
+    onto = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                          capture_output=True, text=True).stdout.strip()
+    gb = GitBackend(repo)
+    # the def line is the needle that names A despite B touching a
+    # 'pass' last — the pre-fix first-non-blank ('pass') named B
+    assert _deleting_commit_subject(
+        gb, base, onto, "auth.py",
+        needle="def legacy_auth_routine():") == "A: deprecate auth routine"
+    # and the trivial token itself, as a needle, proves the hazard:
+    # -Spass names the cosmetic commit
+    assert _deleting_commit_subject(
+        gb, base, onto, "auth.py",
+        needle="pass") == "B: reformat handlers"
