@@ -843,3 +843,49 @@ def test_rr16_54_disposition_freeze_the_suffix_temptation_stays_refused():
     assert plan.rows[0].action == ACTION_INCLUDE
     import shutil
     shutil.rmtree(repo)
+
+
+def test_rr17_40_grouped_uses_and_masked_braces_place_the_use():
+    """RR17-40 (fails pre-fix, both legs): (1) a GROUPED use
+    (use std::{ ... };) opens on a line with no ';' and closes on
+    '};' with no 'use ' prefix — the single-line detector never saw
+    it, so a grouped-only file inserted the new use ABOVE the
+    imports and a single-then-grouped file spliced MID-IMPORTS
+    before the group; (2) raw brace counting let a string literal's
+    unbalanced '{' skew depth permanently, suppressing every later
+    use detection. Detection now runs on the masked text (strings,
+    comments — so a commented-out use no longer counts either) and
+    the block spans opener-to-depth-0-';'. pub use rides too."""
+    from capybase.member_lookup import apply_use_line
+
+    # leg 1a: grouped-only — after the block, never above it
+    grouped = "use std::{\n    sync::Arc,\n};\n\nfn main() {}\n"
+    out = apply_use_line(grouped, "use crate::foo::Bar;")
+    assert out.index("};") < out.index("use crate::foo::Bar;")
+
+    # leg 1b: single then grouped — the import block's END
+    mixed = "use a::b;\nuse std::{\n    c::d,\n};\nfn f() {}\n"
+    out2 = apply_use_line(mixed, "use x::y;")
+    assert out2.index("};") < out2.index("use x::y;")
+
+    # nested single-line group
+    one = "use std::{collections::HashMap};\nfn f() {}\n"
+    out3 = apply_use_line(one, "use x::y;")
+    assert out3.splitlines()[1] == "use x::y;"
+
+    # leg 2: an unbalanced brace in a string no longer suppresses
+    skewed = 'let s = "{";\nuse std::io;\n'
+    out4 = apply_use_line(skewed, "use crate::x::Y;")
+    assert out4.splitlines() == ['let s = "{";', "use std::io;",
+                                 "use crate::x::Y;"]
+
+    # a commented-out use is not an import item
+    commented = "// use old::thing;\nfn f() { let x = 1; }\n"
+    out5 = apply_use_line(commented, "use new::thing;")
+    assert out5.splitlines()[1] == "use new::thing;"
+
+    # pub use rides the same law
+    pub = "pub use a::b;\nfn f() {}\n"
+    out6 = apply_use_line(pub, "use c::d;")
+    assert out6.splitlines() == ["pub use a::b;", "use c::d;",
+                                 "fn f() {}"]

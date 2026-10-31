@@ -41,6 +41,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
+from capybase.brace_utils import _mask_strings_and_comments
 from capybase.lookahead import plumbing_env
 
 #: the site roles (closed)
@@ -723,13 +724,35 @@ def apply_use_line(whole: str, use_line: str) -> "str | None":
     if not use_line or use_line in whole:
         return None
     lines = whole.split("\n")
+    # RR17-40: braces inside strings/comments never nest — mask the
+    # WHOLE text once (length-preserving, raw-string-aware) and both
+    # count and DETECT on the masked lines: an unbalanced brace in a
+    # literal ('let s = "{";') used to skew depth permanently and
+    # suppress every later use, and a 'use' inside a string or a
+    # commented-out '//' line used to count as an import item.
+    masked = _mask_strings_and_comments(whole, "rust").split("\n")
     last_use = -1
     depth = 0
-    for i, ln in enumerate(lines):
-        if (depth == 0 and ln.lstrip().startswith("use ")
-                and ln.rstrip().endswith(";")):
-            last_use = i   # RR12-55: never inside mod tests scope
+    in_use_block = False
+    for i, ln in enumerate(masked):
+        stripped = ln.strip()
+        # RR17-40: a GROUPED use (use std::{ ... };) opens with a
+        # 'use '/'pub use ' line that does not end in ';' — the
+        # block spans from that opener through its depth-0 ';'
+        # terminator line; a single-line use opens and closes on
+        # the same line (the old single-line test missed grouped
+        # blocks entirely and spliced mid-imports or before them).
+        # pub use rides the same law (the old test never saw it).
+        if depth == 0 and (stripped.startswith("use ")
+                           or stripped.startswith("pub use ")):
+            in_use_block = True
         depth += ln.count("{") - ln.count("}")
+        # after the line's own braces: a closer '};' brings depth
+        # back to 0 ON its line, so the terminator test must see
+        # the post-line depth
+        if in_use_block and depth == 0 and stripped.endswith(";"):
+            last_use = i   # RR12-55: never inside mod tests scope
+            in_use_block = False
     if last_use >= 0:
         out = lines[:last_use + 1] + [use_line] + lines[last_use + 1:]
         return "\n".join(out)
