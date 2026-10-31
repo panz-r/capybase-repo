@@ -190,3 +190,26 @@ def test_the_vacuous_report_never_reads_as_disagreement():
     assert d.result == "NO_ASSERTIONS"
     assert d.rule_path == "v1:no-assertions"
     assert d.evidence_ids == ()
+
+
+def test_rr16_40_the_empty_ledger_is_vacuous_not_unknown():
+    """RR16-40: a commit with ZERO partial obligations fell through
+    ObligationPolicy's ladder to UNVERIFIED/v1:unknown — all-of-
+    nothing read as an authority failure a clean commit could never
+    clear (probe pre-fix: decide_keys(fab, []) -> UNVERIFIED). The
+    empty ledger is NO_OBLIGATIONS, CausalPolicy's own empty-keys
+    precedent (NO_ASSERTIONS) applied to the obligation seat."""
+    from capybase.patch_map.fabric_adapter import adapt_partial_ledger
+
+    fab = adapt_partial_ledger(_ledger(), stopped_oid="o1",
+                               candidate_ref=CAND)
+    d = ObligationPolicy().decide(fab, [], CAND)
+    assert d.result == "NO_OBLIGATIONS"
+    assert d.rule_path == "v1:no-obligations"
+    assert d.input_claims == () and d.evidence_ids == ()
+    # the populated ladder is unchanged: all-accounted still allows,
+    # the unestablished fabric still falls to UNVERIFIED
+    assert ObligationPolicy().decide(
+        fab, _ledger(), CAND).result == "PARTIAL_TRANSPORT_ALLOWED"
+    assert ObligationPolicy().decide(
+        Fabric(), _ledger(), CAND).result == "UNVERIFIED"

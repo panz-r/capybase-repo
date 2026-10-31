@@ -128,6 +128,15 @@ class ObligationPolicy(DomainPolicy):
 
     def decide_keys(self, fabric, keys, *,
                     current: dict | None = None) -> Decision:
+        # RR16-40: an EMPTY ledger is vacuous, not unknown — a commit
+        # that generated no partial obligations has nothing to verify
+        # and nothing to decline (CausalPolicy's own empty-keys
+        # precedent: NO_ASSERTIONS). The fall-through used to read
+        # all-of-nothing as UNVERIFIED, stamping clean commits with
+        # an authority failure they could never clear.
+        if not keys:
+            return self._decision("NO_OBLIGATIONS", keys, (),
+                                  "v1:no-obligations")
         states = [(k, fabric.claim_state(k, current=current))
                   for k in keys]
         if states and all(s == "ESTABLISHED" for _k, s in states):
