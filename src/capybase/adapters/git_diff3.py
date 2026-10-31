@@ -90,9 +90,17 @@ def merge_file_diff3(
             base_p = tdp / "base"
             ours_p = tdp / "ours"
             theirs_p = tdp / "theirs"
-            base_p.write_text(base_text, encoding="utf-8")
-            ours_p.write_text(ours_text, encoding="utf-8")
-            theirs_p.write_text(theirs_text, encoding="utf-8")
+            # RR17-46: the house convention decodes git content with
+            # surrogateescape; writing it back must ESCAPE THE SAME
+            # WAY or non-UTF-8 bytes crash write_text (strict) with
+            # UnicodeEncodeError — a ValueError the belt below never
+            # caught. surrogateescape round-trips the original bytes.
+            base_p.write_text(base_text, encoding="utf-8",
+                              errors="surrogateescape")
+            ours_p.write_text(ours_text, encoding="utf-8",
+                              errors="surrogateescape")
+            theirs_p.write_text(theirs_text, encoding="utf-8",
+                                errors="surrogateescape")
             # -p prints to stdout; --diff3 includes the base section; -q suppresses
             # the "CONFLICT" stderr message. Exit 0 = no conflict, 1 = conflict,
             # >1 = error. ``-c diff.algorithm=<alg>`` selects the xdiff backend
@@ -107,9 +115,14 @@ def merge_file_diff3(
                     str(ours_p), str(base_p), str(theirs_p),
                 ],
                 capture_output=True,
-                text=True,
                 timeout=30,
             )
+            # RR17-46: text=True strict-decodes git's stdout — the
+            # echoed non-UTF-8 file bytes crash subprocess.run with
+            # UnicodeDecodeError (uncatched); decode with the house
+            # surrogateescape instead
+            stdout_text = proc.stdout.decode(
+                "utf-8", "surrogateescape")
             # git merge-file exit codes: 0 = clean merge, 1-127 = number of
             # conflicts found, negative = signal death, 255 = error (e.g.
             # permission denied, I/O failure). Only 0-127 are valid conflict
@@ -121,8 +134,9 @@ def merge_file_diff3(
             if proc.returncode == 0:
                 # No conflict — the sides merge cleanly.
                 return []
-            return _parse_diff3(proc.stdout)
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+            return _parse_diff3(stdout_text)
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
+            UnicodeError):
         return None
 
 
@@ -149,9 +163,17 @@ def merge_file_diff3_with_skeleton(
             base_p = tdp / "base"
             ours_p = tdp / "ours"
             theirs_p = tdp / "theirs"
-            base_p.write_text(base_text, encoding="utf-8")
-            ours_p.write_text(ours_text, encoding="utf-8")
-            theirs_p.write_text(theirs_text, encoding="utf-8")
+            # RR17-46: the house convention decodes git content with
+            # surrogateescape; writing it back must ESCAPE THE SAME
+            # WAY or non-UTF-8 bytes crash write_text (strict) with
+            # UnicodeEncodeError — a ValueError the belt below never
+            # caught. surrogateescape round-trips the original bytes.
+            base_p.write_text(base_text, encoding="utf-8",
+                              errors="surrogateescape")
+            ours_p.write_text(ours_text, encoding="utf-8",
+                              errors="surrogateescape")
+            theirs_p.write_text(theirs_text, encoding="utf-8",
+                                errors="surrogateescape")
             proc = subprocess.run(
                 [
                     "git",
@@ -159,12 +181,15 @@ def merge_file_diff3_with_skeleton(
                     "merge-file", "--diff3", "-p", "-q",
                     str(ours_p), str(base_p), str(theirs_p),
                 ],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, timeout=30,
             )
+            stdout_text = proc.stdout.decode(
+                "utf-8", "surrogateescape")
             if proc.returncode < 0 or proc.returncode > 127:
                 return None
-            return _parse_diff3(proc.stdout), proc.stdout
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+            return _parse_diff3(stdout_text), proc.stdout
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
+            UnicodeError):
         return None
 
 
