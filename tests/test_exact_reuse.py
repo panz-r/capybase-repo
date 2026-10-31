@@ -373,3 +373,35 @@ def test_rr17_32_blank_lines_are_lines_in_the_shape():
         conflict_shape_hash(base=base, current=base, replayed=base)
     # cosmetic control: extra spaces inside a line still vanish
     assert _normalize("a  b\n  \nc") == "a b\n\nc"
+
+
+def test_rr18_43_indentation_levels_never_collide_in_preimage(tmp_path):
+    """RR18-43 (fails pre-fix): condition 1b compared preimages
+    through the shape module's _normalize, which STRIPS leading
+    whitespace — a conflict at indent 4 and the same text at
+    indent 8 normalized identically, and the stored 4-space
+    resolution replayed VERBATIM into the 8-space site (probe
+    pre-fix: the indent-8 query returned res4, an
+    IndentationError waiting to happen)."""
+    base4 = "def handle():\n    x = compute(v)"
+    cur4 = "def handle():\n    x = compute_fast(v)"
+    rep4 = "def handle():\n    x = compute_v2(v)"
+    res4 = "def handle():\n    x = compute_fast(v)  # fast wins"
+    store = _store(tmp_path, [_exp(base4, cur4, rep4, res4)])
+    bump = lambda t: t.replace("    x", "        x")
+    unit = _unit(bump(base4), bump(cur4), bump(rep4))
+    r = find_exact_reuse(unit=unit, store=store, language="python",
+                         region_kind="function")
+    assert r.skip_reason == "no full match"
+    assert any("different conflict content" in nm for nm in r.near_misses)
+    # the exact same conflict (same indentation) still reuses
+    r2 = find_exact_reuse(unit=_unit(base4, cur4, rep4), store=store,
+                          language="python", region_kind="function")
+    assert r2.resolved_text == res4
+    # cosmetic INTERNAL whitespace drift still tolerates (the old
+    # normalization's promise, kept)
+    r3 = find_exact_reuse(
+        unit=_unit(base4, "def handle():\n    x  =  compute_fast(v)",
+                   rep4),
+        store=store, language="python", region_kind="function")
+    assert r3.resolved_text == res4

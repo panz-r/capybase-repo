@@ -34,10 +34,37 @@ or None. The orchestrator owns validation + the dispatch (it's the sole mutator)
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from capybase.memory.shape import _normalize, conflict_shape_hash
+from capybase.memory.shape import conflict_shape_hash
+
+
+_LEAD_WS_RE = re.compile(r"^(\s*)(.*)$")
+_WS_RUN_RE = re.compile(r"\s+")
+
+
+def _normalize_preimage(text: str) -> str:
+    """Preimage equality WITH indentation preserved.
+
+    RR18-43: the shape module's ``_normalize`` strips leading
+    whitespace — right for content-free edit SHAPES, catastrophic
+    for PREIMAGE equality: a conflict at indent 4 and the same
+    text at indent 8 normalized identically, and the stored
+    resolution (4 spaces) replayed verbatim into the 8-space site
+    — IndentationError in python, silent re-scoping elsewhere.
+    Here the LEADING whitespace is semantic and preserved
+    verbatim; internal whitespace runs stay cosmetic (collapsed,
+    as before) and trailing whitespace drops.
+    """
+    lines = text.split("\n") if text else [""]
+    out = []
+    for ln in lines:
+        m = _LEAD_WS_RE.match(ln)
+        lead, rest = m.group(1), m.group(2)
+        out.append(lead + _WS_RUN_RE.sub(" ", rest.rstrip()))
+    return "\n".join(out)
 
 if TYPE_CHECKING:
     from capybase.memory.store import Experience, ExperienceStore
@@ -165,12 +192,14 @@ def find_exact_reuse(
         # not for same-shaped strangers; those fall through to the
         # structural/LLM resolvers like any novel conflict).
         if (
-            _normalize(getattr(exp.example, "base", "") or "")
-            != _normalize(base)
-            or _normalize(getattr(exp.example, "current", "") or "")
-            != _normalize(current)
-            or _normalize(getattr(exp.example, "replayed", "") or "")
-            != _normalize(replayed)
+            _normalize_preimage(getattr(exp.example, "base", "") or "")
+            != _normalize_preimage(base)
+            or _normalize_preimage(
+                getattr(exp.example, "current", "") or "")
+            != _normalize_preimage(current)
+            or _normalize_preimage(
+                getattr(exp.example, "replayed", "") or "")
+            != _normalize_preimage(replayed)
         ):
             near_misses.append(
                 f"{exp.example.summary}: different conflict content "
