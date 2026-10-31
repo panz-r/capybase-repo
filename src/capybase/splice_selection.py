@@ -239,6 +239,19 @@ def materialize(
     out: list[str] = []
     emitted: list[dict[str, Any]] = []
 
+    def _sep_piece(c: dict) -> str:
+        # RR16-23: the separator honors the chunk's line-ending
+        # convention — a CRLF chunk's blank lines carry the carriage
+        # return too (the old bare-LF separators mixed endings in a
+        # CRLF file).
+        crlf = bool(c["lines"]) and c["lines"][-1].endswith("\r")
+        # an LF blank line is the join's own newline (piece "" per
+        # EXTRA blank); a CRLF blank line needs its own "\r" (the
+        # join still supplies the "\n"s) — hence the asymmetric count.
+        if crlf:
+            return ("\r\n" * (c["blanks_before"] - 1)) + "\r"
+        return "\n" * (c["blanks_before"] - 1)
+
     def emit(cid: str) -> None:
         c = by_id[cid]
         if emitted:
@@ -247,7 +260,7 @@ def materialize(
                 # The join contributes one newline on each side of this
                 # piece, so an empty piece already yields one blank line;
                 # extra blanks go here verbatim.
-                out.append("\n" * (c["blanks_before"] - 1))
+                out.append(_sep_piece(c))
         out.append("\n".join(c["lines"]))
         emitted.append(c)
 
@@ -260,6 +273,10 @@ def materialize(
         # glue before emit, putting it on the wrong side of its
         # anchor).
         emit(cid)
+        # RR16-23 leg 2 DISPOSITION: the report wants the successor's
+        # blank separator BEFORE the glue; the RR-F-21 pins freeze the
+        # AFTER-glue placement deliberately (test_materialize_start_
+        # and_end_glue_bracket_the_order). Kept as frozen.
         for g in glue:
             if g["after"] == cid:
                 out.append("\n".join(g["lines"]))

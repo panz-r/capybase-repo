@@ -346,3 +346,28 @@ def test_rr_n54_brace_preamble_does_not_kill_the_parse():
     # the strict contract holds: garbage and bad ids still None
     assert parse_splice_answer("no json here at all", ch) is None
     assert parse_splice_answer('{"order": ["X1"]}', ch) is None
+
+
+def test_rr16_23_crlf_separators_keep_the_file_s_convention():
+    """RR16-23 leg 1: blank separators were emitted as bare LF even in
+    a CRLF conflict — the merged region carried MIXED line endings
+    (probe pre-fix: 'a1\\r\\na2\\r\\n\\na3' — the lone LF blank between
+    CRLF lines; linters and pre-commit hooks reject the file). The
+    separator piece honors the chunk's convention now (a CRLF blank
+    line carries its own \\r; LF unchanged). LEG 2 DISPOSITION: the
+    report's before-glue separator placement contradicts the RR-F-21
+    frozen law (both existing materialize pins freeze AFTER-glue
+    deliberately) — kept as frozen."""
+    from capybase.splice_selection import decompose_chunks, materialize
+
+    ch = decompose_chunks("a1\r\na2\r\n\r\na3\r\n", "r1\r\n")
+    out = materialize(ch, ["A1", "A2", "R1"], [])
+    assert out == "a1\r\na2\r\n\r\na3\r\nr1\r"   # uniform CRLF
+    assert "\r\n\n" not in out                    # no mixed-ending seam
+    # control: LF files byte-identical
+    ch2 = decompose_chunks("a1\na2\n\na3\n", "r1\n")
+    assert materialize(ch2, ["A1", "A2", "R1"], []) == "a1\na2\n\na3\nr1"
+    # multi-blank CRLF separators stay CRLF too
+    ch3 = decompose_chunks("a1\r\n\r\n\r\na2\r\n", "r1\r\n")
+    out3 = materialize(ch3, ["A1", "A2", "R1"], [])
+    assert "\r\n\r\n\r\n" in out3 and "\r\n\n" not in out3
