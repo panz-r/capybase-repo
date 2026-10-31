@@ -392,3 +392,36 @@ def test_rr16_51_quorum_is_corroboration_not_a_second_contradiction():
     assert not chair._evidence_quorum(
         v("contradiction", "CONTRADICTED", ["SRC:doc.md"]),
         v("provenance", "UNGROUNDED_NEW_CLAIM"))
+
+
+def test_rr16_56_the_evidence_permutation_is_claim_keyed():
+    """RR16-56: build_provenance_prompt shuffled evidence with the
+    global unseeded random — 12 identical calls produced 11 distinct
+    prompts (probe pre-fix): prompt-keyed caches missed, and jury
+    verdicts varied run-to-run on identical packets. The permutation
+    is keyed on the claim id now — byte-identical per claim (§6's
+    correlated-error decorrelation preserved ACROSS claims: different
+    claims see different orders)."""
+    from types import SimpleNamespace as NS
+    from capybase.shadow_jury import build_provenance_prompt
+
+    def pkt(cid):
+        claim = NS(claim_id=cid, lineage_id="L1", text="the retry "
+                  "is bounded", origin="inherited_exact",
+                  kind="behavior", modality="must")
+        ev = [NS(id=f"E{i}", kind="code", text=f"evidence {i}",
+                 provenance="", anchor_hash="", result="")
+              for i in range(5)]
+        return NS(claim=claim, evidence=ev, code_fingerprint="fp",
+                  unit_id="u")
+
+    # deterministic: 20 identical calls, ONE prompt (pre-fix: 11+)
+    outs = {build_provenance_prompt(pkt("K1")) for _ in range(20)}
+    assert len(outs) == 1
+    # decorrelated: different claims see different permutations
+    import re
+    def order(p):
+        return re.findall(r"\[E(\d)\]", p)
+    orders = {tuple(order(build_provenance_prompt(pkt(f"K{i}"))))
+              for i in range(4)}
+    assert len(orders) > 1, "every claim permutes identically — §6 dead"

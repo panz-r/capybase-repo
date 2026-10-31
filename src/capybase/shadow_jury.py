@@ -25,6 +25,7 @@ The two hard invariants (design §3, §9):
 from __future__ import annotations
 
 import json
+import hashlib
 import random
 from dataclasses import dataclass, field
 from typing import Callable
@@ -157,8 +158,16 @@ def build_provenance_prompt(packet: EvidencePacket) -> str:
     """
     d = packet_to_dict(packet)
     # Vary evidence ordering (design §6: reduce correlated errors).
+    # RR16-56: the salt is KEYED ON THE CLAIM — the same packet
+    # always permutes identically (byte-identical prompts: cache
+    # keys hit, jury runs reproduce offline), while different claims
+    # still see different orders (the decorrelation §6 wants). The
+    # old global-random.shuffle made 12 identical calls produce 11
+    # distinct prompts.
     evidence = list(d["evidence"])
-    random.shuffle(evidence)
+    seed = int(hashlib.sha256(
+        str(d["claim"]["claim_id"]).encode()).hexdigest()[:8], 16)
+    random.Random(seed).shuffle(evidence)
     evidence_lines = "\n".join(
         f"  [{ev['id']}] ({ev['kind']}) {ev['text'][:120]}"
         for ev in evidence
