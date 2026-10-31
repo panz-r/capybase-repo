@@ -631,6 +631,20 @@ def run_candidate_rebase(
                 shutil.copytree(
                     orch.paths.root, candidate_dir / "session",
                     dirs_exist_ok=True)
+            # RR16-24: an interrupt skips the success-path state write —
+            # the salvaged directory would be an UNPARSEABLE orphan (no
+            # session_state.json: clean cannot attribute it, the
+            # retained-candidate scan skips it). A fallback state records
+            # the interrupt.
+            if not (candidate_dir / "session_state.json").exists():
+                _state = dict(state)
+                _state["outcome"] = "interrupted"
+                _state.setdefault("transitions", []).append({
+                    "name": "interrupted",
+                    "outcome": "interrupted",
+                    "at": time.strftime("%Y%m%d-%H%M%S"),
+                })
+                _write_state(candidate_dir / "session_state.json", _state)
         except Exception:  # noqa: BLE001 — salvage must never mask the interrupt
             pass
         # The worktree is disposable in BOTH outcomes — the candidate
@@ -1039,6 +1053,19 @@ def publish_candidate(
             "safely")
         return result
     result.remote = remote or state.get("remote") or "origin"
+    # RR16-24: publishing to a DIFFERENT remote than the snapshot's —
+    # the snapshotted OID belongs to the DEFAULT remote's tracking ref;
+    # using it as the lease against another remote compares unrelated
+    # histories (false refusal, or worse a lease that always passes).
+    # Re-resolve from the TARGET remote's tracking ref.
+    if remote and remote != (state.get("remote") or "origin"):
+        _rr = git._run(
+            ["rev-parse", "--verify", "--quiet",
+             f"refs/remotes/{remote}/"
+             f"{result.remote_ref.removeprefix('refs/heads/')}"],
+            what="publish re-resolve remote-tracking oid")
+        if _rr.ok:
+            result.expected_remote_oid = _rr.stdout.strip()
 
     # THE explicit-lease push. --force-with-lease=<ref>:<oid> refuses when
     # the remote ref is not exactly at the expected OID (it moved since

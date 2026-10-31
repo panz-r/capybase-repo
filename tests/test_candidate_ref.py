@@ -633,3 +633,35 @@ def test_publish_dry_run_transfers_nothing(py_repo_before_rebase, tmp_path):
     result = publish_candidate(repo, approve=True, dry_run=True)
     assert result.published  # the lease held in rehearsal
     assert _remote_ref_oid(bare) == remote_before  # nothing transferred
+
+
+def test_rr16_24_interrupted_run_writes_a_state_file(py_repo_before_rebase,
+                                                     monkeypatch):
+    """RR16-24: an interrupt (KeyboardInterrupt/worker crash) skipped
+    the success-path state write — the finally salvage copied the
+    session bundle but session_state.json never existed, leaving an
+    UNPARSEABLE orphan directory (clean cannot attribute it; the
+    retained-candidate scan skips it). The salvage writes a fallback
+    state with outcome='interrupted' now."""
+    from capybase.orchestrator import Orchestrator
+
+    repo = py_repo_before_rebase["repo"]
+    merged = py_repo_before_rebase["merged_block"]
+    engine = ResolutionEngine(
+        _config(repo).model, client=CyclingClient([_payload(merged)]))
+
+    def _boom(self, *a, **k):
+        raise KeyboardInterrupt("simulated interrupt")
+
+    monkeypatch.setattr(Orchestrator, "rebase", _boom)
+    try:
+        run_candidate_rebase(
+            _config(repo), repo, "main", resolution_engine=engine)
+    except KeyboardInterrupt:
+        pass
+    # the retained candidates dir: every candidate dir carries a state
+    cand_root = Path(repo) / ".rebase-agent" / "candidates"
+    states = list(cand_root.glob("*/session_state.json"))
+    assert states, "the interrupted run left no parseable state file"
+    outcomes = [json.loads(p.read_text()).get("outcome") for p in states]
+    assert "interrupted" in outcomes
