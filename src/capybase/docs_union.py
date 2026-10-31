@@ -235,11 +235,52 @@ def propose_docs_union(
             # that is ambiguous in the replayed file (the `### Fixed`
             # subheading under two sections) is TRANSPARENT here — it
             # is this section's own furniture, not a boundary.
-            i2 = len(out_norm) - 1 - out_norm[::-1].index(anchor)
+            # RR16-22: the anchor's LAST occurrence in the output can
+            # be a years-old HISTORICAL section — a subheading like
+            # '### Bug Fixes' exists in every release, and the anchor
+            # (unique in the replayed file, whose copy sits in the new
+            # release) spliced into the OLDEST section at the bottom.
+            # Scope by the anchor's enclosing SECTION in the replayed
+            # file (nearest preceding heading): the anchor's first
+            # occurrence inside that section of the output; without the
+            # section header, the FIRST occurrence (changelogs run
+            # newest-first).
+            occ = [k for k, n in enumerate(out_norm) if n == anchor]
+            if len(occ) > 1:
+                section = next(
+                    (rep_norm[j]
+                     for j in range(run[0] - 1, -1, -1)
+                     if _MD_HEADING.match(rep_lines[j])), None)
+                if section and section in out_norm:
+                    s2 = out_norm.index(section)
+                    later = [k for k in occ if k > s2]
+                    if later:
+                        i2 = later[0]
+                    else:
+                        i2 = occ[0]
+                else:
+                    i2 = occ[0]
+            else:
+                i2 = occ[0]
             k = i2 + 1
+            # RR16-22: the extension must stop at the next SECTION
+            # boundary — a heading at or above the anchor's own level.
+            # The old base-membership stop never fired when the next
+            # section was NEW in both sides (not in base): the walk
+            # sailed through the entire historical section and the
+            # block appended at the file's bottom. Subheadings BELOW
+            # the anchor's level are the section's own furniture (the
+            # RR11-49 transparency law) and still walk through.
+            _anchor_lvl = (len(anchor) - len(anchor.lstrip("#"))
+                           if anchor.lstrip().startswith("#") else 99)
             while k < len(out_norm) and (
                     out_norm[k] not in base_set
                     or rep_norm_count.get(out_norm[k], 0) > 1):
+                if _MD_HEADING.match(out[k]):
+                    _lvl = (len(out_norm[k])
+                            - len(out_norm[k].lstrip("#")))
+                    if _lvl <= _anchor_lvl:
+                        break
                 k += 1
             # RR13-17: place-aware leading-blank trim — the join
             # point is out[k-1], not the array end (a block-leading

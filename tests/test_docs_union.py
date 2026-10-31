@@ -177,3 +177,27 @@ def test_rr14_19_reused_release_entries_ride_the_new_section():
     assert out.count("- Bug fixes and performance improvements.") == 2
     # controls: the both-sides-added heading stays deduplicated
     assert out.count("## [3.4]") == 1
+
+
+def test_rr16_22_section_boundary_stops_the_extension():
+    """RR16-22: the anchor extension stopped only on base-member
+    lines — when the NEXT section was new in both sides (not in
+    base), the walk sailed through the entire historical section and
+    the block appended at the file's bottom: a 2.0.0 '### Bug Fixes'
+    addition spliced into 1.0.0's section under '- ancient fix'
+    (probe pre-fix). The extension stops at a heading at or above the
+    anchor's own level now; subheadings below it remain transparent
+    (the RR11-49 furniture law). LEG 1 (the double-claimed blank) was
+    ALREADY FIXED by RR13-17 — its pin documents the exact disease."""
+    from capybase.docs_union import propose_docs_union as P
+
+    base = "# Changelog\n\n## 2.0.0\n### Bug Fixes\n"
+    cur = ("# Changelog\n\n## 2.0.0\n### Bug Fixes\n- cur fix\n\n"
+           "## 1.0.0\n### Bug Fixes\n- ancient fix\n")
+    rep = ("# Changelog\n\n## 2.0.0\n### Bug Fixes\n- new fix\n\n"
+           "## 1.0.0\n### Bug Fixes\n- ancient fix\n")
+    out = P("CHANGELOG.md", base, cur, rep).text
+    assert out.index("- new fix") < out.index("## 1.0.0")
+    assert out.index("- cur fix") < out.index("- new fix")
+    # and the historical section is untouched
+    assert out.index("- ancient fix") > out.index("## 1.0.0")
