@@ -113,14 +113,21 @@ def select_origin(plan, records, escalation_position: int,
             refused.append((rec, "not an earlier replay item"))
             continue
         if rec.replay_item not in eligible:
-            if barrier_pos is not None and rpos < barrier_pos:
+            # RR17-52: a record AT the barrier is excluded BY the
+            # barrier (the walk stops before appending it) — its
+            # honest reason names the barrier, not the depth cap it
+            # never hit; and the depth-cap parenthetical renders
+            # only when the walk actually stopped by the cap
+            if barrier_pos is not None and rpos <= barrier_pos:
                 refused.append((rec, "beyond the first speculation "
                                       "barrier"))
             else:
+                cap = (f" (depth cap {MAX_DEPTH})"
+                       if stopped_by == "depth_cap" else "")
                 refused.append(
                     (rec, f"outside the eligible suffix — the "
                           f"operational walk stopped by "
-                          f"{stopped_by} (depth cap {MAX_DEPTH})"))
+                          f"{stopped_by}{cap}"))
             continue
         if rec.level == NO_KNOWN:
             skipped.append((rec, "NO_KNOWN — examined, no path"))

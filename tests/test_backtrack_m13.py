@@ -242,3 +242,32 @@ def test_the_stored_alternative_preference_and_cost(tmp_path):
     sel_far = select_origin(plan, [rec_c1], esc,
                             choice_points=store.points())
     assert sel_far.on_demand is False          # C1's stored alt
+
+
+def test_rr17_52_the_barrier_commit_refusal_names_the_barrier():
+    """RR17-52 (fails pre-fix): a record AT the barrier commit fell
+    to the generic else — 'stopped by barrier (depth cap N)' — a
+    reason that names the cap the walk never hit (the operator
+    raises the cap, nothing changes); and the depth-cap
+    parenthetical rendered for EVERY stop reason. A record at or
+    beyond the barrier now names the barrier; the cap parenthetical
+    renders only when the walk actually stopped by the cap."""
+    from types import SimpleNamespace as NS
+    from capybase.backtrack import select_origin
+    commits = [NS(sha=f"c{i}") for i in range(8)]
+    plan = NS(commits=commits)
+
+    def rec(item):
+        return NS(replay_item=item, level="PLAUSIBLE_INTERACTION",
+                  rank_key=0)
+
+    # at the barrier: the barrier reason, no depth-cap noise
+    sel = select_origin(plan, [rec("c2")], 5, barriers=("c2",))
+    assert sel.refused[0][1] == "beyond the first speculation barrier"
+
+    # and the cap parenthetical still renders when the walk REALLY
+    # stopped by the cap: escalation 7 walks c6..c2 (MAX_DEPTH 5),
+    # c1 is outside the suffix
+    sel2 = select_origin(plan, [rec("c1")], 7)
+    assert "depth cap" in sel2.refused[0][1]
+    assert "barrier" not in sel2.refused[0][1]
