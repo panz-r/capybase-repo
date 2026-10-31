@@ -280,7 +280,11 @@ def materialize(
         # PRECONDITION CONSISTENCY: re-verify every APPLY's preimage
         # against the CURRENT target lines (never trust a stale plan)
         for ch in changes:
-            lo = ch.target_span.start - 1
+            # RR18-60: start 0 must not wrap — a negative slice bound
+            # reads from the file's END (the empty-preimage insertion
+            # then passed the bogus check and the forward walk
+            # DUPLICATED the whole file: probe 'l1\nl2\nhdr\nl1\nl2\nl3\n')
+            lo = max(0, ch.target_span.start - 1)
             hi = max(lo, ch.target_span.end)
             if target_lines[lo:hi] != list(ch.preimage):
                 return None
@@ -304,7 +308,7 @@ def materialize(
         out: list[str] = []
         prev = 0
         for ch in ordered:
-            s0 = ch.target_span.start - 1
+            s0 = max(0, ch.target_span.start - 1)
             e0 = max(s0, ch.target_span.end)
             out.extend(target_lines[prev:s0])
             out.extend(ch.postimage)

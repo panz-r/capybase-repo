@@ -295,3 +295,45 @@ def test_rr16_36_generic_stems_carry_no_rename_mention(tmp_path):
     mentions = [e for edge in plan2.dependencies.values()
                 for e in edge.evidence if "rename-mention" in e]
     assert any("payment_gateway" in e for e in mentions), mentions
+
+
+def test_rr18_60_start_zero_span_never_wraps():
+    """RR18-60 (fails pre-fix): target_span.start == 0 made
+    lo = start - 1 = -1, and the negative slice read from the
+    file's END — the empty-preimage boundary insertion then PASSED
+    the bogus precondition (both slices empty) and the forward
+    walk's s0 = -1 duplicated the whole file: probe pre-fix
+    Span(0,0) insertion of 'hdr' into l1/l2/l3 produced
+    'l1\\nl2\\nhdr\\nl1\\nl2\\nl3\\n' — silent corruption, not even
+    the clean rejection the report expected. The clamp makes start
+    0 behave exactly like the canonical Span(1, 0) top insertion."""
+    import hashlib
+
+    from capybase.patch_map.eligibility import (
+        Eligibility, EligibilityKind, EligibilityReason)
+    from capybase.patch_map.transport import (
+        FilePlan, PlannedChange, TransportPlan, TransportVerdict,
+        materialize)
+    from capybase.patch_map.types import Span
+
+    h = (lambda lines:
+         hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16])
+
+    def mk(span):
+        return PlannedChange(
+            change_id="c1", source_path="f.py", target_span=span,
+            operation="INSERT",
+            eligibility=Eligibility(
+                EligibilityKind.APPLY,
+                EligibilityReason.TARGET_MATCHES_PREIMAGE),
+            preimage=(), postimage=("hdr",),
+            preimage_hash=h([]), postimage_hash=h(["hdr"]))
+
+    t = "l1\nl2\nl3\n"
+    plan = TransportPlan(
+        commit="c", target="t",
+        files=(FilePlan(path="f.py", changes=(mk(Span(0, 0)),),
+                        applies=1, satisfied=0),),
+        verdict=TransportVerdict.TRANSPORTABLE)
+    out = materialize(plan, {"f.py": t}, {"f.py": t.encode()})
+    assert out == {"f.py": "hdr\nl1\nl2\nl3\n"}, out
