@@ -93,14 +93,19 @@ class CostLedger:
         self._journal = journal
         self.records: list[CostRecord] = []
 
-    def charge(self, record: CostRecord, *, step: int = 0) -> None:
+    def charge(self, record: CostRecord, *, step: int | None = None) -> None:
         if not isinstance(record, CostRecord):
             raise ValueError(
                 "the ledger charges CostRecords, got "
                 f"{type(record).__name__}")
         self.records.append(record)
+        # RR17-27: step 0 is a REAL step (the orchestrator's counter
+        # starts at 0; every sibling emit in that step carries
+        # step_index=0) — `step or None` coerced the first step's
+        # charges to None, leaving step-0 cost events invisible to
+        # step-grouped folds. Only an ABSENT step is unattributed.
         self._journal.emit(COST_EVENT, record.to_dict(),
-                           step_index=step or None)
+                           step_index=step)
 
     # -- the views (the consult and the report read these) --
     def total_wall_ms(self) -> int:
@@ -266,13 +271,31 @@ def fold_costs(roots) -> dict:
         if (root / "journal.jsonl").is_file():
             candidates = [root / "journal.jsonl"]
         else:
+            def _safe_mtime(p: Path) -> float:
+                # RR17-28: a journal can vanish between glob and
+                # sort (a scratch sweep racing the fold) — the sort
+                # key must not crash the fold (the reader's own
+                # contract: never a crash); a vanished file sorts
+                # oldest and the is_file() gate below drops it.
+                try:
+                    return p.stat().st_mtime
+                except OSError:
+                    return 0.0
             candidates = sorted(
                 root.glob("**/journal.jsonl"),
-                key=lambda p: p.stat().st_mtime, reverse=True)
+                key=_safe_mtime, reverse=True)
         for journal in candidates:
             if not journal.is_file():
                 continue          # a non-file journal isn't one
-            session_dir = journal.parent
+            try:
+                # RR17-28: dedup on the CANONICAL directory — the
+                # same session reached through a symlink alias or a
+                # '..'-spelled root is ONE session, not three (the
+                # raw relative spellings over-counted it in the
+                # overall totals).
+                session_dir = journal.parent.resolve()
+            except OSError:
+                continue
             if session_dir in seen:
                 continue
             seen.add(session_dir)

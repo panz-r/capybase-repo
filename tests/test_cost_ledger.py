@@ -356,3 +356,67 @@ def test_rr16_50_many_samples_charge_once_per_request():
         [], model="m", temperature=0.0, max_tokens=10,
         json_mode=False)
     assert ledger3.records[0].tokens == 55
+
+
+def test_rr17_27_step_zero_is_a_real_step_index():
+    """RR17-27 (fails pre-fix): the orchestrator's step counter
+    starts at 0, and `step or None` coerced the first step's charge
+    to step_index=None — while every sibling emit in the same step
+    carried 0 — so step-grouped folds missed all step-0 cost events.
+    Step 0 now emits 0; an ABSENT step (the model wrapper's charges,
+    which have no step bookkeeping) stays None."""
+    j = _Journal()
+    led = CostLedger(j)
+    led.charge(CostRecord(mechanism="semantic_probe", wall_ms=10,
+                          process_launches=4), step=0)
+    led.charge(CostRecord(mechanism="model", wall_ms=120,
+                          model_calls=1, tokens=10))
+    assert j.events[0][2].get("step_index") == 0   # pre-fix: None
+    assert j.events[1][2].get("step_index") is None  # absent, not 0
+
+
+def test_rr17_28_the_fold_survives_a_vanishing_journal(tmp_path):
+    """RR17-28 leg 1 (fails pre-fix): a journal deleted between glob
+    and sort (a scratch sweep racing the fold) crashed the whole fold
+    with FileNotFoundError from the sort key — against the reader's
+    own contract ('never a crash'). The vanished file now sorts
+    oldest and the is_file() gate drops it; the surviving sessions
+    still fold."""
+    from unittest.mock import patch
+    tmp = tmp_path / "rr1728a"
+    live = tmp / "a" / "s1"
+    _write_journal(live / "journal.jsonl",
+                   [{"mechanism": "model", "wall_ms": 10}])
+    doomed = tmp / "b" / "s2"; doomed.mkdir(parents=True)
+    (doomed / "journal.jsonl").write_text("{}\n")
+
+    real_glob = Path.glob
+
+    def rigged(self, pattern):
+        if pattern.endswith("journal.jsonl"):
+            (doomed / "journal.jsonl").unlink()
+            return iter([doomed / "journal.jsonl",
+                         live / "journal.jsonl"])
+        return real_glob(self, pattern)
+
+    with patch.object(Path, "glob", rigged):
+        out = fold_costs([tmp])
+    assert out["overall"]["records"] == 1
+    assert out["overall"]["wall_ms"] == 10
+
+
+def test_rr17_28_alias_spellings_are_one_session(tmp_path):
+    """RR17-28 leg 2 (fails pre-fix): the same session journal
+    reached through a symlink alias and a '..'-spelled root was
+    TRIPLE-counted in the overall totals (records 3, wall 30 for one
+    10ms record) — the seen-set held raw relative spellings. Dedup
+    is now on the resolved directory: one session, one count."""
+    tmp = tmp_path / "rr1728b"
+    sub = tmp / "sub" / "s1"
+    _write_journal(sub / "journal.jsonl",
+                   [{"mechanism": "model", "wall_ms": 10}])
+    (tmp / "sublink").symlink_to(tmp / "sub")
+    out = fold_costs([tmp / "sub", tmp / "sublink",
+                      tmp / "./sub/../sub"])
+    assert out["overall"]["records"] == 1        # pre-fix: 3
+    assert out["overall"]["wall_ms"] == 10       # pre-fix: 30
