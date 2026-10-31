@@ -49,8 +49,12 @@ from capybase.replay_plan import (
     ReplayOperation,
 )
 
+# RR18-27: visibility/concurrency modifiers (pub, pub(crate),
+# export, export default, async) may precede the keyword in any
+# combination, and Go func / Rust enum / trait are definitions too.
 _DEFINE_RE = re.compile(
-    r"^\s*(?:def|fn|function|class|struct)\s+([A-Za-z_]\w*)")
+    r"^\s*(?:pub(?:\([^)]+\))?\s+|export(?:\s+default)?\s+|async\s+)*"
+    r"(?:def|fn|func|function|class|struct|enum|trait)\s+([A-Za-z_]\w*)")
 
 
 @dataclass(frozen=True)

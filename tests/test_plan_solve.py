@@ -234,3 +234,53 @@ def test_rr16_41_duplicate_definitions_scope_to_one_file():
     assert r2.verdict == "infeasible"
     assert any("decl_def_compatibility" in r
                for rs in r2.pruned.values() for r in rs)
+
+
+def test_rr18_27_modifiers_and_go_keywords_define():
+    """RR18-27 (fails pre-fix): _DEFINE_RE required the bare keyword
+    at line start, so async def / pub fn / pub(crate) fn / export
+    function / export class / Go func / enum / trait declarations
+    all produced defines=() — and constraint 5 (no duplicate
+    definitions) was silently bypassed for exactly the modern
+    declaration shapes."""
+    from capybase.plan_solve import _DEFINE_RE
+    assert _DEFINE_RE.match("async def handle_event(e):").group(1) \
+        == "handle_event"
+    assert _DEFINE_RE.match("pub async fn handle_event() {").group(1) \
+        == "handle_event"
+    assert _DEFINE_RE.match("pub(crate) fn helper()").group(1) \
+        == "helper"
+    assert _DEFINE_RE.match(
+        "export default function fetchUser() {").group(1) \
+        == "fetchUser"
+    assert _DEFINE_RE.match("export class User {").group(1) == "User"
+    assert _DEFINE_RE.match("func fetchUser() {").group(1) \
+        == "fetchUser"
+    assert _DEFINE_RE.match("enum Color {").group(1) == "Color"
+    assert _DEFINE_RE.match("trait Sink {").group(1) == "Sink"
+    # prefix-lookalike identifiers must NOT define
+    for neg in ("deferred = 1", "funcy = 1", "exports data",
+                "default = 0"):
+        assert not _DEFINE_RE.match(neg), neg
+
+
+def test_rr18_27_duplicate_async_defs_now_conflict():
+    """The solver-level victim: pre-fix, two ops both defining
+    `async def handle_event` in the same file were jointly chosen
+    (defines empty on both sides, constraint 5 a no-op). Post-fix
+    the pair prunes and NO solution carries both operations."""
+    a = PlanCandidate.from_operation(
+        _op("O1", ["async def handle_event(e):", "    return 1"]),
+        UNIVERSE)
+    b = PlanCandidate.from_operation(
+        _op("O2", ["async def handle_event(e):", "    return 2"],
+            span=(9, 9)), UNIVERSE)
+    report = solve_commit([
+        ("O1", [a, _residual("O1")]),
+        ("O2", [b, _residual("O2")])])
+    assert any("decl_def_compatibility" in r
+               for rs in report.pruned.values() for r in rs)
+    for sol in report.solutions:
+        chosen = [sol[o].operation for o in ("O1", "O2")]
+        assert sum(c is not None for c in chosen) <= 1, \
+            "duplicate-definition pair jointly chosen"
