@@ -77,6 +77,15 @@ def scheduler_advisory(forecast_label: str, sibling_tier: str,
     and never a silent LOW."""
     label = forecast_label if forecast_label in (
         LOW, MEDIUM, HIGH, UNKNOWN) else UNKNOWN
+    # RR18-62's sibling guard, RR18-63: `remaining` arrives from
+    # loosely-typed recovery payloads (metadata.get('remaining') on
+    # an uncalculated count) — None/untypeable crashed the <=
+    # comparison straight through the 'never a crash' contract.
+    # Normalize to 0 (the structural empty; the caller who cares
+    # computes the real count).
+    if not isinstance(remaining, (int, float)) \
+            or isinstance(remaining, bool) or remaining is None:
+        remaining = 0
     tier = sibling_tier or ""
     reserve = RESERVE_NONE
     prefetch = False

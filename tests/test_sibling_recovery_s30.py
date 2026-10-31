@@ -1493,3 +1493,21 @@ def test_the_reconciliation_names_mechanics_failure_and_selfheals(
                          resolution_engine=None)
     ev3 = _events(orch3, "series_adoption_reconciled")
     assert ev3 and ev3[-1]["state"] == "clean"
+
+
+def test_rr18_63_none_remaining_never_crashes():
+    """RR18-63 (fails pre-fix): `remaining` had no type guard while
+    the two label parameters do — a loosely-typed recovery payload
+    (metadata.get('remaining') on an uncalculated count, None)
+    hit `None <= 0` and raised TypeError straight through the
+    function's own 'never a crash and never a silent LOW'
+    contract (probe pre-fix verbatim)."""
+    from capybase.scheduler_advisory import scheduler_advisory
+
+    a = scheduler_advisory("whatever", "exact_shape", None)
+    assert a.remaining == 0
+    assert a.note == "nothing remains — the structural empty"
+    assert a.budget_reservation == "none"   # the structural empty
+    # a well-typed count is unchanged
+    b = scheduler_advisory("whatever", "exact_shape", 7)
+    assert b.remaining == 7
