@@ -252,3 +252,42 @@ def test_doc_signature_skipped_for_rust():
     ])
     failures = verify_comment_plan(plan, frontier, resolved, "rust")
     assert all(f.kind != DOC_SIGNATURE_MISMATCH for f in failures), failures
+
+
+def test_rr17_47_indented_numpy_docstrings_parse():
+    """RR17-47 (fails pre-fix): the NumPy section scan demanded
+    col-0 headers, but every method docstring is indented — and the
+    module's own detection regex (the gate that routes text INTO
+    this parser) accepts indented headers via its same-indent
+    backreference, so indented docstrings were detected as NumPy
+    and then parsed as NOTHING (params/returns/raises all empty).
+    A header is now valid at any indent, its underline carrying the
+    SAME indent (the detector's own law, which also keeps
+    body-internal dashed lines at a DIFFERENT indent from pairing
+    as phantom headers)."""
+    from capybase.adapters.docstring_parser import parse_docstring_params
+    doc = (
+        "Execute a task.\n"
+        "\n"
+        "    Parameters\n"
+        "    ----------\n"
+        "    alpha : float\n"
+        "        Learning rate.\n"
+        "\n"
+        "    Returns\n"
+        "    -------\n"
+        "    out : int\n"
+        "        The count.\n")
+    info = parse_docstring_params(doc, "python")
+    assert info.params == {"alpha"}          # pre-fix: set()
+    assert info.returns is True              # pre-fix: False
+    # the col-0 shape and the entry-point routing ride unchanged
+    flat = ("Parameters\n----------\nalpha : float\n"
+            "    Learning rate.\n")
+    assert parse_docstring_params(flat, "python").params == {"alpha"}
+    # indent-equality: a dashed line at a DIFFERENT indent than the
+    # line above it is not a header (no phantom section truncation)
+    tricky = ("Parameters\n----------\nx : int\n    desc\n"
+              "  --\nmore : int\n    desc\n")
+    info2 = parse_docstring_params(tricky, "python")
+    assert info2.params == {"x", "more"}

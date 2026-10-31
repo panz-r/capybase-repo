@@ -282,10 +282,19 @@ def _parse_numpy_sections(text: str, info: DocstringInfo) -> None:
     for i in range(len(lines) - 1):
         header = lines[i].strip()
         underline = lines[i + 1].strip()
+        # RR17-47: a header is valid at ANY indent — every method
+        # docstring is indented — as long as its underline carries
+        # the SAME indent (the detection regex's own \1 backreference
+        # law; the old col-0 gate contradicted the detector that
+        # gated this function's entry, so indented docstrings were
+        # detected as NumPy and then parsed as nothing).
+        h_ind = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+        u_ind = lines[i + 1][:len(lines[i + 1])
+                             - len(lines[i + 1].lstrip())]
         if (header and underline
                 and set(underline) <= {"-", "="}
                 and len(underline) >= 2
-                and not lines[i].startswith(" ")):  # header at col 0
+                and h_ind == u_ind):
             header_positions.append((i, header))
     # For each header, the body is from i+2 until the next header (or EOF).
     for idx, (pos, header) in enumerate(header_positions):
