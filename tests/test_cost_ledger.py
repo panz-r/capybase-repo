@@ -292,3 +292,67 @@ def test_the_cli_dispatch(tmp_path, capsys):
     assert '"wall_ms": 10' in out
     assert '"model"' in out
     assert "unreadable rows: 0" in out
+
+
+def test_rr16_50_many_samples_charge_once_per_request():
+    """RR16-50: the API's usage dict is REQUEST-scoped — prompt and
+    completion tokens are the TOTALS for the whole n-sample request —
+    and _read_many copies them onto every response; _charge summed
+    them per response, charging the request N-fold (probe pre-fix:
+    5 x (4000+1000) = 25000 charged for one 5000-token request) and
+    tripping budgets at a fifth of the true spend. Raw identity is
+    the request proxy: shared raw charged once; distinct raws
+    (distinct requests) each charged; a rawless response charges as
+    its own."""
+    from types import SimpleNamespace as NS
+    from capybase.cost_ledger import BudgetedClient, CostLedger
+
+    class J:
+        def emit(self, *a, **k):
+            pass
+
+    raw = {"usage": {"prompt_tokens": 4000, "completion_tokens": 1000}}
+    resps = [NS(text=f"t{i}", raw=raw, usage_prompt_tokens=4000,
+                usage_completion_tokens=1000, latency_ms=10)
+             for i in range(5)]
+
+    class Inner:
+        def complete_many(self, *a, **k):
+            return resps
+
+    ledger = CostLedger(J())
+    BudgetedClient(Inner(), ledger).complete_many(
+        [], model="m", temperature=0.0, max_tokens=10,
+        json_mode=False, n=5)
+    assert ledger.records[0].tokens == 5000   # pre-fix: 25000
+    assert ledger.records[0].model_calls == 5
+
+    # distinct raws = distinct requests: each charged its own usage
+    r1, r2 = {"u": 1}, {"u": 2}
+    resps2 = [NS(text="a", raw=r1, usage_prompt_tokens=100,
+                 usage_completion_tokens=10, latency_ms=5),
+              NS(text="b", raw=r2, usage_prompt_tokens=200,
+                 usage_completion_tokens=20, latency_ms=5)]
+
+    class Inner2:
+        def complete_many(self, *a, **k):
+            return resps2
+
+    ledger2 = CostLedger(J())
+    BudgetedClient(Inner2(), ledger2).complete_many(
+        [], model="m", temperature=0.0, max_tokens=10,
+        json_mode=False, n=2)
+    assert ledger2.records[0].tokens == 330
+
+    # the single-response path is unchanged
+    class Inner3:
+        def complete(self, *a, **k):
+            return NS(text="x", raw={"u": 3},
+                      usage_prompt_tokens=50,
+                      usage_completion_tokens=5, latency_ms=3)
+
+    ledger3 = CostLedger(J())
+    BudgetedClient(Inner3(), ledger3).complete(
+        [], model="m", temperature=0.0, max_tokens=10,
+        json_mode=False)
+    assert ledger3.records[0].tokens == 55

@@ -194,8 +194,25 @@ class BudgetedClient:
         self._ledger = ledger
 
     def _charge(self, responses, wall_ms: int, calls: int) -> None:
+        # RR16-50: charge once per underlying REQUEST. complete_many's
+        # responses share ONE raw payload (the API's usage dict is
+        # request-scoped: prompt_tokens and completion_tokens are the
+        # TOTALS for the whole n-sample request), and each response
+        # carries those totals — summing them charged the request
+        # N-fold (5 samples x (P+C) for one P+C request), tripping
+        # budgets at a fifth of the true spend. Raw identity is the
+        # request proxy: shared raw = one request's totals (charged
+        # once); distinct raws = distinct requests (each charged) —
+        # correct in both adapter worlds; a rawless response charges
+        # as its own.
         tokens = 0
+        seen_raw: set[int] = set()
         for resp in responses:
+            raw = getattr(resp, "raw", None)
+            if raw is not None:
+                if id(raw) in seen_raw:
+                    continue
+                seen_raw.add(id(raw))
             p = getattr(resp, "usage_prompt_tokens", None)
             c = getattr(resp, "usage_completion_tokens", None)
             tokens += (p or 0) + (c or 0)
