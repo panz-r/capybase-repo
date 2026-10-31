@@ -321,6 +321,14 @@ def select(
             )
         )
     winner_cluster = tied[0]
+    # RR16-49: the report's cluster ORDER follows the tie-break — the
+    # winner first, then the rest in size order. The old packaging
+    # kept the pre-tie-break clusters_ (insertion order for equal
+    # sizes), so rank_by_consensus's cluster walk emitted the LOSER's
+    # members first and every candidates[0] consumer executed the
+    # tie-break loser while report.winner named the winner.
+    reordered_clusters = [winner_cluster] + [
+        c for c in clusters_ if c is not winner_cluster]
     agreement = winner_cluster.size / n
     # Normalized Shannon entropy over cluster sizes: 0 = all samples agree
     # (one cluster), 1 = maximally split (every sample different). High entropy
@@ -332,7 +340,7 @@ def select(
     entropy = _entropy([c.size for c in original_clusters], n)
     return ConsensusReport(
         winner=winner_cluster.representative,
-        clusters=clusters_,
+        clusters=reordered_clusters,
         n_samples=n,
         agreement_score=agreement,
         cluster_count=len(clusters_),
@@ -542,6 +550,12 @@ def rank_by_consensus(
         return list(candidates), report
     ordered: list[CandidateResolution] = []
     seen: set[str] = set()
+    # RR16-49: the contract stated locally — ordered[0] IS the
+    # winner, immune to any future cluster-ordering drift (the
+    # cluster walk below then carries the rest, deduped by seen).
+    if report.winner is not None:
+        ordered.append(report.winner)
+        seen.add(report.winner.candidate_id)
     for cl in report.clusters:
         for m in cl.members:
             if m.candidate_id not in seen:

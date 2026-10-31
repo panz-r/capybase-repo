@@ -737,3 +737,31 @@ def test_the_dead_agreement_property_is_gone():
     metric."""
     from capybase.consensus import Cluster
     assert not hasattr(Cluster, "agreement")
+
+
+def test_rr16_49_the_tie_break_winner_orders_first():
+    """RR16-49: select() sorted only the `tied` slice — the packaged
+    report.clusters kept the pre-tie-break order (insertion order for
+    equal sizes), so rank_by_consensus's cluster walk emitted the
+    LOSER's members first and every candidates[0] consumer (the
+    orchestrator's _resolve_unit) executed the tie-break loser while
+    report.winner named the winner (probe pre-fix: winner 'c',
+    ordered[0] 'a'). The report's cluster order follows the
+    tie-break now, AND the rank contract is stated locally:
+    ordered[0] IS report.winner."""
+    cands = [
+        _cand("a", "return a;", conf=0.1),
+        _cand("b", "return a;", conf=0.1),
+        _cand("c", "return b;", conf=0.9),
+        _cand("d", "return b;", conf=0.9),
+    ]
+    ordered, report = rank_by_consensus(cands, "rust")
+    # the tie broke on confidence: c's cluster wins
+    assert report.winner.candidate_id == "c"
+    assert ordered[0].candidate_id == "c"      # fails pre-fix ('a')
+    # the winner's cluster rides first, everyone present exactly once
+    assert [c.candidate_id for c in ordered][:2] == ["c", "d"]
+    assert sorted(c.candidate_id for c in ordered) == list("abcd")
+    # the report's cluster order follows the tie-break too
+    assert report.clusters[0] is not None
+    assert report.clusters[0].members[0].candidate_id == "c"
