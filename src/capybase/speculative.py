@@ -88,9 +88,12 @@ class SpeculativeForwardReplay:
                 outcome=NO_DISTINCT_ALTERNATIVE,
                 note=("two plans converged on one tree — already "
                       "visited; discard the origin, move on"))
-        visited.add(alternative_tree)   # candidate-tree novelty
-        #                                   # joins the visited state
-        # THE ACCEPTANCE FLOOR (M13-9's law composing)
+        # THE ACCEPTANCE FLOOR (M13-9's law composing) — checked
+        # BEFORE the tree joins the visited set (RR17-59): the floor
+        # is a property of the ALTERNATIVE REALIZATION, not of the
+        # tree — a refused branch never replayed, so its tree must
+        # not block a later sufficient-floor alternative converging
+        # on the same tree
         if acceptance_floor is not None:
             if alternative_floor is None or \
                     alternative_floor < acceptance_floor:
@@ -100,6 +103,10 @@ class SpeculativeForwardReplay:
                     note=("the alternative does not meet the "
                           "acceptance floor of the originally "
                           "accepted realization"))
+        visited.add(alternative_tree)   # candidate-tree novelty
+        #                                   # joins the visited state
+        #                                   # only once the branch
+        #                                   # actually replays
         # THE SUFFIX REPLAY — original order, explicit mode
         outcomes = self._mode.replay_segment(
             plan, origin_position, escalation_position)

@@ -220,3 +220,39 @@ def test_a_misbehaving_mode_cannot_sail_an_invalid_middle_through(
                         original_tree="T_A")
     assert branch.outcome == SPECULATIVE_ESCALATION
     assert "mid-flight" in branch.note
+
+
+def test_rr17_59_a_refused_tree_does_not_poison_the_visited_set(
+        tmp_path):
+    """RR17-59 (fails pre-fix): the tree joined the visited set
+    BEFORE the floor check — a floor-refused branch (which never
+    replayed) left its tree visited, and a LATER alternative
+    converging on the same tree with a SUFFICIENT floor was
+    discarded as NO_DISTINCT_ALTERNATIVE ('already visited'): a
+    rescuable escalation stayed escalated. The floor is a property
+    of the alternative realization, not of the tree; novelty joins
+    the visited state only once a branch actually replays."""
+    plan = _plan4(tmp_path)
+    replay = SpeculativeForwardReplay(_mode(lambda p: "valid:x"))
+    visited = set()
+    # alternative A: floor 0.4 < 0.8 — refused, never replayed
+    refused = replay.run(plan, 0, 3, alternative_tree="T_B",
+                         original_tree="T_A",
+                         alternative_floor=0.4,
+                         acceptance_floor=0.8,
+                         visited_trees=visited)
+    assert refused.outcome == FLOOR_REFUSED
+    assert "T_B" not in visited       # pre-fix: poisoned here
+    # alternative B: SAME tree, sufficient floor — must replay
+    rescued = replay.run(plan, 0, 3, alternative_tree="T_B",
+                         original_tree="T_A",
+                         alternative_floor=0.9,
+                         acceptance_floor=0.8,
+                         visited_trees=visited)
+    assert rescued.outcome == BRANCH_PASSED    # pre-fix: NO_DISTINCT
+    assert "T_B" in visited                    # NOW it is visited
+    # and a third arrival at T_B is still novelty-refused
+    again = replay.run(plan, 0, 3, alternative_tree="T_B",
+                       original_tree="T_A",
+                       visited_trees=visited)
+    assert again.outcome == NO_DISTINCT_ALTERNATIVE
