@@ -175,35 +175,29 @@ def _classify_nontrivial(
       definition-touching conflict) is a supplementary strong signal that can
       help promote to hard.
     """
-    # Hard signals (accumulate reasons; any one can promote to hard).
-    hard = False
+    # Hard signals (accumulate reasons; the promotion itself is the
+    # strong-count test below — RR17-50 removed the dead `hard` flag
+    # that shadowed it in seven assignments, never read)
     if size >= _HARD_HUNK_LINES:
         reasons.append(f"hunk is large ({size} lines)")
-        hard = True
     if touches_def:
         reasons.append("touches a function/class definition")
-        hard = True
     if same_symbol_overlap:
         reasons.append("both sides edit the same identifier")
-        hard = True
     if same_line_overlap:
         reasons.append("both sides changed the same base line(s)")
-        hard = True
     if severity == "high":
         reasons.append("graded high-severity")
-        hard = True
     # A modify/delete with a *modified* keeper is a real judgment; a delete vs
     # an unchanged keeper is auto-accepted by the structural rule (trivial).
     if modify_delete and merge_kind == "modify_delete":
         reasons.append("modify/delete with a modified keeper (keep-vs-delete judgment)")
-        hard = True
     # Heavy multi-entity body/signature modify on a definition-touching conflict
     # (ConGra §3.3): the more existing entities both sides restructure, the more
     # likely a small model drops or duplicates one. Counts as a strong signal.
     heavy_modify = touches_def and ops_modified >= _HEAVY_MODIFY_ENTITIES
     if heavy_modify:
         reasons.append(f"heavy multi-entity modify ({ops_modified} entities changed)")
-        hard = True
 
     # Promote to hard only when multiple strong signals coincide (a single
     # large-but-disjoint hunk is medium, not hard). The structural resolver's
@@ -234,7 +228,10 @@ def _classify_nontrivial(
             return "easy"
         return "medium"
     if size >= _MEDIUM_HUNK_LINES:
-        reasons.append(f"hunk is moderate ({size} lines)")
+        # RR17-50: a hunk already named LARGE above must not also be
+        # named moderate — the journal showed both for one hunk
+        if size < _HARD_HUNK_LINES:
+            reasons.append(f"hunk is moderate ({size} lines)")
         if _is_pure_rename(ops_renamed, ops_modified):
             reasons.append("pure-rename signature (refactoring-aware rule may resolve)")
             return "easy"

@@ -251,3 +251,30 @@ def test_zero_ops_degrades_silently():
     assert c.band in ("easy", "medium")
     assert not any("pure-rename" in r for r in c.reasons)
     assert not any("heavy" in r for r in c.reasons)
+
+
+def test_rr17_50_a_large_hunk_is_not_also_moderate():
+    """RR17-50 (fails pre-fix): a lone large hunk (size >= 40, no
+    other signal) carried BOTH reasons — 'hunk is large (50 lines)'
+    from the hard-signal block and 'hunk is moderate (50 lines)'
+    from the medium fall-through — a contradictory audit trail for
+    the journal and escalation bundle (and the dead `hard` flag
+    shadowed the real strong>=2 promotion in seven assignments)."""
+    u = _unit("a = 1\n", "a = 2\n", "a = 3\n")
+    u.structural_metadata = {"conflict_features": {
+        "hunk_size": 50, "touches_definition": False,
+        "same_line_overlap": False, "same_symbol_overlap": False,
+        "severity": "medium", "merge_kind": "both_modify",
+        "modify_delete": False, "ops_renamed": 0, "ops_modified": 0}}
+    c = classify(u)
+    assert c.band == "medium"
+    assert c.reasons == ["hunk is large (50 lines)"]  # pre: both
+    # a moderate hunk still names itself moderate
+    u2 = _unit("a = 1\n", "a = 2\n", "a = 3\n")
+    u2.structural_metadata = {"conflict_features": {
+        "hunk_size": 20, "touches_definition": False,
+        "same_line_overlap": False, "same_symbol_overlap": False,
+        "severity": "medium", "merge_kind": "both_modify",
+        "modify_delete": False, "ops_renamed": 0, "ops_modified": 0}}
+    c2 = classify(u2)
+    assert "hunk is moderate (20 lines)" in c2.reasons
