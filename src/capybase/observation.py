@@ -192,7 +192,29 @@ def _param_count(text: str) -> int | None:
                 inner = text[start + 1:i].strip()
                 if not inner:
                     return 0
-                return 1 + inner.count(",") if seen_char or "," in inner else 1
+                # RR18-05: count TOP-LEVEL commas only — nested
+                # calls, tuple/array literals, and defaulted tuples
+                # (bar(1, 2), (1, 2), x=(1, 2)) each added phantom
+                # parameters and masked the arity drift the probe
+                # exists to detect. Brackets only: '<' stays OUT of
+                # the depth set (a comparison arg 'a < b' would open
+                # a phantom depth and drop its OWN top-level commas
+                # — generic angle brackets are the documented
+                # residual, same class as the RR17-63 stance). A
+                # single trailing comma (python legal) is not a
+                # separator.
+                d = 0
+                commas = 0
+                for c in inner:
+                    if c in "([{":
+                        d += 1
+                    elif c in ")]}" and d:
+                        d -= 1
+                    elif c == "," and d == 0:
+                        commas += 1
+                if inner.endswith(","):
+                    commas = max(0, commas - 1)
+                return 1 + commas
         elif depth >= 1:
             if not ch.isspace():
                 seen_char = True

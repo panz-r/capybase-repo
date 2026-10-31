@@ -313,3 +313,21 @@ def test_positive_evidence_contradicts_deleted_never_upgrades_it(tmp_path):
     by_pred = {h.claims[0].claim.predicate: h for h in g.hypotheses}
     assert by_pred["DELETED"].status == "REFUTED"
     assert by_pred["MOVED_TO"].status == STATUS_CONFIRMED
+
+
+def test_rr18_05_param_count_is_top_level_only():
+    """RR18-05 (fails pre-fix): _param_count counted EVERY comma in
+    the group — nested calls, tuple literals, and defaulted tuples
+    each added phantom parameters, so a surviving old call
+    foo(bar(1, 2)) read arity 2 and 'matched' a def foo(a, b),
+    masking exactly the arity drift the probe exists to detect.
+    Top-level commas only (brackets nest; '<' deliberately stays
+    out — a comparison arg would drop its own separators); a
+    python trailing comma is not a separator."""
+    from capybase.observation import _param_count
+    assert _param_count("foo(bar(1, 2))") == 1      # pre: 2
+    assert _param_count("foo(a, (1, 2), c)") == 3   # pre: 4
+    assert _param_count("foo(x=(1, 2))") == 1       # pre: 2
+    assert _param_count("foo(a,)") == 1             # trailing comma
+    assert _param_count("foo(a, b)") == 2
+    assert _param_count("foo()") == 0
