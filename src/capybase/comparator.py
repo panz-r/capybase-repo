@@ -102,6 +102,16 @@ def _runk_key(candidate: ResolutionCandidate, name: str,
     v = getattr(candidate, name)
     if v is None:
         return (1, 0)              # UNKNOWN: after every known value
+    # RR18-56: a BOOLEAN rung's False is DEMONSTRABLY BAD
+    # (next_replay_clean=False is a simulated conflict on the next
+    # commit — a guarantee, not a score); ranking it above UNKNOWN
+    # steered proactive lookahead into the guaranteed conflict over
+    # the merely-unproven candidate. Known-False sinks BELOW
+    # unknown on boolean rungs; numeric rungs keep the known-beats-
+    # unknown law untouched (their known values are scores, and a
+    # low score still beats no information).
+    if isinstance(v, bool) and not v:
+        return (2, 0)              # KNOWN FALSE: worse than UNKNOWN
     # ascending sort, negated so more-is-better (+1) sorts best-first
     return (0, -direction * v)
 

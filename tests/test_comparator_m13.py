@@ -162,3 +162,26 @@ def test_a_single_candidate_claims_nothing():
     r = rank_candidates([solo])
     assert [c.identity for c in r.tie_set] == ["solo"]
     assert r.preference == ABSTAINED and r.separating == []
+
+
+def test_rr18_56_known_conflict_sinks_below_unknown():
+    """RR18-56 (fails pre-fix): the boolean lookahead rung sorted
+    known-False (a SIMULATED conflict on the next commit — a
+    guarantee) ABOVE unknown (budget-exhausted, merely unproven):
+    (0, 0) < (1, 0) put the guaranteed conflict first and
+    proactive_choice adopted it, steering the rebase into the
+    conflict it had already foreseen. Known-False now sinks below
+    unknown on boolean rungs; True still leads; numeric rungs keep
+    the known-beats-unknown law."""
+    a = RC("A", current_verdict="VALID", next_replay_clean=None)
+    b = RC("B", current_verdict="VALID", next_replay_clean=False)
+    c = RC("C", current_verdict="VALID", next_replay_clean=True)
+    r = rank_candidates([a, b, c])
+    assert [x.identity for x in r.tie_set] == ["C", "A", "B"]
+    assert "next_replay_clean" in r.separating
+    # the numeric law untouched: known score beats unknown
+    known = RC("known", current_verdict="VALID",
+               downstream_preserved=0)
+    unknown = RC("unknown", current_verdict="VALID")
+    r2 = rank_candidates([unknown, known])
+    assert [x.identity for x in r2.tie_set] == ["known", "unknown"]
