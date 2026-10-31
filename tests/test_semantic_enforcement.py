@@ -355,3 +355,27 @@ def test_the_cli_dispatch(tmp_path, capsys):
     assert rc2 == 0
     assert "SEMANTIC ENFORCEMENT: SHADOW-ONLY" \
         in capsys.readouterr().out
+
+
+def test_rr18_13_non_enforce_decisions_roundtrip():
+    """RR18-13 (fails pre-fix): NOT_NOW and SHADOW_ONLY carried the
+    observed levels while from_dict's load-bearing invariant
+    ('ONLY an enforce names the rungs it earned') rejects any
+    non-ENFORCE record with levels — every recorded NOT_NOW /
+    SHADOW_ONLY decision self-invalidated on reload, and the
+    nightly harness read 'no recorded enforcement decision',
+    masking the captured regressions. The levels belong to the
+    ENFORCE decision alone; the counts and rate carry the
+    telemetry."""
+    import json
+    from capybase.semantic_enforcement import (
+        EnforcementDecision, consider_enforcement)
+    rows = [_row("s0", swm=True), _row("s1", swm=False),
+            _row("s2", swm=False)]
+    d = consider_enforcement(rows)          # n=3 < 30 -> NOT_NOW
+    assert d.decision == "not_now"
+    assert d.enforcement_levels == ()       # pre-fix: (0, 1, 2)
+    rt = EnforcementDecision.from_dict(
+        json.loads(json.dumps(d.to_dict())))
+    assert rt is not None                   # pre-fix: None
+    assert rt.silent_wrong_merge == 1       # telemetry survives

@@ -151,14 +151,17 @@ def consider_enforcement(rows, *, min_shadowed: int = MIN_SHADOWED,
     if n < min_shadowed:
         return EnforcementDecision(
             NOT_NOW, n, len(swm), rejects, rate, unreadable,
-            min_shadowed, rate_bar, levels,
+            min_shadowed, rate_bar, (),   # RR18-13: levels name the
+            # rungs an ENFORCE binds on — ONLY an enforce carries
+            # them (from_dict's invariant); the counts and rate
+            # carry the telemetry this branch has.
             (f"the corpus is not a corpus yet: {n} shadowed "
              f"flows < the bar {min_shadowed} — a rate over an "
              f"anecdote is not evidence",), now)
     if rate <= rate_bar:
         return EnforcementDecision(
             SHADOW_ONLY, n, len(swm), rejects, rate, unreadable,
-            min_shadowed, rate_bar, levels,
+            min_shadowed, rate_bar, (),   # RR18-13: same law
             (f"over {n} shadowed flows the gate disagreed with "
              f"the pipeline {len(swm)} times (rate "
              f"{rate:.1%} <= the bar {rate_bar:.1%}) — "
