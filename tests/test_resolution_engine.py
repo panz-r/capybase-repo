@@ -408,7 +408,8 @@ def test_rr14_12_list_marker_span_does_not_crash_intent_cache():
     import capybase.history as H
 
     calls = []
-    def fake_hunks(git, oid, parent, path, span, replayed_text=""):
+    def fake_hunks(git, oid, parent, path, span, replayed_text="",
+                   base_text=""):
         calls.append(span)
         return "HUNKS"
     orig = H.nonconflicting_commit_hunks

@@ -752,7 +752,10 @@ class ResolveContextBuilder:
                 getattr(self.history_service, "_git", None),
                 oid, parent, unit.path, span_key,
                 replayed_text=unit.replayed.text or "",
-                base_text=unit.base.text or "")
+                # tolerant: hand-built test units may lack the base
+                # side (RR14-12's fake carries marker_span alone)
+                base_text=getattr(
+                    getattr(unit, "base", None), "text", "") or "")
         return self._commit_intent_cache[key]
 
     def _build_history_context(self, unit: ConflictUnit) -> str:
