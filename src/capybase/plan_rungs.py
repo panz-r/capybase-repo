@@ -43,12 +43,11 @@ from enum import IntEnum
 
 from capybase.replay_plan import SUPPORTED_OPERATIONS
 
-#: P68's fill grammar, verbatim (families.py's _FILL_VALUE_RE): an
-#: identifier/dotted/bracketed token with at most one simple call —
-#: no commas, semicolons, or newlines. The fill becomes the new
-#: shape verbatim, so the grammar IS the guard.
-_FILL_VALUE_RE = re.compile(
-    r"^[A-Za-z_][\w.\[\]]*(?:\([^()\n]*\))?$")
+#: P68's fill grammar (families.py's _FILL_VALUE_RE — ONE source;
+#: RR18-06 closed the verbatim-copy drift the two sites could
+#: diverge by, and the grammar itself now fullmatches with
+#: , ; = excluded from the call interior)
+from capybase.families import _FILL_VALUE_RE
 
 
 class PlanRung(IntEnum):
@@ -266,7 +265,7 @@ def parse_rung_response(job: ModelPlanJob | None,
             return None          # missing or extra holes
         for v in fills.values():
             if not isinstance(v, str) \
-                    or not _FILL_VALUE_RE.match(v):
+                    or not _FILL_VALUE_RE.fullmatch(v):
                 return None      # the grammar IS the guard
         return PlanProposal(
             rung=r, fills=dict(fills),
@@ -284,6 +283,12 @@ def parse_rung_response(job: ModelPlanJob | None,
                 return None
             oid = op.get("obligation_id")
             span = op.get("span")
+            # RR18-07: model JSON can carry lists/objects where a
+            # KEY is expected — the membership test on an unhashable
+            # value raises, violating the contract ('any
+            # out-of-vocabulary shape is an honest None')
+            if not isinstance(oid, str):
+                return None
             if oid not in by_id or oid in seen:
                 return None          # unknown or duplicated
             kind = op.get("kind")
@@ -324,6 +329,8 @@ def parse_rung_response(job: ModelPlanJob | None,
         if set(response) != {"cluster", "resolutions"}:
             return None
         key = response["cluster"]
+        if not isinstance(key, str):     # RR18-07: unhashable key
+            return None                  # honest None, never a raise
         members = dict(job.clusters).get(key)
         if members is None:
             return None              # not one of the bounded units

@@ -724,3 +724,74 @@ def test_rr_n53_injection_respects_leading_meta_region():
     assert out4[0] == "from tools import Tool, ToolKit"
     assert out4[1] == "#[derive(Debug)]"
     assert out4[2] == "pub struct S {"
+
+
+def test_rr18_06_the_fill_grammar_is_the_guard_it_claims():
+    """RR18-06 (fails pre-fix): the fill grammar — documented as
+    'no newlines, semicolons, commas, or assignment operators ...
+    the grammar IS the guard' — admitted 'cfg\\n' (the '$' anchor
+    matches before a final newline) and 'cfg(a, b)' / 'g(x; y)' /
+    'f(a=1)' (the call interior forbade only parens and newlines):
+    multi-argument and keyword payloads from model output flowed
+    verbatim into every rewritten site. fullmatch now, with , ; =
+    excluded from the call interior; plan_rungs imports the ONE
+    regex instead of carrying a verbatim copy that could drift."""
+    import importlib
+    fam = importlib.import_module("capybase.families")
+    pr = importlib.import_module("capybase.plan_rungs")
+    bad = ["cfg\n", "cfg(a, b)", "g(x; y)", "f(a=1)", "x = 1\ny"]
+    for v in bad:
+        assert not fam._FILL_VALUE_RE.fullmatch(v), v
+        assert not pr._FILL_VALUE_RE.fullmatch(v), v   # one source
+    good = ["plain", "a.b[0]", "call(x)", "obj.method(arg)"]
+    for v in good:
+        assert fam._FILL_VALUE_RE.fullmatch(v), v
+    assert pr._FILL_VALUE_RE is fam._FILL_VALUE_RE
+
+
+def test_rr18_08_split_args_brackets_and_escapes():
+    """RR18-08 (fails pre-fix): _split_args counted '<'/'>' as
+    brackets — every comparison/shift argument (a < b, c) opened a
+    phantom depth that never closed and collapsed two arguments
+    into one, mis-aligning every mined family; and quote tracking
+    ignored escapes — the literal 'a\\\\"b, c' ended at the escaped
+    quote and the interior comma split the argument. Brackets only
+    now (the RR17-63 stance: a language-agnostic splitter declines
+    the comparison/generic ambiguity — map<K, V> interiors are the
+    documented residual), and escapes are honored."""
+    from capybase.families import _split_args
+    assert _split_args("a < b, c") == ["a < b", "c"]
+    assert _split_args("f(x), g(y)") == ["f(x)", "g(y)"]
+    assert _split_args("arr[0], b") == ["arr[0]", "b"]
+    assert _split_args('"a,b", c') == ['"a,b"', "c"]
+    assert _split_args(r'"say \"hi\", now", x') == \
+        [r'"say \"hi\", now"', "x"]
+
+
+def test_rr18_09_python_aware_insertion_anchor():
+    """RR18-09 (fails pre-fix): python has no braces, and the
+    top-level pattern's ^\\s* made every INDENTED import/from
+    inside a function or try: block count as top-level — the
+    insertion landed mid-body (an IndentationError the injection's
+    own verifier then rejected, losing the repair); and the
+    no-import fallback stopped AT a module docstring, so the
+    injected import landed ABOVE it and __doc__ silently became
+    None. import/use/from now require column 0 (#include keeps
+    tolerant preprocessor whitespace), and a leading docstring
+    rides the meta region."""
+    from capybase.families import import_insert_at
+    fn_import = ("import os\n\n"
+                 "def f():\n"
+                 "    from json import dumps\n"
+                 "    return dumps({})\n").splitlines()
+    assert import_insert_at(fn_import) == 1        # pre-fix: 4
+    one_line = '"""Only a docstring."""\n\ndef f():\n    pass\n'
+    assert import_insert_at(one_line.splitlines()) >= 1  # pre: 0
+    assert import_insert_at(one_line.splitlines()) <= 2
+    multi = '"""\nMulti-line\ndoc\n"""\n\ndef f():\n    pass\n'
+    assert import_insert_at(multi.splitlines()) == 4      # pre: 0
+    shebang = ('#!/usr/bin/env python\n# -*- coding: utf-8 -*-\n'
+               '"""Doc."""\nx = 1\n')
+    assert import_insert_at(shebang.splitlines()) == 3
+    c_head = '#include <a.h>\n\nint f(void) { return 0; }\n'
+    assert import_insert_at(c_head.splitlines()) == 1

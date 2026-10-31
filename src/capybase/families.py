@@ -72,8 +72,13 @@ _LITERAL_ARG_RE = re.compile(
 #: indexed expression with at most one simple call; no newlines,
 #: semicolons, commas, or assignment operators (the fill becomes part
 #: of the new shape verbatim, so the grammar IS the guard).
+# RR18-06: fullmatch (the old '$' anchor also matched before a
+# final newline — 'cfg\n' passed) and the call interior excludes
+# , ; = (the old [^()\n]* admitted 'cfg(a, b)', 'g(x; y)',
+# 'f(a=1)' — multi-argument and keyword payloads, contradicting
+# the documented grammar the guard claims to be).
 _FILL_VALUE_RE = re.compile(
-    r"^[A-Za-z_][\w.\[\]]*(?:\([^()\n]*\))?$")
+    r"[A-Za-z_][\w.\[\]]*(?:\([^()\n,;=]*\))?")
 
 
 def import_insert_at(lines: list[str]) -> int:
@@ -99,8 +104,17 @@ def import_insert_at(lines: list[str]) -> int:
     depth = 0
     for i, ln in enumerate(lines):
         delta = ln.count("{") - ln.count("}")
+        # RR18-09: python has no braces — indentation IS the scope
+        # signal, and the old ^\s* pattern made every indented
+        # import/from inside a function, try:, or TYPE_CHECKING
+        # block count as top-level: the insertion landed mid-body
+        # (an IndentationError the injection's own verifier then
+        # rejected, losing the repair). import/use/from must sit at
+        # column 0; #include keeps tolerant leading whitespace (the
+        # C preprocessor allows it, and braced languages carry
+        # scope in depth, not indent).
         if depth == 0 and re.match(
-                r"^\s*(#include|import |use |from )", ln):
+                r"^(import |use |from )|^\s*#include", ln):
             insert_at = i + 1
             opens = (ln.count("(") - ln.count(")")
                      + ln.count("{") - ln.count("}"))
@@ -116,6 +130,23 @@ def import_insert_at(lines: list[str]) -> int:
         return insert_at
     for i, ln in enumerate(lines):
         s = ln.lstrip()
+        # RR18-09: a leading module docstring rides the META
+        # region (delimiter-parity: a same-line open+close nets
+        # out) — the old scan stopped AT it and the insertion
+        # landed ABOVE it, silently turning __doc__ into None.
+        if s.startswith('"""') or s.startswith("'''"):
+            # walk to this docstring's CLOSING delimiter line;
+            # the opener's own parity tells whether it already
+            # closed on the same line
+            q = '"""' if '"""' in s else "'''"
+            if s.count(q) >= 2:
+                insert_at = i + 1   # one-line docstring
+            else:
+                for k in range(i + 1, len(lines)):
+                    if q in lines[k]:
+                        insert_at = k + 1
+                        break
+            continue
         # ``#``-prefixed metadata — but an OUTER attribute (``#[...``)
         # belongs to the FIRST ITEM and breaks the scan (S30-114b:
         # inserting between an attribute and its item orphans it).
@@ -133,19 +164,35 @@ def _split_args(args: str) -> list[str]:
     depth = 0
     quote = ""
     cur: list[str] = []
+    # RR18-08: quotes honor ESCAPES ('a\\"b, c' ended at the
+    # escaped quote and the literal's comma split the argument),
+    # and the bracket set is BRACKETS ONLY — '<'/'>' as brackets
+    # made every comparison/shift argument (a < b, c) open a
+    # phantom depth that never closed, collapsing two arguments
+    # into one and mis-aligning every mined family downstream.
+    # Generic angle brackets (map<K, V>) are the documented
+    # residual — the same stance as the call-depth walker
+    # (RR17-63): a language-agnostic splitter declines to guess
+    # the comparison/generic ambiguity and errs on the common
+    # case.
+    esc = False
     for ch in args:
         if quote:
             cur.append(ch)
-            if ch == quote:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == quote:
                 quote = ""
             continue
         if ch in "\"'":
             quote = ch
             cur.append(ch)
-        elif ch in "(<[{" or (ch == "[" ):
+        elif ch in "([{":
             depth += 1
             cur.append(ch)
-        elif ch in ")>]}" and depth:
+        elif ch in ")]}" and depth:
             depth -= 1
             cur.append(ch)
         elif ch == "," and depth == 0:
@@ -628,7 +675,7 @@ def _align_gen(oa: list[str], na: list[str], *, literal_check: bool,
             # never INVENT a call argument — P68 rung 2 lets the model
             # FILL the template's parameter, but only with a validated
             # simple expression
-            if fill is None or not _FILL_VALUE_RE.match(fill) or \
+            if fill is None or not _FILL_VALUE_RE.fullmatch(fill) or \
                     len(fill) > MAX_SHAPE_LEN:
                 return None
             extra = fill

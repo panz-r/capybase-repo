@@ -258,3 +258,21 @@ def test_the_verifier_judges_the_model_selected_plan():
     # a non-choice proposal never bridges
     assert apply_choice(report, PlanProposal(
         rung=PlanRung.FREE_FORM)) is None
+
+
+def test_rr18_07_unhashable_model_values_are_honest_none():
+    """RR18-07 (fails pre-fix): parse_rung_response's contract is
+    'any out-of-vocabulary shape ... is an honest None; the caller
+    escalates' — but a model answering {"cluster": ["c1"], ...}
+    raised TypeError (cannot use 'list' as a dict key) instead,
+    aborting the unit's planning step through whatever handler
+    wraps it. An unhashable obligation_id (rung 4) and an
+    unhashable cluster key (rung 5) are vocabulary violations:
+    honest None, never a raise."""
+    from capybase.plan_rungs import ModelPlanJob, PlanRung
+    job5 = ModelPlanJob(rung=PlanRung.LOCALIZED_RESIDUAL,
+                        clusters=(("c1", ("O1",)),))
+    assert parse_rung_response(
+        job5, {"cluster": ["c1"], "resolutions": {}}) is None
+    assert parse_rung_response(
+        job5, {"cluster": {"k": 1}, "resolutions": {}}) is None
