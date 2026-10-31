@@ -271,7 +271,8 @@ def adjudicate(git, probes, *, versions: dict,
     # the repair loop spends budget repairing what the arbiter
     # already stood behind ('best of the field, not blessed' — the
     # reason line still NAMES the winner's losses for the audit).
-    # A TIE (winner None) keeps every label's evidence.
+    # A TIE (winner '' — the report's empty default) keeps every
+    # label's evidence.
     by_label: dict = {}
     for label in candidates:
         run_versions = dict(versions)

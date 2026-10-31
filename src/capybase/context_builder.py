@@ -1083,7 +1083,7 @@ def _extract_existing_imports(text: str) -> list[str]:
         # prose (a docstring's "from legacy import X") and could spend
         # the 30-entry quota before the file's real header. The
         # triple-quote toggle counts DELIMITER occurrences, so a
-        # same-line open+close (\"\"\"one-liner\"\"\") nets out.
+        # same-line open+close (a one-line docstring) nets out.
         if '"""' in s or "'''" in s:
             for q in ('"""', "'''"):
                 if s.count(q) % 2:

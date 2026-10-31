@@ -321,8 +321,21 @@ def test_rr17_51_the_winners_residual_is_not_the_losers_evidence(
              if cx.involved_entities == ("f",)]
     assert len(report.counterexamples) == 2   # pre-fix: 3
     assert len(f_cxs) == 1                      # pre-fix: 2
-    assert "candidate=output::" in str(f_cxs[0].distinguishing_facts) \
-        if hasattr(f_cxs[0], "distinguishing_facts") else True
+    # the surviving f-witness is D's, never the winner's: its id
+    # matches D-alone's f-counterexample and not A-alone's (the
+    # ids are content-derived — f=3 vs f=1 observables differ)
+    d_alone = adjudicate(pr["git"], probes, versions=pr["versions"],
+                         candidates={"D": d, "B": pr["candidates"]["B"]})
+    a_alone = adjudicate(pr["git"], probes, versions=pr["versions"],
+                         candidates={"A": pr["candidates"]["A"],
+                                     "B": pr["candidates"]["B"]})
+    d_f = {cx.counterexample_id for cx in d_alone.counterexamples
+           if cx.involved_entities == ("f",)}
+    a_f = {cx.counterexample_id for cx in a_alone.counterexamples
+           if cx.involved_entities == ("f",)}
+    assert d_f and a_f and d_f != a_f
+    assert f_cxs[0].counterexample_id in d_f      # D's evidence
+    assert f_cxs[0].counterexample_id not in a_f  # never A's
     # the winner's residual is still NAMED in the reason (the audit)
     assert "A" in report.reason
 
