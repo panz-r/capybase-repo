@@ -162,13 +162,53 @@ def _obligation_lines(unit: Any, cand: Any) -> list[str]:
     except Exception:  # noqa: BLE001 - the report is advisory; never block on it
         return []
     out: list[str] = []
+
+    # RR18-55: the old filter compared summary substrings against the
+    # dropped messages — the formats NEVER aligned ('added b = 2' vs
+    # 'CURRENT added: b = 2'; the changed TRIO vs one 'old -> new'
+    # line), so every dropped obligation was reported as preserved.
+    # Parse the two producer formats structurally and walk the
+    # summary lines trio-aware instead.
+    import re as _re_drop
+    _add_rx = _re_drop.compile(r"^\w+ added: (.*)$")
+    _chg_rx = _re_drop.compile(
+        r"^\w+ changed \(reverted to base\): (.*) -> (.*)$")
+    dropped_added = set()
+    dropped_changed_from = set()
+    for d in dropped:
+        m = _add_rx.match(d)
+        if m:
+            dropped_added.add(m.group(1))
+            continue
+        m = _chg_rx.match(d)
+        if m:
+            dropped_changed_from.add(m.group(1))
+
+    def _preserved(lines: list[str]) -> list[str]:
+        kept: list[str] = []
+        i = 0
+        while i < len(lines):
+            ln = lines[i]
+            if (ln.startswith("added ")
+                    and ln[len("added "):] in dropped_added):
+                i += 1
+                continue
+            if (ln == "changed:" and i + 2 < len(lines)
+                    and lines[i + 1].startswith("  from: ")
+                    and lines[i + 2].startswith("  to:")
+                    and lines[i + 1][len("  from: "):]
+                    in dropped_changed_from):
+                i += 3          # the whole trio rides the drop
+                continue
+            kept.append(ln)
+            i += 1
+        return kept
+
     if not obligations.current.empty:
-        preserved = [s for s in obligations.current.summary_lines()
-                     if not any(s in d for d in dropped)]
+        preserved = _preserved(obligations.current.summary_lines())
         out.append(f"- preserved CURRENT: {', '.join(preserved) or '(none — flagged)'}")
     if not obligations.replayed.empty:
-        preserved = [s for s in obligations.replayed.summary_lines()
-                     if not any(s in d for d in dropped)]
+        preserved = _preserved(obligations.replayed.summary_lines())
         out.append(f"- preserved REPLAYED: {', '.join(preserved) or '(none — flagged)'}")
     return out
 

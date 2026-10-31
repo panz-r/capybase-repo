@@ -189,3 +189,30 @@ def test_escalation_does_not_write_accept_report(conflicted_repo):
     # No accepted unit → no accept report written (the escalation review bundle
     # is a separate file).
     assert not report.exists()
+
+
+def test_rr18_55_dropped_obligations_never_render_preserved():
+    """RR18-55 (fails pre-fix): the preserved filter compared
+    summary substrings against dropped messages across mismatched
+    formats ('added b = 2' vs 'CURRENT added: b = 2'; the changed
+    trio vs one 'old -> new' message) — NO summary line ever
+    matched, and the report claimed every dropped obligation as
+    preserved (probe pre-fix: b = 2, the changed trio, and c = 3
+    ALL listed preserved while obligations_satisfied flagged all
+    three)."""
+    unit = _unit(base="a = 1\nx = 0",
+                 current="a = 9\nx = 0\nb = 2",
+                 replayed="a = 1\nx = 0\nc = 3")
+    cand = _cand("a = 1\nx = 0")     # drops b = 2, reverts a, drops c = 3
+    report = build_accept_report([_outcome(unit, cand)],
+                                 tests_passed=True, test_verdict="ok")
+    pres = [ln for ln in report.splitlines() if "preserved" in ln]
+    assert pres == ["- preserved CURRENT: (none — flagged)",
+                    "- preserved REPLAYED: (none — flagged)"], pres
+    # a genuinely preserved candidate still names its lines
+    report2 = build_accept_report(
+        [_outcome(_unit(), _cand("a = 1\nb = 2\nc = 3"))],
+        tests_passed=True, test_verdict="ok")
+    pres2 = [ln for ln in report2.splitlines() if "preserved" in ln]
+    assert any("added b = 2" in ln for ln in pres2)
+    assert any("added c = 3" in ln for ln in pres2)
