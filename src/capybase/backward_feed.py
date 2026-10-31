@@ -345,8 +345,16 @@ def admission_over_trajectory(counterexample, touched_files,
     for c in constraints:
         entity = c.entity
         path_part, name_part = _decompose(entity)
-        looks_path = ("/" in path_part or path_part.endswith(
-            (".py", ".rs", ".c", ".h", ".hpp", ".cpp")))
+        # RR16-06: touched_files membership is the EXACT file signal —
+        # the old 6-extension tuple misread every root-level Go/TS/PHP/
+        # TOML/Makefile as a bare symbol and text-searched the file's
+        # CONTENT for its own name ('main.go' eliminated on a
+        # trajectory that literally touched main.go). A dot is the
+        # fallback heuristic (bare entities are identifiers — dots are
+        # rare in them; ::-qualified symbols decompose to name_part).
+        looks_path = ("/" in path_part or "." in path_part
+                      or path_part in touched_files
+                      or path_part == "Makefile")
         if name_part is not None and texts:
             # a sym region with text evidence: the FINER signal —
             # the symbol's name word-matched in the touched texts

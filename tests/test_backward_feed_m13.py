@@ -411,3 +411,40 @@ def test_rr_n31_prefixed_region_keys_maintain():
         cx(["file:src/old.py"]), {"src/new.py"},
         renames={"src/old.py": "src/new.py"})
     assert e.decision == ADMITTED
+
+
+def test_rr16_06_root_level_non_tuple_files_are_paths():
+    """RR16-06: looks_path hard-coded six extensions — a root-level
+    main.go/Cargo.toml/Makefile (no '/', no whitelisted suffix) was
+    misread as a bare SYMBOL and text-searched for its own name inside
+    file CONTENT (probe pre-fix: main.go ELIMINATED on a trajectory
+    whose touched_files literally contained main.go). touched_files
+    membership and the dot heuristic carry the path signal now; bare
+    identifiers keep the fail-closed text law."""
+    from types import SimpleNamespace as NS
+    from capybase.backward_feed import (
+        ADMITTED, ELIMINATED, admission_over_trajectory, derive_constraints,
+    )
+
+    def cx(regions=(), symbols=()):
+        return NS(counterexample_id="cx", failure_family="compile",
+                  originating_commit="abcdef1234", dependency_path=[],
+                  implicated_symbols=list(symbols),
+                  implicated_regions=list(regions))
+
+    texts = {"main.go": "package main\nfunc main() {}\n"}
+    for entity, touched, txts in (
+        ("main.go", {"main.go"}, texts),
+        ("Cargo.toml", {"Cargo.toml"}, {}),
+        ("Makefile", {"Makefile"}, {}),
+        ("src/lib.rs", {"src/lib.rs"}, {"src/lib.rs": "x"}),
+    ):
+        adm = admission_over_trajectory(cx([entity]), touched, txts)
+        assert adm.decision == ADMITTED, (entity, adm.decision)
+
+    # controls: a bare SYMBOL still needs text evidence (fail-closed)
+    adm2 = admission_over_trajectory(cx([], ["missing_sym"]),
+                                     {"main.go"}, texts)
+    assert adm2.decision == ELIMINATED
+    adm3 = admission_over_trajectory(cx([], ["main"]), {"main.go"}, texts)
+    assert adm3.decision == ADMITTED
