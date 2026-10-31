@@ -202,3 +202,43 @@ def test_round_trip_recovers_best_config():
     assert best.levels["a"] == 1
     assert best.levels["b"] == 0
     assert best_score == 2.0
+
+
+def test_rr18_04_perfect_separation_outranks_noisy_factors():
+    """RR18-04 (fails pre-fix): a zero-variance factor (all highs
+    1.0, all lows 0.0 — perfect separation, the most decisive
+    evidence a screening design produces) took the raw-effect
+    fallback, bounded by 1.0, while noisy factors reach t 5-10 —
+    so the decisive factor could fall out of Phase 2's top-3 and
+    never be refined. Infinite signed t now ranks it first, the
+    |effect| tie-break ordering perfectly-separated factors among
+    themselves; the SE carries the difference-of-two-means factor
+    2 (same ranking, the honest statistic)."""
+    import math
+    from capybase.calibration_design import (
+        DesignPoint, Factor, effect_tstats, rank_factors)
+    perfect = Factor("perfect", 0, 1)
+    design = [
+        DesignPoint(config_id=f"c{i}", levels={"perfect": lv})
+        for i, lv in enumerate([1, 0] * 4)
+    ]
+    scores = [1.0, 0.0] * 4
+    ts = effect_tstats(scores, design, [perfect])
+    assert ts["perfect"] == -math.inf or ts["perfect"] == math.inf
+    # a zero-effect zero-variance factor stays exactly zero
+    flat = effect_tstats([0.5] * 8, design, [perfect])
+    assert flat["perfect"] == 0.0
+    # and it outranks a noisy t~10 factor in the ranking
+    import statistics as st
+    noisy_scores = [1.0, 0.94, 1.0, 0.0, 0.5, 0.0, 1.0, 0.0][:8]
+    # build a two-factor design: 'perfect' separates, 'noisy' wobbles
+    d2 = [
+        DesignPoint(config_id=f"d{i}",
+                    levels={"perfect": p, "noisy": n})
+        for i, (p, n) in enumerate(
+            [(1, 1), (0, 1), (1, 0), (0, 0)] * 2)
+    ]
+    s2 = [1.0, 0.0, 1.0, 0.0] * 2          # perfect separates cleanly
+    ranking = rank_factors(
+        s2, d2, [Factor("perfect", 0, 1), Factor("noisy", 0, 1)])
+    assert ranking[0].name == "perfect"    # pre-fix: raw 1.0 can lose

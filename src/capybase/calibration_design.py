@@ -20,6 +20,7 @@ focused refinement). Phase 1 uses :func:`fractional_factorial_2k`; Phase 2 uses
 from __future__ import annotations
 
 import itertools
+import math
 import statistics
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -223,14 +224,24 @@ def effect_tstats(
         var_hi = statistics.variance(highs) if len(highs) >= 2 else 0.0
         var_lo = statistics.variance(lows) if len(lows) >= 2 else 0.0
         if var_hi == 0.0 and var_lo == 0.0:
-            # No within-group spread observed: the effect is "infinitely"
-            # significant if nonzero. Use the raw effect so it ranks, but cap
-            # the magnitude to avoid a single factor dominating the sort.
-            out[factor.name] = effect
+            # No within-group spread observed: PERFECT separation —
+            # the most decisive evidence a screening design can
+            # produce. RR18-18/04: the old raw-effect fallback was
+            # bounded by 1.0 while real t-stats reach 5-10, so the
+            # most decisive factor ranked BELOW noisy ones and fell
+            # out of Phase 2's top-3. Infinite t (signed), with
+            # rank_factors' |effect| tie-break ordering the
+            # perfectly-separated factors among themselves; a zero
+            # effect stays exactly zero.
+            out[factor.name] = (
+                math.copysign(math.inf, effect) if effect else 0.0)
             continue
+        # SE of a DIFFERENCE of two means: sqrt(2 * pooled_var / n)
+        # (RR18-04: the missing factor-2 inflated every t by sqrt(2)
+        # — same RANKING, wrong statistic).
         pooled_var = (var_hi + var_lo) / 2.0
         n = max(1, min(len(highs), len(lows)))
-        se = (pooled_var / n) ** 0.5
+        se = (2.0 * pooled_var / n) ** 0.5
         out[factor.name] = effect / se if se > 0 else effect
     return out
 
