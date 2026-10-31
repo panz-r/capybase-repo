@@ -193,11 +193,31 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
         if any(r.polarity == POLARITY_CONTRADICT
                for r in fabric.evidence_for(key)):
             return TIER_C, STOP
-    if unit_ids and all(
-            fabric.claim_state(
-                unit_claim_key(u, candidate_ref)) == "ESTABLISHED"
-            for u in unit_ids):
-        return TIER_A, AUTO_APPLY
+    # RR16-17: ESTABLISHED alone is NOT Tier A — the authoritative
+    # policy (acceptance.py) demands D0/D1: deterministic AND safety in
+    # (exact, structural). A model-assisted unit whose syntax oracle
+    # passed carries PROOF-level support (ESTABLISHED claim) and was
+    # auto-applied by the fabric while the policy held it at Tier B —
+    # parity failed on EVERY model-assisted step (probe: plain_llm +
+    # passing syntax -> fabric ('A', AUTO_APPLY) != legacy ('B', ...)).
+    # The unit-class record carries the mechanism class in raw_details.
+    if unit_ids:
+        tier_a = True
+        for u in unit_ids:
+            key = unit_claim_key(u, candidate_ref)
+            if fabric.claim_state(key) != "ESTABLISHED":
+                tier_a = False
+                break
+            class_rec = next(
+                (r for r in fabric.evidence_for(key)
+                 if r.id.startswith("unit-class:")), None)
+            details = getattr(class_rec, "raw_details", None) or {}
+            if not (details.get("deterministic")
+                    and details.get("safety") in ("exact", "structural")):
+                tier_a = False
+                break
+        if tier_a:
+            return TIER_A, AUTO_APPLY
     return TIER_B, PROPOSE_FOR_REVIEW
 
 

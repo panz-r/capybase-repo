@@ -182,3 +182,33 @@ def test_the_unit_kind_is_registered_deliberately():
     assert "unit" in ENTITY_KINDS
     assert EntityRef.parse("unit:cfg.py:10-20").text == \
         "unit:cfg.py:10-20"
+
+
+def test_rr16_17_tier_a_demands_d0_d1_determinism():
+    """RR16-17: fabric_tier awarded Tier A on ESTABLISHED alone — a
+    model-assisted unit (plain_llm) whose syntax oracle passed carries
+    PROOF-level support, so the fabric AUTO_APPLIED it while the
+    authoritative policy (acceptance.py: 'deterministic AND safety in
+    (exact, structural)') held it at Tier B — parity failed on EVERY
+    model-assisted step (probe pre-fix: fabric ('A', 'AUTO_APPLY') !=
+    legacy ('B', 'PROPOSE_FOR_REVIEW')). The fabric consults the
+    unit-class record's raw_details for the mechanism class now."""
+    from capybase.acceptance_fabric_adapter import (
+        fabric_tier, shadow_parity,
+    )
+
+    passing = {"syntax_passed": True, "syntax_checked": True,
+               "syntax_tool": "t", "syntax_scope": "unit"}
+    # victim: model-assisted + passing syntax -> Tier B, parity agrees
+    fab, ev, policy = _adapt([_Outcome("u1", "plain_llm", passing)])
+    assert (policy.tier, policy.decision) == ("B", PROPOSE_FOR_REVIEW)
+    assert fabric_tier(fab, ["u1"], CAND) == ("B", PROPOSE_FOR_REVIEW)
+    agrees, disc = shadow_parity(policy, fab, ["u1"], CAND)
+    assert agrees and disc == []
+
+    # control: genuine D0/D1 (deterministic_exact_reuse) -> Tier A
+    fab2, ev2, policy2 = _adapt(_tier_a_outcomes())
+    assert (policy2.tier, policy2.decision) == ("A", AUTO_APPLY)
+    assert fabric_tier(fab2, ["u1"], CAND) == ("A", AUTO_APPLY)
+    agrees2, disc2 = shadow_parity(policy2, fab2, ["u1"], CAND)
+    assert agrees2 and disc2 == []
