@@ -73,7 +73,19 @@ def consider_stop(*, eligible, attempted,
     already run FOR THIS STATE (a new state arrives with a
     fresh set — exhaustion never carries across states).
     Pure and total: no I/O, no clocks, no learned inputs
-    (the signature cannot express them)."""
+    (the signature cannot express them).
+
+    RR18-41 census note: EXHAUSTED is closed-vocabulary policy,
+    exercised by the policy's own pins, but JOURNAL-ABSENT from
+    the orchestrator BY ARCHITECTURE — every M10-16 site is a
+    structural checkpoint carrying its own forcing fact
+    (budget/wall → BUDGET, repeated signature/cosmetic cycling →
+    CYCLE, retry + header caps → CEGIS_CAP, oversized/declined
+    tier → NO_ELIGIBLE); no seam observes set-exhaustion as a
+    fact, and "the llm ran repeatedly without acceptance" is
+    expressed as the retry cap. The round-18 report's wiring
+    blueprint (read unit._attempted_mechanisms) was a verified
+    no-op — nothing writes that attribute."""
     if budget_exhausted:
         return StopDecision(
             True, BUDGET,

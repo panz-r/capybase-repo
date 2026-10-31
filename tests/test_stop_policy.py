@@ -146,3 +146,31 @@ def test_the_signature_law_no_learned_stopping():
     # vocabulary — no score field to launder
     fields = {f for f in StopDecision.__dataclass_fields__}
     assert fields == {"stop", "reason", "detail"}
+
+
+def test_rr18_41_exhausted_semantics_and_the_architectural_census():
+    """RR18-41 DISPOSITIONED OBSERVATION-TRUE / BLUEPRINT-NO-OP:
+    the report correctly observed that every orchestrator site
+    passes attempted=set(), making the EXHAUSTED branch journal-
+    absent at runtime — but its fix read unit._attempted_mechanisms,
+    an attribute NOTHING writes (verified by grep), so the wired
+    call still passed set() and decided identically (probe:
+    decision False). The orchestrator's M10-16 doctrine ('the
+    decision layer is the auditable path, not a second gate' —
+    each site carries a forcing fact for its own structural
+    check) has no seam where set-exhaustion IS the fact; the
+    policy's semantics stay pinned here."""
+    assert consider_stop(
+        eligible=("llm",), attempted=set(),
+        budget_exhausted=False, state_seen_before=False,
+        cegis_cap_reached=False).stop is False
+    d = consider_stop(
+        eligible=("llm",), attempted={"llm"},
+        budget_exhausted=False, state_seen_before=False,
+        cegis_cap_reached=False)
+    assert d.stop and d.reason == EXHAUSTED
+    d2 = consider_stop(
+        eligible=("llm", "structural"), attempted={"llm"},
+        budget_exhausted=False, state_seen_before=False,
+        cegis_cap_reached=False)
+    assert d2.stop is False  # structural still unattempted
