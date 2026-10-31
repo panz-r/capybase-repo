@@ -37,12 +37,30 @@ class RepairProblem:
     evidence: tuple[str, ...]
 
 
+#: RR18-34: identifiers that are LOCALS by convention in nearly
+#: every codebase. Two diagnostics naming one of these match by
+#: coincidence, not by shared evolution — cross-FILE they are noise
+#: (undefined `ctx` in handler.go and unused `ctx` in db.go are two
+#: unrelated facts), so the symbol link for them requires the same
+#: path. A SPECIFIC symbol (`fetch_user`, `HasDefaultDatabase`)
+#: matching across files stays the classic one-break-N-callers
+#: evidence — the module's reason to exist.
+_GENERIC_DIAG_SYMBOLS = frozenset({
+    "err", "error", "data", "id", "val", "value", "key", "msg",
+    "result", "item", "ctx", "self", "cls",
+    "e", "ex", "exc", "ret", "res", "out", "idx", "tmp",
+})
+
+
 def _strong_link(problem: RepairProblem, diag, cluster: RepairCluster) \
         -> str | None:
     """The named strong-evidence link between an incoming root and a
     problem (any member), or None."""
     if diag.symbol and any(
-            d.symbol == diag.symbol for d in problem.diagnostics):
+            d.symbol == diag.symbol
+            and (diag.symbol not in _GENERIC_DIAG_SYMBOLS
+                 or (d.path or "") == (diag.path or ""))
+            for d in problem.diagnostics):
         return f"same evolved symbol '{diag.symbol}'"
     prob_edit_ids = {e.id for e in problem.cluster.edits}
     shared = sorted(e.id for e in cluster.edits

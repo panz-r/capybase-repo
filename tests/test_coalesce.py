@@ -322,3 +322,54 @@ def test_rr16_60_shared_file_snippets_join_not_extinct():
     _merge_cluster(b3, cl("b.py", "snip B"))
     assert [(f.path, f.snippet) for f in b3.files] == \
         [("a.py", "snip A"), ("b.py", "snip B")]
+
+
+def test_rr18_34_generic_symbol_cross_file_never_links():
+    """RR18-34 (fails pre-fix): _strong_link's symbol equality had
+    zero scope qualification, so two UNRELATED errors in different
+    files naming a common local-by-convention identifier ('err',
+    'ctx', 'data'...) coalesced into one RepairProblem — probe
+    pre-fix: 'err' in src/auth.py + 'err' in src/network.py -> ONE
+    problem on "same evolved symbol 'err'" — and the LLM was asked
+    to repair both disparate issues as one co-rooted break."""
+    from capybase.causal_validation import Diagnostic
+    from capybase.repair_graph import ClusterFile, RepairCluster
+
+    def mkcluster(path):
+        return RepairCluster(
+            files=(ClusterFile(path=path, why=("w",), snippet="s"),),
+            edits=(), obligations=(), residuals=(), diagnostic=path,
+            symbols=(), context_chars=1, capped=False)
+
+    d1 = Diagnostic(tool="gcc", symbol="err", path="src/auth.py",
+                    line=10, message="variable 'err' used before assignment")
+    d2 = Diagnostic(tool="gcc", symbol="err", path="src/network.py",
+                    line=3, message="incompatible type for 'err'")
+    problems = coalesce_roots(
+        ["D0", "D1"], [d1, d2],
+        [mkcluster("src/auth.py"), mkcluster("src/network.py")])
+    assert len(problems) == 2
+    assert all(p.evidence == () for p in problems)
+
+    # a generic symbol in the SAME file is one local's two facts —
+    # still links
+    d3 = Diagnostic(tool="gcc", symbol="err", path="src/auth.py",
+                    line=20, message="unused 'err'")
+    problems2 = coalesce_roots(
+        ["D0", "D1"], [d1, d3],
+        [mkcluster("src/auth.py"), mkcluster("src/auth.py")])
+    assert len(problems2) == 1
+    assert "same evolved symbol 'err'" in problems2[0].evidence
+
+    # a SPECIFIC symbol across files stays the classic
+    # one-break-N-callers evidence (the existing _shape pins cover
+    # the full graph shape; this is the minimal link-level form)
+    d4 = Diagnostic(tool="gcc", symbol="fetch_user", path="a.py",
+                    line=1, message="no member fetch_user")
+    d5 = Diagnostic(tool="gcc", symbol="fetch_user", path="b.py",
+                    line=1, message="no member fetch_user")
+    problems3 = coalesce_roots(
+        ["D0", "D1"], [d4, d5],
+        [mkcluster("a.py"), mkcluster("b.py")])
+    assert len(problems3) == 1
+    assert "same evolved symbol 'fetch_user'" in problems3[0].evidence
