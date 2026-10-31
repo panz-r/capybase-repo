@@ -288,7 +288,11 @@ def evaluate_setting_replicated(
             try:
                 candidate, verification, latency_ms = resolve_one(conflict, context, model_cfg)
             except Exception as exc:  # noqa: BLE001 - a failed rep is a miss
-                rep_latencies.append(0.0)
+                # a miss for CORRECTNESS (the n_reps denominators), never a
+                # 0.0ms latency sample: a 0.0 would dilute the mean and make
+                # a failing endpoint look FASTER (RR17-23) — latency is
+                # measured over completed reps only, and an all-fail
+                # conflict falls to the empty-list 0.0 below.
                 continue
             cs = score_candidate(candidate, conflict, verification, latency_ms)
             rep_correct += int(cs.correct)

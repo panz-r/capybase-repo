@@ -313,3 +313,66 @@ def test_rr16_07_bloated_containment_is_not_correct():
     # a long expectation with a normal wrap still passes the bound
     exp = "do_work(); " * 40
     assert _is_correct("ctx {\n" + exp + "\n}", exp) is True
+
+
+def test_rr17_23_a_failed_rep_is_a_miss_not_a_zero_latency_sample():
+    """RR17-23 (fails pre-fix): a failed rep appended 0.0 to
+    rep_latencies, so one 4000ms success + four timeouts averaged to
+    800ms — the failing endpoint measured 5x FASTER than its one
+    completed call. Latency is now measured over completed reps only;
+    correctness/agreement/pass@k still count the miss against n_reps."""
+    from capybase.quality import evaluate_setting_replicated
+    from capybase.config import ModelConfig
+
+    calls = {"n": 0}
+    corpus = [(_conflict("resolved"), None)]
+
+    def resolve_one(conflict, context, cfg):
+        from capybase.conflict_model import CandidateResolution
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return CandidateResolution(
+                candidate_id="c", unit_id="u", model_name="m",
+                prompt_version="x", resolved_text=conflict.expected_text,
+            ), None, 4000.0
+        raise RuntimeError("api timeout")
+
+    score = evaluate_setting_replicated(
+        resolve_one, ModelConfig(), corpus=corpus, n_reps=5)
+    # the mean is the one COMPLETED call's latency — pre-fix: 800.0
+    assert score.mean_latency_ms == 4000.0
+    assert score.per_conflict[0].latency_ms == 4000.0
+    # the miss still costs correctness: majority vote fails, Pass^k 0
+    assert score.per_conflict[0].correct is False
+    assert score.pass_all_k == 0.0
+    assert score.pass_at_k == 1.0
+
+
+def test_rr17_23_all_fail_and_all_succeed_controls():
+    """The empty-list 0.0 guard: all reps failing keeps latency 0.0
+    (there is no completed call to measure), and all-success averages
+    every call — both unchanged by the fix."""
+    from capybase.quality import evaluate_setting_replicated
+    from capybase.config import ModelConfig
+
+    def always_fail(conflict, context, cfg):
+        raise RuntimeError("down")
+
+    s = evaluate_setting_replicated(
+        always_fail, ModelConfig(),
+        corpus=[(_conflict("resolved"), None)], n_reps=3)
+    assert s.mean_latency_ms == 0.0
+    assert s.per_conflict[0].correct is False
+
+    def always_ok(conflict, context, cfg):
+        from capybase.conflict_model import CandidateResolution
+        return CandidateResolution(
+            candidate_id="c", unit_id="u", model_name="m",
+            prompt_version="x", resolved_text=conflict.expected_text,
+        ), None, 300.0
+
+    s2 = evaluate_setting_replicated(
+        always_ok, ModelConfig(),
+        corpus=[(_conflict("resolved"), None)], n_reps=3)
+    assert s2.mean_latency_ms == 300.0
+    assert s2.pass_all_k == 1.0
