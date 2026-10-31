@@ -317,3 +317,53 @@ def test_rr_n16_no_content_overlap_keeps_both(repo: Path):
         gb := GitBackend(repo), child, parent, "cfg.py", (0, 1),
         replayed_text="totally different content here\n")
     assert "alpha" in out and "beta" in out
+
+
+def test_rr18_12_pure_deletion_hunks_do_not_leak_as_outside(tmp_path):
+    """RR18-12 (fails pre-fix): the content check scanned only '+'
+    lines — a PURE deletion hunk (every changed line '-') whose
+    coordinates drifted past the conflict span leaked into the
+    prompt as 'the commit also changed this file OUTSIDE the
+    conflict' while deleting the conflict region's own lines, and
+    the LLM read the exact conflicting deletion as external
+    context. The symmetric polarity: '+ ' bodies match the
+    replayed side (the commit's version), '- ' bodies match the
+    BASE side (the deleted preimage's home)."""
+    import subprocess
+    from types import SimpleNamespace as NS
+    from capybase.history import nonconflicting_commit_hunks
+    from tests.conftest import git
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    body = "\n".join(f"line{i}" for i in range(20)) + "\n"
+    (repo / "f.py").write_text(body)
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-qm", "base")
+    parent = git(repo, "rev-parse", "HEAD").stdout.strip()
+    lines = body.splitlines()
+    new_body = "\n".join(lines[:4] + lines[8:]) + "\n"
+    (repo / "f.py").write_text(new_body)
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-qm", "delete region")
+    commit = git(repo, "rev-parse", "HEAD").stdout.strip()
+    gb = NS(_run_raw=lambda args, **k: subprocess.run(
+        ["git", "-C", str(repo)] + args,
+        capture_output=True).stdout)
+    out = nonconflicting_commit_hunks(
+        gb, commit, parent, "f.py", (100, 110),   # drifted span
+        replayed_text=new_body, base_text=body)
+    assert "- line5" not in out          # pre-fix: leaked
+    # the honest outside-hunk control still rides
+    (repo / "f.py").write_text(
+        "\n".join(lines + ["unrelated_new_line = 1"]) + "\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-qm", "add elsewhere")
+    c2 = git(repo, "rev-parse", "HEAD").stdout.strip()
+    out2 = nonconflicting_commit_hunks(
+        gb, c2, commit, "f.py", (0, 0),
+        replayed_text=new_body, base_text=body)
+    assert "unrelated_new_line" in out2

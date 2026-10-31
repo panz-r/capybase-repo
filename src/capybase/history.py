@@ -841,6 +841,7 @@ def nonconflicting_commit_hunks(
     *,
     max_tokens: int = 300,
     replayed_text: str = "",
+    base_text: str = "",
 ) -> str:
     """Render the commit's changes to ``path`` OUTSIDE the conflict region.
 
@@ -901,6 +902,14 @@ def nonconflicting_commit_hunks(
     # "outside the conflict" while its content sits inside it.
     _rep_lines = {ln.strip() for ln in replayed_text.split("\n")
                   if len(ln.strip()) >= 4}
+    # RR18-12: the symmetric polarity for DELETIONS — a pure
+    # deletion hunk (every changed line '-') was skipped by the '+'
+    # guard, so under coordinate drift it leaked into the prompt as
+    # "changed this file OUTSIDE the conflict" while deleting the
+    # conflict region's own lines. A deleted line's preimage lives
+    # in the BASE side: '- ' bodies match against the base text.
+    _base_lines = {ln.strip() for ln in base_text.split("\n")
+                   if len(ln.strip()) >= 4}
 
     def _overlaps(h: dict[str, Any]) -> bool:
         if conflict_span is None:
@@ -912,11 +921,14 @@ def nonconflicting_commit_hunks(
             if h_lo <= hi and h_hi >= lo:
                 return True
         for ln in h["lines"]:
-            if not ln.startswith("+"):
-                continue
-            body = ln[1:].strip()
-            if len(body) >= 4 and body in _rep_lines:
-                return True
+            if ln.startswith("+"):
+                body = ln[1:].strip()
+                if len(body) >= 4 and body in _rep_lines:
+                    return True
+            elif ln.startswith("-"):
+                body = ln[1:].strip()
+                if len(body) >= 4 and body in _base_lines:
+                    return True
         return False
 
     others = [h for h in hunks if not _overlaps(h)]

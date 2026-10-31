@@ -751,7 +751,8 @@ class ResolveContextBuilder:
             self._commit_intent_cache[key] = nonconflicting_commit_hunks(
                 getattr(self.history_service, "_git", None),
                 oid, parent, unit.path, span_key,
-                replayed_text=unit.replayed.text or "")
+                replayed_text=unit.replayed.text or "",
+                base_text=unit.base.text or "")
         return self._commit_intent_cache[key]
 
     def _build_history_context(self, unit: ConflictUnit) -> str:
