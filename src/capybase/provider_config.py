@@ -366,7 +366,7 @@ def resolve_provider(
 
 def apply_to_config(
     cfg: Config, resolved: ResolvedProvider, *, force_profile: bool = True
-) -> tuple[Config, list[str]]:
+) -> tuple[Config, list[str], dict]:
     """Apply a resolved provider onto a Config.
 
     Sets the completion endpoint (``model.base_url/model/api_key``) and, when
@@ -398,8 +398,15 @@ def apply_to_config(
         cfg.memory.embeddings_base_url = p.embeddings_base_url
         if p.embeddings_model:
             cfg.memory.embeddings_model = p.embeddings_model
-        cfg.record_source("memory.embeddings_base_url", _prov_src("base_url"))
-        cfg.record_source("memory.embeddings_model", _prov_src("model"))
+        # RR17-05: the EMBEDDINGS fields cite their own sources —
+        # the old completion-key lookups named the completion
+        # endpoint's origin for the embeddings endpoint (a CLI
+        # base_url override read as the embeddings URL's provenance
+        # in the audit trail while the value came from the file).
+        cfg.record_source("memory.embeddings_base_url",
+                          _prov_src("embeddings_base_url"))
+        cfg.record_source("memory.embeddings_model",
+                          _prov_src("embeddings_model"))
     # Decisions endpoint (M15-1): present → copy through; absent → the
     # SystemOneConfig default (empty = capability off). Never a fallback.
     if p.systemone_base_url or p.systemone_model:

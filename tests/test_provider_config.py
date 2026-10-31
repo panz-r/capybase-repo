@@ -219,3 +219,47 @@ def test_describe_mentions_endpoint_and_profile(tmp_path: Path, real_profile_loa
     r = resolve_provider(provider="acme", environ=_no_env(), config_dir=tmp_path)
     d = r.provider.describe()
     assert "endpoint:" in d and "profile=e2b" in d and "embeddings=embed@" in d
+
+
+def test_rr17_05_embeddings_provenance_names_its_own_source(
+        tmp_path, real_profile_loader):
+    """RR17-05: the embeddings fields' provenance cited the
+    COMPLETION endpoint's source keys ('base_url'/'model') — a CLI
+    base_url override named itself the origin of the embeddings URL
+    while the value came from the provider FILE (probe pre-fix:
+    "provider 't' (cli)" for a file-sourced embeddings endpoint);
+    and the return annotation said a 2-tuple while the function
+    returns (cfg, overridden, report) — every caller unpacks three.
+    """
+    import json
+    from pathlib import Path
+    from capybase.config import Config
+    from capybase.provider_config import apply_to_config, resolve_provider
+
+    provdir = tmp_path / "providers"
+    provdir.mkdir()
+    (provdir / "t.json").write_text(json.dumps({
+        "name": "t", "base_url": "http://x/v1", "model": "chat",
+        "api_key": "k",
+        "embeddings_base_url": "http://emb/v1",
+        "embeddings_model": "emb-model",
+        "profile": "test",
+    }))
+    (tmp_path / "model_profile.test.json").write_text(json.dumps(
+        {"model": "chat", "max_tokens": 100,
+         "prompt": {"output_layout": "json_v6"}}))
+    r = resolve_provider(provider="t", config_dir=tmp_path,
+                         base_url="http://cli-override/v1")
+    cfg = Config()
+    # the annotation's arity (3) — static; the runtime unpack
+    out = apply_to_config(cfg, r)
+    assert len(out) == 3
+    cfg2 = out[0]
+    # the victim: the embeddings provenance names the FILE, not the
+    # completion endpoint's cli override
+    emb_src = cfg2.value_sources["memory.embeddings_base_url"]
+    assert "(file:" in emb_src and "(cli)" not in emb_src, emb_src
+    emb_model_src = cfg2.value_sources["memory.embeddings_model"]
+    assert "(file:" in emb_model_src, emb_model_src
+    # the completion endpoint keeps its own (cli) provenance
+    assert "(cli)" in cfg2.value_sources["model.base_url"]
