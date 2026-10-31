@@ -498,3 +498,60 @@ def test_rr16_47_attribution_names_the_deleter_not_the_last_toucher(
     # historical behavior, advisory)
     assert _deleting_commit_subject(
         gb, base, onto, "utils.py") == "B: fix typo"
+
+
+def test_rr17_08_dual_side_findings_merge_by_path():
+    """RR17-08: the per-side loop appended a separate finding per
+    side — both sides commonly touch the same file, and the
+    duplicate path entries were silently collapsed by dict-by-path
+    consumers (hiding one side's resurrected blocks) while
+    splitting the resurrected line count (probe pre-fix: TWO
+    ('app.py', 1-block) findings). ONE finding per path now, the
+    sides' blocks merged; the first side's attribution stands."""
+    import subprocess
+    import tempfile
+    from capybase.git_backend import GitBackend
+    from capybase.resurrection import scan_resurrections
+
+    d = Path(tempfile.mkdtemp(prefix="rr17-08-"))
+    repo = d / "r"
+    repo.mkdir()
+    def git(*a):
+        return subprocess.run(["git", "-C", str(repo), *a],
+                              check=True, capture_output=True,
+                              text=True)
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    base = ("def useful():\n    return 1\n\n"
+            "def dead_a():\n    do_a()\n    cleanup_a()\n\n"
+            "def dead_b():\n    do_b()\n    cleanup_b()\n\n")
+    (repo / "app.py").write_text(base)
+    git("add", "-A"); git("commit", "-qm", "base")
+    base_oid = git("rev-parse", "HEAD").stdout.strip()
+    git("branch", "feat")
+    (repo / "app.py").write_text(
+        "def useful():\n    return 1\n\n"
+        "def dead_b():\n    do_b()\n    cleanup_b()\n\n")
+    git("add", "-A"); git("commit", "-qm", "onto: remove dead_a")
+    onto_oid = git("rev-parse", "HEAD").stdout.strip()
+    git("checkout", "-q", "feat")
+    (repo / "app.py").write_text(
+        "def useful():\n    return 1\n\n"
+        "def dead_a():\n    do_a()\n    cleanup_a()\n\n")
+    git("add", "-A"); git("commit", "-qm", "feat: remove dead_b")
+    rep_oid = git("rev-parse", "HEAD").stdout.strip()
+    (repo / "app.py").write_text(base + "# replay\n")
+    git("add", "-A"); git("commit", "-qm", "result: resurrects both")
+    res_oid = git("rev-parse", "HEAD").stdout.strip()
+
+    findings = scan_resurrections(
+        GitBackend(repo), base_oid=base_oid, onto_oid=onto_oid,
+        result_oid=res_oid, replayed_oid=rep_oid)
+    # ONE finding for app.py carrying BOTH sides' resurrected blocks
+    assert [f.path for f in findings] == ["app.py"]   # pre-fix: 2x
+    assert len(findings[0].blocks) == 2
+    texts = "\n".join(b.text for b in findings[0].blocks)
+    assert "do_a()" in texts and "do_b()" in texts
+    import shutil
+    shutil.rmtree(d)

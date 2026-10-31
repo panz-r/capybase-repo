@@ -100,6 +100,7 @@ def scan_resurrections(
     """
     excluded = exclude_paths or set()
     findings: list[ResurrectionFinding] = []
+    _finding_by_path: dict[str, ResurrectionFinding] = {}
 
     # Check both sides: onto (upstream) and replayed (feature branch).
     sides: list[tuple[str, str]] = [(onto_oid, "onto")]
@@ -206,11 +207,22 @@ def scan_resurrections(
                         break
                 subject = _deleting_commit_subject(
                     git, base_oid, side_oid, path, needle=needle)
-                findings.append(
-                    ResurrectionFinding(
-                        path=path, deleting_commit=subject, blocks=stable_blocks
-                    )
-                )
+                # RR17-08: ONE finding per path — both sides commonly
+                # touch the same file, and per-side appends produced
+                # duplicate path entries that dict-by-path consumers
+                # silently collapsed (hiding one side's resurrected
+                # blocks) while splitting the resurrected line count.
+                # The sides' blocks merge into the path's one finding;
+                # the first side's attribution stands.
+                existing = _finding_by_path.get(path)
+                if existing is not None:
+                    existing.blocks.extend(stable_blocks)
+                else:
+                    f = ResurrectionFinding(
+                        path=path, deleting_commit=subject,
+                        blocks=list(stable_blocks))
+                    _finding_by_path[path] = f
+                    findings.append(f)
     findings.sort(key=lambda f: f.resurrected_line_count, reverse=True)
     return findings
 
