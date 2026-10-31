@@ -220,8 +220,16 @@ def rescue_bundle(
     groups = parse_patch(patch)
     if not groups:
         return None
-    parent = git._run(["rev-parse", f"{commit_oid}^"],
-                      what="rescue commit parent")
+    # RR17-17 (RR16-38's sibling law): the parent's TREE, not the
+    # parent COMMIT — the bare ^ handed map_versions a commit oid
+    # where a tree belongs (reads resolved through commit:path, but
+    # the recorded identity is the wrong KIND); ~1^{tree} peels the
+    # first parent to its tree. The report's OWN ^{tree} form (the
+    # blueprint's) would resolve the commit's OWN tree — the
+    # post-state — not the parent's.
+    parent = git._run(
+        ["rev-parse", "--verify", f"{commit_oid}~1^{{tree}}"],
+        what="rescue commit parent")
     # RR15-21: root commits map against the EMPTY TREE (the shadow
     # sibling's law) — the hard None aborted rescue on the very first
     # commit of a repository or orphaned branch.

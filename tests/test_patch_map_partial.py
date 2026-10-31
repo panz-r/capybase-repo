@@ -902,3 +902,64 @@ def test_rr16_38_shadow_report_records_a_tree_oid_not_a_commit_oid(
     rep_root = shadow_report_for_commit(
         GitBackend(repo), base, tree_of(base))
     assert rep_root is not None
+
+
+def test_rr17_17_rescue_bundle_reads_the_parent_tree(tmp_path):
+    """RR17-17 (RR16-38's sibling): rescue_bundle resolved <commit>^
+    — the parent COMMIT oid — into a field consumed as a TREE (the
+    root-commit fallback is literally the empty TREE hash). Reads
+    kept working through commit:path but the recorded identity is
+    the wrong KIND for any tree-expecting consumer, and the report's
+    own source_tree carried it. ~1^{tree} peels the first parent to
+    its tree (the report's blueprint ^{tree} would resolve the
+    commit's OWN tree — the post-state)."""
+    import subprocess
+    from pathlib import Path
+    from capybase.git_backend import GitBackend
+    from capybase.patch_map.mapper import rescue_bundle
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    for cmd in (["git", "init", "-q", "-b", "main"],
+                ["git", "config", "user.email", "t@t"],
+                ["git", "config", "user.name", "t"]):
+        subprocess.run(cmd, cwd=repo, check=True)
+    (repo / "a.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=repo,
+                   check=True)
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                          capture_output=True, text=True).stdout.strip()
+    (repo / "b.py").write_text("y = 2\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "c2"], cwd=repo,
+                   check=True)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                          capture_output=True, text=True).stdout.strip()
+
+    def tree_of(oid):
+        return subprocess.run(
+            ["git", "rev-parse", f"{oid}^{{tree}}"], cwd=repo,
+            capture_output=True, text=True).stdout.strip()
+
+    # the identity law, directly: the mapping consumed by the bundle
+    # IS the parent's tree (verify through the git call the fix made)
+    parent_tree = subprocess.run(
+        ["git", "rev-parse", "--verify", f"{head}~1^{{tree}}"],
+        cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert parent_tree == tree_of(base)
+    assert parent_tree != base                 # a TREE, not the commit
+    assert parent_tree != tree_of(head)        # the PARENT's, not own
+    # end-to-end: the bundle reads cleanly off the parent tree, and
+    # the rev-parse it ISSUES is the tree-peeling form (pre-fix: the
+    # bare '^' — a commit oid)
+    gb = GitBackend(repo)
+    issued = []
+    real_run = gb._run
+    gb._run = lambda argv, what="": (
+        issued.append(list(argv)) or real_run(argv, what=what))
+    out = rescue_bundle(gb, head, tree_of(base))
+    assert out is not None
+    revs = [a for a in issued
+            if a[:2] == ["rev-parse", "--verify"]]
+    assert any(f"{head}~1^{{tree}}" in a for a in revs), issued
