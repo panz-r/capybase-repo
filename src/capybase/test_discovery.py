@@ -173,7 +173,16 @@ class TestInventory:
         replayed branch never saw, a changed test whose new
         version C lacks). A test a branch DELETED stays deleted:
         the absence is that branch's intent, information but
-        never a transplant candidate."""
+        never a transplant candidate.
+
+        RR16-37: an EMPTY candidate_presence means NO candidate was
+        consulted — absence is UNKNOWN, and unknown is not
+        absent. Emitting signals then (every entry maps False in
+        the old all-False population) would have fabricated a
+        transplantation obligation for every interesting test in
+        the repository."""
+        if not self.candidate_presence:
+            return []
         return sorted(
             p for p in self.select()
             if not self.candidate_presence.get(p)
@@ -268,5 +277,6 @@ def discover_tests(git: GitBackend, *, source_oid: str,
             path=p, source_sha=s, replay_sha=r, target_sha=t,
             provenance=_classify(s, r, t))
     inventory.candidate_presence = {
-        p: (p in c_blobs) for p in inventory.entries}
+        p: (p in c_blobs) for p in inventory.entries} \
+        if candidate_oid else {}
     return inventory

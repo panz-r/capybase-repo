@@ -260,3 +260,55 @@ def test_rf13_jest_dot_conventions_discovered():
     # a source file named like the convention's TAIL still stays out
     assert not _is_test_path("src/main.ts")
     assert not _is_test_path("pkg/spec.ts".replace("spec.ts", "types.ts"))
+
+
+def test_rr16_37_no_candidate_means_absence_unknown_not_absent(tmp_path):
+    """RR16-37: discover_tests without candidate_oid populated
+    candidate_presence with ALL-FALSE entries — transplant_signals
+    read every False as known-absence and fabricated a
+    transplantation obligation for every interesting test in the
+    repository (probe pre-fix: a target-added test signaled without
+    any candidate tree existing). The blueprint's empty-dict guard
+    alone could not fire — the dict was NON-empty (all False); the
+    population side is the other half: presence is recorded only
+    when a candidate was CONSULTED, and empty means unknown."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+    from capybase.test_discovery import discover_tests
+
+    r = tmp_path / "r"
+    r.mkdir()
+    for cmd in (["git", "init", "-q", "-b", "main"],
+                ["git", "config", "user.email", "t@t"],
+                ["git", "config", "user.name", "t"]):
+        subprocess.run(cmd, cwd=r, check=True)
+    (r / "tests").mkdir()
+    (r / "tests/test_a.py").write_text("A = 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=r, check=True)
+    gb = GitBackend(r)
+    src = gb.head_oid()
+    (r / "tests/test_b.py").write_text("B = 1\n")
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "target adds b"],
+                   cwd=r, check=True)
+    tgt = gb.head_oid()
+
+    # the victim: no candidate consulted -> no signals (pre-fix:
+    # ['tests/test_b.py'], a fictitious obligation)
+    inv = discover_tests(gb, source_oid=src, replay_oid=src,
+                         target_oid=tgt)
+    assert inv.candidate_presence == {}
+    assert inv.transplant_signals() == []
+
+    # the genuine shape survives: candidate CONSULTED and missing b
+    inv2 = discover_tests(gb, source_oid=src, replay_oid=src,
+                          target_oid=tgt, candidate_oid=src)
+    assert inv2.candidate_presence == {
+        "tests/test_a.py": True, "tests/test_b.py": False}
+    assert inv2.transplant_signals() == ["tests/test_b.py"]
+
+    # candidate consulted and carrying b: known-present, no signal
+    inv3 = discover_tests(gb, source_oid=src, replay_oid=src,
+                          target_oid=tgt, candidate_oid=tgt)
+    assert inv3.transplant_signals() == []
