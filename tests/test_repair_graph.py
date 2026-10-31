@@ -255,3 +255,16 @@ def test_rr16_59_lazy_tier2_jit_expands_on_the_read_path():
     # idempotent on repeat
     assert sorted(g.files_including("core.h")) == \
         ["engine.h", "main.cpp"]
+
+    # THE TIER CONTRACT (the final gate's catch): the IN-MODULE lazy
+    # readers (attribution's include_link, the constrained
+    # extraction's DEFINES-distance leg) opt OUT — a constrained
+    # Tier-1 run never pays the include walk (the never-pays pin);
+    # the spine's unconstrained escalation (ensure + re-extract) is
+    # what materializes the links.
+    g2 = build_repair_graph(candidate_texts=texts, target_texts={},
+                            edits=[], new_diagnostics=[],
+                            max_tier=TIER_SYMBOLS)
+    assert g2._tier2_pending is not None
+    assert g2.files_including("core.h", expand=False) == set()
+    assert g2._tier2_pending is not None      # still lazy, still free

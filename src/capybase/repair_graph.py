@@ -269,7 +269,8 @@ class RepairGraph:
                 if symbol in syms}
 
     def files_including(self, path: str,
-                        max_depth: int | None = None) -> set[str]:
+                        max_depth: int | None = None, *,
+                        expand: bool = True) -> set[str]:
         """Files that (transitively) include ``path`` — the walk goes
         UP the include chain via the reverse map (who includes each
         includer). ``max_depth`` bounds the chain length (BFS depth);
@@ -277,14 +278,20 @@ class RepairGraph:
         include graph cannot become a repository crawl.
 
         RR16-59: JIT-expands a pending Tier-2 — this query IS the
-        include tier's read path (attribution and cluster extraction
-        both route through it), and in lazy mode the reverse map was
-        permanently empty, so include-based causal attribution
-        failed on 100% of lazy builds. And the walk is a true BFS
-        (deque popleft): the old list.pop() LIFO walked one deep
-        chain first, and the 64-node bound could bite before the
-        depth-1 sibling includers were ever visited."""
-        self.ensure_include_tier()
+        include tier's read path (attribution routes through it),
+        and in lazy mode the reverse map was permanently empty, so
+        include-based causal attribution failed on 100% of lazy
+        builds. ``expand=False`` is the CONSTRAINED-tier contract
+        (the never-pays-the-include-walk pin): a Tier-1 extraction
+        reads no include links — a lazy graph honestly reports none,
+        and the spine's designed escalation (unconstrained ->
+        ensure_include_tier -> re-extract) is what pays the walk.
+        And the walk is a true BFS (deque popleft): the old
+        list.pop() LIFO walked one deep chain first, and the 64-node
+        bound could bite before the depth-1 sibling includers were
+        ever visited."""
+        if expand:
+            self.ensure_include_tier()
         seen: set[str] = set()
         frontier = deque([(path, 0)])
         while frontier:
@@ -415,8 +422,14 @@ class RepairGraph:
             if occurs and efile in occurs:
                 score += 2
                 reasons.append(f"diagnostic OCCURS_IN {efile}; edit is there")
-            include_link = bool(occurs & self.files_including(efile)) \
-                if efile else False
+            # RR16-59 + the tier contract: attribution reads include
+            # links ONLY at the tier the graph is AT (expand=False) —
+            # a constrained Tier-1 run never pays the include walk
+            # (the never-pays pin); the spine's unconstrained
+            # escalation (ensure_include_tier, then re-attribute) is
+            # what materializes the links and earns the +2.
+            include_link = bool(occurs & self.files_including(
+                efile, expand=False)) if efile else False
             if include_link:
                 score += 2
                 reasons.append(
@@ -700,7 +713,8 @@ def extract_repair_cluster(
     for sym in sorted(mentioned):
         for f in sorted(g.files_defining(sym)):
             within = bool(set(occurs) & g.files_including(
-                f, max_depth=max_distance)) or f in occurs
+                f, max_depth=max_distance,
+                expand=False)) or f in occurs
             if within or any(e.file == f for e in ranked_edits):
                 _include(f, f"DEFINES {sym} (within include distance "
                           f"<= {max_distance})")
