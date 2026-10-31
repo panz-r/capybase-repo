@@ -273,3 +273,41 @@ class TestRR16_20:
         assert r.status == STATUS_APPLIED
         assert r.text.endswith('tokio = "1.0"\ntempfile = "3.0"\n')
         assert '"1.0"tempfile' not in r.text
+
+
+def test_rr18_49_features_splice_scoped_to_the_source_table():
+    """RR18-49 (fails pre-fix): the features-array search was
+    unscoped over the whole manifest — the same crate in two tables
+    ([dependencies] and [dev-dependencies]) made every edit hit the
+    FIRST occurrence: probe pre-fix, a dev-side 'macros' addition
+    spliced into PRODUCTION tokio (['macros', 'rt', 'test-util'])
+    and left [dev-dependencies] untouched — test utilities shipped
+    in the production build. The match is now scoped by the table
+    the addition came from (derived from the context's own
+    occurrence carrying the added values)."""
+    resolved = ('[dependencies]\n'
+                'tokio = { version = "1.38", features = ["rt"] }\n'
+                '\n'
+                '[dev-dependencies]\n'
+                'tokio = { version = "1.38", features = ["test-util"] }\n')
+    other = ('[dependencies]\n'
+             'tokio = { version = "1.38", features = ["rt"] }\n'
+             '\n'
+             '[dev-dependencies]\n'
+             'tokio = { version = "1.38", '
+             'features = ["test-util", "macros"] }\n')
+    missing = [_ob('tokio = { version = "1.38", '
+                   'features = ["test-util", "macros"] }')]
+    r = propose_manifest_union(resolved, missing,
+                               other_side_text=other)
+    assert r.status == STATUS_APPLIED
+    lines = r.text.splitlines()
+    prod = lines[lines.index("[dependencies]") + 1]
+    dev = lines[lines.index("[dev-dependencies]") + 1]
+    assert '["rt"]' in prod          # production untouched
+    assert '"macros"' in dev and '"test-util"' in dev
+    # single-table (headerless) manifests keep today's behavior
+    r2 = propose_manifest_union(
+        'tokio = { version = "1.0", features = ["rt"] }\n',
+        [_ob('tokio = { version = "1.0", features = ["macros"] }')])
+    assert '"macros"' in r2.text

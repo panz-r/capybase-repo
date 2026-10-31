@@ -217,6 +217,54 @@ def _manifest_codec():
             m = _re.match(r"\s*([\w.-]+)", item.strip())
             return m.group(1) if m else ""
 
+        @staticmethod
+        def _section_at(text, pos):
+            """The enclosing TOML table header at ``pos`` (the last
+            ``[header]`` line before it), or None."""
+            best = None
+            for m in _re.finditer(r"(?m)^\s*\[([^\]]+)\]\s*$", text):
+                if m.start() >= pos:
+                    break
+                best = m.group(1).strip()
+            return best
+
+        def _scoped_features_match(self, text, item_key, item_vals,
+                                    context):
+            """The features-array match for ``item_key`` scoped to the
+            table the ADDITION came from. RR18-49: the same crate in
+            two tables (production [dependencies] vs
+            [dev-dependencies]) made the unscoped search splice
+            test-only features into the PRODUCTION table. The scope
+            comes from the context (the dropped side's manifest):
+            the item_key occurrence whose features carry the added
+            values names the source table; the text-side match must
+            sit under the SAME header. No context / no derivable
+            header / no match under it → the first occurrence
+            (single-table files, backward compat)."""
+            pat = (rf"(?m)^\s*{_re.escape(item_key)}\s*=\s*\{{"
+                   rf"[^}}]*?features\s*=\s*\[([^\]]*)\]")
+            matches = list(_re.finditer(pat, text))
+            if not matches:
+                return None
+            want_norms = {_toml_array_item_norm(v) for v in item_vals
+                          if _toml_array_item_norm(v)}
+            target_section = None
+            if context:
+                for cm in _re.finditer(pat, context):
+                    cm_norms = {
+                        _toml_array_item_norm(v)
+                        for v in _parse_toml_array_items(cm.group(1))}
+                    if want_norms and want_norms <= cm_norms:
+                        target_section = self._section_at(
+                            context, cm.start())
+                        break
+            if target_section is not None:
+                for m in matches:
+                    if self._section_at(text, m.start()) == \
+                            target_section:
+                        return m
+            return matches[0]
+
         def try_edit(self, text, item, context):
             item_vals, kind = self._item_vals(item)
             if kind is None or not item_vals:
@@ -246,10 +294,11 @@ def _manifest_codec():
                     off += len(raw_line)
                 return None
 
-            # RR14-09: line-anchored (the sibling _current_values law)
-            m_feat = _re.search(
-                rf"(?m)^\s*{_re.escape(item_key)}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
-                text)
+            # RR14-09: line-anchored; RR18-49: table-scoped (the
+            # same crate in [dependencies] and [dev-dependencies]
+            # spliced dev features into production)
+            m_feat = self._scoped_features_match(
+                text, item_key, item_vals, context)
             if m_feat:
                 old_items = m_feat.group(1)
                 merged = self._merge_raw(
