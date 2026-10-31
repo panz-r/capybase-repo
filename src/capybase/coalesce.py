@@ -57,10 +57,16 @@ def _strong_link(problem: RepairProblem, diag, cluster: RepairCluster) \
 
 
 def _merge_cluster(base: RepairCluster, add: RepairCluster) -> None:
-    """Union ``add`` into ``base`` — files by path (the whys extend,
-    the first snippet stands), edits by id, the rest dedup-ordered."""
+    """Union ``add`` into ``base`` — files by path (the whys extend;
+    a shared file's DISTINCT snippets join under an ellipsis —
+    RR16-60: the first snippet standing alone erased the second
+    diagnostic's code context, and the model was asked to repair a
+    line the prompt did not contain), edits by id, the rest
+    dedup-ordered."""
     add_whys: dict[str, tuple[str, ...]] = {
         f.path: f.why for f in add.files}
+    add_snippets: dict[str, str] = {
+        f.path: f.snippet for f in add.files}
     ordered: list[ClusterFile] = []
     seen: set[str] = set()
     for f in list(base.files) + list(add.files):
@@ -69,9 +75,16 @@ def _merge_cluster(base: RepairCluster, add: RepairCluster) -> None:
         seen.add(f.path)
         extra = tuple(w for w in add_whys.get(f.path, ())
                       if w not in f.why)
+        snippet = f.snippet
+        add_snip = add_snippets.get(f.path)
+        if (add_snip and add_snip != snippet):
+            # both clusters carry context for this file: the model
+            # sees BOTH diagnostic neighborhoods (each bounded; the
+            # context budget below re-sums the join)
+            snippet = f"{snippet}\n...\n{add_snip}"
         ordered.append(ClusterFile(path=f.path, why=f.why + extra,
-                                   snippet=f.snippet))
-    base.files = tuple(ordered)   # the first cluster's snippet stands
+                                   snippet=snippet))
+    base.files = tuple(ordered)
     edit_ids = {e.id for e in base.edits}
     base.edits = base.edits + tuple(
         e for e in add.edits if e.id not in edit_ids)

@@ -287,3 +287,38 @@ def test_coalesced_distinct_symbols_both_get_their_rename():
     files = {a.file: a.new_text for a in apps}
     assert files.get("ca.py") == "out = foo2()\n"
     assert files.get("cb.py") == "v = bar2()\n"
+
+
+def test_rr16_60_shared_file_snippets_join_not_extinct():
+    """RR16-60: the merge kept only the FIRST cluster's snippet for a
+    shared file — two diagnostics in one file at lines 20 and 380
+    coalesced into one prompt whose only context was lines 15-30,
+    and the model was asked to repair line 380 it could not see
+    (probe pre-fix: merged snippet == 'lines 15-30 context' alone).
+    Distinct snippets join under an ellipsis; identical ones dedup;
+    the context budget re-sums the join (RR15-11's law)."""
+    from types import SimpleNamespace as NS
+    from capybase.coalesce import _merge_cluster
+
+    def cl(path, snip):
+        return NS(files=[NS(path=path, why=("w1",), snippet=snip)],
+                  edits=(), obligations=(), residuals=(), symbols=(),
+                  context_chars=len(snip), capped=False)
+
+    base = cl("service.py", "lines 15-30 context")
+    add = cl("service.py", "lines 375-390 context")
+    _merge_cluster(base, add)
+    assert base.files[0].snippet == \
+        "lines 15-30 context\n...\nlines 375-390 context"
+    assert base.context_chars == len(base.files[0].snippet)
+
+    # identical snippets do not double
+    b2 = cl("x.py", "same snippet")
+    _merge_cluster(b2, cl("x.py", "same snippet"))
+    assert b2.files[0].snippet == "same snippet"
+
+    # an add-only file keeps its own snippet
+    b3 = cl("a.py", "snip A")
+    _merge_cluster(b3, cl("b.py", "snip B"))
+    assert [(f.path, f.snippet) for f in b3.files] == \
+        [("a.py", "snip A"), ("b.py", "snip B")]
