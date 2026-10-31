@@ -512,3 +512,44 @@ def test_rr15_15_histogram_validity_after_dead_code_removal():
         assert all(a[i] == b[j] for i, j in got)
         for (i1, j1), (i2, j2) in zip(got, got[1:]):
             assert i1 < i2 and j1 < j2
+
+
+def test_rr16_01_histogram_diff_is_maximal():
+    """RR16-01 disposition pin: the report's leg-1 dead frequency tables
+    were removed by RR15-15 (the live comment cites it — stale
+    coordinates), and the leg-2 'half-sided gap blindspot' is not a
+    defect: the gap and trailing-suffix conditions EXACTLY gate slice
+    non-emptiness (a skipped gap has an empty slice on one axis —
+    nothing matchable inside), and the report's victim
+    (["x","y","z"] vs ["z","x","y","z"]) returns the full 3-chain,
+    not the claimed single match. A randomized differential against
+    the true LCS DP holds the maximality contract permanently."""
+    from capybase.diff import _histogram_diff
+
+    assert _histogram_diff(["x", "y", "z"], ["z", "x", "y", "z"]) == \
+        [(0, 1), (1, 2), (2, 3)]
+    assert _histogram_diff(["a", "b"], ["a", "b", "c"]) == [(0, 0), (1, 1)]
+    assert _histogram_diff(["z", "x"], ["z"]) == [(0, 0)]
+
+    import random
+
+    def dp_lcs(a, b):
+        n, m = len(a), len(b)
+        dp = [[0] * (m + 1) for _ in range(n + 1)]
+        for i in range(n - 1, -1, -1):
+            for j in range(m - 1, -1, -1):
+                dp[i][j] = (dp[i + 1][j + 1] + 1 if a[i] == b[j]
+                            else max(dp[i + 1][j], dp[i][j + 1]))
+        return dp[0][0]
+
+    rng = random.Random(16)
+    for _ in range(300):
+        n, m = rng.randint(0, 12), rng.randint(0, 12)
+        alpha = "xyzwq"[: rng.randint(2, 5)]
+        a = [rng.choice(alpha) for _ in range(n)]
+        b = [rng.choice(alpha) for _ in range(m)]
+        got = _histogram_diff(a, b)
+        assert all(a[i] == b[j] for i, j in got)
+        assert all(got[k][0] < got[k + 1][0] and got[k][1] < got[k + 1][1]
+                   for k in range(len(got) - 1))
+        assert len(got) == dp_lcs(a, b), (a, b, got)
