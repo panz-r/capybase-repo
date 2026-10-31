@@ -228,3 +228,70 @@ def test_segment_bounds_are_enforced(tmp_path):
         except ValueError:
             continue
         raise AssertionError(f"bounds {bad} accepted")
+
+
+def test_rr16_36_generic_stems_carry_no_rename_mention(tmp_path):
+    """RR16-36: the rename-mention heuristic searched later texts for
+    the renamed file's BARE stem — but __init__/index/main/mod/... are
+    ecosystem-ubiquitous words (every Python class has a __init__),
+    so one __init__.py move synthesized a rename-mention DEPENDENT
+    edge onto every later commit (probe pre-fix: an unrelated billing
+    file whose only 'mention' was a constructor got
+    'rename-mention:src/auth/__init__.py->src/core/auth/__init__.py'),
+    densifying the dependency graph and sending backtracking down
+    impossible origins. Generic stems are skipped; a DISTINCTIVE
+    module rename keeps its genuine mention edge (the C5 law)."""
+    repo = Path(tempfile.mkdtemp(prefix="m13-rr36-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "seed", "--allow-empty")
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    auth = repo / "src/auth"
+    auth.mkdir(parents=True)
+    (auth / "__init__.py").write_text("AUTH = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "C1-move-init")
+    (repo / "src/core/auth").mkdir(parents=True)
+    _git(repo, "mv", "src/auth/__init__.py",
+         "src/core/auth/__init__.py")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "C2")
+    bill = repo / "src/billing"
+    bill.mkdir(parents=True)
+    (bill / "payment.py").write_text(
+        "class Pay:\n    def __init__(self):\n        pass\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "C3")
+
+    plan = build_series_plan(repo, base, "HEAD")
+    for edge in plan.dependencies.values():
+        assert not any("__init__" in e for e in edge.evidence), \
+            edge.evidence
+        assert not any("rename-mention" in e for e in edge.evidence)
+
+    # the control: a DISTINCTIVE rename mention still makes the edge
+    x = repo / "src/x"
+    x.mkdir(parents=True)
+    (x / "payment_gateway.py").write_text("GW = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "C4")
+    (repo / "src/y").mkdir()
+    _git(repo, "mv", "src/x/payment_gateway.py",
+         "src/y/payment_gateway.py")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "C5")
+    (bill / "payment.py").write_text(
+        "from src.y.payment_gateway import GW\n"
+        "class Pay:\n    def __init__(self):\n        pass\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "C6")
+    plan2 = build_series_plan(repo, base, "HEAD")
+    mentions = [e for edge in plan2.dependencies.values()
+                for e in edge.evidence if "rename-mention" in e]
+    assert any("payment_gateway" in e for e in mentions), mentions

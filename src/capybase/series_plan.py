@@ -114,6 +114,19 @@ def _detect_language(path: str) -> str | None:
     return detect_language(path)
 
 
+#: RR16-36: stems too GENERIC to carry rename-mention evidence — each
+#: is a language-standard or ecosystem-ubiquitous filename whose bare
+#: word appears in nearly every file of its ecosystem (every Python
+#: class has a __init__, every Go project a main, every JS/TS tree an
+#: index/types), so a mention of one is not a mention of THE renamed
+#: module.
+_RESERVED_STEMS = frozenset({
+    "__init__", "__main__", "index", "main", "mod", "lib", "types",
+    "utils", "common", "base", "test", "tests", "setup", "config",
+    "client", "server", "core",
+})
+
+
 def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
     """Derive the immutable SeriesPlan over the topic range
     base..head (first-parent order — the replay order; an
@@ -232,7 +245,15 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
             # import/use of the renamed module — C5's `from a2 import`)
             for old, new_name in earlier.renames.items():
                 stem = new_name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                if len(stem) < 2:
+                # RR16-36: a GENERIC stem is not a module mention.
+                # __init__/index/main/mod/lib/... appear in nearly
+                # every file of their ecosystem (every Python class
+                # carries __init__, every Go project main) — one
+                # __init__.py move synthesized a rename-mention
+                # DEPENDENT edge onto every later commit in the
+                # series, densifying the dependency graph and
+                # sending backtracking down impossible origins.
+                if len(stem) < 2 or stem.lower() in _RESERVED_STEMS:
                     continue
                 pat = re.compile(rf"\b{re.escape(stem)}\b")
                 for f, text in later.texts.items():
