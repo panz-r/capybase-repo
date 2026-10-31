@@ -243,6 +243,13 @@ def profile_probe(git, *, probe_id: str, command: list,
         passes.append(observations)
     out: dict = {}
     for version in versions:
+        # RR18-62: run_behavior_probe SKIPS falsy version values (a
+        # caller's optional/absent state, e.g. a cherry-pick with no
+        # replay tree) — the observations carry no such key, and the
+        # direct index raised KeyError through the profiler. Mirror
+        # the producer's own skip: no oid, no profile.
+        if not versions.get(version):
+            continue
         runs = [p[version] for p in passes]
         profile = classify_determinism(runs)
         distinct = len({r.normalized_observation for r in runs})

@@ -225,3 +225,31 @@ def test_store_roundtrip(profile_repo):
     d["observation"] = {"probe_id": "p"}
     with pytest.raises(ValueError, match="missing 'version'"):
         ProfiledObservation.from_dict(d)
+
+
+def test_rr18_62_absent_version_entry_skips_not_crashes(monkeypatch):
+    """RR18-62 (fails pre-fix): run_behavior_probe skips falsy
+    version values (a caller's optional state — a cherry-pick with
+    no replay tree passes {SOURCE: oid, TARGET: oid, REPLAY:
+    None}), but profile_probe indexed p[version] directly over ALL
+    caller keys — the absent key raised KeyError through the
+    profiler (probe pre-fix: KeyError <BehaviorVersion.REPLAY>)."""
+    import capybase.determinism as D
+    from capybase.semantic_assurance import BehaviorVersion
+
+    class _Obs:
+        normalized_observation = "n"
+
+    monkeypatch.setattr(
+        D, "run_behavior_probe",
+        lambda git, **kw: {v: _Obs() for v in kw["versions"]
+                           if kw["versions"].get(v)})
+    monkeypatch.setattr(D, "classify_determinism",
+                        lambda runs: "stable")
+    versions = {BehaviorVersion.SOURCE: "s",
+                BehaviorVersion.TARGET: "t",
+                BehaviorVersion.REPLAY: None}
+    out = D.profile_probe(None, probe_id="p", command=["x"],
+                          versions=versions, repeats=2)
+    assert set(out) == {BehaviorVersion.SOURCE,
+                        BehaviorVersion.TARGET}
