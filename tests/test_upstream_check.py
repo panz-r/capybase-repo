@@ -460,3 +460,63 @@ def test_rr14_23_missing_file_is_no_lines():
              preimage=("fn old() {}\n",), postimage=("",), state=None)
     assert check_obligation_upstream(
         ob2, target_texts={"e.rs": "\n"}).satisfied is False
+
+
+def test_rr18_25_qualified_and_templated_symbols_parse():
+    """RR18-25 (fails pre-fix): the evolution parse captured \\w+ —
+    qualified paths (engine::v2::NewDriver, os.path.exists) and
+    template parameters (std::vector<int>) halted the match, the
+    parse returned ('', ''), and verdict.symbols degraded to None
+    for exactly the modern-language shapes Level-4 subsumption
+    exists to certify."""
+    from capybase.upstream_check import _symbols_from
+    assert _symbols_from(
+        ["proven evolution: engine::OldDriver -> "
+         "engine::v2::NewDriver"]) == \
+        ("engine::OldDriver", "engine::v2::NewDriver")
+    assert _symbols_from(
+        ["proven evolution: os.path.exists -> "
+         "pathlib.Path.exists"]) == \
+        ("os.path.exists", "pathlib.Path.exists")
+    assert _symbols_from(
+        ["proven evolution: std::vector<int> -> std::span<int>"]) \
+        == ("std::vector<int>", "std::span<int>")
+    assert _symbols_from(
+        ["proven evolution: old_sym -> new_sym"]) == \
+        ("old_sym", "new_sym")            # plain shape unchanged
+    assert _symbols_from([]) == ("", "")  # absent stays absent
+
+
+def test_rr18_26_ambient_single_line_never_certifies_globally():
+    """RR18-26 (fails pre-fix): the span-less single-line replace
+    path certified ANY uniquely-occurring line whose preimage was
+    absent — including ambient idiom (`return False`, `pass`,
+    `res = 0;`) whose single occurrence in a distant, unrelated
+    helper is happenstance, not proof the change landed upstream."""
+    from capybase.upstream_check import _postimage_satisfies
+    # The report's victim: the sole `return False` in a 5,000-line
+    # file sits in an unrelated helper at ~line 3200.
+    hay = [f"pad_{i}" for i in range(1, 5000)]
+    hay[3199] = "def is_empty():"
+    hay.insert(3200, "    return False")
+    assert _postimage_satisfies(
+        hay, ["    return False"], (0, 0),
+        preimage=["    return None"]) == ("", None)
+    # The same disease on the other ambient shapes (incl. the
+    # trailing-; C-family form and the docstring's own `res = 0;`).
+    assert _postimage_satisfies(
+        ["x", "    pass", "y"], ["    pass"], (0, 0),
+        preimage=["    old"]) == ("", None)
+    assert _postimage_satisfies(
+        ["x", "  res = 0;", "y"], ["  res = 0;"], (0, 0),
+        preimage=["  res = 1;"]) == ("", None)
+    assert _postimage_satisfies(
+        ["x", "return False;", "y"], ["return False;"], (0, 0),
+        preimage=["return None;"]) == ("", None)
+    # Controls: a line specific enough to own its text still
+    # certifies (the whole-commit-skip bread and butter — the
+    # existing `C2` pin covers the short-identifier shape).
+    assert _postimage_satisfies(
+        ["a", "    self._cache.clear_all()", "b"],
+        ["    self._cache.clear_all()"], (0, 0),
+        preimage=["    self._cache.reset()"]) == ("unique", (2, 2))

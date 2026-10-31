@@ -154,6 +154,30 @@ def _find_block(hay: list[str], block) -> "tuple[int, int] | None":
 _LOCAL_HIT_WINDOW = 5
 
 
+#: RR18-26: statements whose text is ambient idiom in ANY codebase.
+#: A single-line postimage that IS one of these can appear exactly
+#: once in a 5,000-line file by pure happenstance (the sole
+#: `return False` in an unrelated helper), so its unique occurrence
+#: proves nothing. Membership is checked on the stripped line and on
+#: the trailing-`;`-stripped form (C-family `return False;`).
+_AMBIENT_SINGLE_LINES = frozenset({
+    "", "pass", "break", "continue", "return",
+    "return True", "return False", "return None", "return null",
+    "return true", "return false",
+    "return 0", "return 1", "return -1",
+    "res = 0", "res = 1", "res = -1", "ret = 0",
+    "else", "end", "endif", "}", "{", "]", ")",
+})
+
+
+def _is_ambient_single_line(line: str) -> bool:
+    stripped = line.strip()
+    if stripped in _AMBIENT_SINGLE_LINES:
+        return True
+    return stripped.endswith(";") and \
+        stripped[:-1].rstrip() in _AMBIENT_SINGLE_LINES
+
+
 def _postimage_satisfies(hay, block, span, preimage=()) \
         -> "tuple[str, tuple[int, int] | None]":
     """FU-PH15-5: the LOCATION-AWARE containment verdict.
@@ -215,8 +239,13 @@ def _postimage_satisfies(hay, block, span, preimage=()) \
     # (the effect already happened — why else would it satisfy), so
     # the span is unusable; the unique postimage + the ABSENT old
     # form still proves the change landed.
+    # RR18-26: an ambient single line (`return False`, `pass`,
+    # `res = 0;` …) is the lookalike class incarnate — unique
+    # somewhere by happenstance, proving nothing. The old form being
+    # gone only certifies a line specific enough to own its text.
     if (len(hits) == 1 and len(block) == 1
-            and preimage and not _find_all_blocks(hay, preimage)):
+            and preimage and not _find_all_blocks(hay, preimage)
+            and not _is_ambient_single_line(block[0])):
         return "unique", hits[0]
     return "", None
 
@@ -357,7 +386,14 @@ def _symbols_from(proof) -> "tuple[str, str]":
     """(old, new) parsed from a subsumption proof's 'proven
     evolution: old -> new' line, when present — display only; the
     verifier's L4 bar is meets_obsolete_bar, never this parse."""
-    m = re.search(r"proven evolution:\s*(\w+)\s*->\s*(\w+)",
+    # RR18-25: a SYMBOL is not \w+ — qualified paths
+    # (engine::v2::NewDriver, os.path.exists), and template
+    # parameters (std::vector<int>) halted the old capture and the
+    # parse returned ('', ''), degrading the verdict's symbols to
+    # None for exactly the modern-language shapes L4 exists for.
+    _SYM = (r"[A-Za-z_][A-Za-z0-9_]*"
+            r"(?:::[A-Za-z0-9_]+|\.[A-Za-z0-9_]+|<[^>]+>)*")
+    m = re.search(rf"proven evolution:\s*({_SYM})\s*->\s*({_SYM})",
                   "\n".join(proof or ()))
     return (m.group(1), m.group(2)) if m else ("", "")
 
