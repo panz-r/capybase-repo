@@ -164,7 +164,11 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
         if line.startswith("deleted file mode "):
             group["deleted"] = True
             continue
-        if line.startswith(("old mode ", "similarity index ",
+        # RR16-25: "new mode " joins the skip tuple — a chmod +x
+        # commit's 'new mode 100755' fell through every check to the
+        # ValueError, crashing patch parsing (and the whole rebase
+        # step) on any permission-change commit.
+        if line.startswith(("old mode ", "new mode ", "similarity index ",
                             "dissimilarity index ", "rename from ",
                             "rename to ", "copy from ", "copy to ",
                             "index ")):

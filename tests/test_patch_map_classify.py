@@ -307,3 +307,28 @@ def test_p2c_ws_kind_wins_over_dup_block(monkeypatch):
                      source_lines=source_lines)
     assert ev.duplicate_count == 1
     assert ev.match_kind == "myers_lcs_ws"
+
+
+def test_rr16_25_mode_change_headers_parse():
+    """RR16-25: the header skip tuple carried 'old mode ' but not
+    'new mode ' — a chmod +x commit's 'new mode 100755' fell through
+    every check to the ValueError (probe pre-fix: 'unexpected diff
+    line'), crashing patch parsing and the whole rebase step on ANY
+    permission-change commit."""
+    from capybase.patch_map.parser import parse_patch
+
+    # mode-only commit parses, no changes
+    r = parse_patch("diff --git a/scripts/deploy.sh b/scripts/deploy.sh\n"
+                    "old mode 100644\nnew mode 100755\n")
+    assert len(r) == 1
+    assert r[0].old_path == "scripts/deploy.sh"
+    assert r[0].new_path == "scripts/deploy.sh"
+    assert not r[0].created and not r[0].deleted
+    assert r[0].changes == ()
+
+    # mode change + content change together
+    r2 = parse_patch(
+        "diff --git a/s.sh b/s.sh\nold mode 100644\nnew mode 100755\n"
+        "index 111..222 100644\n--- a/s.sh\n+++ b/s.sh\n"
+        "@@ -1 +1 @@\n-old\n+new\n")
+    assert len(r2[0].changes) == 1
