@@ -258,7 +258,17 @@ def _manifest_codec():
             return None
 
         def local_validity(self, text):
-            return text.count("[") == text.count("]")
+            # RR16-20: MASKED bracket check — the raw count equality
+            # rejected any edit on a file whose STRINGS carried an
+            # unpaired bracket (description = "Library [alpha") and
+            # never checked nesting; TOML is # -commented (the lexer's
+            # Family B default), so string/comment content is blanked
+            # first and the structural tables carry the count.
+            from capybase.brace_utils import (
+                _mask_strings_and_comments, brackets_balanced,
+            )
+            return brackets_balanced(
+                _mask_strings_and_comments(text))
 
     # Extend try_edit with the transplant fallback (matching the old
     # primitive's _try_line_transplant — insert after the anchor line).
@@ -284,12 +294,30 @@ def _manifest_codec():
         if anchor_idx is None:
             return None
         anchor = other_lines[anchor_idx].strip()
-        # Find the anchor in the candidate text.
-        for j, cl in enumerate(text.splitlines()):
-            if cl.strip() == anchor:
-                lines = text.splitlines(keepends=True)
-                pos = sum(len(l) for l in lines[:j + 1])
-                pos = min(pos, len(text))
+        # RR16-20: SECTION-SCOPED anchor — the last table header above
+        # the item in the OTHER side scopes the candidate search; an
+        # identical line in an EARLIER table (dependencies vs
+        # dev-dependencies) used to hijack the splice. The header must
+        # exist in the candidate; absent -> decline (position unknown).
+        target_header = None
+        for hl in other_lines[:anchor_idx]:
+            hs = hl.strip()
+            if hs.startswith("[") and hs.endswith("]"):
+                target_header = hs
+        cand_lines = text.splitlines(keepends=True)
+        header_seen = target_header is None
+        for j, raw_line in enumerate(cand_lines):
+            cl = raw_line.strip()
+            if target_header is not None and cl == target_header:
+                header_seen = True
+                continue
+            if header_seen and cl == anchor:
+                pos = min(sum(len(l) for l in cand_lines[:j + 1]),
+                          len(text))
+                # RR16-20: no trailing-newline fusion — a bare final
+                # anchor line gains its newline before the insert.
+                if not cand_lines[j].endswith("\n"):
+                    return (pos, pos, "\n" + item_stripped + "\n")
                 return (pos, pos, item_stripped + "\n")
         return None
 

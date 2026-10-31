@@ -218,3 +218,58 @@ def test_rr15_20_commas_inside_quotes_not_split():
     assert _parse_toml_array_items('"serde", "alloc"') == \
         ['"serde"', '"alloc"']
     assert _parse_toml_array_items("a, b, c") == ["a", "b", "c"]
+
+
+class TestRR16_20:
+
+    def test_cross_table_splice_is_section_scoped(self):
+        """RR16-20 leg 1: the transplant anchor searched the candidate
+        from line 0 — an identical line in an EARLIER table hijacked
+        the splice (probe pre-fix: a dev-dependencies addition landed
+        inside [dependencies]). The last table header above the item in
+        the other side scopes the candidate search now."""
+        cand = ('[package]\nname = "x"\n\n'
+                '[dependencies]\ntokio = "1.0"\n\n'
+                '[dev-dependencies]\ntokio = "1.0"\n')
+        other = ('[package]\nname = "x"\n\n'
+                 '[dependencies]\ntokio = "1.0"\n\n'
+                 '[dev-dependencies]\ntokio = "1.0"\ntempfile = "3.0"\n')
+        r = propose_manifest_union(cand, [_ob('tempfile = "3.0"')],
+                                   base_text=cand, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert r.text.index("tempfile") > r.text.index("[dev-dependencies]")
+
+    def test_unpaired_string_bracket_does_not_block(self):
+        """RR16-20 leg 2: local_validity counted raw brackets — a
+        description string carrying an unpaired '[' rejected every
+        edit. The count runs on MASKED text (strings/comments blanked;
+        TOML is #-commented — the lexer's Family B default); the
+        structural tables carry the count."""
+        cand = ('[package]\nname = "x"\n'
+                'description = "Library [alpha"\n\n'
+                '[dependencies]\ntokio = "1.0"\n')
+        other = cand + 'tempfile = "3.0"\n'
+        r = propose_manifest_union(cand, [_ob('tempfile = "3.0"')],
+                                   base_text=cand, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert 'Library [alpha' in r.text
+        # control: a GENUINE structural imbalance still blocks
+        bad = '[dependencies]\ntokio = [ "1.0"\n'
+        r2 = propose_manifest_union(bad, [_ob('tempfile = "3.0"')],
+                                    base_text=bad,
+                                    other_side_text=bad + 'x = "1"\n')
+        assert r2.status != STATUS_APPLIED  # refused (BLOCKED or
+        # NOT_APPLICABLE — the engine's decline layer for the shape)
+
+    def test_bare_final_anchor_line_does_not_fuse(self):
+        """RR16-20 leg 3: the insert position assumed the anchor line
+        ended with a newline — a bare final line fused the item onto it
+        ('tokio = "1.0"tempfile'). The newline is inserted with the
+        item when the anchor line is bare."""
+        cand = '[dependencies]\ntokio = "1.0"'      # no trailing \n
+        other = '[dependencies]\ntokio = "1.0"\ntempfile = "3.0"\n'
+        r = propose_manifest_union(cand, [_ob('tempfile = "3.0"')],
+                                   base_text=cand, other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert r.text.endswith('tokio = "1.0"\ntempfile = "3.0"\n')
+        assert '"1.0"tempfile' not in r.text
