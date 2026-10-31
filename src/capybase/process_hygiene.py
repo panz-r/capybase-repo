@@ -106,6 +106,29 @@ def kill_stale_build_processes() -> int:
             try:
                 with open(f"/proc/{pid_dir}/stat") as f:
                     stat = f.read()
+                # RR16-32: a marker-only match must ALSO be an orphan
+                # — the argv marker alone is not ownership. A LIVE
+                # process with a live parent (a developer's `make
+                # CXXFLAGS=...capy-rw-...` in another terminal)
+                # matched every prior gate and was SIGKILLed
+                # unconditionally; a crashed run's compilers, the
+                # thing this sweep exists for, are REPARENTED when
+                # the harness dies. The adopter is PID 1 in
+                # containers/CI, but systemd user sessions reparent
+                # to `systemd --user` — the canonical reapers, not
+                # PID 1 alone (the blueprint's ppid==1-only gate
+                # would make this leg dead code on systemd machines).
+                # Any other parent (a shell, a live eval's supervisor)
+                # is a plausible OWNER: skip.
+                ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+                if ppid != 1:
+                    try:
+                        with open(f"/proc/{ppid}/comm") as f:
+                            pcomm = f.read().strip()
+                    except OSError:
+                        continue
+                    if pcomm not in ("systemd", "init"):
+                        continue
                 start_ticks = int(stat[stat.rindex(")") + 2:].split()[19])
                 uptime_s = float(open("/proc/uptime").read().split()[0])
                 age_s = uptime_s - start_ticks / os.sysconf("SC_CLK_TCK")

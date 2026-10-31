@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from capybase.process_hygiene import kill_stale_build_processes
 
 
@@ -62,3 +64,90 @@ def test_rr45d_signal_exit_injected_mid_sweep_does_not_abort():
         killed = ph.kill_stale_build_processes()   # must not raise
     assert isinstance(killed, int)
     assert calls["reads"] > 1, "the sweep must continue past the injection"
+
+
+def test_rr16_32_marker_only_kills_require_the_orphan_signature():
+    """RR16-32: the marker-only leg SIGKILLed on argv evidence alone —
+    a developer's live `make` with `capy-rw-` in an argument (another
+    terminal's build) matched marker + build-tool + recency and died.
+    The gate now requires the ORPHAN signature: the parent must be
+    PID 1 or a canonical reaper (systemd/init — systemd user sessions
+    reparent to `systemd --user`, not PID 1; ppid==1 alone would make
+    the leg dead code on those machines, the blueprint adjusted).
+    Live probe pre-fix: the sweep killed a make-argv0 process parented
+    by a live shell."""
+    import os
+    import subprocess
+    import time
+
+    me = os.getpid()
+    p = subprocess.Popen(
+        ["bash", "-c",
+         'exec -a make bash -c "sleep 57; sleep 57" capy-rw-probe'])
+    try:
+        time.sleep(0.6)
+        assert p.poll() is None, "probe shape broken (died pre-sweep)"
+        stat = open(f"/proc/{p.pid}/stat").read()
+        ppid = int(stat.split(")")[-1].split()[1])
+        assert ppid == me, "probe lost its live parent"
+        kill_stale_build_processes()      # pre-fix: SIGKILLed p here
+        time.sleep(0.3)
+        assert p.poll() is None, (
+            "the sweep killed a live-parented marker-only process")
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+
+
+def test_rr16_32_orphaned_marker_processes_still_reaped():
+    """The other half of the law: a REPARENTED marker-only build tool
+    (the crashed-run residue this sweep exists for) is still reaped.
+    Runs only where the adopter is a canonical reaper (PID 1 in
+    containers/CI, systemd --user on session machines) — the same
+    acceptance list the gate implements."""
+    import os
+    import subprocess
+    import time
+
+    # grandchild shape: outer bash spawns inner bash, which exec's
+    # into a make-argv0 tail carrying the marker — killing the outer
+    # ORPHANS a stable single target (no fork-shape variance)
+    # the `&` forces the outer bash to FORK (it would exec a lone
+    # trailing command in-place); the fork exec-chains into the
+    # make-argv0 tail — killing q orphans a stable single target
+    q = subprocess.Popen(
+        ["bash", "-c",
+         'bash -c "exec -a make tail -f /dev/null capy-rw-probe" '
+         '& wait'],
+        stderr=subprocess.DEVNULL)
+    time.sleep(0.6)
+    targets = []
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                cl = open(f"/proc/{d}/cmdline", "rb").read()
+            except OSError:
+                continue
+            if cl.startswith(b"make\x00"):
+                targets.append(int(d))
+    if not targets or q.poll() is not None:
+        for t in targets:
+            os.kill(t, 9)
+        q.kill(); q.wait()
+        pytest.skip("probe shape did not materialize")
+    q.kill(); q.wait()          # orphan the make-argv0 target
+    time.sleep(0.6)
+    alive = [t for t in targets if os.path.exists(f"/proc/{t}")]
+    if not alive:
+        pytest.skip("target died with its parent (no orphan to reap)")
+    for t in alive:
+        pp = open(f"/proc/{t}/stat").read().split(")")[-1].split()[1]
+        pcomm = open(f"/proc/{pp}/comm").read().strip()
+        assert pp == "1" or pcomm in ("systemd", "init"), (
+            f"adopter {pp} ({pcomm}) outside the canonical reaper set")
+    kill_stale_build_processes()
+    time.sleep(0.3)
+    for t in alive:
+        assert not os.path.exists(f"/proc/{t}"), (
+            f"orphan {t} (canonical reaper parent) was not reaped")
