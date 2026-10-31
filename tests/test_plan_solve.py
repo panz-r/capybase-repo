@@ -207,3 +207,30 @@ def test_rr_n21_duplicate_insertions_collide():
     d = _direct("O4", ["w = 4"], span=(6, 5))
     assert solve_commit(
         [("O3", [c]), ("O4", [d])]).verdict == "unique"
+
+
+def test_rr16_41_duplicate_definitions_scope_to_one_file():
+    """RR16-41: defines carries BARE symbol names, and the duplicate
+    definition constraint intersected them globally — 'def
+    validate():' in src/foo/config.py and the same name in
+    src/bar/config.py read as ONE duplicate definition, pruning
+    every assignment and infeasible-ing clean multi-file commits
+    (probe pre-fix: verdict 'infeasible', pruned 'decl_def_
+    compatibility: O2 and O1 both define validate'). The constraint
+    scopes by file now, like its sibling operation_non_overlap."""
+    a = _direct("O1", ["def validate(x):", "    return x"],
+                file="src/foo/config.py")
+    b = _direct("O2", ["def validate(y):", "    return y"],
+                file="src/bar/config.py")
+    report = solve_commit([("O1", [a]), ("O2", [b])])
+    assert report.verdict == "unique"
+    assert not report.pruned
+    # same file, same name: still the hard conflict
+    c = _direct("O3", ["def validate(x):", "    return x"],
+                file="same.py")
+    d = _direct("O4", ["def validate(y):", "    return y"],
+                file="same.py", span=(9, 9))
+    r2 = solve_commit([("O3", [c]), ("O4", [d])])
+    assert r2.verdict == "infeasible"
+    assert any("decl_def_compatibility" in r
+               for rs in r2.pruned.values() for r in rs)

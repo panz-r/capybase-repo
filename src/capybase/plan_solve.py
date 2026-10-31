@@ -167,14 +167,23 @@ def _violates_pair(a_oid: str, a: PlanCandidate, a_span,
                        f"still uses {old} while {transformer} " \
                        f"transforms it — the plan would " \
                        f"re-introduce the stale call"
-    for sym in set(a.defines) & set(b.defines):
-        # one definition per symbol per plan: two chosen ops BOTH
-        # defining sym is a duplicate definition (a conflict
-        # regardless of body — the review's catch: the weaker
-        # defining-line comparison let identical signatures with
-        # divergent bodies through)
-        return f"decl_def_compatibility: {a_oid} and {b_oid} " \
-               f"both define {sym} — duplicate definition"
+    # RR16-41: one definition per symbol PER FILE — defines carries
+    # bare names (no path), so the unscoped intersection read 'def
+    # validate():' in src/foo/config.py and the same name in
+    # src/bar/config.py as ONE duplicate definition and pruned every
+    # assignment, infeasible-ing clean multi-file commits (the
+    # sibling constraint operation_non_overlap scopes by file
+    # already). Cross-file name twins are legal Python/Rust.
+    if (a.operation is not None and b.operation is not None
+            and a.operation.file == b.operation.file):
+        for sym in set(a.defines) & set(b.defines):
+            # two chosen ops in ONE file both defining sym is a
+            # duplicate definition (a conflict regardless of body —
+            # the review's catch: the weaker defining-line
+            # comparison let identical signatures with divergent
+            # bodies through)
+            return f"decl_def_compatibility: {a_oid} and {b_oid} " \
+                   f"both define {sym} — duplicate definition"
     if a_span == b_span and a_span != (0, 0):
         if a.produces_edit != b.produces_edit:
             return f"mapping_consistency: {a_oid} and {b_oid} " \
