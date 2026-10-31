@@ -524,8 +524,13 @@ class SkeletonResult:
             nonlocal char_count
             if not items:
                 return True
-            # Order-preserving dedup. Function signatures vary by params, so
-            # we dedup on the name-before-paren to keep overloads distinct.
+            # Order-preserving dedup keyed on the NAME-BEFORE-PAREN:
+            # C has no overloads and C++ overload sets share a name,
+            # so the skeleton reports a name EXISTS (its first-seen
+            # signature), not every signature — the deliberate stance
+            # pinned in test_render_dedup. (RR17-48: the old comment
+            # claimed this key "keeps overloads distinct" — the
+            # opposite of what it does.)
             seen: set[str] = set()
             uniq: list[str] = []
             for it in items:
@@ -542,12 +547,17 @@ class SkeletonResult:
             char_count += len(line) + 1
             return True
 
-        if not add_category("Includes", self.includes): return "\n".join(lines)
-        if not add_category("Macros", self.macros): return "\n".join(lines)
-        if not add_category("Types", self.typedefs): return "\n".join(lines)
+        # RR17-48: budget priority — the categories the resolution
+        # actually reasons about (structs, functions) get the budget
+        # FIRST; includes/macros are trivia and take the remainder.
+        # The old Includes-first order let a long include list eat
+        # the whole budget and starve Functions entirely.
         if not add_category("Structs/Enums", self.structs): return "\n".join(lines)
         if not add_category("Functions", self.functions): return "\n".join(lines)
+        if not add_category("Types", self.typedefs): return "\n".join(lines)
         if not add_category("Globals", self.globals): return "\n".join(lines)
+        if not add_category("Macros", self.macros): return "\n".join(lines)
+        if not add_category("Includes", self.includes): return "\n".join(lines)
 
         return "\n".join(lines)
 

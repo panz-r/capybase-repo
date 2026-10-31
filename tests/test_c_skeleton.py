@@ -436,3 +436,28 @@ def test_rr14_30_forward_declarations_are_not_globals():
             "int real_global;\nstruct config_t cfg;\nvoid fn() {}\n")
     sk = extract_skeleton(code)
     assert sk.globals == ["real_global", "cfg"]
+
+
+def test_rr17_48_structs_and_functions_get_the_budget_first():
+    """RR17-48 leg 2 (fails pre-fix): the Includes-first category
+    order let a long include list eat the whole char budget — the
+    renderer stopped at Includes and the prompt received zero
+    struct/function information for the file it was resolving.
+    The budget priority is now resolution-relevant-first:
+    Structs/Enums, Functions, Types, Globals, then Macros/Includes.
+    (Leg 1 — 'overload erasure' — is the pinned stance, not a
+    defect: the skeleton reports a name EXISTS, its first-seen
+    signature, per test_render_dedup's own law; the code comment
+    that claimed the opposite is corrected.)"""
+    src = "\n".join(
+        f"#include <header{i:03d}.h>" for i in range(40))
+    src += "\nstruct Config { int a; };\nvoid render(void);\n"
+    sk = extract_skeleton(src)
+    out = sk.render(max_tokens=120)   # the includes alone exceed this
+    assert "render" in out            # the function survived
+    assert "Config" in out            # the struct survived
+    assert "header" not in out        # the includes took the remainder
+    # the dedup stance rides unchanged (one name, first signature)
+    sk2 = extract_skeleton(
+        "int a(void);\nint a(int);\n")
+    assert sk2.render(max_tokens=400).count("a(") == 1
