@@ -151,18 +151,36 @@ def mine_evolution_relations(graph, diagnostics, *, candidate_texts,
             evidence.append(f"'{new}' is defined in the candidate "
                             f"({', '.join(c_sites)})")
             # the migrated call sites: candidate files already
-            # referencing the new name away from its definition sites
+            # referencing the new name away from its definition
+            # sites — BOUNDED (RR17-31): a common new name is
+            # referenced in every file, and the unbounded list blew
+            # up the ledger and every prompt rendering it. Evidence
+            # is NARRATIVE, so the cap truncates WITH an honest
+            # marker (the house display law) — unlike applicability
+            # below, whose cap DECLINES (it scopes the rewrite).
             nrx = re.compile(rf"\b{re.escape(new)}\b")
             def_files = set(c_sites)
+            migrated = 0
             for path in sorted(candidate_texts):
                 if path in def_files:
                     continue
                 for i, ln in enumerate(
                         candidate_texts[path].splitlines(), 1):
                     if nrx.search(ln):
+                        if migrated >= MAX_APPLICABILITY_USES:
+                            evidence.append(
+                                f"... more than "
+                                f"{MAX_APPLICABILITY_USES} migrated "
+                                f"call sites reference '{new}' "
+                                f"(capped)")
+                            break
                         evidence.append(f"migrated call site "
                                         f"{path}:{i} references "
                                         f"'{new}'")
+                        migrated += 1
+                else:
+                    continue
+                break
             # applicability: the stale uses this relation scopes
             orx = re.compile(rf"\b{re.escape(old)}\b")
             stale: list[tuple[str, int]] = []

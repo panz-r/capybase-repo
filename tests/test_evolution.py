@@ -292,3 +292,28 @@ def test_rr13_10_owner_matches_real_cpp_diagnostics():
         "duckdb::Config", True)
     # CONTROL: the plain historical shape still parses
     assert O("error: 'Plain' has no member 'thing'") == ("Plain", True)
+
+
+def test_rr17_31_migrated_call_site_evidence_is_bounded():
+    """RR17-31 (fails pre-fix): a common new name referenced in a
+    hundred files minted a hundred evidence strings with no bound
+    (the applicability loop caps and declines, the evidence loop had
+    nothing) — the ledger and every prompt rendering it blew up.
+    Evidence is narrative: the cap truncates WITH an honest marker
+    (the house display law), unlike applicability's decline-at-cap.
+    The relation itself survives (one stale use — well under the
+    applicability cap)."""
+    g, diags, _t, _tg, edits = _shape()
+    flood = {f"caller{n:03d}.py":
+             f"def u{n}(m):\n    return m.GetDefaultDatabase()\n"
+             for n in range(100)}
+    texts = {"manager.py": C_MANAGER, "caller.py": C_CALLER, **flood}
+    rels = mine_evolution_relations(g, diags, candidate_texts=texts,
+                                    edits=edits)
+    assert len(rels) == 1                 # the flood never declines it
+    migrated_evidence = [e for e in rels[0].evidence
+                         if e.startswith("migrated call site")]
+    assert len(migrated_evidence) == 64   # pre-fix: 100
+    assert any("(capped)" in e and "more than 64" in e
+               for e in rels[0].evidence)
+    assert is_proven(rels[0])
