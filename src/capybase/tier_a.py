@@ -147,5 +147,10 @@ def load_tier_a(path) -> "TierADecision | None":
     try:
         return TierADecision.from_dict(json.loads(
             p.read_text(encoding="utf-8", errors="replace")))
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, OSError):
+        # RR18-54: OSError joins the tolerance — the file can vanish
+        # or lose permissions between is_file() and read_text() (a
+        # concurrent clean/sweep unlinking decision files); the
+        # docstring's own contract ('never a crash') applies to the
+        # READ as much as to the parse.
         return None
