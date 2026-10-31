@@ -44,6 +44,7 @@ def test_provenance_values_match_spec():
         "deterministic_docs_union",
         "deterministic_list_union",
         "deterministic_deletion_respect_prune",
+        "deterministic_dead_code_repair",
         "deterministic_brace_repair",
         "deterministic_pystring_repair",
         "deterministic_boundary_glue",
@@ -305,3 +306,34 @@ def test_to_dict_includes_provenance_key():
     d = e.to_dict()
     assert "provenance" in d
     assert d["provenance"] == LEGACY_PROVENANCE
+
+
+def test_rr16_39_the_three_provenance_surfaces_cannot_drift():
+    """RR16-39: ResolutionProvenance claimed to be the single source
+    of truth while listing 12 of 56 mechanisms — 43 valid values
+    (deterministic_brace_repair, model_decomposed, micro_patch_repair,
+    ...) were type violations for any annotated consumer, and
+    LLM_PROVENANCES carried plain_llm alone, classifying every other
+    model-side resolution as deterministic in the drift seat. A
+    FOURTH surface the report missed: deterministic_dead_code_repair
+    was emitted by the orchestrator but listed NOWHERE except the
+    label map. The Literal is rebuilt from PROVENANCE_VALUES' order
+    and this freeze makes drift impossible to reintroduce silently."""
+    from typing import get_args
+    from capybase.provenance import (
+        LLM_PROVENANCES, PROVENANCE_LABELS, PROVENANCE_VALUES,
+        ResolutionProvenance,
+    )
+    lit = set(get_args(ResolutionProvenance))
+    values = set(PROVENANCE_VALUES)
+    labels = set(PROVENANCE_LABELS) - {""}   # "" = LEGACY, by design
+    assert lit == values, "the Literal drifted from PROVENANCE_VALUES"
+    assert labels == values, "the label map drifted from PROVENANCE_VALUES"
+    assert len(values) >= 56
+    # the fourth surface: the emitted-but-unlisted mechanism
+    assert "deterministic_dead_code_repair" in values
+    # the LLM-adjacent union covers every model-side mechanism
+    assert LLM_PROVENANCES >= {
+        "plain_llm", "history_augmented_llm", "model_decomposed",
+        "model_context_merge", "micro_patch_repair",
+        "llm_whole_file_region"}

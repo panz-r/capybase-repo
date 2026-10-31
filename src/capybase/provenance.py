@@ -40,21 +40,68 @@ from __future__ import annotations
 
 from typing import Literal
 
-# The complete set of provenance values. Add new mechanisms here; the union is
-# the single source of truth. ``""`` is intentionally excluded (it means "old
-# data, infer the legacy way") — see :data:`LEGACY_PROVENANCE`.
+# The complete set of provenance values. Add new mechanisms to
+# PROVENANCE_VALUES (the display order); this Literal lists the same
+# union (RR16-39: it had drifted to 12 of 56 — the freeze pin in
+# test_provenance.py keeps the two surfaces identical from now on).
+# ``""`` is intentionally excluded (it means "old data, infer the
+# legacy way") — see :data:`LEGACY_PROVENANCE`.
 ResolutionProvenance = Literal[
     "deterministic_structural",
     "deterministic_empty_side",
     "deterministic_docs_union",
     "deterministic_list_union",
     "deterministic_deletion_respect_prune",
-    "combination_search",
-    "block_capture",
+    "deterministic_dead_code_repair",
+    "deterministic_brace_repair",
+    "deterministic_pystring_repair",
+    "deterministic_boundary_glue",
+    "deterministic_tree_absent_deletion",
+    "deterministic_generated_file_side",
+    "deterministic_gcc_fixit",
+    "deterministic_cc_repair",
+    "deterministic_rename",
+    "deterministic_expected_token",
+    "deterministic_indented_block",
+    "deterministic_paren_closer",
+    "deterministic_hunk_substitution",
+    "deterministic_gate_pass_cache",
+    "deterministic_mismatch_closer",
+    "deterministic_string_close",
+    "deterministic_seam_delimiter",
+    "deterministic_triple_quote",
+    "deterministic_dup_eradication",
+    "deterministic_side_consistency_repair",
+    "deterministic_side_consensus_repair",
+    "deterministic_preprocessor_repair",
+    "deterministic_symbol_injection",
+    "deterministic_block_dedup",
+    "deterministic_include_local_dedup",
+    "deterministic_use_dedup",
+    "deterministic_source_current_only",
+    "deterministic_source_replayed_only",
+    "deterministic_source_current_only_stage",
+    "deterministic_source_replayed_only_stage",
+    "deterministic_wholesale_floor_current",
+    "deterministic_wholesale_floor_replayed",
+    "deterministic_side_flip_adjudicated",
+    "model_decomposed",
+    "model_context_merge",
+    "deterministic_delete_adjudicated",
+    "deterministic_replay_adjudicated",
+    "deterministic_source_cur_rep",
+    "deterministic_source_rep_cur",
+    "deterministic_source_shared",
+    "deterministic_source_union",
     "exact_history_reuse",
+    "combination_search",
+    "test_gated_side",
+    "block_capture",
+    "ordered_splice",
     "history_augmented_llm",
     "plain_llm",
-    "model_context_merge",
+    "micro_patch_repair",
+    "llm_whole_file_region",
     "manual",
 ]
 
@@ -66,6 +113,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "deterministic_docs_union",
     "deterministic_list_union",
     "deterministic_deletion_respect_prune",
+    "deterministic_dead_code_repair",
     "deterministic_brace_repair",
     "deterministic_pystring_repair",
     "deterministic_boundary_glue",
@@ -191,10 +239,17 @@ PROVENANCE_LABELS: dict[str, str] = {
     LEGACY_PROVENANCE: "(legacy)",
 }
 
-#: Provenance values produced by LLM-adjacent paths. Used by the orchestrator to
-#: decide whether a candidate *might* be re-stamped to ``history_augmented_llm``
-#: once history confidence is known.
-LLM_PROVENANCES: frozenset[str] = frozenset({"plain_llm"})
+#: Provenance values produced by LLM-adjacent paths. Used by the
+#: orchestrator to decide whether a candidate *might* be re-stamped
+#: to ``history_augmented_llm`` once history confidence is known.
+#: RR16-39: the model-side mechanisms were missing — a model_decomposed
+#: or micro_patch_repair resolution classified as deterministic in the
+#: drift-coverage seat (the set's one consumer, orchestrator 12576).
+LLM_PROVENANCES: frozenset[str] = frozenset({
+    "plain_llm", "history_augmented_llm", "model_decomposed",
+    "model_context_merge", "micro_patch_repair",
+    "llm_whole_file_region",
+})
 
 
 def provenance_label(provenance: str) -> str:
