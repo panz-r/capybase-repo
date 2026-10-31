@@ -116,11 +116,20 @@ def _apply_operations(texts, operations):
     reasons: list[str] = []
     per_file: dict[str, list] = {}
     for op in operations:
-        if op.file not in texts:
+        # RR16-26: a NEW FILE is a pure insertion at line 1 of a file
+        # absent from the target tree — the only shape that can create
+        # one (any other span on an absent file stays structurally
+        # invalid: an insertion past line 1 cannot fit 0 lines, and a
+        # replacement has nothing to replace). Before this, every
+        # new-file operation died as "not in the target tree" and the
+        # oracle turned that creation into a MISMATCH.
+        lo, hi = op.span
+        _is_insertion = hi == lo - 1
+        _is_new_file = op.file not in texts and _is_insertion and lo == 1
+        if op.file not in texts and not _is_new_file:
             reasons.append(f"{op.obligation_id}: {op.file} is not "
                            f"in the target tree")
             continue
-        lo, hi = op.span
         # RR-F-43: the patch-map span convention — an EMPTY span
         # (end == start - 1) is a PURE INSERTION before line `start`
         # (patch_map.types.Span's documented form; the plan view copies
@@ -130,8 +139,7 @@ def _apply_operations(texts, operations):
         # change class: added functions/imports). hi < lo - 1 stays
         # malformed; an insertion may land at end-of-file
         # (len+1, len) but never beyond.
-        _is_insertion = hi == lo - 1
-        _n_lines = len(texts[op.file])
+        _n_lines = len(texts.get(op.file, ()))
         if (lo < 1 or hi > _n_lines
                 or (lo > hi and not _is_insertion)
                 or (_is_insertion and lo > _n_lines + 1)):
@@ -151,7 +159,9 @@ def _apply_operations(texts, operations):
         per_file.setdefault(op.file, []).append((op.span, op))
     work = {p: list(ls) for p, ls in texts.items()}
     for f, ops in per_file.items():
-        lines = work[f]
+        # RR16-26: a new file's ops carry no texts entry — the empty
+        # list IS the pre-insertion file.
+        lines = work.setdefault(f, [])
         for (lo, hi), op in sorted(ops, key=lambda x: x[0],
                                    reverse=True):
             lines[lo - 1:hi] = list(op.content)

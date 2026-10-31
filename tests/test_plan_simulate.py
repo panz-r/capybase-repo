@@ -259,3 +259,68 @@ def test_rr_n21_duplicate_insertions_collide(sim_repo):
     assert report.stage("structural").outcome == "fail"
     assert any("overlaps" in r for r in report.reasons)
     assert _teardown_complete(sim_repo)
+
+
+def test_rr16_26_new_file_creation_applies(sim_repo):
+    """RR16-26: a NEW FILE is a pure insertion at line 1 of a file
+    absent from the target tree — the only shape that can create one.
+    Pre-fix, every new-file operation died as "not in the target
+    tree" (git show :<f> cannot read what the tree does not carry),
+    and the oracle turned that creation into a MISMATCH."""
+    NEW = ("def fresh():\n"
+           "    return 'brand new'\n")
+    obligation = PatchObligation(
+        obligation_id="N1", path="brand_new.py", operation="INSERT",
+        source_span=(1, 0), target_span=(1, 0),
+        preimage=(), postimage=tuple(NEW.split("\n")),
+        state=ObligationState.RESOLVED_RESIDUAL,
+        replacement=tuple(NEW.split("\n")))
+    plan = build_replay_plan(
+        [obligation], source_commit=sim_repo["head"],
+        target_tree=sim_repo["tree"],
+        transport_ops={"N1": {"file": "brand_new.py", "span": (1, 0),
+                              "content": tuple(NEW.split("\n"))}})
+    assert plan is not None
+    seen: dict[str, str] = {}
+    report = simulate_plan(
+        plan, sim_repo["git"], obligations=[obligation],
+        validators=(("capture",
+                     lambda p, t: seen.setdefault(p, t) and []),))
+    # the creation applied: clean structural pass, the new file
+    # touched, and its simulated content byte-exact
+    assert report.ok, report.reasons
+    assert "brand_new.py" in report.touched
+    assert not any("not in the target tree" in r
+                   for r in report.reasons)
+    assert seen["brand_new.py"] == NEW
+    # untouched files never enter the sweep (touched is exactly
+    # the plan's files) and the transaction still tears down
+    assert "net.py" not in seen
+    assert _teardown_complete(sim_repo)
+
+
+def test_rr16_26_non_creation_shapes_on_absent_files_stay_rejected(
+        sim_repo):
+    """The exemption is a CREATION law, not an absent-file amnesty:
+    a replacement on an absent file has nothing to replace, and two
+    creations of the same file collide exactly as duplicate
+    same-line insertions always have (RR-N-21)."""
+    def _op(oid, span, content=("x",)):
+        return ReplayOperation(
+            obligation_id=oid, file="ghost.py", span=span,
+            content=content, via="direct")
+
+    from capybase.plan_simulate import _apply_operations
+    texts = {"net.py": TARGET_TEXT.splitlines()}
+    _, replace_reasons = _apply_operations(
+        texts, [_op("g:replace:1", (1, 2))])
+    assert any("is not in the target tree" in r
+               for r in replace_reasons)
+    _, insert_reasons = _apply_operations(
+        texts, [_op("g:insert:1", (2, 1))])
+    assert any("is not in the target tree" in r
+               for r in insert_reasons)
+    _, double = _apply_operations(
+        {}, [_op("n:create:1", (1, 0), ("a", "b")),
+             _op("n:create:2", (1, 0), ("c",))])
+    assert any("overlaps another operation" in r for r in double)
