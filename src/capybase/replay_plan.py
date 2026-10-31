@@ -107,11 +107,28 @@ class ReplayPlan:
 
     @property
     def plan_id(self) -> str:
+        # RR18-16: the identity hash covers the OPERATIONS — file,
+        # span, mechanism, and the CONTENT's digest. The old blob
+        # hashed only (source_commit, target_tree, states), so two
+        # plans for the same commit under different span mappings
+        # or adapted content collided on one id, and the experience
+        # store's (plan_id, rewrites) dedup silently dropped every
+        # later session's record — starving the pattern miner.
+        op_signatures = [
+            "{}:{}:{}-{}:{}:{}".format(
+                op.obligation_id, op.file, op.span[0], op.span[1],
+                op.via,
+                hashlib.sha256(
+                    "".join(op.content).encode()).hexdigest()[:8])
+            for op in sorted(self.operations,
+                             key=lambda o: (o.file, o.span,
+                                            o.obligation_id))]
         blob = "\x00".join(
             [self.source_commit, self.target_tree]
             + [f"{oid}:{state.value}"
                for oid, state in sorted(
-                   self.obligation_states.items())])
+                   self.obligation_states.items())]
+            + op_signatures)
         return f"replay-{hashlib.sha256(blob.encode()).hexdigest()[:12]}"
 
 

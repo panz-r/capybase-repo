@@ -290,3 +290,35 @@ def test_rr14_27_unanchored_sentinels_do_not_collide():
     assert _overlaps((3, 2), (3, 2)) is True    # same-line double insert
     assert _overlaps((1, 4), (3, 6)) is True    # real overlap
     assert _overlaps((1, 3), (4, 6)) is False   # adjacency
+
+
+def test_rr18_16_plan_id_covers_the_operations():
+    """RR18-16 (fails pre-fix): plan_id hashed only (source_commit,
+    target_tree, obligation_states) — two plans for the SAME commit
+    under different span mappings or adapted content collided on
+    one id, and the experience store's (plan_id, rewrites) dedup
+    silently dropped every later session's record (the report's
+    10-sessions-one-record class, starving the pattern miner). The
+    identity now covers every operation: file, span, mechanism, and
+    the content's digest."""
+    from capybase.replay_plan import (ReplayObligationState,
+                                      ReplayOperation, ReplayPlan)
+
+    def mk(ops):
+        return ReplayPlan(
+            source_commit="c", target_tree="t", operations=ops,
+            obligation_states={
+                "O1": ReplayObligationState.DIRECT_TRANSPORT})
+
+    a = mk([ReplayOperation("O1", "foo.py", (10, 20),
+                            ("line",), "direct")])
+    b = mk([ReplayOperation("O1", "foo.py", (50, 60),
+                            ("other",), "direct")])
+    assert a.plan_id != b.plan_id          # pre-fix: equal
+    same = mk([ReplayOperation("O1", "foo.py", (10, 20),
+                               ("line",), "direct")])
+    assert a.plan_id == same.plan_id       # deterministic identity
+    # content-only difference also separates
+    c = mk([ReplayOperation("O1", "foo.py", (10, 20),
+                            ("LINE",), "direct")])
+    assert a.plan_id != c.plan_id
