@@ -461,8 +461,25 @@ class HistoryQueryService:
             if diff_result is True:
                 return True, "diff"
             if diff_result is False:
-                # Diff fetched OK and showed NO overlap — trust it; do NOT fall
-                # through to the noisy subject heuristic.
+                # RR18-10: a no-overlap verdict is only sound in the
+                # SAME coordinate frame — key.start/end_line come
+                # from the conflicted worktree/base-blob AST while
+                # the hunks are in the future commit's PARENT's
+                # space, and earlier replayed/upstream commits can
+                # shift lines arbitrarily between them. Before
+                # conceding, scan the commit's CHANGED LINES for the
+                # region's symbol — far tighter than the noisy
+                # subject heuristic (the changed code itself names
+                # the region), and the miss cost is asymmetric: a
+                # false negative skips the future-apply probe and
+                # accepts a resolution that breaks a later replay
+                # step, the exact failure this layer exists to
+                # prevent; a false positive costs one probe.
+                if key.name and self._diff_touches_symbol(commit, key):
+                    return True, "diff_symbol"
+                # Diff fetched OK and showed NO overlap and no symbol
+                # mention — trust it; do NOT fall through to the
+                # noisy subject heuristic.
                 return False, "diff"
             # diff_result is None → fetch failed → fall through to subject heuristic.
         # Strategy 2: subject-name fallback.
@@ -514,7 +531,13 @@ class HistoryQueryService:
             # For insert-only hunks (count=0 in git, meaning pure insertion),
             # the insertion point is AT `start - 1`. Check if it's inside the region.
             if count == 0:
-                if region_lo <= hunk_lo <= region_hi:
+                # RR18-10: a top-of-file pure insertion is
+                # @@ -0,0 +1,N @@ — start 0 made hunk_lo -1 and
+                # region_lo <= -1 never held, so insertions before
+                # line 1 were unmatchable; the insertion point clamps
+                # to 0-based 0.
+                ins_point = max(start - 1, 0)
+                if region_lo <= ins_point <= region_hi:
                     return True
                 continue
             # Normal hunk: overlap check.
@@ -523,6 +546,40 @@ class HistoryQueryService:
         # If we found hunks but none overlapped, that's a definitive "no".
         # If we found no hunks at all (parse failure), return None (unknown).
         return False if found_any_hunk else None
+
+    def _diff_touches_symbol(self, commit: "ReplayCommit",
+                             key: "RegionKey") -> bool:
+        """RR18-10: does the future commit's patch for ``key.path``
+        CHANGE any line mentioning the region's symbol? The
+        coordinate frames of the span check can drift apart (the
+        region key is measured in the conflicted worktree / base
+        blob; the hunks in the future commit's parent); this scan
+        answers the same question by CONTENT — a changed line that
+        names the region's function/class is a touch regardless of
+        which line number it sits at. Word-bounded; the symbol's
+        last path/generic segment only."""
+        if self._git is None:
+            return False
+        name = key.name.split("(")[0].split("<")[0].strip()
+        name = name.split()[-1] if name else ""
+        name = name.rstrip(":=(<")
+        if not name:
+            return False
+        try:
+            patch = self._git._run_raw(  # noqa: SLF001
+                ["diff", "--no-color", "--unified=0",
+                 f"{commit.parent_oid}..{commit.oid}", "--", key.path]
+            ).decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - advisory
+            return False
+        import re as _re
+        pat = _re.compile(r"\b" + _re.escape(name) + r"\b")
+        for ln in patch.splitlines():
+            if (ln.startswith("+") or ln.startswith("-")) \
+                    and not ln.startswith(("+++", "---")):
+                if pat.search(ln):
+                    return True
+        return False
 
     def _empty_context(self) -> HistoryContext:
         return HistoryContext(
@@ -674,7 +731,17 @@ def future_apply_probe(
         if mode == "sequence_patch" and intervening_commits:
             for ic in intervening_commits:
                 ic_patch = git.commit_patch(ic.oid)
-                if not ic_patch:
+                # RR18-11: a MERGE commit under --rebase-merges has
+                # no patch in diff-tree's default mode (empty on
+                # some git versions, the bare oid line on others) —
+                # an oid-only or patch-less buffer is not a patch,
+                # and git apply ABORTS on it ('no valid patches
+                # found'), killing the whole probe as inconclusive
+                # and disarming the lookahead for the rest of the
+                # series. Skip it: the merge's content rides its
+                # parents' own commits in the series.
+                if not ic_patch or not ic_patch.strip() \
+                        or b"diff --git" not in ic_patch:
                     continue
                 # Apply (not --check) to update the worktree state.
                 # RR-F-44: the result is CAPTURED — a silently failed

@@ -504,3 +504,68 @@ def test_rr_f44_clean_sequence_applies_and_flags_intervening(repo: Path):
     )
     assert res.probed is True and res.applies is True
     assert res.intervening_applied is True
+
+
+def test_rr18_11_a_merge_commit_patch_is_skipped_not_fatal(
+        repo: Path):
+    """RR18-11 (fails pre-fix): a merge commit preserved by
+    --rebase-merges has NO patch in diff-tree's default mode — the
+    oid-only line (or empty buffer, git-version dependent) reached
+    git apply, which aborts with 'no valid patches found', and the
+    probe declared itself inconclusive and DISARMED the lookahead
+    for the rest of the series. A patch-less buffer is SKIPPED: the
+    merge's content rides its parents' own commits in the series,
+    and the probe continues with the next intervening commit."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+    from capybase.history import ReplayCommit
+
+    # build: base -> side (other.py) -> merge feat(f.py edit)
+    (repo / "cfg.py").write_text("def parse():\n    return 1\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "cfg.py").write_text("def parse():\n    return 2\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "-m", "feat edit")
+    git(repo, "checkout", "-q", "main")
+    (repo / "other.py").write_text("x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "-m", "side")
+    side = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "merge", "--no-edit", "-q", "feat", check=False)
+    merge = git(repo, "rev-parse", "HEAD").stdout.strip()
+    # the future commit: continues cfg.py on top of the merge
+    (repo / "cfg.py").write_text("def parse():\n    return 3\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "-m", "future edit")
+    future = git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    gb = GitBackend(repo)
+    mp = gb.commit_patch(merge)
+    # whatever shape the merge patch takes, it carries no hunks
+    assert b"diff --git" not in mp
+    merge_c = ReplayCommit(
+        oid=merge, parent_oid=side, subject="merge feat",
+        body_summary="", touched_files=["cfg.py"], diffstat={},
+        patch_id="", index=1)
+    future_c = ReplayCommit(
+        oid=future, parent_oid=merge, subject="future edit",
+        body_summary="", touched_files=["cfg.py"], diffstat={},
+        patch_id="", index=2)
+    res = future_apply_probe(
+        gb, resolved_path="cfg.py",
+        resolved_content=b"def parse():\n    return 2\n",
+        future_commits=[future_c],
+        mode="sequence_patch",
+        intervening_commits=[merge_c],
+    )
+    # the merge is skipped, the future commit is still probed
+    assert res.probed is True
+    assert res.applies is True

@@ -252,3 +252,69 @@ def test_commit_patch_recursive_for_nested_paths(repo: Path):
     assert b"src/sub/mod.py" in patch, (
         "commit_patch didn't emit a patch for a nested file — missing -r flag?"
     )
+
+
+def test_rr18_10_start0_insertions_and_frame_drift_symbol_rescue(
+        repo: Path):
+    """RR18-10 (fails pre-fix, both hard legs): a top-of-file pure
+    insertion (@@ -0,0 +1,N @@) computed hunk_lo = -1 and never
+    matched any region — insertions before line 1 were unmatchable;
+    and the no-overlap verdict suppressed every fallback even
+    though the span's frame (conflicted worktree / base blob) and
+    the hunks' frame (the future commit's parent) can drift apart
+    arbitrarily — a future commit editing the region's function at
+    a drifted line number read as 'no touch', the future-apply
+    probe never ran, and the lookahead layer accepted resolutions
+    that break the later replay step. The insertion point clamps
+    to 0-based 0; and a no-overlap verdict now consults a symbol
+    scan of the CHANGED LINES before conceding (far tighter than
+    the subject heuristic — the changed code names the region)."""
+    oids = _build_region_repo(repo)
+    gb = GitBackend(repo)
+    # leg 1: a pure insertion BEFORE line 1, region at the top
+    body = [f"line{i}" for i in range(10)]
+    (repo / "cfg.py").write_text("\n".join(body) + "\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "-m", "rebase point")
+    rp = git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "cfg.py").write_text(
+        "NEW TOP\n" + "\n".join(body) + "\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "-m", "insert at top")
+    top = git(repo, "rev-parse", "HEAD").stdout.strip()
+    plan = RebasePlan(
+        source_commits=[_commit(top, rp, "insert at top", ["cfg.py"], 0)],
+        target_base_oid=oids["base"], target_tip_oid=oids["base"],
+        source_tip_oid=top, created_at="now",
+    )
+    qs = HistoryQueryService(plan, git=gb)
+    key = _key(0, 3)
+    assert qs._diff_touches_span(plan.source_commits[0], key) is True
+
+    # leg 2: frame drift — the span says 200-210, the changed line
+    # names the region's symbol
+    oids2 = _build_region_repo(repo)
+    body2 = [f"line{i}" for i in range(10)]
+    body2[2] = "def handle_connection(x): return x"
+    (repo / "cfg.py").write_text("\n".join(body2) + "\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-q", "-m", "generic change")
+    fut = git(repo, "rev-parse", "HEAD").stdout.strip()
+    plan2 = RebasePlan(
+        source_commits=[
+            _commit(fut, oids2["future_outside"], "generic change",
+                    ["cfg.py"], 0)],
+        target_base_oid=oids2["base"], target_tip_oid=oids2["base"],
+        source_tip_oid=fut, created_at="now",
+    )
+    qs2 = HistoryQueryService(plan2, git=gb)
+    drifted = _key(200, 210, name="handle_connection")
+    touches, method = qs2._touches_region(plan2.source_commits[0], drifted)
+    assert (touches, method) == (True, "diff_symbol")  # pre: (False, diff)
+    # and a genuine no-touch with no symbol mention still declines
+    plain = _key(200, 210, name="absent_thing")
+    t2, m2 = qs2._touches_region(plan2.source_commits[0], plain)
+    assert (t2, m2) == (False, "diff")
