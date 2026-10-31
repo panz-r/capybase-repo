@@ -229,3 +229,71 @@ def test_the_stale_lineage_is_rejected_never_trusted(tmp_path,
     # rejects it (stale), never a phantom hit
     assert any(e["payload"]["stale"] >= 1 for e in used), \
         [(e["payload"]) for e in used]
+
+
+def test_rr16_13_lineage_hits_are_path_scoped_and_spans_stay_valid(tmp_path):
+    """RR16-13: (1) the consult matched lineage entries by BARE span —
+    File A's obligation (10, 20) hit File B's lineage entry at the same
+    lines (cross-file collision, false telemetry); the key is
+    (path, span) now. (2) unmapped operations wrote (0, 0) source
+    spans — EntityRegion.from_dict rejects span[0] < 1 on load and
+    SILENTLY DISCARDS the record; the fallback is (1, 1), the minimal
+    valid 1-based span."""
+    import hashlib
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+    from capybase.patch_map.partial import (
+        ObligationState, PatchObligation,
+    )
+    from capybase.series_lineage import (
+        EntityRegion, SeriesLineage, SeriesLineageStore,
+    )
+
+    # --- the consult: a lineage entry for FILE B whose ORIGINAL span
+    # collides with FILE A's obligation span (10, 20) ---
+    text_b = "\n".join(f"line {i}" for i in range(1, 41))
+    digest = hashlib.sha256(
+        "\n".join(text_b.split("\n")[9:20]).encode()).hexdigest()
+    store_file = tmp_path / "lineage.jsonl"
+    store = SeriesLineageStore(store_file)
+    store.append(SeriesLineage(
+        series_id="s",
+        original=EntityRegion("", "other/file_b.py", (10, 20)),
+        current=EntityRegion("", "file_b.py", (10, 20)),
+        evidence=(f"region sha256:{digest}",)))
+
+    emitted = {}
+
+    class FakeOrch:
+        step = 1
+
+        def _series_store_path(self):
+            return store_file
+
+        def _shadow_emit(self, et, payload, step):
+            emitted[et] = payload
+
+    from capybase.patch_map.partial import PatchObligation as PO
+    ob = PO(obligation_id="o1", path="file_a.py", operation="replace",
+            source_span=(10, 20), target_span=(1, 2), preimage=(),
+            postimage=(), state=ObligationState.TRANSPORTED)
+    view = {"stopped": "abc", "target_texts": {"file_b.py": text_b},
+            "obligations": [ob]}
+    Orchestrator._consult_series_lineage(FakeOrch(), view)
+    assert emitted["series_lineage_used"]["hits"] == 0  # no cross-file hit
+
+    # control: the SAME path + span DOES hit
+    ob2 = PO(obligation_id="o2", path="other/file_b.py", operation="x",
+             source_span=(10, 20), target_span=(1, 2), preimage=(),
+             postimage=(), state=ObligationState.TRANSPORTED)
+    view2 = {"stopped": "abc", "target_texts": {"file_b.py": text_b},
+             "obligations": [ob2]}
+    Orchestrator._consult_series_lineage(FakeOrch(), view2)
+    assert emitted["series_lineage_used"]["hits"] == 1
+
+    # --- the (0,0) write: from_dict rejects span[0] < 1 (records
+    # silently dropped on load); (1, 1) survives ---
+    assert EntityRegion.from_dict(
+        {"path": "f.py", "span": [0, 0]}) is None
+    ok = EntityRegion.from_dict({"path": "f.py", "span": [1, 1]})
+    assert ok is not None and ok.span == (1, 1)

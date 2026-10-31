@@ -14305,7 +14305,10 @@ class Orchestrator:
                 self._series_store_path())
             written = 0
             for op in plan.operations:
-                src = src_spans.get(op.obligation_id, (0, 0))
+                # RR16-13: (1, 1), never (0, 0) — EntityRegion.from_dict
+                # rejects span[0] < 1 on load, silently discarding the
+                # record; (1, 1) is the minimal VALID 1-based span.
+                src = src_spans.get(op.obligation_id, (1, 1))
                 state = plan.obligation_states.get(op.obligation_id)
                 digest = _hl.sha256(
                     "\n".join(op.content)
@@ -14355,7 +14358,10 @@ class Orchestrator:
         if not entries:
             return
         texts = view["target_texts"]
-        src_spans = {o.source_span for o in view["obligations"]}
+        # RR16-13: (path, span) pairs — the old bare-span set collided
+        # across files (File A's (10, 20) matched File B's lineage hit).
+        src_spans = {(o.path, o.source_span)
+                     for o in view["obligations"]}
         hits = stale = 0
         for e in latest_lineages(entries):
             lines = (texts.get(e.current.path) or "").split("\n")
@@ -14372,7 +14378,7 @@ class Orchestrator:
                 if current_digest != m.group(1):
                     stale += 1      # the content moved on
                     continue
-            if e.original.span in src_spans:
+            if (e.original.path, e.original.span) in src_spans:
                 hits += 1
         self._shadow_emit(
             "series_lineage_used",
