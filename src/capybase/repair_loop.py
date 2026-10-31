@@ -161,7 +161,9 @@ def _root_weight(roots) -> int:
 
 
 def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
-                       scope_growth: int = 0) -> tuple:
+                       scope_growth: int = 0,
+                       unsatisfied_obligations: int = 0,
+                       unresolved_residuals: int = 0) -> tuple:
     """The key for a causal DeltaReport (the orchestrator's form).
 
     Without a ``lineage`` the LEGACY 4-slot key (root_new, severity,
@@ -169,11 +171,19 @@ def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
     With one, the P66 lineage vector: persistent = an original
     (path, symbol) still failing; unrelated = a new root OUTSIDE the
     lineage's family (downstream roots do not count). The severity
-    weight covers the roots that count (persistent + unrelated)."""
+    weight covers the roots that count (persistent + unrelated).
+
+    RR17-43: the obligation/residual slots are CALLER-fed (the
+    orchestrator's per-round obligation accounting) — the DeltaReport
+    carries no such fields, and for rounds with no accounting in
+    hand they default 0 (the pre-RR17-43 behavior of every path;
+    the third-round grant's regression checks read these slots)."""
     roots = list(getattr(delta, "root_new_diagnostics", []) or [])
     if lineage is None:
         return progress_key(root_new=len(roots),
-                            severity_weight=_root_weight(roots))
+                            severity_weight=_root_weight(roots),
+                            unsatisfied_obligations=unsatisfied_obligations,
+                            unresolved_residuals=unresolved_residuals)
     original = set(lineage.original)
     persistent = [r for r in roots
                   if (getattr(r, "path", None),
@@ -186,6 +196,8 @@ def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
     return lineage_progress_key(
         persistent_roots=len(persistent),
         unrelated_new_roots=len(unrelated),
+        unsatisfied_obligations=unsatisfied_obligations,
+        unresolved_residuals=unresolved_residuals,
         repair_scope_growth=max(0, scope_growth),
         severity_weight=_root_weight(persistent + unrelated))
 

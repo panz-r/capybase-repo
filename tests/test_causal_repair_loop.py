@@ -1334,3 +1334,32 @@ def test_rf23_projection_helper_is_the_one_law():
         orchestrator.Orchestrator._try_causal_repair)
     assert "project_expected_after_rewrites(" in orch_src
     assert 're.fullmatch(r"[A-Za-z_]\\w*", o2)' not in orch_src
+
+
+def test_rr17_43_the_obligation_slots_reach_the_third_round_gate():
+    """RR17-43 (fails pre-fix): delta_progress_key never fed
+    unsatisfied_obligations/unresolved_residuals — both slots
+    defaulted 0 since P66, so third_round_denial_reasons'
+    'obligations regressed' / 'residuals regressed' checks were
+    structurally dead (0 > 0 never fires) and a regressing candidate
+    earned its third round unconditionally. The slots are now
+    CALLER-fed (the orchestrator's per-round obligation accounting)
+    — the DeltaReport carries no such fields (the blueprint's
+    getattr(delta, ...) was a no-op on the live structure)."""
+    from types import SimpleNamespace as NS
+    from capybase.repair_loop import delta_progress_key
+
+    delta = NS(root_new_diagnostics=[])
+    prev = delta_progress_key(delta, unsatisfied_obligations=1)
+    new = delta_progress_key(delta, unsatisfied_obligations=4)
+    assert prev[2] == 1 and new[2] == 4        # slots carry the counts
+    assert prev[3] == 0 and new[3] == 0        # residuals default 0
+
+    st = _state_after_two_rounds()
+    lineage = RootLineage(original=(("a.py", "foo"),))
+    reasons = st.third_round_denial_reasons(new, prev, lineage, 0)
+    assert "obligations regressed" in reasons   # pre-fix: unreachable
+    # and the no-regression control stays grant-eligible on that axis
+    flat = delta_progress_key(delta, unsatisfied_obligations=1)
+    reasons2 = st.third_round_denial_reasons(flat, prev, lineage, 0)
+    assert "obligations regressed" not in reasons2

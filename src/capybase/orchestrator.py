@@ -37078,9 +37078,40 @@ attach_brief_advisory(prompt, _brief, _window)
                 # honest synthesis: a stall, the RR-F-28 restore, the
                 # escalated journal. The PASS path (ok True) never
                 # reaches a verdict — the loop returns success above.
-                new_key = (delta_progress_key(new_delta,
-                                              lineage=lineage,
-                                              scope_growth=scope_growth)
+                # RR17-43: the obligation accounting feeds the
+                # progress key's slot 2 (not just the telemetry
+                # below) — both obligation/residual slots had
+                # defaulted to 0 since P66, structurally dead in the
+                # third-round grant's regression checks. Residuals
+                # have no honest source in this loop and stay 0.
+                obl_preserved = obl_regressed = 0
+                try:
+                    for e in edits:
+                        _expected = (e.after or "").strip()
+                        if not _expected:
+                            continue
+                        for op in plan.operations:
+                            if op.file != e.file:
+                                continue
+                            # RF-23: the projection law, ONE place
+                            from capybase.cluster_repair import (
+                                project_expected_after_rewrites)
+                            _expected = \
+                                project_expected_after_rewrites(
+                                    _expected, op.rewrites)
+                        # same-file semantics (repair_erases_edits'
+                        # contract): the edit's after-content belongs
+                        # in ITS file, not anywhere in the tree
+                        if _expected in (projected.get(e.file) or ""):
+                            obl_preserved += 1
+                        else:
+                            obl_regressed += 1
+                except Exception:  # noqa: BLE001 — telemetry-grade
+                    pass
+                new_key = (delta_progress_key(
+                               new_delta, lineage=lineage,
+                               scope_growth=scope_growth,
+                               unsatisfied_obligations=obl_regressed)
                            if new_delta is not None else
                            (prev_key if not ok else
                             lineage_progress_key(persistent_roots=0,
@@ -37101,30 +37132,9 @@ attach_brief_advisory(prompt, _brief, _window)
                         "unrelated_introduced": new_key[1],
                         "round": state.rounds},
                         step_index=self.step)
-                    preserved = regressed = 0
-                    for e in edits:
-                        expected = (e.after or "").strip()
-                        if not expected:
-                            continue
-                        for op in plan.operations:
-                            if op.file != e.file:
-                                continue
-                            # RF-23: the projection law, ONE place —
-                            # the RR12-52 twin inline copy removed.
-                            from capybase.cluster_repair import (
-                                project_expected_after_rewrites)
-                            expected = project_expected_after_rewrites(
-                                expected, op.rewrites)
-                        # same-file semantics (repair_erases_edits'
-                        # contract): the edit's after-content belongs
-                        # in ITS file, not anywhere in the tree
-                        if expected in (projected.get(e.file) or ""):
-                            preserved += 1
-                        else:
-                            regressed += 1
                     self.journal.emit("obligations_accounting", {
-                        "preserved": preserved,
-                        "regressed": regressed,
+                        "preserved": obl_preserved,
+                        "regressed": obl_regressed,
                         "round": state.rounds},
                         step_index=self.step)
                 except Exception:  # noqa: BLE001 — telemetry
