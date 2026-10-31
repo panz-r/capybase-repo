@@ -260,10 +260,11 @@ def _logical_spans(lines: list, language: str) -> list:
     + the trailing backslash. Rust/c: the terminator model, plus
     the three anti-merge rules a naive version misses — a BLANK
     line, a full-line COMMENT, and a ``#`` line (preprocessor
-    directive / rust attribute) each end their logical line, or
-    ``// note`` and ``EXPECT_EQ(x, 1);`` would merge into one span
-    starting at the comment and the assertion would slip out of
-    protection."""
+    directive / rust attribute) each end their logical line AT
+    BRACKET DEPTH ZERO (RR18-28: inside an open assertion they are
+    the statement's own payload, not boundaries), or ``// note``
+    and ``EXPECT_EQ(x, 1);`` would merge into one span starting at
+    the comment and the assertion would slip out of protection."""
     spans = []
     i, n = 0, len(lines)
     depth = 0
