@@ -276,15 +276,25 @@ def compare_with_history(git, probes, *, versions: dict,
             "the candidate and the historical resolution are "
             "the same tree — a comparison against itself "
             "teaches nothing")
-    c_run = _one_run(git, probes, versions, candidate_oid,
+    # RR16-61: materialize ONCE — a generator/stream input (probe
+    # discovery is streaming) exhausted on the first _one_run left
+    # the historical run an empty stream and the pair walk below
+    # KeyError'd on every probe. The defensive .get rides: a probe
+    # that diverges or fails on ONE side yields no record there, and
+    # a missing counterpart is a probe without a pair, not a crash
+    # that loses the whole comparison's telemetry.
+    probe_list = tuple(probes)
+    c_run = _one_run(git, probe_list, versions, candidate_oid,
                      top_k, timeout)
-    h_run = _one_run(git, probes, versions, historical_oid,
+    h_run = _one_run(git, probe_list, versions, historical_oid,
                      top_k, timeout)
     h_by_probe = {record.probe_id: record
                   for record in h_run.records}
     pairs = []
     for record in c_run.records:
-        h_record = h_by_probe[record.probe_id]
+        h_record = h_by_probe.get(record.probe_id)
+        if h_record is None:
+            continue
         pairs.append(ProbePair(
             probe_id=record.probe_id,
             c_shape=LossShape(record.shape),

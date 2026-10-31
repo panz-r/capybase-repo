@@ -189,3 +189,50 @@ def test_the_mirror_and_the_collision(history_repo):
             pr["git"], [_probe()], versions=stripped,
             candidate_oid=pr["candidate"],
             historical_oid=pr["historical"])
+
+
+def test_rr16_61_generator_probes_and_asymmetric_runs(history_repo):
+    """RR16-61: a GENERATOR probes stream (streaming discovery is the
+    natural shape) exhausted on the first _one_run — the historical
+    run saw an empty stream, h_by_probe was {}, and the pair walk
+    KeyError'd on the first record, crashing the comparison and
+    losing its telemetry. Probes materialize ONCE now; and a probe
+    with no historical counterpart (diverged/failed on one side) is
+    a probe without a pair, not a crash."""
+    pr = history_repo
+    probe_list = [_probe()]
+    # the victim leg: a generator, not a list (pre-fix: KeyError)
+    report = compare_with_history(
+        pr["git"], (p for p in probe_list), versions=pr["versions"],
+        candidate_oid=pr["candidate"],
+        historical_oid=pr["historical"])
+    assert [(p.c_shape, p.h_shape)
+            for p in report.probe_pairs] == [(P, RL)]
+
+    # the asymmetric leg: the historical side records nothing for a
+    # probe — skipped, no crash (pre-fix: KeyError on the lookup)
+    from capybase import historical as H
+    real_one_run = H._one_run
+    calls = {"n": 0}
+
+    import dataclasses
+
+    def _one_run(git, probes, versions, oid, top_k, timeout):
+        calls["n"] += 1
+        run = real_one_run(git, probes, versions, oid,
+                           top_k, timeout)
+        if calls["n"] == 2:          # the historical side
+            run = dataclasses.replace(run, records=())
+        return run
+
+    import capybase.historical as mod
+    orig = mod._one_run
+    mod._one_run = _one_run
+    try:
+        rep2 = compare_with_history(
+            pr["git"], list(probe_list), versions=pr["versions"],
+            candidate_oid=pr["candidate"],
+            historical_oid=pr["historical"])
+    finally:
+        mod._one_run = orig
+    assert rep2.probe_pairs == ()
