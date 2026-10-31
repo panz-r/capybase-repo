@@ -205,3 +205,38 @@ def test_a_type_slip_never_manufactures_progress():
         implicated=["foo", "bar"], causal_cluster="c1",
         residual_obligation="a.py")
     assert substantially_unchanged(tuple_sig, list_sig) is True
+
+
+def test_rr18_51_all_duplicates_report_the_cycle():
+    """RR18-51 (fails pre-fix): every candidate pre-seen by history
+    fell through to 'candidates_exhausted' — the 'duplicates'
+    vocabulary was unreachable dead code, and the pure-cycle entry
+    (the search arriving with its whole space disproven) read as
+    candidate starvation in telemetry."""
+    h = SeriesSearchHistory()
+    h.record(("c1", "a1"), "c1", "dead_end")
+    h.record(("c2", "a2"), "c2", "dead_end")
+    ran = []
+
+    def runner():
+        ran.append(1)
+        return "x"
+
+    out = run_speculative_search(
+        [(("c1", "a1"), runner), (("c2", "a2"), runner)],
+        h, Budget(64), None)
+    assert out.stopped_by == "duplicates"
+    assert out.outcome == ORIGINAL_ESCALATION
+    assert ran == [] and out.attempts == []
+    # the ran-then-duplicates tail keeps its label (the existing
+    # pin's shape): candidates EXISTED and one ran
+    h2 = SeriesSearchHistory()
+
+    def runner2():
+        ran.append(2)
+        return DEAD_END
+
+    key = branch_key("C1", "alt-B", 3, "ce-1")
+    out2 = run_speculative_search(
+        [(key, runner2), (key, runner2)], h2, Budget(64), None)
+    assert out2.stopped_by == "candidates_exhausted"

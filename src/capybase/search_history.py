@@ -180,9 +180,12 @@ def run_speculative_search(candidates, history: SeriesSearchHistory,
     branch; exhaustion terminates with the ORIGINAL ESCALATION —
     never partial adoption. A passing branch ends the search."""
     attempts: list = []
+    total = skipped_dupes = 0
     for key, runner in candidates:
+        total += 1
         if history.seen(key):
-            continue                # never the same branch twice
+            skipped_dupes += 1
+            continue            # never the same branch twice
         try:
             budget.spend()
         except BudgetExhausted:
@@ -195,6 +198,14 @@ def run_speculative_search(candidates, history: SeriesSearchHistory,
         if outcome == BRANCH_PASSED:
             return SearchOutcome(
                 outcome=outcome, attempts=attempts)
+    if total > 0 and skipped_dupes == total:
+        # RR18-51: candidates EXISTED but every one was already
+        # explored — the pure-cycle entry (the search arrived with
+        # its whole space disproven). Reported as "duplicates", not
+        # candidate starvation: the vocabulary's whole purpose.
+        return SearchOutcome(
+            outcome=ORIGINAL_ESCALATION, attempts=attempts,
+            stopped_by="duplicates")
     return SearchOutcome(
         outcome=ORIGINAL_ESCALATION, attempts=attempts,
         stopped_by="candidates_exhausted")
