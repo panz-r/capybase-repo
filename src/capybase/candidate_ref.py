@@ -745,7 +745,16 @@ class PromoteResult:
 
 
 def _latest_candidate_state(repo: Path) -> Path | None:
-    """The newest retained successful candidate's state file, if any."""
+    """The newest retained successful candidate's state file, if any.
+
+    RR18-33: a promoted candidate is SPENT — promote rewrites its
+    state file (fresh mtime, outcome still "success"), so without
+    the promoted check the just-promoted state kept shadowing every
+    unpromoted candidate and the next promote re-selected it into a
+    false "source ref DRIFT" refusal (the source is already at the
+    candidate OID because the promotion moved it there). The
+    reuse-check's own law (``not prior.get("promoted")``) applied
+    to the selection too."""
     root = repo / CANDIDATES_DIR
     if not root.is_dir():
         return None
@@ -753,7 +762,9 @@ def _latest_candidate_state(repo: Path) -> Path | None:
                     key=lambda p: p.stat().st_mtime, reverse=True)
     for p in states:
         try:
-            if json.loads(p.read_text()).get("outcome") == "success":
+            data = json.loads(p.read_text())
+            if data.get("outcome") == "success" \
+                    and not data.get("promoted"):
                 return p
         except Exception:  # noqa: BLE001 — malformed state files skipped
             continue

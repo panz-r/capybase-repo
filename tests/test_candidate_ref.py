@@ -665,3 +665,48 @@ def test_rr16_24_interrupted_run_writes_a_state_file(py_repo_before_rebase,
     assert states, "the interrupted run left no parseable state file"
     outcomes = [json.loads(p.read_text()).get("outcome") for p in states]
     assert "interrupted" in outcomes
+
+
+def test_rr18_33_promoted_state_never_shadows_unpromoted(tmp_path):
+    """RR18-33 (fails pre-fix): promote rewrites the state file it
+    promoted (state['promoted'] = {...}, fresh mtime, outcome still
+    'success') — _latest_candidate_state sorted by mtime and never
+    checked the promoted flag, so the JUST-promoted state kept
+    winning selection and the next `capybase promote` re-selected
+    it into a false 'source ref DRIFT' refusal (the source is
+    already at the candidate OID because the promotion moved it)."""
+    import json
+    import os
+    from capybase.candidate_ref import CANDIDATES_DIR, _latest_candidate_state
+
+    root = tmp_path / CANDIDATES_DIR
+    s1 = root / "s1"
+    s2 = root / "s2"
+    s1.mkdir(parents=True)
+    s2.mkdir()
+    (s1 / "session_state.json").write_text(json.dumps(
+        {"outcome": "success",
+         "promoted": {"at": "20260101-000000", "to": "abc"}}))
+    (s2 / "session_state.json").write_text(json.dumps(
+        {"outcome": "success"}))
+    # the promoted state carries the NEWEST mtime (promote just
+    # rewrote it); the unpromoted candidate is older
+    old = os.time() if hasattr(os, "time") else __import__("time").time()
+    old -= 3600
+    os.utime(s2 / "session_state.json", (old, old))
+    got = _latest_candidate_state(tmp_path)
+    assert got == s2 / "session_state.json", got
+    # controls: without the promoted flag the newest wins; with ALL
+    # promoted nothing is selectable
+    (s1 / "session_state.json").write_text(json.dumps(
+        {"outcome": "success"}))
+    assert _latest_candidate_state(tmp_path) == s1 / "session_state.json"
+    for sp in (s1, s2):
+        d = json.loads((sp / "session_state.json").read_text())
+        d["promoted"] = {"at": "x"}
+        (sp / "session_state.json").write_text(json.dumps(d))
+    assert _latest_candidate_state(tmp_path) is None
+    # failure states are never selected regardless
+    (s2 / "session_state.json").write_text(json.dumps(
+        {"outcome": "failure"}))
+    assert _latest_candidate_state(tmp_path) is None
