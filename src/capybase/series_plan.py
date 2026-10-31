@@ -124,6 +124,8 @@ _RESERVED_STEMS = frozenset({
     "__init__", "__main__", "index", "main", "mod", "lib", "types",
     "utils", "common", "base", "test", "tests", "setup", "config",
     "client", "server", "core",
+    # RR17-19: the downstream-mention site's ubiquitous words
+    "util", "log", "error", "errors",
 })
 
 
@@ -590,9 +592,15 @@ def build_downstream_map(plan: SeriesPlan, i: int) -> DownstreamMap:
                                "mention", f"mention:{n} in {f_j}")
         # module-stem mentions (an import of the obligation's module) —
         # WEAK evidence (common stems match anything); M13-4 weighs it
+        # RR17-19 (RR16-36's law at this site): a GENERIC stem is
+        # not a module mention — 'types'/'log'/'error' appear in
+        # nearly every file's comments and annotations, and each
+        # match minted a "mention" edge: the downstream map densified
+        # quadratically with false dependencies. The reserved-stem
+        # set (the rename-mention site's own law) gates here too.
         for f_obl in sorted(files_obl):
             stem = f_obl.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-            if len(stem) < 2:
+            if len(stem) < 2 or stem.lower() in _RESERVED_STEMS:
                 continue
             pat = re.compile(rf"\b{re.escape(stem)}\b")
             for f_j, text in sorted(cj.texts.items()):

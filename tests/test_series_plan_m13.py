@@ -262,3 +262,64 @@ def test_rr15_24_orphan_root_commits_extract(tmp_path):
     assert root_cf.extraction is not UNKNOWN
     assert root_cf.files == ["m.py", "t.py"]
     assert plan.commits[1].extraction is not UNKNOWN
+
+
+def test_rr17_19_generic_stems_mint_no_downstream_mentions(tmp_path):
+    """RR17-19 (RR16-36's law at the downstream-mention site): the
+    mention scan searched every downstream file for the obligation
+    module's BARE stem — 'types'/'log'/'error' appear in nearly
+    every file's comments and annotations, and each match minted a
+    'mention' edge (probe shape: an obligation on types.py plus a
+    downstream commit whose unrelated file merely SAYS 'types' in a
+    comment). Generic stems are gated by the module's reserved set;
+    a DISTINCTIVE stem still mints its mention edge."""
+    from capybase.series_plan import (
+        build_downstream_map, build_series_plan, file_region)
+
+    repo = Path(tempfile.mkdtemp(prefix="m13-rr19-", dir=str(tmp_path)))
+    repo.mkdir(exist_ok=True)
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "seed.txt").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "seed")
+    base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+
+    def _commit(msg, files):
+        for name, text in files.items():
+            (repo / name).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+
+    _commit("C1 add types+gateway", {
+        "types.py": "KIND = 1\n",
+        "gateway.py": "PORT = 2\n"})
+    # C2: an unrelated file whose COMMENT says 'types' — not an
+    # import of the obligation's module
+    _commit("C2 unrelated comment", {
+        "unrelated.py": "# check the types carefully\n"
+                        "def go():\n    return 0\n"})
+
+    plan = build_series_plan(repo, base, "HEAD")
+    m0 = build_downstream_map(plan, 0)
+    types_region = file_region("types.py")
+    mentions = sorted(
+        t for r, touches in m0.touches.items()
+        if r == types_region
+        for t in touches if t.kind == "mention")
+    assert mentions == []            # pre-fix: mention:types minted
+
+    # the DISTINCTIVE control: gateway's stem in a real downstream
+    # file still mints its (weak) mention edge
+    _commit("C3 says gateway", {
+        "caller.py": "# wired through the gateway\ndef call():\n"
+                     "    return 1\n"})
+    plan3 = build_series_plan(repo, base, "HEAD")   # include C3
+    m3 = build_downstream_map(plan3, 0)
+    gw_mentions = sorted(
+        t for r, touches in m3.touches.items()
+        if r == file_region("gateway.py")
+        for t in touches if t.kind == "mention")
+    assert gw_mentions, "the distinctive-stem mention edge died"
