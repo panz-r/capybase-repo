@@ -190,7 +190,15 @@ def mine_patterns(records, *, min_support: int = DEFAULT_MIN_SUPPORT) \
         for tok in toks:
             if re.match(r"\w", tok):
                 head = tok
-            if tok.startswith("("):
+            # RR17-35/RR17-39: a generic's angle bracket opens its
+            # parameter list exactly as '(' opens the arguments, and
+            # '<' arrives FIRST (execute<Task>(job), parse::<u32>(s))
+            # — breaking at '(' alone let the walk descend into the
+            # arguments, so the head became the LAST PARAMETER NAME
+            # and identical generic migrations grouped under their
+            # argument names, never reaching min_support. The head
+            # freezes at the last word before the FIRST opener.
+            if "(" in tok or "<" in tok:
                 break   # the callee was the last word token
         return head
 

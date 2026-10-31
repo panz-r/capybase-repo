@@ -265,3 +265,26 @@ def test_rr15_46_mining_path_scramble_freeze():
     assert normalize_group(
         [("run(alpha)", "walk(alpha)"),
          ("run(beta)", "walk(UNRELATED)")]) is None
+
+
+def test_rr17_39_generic_calls_group_under_the_callee():
+    """RR17-39 (fails pre-fix, the RR17-35 disease at the miner's
+    own _head): the tokenizer broke only at '('-leading tokens, so
+    for allocate<Buffer>(size) the head became the LAST ARGUMENT
+    NAME — sites migrating the same generic API grouped under their
+    argument names (size/capacity/n), never reached min_support,
+    and the migration mined ZERO rules. The angle bracket opens the
+    parameter list exactly as '(' opens the arguments: the head is
+    the last word before the FIRST opener."""
+    records = [
+        rec("typed_REPLACE_REGION",
+            f"allocate<Buffer>({a})",
+            f"allocate_buffer<Buffer>({a})")
+        for a in ("size", "capacity", "n")]
+    rules = mine_patterns(records, min_support=3)
+    assert len(rules) == 1                      # pre-fix: 0
+    # the rule's callee is the generic HEAD, not an argument
+    assert rules[0].pattern_old.startswith("allocate")
+    assert rules[0].pattern_new.startswith("allocate_buffer")
+    # the plain-call law rides unchanged (the connect corpus)
+    assert len(mine_patterns(_connect_records(), min_support=3)) == 1
