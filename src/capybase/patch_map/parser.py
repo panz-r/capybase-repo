@@ -206,9 +206,13 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
         if line.startswith(" ") or line == "":
             # context: flush any open runs (a space separates changes)
             _end_hunk()
-            if line:
-                src_line += 1
-                tgt_line += 1
+            # RR18-47: a context line is a line on BOTH sides —
+            # including the bare-empty form (git prefixes blank
+            # context with a space, but the "" arm accepts unprefixed
+            # producers, and skipping the counters there drifted
+            # every later span by one per blank line).
+            src_line += 1
+            tgt_line += 1
             continue
         raise ValueError(f"unexpected diff line: {line!r}")
     end_group()

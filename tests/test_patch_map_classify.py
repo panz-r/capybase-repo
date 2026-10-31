@@ -332,3 +332,26 @@ def test_rr16_25_mode_change_headers_parse():
         "index 111..222 100644\n--- a/s.sh\n+++ b/s.sh\n"
         "@@ -1 +1 @@\n-old\n+new\n")
     assert len(r2[0].changes) == 1
+
+
+def test_rr18_47_bare_empty_context_still_counts():
+    """RR18-47 (fails pre-fix): parse_patch's context arm accepted
+    a bare empty line (unprefixed blank context) but skipped the
+    coordinate counters under `if line:` — every bare-blank
+    context line froze src_line/tgt_line and drifted all later
+    spans one line per blank (probe pre-fix: the same hunk parsed
+    Span(13,13) with git's prefixed ' ' blank and Span(12,12)
+    with the bare '')."""
+    from capybase.patch_map.parser import parse_patch
+    from capybase.patch_map.types import Span
+    head = ("diff --git a/m.py b/m.py\n--- a/m.py\n+++ b/m.py\n"
+            "@@ -10,5 +10,5 @@\n def foo():\n     pass\n")
+    tail = "-def bar():\n+def bar_v2():\n     return 2\n"
+    prefixed = [(c.op.value, c.source_span, c.target_span)
+                for g in parse_patch(head + " \n" + tail)
+                for c in g.changes]
+    bare = [(c.op.value, c.source_span, c.target_span)
+            for g in parse_patch(head + "\n" + tail)
+            for c in g.changes]
+    assert prefixed == bare == [
+        ("replace", Span(start=13, end=13), Span(start=13, end=13))]
