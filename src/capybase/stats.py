@@ -46,6 +46,10 @@ def percentile(sorted_scores: list[float], p: float) -> float:
         return 0.0
     if len(sorted_scores) == 1:
         return sorted_scores[0]
+    # RR18-61: clamp — an out-of-range p raised IndexError past 100
+    # (violating the never-crash contract) and NEGATIVELY wrapped
+    # below 0 (a garbage interpolation between max and min).
+    p = max(0.0, min(100.0, float(p)))
     # Rank, 1-indexed, interpolated.
     rank = (p / 100.0) * (len(sorted_scores) - 1)
     lo = int(math.floor(rank))
@@ -387,7 +391,16 @@ def huber_isotonic_fit(
         weights = new_weights
 
     fitted = _pav_fitted_per_point(sx, sy, weights)
-    return _step_callable(list(zip(sx, fitted)))
+    # RR18-61: pool consecutive identical (x, y) breakpoints — a
+    # pooled PAV block's fitted values are identical, so the raw
+    # zip retained thousands of duplicates in isotonic_points (the
+    # serialized calibration profile) while isotonic_fit pools; the
+    # evaluation is byte-identical either way (probed).
+    pts: list[tuple[float, float]] = []
+    for x, y in zip(sx, fitted):
+        if not pts or pts[-1][0] != x or pts[-1][1] != y:
+            pts.append((x, y))
+    return _step_callable(pts)
 
 
 def _pav_fitted_per_point(

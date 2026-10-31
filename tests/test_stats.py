@@ -381,3 +381,31 @@ def test_rr15_06_isotonic_points_are_the_fitted_steps():
     m = isotonic_fit([1.0, 2.0, 3.0], [0.1, 0.5, 0.9])
     assert m.isotonic_points == [(1.0, 0.1), (2.0, 0.5), (3.0, 0.9)]
     assert isotonic_points(xs, ys) == f.isotonic_points
+
+
+def test_rr18_61_percentile_clamps_and_huber_pools():
+    """RR18-61 (fails pre-fix on both legs): percentile never
+    clamped p — p>100 raised IndexError past the list (violating
+    the module's own 'never-crash-on-a-bad-distribution' contract)
+    and p<0 wrapped negative (a garbage max-to-min interpolation,
+    probe pre-fix: p=-0.1 over [1..5] returned 1.016); and
+    huber_isotonic_fit passed ALL raw points to _step_callable —
+    pooled PAV blocks' identical fitted values stayed as thousands
+    of duplicate isotonic_points (the serialized calibration
+    profile) while isotonic_fit pools."""
+    import math
+
+    from capybase.stats import huber_isotonic_fit, percentile
+
+    scores = [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert percentile(scores, 100.5) == 5.0   # clamped, not crashed
+    assert percentile(scores, -0.1) == 1.0
+    assert percentile(scores, 100) == 5.0     # boundaries exact
+    assert percentile(scores, 0) == 1.0
+    assert math.isclose(percentile(scores, 90), 4.6)  # unchanged
+    f = huber_isotonic_fit(
+        [1.0] * 4 + [2.0] * 4,
+        [1.0, 1.1, 0.9, 1.0, 2.0, 2.1, 1.9, 2.0])
+    assert f.isotonic_points == [(1.0, 1.0), (2.0, 2.0)]
+    # the evaluation is byte-identical to the unpooled form
+    assert f(1.5) == 1.5 and f(0.5) == 1.0 and f(3.0) == 2.0
