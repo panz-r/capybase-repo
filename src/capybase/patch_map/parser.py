@@ -117,8 +117,21 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             group = {"old_path": None, "new_path": None, "binary": False,
                      "created": False, "deleted": False}
             # fallback paths from the header — BINARY diffs never emit
-            # ---/+++ lines, so the header is the only path source
+            # ---/+++ lines, so the header is the only path source.
+            # RR17-18: git QUOTES paths with special characters
+            # ("a/data file.bin") — the quoted form carries no " b/"
+            # delimiter (the split missed it and the paths stayed
+            # None: a binary diff on a spaced path LOST its identity,
+            # the group unusable downstream). Unquote first, then the
+            # delimiter split; a path CONTAINING " b/" still defeats a
+            # naive split, but ---/+++ overrides the header whenever
+            # the diff has hunks, so only the header-only binary
+            # class rides it.
             body = line[len("diff --git "):]
+            if body.startswith('"') and '" "' in body:
+                _a, _b = body.split('" "', 1)
+                body = (_a.strip('"') + " "
+                        + _b.strip('"'))
             if " b/" in body:
                 old_p, new_p = body.split(" b/", 1)
                 group["old_path"] = _strip_prefix(

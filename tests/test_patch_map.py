@@ -397,3 +397,35 @@ def test_read_blob_raw_bytes_and_absent(tmp_path):
     gb = GitBackend(repo)
     assert gb.read_blob(tree, "blob.bin") == payload
     assert gb.read_blob(tree, "absent.txt") is None
+
+
+def test_rr17_18_quoted_binary_headers_keep_their_paths():
+    """RR17-18: git QUOTES paths with special characters
+    ("a/data file.bin") — the quoted header carries no " b/"
+    delimiter, the split missed, and the ONLY path source a binary
+    diff has (no ---/+++ lines) yielded (None, None): a binary diff
+    on a spaced path lost its identity entirely. The header unquotes
+    first (the blueprint's own '" "' split), then the delimiter
+    split; hunked diffs still prefer ---/+++."""
+    from capybase.patch_map.parser import parse_patch
+
+    quoted = ('diff --git "a/data file.bin" "b/data file.bin"\n'
+              "index 0000000..1111111 100644\n"
+              "Binary files a/data file.bin and b/data file.bin differ\n")
+    g = parse_patch(quoted)
+    assert [(x.old_path, x.new_path, x.binary) for x in g] == \
+        [("data file.bin", "data file.bin", True)]   # pre-fix: Nones
+
+    unquoted = quoted.replace('"', "")
+    g2 = parse_patch(unquoted)
+    assert [(x.old_path, x.new_path) for x in g2] == \
+        [("data file.bin", "data file.bin")]
+
+    # a quoted header WITH hunks: ---/+++ remains the preferred source
+    text = ('diff --git "a/test file.txt" "b/test file.txt"\n'
+            "index 0000000..1111111 100644\n"
+            '--- "a/test file.txt"\n+++ "b/test file.txt"\n'
+            "@@ -1 +1 @@\n-old\n+new\n")
+    g3 = parse_patch(text)
+    assert [(x.old_path, x.new_path) for x in g3] == \
+        [("test file.txt", "test file.txt")]
