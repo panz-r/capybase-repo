@@ -328,9 +328,20 @@ def aggregate_session(session_dir: Path,
 def _first_tally(seen: set, payload: dict) -> bool:
     """True when THIS payload is the first tally for its commit
     (the journal-copies class) — one event tally per commit,
-    independent of the commit-row dedup."""
+    independent of the commit-row dedup.
+
+    RR16-63: a commit-less payload keys on its CONTENT, not its
+    id() — CPython recycles the memory address of a json.loads dict
+    from one loop iteration to the next, and the address-masked key
+    aliased DISTINCT events into one (probe pre-fix: 20 distinct
+    skip events, 2 tallied). Identical content still dedups (the
+    journal-copies class is the point); distinct content counts."""
     commit = str(payload.get("commit") or "")
-    key = commit or f"?seq:{id(payload) & 0xffff}"
+    if commit:
+        key = commit
+    else:
+        key = f"?hash:{hash(frozenset(
+            (k, str(v)) for k, v in payload.items()))}"
     if key in seen:
         return False
     seen.add(key)

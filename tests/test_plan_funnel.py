@@ -334,3 +334,33 @@ def test_the_stage_order_is_the_drafts_nine():
         "commits_examined", "obligations_extracted", "satisfied",
         "transported", "transformed", "jointly_planned",
         "residual", "model_planned", "resolver")
+
+
+def test_rr16_63_the_no_commit_key_is_content_not_address():
+    """RR16-63: a commit-less payload keyed on id(payload) & 0xffff
+    — CPython recycles a json.loads dict's memory address across
+    loop iterations, so DISTINCT events aliased into one key and
+    the funnel dropped them (probe pre-fix: 20 distinct skip
+    events, 2 tallied — model_calls_avoided severely
+    underreported). The key is the payload CONTENT now (the
+    blueprint's len(seen) suffix rejected: it would make IDENTICAL
+    journal copies count twice, defeating the dedup this function
+    exists for)."""
+    from capybase.plan_funnel import _first_tally
+
+    seen = set()
+    counted = sum(1 for i in range(20)
+                  if _first_tally(seen, {"reason": f"skip-{i}",
+                                         "n": i}))
+    assert counted == 20                     # pre-fix: 2
+
+    # identical content (the journal-copies class) still dedups
+    seen2 = set()
+    copies = sum(1 for _ in range(5)
+                 if _first_tally(seen2, {"reason": "same", "n": 1}))
+    assert copies == 1
+
+    # commit-keyed dedup unchanged: one tally per commit
+    seen3 = set()
+    assert _first_tally(seen3, {"commit": "abc", "x": 1})
+    assert not _first_tally(seen3, {"commit": "abc", "x": 2})
