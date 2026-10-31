@@ -97,3 +97,32 @@ def test_rr16_53_reentrancy_and_atomic_write(tmp_path: Path):
         if lock_path(tmp_path).exists() else None
     assert record is None  # cleared by the guard — the atomic form
     # left no partial artifacts behind
+
+
+def test_rr18_45_stale_no_proc_lock_reads_dead(tmp_path):
+    """RR18-45 (fails pre-fix): without /proc, write_lock records
+    start_time null and live_lock degraded to a bare pid-alive
+    test — a crashed run whose pid was recycled by ANY daemon
+    (probe pre-fix: pid 1, init itself) held the repo forever
+    ('another capybase run is live... Refusing to start'). The
+    bound: a null-start lock older than the staleness window is
+    DEAD; a fresh one still holds."""
+    import json
+    import time
+
+    from capybase.runlock import live_lock, lock_path
+
+    (tmp_path / ".rebase-agent").mkdir(parents=True)
+    rec = {"pid": 1, "start_time": None,
+           "created_at": time.time() - 90000,
+           "repo": str(tmp_path.resolve())}
+    lock_path(tmp_path).write_text(json.dumps(rec))
+    assert live_lock(tmp_path) is None          # stale → dead
+    rec["created_at"] = time.time()
+    lock_path(tmp_path).write_text(json.dumps(rec))
+    assert live_lock(tmp_path) is not None      # fresh → holds
+    # a legacy lock without created_at keeps today's behavior
+    # (the bare pid test — no regression for pre-existing locks)
+    del rec["created_at"]
+    lock_path(tmp_path).write_text(json.dumps(rec))
+    assert live_lock(tmp_path) is not None

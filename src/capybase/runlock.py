@@ -25,9 +25,18 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 LOCK_NAME = "run.lock"
+
+#: RR18-45: without /proc the start-time identity check is
+#: unavailable and liveness degrades to bare pid-alive — a crashed
+#: run whose pid was recycled by any daemon then refuses FOREVER.
+#: A lock older than this bound reads as stale (no healthy capybase
+#: run holds the lock for a day; the alternative — refusing until
+#: a human deletes the file — is the failure this bounds).
+_STALE_NO_PROC_LOCK_SECONDS = 86400
 
 
 def lock_path(repo: str | Path) -> Path:
@@ -75,6 +84,7 @@ def write_lock(repo: str | Path) -> None:
         data = json.dumps({
             "pid": os.getpid(),
             "start_time": _start_time(os.getpid()),
+            "created_at": time.time(),
             "repo": str(Path(repo).resolve()),
         })
         tmp = p.with_suffix(f".tmp.{os.getpid()}")
@@ -112,6 +122,16 @@ def live_lock(repo: str | Path) -> dict | None:
         actual = _start_time(pid)
         if actual is None or str(actual) != str(recorded_start):
             return None  # pid reused by another process
+    else:
+        # RR18-45: the no-/proc degradation — the start-time identity
+        # is unknown, so a recycled pid is indistinguishable from the
+        # owner. Bound the refusal: a lock older than the staleness
+        # window reads as dead (a fresh lock still holds — a run that
+        # JUST started on a no-proc system owns the repo).
+        created = record.get("created_at")
+        if isinstance(created, (int, float)) and \
+                time.time() - created > _STALE_NO_PROC_LOCK_SECONDS:
+            return None
     if record.get("repo") != str(Path(repo).resolve()):
         return None  # the lock belongs to a different directory (a copy)
     return record
