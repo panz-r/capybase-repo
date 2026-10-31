@@ -589,3 +589,91 @@ def test_the_pure_insert_shape_anchors():
         f"\n    )\n}}\n\n" for i, a in enumerate("abc"))
     assert mine_multiline_call_families(
         "m.rs", before, after2) == []
+
+
+def test_rr17_62_the_census_runs_one_diff_not_one_per_ordinal():
+    """RR17-62 (fails pre-fix): correlate_sites re-ran the
+    whole-file SequenceMatcher for EVERY site occurrence (sites x
+    repeats identical quadratic diffs — the module's own docstring
+    warns 'a giant file grinds for minutes'). The opcodes are
+    loop-invariant over one clean replay pair: computed once,
+    threaded to every correlate_site call; a direct correlate_site
+    caller still computes its own."""
+    import capybase.sibling_evidence as se
+    from dataclasses import replace as _replace
+
+    calls = {"n": 0}
+    real_sm = se.difflib.SequenceMatcher
+
+    class CountingMatcher:
+        def __init__(self, *a, **k):
+            calls["n"] += 1
+            self._m = real_sm(*a, **k)
+
+        def get_opcodes(self):
+            return self._m.get_opcodes()
+
+    se.difflib = type(se.difflib) if False else se.difflib
+    import difflib as _dl
+    real_module = se.difflib
+
+    class _Proxy:
+        SequenceMatcher = CountingMatcher
+        # pass through anything else
+        def __getattr__(self, name):
+            return getattr(real_module, name)
+
+    se.difflib = _Proxy()
+    try:
+        # 3 sites, repeats 2/3/1 -> 6 occurrences
+        t0 = "def a():\n    return 1\n\ndef b():\n    return 2\n"
+        t1 = t0.replace("return 1", "return 11").replace(
+            "return 2", "return 22")
+        sites = [
+            se.SiteExample(s0="def a():\n    return 1\n", s1="",
+                           repeats=2, ordinal=-1),
+            se.SiteExample(s0="def b():\n    return 2\n", s1="",
+                           repeats=3, ordinal=-1),
+            se.SiteExample(s0="def a():\n    return 1\n", s1="",
+                           repeats=1, ordinal=-1),
+        ]
+        class _R:
+            def __init__(self, site_list):
+                self.sites = site_list
+        out = se.correlate_sites(_R(sites), t0, t1)
+        assert calls["n"] == 1          # pre-fix: one per occurrence
+        assert sum(out.outcomes.values()) == 6
+    finally:
+        se.difflib = real_module
+
+
+def test_rr17_63_string_parens_never_move_call_depth():
+    """RR17-63 (fails pre-fix): the call-block depth walk counted
+    parens on RAW lines — a literal '(' inside a string (a log
+    message, a regex) opened a phantom depth that never closed,
+    swallowing EVERY later multi-line call block into one
+    unfinished block (zero families mined, no journaled reason),
+    and a literal ')' closed a block early. The depth now runs on
+    the string-masked lines (raw text for matching/slicing);
+    _one_expression and split_args carry the same law (a comma
+    inside a literal never splits)."""
+    from capybase.sibling_evidence import (_call_blocks,
+                                           _one_expression,
+                                           split_args)
+    poisoned = (
+        'warn("(retrying", n)\n'
+        'old_api(\n'
+        '    a,\n'
+        '    b,\n'
+        ')\n'
+        'other(\n'
+        '    x,\n'
+        ')\n').splitlines(keepends=True)
+    assert _call_blocks(poisoned) == [(1, 4), (5, 7)]  # pre: []
+    # a literal ')' no longer closes early
+    early = ('f(\n    x,\n    g(")"),\n)\n'
+             'h(\n    y,\n)\n').splitlines(keepends=True)
+    assert _call_blocks(early) == [(0, 3), (4, 6)]
+    # the arg-level laws ride
+    assert _one_expression('"(", x') is True
+    assert split_args('x, "a,b", y') == ['x', ' "a,b"', ' y']

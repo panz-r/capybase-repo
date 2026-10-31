@@ -210,7 +210,8 @@ def _line_positions(haystack: list, needle: list) -> list:
             if haystack[i:i + n] == needle]
 
 
-def correlate_site(site, t0_whole: str, t1_whole: str
+def correlate_site(site, t0_whole: str, t1_whole: str, *,
+                   _ops=None
                    ) -> "tuple[str, FourWayExample | None]":
     """Correlate ONE mined site against a clean replay: locate
     S0's lines in the evolved target (a UNIQUE contiguous match —
@@ -240,11 +241,14 @@ def correlate_site(site, t0_whole: str, t1_whole: str
     # S30-93b review: a site spanning a matched line between two
     # changes has TWO overlapping ops; reading only the first
     # dropped the second realization — a partial T1)
+    # RR17-62: the whole-file opcodes are LOOP-INVARIANT (one
+    # clean replay pair for every site) — correlate_sites computes
+    # them once and threads them here; a direct caller still
+    # computes its own (the keyword is private by convention)
+    ops = _ops if _ops is not None else difflib.SequenceMatcher(
+        None, t0_lines, t1_lines, autojunk=False).get_opcodes()
     overlaps = [
-        (i1, i2, j1, j2) for op, i1, i2, j1, j2 in
-        difflib.SequenceMatcher(
-            None, t0_lines, t1_lines, autojunk=False
-        ).get_opcodes()
+        (i1, i2, j1, j2) for op, i1, i2, j1, j2 in ops
         if op != "equal" and i2 > i and i1 < end]
     if not overlaps:
         return NOT_REALIZED, None
@@ -270,11 +274,19 @@ def correlate_sites(report, t0_whole: str, t1_whole: str
     census shape (the absent/ambiguous/not-realized outcomes
     counted, never silently dropped)."""
     out = CorrelationReport()
+    # RR17-62: ONE whole-file diff for the whole census — the old
+    # per-site-per-ordinal recompute was sites x repeats identical
+    # quadratic SequenceMatcher runs (the module's own docstring
+    # warns 'a giant file grinds for minutes')
+    _ops = difflib.SequenceMatcher(
+        None, t0_whole.splitlines(keepends=True),
+        t1_whole.splitlines(keepends=True),
+        autojunk=False).get_opcodes()
     for site in report.sites:
         for ordinal in range(site.repeats):
             outcome, example = correlate_site(
                 replace(site, ordinal=ordinal),
-                t0_whole, t1_whole)
+                t0_whole, t1_whole, _ops=_ops)
             out.outcomes[outcome] = (
                 out.outcomes.get(outcome, 0) + 1)
             if example is not None:
@@ -340,9 +352,12 @@ def _one_expression(args: str) -> bool:
     stays ONE expression (the `)` is matched); a second statement
     `f(a); g(b)` and a chained call `f(a).g(b)` do not. Unbalanced
     garbage (`f((x`) fails the same predicate — valid args are
-    always balanced."""
+    always balanced. RR17-63: the depth runs on the STRING-MASKED
+    args — a literal paren inside an argument string is not a
+    structural paren."""
+    from capybase.adapters.string_lexer import blank_strings_and_comments
     depth = 0
-    for ch in args:
+    for ch in blank_strings_and_comments(args):
         if ch == "(":
             depth += 1
         elif ch == ")":
@@ -604,16 +619,28 @@ def _call_blocks(lines: list) -> list:
     blocks = []
     depth = 0
     start = -1
+    # RR17-63: the depth walk counts on STRING/COMMENT-MASKED lines
+    # (length-preserving, aligned 1:1) — a literal paren inside a
+    # string ('(' in a log message) used to open a phantom depth
+    # that never closed, swallowing EVERY later call block of the
+    # file into one unfinished block (zero families, no journaled
+    # reason); a literal ')' closed a block early. The miner is
+    # language-agnostic: strings mask under every language's
+    # quotes; '#' comments ride the default lexer, '//' comments
+    # are the documented residual.
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    masked = blank_strings_and_comments(
+        "".join(lines)).splitlines(keepends=True)
     for idx, ln in enumerate(lines):
         if depth == 0:
             m = _CALL_BLOCK_HEAD.match(ln)
             if m and m.group(2) not in _STATEMENT_CALLEES:
-                d = ln.count("(") - ln.count(")")
+                d = masked[idx].count("(") - masked[idx].count(")")
                 if d > 0:
                     start = idx
                     depth = d
             continue
-        depth += ln.count("(") - ln.count(")")
+        depth += masked[idx].count("(") - masked[idx].count(")")
         if depth <= 0:
             if idx > start:            # multi-line only
                 blocks.append((start, idx))
@@ -652,14 +679,19 @@ def split_args(args: str) -> "list | None":
     items: list = []
     depth = 0
     cur: list = []
-    for ch in args:
-        if ch == "(":
+    # RR17-63: depth on the STRING-MASKED args (a comma or paren
+    # inside a literal never splits/opens), items collected from
+    # the RAW text — the hole's arguments ride verbatim
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    masked = blank_strings_and_comments(args)
+    for ch, mch in zip(args, masked):
+        if mch == "(":
             depth += 1
-        elif ch == ")":
+        elif mch == ")":
             depth -= 1
             if depth < 0:
                 return None
-        if ch == "," and depth == 0:
+        if mch == "," and depth == 0:
             items.append("".join(cur))
             cur = []
         else:
