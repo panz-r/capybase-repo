@@ -53,7 +53,7 @@ from capybase.replay_plan import (
 # export, export default, async) may precede the keyword in any
 # combination, and Go func / Rust enum / trait are definitions too.
 _DEFINE_RE = re.compile(
-    r"^\s*(?:pub(?:\([^)]+\))?\s+|export(?:\s+default)?\s+|async\s+)*"
+    r"^\s*(?:pub(?:\s*\([^)]+\))?\s+|export(?:\s+default)?\s+|async\s+)*"
     r"(?:def|fn|func|function|class|struct|enum|trait)\s+([A-Za-z_]\w*)")
 
 

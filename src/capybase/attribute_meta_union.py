@@ -70,8 +70,8 @@ def _attribute_codec():
       target container → None → decline).
     - ``try_edit`` returns a LINE-REPLACEMENT span (the union rewrites
       one existing attribute line in place), not a pure insertion.
-      context (other side) is unused — the union partner is found in
-      the candidate itself.
+      context (the other side) anchors WHICH container's site the
+      union touches (RR-N-48; RR18-50 loops past complete siblings).
     - ``local_validity`` always True — the original had NO local
       validity gate.
     - ``risk_flags`` accumulates external-derive flags on the codec
@@ -196,7 +196,7 @@ def propose_attribute_meta_union(
 
 
 def _anchor_target_index(lines, missing_line, context, is_site,
-                         _skip_site=None):
+                         _skip_sites=()):
     """RR-N-48: WHICH site an attribute union may touch.
 
     With the other side's text: anchor to the container the missing
@@ -213,13 +213,13 @@ def _anchor_target_index(lines, missing_line, context, is_site,
     file's SECOND struct landed on its first (an unwanted derive that
     may not compile, while the target never received it).
 
-    ``_skip_site`` (RR18-50) excludes one site — the retry leg when the
-    first anchored site already carried every trait (a SIBLING with the
-    identical attribute anchored first); the walk then serves the next
-    anchored container."""
-    site_indices = [i for i, cl in enumerate(lines) if is_site(cl)]
-    if _skip_site is not None:
-        site_indices = [i for i in site_indices if i != _skip_site]
+    ``_skip_sites`` (RR18-50) excludes sites already tried and found
+    complete — the retry loop when earlier anchored sites carried
+    every trait (SIBLINGS with the identical attribute anchored
+    first); the walk serves the next anchored container that still
+    lacks something."""
+    site_indices = [i for i, cl in enumerate(lines)
+                    if is_site(cl) and i not in _skip_sites]
     if not site_indices:
         return None
     if not context or not context.strip():
@@ -275,7 +275,7 @@ def _anchor_target_index(lines, missing_line, context, is_site,
                 if not (su.startswith(("#[", "#!["))          # RR10-46
                         or su.startswith(("///", "//!", "//"))):
                     break
-                if is_site(lines[u]) and u != _skip_site:
+                if is_site(lines[u]) and u not in _skip_sites:
                     return u
             # this container's stack has no unionable site — the
             # next anchor may (RR18-50's whole point)
@@ -304,28 +304,25 @@ def _try_union_one_attribute(
 
         i = _anchor_target_index(lines, missing_line, context,
                                  _derive_site)
-        if i is None:
-            return None
-        cl = lines[i]
-        cand_traits = _derive_trait_set(cl.rstrip("\n"))
-        new_traits = missing_traits - cand_traits
-        if not new_traits:
-            # RR18-50: the ANCHORED site already carries every trait —
-            # a sibling with the identical line anchored first and its
-            # complete site ended the union while the container that
-            # lacked the traits went unserved. Re-anchor EXCLUDING this
-            # site's container and retry once.
-            j = _anchor_target_index(
-                lines, missing_line, context, _derive_site,
-                _skip_site=i)
-            if j is None or j == i:
-                return None  # all traits already present (anchored site)
-            i = j
+        tried: set[int] = set()
+        while i is not None:
             cl = lines[i]
             cand_traits = _derive_trait_set(cl.rstrip("\n"))
             new_traits = missing_traits - cand_traits
-            if not new_traits:
-                return None
+            if new_traits:
+                break
+            # RR18-50: this anchored site already carries every trait
+            # (a sibling with the identical line anchored first) —
+            # exclude it and serve the next anchored container that
+            # still lacks something (the review catch: a single retry
+            # left the THIRD container unserved when two complete
+            # siblings anchored before it).
+            tried.add(i)
+            i = _anchor_target_index(
+                lines, missing_line, context, _derive_site,
+                _skip_sites=tried)
+        else:
+            return None  # every anchored site already complete
         # Build merged list: candidate order + new appended.
         _dm = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
         # RR15-35: the CANDIDATE leg of RR13-15's law — the loose
@@ -382,25 +379,20 @@ def _try_union_one_attribute(
 
         i = _anchor_target_index(lines, missing_line, context,
                                  _lint_site)
-        if i is None:
-            return None
-        cl = lines[i]
-        cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
-        cand_items = set(_split_meta_items(cm.group(4)))
-        new_items = missing_items - cand_items
-        if not new_items:
-            # RR18-50 (the lint leg of the sibling-anchor retry)
-            j = _anchor_target_index(lines, missing_line, context,
-                                     _lint_site, _skip_site=i)
-            if j is None or j == i:
-                return None  # all items already present (anchored site)
-            i = j
+        tried: set[int] = set()
+        while i is not None:
             cl = lines[i]
             cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
             cand_items = set(_split_meta_items(cm.group(4)))
             new_items = missing_items - cand_items
-            if not new_items:
-                return None
+            if new_items:
+                break
+            tried.add(i)     # RR18-50's lint leg, review-catch looped
+            i = _anchor_target_index(
+                lines, missing_line, context, _lint_site,
+                _skip_sites=tried)
+        else:
+            return None  # every anchored site already complete
         merged = [t for t in _split_meta_items(cm.group(4))]
         missing_raw = _split_meta_items(lm.group(4))
         for raw in missing_raw:

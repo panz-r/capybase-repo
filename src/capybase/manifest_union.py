@@ -277,22 +277,56 @@ def _manifest_codec():
                 # superstring-tail earlier line (crate-b = ["y"] before
                 # b = ["y"]) spliced the WRONG array. Exact-offset tracking
                 # is also CRLF-safe (keepends carries the real line lengths).
+                # RR18-49 review catch: the ARRAY form of the same disease —
+                # the same key in two tables (rustflags under [build] and a
+                # target table) spliced into the FIRST table; scope by the
+                # table the addition came from (the context occurrence whose
+                # values carry the addition's), the features leg's own rule.
+                occs = []
                 off = 0
+                arr_rx = (rf"^\s*{_re.escape(item_key)}\s*=\s*"
+                          rf"\[(.*)\]\s*$")
                 for raw_line in text.splitlines(keepends=True):
                     line = raw_line.rstrip("\r\n")
-                    m_old = _re.match(
-                        rf"^\s*{_re.escape(item_key)}\s*=\s*\[(.*)\]\s*$",
-                        line)
+                    m_old = _re.match(arr_rx, line)
                     if m_old:
-                        old_items = m_old.group(1)
-                        merged = self._merge_raw(
-                            _parse_toml_array_items(old_items), item_vals)
-                        arr_start = off + line.index("[")
-                        arr_end = arr_start + len(old_items) + 2
-                        return (arr_start, arr_end,
-                                f'[{", ".join(merged)}]')
+                        occs.append((off, line, m_old))
                     off += len(raw_line)
-                return None
+                if not occs:
+                    return None
+                want_norms = {_toml_array_item_norm(v) for v in item_vals
+                              if _toml_array_item_norm(v)}
+                target_section = None
+                if context:
+                    ctx_off = 0
+                    for raw_ctx in context.splitlines(keepends=True):
+                        ctx_line = raw_ctx.rstrip("\r\n")
+                        m_ctx = _re.match(arr_rx, ctx_line)
+                        if m_ctx:
+                            ctx_norms = {
+                                _toml_array_item_norm(v)
+                                for v in _parse_toml_array_items(
+                                    m_ctx.group(1))}
+                            if want_norms and want_norms <= ctx_norms:
+                                target_section = self._section_at(
+                                    context, ctx_off)
+                                break
+                        ctx_off += len(raw_ctx)
+                chosen = occs[0]
+                if target_section is not None:
+                    for cand_off, _cl, _m in occs:
+                        if self._section_at(text, cand_off) == \
+                                target_section:
+                            chosen = (cand_off, _cl, _m)
+                            break
+                off, line, m_old = chosen
+                old_items = m_old.group(1)
+                merged = self._merge_raw(
+                    _parse_toml_array_items(old_items), item_vals)
+                arr_start = off + line.index("[")
+                arr_end = arr_start + len(old_items) + 2
+                return (arr_start, arr_end,
+                        f'[{", ".join(merged)}]')
 
             # RR14-09: line-anchored; RR18-49: table-scoped (the
             # same crate in [dependencies] and [dev-dependencies]

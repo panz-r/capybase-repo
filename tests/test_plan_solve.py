@@ -284,3 +284,17 @@ def test_rr18_27_duplicate_async_defs_now_conflict():
         chosen = [sol[o].operation for o in ("O1", "O2")]
         assert sum(c is not None for c in chosen) <= 1, \
             "duplicate-definition pair jointly chosen"
+
+
+def test_rr18_27_review_pub_space_crate_form():
+    """REVIEW CATCH on RR18-27: the modifier grammar required `pub`
+    immediately followed by the visibility paren — Rust also accepts
+    `pub (crate)` with a space (hand-written code), which fell
+    through to defines=() and re-opened the duplicate-definition
+    bypass for exactly that spelling."""
+    from capybase.plan_solve import _DEFINE_RE
+    assert _DEFINE_RE.match("pub (crate) fn helper():").group(1) \
+        == "helper"
+    assert _DEFINE_RE.match("pub (crate) struct S {").group(1) == "S"
+    assert _DEFINE_RE.match("pub(crate) fn helper():").group(1) \
+        == "helper"   # canonical form unchanged

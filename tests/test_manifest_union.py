@@ -311,3 +311,25 @@ def test_rr18_49_features_splice_scoped_to_the_source_table():
         'tokio = { version = "1.0", features = ["rt"] }\n',
         [_ob('tokio = { version = "1.0", features = ["macros"] }')])
     assert '"macros"' in r2.text
+
+
+def test_rr18_49_review_array_form_scoped_to_the_source_table():
+    """REVIEW CATCH on RR18-49: the scoping fix covered only the
+    features (inline-table) form — the plain ARRAY form had the same
+    disease: rustflags under [build] and a target table, and the
+    dev addition spliced into [build] (probe pre-catch: production
+    rustflags became ["-O0", "-Zx", "-g"])."""
+    resolved = ('[build]\nrustflags = ["-g"]\n\n'
+                "[target.'cfg(unix)'.dev]\nrustflags = [\"-O0\"]\n")
+    other = ('[build]\nrustflags = ["-g"]\n\n'
+             "[target.'cfg(unix)'.dev]\n"
+             'rustflags = ["-O0", "-Zx"]\n')
+    missing = [_ob('rustflags = ["-O0", "-Zx"]')]
+    r = propose_manifest_union(resolved, missing,
+                               other_side_text=other)
+    assert r.status == STATUS_APPLIED
+    lines = r.text.splitlines()
+    b = lines[lines.index("[build]") + 1]
+    d = lines[lines.index("[target.'cfg(unix)'.dev]") + 1]
+    assert '"-g"' in b and "-Zx" not in b     # production untouched
+    assert '"-O0"' in d and '"-Zx"' in d

@@ -413,3 +413,26 @@ def test_rr18_50_sibling_attribute_does_not_satisfy_the_target():
     assert r2.status == STATUS_NOT_APPLICABLE
     assert (r2.certificate or {}).get("reason") == \
         "no attributes could be safely unioned"
+
+
+def test_rr18_50_review_two_complete_siblings_then_the_third():
+    """REVIEW CATCH on RR18-50: the retry was single-shot — with TWO
+    already-complete siblings anchored before the container that
+    lacked the trait, the one retry consumed the second sibling and
+    the third container went unserved (probe pre-catch:
+    NOT_APPLICABLE). The loop serves every anchored container until
+    one lacks something."""
+    resolved = ("#[derive(Debug, Clone)]\nstruct A { a: u8 }\n"
+                "\n#[derive(Debug, Clone)]\nstruct B { b: u8 }\n"
+                "\n#[derive(Debug)]\nstruct C { c: u8 }\n")
+    other = resolved.replace("#[derive(Debug)]\nstruct C",
+                             "#[derive(Debug, Clone)]\nstruct C")
+    r = propose_attribute_meta_union(
+        resolved, [_ob("#[derive(Debug, Clone)]")],
+        other_side_text=other)
+    assert r.status == STATUS_APPLIED
+    lines = r.text.splitlines()
+    assert lines[lines.index("struct C { c: u8 }") - 1] == \
+        "#[derive(Debug, Clone)]"
+    assert lines[lines.index("struct A { a: u8 }") - 1] == \
+        "#[derive(Debug, Clone)]"  # A, B untouched in content

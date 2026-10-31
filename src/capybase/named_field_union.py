@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 
 from capybase.import_union import ImportUnionResult, RISK_TIER_A
+from capybase.brace_utils import _mask_strings_and_comments
 from capybase.brace_utils import find_container_close_line
 
 
@@ -181,8 +182,6 @@ def _field_codec():
                 # brace inside them broke the walk just the same;
                 # the canonical length-preserving mask covers every
                 # form (this primitive is rust-only by certificate).
-                from capybase.brace_utils import (
-                    _mask_strings_and_comments)
                 code_only = _mask_strings_and_comments(
                     line, language="rust")
                 brace_depth += code_only.count("}") - code_only.count("{")
