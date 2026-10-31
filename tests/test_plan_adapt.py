@@ -151,3 +151,35 @@ def test_the_bystander_rule_is_gated():
     # no context: both stand (the caller's choice, documented)
     ungated = consult_registry(op, [bystander, related])
     assert len(ungated) == 2
+
+
+def test_rr16_29_punctuation_terminated_symbols_rewrite():
+    """RR16-29: \\b demands a word character beyond the match — a C++
+    operator overload (operator+, operator==) ends in punctuation and
+    is followed by '(' or space, and a destructor (~MyClass) STARTS
+    with punctuation after '::' — no boundary anywhere, so the
+    adaptation silently counted 0 and the obligation kept the stale
+    symbol via DIRECT_TRANSPORT. The RR14-33 lookaround law, second
+    site: (?<!\\w)...(?!\\w)."""
+    from capybase.plan_adapt import _rewrite_symbol
+    # the victim: operator+ followed by '(' — pre-fix count 0
+    assert _rewrite_symbol(
+        "Complex operator+(Complex a, Complex b) {",
+        "operator+", "operator+=") == ("Complex operator+=(Complex "
+                                       "a, Complex b) {", 1)
+    # the destructor: ~ after '::' and after whitespace
+    assert _rewrite_symbol(
+        "~MyClass::~MyClass() {}",
+        "~MyClass", "~MyBase") == ("~MyBase::~MyBase() {}", 2)
+    # identifier isolation is intact: foo never matches inside foobar
+    assert _rewrite_symbol(
+        "foo foobar barfoo", "foo", "qux") == ("qux foobar barfoo", 1)
+    # end-to-end: the adaptation is EMITTED, not silently dropped
+    cpp = ReplayOperation(
+        obligation_id="O30", file="complex.cpp", span=(4, 4),
+        content=("Complex operator+(Complex a) {",), via="direct")
+    adapted = adapt_operation(
+        cpp, [_cand(old="operator+", new="operator+=")])
+    assert [a.via for a in adapted] == ["transform:operator+->operator+="]
+    assert adapted[0].content == ("Complex operator+=(Complex a) {",)
+    assert "1 site(s) rewritten" in adapted[0].evidence[4]

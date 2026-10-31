@@ -35,8 +35,18 @@ from capybase.replay_plan import ReplayOperation
 
 
 def _rewrite_symbol(text: str, old: str, new: str) -> tuple[str, int]:
-    """The whole-word rewrite with the count (never a substring)."""
-    pattern = re.compile(rf"\b{re.escape(old)}\b")
+    """The whole-word rewrite with the count (never a substring).
+
+    RR16-29: lookaround boundaries, not \\b — a C++ symbol may END in
+    punctuation (operator+, operator==, operator[]) or BEGIN with it
+    (~MyClass), and \\b demands a \\w on the other side of the match
+    (there is no boundary between '+' and '('), so every such
+    adaptation silently counted 0 and the obligation fell back to
+    DIRECT_TRANSPORT with the stale symbol. (?<!\\w)...(?!\\w) keeps
+    identifier isolation (foo never matches inside foobar) while
+    matching punctuation-terminated symbols. The RR14-33 law
+    (series_lineage), now at its second site."""
+    pattern = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)")
     return pattern.subn(new, text)
 
 
