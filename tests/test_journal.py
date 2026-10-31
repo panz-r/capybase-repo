@@ -166,3 +166,30 @@ def test_shipped_toml_has_no_supported_conflict_types_key():
         "silently disables modes for config-file loads (s27-68/71)")
     # And the shipped template keeps the fixed set documented at its new home.
     assert "SUPPORTED_CONFLICT_MODES" in toml.read_text() or "policy.py" in toml.read_text()
+
+
+def test_rr18_01_a_resumed_journal_continues_the_seq(tmp_path):
+    """RR18-01 (fails pre-fix): a fresh Journal on a resumed
+    session's paths restarted _seq at 1 and appended events whose
+    (session_id, seq) identity collided with the prior run's —
+    harvest_metrics dedups on that key (first occurrence wins) and
+    silently dropped the entire post-resume history; policy_v1's
+    label join overwrote on the shared key. The constructor now
+    continues after the highest seq already on disk."""
+    from capybase.journal import Journal
+    from capybase.session import SessionPaths
+    import json
+    paths = SessionPaths("s-resume", repo_root=tmp_path)
+    j1 = Journal(paths)
+    j1.emit("started")
+    j1.emit("step")
+    # the resumed run's fresh Journal on the SAME paths
+    j2 = Journal(paths)
+    first = j2.emit("resumed_step")
+    assert first.seq == 3                     # pre-fix: 1
+    seqs = [json.loads(ln)["seq"] for ln in
+            paths.journal.read_text().splitlines()]
+    assert seqs == [1, 2, 3]                  # pre-fix: [1, 2, 1]
+    # a brand-new session (no journal yet) still starts at 1
+    j3 = Journal(SessionPaths("s-fresh", repo_root=tmp_path))
+    assert j3.emit("first").seq == 1

@@ -26,7 +26,14 @@ from capybase.session import SessionPaths
 class Journal:
     def __init__(self, paths: SessionPaths) -> None:
         self.paths = paths
-        self._seq = 0
+        # RR18-01: resume-safe seq — a fresh Journal on a RESUMED
+        # session's paths used to restart at 1 and append events
+        # whose (session_id, seq) identity collided with the prior
+        # run's (harvest dedups on that key and silently dropped
+        # the entire post-resume history; policy joins mislabeled).
+        # Continue after the highest seq already on disk.
+        self._seq = max(
+            (e.seq for e in self.read_events()), default=0)
         # In-process event listeners (e.g. the progress spinner), invoked after
         # the event is appended. A listener raising is non-fatal (logged, not
         # propagated) so a UI glitch never breaks a rebase.
