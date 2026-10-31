@@ -219,8 +219,15 @@ def _anchor_target_index(lines, missing_line, context, is_site):
             # derives and the item; stopping at the comment made the
             # COMMENT the anchor instead of the declaration.
             k = j + 1
+            # RR17-49: a BLANK line between the stack and the item
+            # rides the stack — rustfmt and hand-written Rust both
+            # separate a derive from its item; stopping AT the blank
+            # made the blank the anchor's neighbor and the union
+            # declined (an attribute attaches to the next item
+            # across blanks; that is Rust's own semantics).
             while k < len(ctx_lines) and (
-                    ctx_lines[k].strip().startswith(("#[", "#!["))
+                    not ctx_lines[k].strip()
+                    or ctx_lines[k].strip().startswith(("#[", "#!["))
                     or ctx_lines[k].strip().startswith(
                         ("///", "//!", "//"))):
                 k += 1
@@ -237,6 +244,8 @@ def _anchor_target_index(lines, missing_line, context, is_site):
             # it forever uninspected (the union declined).
             for u in range(i - 1, -1, -1):
                 su = lines[u].strip()
+                if not su:                 # RR17-49: blanks attach
+                    continue               # the stack to the item
                 if not (su.startswith(("#[", "#!["))          # RR10-46
                         or su.startswith(("///", "//!", "//"))):
                     break

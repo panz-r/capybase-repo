@@ -330,3 +330,34 @@ def test_rr15_35_wire_outcome_stable():
     r = propose_attribute_meta_union(resolved, [ob], other_side_text=other)
     assert r.status == "NOT_APPLICABLE"
     assert r.text == resolved
+
+
+def test_rr17_49_a_blank_line_between_stack_and_item_rides_the_stack():
+    """RR17-49 (fails pre-fix): rustfmt and hand-written Rust
+    routinely separate a derive stack from its item with a blank
+    line — the DOWN walk stopped at the blank (anchor None →
+    decline) and the UP walk broke at it (derives above never
+    inspected), so the anchored union silently degraded to the LLM
+    for exactly that formatting. A blank attaches the stack to the
+    item (Rust's own attribute semantics); both walks tolerate it."""
+    resolved = ("#[derive(Debug)]\n\npub struct Metrics {\n"
+                "    pub count: u64,\n}\n")
+    other = ("#[derive(Debug, Default)]\n\npub struct Metrics {\n"
+             "    pub count: u64,\n}\n")
+    r = propose_attribute_meta_union(
+        resolved, [_ob("#[derive(Debug, Default)]")],
+        other_side_text=other)
+    assert r.status == STATUS_APPLIED      # pre-fix: NOT_APPLICABLE
+    assert "#[derive(Debug, Default)]" in r.text
+    # the item's own lines are byte-preserved around the splice
+    assert "pub struct Metrics {" in r.text
+
+    # the blank rides on the CANDIDIDE-side up-walk too: derive
+    # above the blank on the target struct's stack is found
+    resolved2 = ("#[allow(dead_code)]\n\nfn b() {}\n")
+    other2 = ("#[allow(dead_code, unused_imports)]\n\nfn b() {}\n")
+    r2 = propose_attribute_meta_union(
+        resolved2, [_ob("#[allow(dead_code, unused_imports)]")],
+        other_side_text=other2)
+    assert r2.status == STATUS_APPLIED
+    assert "#[allow(dead_code, unused_imports)]" in r2.text
