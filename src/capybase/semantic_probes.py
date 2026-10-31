@@ -647,17 +647,20 @@ def select_step_probe(units_by_path) \
                       ".py/.c/.cpp/.php file; rust is "
                       "recorded-out — the single-file rustc "
                       "probe is uniform-error noise)")
-    probe_file = sorted(covered)[0]
-    prefix, input_class = _STEP_CHECKERS[
-        f".{probe_file.rsplit('.', 1)[-1]}"]
-    if prefix is None:
-        return (probe_file,
-                (_sys.executable, probe_file),
-                input_class), ""
-    binary = prefix[0]
-    if _shutil.which(binary) is None:
-        return None, (f"no probe surface in the step "
-                      f"({binary} not available for "
-                      f"{probe_file})")
-    return (probe_file, (*prefix, probe_file),
-            input_class), ""
+    # RR16-03: iterate the (sorted) candidates until one's checker is
+    # AVAILABLE — the old first-candidate-only check starved steps with
+    # a valid .py file whenever an alphabetically-earlier file's
+    # interpreter (php, c++) was missing on the host.
+    for probe_file in sorted(covered):
+        prefix, input_class = _STEP_CHECKERS[
+            f".{probe_file.rsplit('.', 1)[-1]}"]
+        if prefix is None:
+            return (probe_file,
+                    (_sys.executable, probe_file),
+                    input_class), ""
+        binary = prefix[0]
+        if _shutil.which(binary) is not None:
+            return (probe_file, (*prefix, probe_file),
+                    input_class), ""
+    return None, ("no probe surface in the step (no candidate's "
+                  "checker binary is available)")

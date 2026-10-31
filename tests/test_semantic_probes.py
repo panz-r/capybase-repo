@@ -361,4 +361,35 @@ def test_the_capability_decline_is_named(monkeypatch):
         monkeypatch.setattr(sp._shutil, "which",
                             lambda b: None)
         (probe, reason) = sp.select_step_probe({"f.c": 1})
-    assert probe is None and "cc not available" in reason
+    # RR16-03: the decline now names the EXHAUSTION (candidates
+    # were iterated; none's checker was available) rather than
+    # the first candidate's binary — the message changed, the
+    # named-decline contract did not
+    assert probe is None and "no candidate's checker" in reason
+
+
+def test_rr16_03_missing_checker_falls_through_to_next_candidate():
+    """RR16-03: the old selection checked ONLY sorted(covered)[0]'s
+    binary — an alphabetically-earlier file whose interpreter was
+    missing (php) starved a perfectly probe-able .py sibling (probe
+    pre-fix with which() monkeypatched: (None, 'php not available for
+    api/client.php')). Candidates are iterated until an available
+    checker is found; only genuine exhaustion declines."""
+    from unittest import mock
+    import capybase.semantic_probes as sp
+
+    with mock.patch.object(
+            sp._shutil, "which",
+            lambda b: None if b == "php" else f"/usr/bin/{b}"):
+        probe, reason = sp.select_step_probe(
+            {"api/client.php": 1, "scripts/worker.py": 1})
+        assert probe == ("scripts/worker.py",
+                         (sp._sys.executable, "scripts/worker.py"),
+                         "file_import")
+        assert reason == ""
+        # every candidate's checker missing -> the named exhaustion
+        probe2, reason2 = sp.select_step_probe({"only.php": 1})
+        assert probe2 is None and "no candidate's checker" in reason2
+    # with everything present, the sorted-first candidate still wins
+    probe3, _ = sp.select_step_probe({"a.php": 1, "b.py": 1})
+    assert probe3[0] == "a.php"
