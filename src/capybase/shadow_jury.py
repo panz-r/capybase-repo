@@ -544,18 +544,20 @@ class DeterministicChair:
         # CLAIM | NON_CHECKABLE) has no CONTRADICTED to emit, so the
         # RR15-04 equality demand made quorum unreachable for EVERY
         # on-schema verdict and code_reopen was dead code (the whole
-        # mechanism downgraded to comment_counterexample). The
-        # corroboration that reopens: the provenance juror actively
-        # DECLINED to validate the claim (UNGROUNDED — the code does
-        # not ground it, exactly what a real contradiction looks
-        # like from the grounding side; UNVERIFIABLE — the code
-        # cannot establish it, the honest answer when the code
-        # VIOLATES it). RR15-04's Invariant-4 refusals stand: a
-        # verdict that validates the claim (SUPPORTED — the split
-        # 1-1), no signal at all (NON_CHECKABLE), or a missing
-        # verdict never reopens code.
-        if not p_verdict or p_verdict.verdict in (
-                "SUPPORTED", "NON_CHECKABLE"):
+        # mechanism downgraded to comment_counterexample). The ONE
+        # corroborating verdict is UNGROUNDED_NEW_CLAIM — a POSITIVE
+        # finding that the code does not ground the claim (exactly
+        # what a real contradiction looks like from the grounding
+        # side). Everything else refuses: SUPPORTED (the split 1-1 —
+        # the provenance juror validates the claim), NON_CHECKABLE
+        # (no signal), a missing verdict (RR15-04's Invariant-4
+        # refusals), and UNVERIFIABLE — uncertainty never reopens
+        # executable code: the router's second hard invariant (the
+        # UNVERIFIABLE-provenance-blocks-reopen pin) and the chair's
+        # own §9 unverifiable downgrade are the same doctrine; the
+        # gate-4 regression on that pin forced this narrowing.
+        if not p_verdict or p_verdict.verdict not in (
+                "CONTRADICTED", "UNGROUNDED_NEW_CLAIM"):
             return False
         return True
 

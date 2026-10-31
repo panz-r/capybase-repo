@@ -354,19 +354,22 @@ def test_rr15_04_quorum_requires_both_jurors():
 
 def test_rr16_51_quorum_is_corroboration_not_a_second_contradiction():
     """RR16-51: RR15-04's quorum tightening demanded the PROVENANCE
-    juror also emit CONTRADICTED — but that juror's prompt schema
+    juror also emit CONTRADICTED — that juror's prompt schema
     (SUPPORTED | UNGROUNDED_NEW_CLAIM | UNVERIFIABLE_INHERITED_CLAIM
     | NON_CHECKABLE) has no CONTRADICTED to emit, so quorum was
     False for EVERY on-schema verdict and code_reopen was DEAD CODE
     (every genuine contract contradiction downgraded to
-    comment_counterexample; probe pre-fix: all five shapes False).
-    The second judgment is a CORROBORATION: the provenance juror
-    actively declining to validate (UNGROUNDED — the code does not
-    ground it; UNVERIFIABLE — the code cannot establish it, the
-    honest answer when the code VIOLATES it) reopens; the
-    Invariant-4 refusals stand — SUPPORTED (the split 1-1),
-    NON_CHECKABLE (no signal), a missing verdict, and a
-    contradiction without executable evidence never do."""
+    comment_counterexample). THE FINAL LAW (gate-4 caught the first
+    cut over-reaching): the corroborating second judgment is a
+    POSITIVE doubt — UNGROUNDED_NEW_CLAIM (the code does not ground
+    the claim, exactly what a real contradiction looks like from the
+    grounding side), plus a literal CONTRADICTED when an off-schema
+    model offers one (RR15-04's own pins' shape). UNCERTAINTY never
+    reopens: UNVERIFIABLE refuses (the router's second hard
+    invariant — 'UNVERIFIABLE provenance blocks reopen' — and the
+    chair's own §9 unverifiable downgrade are the same doctrine),
+    as do SUPPORTED (the split 1-1), NON_CHECKABLE (no signal), and
+    a missing verdict (Invariant 4)."""
     from capybase.shadow_jury import DeterministicChair, JurorVerdict
 
     chair = DeterministicChair()
@@ -379,9 +382,12 @@ def test_rr16_51_quorum_is_corroboration_not_a_second_contradiction():
     c = v("contradiction", "CONTRADICTED", ["CODE:foo.py:L10"])
     # the corroborating shapes (False pre-fix — the deadlock)
     assert chair._evidence_quorum(
-        c, v("provenance", "UNVERIFIABLE_INHERITED_CLAIM"))
-    assert chair._evidence_quorum(
         c, v("provenance", "UNGROUNDED_NEW_CLAIM"))
+    assert chair._evidence_quorum(
+        c, v("provenance", "CONTRADICTED", ["CODE:x"]))
+    # uncertainty never reopens (the router invariant, gate-4)
+    assert not chair._evidence_quorum(
+        c, v("provenance", "UNVERIFIABLE_INHERITED_CLAIM"))
     # the Invariant-4 refusals (green both sides — RR15-04's law)
     assert not chair._evidence_quorum(
         c, v("provenance", "SUPPORTED"))
