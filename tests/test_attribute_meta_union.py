@@ -361,3 +361,55 @@ def test_rr17_49_a_blank_line_between_stack_and_item_rides_the_stack():
         other_side_text=other2)
     assert r2.status == STATUS_APPLIED
     assert "#[allow(dead_code, unused_imports)]" in r2.text
+
+
+def test_rr18_50_sibling_attribute_does_not_satisfy_the_target():
+    """RR18-50 (fails pre-fix on both legs): whole-file line
+    membership was the idempotency gate AND the first context
+    occurrence was the anchor — a SIBLING container carrying the
+    IDENTICAL attribute line (two structs with #[derive(Debug,
+    Clone)]) satisfied the membership check pre-fix ('all directive
+    lines already present' — the target never served), and even
+    with the check gone the first-occurrence anchor bound the
+    sibling's already-complete site and the union died as 'all
+    traits already present'. The retry serves the next anchored
+    container that actually lacks the traits."""
+    resolved = ("#[derive(Debug, Clone)]\n"
+                "pub struct ClientConfig {\n    a: u8,\n}\n"
+                "\n#[derive(Debug)]\n"
+                "pub struct ServerConfig {\n    b: u8,\n}\n")
+    other = ("#[derive(Debug, Clone)]\n"
+             "pub struct ClientConfig {\n    a: u8,\n}\n"
+             "\n#[derive(Debug, Clone)]\n"
+             "pub struct ServerConfig {\n    b: u8,\n}\n")
+    r = propose_attribute_meta_union(
+        resolved, [_ob("#[derive(Debug, Clone)]")],
+        other_side_text=other)
+    assert r.status == STATUS_APPLIED
+    lines = r.text.splitlines()
+    sidx = lines.index("pub struct ServerConfig {")
+    assert lines[sidx - 1] == "#[derive(Debug, Clone)]"
+    cidx = lines.index("pub struct ClientConfig {")
+    assert lines[cidx - 1] == "#[derive(Debug, Clone)]"  # untouched
+
+    # the lint sibling leg
+    resolved3 = ("#[allow(dead_code, unused)]\nfn a() {}\n"
+                 "\n#[allow(dead_code)]\nfn b() {}\n")
+    other3 = ("#[allow(dead_code, unused)]\nfn a() {}\n"
+              "\n#[allow(dead_code, unused)]\nfn b() {}\n")
+    r3 = propose_attribute_meta_union(
+        resolved3, [_ob("#[allow(dead_code, unused)]")],
+        other_side_text=other3)
+    assert r3.status == STATUS_APPLIED
+    assert r3.text.splitlines().index("fn b() {}") - 1 >= 0
+    assert "unused" in r3.text.splitlines()[
+        r3.text.splitlines().index("fn b() {}") - 1]
+
+    # idempotency is the ANCHORED site now: everything truly
+    # present on BOTH containers declines honestly
+    r2 = propose_attribute_meta_union(
+        r.text, [_ob("#[derive(Debug, Clone)]")],
+        other_side_text=other)
+    assert r2.status == STATUS_NOT_APPLICABLE
+    assert (r2.certificate or {}).get("reason") == \
+        "no attributes could be safely unioned"

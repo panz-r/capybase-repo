@@ -63,10 +63,11 @@ def _attribute_codec():
     Carries the EXACT semantics of the original inline lifecycle
     (shadow-verified at 11/11 agreement before the switch):
 
-    - ``already_present`` is a REAL pre-check (unlike the field/item
-      codecs): normalized-line membership in the resolved text — the
-      original dropped exact-duplicate directive lines before the
-      per-attribute union attempts.
+    - ``already_present`` returns False (RR18-50): whole-file line
+      membership suppressed legitimate additions whenever a SIBLING
+      container carried the identical attribute; idempotency is the
+      ANCHORED-site check inside try_edit (all traits already on the
+      target container → None → decline).
     - ``try_edit`` returns a LINE-REPLACEMENT span (the union rewrites
       one existing attribute line in place), not a pure insertion.
       context (other side) is unused — the union partner is found in
@@ -100,9 +101,16 @@ def _attribute_codec():
             return out
 
         def already_present(self, text, item):
-            norms = {self._normalize(l)
-                     for l in text.splitlines() if l.strip()}
-            return self._normalize(item) in norms
+            # RR18-50: whole-file line membership was the
+            # idempotency gate — but identical attributes on
+            # SIBLING containers (two structs both carrying
+            # #[derive(Debug, Clone)]) read as present and the
+            # target never received its derives (probe: ServerConfig
+            # left bare while ClientConfig owned the line). The
+            # honest idempotency lives in try_edit's ANCHORED site
+            # (all traits already on the target container → None →
+            # the engine declines); this pre-check delegates to it.
+            return False
 
         def try_edit(self, text, item, context):
             lines = text.splitlines(keepends=True)
@@ -187,7 +195,8 @@ def propose_attribute_meta_union(
         applied_cert=_applied_cert)
 
 
-def _anchor_target_index(lines, missing_line, context, is_site):
+def _anchor_target_index(lines, missing_line, context, is_site,
+                         _skip_site=None):
     """RR-N-48: WHICH site an attribute union may touch.
 
     With the other side's text: anchor to the container the missing
@@ -202,42 +211,59 @@ def _anchor_target_index(lines, missing_line, context, is_site):
     (the old behavior on every single-attribute file); more than one
     declines — the old code took the FIRST, so a missing derive for the
     file's SECOND struct landed on its first (an unwanted derive that
-    may not compile, while the target never received it)."""
+    may not compile, while the target never received it).
+
+    ``_skip_site`` (RR18-50) excludes one site — the retry leg when the
+    first anchored site already carried every trait (a SIBLING with the
+    identical attribute anchored first); the walk then serves the next
+    anchored container."""
     site_indices = [i for i, cl in enumerate(lines) if is_site(cl)]
+    if _skip_site is not None:
+        site_indices = [i for i in site_indices if i != _skip_site]
     if not site_indices:
         return None
     if not context or not context.strip():
         return site_indices[0] if len(site_indices) == 1 else None
     ctx_lines = context.splitlines()
     norm = " ".join(missing_line.split())
-    anchor = None
+    # RR18-50: EVERY context occurrence of the missing line anchors —
+    # a SIBLING container often carries the IDENTICAL attribute line
+    # (two structs with #[derive(Debug, Clone)]), and the first
+    # occurrence alone anchored the sibling's already-complete site
+    # while the container that actually lacked the traits went
+    # unserved (the union died as "all traits already present").
+    anchor_texts: list[str] = []
     for j, cxl in enumerate(ctx_lines):
-        if " ".join(cxl.split()) == norm:
-            # Walk DOWN through the attribute stack to the declaration.
-            # RR14-18: doc comments and regular comments are part of
-            # the stack — idiomatic Rust interleaves /// between the
-            # derives and the item; stopping at the comment made the
-            # COMMENT the anchor instead of the declaration.
-            k = j + 1
-            # RR17-49: a BLANK line between the stack and the item
-            # rides the stack — rustfmt and hand-written Rust both
-            # separate a derive from its item; stopping AT the blank
-            # made the blank the anchor's neighbor and the union
-            # declined (an attribute attaches to the next item
-            # across blanks; that is Rust's own semantics).
-            while k < len(ctx_lines) and (
-                    not ctx_lines[k].strip()
-                    or ctx_lines[k].strip().startswith(("#[", "#!["))
-                    or ctx_lines[k].strip().startswith(
-                        ("///", "//!", "//"))):
-                k += 1
-            anchor = " ".join(ctx_lines[k].split()) \
-                if k < len(ctx_lines) and ctx_lines[k].strip() else None
-            break
-    if not anchor:
+        if " ".join(cxl.split()) != norm:
+            continue
+        # Walk DOWN through the attribute stack to the declaration.
+        # RR14-18: doc comments and regular comments are part of
+        # the stack — idiomatic Rust interleaves /// between the
+        # derives and the item; stopping at the comment made the
+        # COMMENT the anchor instead of the declaration.
+        k = j + 1
+        # RR17-49: a BLANK line between the stack and the item
+        # rides the stack — rustfmt and hand-written Rust both
+        # separate a derive from its item; stopping AT the blank
+        # made the blank the anchor's neighbor and the union
+        # declined (an attribute attaches to the next item
+        # across blanks; that is Rust's own semantics).
+        while k < len(ctx_lines) and (
+                not ctx_lines[k].strip()
+                or ctx_lines[k].strip().startswith(("#[", "#!["))
+                or ctx_lines[k].strip().startswith(
+                    ("///", "//!", "//"))):
+            k += 1
+        if k < len(ctx_lines) and ctx_lines[k].strip():
+            _a = " ".join(ctx_lines[k].split())
+            if _a not in anchor_texts:
+                anchor_texts.append(_a)
+    if not anchor_texts:
         return None
-    for i, cl in enumerate(lines):
-        if " ".join(cl.split()) == anchor:
+    for anchor in anchor_texts:
+        for i, cl in enumerate(lines):
+            if " ".join(cl.split()) != anchor:
+                continue
             # Walk UP through the attached stack; the first site is the
             # union target. RR14-18: interleaved comments ride the
             # stack both ways — breaking AT a /// left the derive above
@@ -249,10 +275,11 @@ def _anchor_target_index(lines, missing_line, context, is_site):
                 if not (su.startswith(("#[", "#!["))          # RR10-46
                         or su.startswith(("///", "//!", "//"))):
                     break
-                if is_site(lines[u]):
+                if is_site(lines[u]) and u != _skip_site:
                     return u
-            return None  # the container's stack has no unionable site
-    return None  # the anchor (container) is not in the candidate
+            # this container's stack has no unionable site — the
+            # next anchor may (RR18-50's whole point)
+    return None  # no anchored container offered a unionable site
 
 
 def _try_union_one_attribute(
@@ -275,14 +302,30 @@ def _try_union_one_attribute(
             return _is_derive_attr(cl.rstrip("\n")) and bool(
                 _derive_trait_set(cl.rstrip("\n")))
 
-        i = _anchor_target_index(lines, missing_line, context, _derive_site)
+        i = _anchor_target_index(lines, missing_line, context,
+                                 _derive_site)
         if i is None:
             return None
         cl = lines[i]
         cand_traits = _derive_trait_set(cl.rstrip("\n"))
         new_traits = missing_traits - cand_traits
         if not new_traits:
-            return None  # all traits already present (anchored site)
+            # RR18-50: the ANCHORED site already carries every trait —
+            # a sibling with the identical line anchored first and its
+            # complete site ended the union while the container that
+            # lacked the traits went unserved. Re-anchor EXCLUDING this
+            # site's container and retry once.
+            j = _anchor_target_index(
+                lines, missing_line, context, _derive_site,
+                _skip_site=i)
+            if j is None or j == i:
+                return None  # all traits already present (anchored site)
+            i = j
+            cl = lines[i]
+            cand_traits = _derive_trait_set(cl.rstrip("\n"))
+            new_traits = missing_traits - cand_traits
+            if not new_traits:
+                return None
         # Build merged list: candidate order + new appended.
         _dm = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
         # RR15-35: the CANDIDATE leg of RR13-15's law — the loose
@@ -337,7 +380,8 @@ def _try_union_one_attribute(
             cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
             return bool(cm) and cm.group(3) == missing_level
 
-        i = _anchor_target_index(lines, missing_line, context, _lint_site)
+        i = _anchor_target_index(lines, missing_line, context,
+                                 _lint_site)
         if i is None:
             return None
         cl = lines[i]
@@ -345,7 +389,18 @@ def _try_union_one_attribute(
         cand_items = set(_split_meta_items(cm.group(4)))
         new_items = missing_items - cand_items
         if not new_items:
-            return None  # all items already present (anchored site)
+            # RR18-50 (the lint leg of the sibling-anchor retry)
+            j = _anchor_target_index(lines, missing_line, context,
+                                     _lint_site, _skip_site=i)
+            if j is None or j == i:
+                return None  # all items already present (anchored site)
+            i = j
+            cl = lines[i]
+            cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
+            cand_items = set(_split_meta_items(cm.group(4)))
+            new_items = missing_items - cand_items
+            if not new_items:
+                return None
         merged = [t for t in _split_meta_items(cm.group(4))]
         missing_raw = _split_meta_items(lm.group(4))
         for raw in missing_raw:
