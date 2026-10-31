@@ -311,21 +311,40 @@ class ProtectedRegion:
     language: str
 
 
-def _brace_macro_end(lines: list, a: int, b: int) -> int:
+def _brace_macro_end(lines: list, a: int, b: int,
+                     language: str = "rust") -> int:
     """RR14-25: a brace MACRO (``assert! { ... };``) — the span broke
     at the opening ``{`` (the terminator model's law: a rust/c body
     lives inside braces and must not swallow what follows). The macro
     BODY belongs to the assertion: when the span's net brace depth is
-    positive, extend through the line that closes it. A plain count
-    (not string-aware) — a brace inside a literal can only
-    OVER-extend, and over-protection merely declines an edit."""
-    depth = sum(l.count("{") - l.count("}") for l in lines[a - 1:b])
+    positive, extend through the line that closes it.
+
+    RR16-34: two guards the plain count lacked. (1) EXTENSION IS
+    EARNED: only a genuine brace-macro invocation on the span's first
+    line — ``assert``/``debug_assert`` (+_eq/_ne) ``!`` ``{`` —
+    extends at all; a PAREN assert carrying an unmatched ``{`` inside
+    a string (``assert!(msg.contains("payload: {"));``) used to
+    extend "through the closing brace," which was the enclosing
+    FUNCTION's — the whole test body became an immutable assertion
+    region and every infrastructure edit below it declined. (2) The
+    count runs on MASKED text (string/comment content blanked via
+    brace_utils; line structure preserved) so a brace inside a REAL
+    macro body's strings cannot over- or under-extend."""
+    import re
+    if not re.search(r"\b(?:assert|debug_assert)(?:_eq|_ne)?!\s*\{",
+                     lines[a - 1]):
+        return b
+    from capybase.brace_utils import _mask_strings_and_comments
+    masked = _mask_strings_and_comments(
+        "\n".join(lines[a - 1:]), language=language).split("\n")
+    depth = sum(l.count("{") - l.count("}")
+                for l in masked[:b - a + 1])
     if depth <= 0:
         return b
-    for idx in range(b, len(lines)):
-        depth += lines[idx].count("{") - lines[idx].count("}")
+    for idx in range(b - a + 1, len(masked)):
+        depth += masked[idx].count("{") - masked[idx].count("}")
         if depth <= 0:
-            return idx + 1
+            return a + idx
     return len(lines)
 
 
@@ -342,8 +361,8 @@ def protected_regions(text: str, *, language: str) -> list:
     out = []
     for a, b in _logical_spans(lines, language):
         if _is_assertion_statement(lines[a - 1].strip(), language):
-            end = _brace_macro_end(lines, a, b) if language != "python" \
-                else b
+            end = _brace_macro_end(lines, a, b, language) \
+                if language != "python" else b
             out.append(ProtectedRegion(
                 start=a, end=end, text="\n".join(lines[a - 1:end]),
                 language=language))

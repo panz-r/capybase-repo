@@ -589,3 +589,46 @@ def test_rr15_33_two_lifetimes_and_python_unchanged():
     # python: the quote rule is unchanged (span merge is the OLD law
     # for python unterminated strings — only rust got the guard)
     assert protected_regions(py, language="python") is not None
+
+
+def test_rr16_34_string_braces_do_not_swallow_the_function():
+    """RR16-34: _brace_macro_end extended any assertion span with
+    positive net brace depth — a PAREN assert carrying an unmatched
+    '{' inside a string (assert!(msg.contains("payload: {"));) had
+    depth 1, and the walk "closed" it at the enclosing FUNCTION's
+    brace: the entire test body became one immutable assertion region
+    and every infrastructure edit below declined (probe pre-fix: one
+    region spanning lines 2-6, swallowing TestClient::new() and
+    connect()). Extension is now EARNED — only a genuine
+    brace-macro invocation (assert/debug_assert (+_eq/_ne) '! {') on
+    the span's first line extends — and the walk counts MASKED text,
+    so braces inside a real macro body's strings cannot mislead it."""
+    from capybase.transplant import protected_regions
+    # the victim: paren assert + string brace — protection is the
+    # assertion line ALONE (pre-fix: 2-6)
+    victim = ("fn test_x() {\n"
+              '    assert!(msg.contains("payload: {"));\n'
+              "    let mut client = TestClient::new();\n"
+              "    client.connect();\n"
+              "    assert_eq!(client.ready(), true);\n"
+              "}\n")
+    assert [(r.start, r.end) for r in
+            protected_regions(victim, language="rust")] == [(2, 2), (5, 5)]
+    # the C leg: ASSERT_ with a string brace never extends either
+    c_victim = ('void t(void) {\n'
+                '    ASSERT_STREQ(msg, "payload: {");\n'
+                '    client_t *c = client_new();\n'
+                '}\n')
+    assert [(r.start, r.end) for r in
+            protected_regions(c_victim, language="c")] == [(2, 2)]
+    # the real brace macro still extends through its body, string
+    # braces inside the body notwithstanding (masked counting)
+    brace = ("fn test_y() {\n"
+             "    assert! {\n"
+             '        msg.contains("{")\n'
+             "    };\n"
+             "    let z = 1;\n"
+             "}\n")
+    regs = protected_regions(brace, language="rust")
+    assert [(r.start, r.end) for r in regs] == [(2, 4)]
+    assert 'msg.contains("{")' in regs[0].text
