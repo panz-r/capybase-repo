@@ -431,3 +431,70 @@ def test_scan_filters_genuine_convergent_addition():
             f"not be flagged; got {len(findings)}"
         )
 
+
+
+def test_rr16_47_attribution_names_the_deleter_not_the_last_toucher(
+        tmp_path):
+    """RR16-47: _deleting_commit_subject took the LAST commit touching
+    the path — this detector's dominant class is INTRA-FILE block
+    deletions (the file lives on), so any later cosmetic edit to the
+    same file hijacked the audit attribution (probe pre-fix: 'B: fix
+    typo' named as the deleter of A's dead-helper cleanup, sending
+    resurrection triage to the wrong commit). The attribution is
+    needle-pickaxed now: -S<first deleted line> names the commit that
+    changed that line's count; --diff-filter=D confirms whole-file
+    deletions; the bare last-touch stays the final fallback (the
+    blueprint's filter ALONE would have emptied the attribution for
+    every intra-file finding — the common case)."""
+    import subprocess
+    from pathlib import Path
+    from capybase.git_backend import GitBackend
+    from capybase.resurrection import _deleting_commit_subject
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def git(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True, text=True)
+    git("init", "-q", "-b", "main")
+    (repo / "utils.py").write_text(
+        "def keep():\n    return 1\n\ndef old_helper():\n"
+        "    return 42\n    return 43\n    return 44\n")
+    git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t",
+                          "commit", "-qm", "base")
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                          capture_output=True, text=True).stdout.strip()
+    (repo / "utils.py").write_text("def keep():\n    return 1\n")
+    git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t",
+                          "commit", "-qm", "A: remove dead helper")
+    (repo / "utils.py").write_text(
+        "# tidy\n\ndef keep():\n    return 1\n")
+    git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t",
+                          "commit", "-qm", "B: fix typo")
+    onto = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                          capture_output=True, text=True).stdout.strip()
+    gb = GitBackend(repo)
+    # the victim: with the needle, A is named despite B touching last
+    assert _deleting_commit_subject(
+        gb, base, onto, "utils.py",
+        needle="def old_helper():") == "A: remove dead helper"
+    # whole-file deletion leg: the D filter names it
+    (repo / "extra.py").write_text("x = 1\n")
+    git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t",
+                          "commit", "-qm", "C: add extra")
+    base2 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                           capture_output=True, text=True).stdout.strip()
+    git("rm", "-q", "extra.py")
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm",
+        "D: drop extra")
+    (repo / "utils.py").write_text("# tidy2\n\ndef keep():\n    return 1\n")
+    git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t",
+                          "commit", "-qm", "E: touch other file")
+    onto2 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                           capture_output=True, text=True).stdout.strip()
+    assert _deleting_commit_subject(
+        gb, base2, onto2, "extra.py") == "D: drop extra"
+    # the fallback: no needle, no deletion commit — last touch (the
+    # historical behavior, advisory)
+    assert _deleting_commit_subject(
+        gb, base, onto, "utils.py") == "B: fix typo"

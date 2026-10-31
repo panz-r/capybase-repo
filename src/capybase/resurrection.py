@@ -192,7 +192,20 @@ def scan_resurrections(
                     )
                     stable_blocks.append(enriched)
             if stable_blocks:
-                subject = _deleting_commit_subject(git, base_oid, side_oid, path)
+                # RR16-47: attribute with a pickaxe needle — the
+                # first distinctive line of the deleted content — so
+                # a later cosmetic edit to the same file cannot
+                # hijack the "removed by" attribution.
+                needle = ""
+                for blk in stable_blocks:
+                    for ln in blk.text.splitlines():
+                        if ln.strip():
+                            needle = ln.strip()
+                            break
+                    if needle:
+                        break
+                subject = _deleting_commit_subject(
+                    git, base_oid, side_oid, path, needle=needle)
                 findings.append(
                     ResurrectionFinding(
                         path=path, deleting_commit=subject, blocks=stable_blocks
@@ -289,18 +302,39 @@ def _added_lines(base: str, side: str) -> set[str]:
 
 
 def _deleting_commit_subject(
-    git: "GitBackend", base_oid: str, onto_oid: str, path: str
+    git: "GitBackend", base_oid: str, onto_oid: str, path: str,
+    needle: str = "",
 ) -> str:
     """The subject of the commit in ``base_oid..onto_oid`` that removed ``path``.
 
     For the bundle/journal attribution ("removed by <commit>"). Advisory: empty
     string on any failure.
-    """
-    try:
-        out = git._run_ok(  # noqa: SLF001
-            ["log", "-1", "--format=%s", f"{base_oid}..{onto_oid}", "--", path],
+
+    RR16-47: the last commit TOUCHING the path is not necessarily the
+    one that DELETED the block — this detector's dominant class is
+    INTRA-FILE block deletions (the module's own doc), where the file
+    lives on and any later cosmetic edit to it hijacked the
+    attribution (probe: 'B: fix typo' named as the deleter of A's
+    cleanup). With a ``needle`` (a distinctive deleted line), git's
+    pickaxe (-S) names the commit that changed that line's occurrence
+    count — the deletion itself; whole-file deletions are confirmed
+    by --diff-filter=D; the bare last-touch is the final fallback
+    (the blueprint's filter alone would have EMPTIED the attribution
+    for every intra-file finding, the common case)."""
+    def _log(*extra):
+        return git._run_ok(  # noqa: SLF001
+            ["log", "-1", "--format=%s", *extra,
+             f"{base_oid}..{onto_oid}", "--", path],
             what="git log (deleting commit)",
         ).strip()
-        return out
+    try:
+        if needle:
+            out = _log(f"-S{needle}")
+            if out:
+                return out
+        out = _log("--diff-filter=D")
+        if out:
+            return out
+        return _log()
     except Exception:  # noqa: BLE001 - advisory attribution
         return ""
