@@ -277,3 +277,65 @@ def test_the_environment_is_pinned_and_scrubbed(
     assert ev.classification == CLEAN
     assert seen["env"]["LC_ALL"] == "C"
     assert "GIT_DIR" not in seen["env"]
+
+
+def test_rr18_02_a_failed_scratch_setup_leaves_no_directory(
+        tmp_path):
+    """RR18-02 (fails pre-fix): _Scratch's mkdtemp landed before
+    anything that can fail — a spent budget (git() spends BEFORE
+    running), a missing git binary, or a failed init left the
+    throwaway directory on disk, and the caller's finally never
+    saw an unbound scratch to close: every simulate call on an
+    exhausted budget leaked one more /tmp/capybase-lookahead-*
+    tree (AGENTS.md's /tmp-headroom failure mode). Any init
+    failure now removes the directory and re-raises."""
+    import glob
+    import shutil as _sh
+    from capybase.lookahead import Budget, BudgetExhausted, _Scratch
+    repo = tmp_path / "src"
+    repo.mkdir()
+    from tests.conftest import git
+    git(repo, "init", "-q", "-b", "main")
+    before = set(glob.glob("/tmp/capybase-lookahead-*"))
+    try:
+        _Scratch(repo, budget=Budget(0))     # spent at entry
+    except BudgetExhausted:
+        pass
+    else:
+        raise AssertionError("the spent budget did not raise")
+    leaked = set(glob.glob("/tmp/capybase-lookahead-*")) - before
+    assert not leaked                       # pre-fix: one tree
+    for d in leaked:
+        _sh.rmtree(d, ignore_errors=True)
+
+
+def test_rr18_03_user_and_system_git_config_never_leaks(tmp_path):
+    """RR18-03 (fails pre-fix): plumbing_env's contract ('context
+    FULLY determined by cwd and -c flags') was falsified by the
+    user's ~/.gitconfig — apply.whitespace = error (common in
+    strict-review setups) made git apply --check fail on trailing
+    whitespace, a phantom CONFLICT on patches clean elsewhere:
+    machine-dependent lookahead evidence. Global and system config
+    sources are now cut in the ONE source of truth (the escalation
+    snapshot and counterfactual probes share it); repo-local config
+    and .gitattributes still apply (the repo's content)."""
+    import subprocess
+    from capybase.lookahead import plumbing_env
+    strict_home = tmp_path / "home"
+    strict_home.mkdir()
+    (strict_home / ".gitconfig").write_text(
+        "[apply]\n\twhitespace = error\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "f.txt").write_text("old\n")
+    patch = ("diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n"
+             "@@ -1 +1 @@\n-old\n+new   \n").encode()
+    env = dict(plumbing_env())
+    env["HOME"] = str(strict_home)
+    r = subprocess.run(["git", "apply", "--check", "-"], cwd=repo,
+                       input=patch, capture_output=True, env=env)
+    assert r.returncode == 0, r.stderr   # pre-fix: 128 (phantom)
+    e = plumbing_env()
+    assert e["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert e["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert e["GIT_ATTR_NOSYSTEM"] == "1"

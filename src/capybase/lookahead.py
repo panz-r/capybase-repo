@@ -130,9 +130,24 @@ class _Scratch:
     def __init__(self, source_repo, budget: "Budget | None" = None):
         objects = _objects_dir(source_repo)
         self.path = tempfile.mkdtemp(prefix="capybase-lookahead-")
-        self._hooks = os.path.join(self.path, "hooks-disabled")
-        os.makedirs(self._hooks)   # empty: hooks can never run
-        self.git("init", "-q", budget=budget)
+        # RR18-02: mkdtemp lands BEFORE anything that can fail —
+        # a spent budget (git() spends before running), a missing
+        # git binary, or a failed init used to leave the directory
+        # on disk; every further simulate call on an exhausted
+        # budget leaked one more scratch tree (AGENTS.md's /tmp
+        # headroom failure mode). Any init failure removes the
+        # directory and re-raises — the caller's finally never saw
+        # an unbound scratch.
+        try:
+            self._hooks = os.path.join(self.path, "hooks-disabled")
+            os.makedirs(self._hooks)   # empty: hooks can never run
+            r = self.git("init", "-q", budget=budget)
+            if r.returncode != 0:
+                raise OSError(
+                    f"git init failed in the scratch: {r.stderr!r}")
+        except BaseException:
+            shutil.rmtree(self.path, ignore_errors=True)
+            raise
         info = os.path.join(self.path, ".git", "objects", "info")
         os.makedirs(info, exist_ok=True)
         with open(os.path.join(info, "alternates"), "w") as fh:
@@ -187,6 +202,19 @@ def plumbing_env() -> dict:
            if k not in _STRIPPED_ENV}
     env["LC_ALL"] = "C"
     env["LANG"] = "C"
+    # RR18-03: pin the CONFIG sources too — the docstring's
+    # contract ('context FULLY determined by cwd and -c flags')
+    # was falsified by the user's ~/.gitconfig: apply.whitespace =
+    # error (common in strict-review setups) flipped git apply
+    # --check to a phantom CONFLICT on patches that are clean
+    # elsewhere — machine-dependent lookahead evidence. Global and
+    # system config files are cut (GIT_CONFIG_GLOBAL overrides the
+    # whole ~/.gitconfig + XDG search path); repo-local config and
+    # .gitattributes still apply (they are the REPO'S content, not
+    # the machine's).
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_ATTR_NOSYSTEM"] = "1"
     return env
 
 
