@@ -219,3 +219,39 @@ def test_language_for_paths():
     assert language_for("x/Util.cpp") == "cpp"
     assert language_for("h.h") == "c"
     assert language_for("odd.zx") == "text"
+
+
+def test_rr16_59_lazy_tier2_jit_expands_on_the_read_path():
+    """RR16-59: build_repair_graph(max_tier=TIER_SYMBOLS) stashes the
+    include inputs pending — but files_including (the include tier's
+    READ path: attribution and cluster extraction both route through
+    it) never expanded them, so in lazy mode _included_by was
+    permanently empty and include-based causal attribution failed on
+    100% of lazy builds (probe pre-fix: files_including('core.h')
+    == set() with engine.h/main.cpp both including it). The query
+    JIT-expands now; and the walk is a true BFS (deque popleft) —
+    the old LIFO pop walked one deep chain first and the 64-node
+    bound could bite before depth-1 sibling includers were visited."""
+    from capybase.repair_graph import (
+        TIER_INCLUDES, TIER_SYMBOLS, build_repair_graph,
+    )
+
+    texts = {
+        "core.h": "int core(void);\n",
+        "engine.h": '#include "core.h"\nint engine(void);\n',
+        "main.cpp": '#include "engine.h"\nint main() { return core(); }\n',
+    }
+    g = build_repair_graph(candidate_texts=texts, target_texts={},
+                           edits=[], new_diagnostics=[],
+                           max_tier=TIER_SYMBOLS)
+    assert g._tier2_pending is not None      # genuinely lazy
+    # the victim: the read path JIT-expands and answers (pre-fix: [])
+    assert sorted(g.files_including("core.h")) == \
+        ["engine.h", "main.cpp"]
+    assert g.expanded_tier == TIER_INCLUDES
+    # BFS depth: max_depth=1 keeps the direct includer only
+    assert sorted(g.files_including("core.h", max_depth=1)) == \
+        ["engine.h"]
+    # idempotent on repeat
+    assert sorted(g.files_including("core.h")) == \
+        ["engine.h", "main.cpp"]

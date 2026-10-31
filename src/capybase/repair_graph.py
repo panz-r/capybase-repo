@@ -30,6 +30,7 @@ The draft's duckdb-0100 chain, as the graph sees it:
 
 from __future__ import annotations
 
+from collections import deque
 import difflib
 import re
 from dataclasses import dataclass, field
@@ -273,11 +274,21 @@ class RepairGraph:
         UP the include chain via the reverse map (who includes each
         includer). ``max_depth`` bounds the chain length (BFS depth);
         None walks the whole chain. Always node-bounded so a wide
-        include graph cannot become a repository crawl."""
+        include graph cannot become a repository crawl.
+
+        RR16-59: JIT-expands a pending Tier-2 — this query IS the
+        include tier's read path (attribution and cluster extraction
+        both route through it), and in lazy mode the reverse map was
+        permanently empty, so include-based causal attribution
+        failed on 100% of lazy builds. And the walk is a true BFS
+        (deque popleft): the old list.pop() LIFO walked one deep
+        chain first, and the 64-node bound could bite before the
+        depth-1 sibling includers were ever visited."""
+        self.ensure_include_tier()
         seen: set[str] = set()
-        frontier = [(path, 0)]
+        frontier = deque([(path, 0)])
         while frontier:
-            f, d = frontier.pop()
+            f, d = frontier.popleft()
             for up in self._included_by.get(f, ()):
                 if up in seen:
                     continue
