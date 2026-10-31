@@ -230,9 +230,12 @@ class ChoicePointStore:
         """Attach GENERATED alternatives to a reopened (explicit)
         point — the flow reopen_implicit exists for. Each
         (alternative, floor) pair is gated by the floor law:
-        meet-or-exceed attaches; below, or an unknown floor,
-        refuses. Returns (attached, refused) — refused carries the
-        reason per alternative; refusal is never silent."""
+        meet-or-exceed attaches; below, or an unknown floor against a
+        recorded floor, refuses. A point with NO floor recorded is
+        the law's vacuous case (alternative_meets_floor's own
+        precedence: nothing to gate) — an unknown alternative floor
+        attaches there. Returns (attached, refused) — refused carries
+        the reason per alternative; refusal is never silent."""
         if point.kind != EXPLICIT:
             raise ValueError(
                 "generated alternatives attach to reopened "
@@ -243,7 +246,7 @@ class ChoicePointStore:
         attached: list = []
         refused: list = []
         for alt, floor in generated:
-            if floor is None:
+            if floor is None and point.acceptance_floor is not None:
                 refused.append((alt, "unknown floor — cannot claim "
                                      "to meet the acceptance floor"))
                 continue

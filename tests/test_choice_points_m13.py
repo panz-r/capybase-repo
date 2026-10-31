@@ -231,3 +231,22 @@ def test_alternative_tiers_are_recorded():
         "C5", "p5", r, tree_oids={"pw": "t-pw", "wk": "t-wk"})
     assert p.acceptance_tier == "PASS"
     assert p.alternatives[0].acceptance_tier == "WORKING"
+
+
+def test_rr17_25_the_vacuous_floor_admits_an_unknown_alternative():
+    """RR17-25 (fails pre-fix): attach_alternatives's inline
+    unknown-floor refusal fired even on a point with NO floor
+    recorded — the exact case alternative_meets_floor's own
+    precedence declares vacuous (point floor None returns True
+    before the alternative's None is ever consulted). An unranked
+    candidate on an unfloored point now attaches; against a
+    RECORDED floor the unknown still refuses (the fail-closed law,
+    pinned above)."""
+    store = ChoicePointStore()
+    bare = store.expand_implicit(
+        "C9", "p", "t", acceptance_tier="D0", acceptance_floor=None)
+    reopened = store.reopen_implicit(bare)
+    attached, refused = store.attach_alternatives(
+        reopened, [("cand", None)])
+    assert attached == ["cand"] and refused == []   # pre-fix: refused
+    assert store.get(bare.key()).alternatives == ["cand"]
