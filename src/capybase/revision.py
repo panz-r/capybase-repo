@@ -86,7 +86,9 @@ def _signal_names(signal: str, symbol: str) -> bool:
     their bare segment too — error messages usually use one or the other)."""
     if not signal or not symbol:
         return False
-    bare = symbol.split("::")[-1]
+    # RR16-19: both qualifier families — '::' (Rust/C++) and '.'
+    # (Python/Go/TS) — app.models.User's bare segment is User.
+    bare = symbol.replace("::", ".").split(".")[-1]
     for tok, is_bare in ((symbol, False), (bare, True)):
         idx = signal.find(tok)
         while idx != -1:
@@ -94,13 +96,19 @@ def _signal_names(signal: str, symbol: str) -> bool:
             before_ok = not (before.isalnum() or before == "_")
             # A bare-segment match MUST NOT sit inside a QUALIFIED name:
             # "'Wrap::bar'" in a signal is about Wrap::bar, never about
-            # Baz::bar — a preceding "::" means the token belongs to a
-            # different qualified symbol.
-            if is_bare and before == ":":
+            # Baz::bar — a preceding qualifier separator means the token
+            # belongs to a different qualified symbol (RR16-19: '.' joins
+            # ':' — app.models.bar is not bar either).
+            if is_bare and before in (":", "."):
                 before_ok = False
             after = idx + len(tok)
+            # RR16-19: the TRAILING side too — a match followed by a
+            # qualifier continuation ('bar::Baz', 'bar.Baz') names a
+            # LONGER symbol, never the bare token alone.
+            after_char = signal[after] if after < len(signal) else ""
             after_ok = after >= len(signal) or not (
-                signal[after].isalnum() or signal[after] == "_")
+                after_char.isalnum()
+                or after_char in ("_", ":", "."))
             if before_ok and after_ok:
                 return True
             idx = signal.find(tok, idx + 1)
@@ -191,5 +199,11 @@ def claims_for_strategy(strategy: RepairStrategy,
                 if (cv.claim.predicate == ev.get("predicate")
                         and cv.claim.subject.symbol == ev.get("subject")
                         and cv.claim.obj.symbol == ev.get("object")):
-                    idents.append(cv.identity)
+                    # RR16-19 leg 3: order-preserving dedupe — the same
+                    # claim matches once per referencing ENTRY (a claim
+                    # present in both supporting_evidence and unresolveds
+                    # appended twice, duplicating successor_reentry and
+                    # re-applying the same mutation).
+                    if cv.identity not in idents:
+                        idents.append(cv.identity)
     return idents
