@@ -267,13 +267,16 @@ def _coverage_against(block_lines: list[str], result_lines: list[str]) -> float:
     if not block_lines:
         return 0.0
     matcher = line_matcher(block_lines, result_lines)
-    # RR16-15: the LARGEST contiguous matching run, not the sum —
-    # scattered 1-2 line boilerplate matches across a long file summed
-    # past the resurrection threshold without the block ever appearing
-    # whole (probe: a 6-line block's braces/imports scattered through a
-    # 100-line result scored 1.0).
-    matched = max((m.size for m in matcher.get_matching_blocks()),
-                  default=0)
+    # RR16-15 DISPOSITION (reverted after the gate): the SUM semantics
+    # is the metric's deliberate design — WOVEN resurrection (the
+    # clickhouse-0013 shape, a corpus-calibrated pin: the rewrite
+    # interleaves the deleted block's lines among new content) is
+    # detected precisely BY the sum; the largest-contiguous-run form
+    # made every interleaved resurrection invisible and broke the
+    # deletion-respect prune arm. Precision downstream comes from the
+    # audit path's convergent-add filter and the prune arm's exact
+    # find_block_run gating, not from this metric.
+    matched = sum(m.size for m in matcher.get_matching_blocks())
     return matched / len(block_lines)
 
 

@@ -460,20 +460,26 @@ def test_whole_file_portfolio_reads_the_era_vote(monkeypatch):
     assert out2 is not None and out2[1]["side"] == "replayed"
 
 
-def test_rr16_15_coverage_demands_contiguity():
-    """RR16-15 leg 1: _coverage_against SUMMED matching blocks — a
-    deleted block's braces/imports/blank lines scattered one-or-two at
-    a time across a long result summed past the resurrection threshold
-    (probe pre-fix: 1.0) without the block ever appearing whole. The
-    LARGEST contiguous run carries the coverage now."""
+def test_rr16_15_coverage_sum_semantics_frozen():
+    """RR16-15 leg 1 DISPOSITION: the sum-based coverage is the
+    metric's DELIBERATE design — woven resurrection (clickhouse-0013,
+    a corpus-calibrated pin: the deleted block's lines interleaved
+    among new content) is detected precisely BY the sum, and the
+    deletion-respect prune arm's multiset removal depends on the
+    finding firing. A largest-contiguous-run metric was adopted for
+    this finding and REVERTED the same round: it made every interleaved
+    resurrection invisible (the woven prune pin went red). Precision
+    lives downstream (the audit path's convergent-add filter; the prune
+    arm's exact find_block_run gating). The sum law is frozen here."""
     from capybase.merge_intent import _coverage_against
 
     block = ["}", "import a", "", "let x = 1;", "import b", "}"]
     scattered = (["}", "import a"] + ["filler"] * 50
                  + ["", "let x = 1;"] + ["f"] * 50 + ["import b", "}"])
-    assert _coverage_against(block, scattered) <= 0.34
-    # the block whole, anywhere in the result: full coverage
+    # the scattered presence IS the woven-resurrection signal: sum = 1.0
+    assert _coverage_against(block, scattered) == 1.0
     assert _coverage_against(block, ["head"] + list(block) + ["tail"]) == 1.0
+    assert _coverage_against(block, ["unrelated"] * 20) == 0.0
 
 
 def test_rr16_15_stale_lines_keep_token_boundaries():
