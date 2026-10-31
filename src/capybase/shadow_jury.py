@@ -529,7 +529,24 @@ class DeterministicChair:
         # as "≥2 independent contradiction judgments", violating
         # Invariant 4 (a single juror vote never reopens executable
         # code).
-        if not p_verdict or p_verdict.verdict != "CONTRADICTED":
+        # RR16-51: the second judgment is a CORROBORATION, not a
+        # second CONTRADICTED — the provenance juror's prompt schema
+        # (SUPPORTED | UNGROUNDED_NEW_CLAIM | UNVERIFIABLE_INHERITED_
+        # CLAIM | NON_CHECKABLE) has no CONTRADICTED to emit, so the
+        # RR15-04 equality demand made quorum unreachable for EVERY
+        # on-schema verdict and code_reopen was dead code (the whole
+        # mechanism downgraded to comment_counterexample). The
+        # corroboration that reopens: the provenance juror actively
+        # DECLINED to validate the claim (UNGROUNDED — the code does
+        # not ground it, exactly what a real contradiction looks
+        # like from the grounding side; UNVERIFIABLE — the code
+        # cannot establish it, the honest answer when the code
+        # VIOLATES it). RR15-04's Invariant-4 refusals stand: a
+        # verdict that validates the claim (SUPPORTED — the split
+        # 1-1), no signal at all (NON_CHECKABLE), or a missing
+        # verdict never reopens code.
+        if not p_verdict or p_verdict.verdict in (
+                "SUPPORTED", "NON_CHECKABLE"):
             return False
         return True
 

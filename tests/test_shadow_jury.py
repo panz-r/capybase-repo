@@ -350,3 +350,45 @@ def test_rr15_04_quorum_requires_both_jurors():
     assert chair._evidence_quorum(
         c, JurorVerdict(claim_id="c1", verdict="CONTRADICTED",
                         evidence_ids=["CODE:x"])) is True
+
+
+def test_rr16_51_quorum_is_corroboration_not_a_second_contradiction():
+    """RR16-51: RR15-04's quorum tightening demanded the PROVENANCE
+    juror also emit CONTRADICTED — but that juror's prompt schema
+    (SUPPORTED | UNGROUNDED_NEW_CLAIM | UNVERIFIABLE_INHERITED_CLAIM
+    | NON_CHECKABLE) has no CONTRADICTED to emit, so quorum was
+    False for EVERY on-schema verdict and code_reopen was DEAD CODE
+    (every genuine contract contradiction downgraded to
+    comment_counterexample; probe pre-fix: all five shapes False).
+    The second judgment is a CORROBORATION: the provenance juror
+    actively declining to validate (UNGROUNDED — the code does not
+    ground it; UNVERIFIABLE — the code cannot establish it, the
+    honest answer when the code VIOLATES it) reopens; the
+    Invariant-4 refusals stand — SUPPORTED (the split 1-1),
+    NON_CHECKABLE (no signal), a missing verdict, and a
+    contradiction without executable evidence never do."""
+    from capybase.shadow_jury import DeterministicChair, JurorVerdict
+
+    chair = DeterministicChair()
+
+    def v(juror, verdict, ev=()):
+        return JurorVerdict(claim_id="K1", verdict=verdict,
+                            subtype="", evidence_ids=list(ev),
+                            juror=juror)
+
+    c = v("contradiction", "CONTRADICTED", ["CODE:foo.py:L10"])
+    # the corroborating shapes (False pre-fix — the deadlock)
+    assert chair._evidence_quorum(
+        c, v("provenance", "UNVERIFIABLE_INHERITED_CLAIM"))
+    assert chair._evidence_quorum(
+        c, v("provenance", "UNGROUNDED_NEW_CLAIM"))
+    # the Invariant-4 refusals (green both sides — RR15-04's law)
+    assert not chair._evidence_quorum(
+        c, v("provenance", "SUPPORTED"))
+    assert not chair._evidence_quorum(
+        c, v("provenance", "NON_CHECKABLE"))
+    assert not chair._evidence_quorum(c, None)
+    # no executable evidence: no reopen whatever the provenance says
+    assert not chair._evidence_quorum(
+        v("contradiction", "CONTRADICTED", ["SRC:doc.md"]),
+        v("provenance", "UNGROUNDED_NEW_CLAIM"))
