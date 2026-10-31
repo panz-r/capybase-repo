@@ -187,10 +187,17 @@ def train_snapshot(roots) -> "tuple[dict, dict]":
     ds = fold_routing_dataset(list(roots))
     labels = fold_contributions(list(roots))
     merged = merge_labeled(ds["rows"], labels["rows"])
+    # RR18-59 followup: the (session_id, seq) join now actually
+    # matches (the routing fold's old ""-keyed rows never joined
+    # the envelope-keyed labels), so attempts WITHOUT a final
+    # result join carrying contribution="unknown" — the LABELS
+    # fold's explicit no-attribution placeholder, not a label.
+    # The audit counts REAL labels only.
+    from capybase.contribution_labels import UNKNOWN as _UNK
     return learn(merged), {
         "rows": len(merged),
         "labeled": sum(1 for r in merged
-                       if "contribution" in r),
+                       if r.get("contribution") not in (None, _UNK)),
         "sessions": ds["sessions"],
         # NAMED, never summed: both folds scan the SAME
         # journals and each counts unreadable LINES — a sum
