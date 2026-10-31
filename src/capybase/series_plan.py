@@ -583,7 +583,17 @@ def build_downstream_map(plan: SeriesPlan, i: int) -> DownstreamMap:
             for n in sorted(syms_obl[f_obl]):
                 if len(n) < 2:
                     continue
-                pat = re.compile(rf"\b{re.escape(n)}\b")
+                # RR18-53: lookaround boundaries — \b demands a word
+                # char adjacency, so a punctuation-TERMINATED symbol
+                # (C++ free-function operator overloads: operator*,
+                # operator[], operator==) followed by '(' or ';' in
+                # real code NEVER matched (probe: m.operator*(m) was
+                # invisible — the operator read NO_KNOWN_DOWNSTREAM
+                # while a later commit called it). The lookarounds
+                # keep the identifier guards (MyTensor/xoperator
+                # never match) and admit the punctuation tails.
+                pat = re.compile(
+                    rf"(?<!\w){re.escape(n)}(?!\w)")
                 for f_j, text in sorted(cj.texts.items()):
                     if f_j == f_obl:
                         continue

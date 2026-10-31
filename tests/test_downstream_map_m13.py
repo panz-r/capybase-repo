@@ -226,3 +226,34 @@ def test_the_position_outside_the_series_is_refused(tmp_path):
         except ValueError:
             continue
         raise AssertionError(f"position {bad} accepted")
+
+
+def test_rr18_53_operator_symbols_mention_downstream(tmp_path):
+    """RR18-53 (fails pre-fix): the mention regex used \\b on both
+    ends — a punctuation-TERMINATED symbol (C++ free-function
+    operator overloads: operator*, operator[], operator== — real
+    shapes the structural adapter enumerates) followed by '(' or
+    ';' in actual code never matched: probe pre-fix end-to-end,
+    C1 added 'operator*' to linalg.h (verified in added_symbols),
+    C2's main.cpp called m.operator*(m), and the map reported
+    NO_KNOWN_DOWNSTREAM with ZERO touches — a later commit's live
+    dependency invisible, the planner free to reorder/squash the
+    operator's introducing commit."""
+    repo, base, commit = _repo(tmp_path, "rr18-53-")
+    commit("C1 add operator*", {
+        "linalg.h": ("#pragma once\n"
+                     "struct Matrix { int d[4]; };\n"
+                     "Matrix operator*(const Matrix& a, "
+                     "const Matrix& b);\n")})
+    commit("C2 use operator*", {
+        "main.cpp": ('#include "linalg.h"\n'
+                     "Matrix exp(Matrix& m) { "
+                     "return m.operator*(m); }\n")})
+    plan = build_series_plan(repo, base, "HEAD")
+    assert "operator*" in plan.commits[0].added_symbols["linalg.h"]
+    m0 = build_downstream_map(plan, 0)
+    r = symbol_region("linalg.h", "operator*")
+    assert m0.sensitivity(r) == SENSITIVE
+    mentions = [t for t in m0.touches[r] if t.kind == "mention"]
+    assert mentions and mentions[0].evidence == \
+        "mention:operator* in main.cpp"
