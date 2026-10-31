@@ -762,3 +762,36 @@ def test_rr3_09_mid_line_span_not_aligned():
     # mid-line: no alignment — the line's own prefix survives and the
     # replace lands where the span was
     assert out == "x =   calc(2) + 2\n", repr(out)
+
+
+def test_rr17_42_edit_spans_are_ordered_and_boundary_inserts_link():
+    """RR17-42 DISPOSITIONED UNREACHABLE (REPORT-5, MEDIUM): the
+    report premises an insertion edit carrying the empty span
+    (line, line-1) — inverting the overlap arithmetic — but the sole
+    CandidateEdit producer (edits_from_diffs) builds
+    (j1+1, max(j1+1, j2)): ordered by construction (a pure insertion
+    yields the one-line span (k, k), never (k, k-1)), and the
+    blueprint's min/max is a no-op on every reachable input. The
+    boundary case the report blames (a decorator inserted
+    immediately before def render() 'severs attribution') links on
+    the real flow: the structural extractor includes the decorator
+    line in the entity's span, so the line-overlap test fires."""
+    from capybase.repair_graph import (build_repair_graph,
+                                       edits_from_diffs,
+                                       EDGE_MODIFIED_BY)
+    t = "def render():\n    return 1\n\ndef other():\n    return 2\n"
+    c = "@decorator\ndef render():\n    return 1\n\ndef other():\n    return 2\n"
+    edits = edits_from_diffs({"a.py": t}, {"a.py": c})
+    assert [(e.span[0] <= e.span[1]) for e in edits] == [True]
+    assert edits[0].span == (1, 1)          # ordered, never (1, 0)
+    g = build_repair_graph(candidate_texts={"a.py": c},
+                           target_texts={"a.py": t}, edits=edits)
+    mod = [(e.src.key, e.dst.key)
+           for e in g.edges_of(EDGE_MODIFIED_BY)]
+    assert ("a.py:1-1", "render") in mod    # the boundary insert links
+
+    # an interior pure insertion (between entities) is ordered too
+    t2 = "def a():\n    return 1\n\ndef b():\n    return 2\n"
+    c2 = "def a():\n    return 1\n\nimport os\n\ndef b():\n    return 2\n"
+    e2 = edits_from_diffs({"a.py": t2}, {"a.py": c2})
+    assert e2 and all(e.span[0] <= e.span[1] for e in e2)
