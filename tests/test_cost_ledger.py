@@ -420,3 +420,45 @@ def test_rr17_28_alias_spellings_are_one_session(tmp_path):
                       tmp / "./sub/../sub"])
     assert out["overall"]["records"] == 1        # pre-fix: 3
     assert out["overall"]["wall_ms"] == 10       # pre-fix: 30
+
+
+def test_rr18_52_unlabeled_sessions_count_individually(tmp_path):
+    """RR18-52 (fails pre-fix): fold_costs keyed unlabeled
+    cost_recorded events under "" — N distinct session
+    directories with hand-written journals (no top-level
+    session_id; the harness/legacy shape — capybase's own
+    journal.emit always stamps it) collapsed into ONE session and
+    the overall count read 1 for N (probe pre-fix: 3 dirs ->
+    sessions=1, key '')."""
+    import json
+
+    from capybase.cost_ledger import fold_costs
+
+    for name in ("session_01", "session_02", "session_03"):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "journal.jsonl").write_text(json.dumps({
+            "event_type": "cost_recorded",
+            "payload": {"mechanism": "llm", "wall_ms": 10,
+                        "process_launches": 1, "model_calls": 1,
+                        "tokens": 5, "bytes_scanned": 0,
+                        "files_inspected": 0},
+        }) + "\n")
+    rep = fold_costs([tmp_path])
+    assert rep["overall"]["sessions"] == 3
+    assert set(rep["sessions"]) == {"session_01", "session_02",
+                                    "session_03"}
+    # an EXPLICIT session_id still wins over the directory name
+    d = tmp_path / "session_04"
+    d.mkdir()
+    (d / "journal.jsonl").write_text(json.dumps({
+        "event_type": "cost_recorded", "session_id": "explicit-s",
+        "payload": {"mechanism": "llm", "wall_ms": 1,
+                    "process_launches": 0, "model_calls": 0,
+                    "tokens": 0, "bytes_scanned": 0,
+                    "files_inspected": 0},
+    }) + "\n")
+    rep2 = fold_costs([tmp_path])
+    assert rep2["overall"]["sessions"] == 4
+    assert "explicit-s" in rep2["sessions"]
+    assert "session_04" not in rep2["sessions"]

@@ -317,8 +317,14 @@ def fold_costs(roots) -> dict:
                 if record is None:
                     unreadable += 1
                     continue
+                # RR18-52: an event without a top-level session_id
+                # (hand-written harness journals, legacy tooling)
+                # fell back to "" — every such session collapsed
+                # into ONE key and the overall session count read
+                # 1 for N sessions. The session DIRECTORY is the
+                # natural identity: one journal is one session.
                 row = sessions.setdefault(
-                    str(ev.get("session_id") or ""),
+                    str(ev.get("session_id") or session_dir.name),
                     {"wall_ms": 0, "process_launches": 0,
                      "model_calls": 0, "tokens": 0,
                      "bytes_scanned": 0,
