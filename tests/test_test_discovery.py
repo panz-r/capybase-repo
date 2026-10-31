@@ -312,3 +312,47 @@ def test_rr16_37_no_candidate_means_absence_unknown_not_absent(tmp_path):
     inv3 = discover_tests(gb, source_oid=src, replay_oid=src,
                           target_oid=tgt, candidate_oid=tgt)
     assert inv3.transplant_signals() == []
+
+
+def test_rr18_32_contested_target_deletion_transplants(repo):
+    """RR18-32 (fails pre-fix): T deleted the test file AND R
+    modified the test — a modify/delete CONFLICT. The old filter
+    suppressed every TARGET_DELETED unconditionally, so the
+    replayed branch's modified capturing test (the doctrine's own
+    named shape: 'the replayed commit's own capturing test,
+    deleted by the target') never reached SA5's transplantation —
+    probe pre-fix through the real discover_tests:
+    transplant_signals() == [] with the token-expiry test gone."""
+    import subprocess
+    from pathlib import Path
+    r = repo["repo"]
+    # R modifies test_r_captures.py (its capturing test), T deletes it
+    git(r, "checkout", "-q", "feat")
+    (r / "tests/test_r_captures.py").write_text(
+        "def t(): assert x == 42\n")
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "R modifies its capturing test")
+    replay2 = _oid(r, "HEAD")
+    # candidate: merged onto T's tree — the file is absent (T won
+    # the file-level merge)
+    inv = discover_tests(
+        repo["git"], source_oid=repo["source"], replay_oid=replay2,
+        target_oid=repo["target"], candidate_oid=repo["target"])
+    assert inv.classification("tests/test_r_captures.py") is \
+        TestProvenance.TARGET_DELETED  # classification unchanged
+    # the CONTESTED deletion signals; the CLEAN deletions stay
+    # suppressed (R deleted test_t_captures — its own intent)
+    signals = inv.transplant_signals()
+    assert "tests/test_r_captures.py" in signals
+    assert "tests/test_t_captures.py" not in signals
+
+
+def test_rr18_32_clean_target_deletion_stays_suppressed(repo):
+    """The control: T deletes a test R never touched (r == s) — a
+    CLEAN deliberate deletion; no transplant signal fires (the
+    existing fixture shape, now pinned at the signal level)."""
+    inv = discover_tests(
+        repo["git"], source_oid=repo["source"],
+        replay_oid=repo["replay"], target_oid=repo["target"],
+        candidate_oid=repo["target"])
+    assert "tests/test_r_captures.py" not in inv.transplant_signals()

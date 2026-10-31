@@ -175,6 +175,19 @@ class TestInventory:
         the absence is that branch's intent, information but
         never a transplant candidate.
 
+        RR18-32: the TARGET_DELETED suppression holds only for a
+        CLEAN deletion — one R carried forward UNCHANGED. When R
+        MODIFIED the test (replay_sha != source_sha) the deletion
+        is CONTESTED (a modify/delete conflict): R's modification
+        is capturing-test payload — exactly the doctrine's shape
+        ("the replayed commit's own capturing test, deleted by the
+        target") — and suppressing it dropped the replayed
+        branch's newest tests from SA5 whenever upstream happened
+        to delete the file. REPLAY_DELETED and BOTH_DELETED stay
+        suppressed unconditionally: R's own deletion of its test
+        is the replay payload's intent, uncontested by anything T
+        did to a file R chose to drop.
+
         RR16-37: an EMPTY candidate_presence means NO candidate was
         consulted — absence is UNKNOWN, and unknown is not
         absent. Emitting signals then (every entry maps False in
@@ -183,11 +196,19 @@ class TestInventory:
         the repository."""
         if not self.candidate_presence:
             return []
-        return sorted(
-            p for p in self.select()
-            if not self.candidate_presence.get(p)
-            and self.entries[p].provenance
-            not in self._DELIBERATE_DELETIONS)
+        out: list[str] = []
+        for p in self.select():
+            if self.candidate_presence.get(p):
+                continue
+            prov = self.entries[p].provenance
+            if prov in self._DELIBERATE_DELETIONS:
+                if (prov is TestProvenance.TARGET_DELETED
+                        and self.entries[p].replay_sha
+                        != self.entries[p].source_sha):
+                    out.append(p)  # contested: R modified, T deleted
+                continue
+            out.append(p)
+        return sorted(out)
 
     def to_dict(self) -> dict:
         return {
