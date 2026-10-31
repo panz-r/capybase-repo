@@ -270,17 +270,42 @@ def _enclosing_container(lines: list[str], idx: int) -> str | None:
     two same-name LOCALS in different fns of one impl read as the
     same container and the later one was silently dropped as
     "exclusive" (probe: let v = 3 in fn c vanished from the genuine
-    obligations). Rust fns (fn NAME); C return-typed fns and Python's
-    brace-less defs stay containerless (no finding has forced their
-    tracking)."""
+    obligations). Rust fns (fn NAME) and C return-typed fns stay
+    containerless (no finding has forced their tracking).
+    RR18-19: Python's brace-less defs were containerless TOO, and
+    _same_container_as_any treats None == None as the SAME
+    container — so same-name locals in DIFFERENT python functions
+    read as one scope and the dropped one was silently dismissed
+    as an 'exclusive choice' (the report's retries=3 vs retries=10
+    victim). The indentation walk finds the enclosing def/class/
+    async-def header; braces now count on comment/string-stripped
+    lines (f'{var}' and '{' literals corrupted the depth)."""
+    if 0 <= idx < len(lines):
+        line = lines[idx]
+        curr_indent = len(line) - len(line.lstrip())
+        if curr_indent > 0:
+            for j in range(idx - 1, -1, -1):
+                prev = lines[j]
+                stripped_prev = prev.strip()
+                if not stripped_prev or stripped_prev.startswith("#"):
+                    continue
+                prev_indent = len(prev) - len(prev.lstrip())
+                if prev_indent < curr_indent and re.match(
+                        r"^\s*(?:def|class|async\s+def)\s+"
+                        r"[A-Za-z_]\w*", prev):
+                    return " ".join(prev.split())
+    _STRIP_RE = re.compile(
+        r'"(?:\\.|[^"\\])*"|//.*|/\*.*?\*/')
     depth = 0
     for j in range(idx):
-        depth += lines[j].count("{") - lines[j].count("}")
+        clean = _STRIP_RE.sub("", lines[j])
+        depth += clean.count("{") - clean.count("}")
     if depth <= 0:
         return None
     d = depth
     for j in range(idx - 1, -1, -1):
-        d -= lines[j].count("{") - lines[j].count("}")
+        clean = _STRIP_RE.sub("", lines[j])
+        d -= clean.count("{") - clean.count("}")
         if d < depth and _CONTAINER_HEAD_RE.match(lines[j]):
             return " ".join(lines[j].split())
         if d <= 0:

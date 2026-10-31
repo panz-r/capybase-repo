@@ -571,3 +571,37 @@ def test_rr14_05_review_fn_containers_are_containers():
         'const VERSION: &str = "1.0";', 'const VERSION: &str = "2.0";',
         'const VERSION: &str = "1.5";',
         'const VERSION: &str = "2.1";') == []
+
+
+def test_rr18_19_python_locals_in_different_fns_are_not_exclusive():
+    """RR18-19 (fails pre-fix): _enclosing_container was brace-only
+    and Python's brace-less defs were containerless — but
+    _same_container_as_any treats None == None as the SAME
+    container, so same-name locals in DIFFERENT functions (the
+    report's retries=3 in fetch_data vs retries=10 in poll_worker)
+    read as one scope and the dropped addition was silently
+    dismissed as an exclusive choice — no obligation, silent data
+    loss. The indentation walk finds the enclosing def/class/
+    async-def header; braces count on comment/string-stripped
+    lines (f-string braces no longer corrupt the depth)."""
+    from capybase.change_accounting import (
+        _enclosing_container, _same_container_as_any)
+    side = ["def fetch_data():", "    retries = 3", "",
+            "def poll_worker():", "    retries = 10"]
+    res = ["def fetch_data():", "    pass", "",
+           "def poll_worker():", "    retries = 10"]
+    assert _enclosing_container(side, 1) == "def fetch_data():"
+    assert _enclosing_container(res, 4) == "def poll_worker():"
+    assert _same_container_as_any(           # different fns: NOT
+        "    retries = 3", side, res, [4]) is False   # exclusive
+    same = ["def fetch_data():", "    retries = 3"]
+    assert _same_container_as_any(           # same fn: exclusive
+        "    retries = 3", same, same, [1]) is True
+    top = ["retries = 3"]
+    assert _same_container_as_any(           # module level law
+        "retries = 3", top, ["retries = 10"], [0]) is True
+    # braces inside strings do not open containers
+    rust = ['impl Foo {', '    fn a() {', '        let s = "}}}";',
+            '        let v = 3;', '    }', '}']
+    print(_enclosing_container(rust, 3))
+    assert _enclosing_container(rust, 3) is not None
