@@ -172,6 +172,24 @@ def _patch_added_text(patch: bytes) -> str:
     return "\n".join(out)
 
 
+#: RR17-09: the suffix class whose `key =` / `key:` lines are CONFIG
+#: keys, not local variables.
+_CONFIG_SUFFIXES = (".toml", ".yaml", ".yml", ".json", ".ini", ".cfg")
+
+
+def _patch_is_config(patch: bytes) -> bool:
+    """The patch's destination file is a config file (by its diff
+    header path) — the only shape whose assignments are keys."""
+    if not patch:
+        return False
+    text = patch.decode("utf-8", errors="replace")
+    m = re.search(r"^diff --git a/.+ b/(.+)$", text, re.M) or \
+        re.search(r"^\+\+\+ b/(.+)$", text, re.M)
+    if not m:
+        return False
+    return m.group(1).strip().lower().endswith(_CONFIG_SUFFIXES)
+
+
 def _references_in_added(added: str, defined: set[str]) -> set[str]:
     """Names from ``defined`` that appear as references in the added lines.
 
@@ -284,8 +302,16 @@ def extract_future_obligations(
         if not added:
             continue
         subject = commit.subject
-        # Symbol survival: the future commit references a name we define.
-        for sym in sorted(_references_in_added(added, defined)):
+        # RR17-09: the import set is computed ONCE — an imported
+        # symbol is one dependency, not two (the old shape emitted
+        # BOTH an `import` and a `symbol_survival` obligation for
+        # the same name, and each pair burned two of the eight
+        # _MAX_OBLIGATIONS prompt slots).
+        imported_syms = _imports_from_added(added, defined)
+        # Symbol survival: the future commit references a name we
+        # define (an import IS that reference — not a second one).
+        for sym in sorted(
+                _references_in_added(added, defined) - imported_syms):
             key = ("symbol_survival", sym)
             if key in seen:
                 continue
@@ -295,7 +321,7 @@ def extract_future_obligations(
                 commit_subject=subject, required=True,
             ))
         # Imports: the future commit imports a name we define.
-        for sym in sorted(_imports_from_added(added, defined)):
+        for sym in sorted(imported_syms):
             key = ("import", sym)
             if key in seen:
                 continue
@@ -305,15 +331,21 @@ def extract_future_obligations(
                 commit_subject=subject, required=True,
             ))
         # Key edits: the future commit edits a config key (advisory).
-        for key_name in sorted(_keys_in_added(added)):
-            ko = ("key_edit", key_name)
-            if ko in seen:
-                continue
-            seen.add(ko)
-            obligations.append(FutureObligation(
-                kind="key_edit", key=key_name,
-                commit_subject=subject, required=False,
-            ))
+        # RR17-09: EARNED by the file — `ident =` / `ident:` matches
+        # ordinary local assignments in code files (i = 0, let mut x),
+        # and a code patch's locals flooded the advisory key-edit
+        # list, starving the eight-slot budget the required
+        # obligations live in. Only CONFIG-file patches contribute.
+        if _patch_is_config(patch):
+            for key_name in sorted(_keys_in_added(added)):
+                ko = ("key_edit", key_name)
+                if ko in seen:
+                    continue
+                seen.add(ko)
+                obligations.append(FutureObligation(
+                    kind="key_edit", key=key_name,
+                    commit_subject=subject, required=False,
+                ))
     return FutureObligations(obligations=obligations[:_MAX_OBLIGATIONS])
 
 

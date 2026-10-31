@@ -89,7 +89,11 @@ def test_key_edit_obligation_is_advisory_not_required():
     """A future commit editing a config key → advisory key_edit (not required)."""
     resolved = "strict_mode = false\n"
     fut = _commit("f1", "toggle strict")
-    patch = _patch("strict_mode = true\n")
+    # RR17-09: key edits are earned by the FILE class — the fixture
+    # header names a config file (the old .py header predates the
+    # file-class law)
+    patch = _patch("strict_mode = true\n").replace(
+        b"cfg.py", b"settings.toml")
     obls = extract_future_obligations(
         resolved_text=resolved, future_commits=[fut], patches={"f1": patch},
     )
@@ -277,3 +281,43 @@ def test_rr_f40_whole_file_unit_keeps_the_union():
     obls = _rr_f40_orch()._compute_future_obligations(unit)
     syms = {o.symbol for o in obls.obligations if o.kind == "symbol_survival"}
     assert "process_order" in syms and "helper" in syms
+
+
+def test_rr17_09_one_dependency_one_obligation_and_keys_need_configs():
+    """RR17-09: two budget diseases in the eight-slot obligation cap.
+    (1) An imported symbol emitted BOTH an import and a
+    symbol_survival obligation — one dependency, two slots (probe
+    pre-fix: process_data appeared twice). The reference set drops
+    the imports. (2) _KEY_RE matches every local assignment —
+    `i = 0` / `total = fn()` in a CODE patch flooded the advisory
+    key-edit list; keys are EARNED by the file class now (the diff
+    header's destination path must be a config suffix)."""
+    from types import SimpleNamespace as NS
+    from capybase.future_obligations import extract_future_obligations
+
+    resolved = "def process_data(x):\n    return x\n"
+    code_patch = (
+        "diff --git a/caller.py b/caller.py\n"
+        "--- a/caller.py\n+++ b/caller.py\n"
+        "@@ -1,2 +1,4 @@\n"
+        "+from lib import process_data\n"
+        "+i = 0\n"
+        "+total = process_data(i)\n").encode()
+    obls = extract_future_obligations(
+        resolved_text=resolved,
+        future_commits=[NS(oid="c1", subject="use it")],
+        patches={"c1": code_patch})
+    got = [(o.kind, o.symbol or o.key) for o in obls.obligations]
+    # ONE obligation for the one dependency; NO key edits from code
+    assert got == [("import", "process_data")]     # pre-fix: 4 rows
+    # the config shape still yields its key
+    cfg = (
+        "diff --git a/conf.toml b/conf.toml\n"
+        "--- a/conf.toml\n+++ b/conf.toml\n"
+        "@@ -1 +1,2 @@\n+max_retries = 3\n").encode()
+    obls2 = extract_future_obligations(
+        resolved_text="def f():\n    pass\n",
+        future_commits=[NS(oid="c2", subject="tune")],
+        patches={"c2": cfg})
+    got2 = [(o.kind, o.symbol or o.key) for o in obls2.obligations]
+    assert got2 == [("key_edit", "max_retries")]
