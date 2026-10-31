@@ -187,7 +187,7 @@ def merge_file_diff3_with_skeleton(
                 "utf-8", "surrogateescape")
             if proc.returncode < 0 or proc.returncode > 127:
                 return None
-            return _parse_diff3(stdout_text), proc.stdout
+            return _parse_diff3(stdout_text), stdout_text
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
             UnicodeError):
         return None
