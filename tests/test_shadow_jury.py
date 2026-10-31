@@ -37,22 +37,25 @@ def test_parse_juror_verdict_valid():
 
 
 def test_parse_juror_verdict_invalid_verdict_falls_back():
-    """An invalid verdict string maps to NON_CHECKABLE (safest abstention)."""
+    """An invalid verdict string is a MISSING verdict (RR17-60): the
+    old NON_CHECKABLE rewrite was laundering — the matrix treats
+    NON_CHECKABLE as an AFFIRMATIVE verdict (synthesized origins
+    route to accept), so a garbled schema became an acceptance
+    while 'the safest abstention' was claimed. None routes through
+    RR15-03's fail-closed abstain."""
     raw = json.dumps({"claim_id": "LC1.1", "verdict": "MAYBE_WRONG"})
     v = parse_juror_verdict(raw, "contradiction")
-    assert v.verdict == "NON_CHECKABLE"
+    assert v is None
 
 
 def test_parse_juror_verdict_garbage_falls_back_safely():
-    """Garbage input → a safe NON_CHECKABLE verdict (not None, not a wrong action).
-
-    The lenient parser salvages an empty dict from garbage; parse_juror_verdict
-    maps the missing verdict to NON_CHECKABLE (the safest abstention). This is
-    the graceful-degrade contract — a malformed response never produces a wrong
-    action, just an abstention."""
+    """Garbage input → None (RR17-60): the lenient parser salvages
+    an empty dict, the verdict key is missing, and a missing
+    verdict is None — RR15-03's fail-closed abstain. The
+    graceful-degrade contract: a malformed response never produces
+    a wrong action."""
     v = parse_juror_verdict("this is not json at all", "contradiction")
-    assert v is not None
-    assert v.verdict == "NON_CHECKABLE"
+    assert v is None
 
 
 def test_parse_juror_verdict_normalizes_bracketed_evidence_ids():
@@ -431,3 +434,33 @@ def test_rr16_56_the_evidence_permutation_is_claim_keyed():
     orders = {tuple(order(build_provenance_prompt(pkt(f"K{i}"))))
               for i in range(4)}
     assert len(orders) > 1, "every claim permutes identically — §6 dead"
+
+
+def test_rr17_60_a_garbled_verdict_abstains_never_accepts():
+    """RR17-60 (fails pre-fix): a parseable dict with a verdict
+    outside VERDICTS was rewritten to NON_CHECKABLE — which the
+    routing matrix treats as AFFIRMATIVE for synthesized origins
+    ('NON_CHECKABLE synthesized → accept') — while the enforcement
+    gate assumes the parser normalizes and never fires. A garbled
+    schema is a MISSING verdict: None → RR15-03's fail-closed
+    abstain. A model-legitimate NON_CHECKABLE (in VERDICTS) keeps
+    its designed matrix routing."""
+    chair = DeterministicChair(shadow_mode=False)
+    claim = Claim(claim_id="C1", lineage_id="LC1", text="x",
+                  origin="synthesized",
+                  kind="implementation_description")
+    packet = build_evidence_packet(claim, "fn f() { 1 }", [],
+                                   lang="rust")
+    # garbled verdict string: parse -> None -> the chair abstains
+    garbled = parse_juror_verdict(
+        json.dumps({"verdict": "looks fine"}), "contradiction")
+    assert garbled is None
+    d = chair.route(claim, garbled, None, packet)
+    assert d.route == "abstain"              # pre-fix: the rewrite
+    assert "model failure" in d.reason       # fed the matrix accept
+    # a legitimate NON_CHECKABLE still parses and rides the matrix
+    honest = parse_juror_verdict(
+        json.dumps({"verdict": "NON_CHECKABLE"}), "contradiction")
+    assert honest is not None and honest.verdict == "NON_CHECKABLE"
+    d2 = chair.route(claim, honest, honest, packet)
+    assert d2.route == "accept"              # the designed row

@@ -219,8 +219,14 @@ Rules:
 def parse_juror_verdict(raw_response: str, juror_name: str) -> JurorVerdict | None:
     """Parse a juror's JSON response into a JurorVerdict (lenient).
 
-    Returns None on unparseable input. Validates the verdict value; invalid
-    verdicts map to NON_CHECKABLE (the safest abstention).
+    Returns None on unparseable input OR a verdict outside VERDICTS
+    (RR17-60: a garbled verdict string — 'looks fine', a localized
+    word, a missing key — used to be rewritten to NON_CHECKABLE and
+    the matrix treats NON_CHECKABLE as an AFFIRMATIVE verdict
+    (synthesized origins route to accept), so a schema failure
+    became an acceptance while the enforcement gate, which assumes
+    the parser normalizes, never fired; a garbled schema is a
+    MISSING verdict: RR15-03's fail-closed abstain).
     """
     from capybase.adapters.parsers import parse_resolution_json
     data, _warns = parse_resolution_json(raw_response, layout="json_v6")
@@ -228,7 +234,7 @@ def parse_juror_verdict(raw_response: str, juror_name: str) -> JurorVerdict | No
         return None
     verdict = str(data.get("verdict", "")).upper().strip()
     if verdict not in VERDICTS:
-        verdict = "NON_CHECKABLE"  # safest fallback
+        return None  # garbled schema == missing verdict: abstain
     ev_ids = data.get("evidence_ids", [])
     if not isinstance(ev_ids, list):
         ev_ids = [str(ev_ids)]
