@@ -429,3 +429,53 @@ def test_rr17_18_quoted_binary_headers_keep_their_paths():
     g3 = parse_patch(text)
     assert [(x.old_path, x.new_path) for x in g3] == \
         [("test file.txt", "test file.txt")]
+
+
+def test_rr17_22_spans_are_one_based_no_negative_wrap():
+    """RR17-22 DISPOSITIONED UNREACHABLE (REPORT-5, HIGH): the report
+    premises a 0-based target_span (start == 0) driving the slicers'
+    lo = start - 1 to -1 and wrapping — but the Span type's own
+    contract is 'A 1-based inclusive line span' and EVERY producer
+    builds start >= 1: the parser advances 0-encoded starts (RR-N-25:
+    @@ -0,0 +1,k @@ -> Span(1, k), never the degenerate (0, k-1)),
+    the classifier's EXACT emits t0 + 1, its anchors t + 1, and
+    transport's fallback is Span(1, 0). classify_eligibility is
+    additionally reachable only for EXACT/TWO_SIDED_ANCHOR mappings
+    (UNIQUELY_LOCATABLE; the SUPPORT gate refuses the rest), and the
+    report's new-file leg never reaches a slicer at all (CREATE_DELETE
+    -> UNSUPPORTED first). This pin freezes the boundary law at the
+    exact hunk the report quotes."""
+    from capybase.patch_map.parser import parse_patch
+    from capybase.patch_map.types import Span
+
+    # the report's hunk: insertion at the very start of a file
+    g = parse_patch(
+        "diff --git a/f.txt b/f.txt\n"
+        "--- a/f.txt\n+++ b/f.txt\n"
+        "@@ -0,0 +1,2 @@\n+alpha\n+beta\n")[0]
+    ch = g.changes[0]
+    assert (ch.target_span.start, ch.target_span.end) == (1, 2)  # 1-based
+    target = ["first", "second", "third"]
+    lo, hi = ch.target_span.start - 1, max(ch.target_span.start - 1,
+                                           ch.target_span.end)
+    assert lo == 0 and hi == 2
+    assert target[lo:hi] == ["first", "second"]  # a wrap read the LAST
+
+    # the empty default slices EMPTY, never negative
+    s = Span(1, 0)
+    lo, hi = s.start - 1, max(s.start - 1, s.end)
+    assert lo == 0 and target[lo:hi] == []
+
+    # the new-file leg: refused by the SUPPORT gate before any slicing
+    g2 = parse_patch(
+        "diff --git a/new.txt b/new.txt\n"
+        "new file mode 100644\n"
+        "--- /dev/null\n+++ b/new.txt\n"
+        "@@ -0,0 +1,2 @@\n+alpha\n+beta\n")[0]
+    assert g2.created
+    from capybase.patch_map.eligibility import (
+        EligibilityKind, is_supported)
+    from unittest.mock import MagicMock
+    mc = MagicMock()
+    mc.mapping_kind = "exact"
+    assert is_supported(mc, g2).kind is EligibilityKind.UNSUPPORTED
