@@ -963,3 +963,26 @@ def test_rr17_17_rescue_bundle_reads_the_parent_tree(tmp_path):
     revs = [a for a in issued
             if a[:2] == ["rev-parse", "--verify"]]
     assert any(f"{head}~1^{{tree}}" in a for a in revs), issued
+
+
+def test_rr17_21_a_multiline_rep_declines_fail_closed(tmp_path):
+    """RR17-21 DISPOSITIONED UNREACHABLE-AND-FAIL-CLOSED (REPORT-5,
+    HIGH): the report's victim — a rep element carrying an embedded
+    newline — cannot occur through any live producer (APPLY postimages
+    are parser splitlines products; the sole residual producer
+    splitlines at orchestrator.py before the call), and IF one ever
+    arrives the walk/verify model disagreement lands on the SAFE side:
+    _verify rebuilds expected with the rep verbatim while n_lines
+    re-splits the embedded newline, so the comparison fails and
+    construct_partial declines to None — the mismatched file is
+    discarded, never shipped. This pin freezes the fail-closed
+    outcome: threading a multi-line rep through residual_lines yields
+    None, not a corrupted result."""
+    repo, head, tree = _mixed_repo(tmp_path / "rr17_21")
+    plan, _mpp, tt = _plan_of(repo, head, tree)
+    res_id = next(ch.change_id for fp in plan.files
+                  for ch in fp.changes
+                  if ch.eligibility.kind.value == "blocked")
+    results = construct_partial(
+        plan, tt, {res_id: ("y = 1\nz = 2",)})
+    assert results is None
