@@ -291,12 +291,14 @@ class ContradictionJuror:
         self._complete = complete
 
     def judge(self, packet: EvidencePacket) -> JurorVerdict | None:
-        # Validate the packet BEFORE running the juror (design §7).
-        errors = validate_evidence_packet(
-            packet, frozen_code="", ledger_entries=[],
-        )
-        # Note: we pass empty frozen_code/ledger here because the packet was
-        # already validated at build time; this is a defensive re-check.
+        # RR17-61: the packet's BUILD-TIME validation verdict (the
+        # builder holds the real frozen buffer + ledger) — the old
+        # empty-buffer re-check computed errors with no data and
+        # never read them. A flagged packet is refused: None routes
+        # through the chair's fail-closed abstain (design §7's
+        # 'citing invalid evidence routes to abstain').
+        if getattr(packet, "validation_errors", None):
+            return None
         prompt = build_contradiction_prompt(packet)
         try:
             raw = self._complete(prompt)
@@ -317,6 +319,10 @@ class ProvenanceJuror:
         self._complete = complete
 
     def judge(self, packet: EvidencePacket) -> JurorVerdict | None:
+        # RR17-61: same boundary as the contradiction juror — a
+        # packet flagged at build time never reaches a judgment.
+        if getattr(packet, "validation_errors", None):
+            return None
         prompt = build_provenance_prompt(packet)
         try:
             raw = self._complete(prompt)

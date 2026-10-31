@@ -464,3 +464,48 @@ def test_rr17_60_a_garbled_verdict_abstains_never_accepts():
     assert honest is not None and honest.verdict == "NON_CHECKABLE"
     d2 = chair.route(claim, honest, honest, packet)
     assert d2.route == "accept"              # the designed row
+
+
+def test_rr17_61_a_flagged_packet_never_reaches_a_juror():
+    """RR17-61 (fails pre-fix): ContradictionJuror.judge carried a
+    dead 'defensive re-check' — validate_evidence_packet called
+    with frozen_code='' and ledger_entries=[] (every code item
+    would fail the hash test, every source_comment the ledger
+    test), its result stored and never read; ProvenanceJuror had
+    no check at all. The design's 'validated before any juror sees
+    the packet' is now enforced where it lives: the BUILDER holds
+    the real frozen buffer and ledger, records the verdict on the
+    packet, and both jurors refuse a flagged packet (None → the
+    chair's fail-closed abstain)."""
+    claim = Claim(claim_id="LC1.1", lineage_id="LC1",
+                  text="Retries errors")
+    code = "fn fetch() {\n    retry()\n}\n"
+    import sys
+    sys.path.insert(0, "tests")
+    from test_jury_evidence import _ledger
+    ledger = _ledger("LC1", "function:fetch",
+                     [("base", "// retries")])
+    packet = build_evidence_packet(claim, code, ledger, lang="rust")
+    assert packet.validation_errors == []       # a clean packet rides
+
+    # the self-citation shape the design names: the claim's own
+    # text cited as its support
+    self_citing = build_evidence_packet(
+        claim, code, ledger, lang="rust")
+    from capybase.jury_evidence import EvidenceItem
+    self_citing.evidence.append(EvidenceItem(
+        id="CODE:fake", kind="code", text="Retries errors"))
+    from capybase.jury_evidence import validate_evidence_packet
+    errors = validate_evidence_packet(
+        self_citing, code, ledger)
+    assert any("cites the candidate comment" in e for e in errors)
+
+    # a flagged packet: BOTH jurors refuse before any model call
+    self_citing.validation_errors = errors
+    calls = []
+    def _complete(prompt):
+        calls.append(prompt)
+        return json.dumps({"verdict": "SUPPORTED"})
+    assert ContradictionJuror(_complete).judge(self_citing) is None
+    assert ProvenanceJuror(_complete).judge(self_citing) is None
+    assert calls == []                    # no model call was spent

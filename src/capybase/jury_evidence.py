@@ -52,6 +52,13 @@ class EvidencePacket:
     evidence: list[EvidenceItem] = field(default_factory=list)
     code_fingerprint: str = ""  # sha256 of the frozen executable tokens
     unit_id: str = ""
+    # RR17-61: the BUILD-TIME validation verdict (this builder runs
+    # with the real frozen buffer and ledger in hand) — jurors
+    # refuse a packet flagged here (None -> the chair's fail-closed
+    # abstain), enforcing the design's 'validated before any juror
+    # sees the packet' at the boundary that used to carry a dead
+    # empty-buffer re-check.
+    validation_errors: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +227,10 @@ def build_evidence_packet(
                 packet.evidence.append(EvidenceItem(
                     id=_test_id(name), kind="test", text=name, result=result,
                 ))
+    # RR17-61: validated ONCE, HERE — the builder holds the real
+    # frozen buffer and ledger; the verdict rides the packet.
+    packet.validation_errors = list(
+        validate_evidence_packet(packet, frozen_code, ledger_entries))
     return packet
 
 
