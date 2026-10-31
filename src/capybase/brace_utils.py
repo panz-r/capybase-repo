@@ -46,21 +46,43 @@ def brackets_balanced_masked(s: str, language: str | None = None) -> bool:
 
 
 def edit_preserves_balance(
-    removed: str, added: str, edited_text: str,
+    removed, added, edited_text: str,
     language: str | None = None,
 ) -> bool:
-    """RR16-02's language-free law for whole-file edit gates: a
-    bracket-NEUTRAL edit (per pair, the removed text's net equals the
-    added text's net) cannot change the file's balance state — whatever
-    strings and comments do to the count, they did the same before the
-    edit — so the mechanical edit passes by construction and is never
-    the culprit. A bracket-SHIFTING edit is structural and must pass the
-    masked whole-file check (or be refused, per the site's policy)."""
-    for o, c in ("()", "[]", "{}"):
-        if (removed.count(o) - removed.count(c)
-                != added.count(o) - added.count(c)):
-            return brackets_balanced_masked(edited_text, language)
-    return True
+    """RR16-02's language-free law for whole-file edit gates, as
+    corrected by the round-16 review: an edit whose per-pair bracket
+    delta is neutral AND whose removed/added text is a set of chunks
+    each PROPERLY NESTED standalone passes by construction —
+    inserting or removing balanced chunks at any position of a
+    balanced text preserves balance (the stack argument), whatever
+    strings and comments do elsewhere in the file.
+
+    ``removed``/``added`` are a string (ONE chunk) or an iterable of
+    chunks — one per CONTIGUOUS window the edit touches. The first
+    cut passed every count-neutral edit unconditionally, which is
+    UNSOUND for nesting: count-neutrality holds for a scattered
+    removal whose windows interleave badly (delete an ``if a {``
+    line here and a ``}``-carrying line there — each chunk
+    unbalanced, the concatenation balanced, the file left as ``} {``)
+    and for cross-pair interleave (a net-zero ``} ] [ {`` window);
+    the naive gate this law replaced was a STACK and caught both.
+
+    A neutral edit with an unbalanced chunk (string/comment braces
+    inside the moved text), and every bracket-SHIFTING edit, fall to
+    the masked whole-file check (or the site's refusal)."""
+    rem_chunks = [removed] if isinstance(removed, str) else list(removed)
+    add_chunks = [added] if isinstance(added, str) else list(added)
+    rem_all = "".join(rem_chunks)
+    add_all = "".join(add_chunks)
+    neutral = all(
+        rem_all.count(o) - rem_all.count(c)
+        == add_all.count(o) - add_all.count(c)
+        for o, c in ("()", "[]", "{}"))
+    if (neutral
+            and all(brackets_balanced(ch) for ch in rem_chunks)
+            and all(brackets_balanced(ch) for ch in add_chunks)):
+        return True
+    return brackets_balanced_masked(edited_text, language)
 
 
 def brackets_balanced(s: str) -> bool:

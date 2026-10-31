@@ -94,7 +94,7 @@ class SeriesCounterexample:
             ",".join(sorted(self.implicated_symbols)),
             "->".join(f"{l}->{e}" for l, e, _
                       in self.dependency_path),
-            # RR16-36-follow-on / RR16-35: RECURSIVE canonical order.
+            # RR16-35: RECURSIVE canonical order.
             # repr(sorted(items())) sorted the OUTER keys only — a
             # nested dict (path_heads: {path: head}) hashed in
             # insertion order, so equal content addressed differently

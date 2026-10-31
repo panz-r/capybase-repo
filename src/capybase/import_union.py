@@ -869,8 +869,10 @@ def _import_codec():
             return None
 
         def local_validity(self, text):
+            # each edit string is its own insertion window (scattered
+            # positions) — chunks, not their concatenation
             ok = edit_preserves_balance(
-                "", "\n".join(self.edit_strings), text) and \
+                "", list(self.edit_strings), text) and \
                 _roundtrip_confirms(text, self._closed_leaves)
             if not ok:
                 self._blocked = True

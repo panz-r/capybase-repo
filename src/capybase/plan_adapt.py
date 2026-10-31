@@ -45,8 +45,20 @@ def _rewrite_symbol(text: str, old: str, new: str) -> tuple[str, int]:
     DIRECT_TRANSPORT with the stale symbol. (?<!\\w)...(?!\\w) keeps
     identifier isolation (foo never matches inside foobar) while
     matching punctuation-terminated symbols. The RR14-33 law
-    (series_lineage), now at its second site."""
-    pattern = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)")
+    (series_lineage), now at its second site.
+
+    ROUND-16 REVIEW CATCH: an operator-tailed old symbol must not
+    match inside a LONGER operator sharing its prefix — 'operator+'
+    rewrote 'operator+=' to '<new>=' and 'operator++' to '<new>+'
+    (the lookaround's (?!) sees only word chars; the pre-fix \\b
+    accidentally refused these). When old ends in a non-word char,
+    the trailing lookaround ALSO refuses the operator-continuation
+    characters (= + < > | & / % ! -); word-tailed symbols keep the
+    plain boundary ('foo' still matches in 'foo=1' — assignment,
+    not a symbol extension)."""
+    tail = (r"(?![\w=<>+|&/%!-])" if old[-1:] and not old[-1].isalnum()
+            and old[-1] != "_" else r"(?!\w)")
+    pattern = re.compile(rf"(?<!\w){re.escape(old)}{tail}")
     return pattern.subn(new, text)
 
 

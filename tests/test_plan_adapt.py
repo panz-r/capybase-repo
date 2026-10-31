@@ -183,3 +183,32 @@ def test_rr16_29_punctuation_terminated_symbols_rewrite():
     assert [a.via for a in adapted] == ["transform:operator+->operator+="]
     assert adapted[0].content == ("Complex operator+=(Complex a) {",)
     assert "1 site(s) rewritten" in adapted[0].evidence[4]
+
+
+def test_rr16_29_review_operator_prefix_extensions_are_not_the_symbol():
+    """ROUND-16 REVIEW CATCH: the lookaround boundary alone let
+    'operator+' match inside the LONGER operators sharing its prefix
+    — 'operator+=' rewrote to '<new>=' and 'operator++' to '<new>+'
+    (probe pre-catch: count 1, the token mutilated; the pre-RR16-29
+    \\b accidentally refused these). An operator-tailed old symbol
+    now refuses the operator-continuation characters after the
+    match; word-tailed symbols keep the plain boundary ('foo' still
+    matches in 'foo=1' — assignment, not a symbol extension)."""
+    from capybase.plan_adapt import _rewrite_symbol
+    # the longer operators are NOT the symbol — untouched
+    assert _rewrite_symbol(
+        "auto x = a operator+= b;", "operator+", "OP") == (
+        "auto x = a operator+= b;", 0)
+    assert _rewrite_symbol(
+        "auto y = a operator++ b;", "operator+", "OP") == (
+        "auto y = a operator++ b;", 0)
+    assert _rewrite_symbol(
+        "auto z = a operator[]=(v);", "operator[]", "IDX") == (
+        "auto z = a operator[]=(v);", 0)
+    # the exact symbol still rewrites
+    assert _rewrite_symbol(
+        "Complex operator+(Complex a) {", "operator+", "operator+=") == (
+        "Complex operator+=(Complex a) {", 1)
+    # word-tailed symbols keep the plain boundary
+    assert _rewrite_symbol(
+        "foo=1 and foo = 2", "foo", "qux") == ("qux=1 and qux = 2", 2)

@@ -145,7 +145,7 @@ def propose_deletion_application(
         edited_text = "".join(surviving)
 
         if not edit_preserves_balance(
-                "".join(candidate_lines[i] for i in sorted(remove_indices)),
+                [candidate_lines[i] for i in sorted(remove_indices)],
                 "", edited_text):
             return ImportUnionResult(
                 status=STATUS_BLOCKED, text=resolved_text,

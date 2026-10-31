@@ -175,9 +175,11 @@ def deduplicate_imports(
         ]
         result = "".join(result_lines)
 
-        # Safety: brace balance must hold.
+        # Safety: brace balance must hold. The removed windows are
+        # SCATTERED lines — passed as chunks (a balanced concatenation
+        # of scattered unbalanced windows is NOT a sound pass).
         if not edit_preserves_balance(
-                "".join(lines[i] for i in lines_to_remove),
+                [lines[i] for i in lines_to_remove],
                 "", result):
             return text, 0  # transactional rollback
 

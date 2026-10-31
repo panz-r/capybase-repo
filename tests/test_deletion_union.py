@@ -280,3 +280,47 @@ def test_rr16_02_mechanical_edits_pass_bracket_gates_on_string_files():
     rust = 'fn f() {\n    let s = "unbalanced { in string";\n    work();\n}\n'
     assert _brace_validator("a.rs", rust) == []
     assert _brace_validator("a.rs", "fn f() {\n    x();\n") != []
+
+
+def test_rr16_02_review_scattered_neutral_deletions_cannot_break_nesting():
+    """ROUND-16 REVIEW CATCH: the delta law's first cut passed every
+    count-neutral edit unconditionally — but brackets_balanced is a
+    STACK, and count-neutrality does not preserve NESTING: deleting
+    an 'if a {' line here and a '}'-carrying line there (each chunk
+    unbalanced, the concatenation balanced, the joint delta zero)
+    left the file as '} {' — exactly the mutilation the old naive
+    gate caught and the review victim reproduces (BLOCKED now). The
+    law passes by construction only when every removed/added CHUNK
+    is properly nested standalone; a neutral edit with unbalanced
+    chunks falls to the masked whole-file check."""
+    from capybase.change_accounting import BranchObligation, classify_channel
+    from capybase.deletion_union import (
+        propose_deletion_application,
+    )
+    from capybase.import_union import STATUS_BLOCKED
+    from capybase.brace_utils import edit_preserves_balance
+
+    def ob(line):
+        return BranchObligation(
+            line=line, channel=classify_channel(line),
+            status="DROPPED_DELETION", side="replayed",
+            operation="deleted", exclusive=False)
+
+    text = ("fn top() {\n"
+            "    if a {\n"           # DELETED: an open
+            "        inner();\n"
+            "    }\n"
+            "    let z = q }\n"      # DELETED: a close (unique text)
+            "}\n")
+    r = propose_deletion_application(
+        text, [ob("    if a {\n"), ob("    let z = q }\n")])
+    assert r.status == STATUS_BLOCKED
+
+    # the unit law: balanced chunks pass by construction; a neutral
+    # edit with an unbalanced chunk rides the masked whole-file check
+    assert edit_preserves_balance(
+        ["let x = 1;\n", "let y = (2)\n"], "", "any text")
+    assert not edit_preserves_balance(     # cross-pair interleave window
+        "", "} ] [ {", "a } ] [ { b")
+    assert not edit_preserves_balance(     # scattered chunks, broken file
+        ["if a {\n", "let z = q }\n"], "", "fn t() {\n}\nif u {\n")
