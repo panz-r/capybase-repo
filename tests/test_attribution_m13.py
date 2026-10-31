@@ -241,3 +241,19 @@ def test_the_composition_gates_before_attributing(tmp_path):
     by_item = {r.replay_item: r for r in records3}
     assert by_item[shas["C1 add foo"]].level == PROVEN_INTERACTION
     assert by_item[shas["C2 unrelated"]].level == NO_KNOWN
+
+
+def test_rr16_09_the_terminal_choice_point_is_printed(tmp_path):
+    """RR16-09: the dependency-path evidence joined only each edge's
+    FIRST element — the terminal EARLIER commit (the choice point being
+    attributed) never appeared: a C2 -> C1 path printed 'dependency
+    path C2'. The join now walks head-then-tails: the full chain."""
+    plan, shas = _series(tmp_path)
+    esc = shas["C3 edit foo"]
+    rec = attribute_escalation(_pt(shas["C1 add foo"]), plan, esc)
+    dep = next(e for e in rec.evidence if "dependency path" in e)
+    # the full two-node chain: '-> ' separates BOTH endpoints
+    import re
+    m = re.match(r"dependency path ([0-9a-f]{8}) -> ([0-9a-f]{8})", dep)
+    assert m is not None, dep
+    assert m.group(1) != m.group(2)   # two DISTINCT nodes — terminal present

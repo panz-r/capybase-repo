@@ -214,7 +214,12 @@ def attribute_escalation(point, plan=None, escalation_item: str = "",
     if path is not None:
         rec.level = PLAUSIBLE_INTERACTION
         rec.evidence = extra + [
-            f"dependency path {' -> '.join(l[:8] for l, _, _ in path)}"
+            # RR16-09: the path's terminal node (each edge's EARLIER
+            # commit — the choice point being attributed) was dropped:
+            # joining only the first element printed "C2" for the
+            # single-edge path C2 -> C1.
+            f"dependency path {' -> '.join(
+                [path[0][0][:8]] + [p[1][:8] for p in path])}"
             + ("" if not path else
                f" (first edge evidence: "
                f"{'; '.join(path[0][2])})")]
