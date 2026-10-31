@@ -144,13 +144,26 @@ class DriftMonitor:
 
         Deterministic steps are excluded: a regression observed after a
         verbatim replay was not caused by the replay (it pre-existed on the
-        base), so it does not count toward LLM-induced drift.
+        base), so it does not count toward LLM-induced drift. RR17-29
+        extends the same causal doctrine twice: a test that failed under
+        ANY deterministic replay pre-existed on the base (the replay
+        reproduces the base), so its persistence under later model steps
+        is not model-induced either; and a failure PERSISTING across
+        several model steps is ONE regression (the unique regressed
+        test), not one per step it survived — the session count names
+        distinct tests the model broke, never step-instances of the
+        same break.
         """
-        return sum(
-            len(r.regressed_tests)
-            for r in self._history
-            if r.mechanism != "deterministic"
-        )
+        pre_existing = {
+            test
+            for r in self._history if r.mechanism == "deterministic"
+            for test in r.regressed_tests}
+        model_regressed = {
+            test
+            for r in self._history if r.mechanism != "deterministic"
+            for test in r.regressed_tests
+            if test not in pre_existing}
+        return len(model_regressed)
 
     @property
     def drift_steps(self) -> list[DriftReport]:

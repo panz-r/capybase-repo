@@ -279,3 +279,40 @@ def test_summary_reports_llm_induced_drift():
     assert "3-commit window" in s
     assert "3 LLM-induced regression" in s
     assert "2 step" in s  # commit 2 + 3 both drifted
+
+
+def test_rr17_29_pre_existing_failures_never_count_as_llm_drift():
+    """RR17-29 leg 1 (fails pre-fix): a test that failed under a
+    deterministic replay pre-existed on the base (the replay
+    reproduces the base) — its persistence under a later model step
+    is not model-induced, yet the per-step sum counted it as 1
+    LLM-induced regression (the summary misattributed a pre-existing
+    upstream break to model drift)."""
+    monitor = DriftMonitor()
+    monitor.observe(commit_index=0, mechanism="deterministic",
+                    regressed_tests=["test_foo"], coverage_note="ok")
+    monitor.observe(commit_index=1, mechanism="llm",
+                    regressed_tests=["test_foo"], coverage_note="ok")
+    assert monitor.total_regressions == 0        # pre-fix: 1
+    assert "0 LLM-induced" in monitor.summary()  # pre-fix: 1 LLM-induced
+
+
+def test_rr17_29_a_persistent_failure_is_one_regression():
+    """RR17-29 leg 2 (fails pre-fix): the same test failing at every
+    model step of a 10-commit window counted as 10 regressions — the
+    session count now names DISTINCT tests the model broke (the same
+    break persisting is one break), while a genuinely NEW break at a
+    later step still counts."""
+    monitor = DriftMonitor()
+    for i in range(10):
+        monitor.observe(
+            commit_index=i, mechanism="llm",
+            regressed_tests=["persist"], coverage_note="ok")
+    assert monitor.total_regressions == 1        # pre-fix: 10
+
+    m2 = DriftMonitor()
+    m2.observe(commit_index=0, mechanism="llm",
+               regressed_tests=["persist"], coverage_note="ok")
+    m2.observe(commit_index=3, mechanism="llm",
+               regressed_tests=["persist", "new_break"], coverage_note="ok")
+    assert m2.total_regressions == 2             # pre-fix: 3
