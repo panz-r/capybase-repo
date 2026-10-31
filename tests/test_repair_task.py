@@ -918,3 +918,32 @@ def test_rr16_58_occurrence_indexing_is_non_overlapping():
     assert run("aa", "XX", 0, "aaaa\n") == "XXXX\n"
     # the budget check still declines (2 non-overlapping exist, not 3)
     assert run("aa", "XX", 3, "aaaa\n").startswith("DECLINED")
+
+
+def test_rr17_57_tied_identifiers_break_deterministically():
+    """RR17-57 (fails pre-fix): the identifier walk sorted tokens by
+    LENGTH only — stable over set iteration order, which is
+    hash-seed dependent for strings, so equal-length tokens
+    (value/items, config/result) picked a DIFFERENT identifier per
+    process: different fill-in options, different prompts, and a
+    recorded repair the replay design could not reproduce. Ties now
+    break alphabetically (-len, tok) — one identifier in every
+    process."""
+    from capybase.repair_task import (TypedTransform,
+                                      replace_region_fillins)
+    # new_text whose two longest tokens TIE at 6 chars: 'config'
+    # (alphabetically first) must win in every process
+    tt = TypedTransform(
+        kind="REPLACE_REGION", file="a.py", symbol="",
+        replacement="", old_call="", new_call="config result",
+        lines=(), code="", rationale="", new_text="config result")
+    texts = {"a.py": "config = load()\nresult = compute()\n"}
+    opts = replace_region_fillins(tt, texts)
+    lines_used = {ln for _p, _ln, ln in opts}
+    # BOTH identifier-sharing lines may ride; the LAW is the choice:
+    # the alphabetically-first tie ('config') anchors the options
+    assert any("config = load()" in ln for ln in lines_used)
+    # and the ordering is a pure function of the tokens themselves
+    toks = {"value", "items", "config", "result"}
+    order = sorted(toks, key=lambda t: (-len(t), t))
+    assert order[0] == "config"          # not set-order dependent

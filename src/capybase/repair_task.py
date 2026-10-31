@@ -477,8 +477,14 @@ def replace_region_fillins(tt, cluster_texts, diag_path=None,
     options: list[tuple[str, int, str]] = []
     seen: set[str] = set()
     ident = ""
+    # RR17-57: ties broken ALPHABETICALLY — a length-only sort is
+    # stable over SET iteration order, which is hash-seed dependent
+    # for strings, so equal-length tokens (value/items, config/
+    # result) chose a different identifier per process and the
+    # fill-in options, prompts, and outcomes diverged across
+    # identical runs (the replay/exact-reuse design's own law).
     for tok in sorted(set(_IDENT_RE_F.findall(tt.new_text or "")),
-                      key=len, reverse=True):
+                      key=lambda t: (-len(t), t)):
         if tok not in _WORDY_STOP:
             ident = tok
             break
