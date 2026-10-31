@@ -101,18 +101,25 @@ class GuardRefinement:
 
 def _callee(pattern_old: str) -> str:
     """The rule's surface constant: the last word token before
-    the first '(' in pattern_old (mine_patterns' head rule —
-    the migrated API's callee). $vN variable markers are NOT
-    callees: a pattern that is entirely a variable has no
-    literal surface, links freely, and records an empty entity
-    (the battery's freeform leg caught the marker counting as
-    one)."""
+    the first '(' — or '<', whichever opens first — in
+    pattern_old (mine_patterns' head rule — the migrated API's
+    callee; a generic's angle bracket opens its parameter list
+    exactly as '(' opens the arguments). $vN variable markers
+    are NOT callees: a pattern that is entirely a variable has
+    no literal surface, links freely, and records an empty
+    entity (the battery's freeform leg caught the marker
+    counting as one)."""
     head = ""
     for token in re.findall(r"\W+|\w+", pattern_old):
         if re.match(r"\w", token) \
                 and not re.fullmatch(r"v\d+", token):
             head = token
-        if token.startswith("("):
+        # RR17-35: without the '<' leg the walk descended past the
+        # type parameter into the argument names — the head became
+        # 'ptr' for convert<Widget>(ptr) (and breaking at '(' in
+        # token alone still returns 'Widget': the head must freeze
+        # at the last word before the FIRST opener, whichever it is)
+        if "(" in token or "<" in token:
             break
     return head
 

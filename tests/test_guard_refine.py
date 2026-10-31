@@ -206,3 +206,29 @@ def test_the_flywheel_live():
         == witness.probe.input_fingerprint
     assert guard_witnesses(refined) == \
         (witness.counterexample_id,)
+
+
+def test_rr17_35_generic_calls_extract_the_callee():
+    """RR17-35 (fails pre-fix): the tokenizer broke only at '(' —
+    a generic call's '>(' does not START with '(', so the walk
+    descended into the argument list and the head became the last
+    argument name ('val' for convert<Target>(val), 's' for
+    parse::<u32>(s)), and the LINKAGE discipline then refused the
+    witness naming the real callee. The angle bracket opens the
+    parameter list exactly as '(' opens the arguments: the head
+    freezes at the last word before the FIRST opener."""
+    from capybase.guard_refine import _callee
+    assert _callee("convert<Target>(val)") == "convert"  # pre: val
+    assert _callee("parse::<u32>(s)") == "parse"         # pre: s
+    assert _callee("make_shared<Widget>()") == "make_shared"
+    assert _callee("render(canvas)") == "render"          # unchanged
+    assert _callee("$v1") == ""                           # freeform
+    # the LINKAGE leg through the real refine_guard: a witness
+    # naming the generic callee LINKS (pre-fix it was refused as
+    # naming neither 'val' nor 'Target')
+    rule = CandidateRule(pattern_old="convert<Target>($v1)",
+                         pattern_new="transform($v1)",
+                         mechanism="wrap", support=1, consistency=1.0)
+    ok = refine_guard(rule, _cx("cx-gen", ("convert",)),
+                      condition="when generic")
+    assert ok is rule or ok.guard
