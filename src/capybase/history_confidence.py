@@ -182,7 +182,16 @@ def history_confidence_for(
     there are future region touches). Returns the zero-score sentinel when
     ``ctx`` is None (no history service / no plan).
     """
-    if ctx is None or ctx.current_replay_commit is None:
+    # RR17-03: the sentinel gates on ctx ALONE — the old
+    # current_replay_commit check collapsed two independent signals:
+    # a session BETWEEN commits (identity not yet resolved, or
+    # whole-series planning) still HAS a plan (source_commit_count >
+    # 0) but reported has_rebase_plan=False, and every
+    # has_rebase_plan consumer (history-seed loading, strategy
+    # gating) fell back to low-confidence modes for a plan that
+    # existed. Plan presence and identity knowledge are separate
+    # fields — the identity one now demands BOTH halves.
+    if ctx is None:
         return HistoryConfidence(
             has_rebase_plan=False,
             replay_identity_known=False,
@@ -193,7 +202,8 @@ def history_confidence_for(
         )
 
     has_plan = ctx.source_commit_count > 0
-    identity_known = ctx.source_commit_index is not None
+    identity_known = (ctx.source_commit_index is not None
+                      and ctx.current_replay_commit is not None)
     detection = ctx.region_detection_method or "none"
     if detection not in _DETECTION_SCORE:
         detection = "none"

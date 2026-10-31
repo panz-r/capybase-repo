@@ -249,3 +249,37 @@ def test_orchestrator_surfaces_confidence_into_features(repo):
     assert feats.get("history_region_detection_method") == "diff"
     assert "history_confidence_score" in feats
     assert feats.get("history_is_augmenting") is True
+
+
+def test_rr17_03_plan_presence_and_identity_are_separate():
+    """RR17-03: the zero-score sentinel gated on
+    current_replay_commit TOO — a session between commits (identity
+    not yet resolved) with a 15-commit plan reported
+    has_rebase_plan=False (probe pre-fix), and every
+    has_rebase_plan consumer fell back to low-confidence strategies
+    for a plan that existed. The sentinel gates on ctx alone now;
+    identity knowledge demands BOTH the index and the commit."""
+    from capybase.history import HistoryContext
+    from capybase.history_confidence import history_confidence_for
+
+    def ctx(cur, idx, count):
+        return HistoryContext(
+            current_replay_commit=cur, source_commit_index=idx,
+            source_commit_count=count,
+            previous_source_commits_touching_file=[],
+            future_source_commits_touching_file=[],
+            future_source_commits_touching_region=[],
+            recent_target_commits_touching_file=[],
+            region_detection_method="none")
+
+    # the victim: plan exists, identity pending — plan reported True
+    c = history_confidence_for(ctx(None, None, 15))
+    assert c.has_rebase_plan is True        # pre-fix: False
+    assert c.replay_identity_known is False
+    assert c.score > 0.0                    # the plan weight counts
+    # one identity half alone is still unknown
+    assert history_confidence_for(
+        ctx(None, 3, 15)).replay_identity_known is False
+    # the true sentinel: no context at all
+    z = history_confidence_for(None)
+    assert z.has_rebase_plan is False and z.score == 0.0
