@@ -218,3 +218,33 @@ def test_rr6_33_reassemble_declines_overlapping_edits():
     assert out.count("int a(void)") + out.count("int b(void)") == 1, (
         f"exactly ONE component may claim the shared bytes; got {out!r}")
     assert "int tail(void) { return 2; }" in out   # the tail survives
+
+
+def test_rr17_41_a_replayed_overload_edit_counts_one_sided():
+    """RR17-41 (fails pre-fix): overload sets share a NAME while
+    being distinct functions; the name-keyed one-sided guard read a
+    sibling overload's name as 'present' and counted NOTHING while
+    the decomposition's representative model (longest same-name
+    body) dropped the edited sibling from every region — its
+    replayed bytes would vanish into glue. The guard is now
+    BODY-granular within the name: a replayed body that exists in
+    no same-name current entity counts (the rung declines to the
+    whole-unit fallback); an IDENTICAL sibling counts nothing
+    (glue preserves it byte-for-byte — reassemble never touches
+    glue, pinned below)."""
+    from capybase.oversized import (one_sided_replayed_bytes,
+                                    decompose_unit, reassemble)
+    cur = ("void process(int code) { handle_int(code); }\n"
+           "void process(double val) { handle_double(val); }\n"
+           "void other() { return; }\n")
+    rep_edit = cur.replace("handle_int(code)", "handle_int_NEW(code);")
+    # the guard sees the dropped overload's replayed bytes
+    n = one_sided_replayed_bytes(cur, rep_edit, CPP)
+    assert n >= len("void process(int code) { handle_int_NEW(code); }")
+    # identical sides and identical siblings: nothing one-sided
+    assert one_sided_replayed_bytes(cur, cur, CPP) == 0
+    # the byte-preservation law (the report's 'silent loss' claim is
+    # the opposite of the truth): glue — including a dropped
+    # overload's current bytes — survives reassembly untouched
+    comps = decompose_unit(cur, cur, CPP)
+    assert reassemble(cur, comps, {}) == cur

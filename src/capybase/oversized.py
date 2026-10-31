@@ -181,11 +181,25 @@ def one_sided_replayed_bytes(current_text: str, replayed_text: str,
     """Bytes of REPLAYED-side entities with no current-side counterpart
     — replay obligations the current-frame reassembly cannot carry
     (they would vanish silently). The rung declines when this is
-    substantial (S30-46b: no changed source region disappears)."""
-    rep_ents = _dedup_longer(_entities(replayed_text, language))
-    cur_names = {e.name for e in _entities(current_text, language) or []}
+    substantial (S30-46b: no changed source region disappears).
+
+    RR17-41: the counterpart test is BODY-granular within the name.
+    Overload sets (C++/Java/C#/TS) share a name while being DISTINCT
+    functions, and the decomposition's representative model (the
+    longest same-name body) carries only the representative through
+    the merge — a replayed edit to a sibling overload whose new body
+    exists nowhere on the current side would vanish into glue (the
+    name-keyed test read the name as 'present' and counted nothing).
+    A sibling IDENTICAL to its current twin counts nothing (glue
+    preserves it byte-for-byte — reassemble never touches it)."""
+    cur_bodies_by_name: dict[str, set] = {}
+    for e in _entities(current_text, language) or []:
+        cur_bodies_by_name.setdefault(e.name, set()).add(
+            getattr(e, "body", "") or "")
     return sum(len(getattr(e, "body", "") or "")
-               for e in rep_ents if e.name not in cur_names)
+               for e in _entities(replayed_text, language) or []
+               if (getattr(e, "body", "") or "")
+               not in cur_bodies_by_name.get(e.name, set()))
 
 
 def reassemble(current_text: str, components: list[Component],
