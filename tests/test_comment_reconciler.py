@@ -1254,3 +1254,45 @@ def test_rr16_44_the_marker_hunt_knows_its_family():
                           text="// outer // inner", lineage_id="L1")])
     assert _check_style_violation(
         plan, {"L1": [NS(text="x" * 40)]}, None)
+
+
+def test_rr18_22_surviving_code_keeps_its_dropped_comment():
+    """RR18-22 (fails pre-fix): fast path 1's resolved-anchor set was
+    built from the ledger's resolved COMMENTS — a comment dropped by
+    the merge driver (the exact case the reconciler exists to
+    recover) left its anchor absent, so the SURVIVING function read
+    as deleted code and the fast path deleted the comment it was
+    invoked to restore (circular deletion). With the resolved
+    entities threaded (kind:name, the ledger's anchor format — a
+    bare name never matches), the anchors come from the resolved
+    CODE: foo survives, its dropped comment is NOT fast-path
+    deleted; the code-gone control still deletes."""
+    from capybase.comment_reconciler import (
+        build_comment_ledger, select_comment_frontier_with_fast_paths)
+    from capybase.adapters import structural
+    base = "fn foo() {\n    // on foo\n    1\n}\n"
+    be = structural.enumerate_entities(base, "rust")
+    # the merge driver dropped the comment; the FUNCTION survived
+    resolved = "fn foo() {\n    1\n}\n"
+    re_ = structural.enumerate_entities(resolved, "rust")
+    ledger = build_comment_ledger(
+        base, base, base, resolved, "rust",
+        base_entities=be, current_entities=be,
+        replayed_entities=be, resolved_entities=re_)
+    result = select_comment_frontier_with_fast_paths(
+        ledger, resolved_entities=re_)
+    deletes = [a for a in result.fast_path_actions
+               if a.operation == "delete"]
+    assert not deletes                # pre-fix: ATTACHED_CODE_REMOVED
+    # control: the code gone too — the delete still fires
+    gone = "fn other() { 9 }\n"
+    ge = structural.enumerate_entities(gone, "rust")
+    ledger2 = build_comment_ledger(
+        base, base, base, gone, "rust",
+        base_entities=be, current_entities=be,
+        replayed_entities=be, resolved_entities=ge)
+    result2 = select_comment_frontier_with_fast_paths(
+        ledger2, resolved_entities=ge)
+    assert any(a.operation == "delete" and
+               a.reason_code == "ATTACHED_CODE_REMOVED"
+               for a in result2.fast_path_actions)

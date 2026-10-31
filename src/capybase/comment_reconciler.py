@@ -312,6 +312,7 @@ def select_comment_frontier_with_fast_paths(
     ledger: list[LedgerEntry],
     *,
     conflict_byte_ranges: list[tuple[int, int]] | None = None,
+    resolved_entities=None,
 ) -> FrontierResult:
     """The frontier + §6 deterministic fast paths.
 
@@ -363,11 +364,33 @@ def select_comment_frontier_with_fast_paths(
         return False
 
     # Collect anchor symbols present in resolved vs the three source versions.
+    # RR18-22: the RESOLVED anchors come from the resolved CODE's
+    # entities when the caller threads them — the ledger's resolved
+    # COMMENTS only name anchors whose comments SURVIVED, and a
+    # comment dropped by the merge driver (the exact case the
+    # reconciler exists to recover) left its anchor absent, so fast
+    # path 1 read the surviving function as deleted code and
+    # deleted the comment it was invoked to RESTORE (circular
+    # deletion). Without entities the comment-derived set stands
+    # (the degraded legacy shape).
     resolved_anchors: set[str] = set()
+    if resolved_entities is not None:
+        for ent in resolved_entities or ():
+            name = getattr(ent, "name", "") or ""
+            kind = getattr(ent, "kind", "") or ""
+            if name:
+                # the ledger's anchor format is kind:name — a bare
+                # name never matched a kind-prefixed anchor (the
+                # blueprint's shape was a silent no-op)
+                resolved_anchors.add(
+                    f"{kind}:{name}" if kind else name)
     source_anchors: set[str] = set()
     for e in ledger:
         if e.anchor_symbol:
-            if e.version == "resolved":
+            if resolved_entities is not None:
+                if e.version != "resolved":
+                    source_anchors.add(e.anchor_symbol)
+            elif e.version == "resolved":
                 resolved_anchors.add(e.anchor_symbol)
             else:
                 source_anchors.add(e.anchor_symbol)

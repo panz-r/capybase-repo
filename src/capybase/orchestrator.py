@@ -22435,6 +22435,9 @@ attach_brief_advisory(prompt, _brief, _budget)
         conflict_byte_ranges = self._conflict_byte_ranges(units, buffer)
         frontier_result = select_comment_frontier_with_fast_paths(
             ledger, conflict_byte_ranges=conflict_byte_ranges,
+            # RR18-22: the resolved CODE's entities — not the
+            # comments that happened to survive the merge driver
+            resolved_entities=_ents.get("resolved"),
         )
         frontier = frontier_result.entries
         if frontier_result.fast_path_actions:
