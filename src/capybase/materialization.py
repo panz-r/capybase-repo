@@ -64,7 +64,14 @@ def _git(repo, *args):
     # empty — but one invariant stated once is simpler to audit
     # than a per-call argument about why THIS rebase is safe
     return subprocess.run(
-        ["git", "-C", str(repo), "-c", "rerere.enabled=false", *args],
+        ["git", "-C", str(repo), "-c", "rerere.enabled=false",
+         # RR18-03 followup: the pinned env cuts the user's global
+         # config, so a REBASE in this scratch can no longer
+         # auto-detect an identity — the machinery's own commits
+         # (replayed picks' committer, materializer resolutions)
+         # carry a pinned, machine-independent identity instead.
+         "-c", "user.email=capybase@rebase-agent",
+         "-c", "user.name=capybase-rebase-agent", *args],
         capture_output=True, text=True, check=False,
         env=plumbing_env())
 

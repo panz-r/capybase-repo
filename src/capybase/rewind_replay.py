@@ -50,7 +50,13 @@ def _git(repo, *args):
     # markers with the recorded resolution while the rebase still
     # stops and the INDEX still shows the same unmerged stages
     return subprocess.run(
-        ["git", "-C", str(repo), "-c", "rerere.enabled=false", *args],
+        ["git", "-C", str(repo), "-c", "rerere.enabled=false",
+         # RR18-03 followup: pinned identity — the pinned env cuts
+         # the user's global config and a rebase cannot auto-detect
+         # one; the replay machinery's committer identity is part
+         # of its reproducibility contract.
+         "-c", "user.email=capybase@rebase-agent",
+         "-c", "user.name=capybase-rebase-agent", *args],
         capture_output=True, text=True, check=False,
         env=plumbing_env())
 
@@ -62,7 +68,9 @@ def _git_bytes(repo, *args):
     conflict path compared unequal to itself and the stage law
     read vacuously)."""
     return subprocess.run(
-        ["git", "-C", str(repo), "-c", "rerere.enabled=false", *args],
+        ["git", "-C", str(repo), "-c", "rerere.enabled=false",
+         "-c", "user.email=capybase@rebase-agent",
+         "-c", "user.name=capybase-rebase-agent", *args],
         capture_output=True, check=False,
         env=plumbing_env())
 
