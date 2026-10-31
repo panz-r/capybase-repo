@@ -60,6 +60,17 @@ def f1_tier2_prompt(
         total = 0
         for hunk in hunks:
             if total + len(hunk) > max_chars:
+                # RR17-07: a first hunk ALONE over the budget still
+                # yields its bounded PREFIX — the old all-or-nothing
+                # admission left the "actual conflict" block as a
+                # bare more-hunks marker with ZERO diff content (a
+                # single oversized structural-change hunk), and the
+                # adjudicator judged a conflict it could not see.
+                # The prefix policy matches _changed_regions below.
+                if not result:
+                    result.append(
+                        hunk[:max(0, max_chars - total)]
+                        + "\n... [hunk truncated]")
                 break
             result.append(hunk)
             total += len(hunk)

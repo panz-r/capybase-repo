@@ -129,3 +129,41 @@ def test_rr14_13_qualitative_confidence_does_not_discard_the_adjudication():
     raw2 = json.dumps({"decision": "current", "confidence": None,
                        "reason": "r"})
     assert parse_f1_tier2_response(raw2) == ("current", 0.0, "r")
+
+
+def test_rr17_07_oversized_first_hunk_keeps_its_prefix():
+    """RR17-07: the hunk admission was all-or-nothing — a first hunk
+    ALONE over max_chars left the 'DIFF BETWEEN CURRENT AND REPLAYED'
+    block as a bare '... (1 more hunks)' marker with ZERO diff
+    content (probe pre-fix), and the adjudicator judged a conflict
+    it could not see. A first oversized hunk yields its bounded
+    PREFIX with a truncation marker (the _changed_regions policy,
+    applied to the main diff)."""
+    import re
+    from capybase.f1_adjudication import f1_tier2_prompt
+
+    cur = ["line"] * 50
+    rep = (["line"] * 3
+           + [f"+big{i} " + "y" * 90 for i in range(60)]
+           + ["line"] * 3)
+    p = f1_tier2_prompt("f.rs", "b", "\n".join(cur), "\n".join(rep),
+                        max_chars=500)
+    body = re.search(
+        r"DIFF BETWEEN CURRENT AND REPLAYED.*?:\n```\n(.*?)```", p,
+        re.S).group(1)
+    assert "@@" in body and "+big" in body      # real content
+    assert "[hunk truncated]" in body           # honestly marked
+    assert len(body) <= 500 + 80                # bounded
+    # the multi-hunk law is unchanged: a small first hunk rides
+    # whole, an oversized SECOND marks the remainder (regions
+    # separated by unchanged lines -> two hunks)
+    cur2 = ["line"] * 40
+    rep2 = (["changed"] * 2 + ["line"] * 20
+            + [f"+z{i} " + "y" * 90 for i in range(60)])
+    p2 = f1_tier2_prompt("f.rs", "b", "\n".join(cur2), "\n".join(rep2),
+                         max_chars=300)
+    body2 = re.search(
+        r"DIFF BETWEEN CURRENT AND REPLAYED.*?:\n```\n(.*?)```", p2,
+        re.S).group(1)
+    assert "@@" in body2 and "+changed" in body2   # hunk one whole
+    assert "more hunks" in body2                   # the tail marked
