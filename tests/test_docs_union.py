@@ -201,3 +201,42 @@ def test_rr16_22_section_boundary_stops_the_extension():
     assert out.index("- cur fix") < out.index("- new fix")
     # and the historical section is untouched
     assert out.index("- ancient fix") > out.index("## 1.0.0")
+
+
+def test_rr18_48_section_identity_and_rst_boundaries():
+    """RR18-48 (fails pre-fix on both legs). LEG 1: the anchor is
+    unique in rep but cur REUSED the phrase in its new release —
+    out_norm.index(section) bound the FIRST repeated subheading and
+    the 2.0.0 backport spliced into 2.1.0 (probe pre-fix
+    verbatim). LEG 2: RST underline headings are invisible to
+    _MD_HEADING — the extension walk sailed past every section
+    boundary and appended the block at the file's bottom."""
+    from capybase.docs_union import propose_docs_union as P
+
+    # LEG 1 — the phrase-reuse misbinding (markdown)
+    base = ("# Changelog\n\n## 2.1.0\n### Bug Fixes\n- top fix\n\n"
+            "## 2.0.0\n### Bug Fixes\n- shared old entry\n\n"
+            "## 1.0.0\n- ancient\n")
+    cur = ("# Changelog\n\n## 2.1.0\n### Bug Fixes\n- top fix\n"
+           "- shared old entry\n- cur fix\n\n"
+           "## 2.0.0\n### Bug Fixes\n- shared old entry\n\n"
+           "## 1.0.0\n- ancient\n")
+    rep = ("# Changelog\n\n## 2.1.0\n### Bug Fixes\n- top fix\n\n"
+           "## 2.0.0\n### Bug Fixes\n- shared old entry\n"
+           "- backport fix\n\n## 1.0.0\n- ancient\n")
+    out = P("CHANGELOG.md", base, cur, rep).text
+    assert out.index("- backport fix") > out.index("## 2.0.0"), out
+    assert out.index("- backport fix") < out.index("## 1.0.0")
+
+    # LEG 2 — the RST boundary walk (the report's own victim shape)
+    base2 = "Changelog\n=========\n\n2.0.0\n-----\n- shared entry\n"
+    cur2 = ("Changelog\n=========\n\n2.0.0\n-----\n- shared entry\n"
+            "- cur fix\n\n1.9.0\n-----\n- historical cur\n")
+    rep2 = ("Changelog\n=========\n\n2.0.0\n-----\n- shared entry\n"
+            "- rep fix\n\n1.9.0\n-----\n- historical cur\n")
+    out2 = P("CHANGELOG.rst", base2, cur2, rep2).text
+    assert out2.index("- rep fix") < out2.index("1.9.0"), out2
+    # the splice never splits an RST heading from its underline
+    lines2 = out2.splitlines()
+    u = lines2.index("1.9.0")
+    assert lines2[u + 1].strip() and set(lines2[u + 1]) <= {"-"}

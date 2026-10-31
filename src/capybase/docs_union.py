@@ -247,10 +247,30 @@ def propose_docs_union(
             # newest-first).
             occ = [k for k, n in enumerate(out_norm) if n == anchor]
             if len(occ) > 1:
-                section = next(
-                    (rep_norm[j]
-                     for j in range(run[0] - 1, -1, -1)
-                     if _MD_HEADING.match(rep_lines[j])), None)
+                # RR18-48: the enclosing section identifies the right
+                # occurrence — but the NEAREST heading may itself
+                # repeat in the output (subheadings recur in every
+                # release), and out_norm.index() bound the FIRST one:
+                # a 2.0.0 backport spliced into 2.1.0 when the anchor
+                # was a phrase cur reused years later. Walk up to the
+                # nearest heading UNIQUE in rep (the release
+                # identity) — a markdown '#' heading, or an RST
+                # underline heading (the TEXT LINE above the underline
+                # is its identity; the underline itself repeats by
+                # construction). None found -> the first occurrence
+                # (changelogs run newest-first).
+                section = None
+                for j in range(run[0] - 1, -1, -1):
+                    if _MD_HEADING.match(rep_lines[j]):
+                        cand = rep_norm[j]
+                    elif (j > 0 and rep_lines[j - 1].strip()
+                          and _RST_UNDERLINE.match(rep_lines[j])):
+                        cand = rep_norm[j - 1]
+                    else:
+                        continue
+                    if rep_norm_count.get(cand, 0) == 1:
+                        section = cand
+                        break
                 if section and section in out_norm:
                     s2 = out_norm.index(section)
                     later = [k for k in occ if k > s2]
@@ -281,6 +301,18 @@ def propose_docs_union(
                             - len(out_norm[k].lstrip("#")))
                     if _lvl <= _anchor_lvl:
                         break
+                elif ((k > 0 and out[k - 1].strip()
+                        and _RST_UNDERLINE.match(out[k]))
+                        or (out[k].strip() and k + 1 < len(out)
+                            and _RST_UNDERLINE.match(out[k + 1]))):
+                    # RR18-48: an RST underline heading is a section
+                    # boundary too — invisible to _MD_HEADING, the
+                    # walk sailed past it and appended the block at
+                    # the file's bottom. Both halves break: the TEXT
+                    # line (a non-empty line whose next line is an
+                    # underline) so the splice never splits a heading
+                    # from its underline, and the underline itself.
+                    break
                 k += 1
             # RR13-17: place-aware leading-blank trim — the join
             # point is out[k-1], not the array end (a block-leading
