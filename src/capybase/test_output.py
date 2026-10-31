@@ -180,18 +180,26 @@ def parse_pytest(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
         )
 
     # Scan for the final summary line (``=== N failed, M passed ===``).
-    failed = passed = 0
+    failed = passed = errors = 0
     for m in _PYTEST_SUMMARY_RE.finditer(combined):
         summary = m.group(2).lower()
         if "failed" in summary or "passed" in summary or "error" in summary:
             fm = re.search(r"(\d+)\s*failed", summary)
             pm = re.search(r"(\d+)\s*passed", summary)
+            em = re.search(r"(\d+)\s*error", summary)
             if fm:
                 failed = max(failed, int(fm.group(1)))
             if pm:
                 passed = max(passed, int(pm.group(1)))
+            if em:
+                errors = max(errors, int(em.group(1)))
 
-    if "error" in combined.lower() and returncode != 0 and failed == 0:
+    # RR16-12: a SUMMARY-LINE error count with PASSED tests is a runtime
+    # fixture/teardown error (tests RAN) — the old 'error in text and
+    # failed == 0' gate routed it to compile_error and the syntax-repair
+    # ladder. passed == 0 keeps the true collection/import crash shape.
+    if ("error" in combined.lower() and returncode != 0
+            and failed == 0 and passed == 0):
         # A collection/import error (not a test assertion failure).
         for line in combined.splitlines():
             if "error" in line.lower() and len(diags) < 5:
@@ -201,10 +209,11 @@ def parse_pytest(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
             summary="pytest: collection/import error before tests ran",
         )
 
-    if failed > 0 or returncode == 1:
+    if failed > 0 or errors > 0 or returncode == 1:
         return TestVerdict(
             kind="failed", tool="pytest",
-            summary=f"pytest: {failed} test(s) failed",
+            summary=f"pytest: {failed} test(s) failed"
+                    + (f", {errors} error(s)" if errors else ""),
         )
 
     if passed > 0 or returncode == 0:
