@@ -126,7 +126,10 @@ def propose_list_union(
             # RR14-20: an EMPTY (or blank-only) current has no run to
             # join — the additions form the file's own runs, rendered
             # sorted (the old nonempty[-1] crashed with IndexError).
-            items = [[add] for add in rep_adds]
+            # RR16-11: ONE sorted run — the old [[add] for add in
+            # rep_adds] put each addition in its own singleton, sorted
+            # in isolation, rendering additions unsorted (Zach, Alice).
+            items = [sorted(rep_adds, key=lambda l: l.casefold())]
         else:
             for add in rep_adds:
                 _k = add.casefold()

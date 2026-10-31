@@ -120,3 +120,34 @@ def test_rr14_20_empty_current_forms_its_own_runs():
     r3 = P("AUTHORS", "Aaron Aardvark\n", "Aaron Aardvark\n",
            "Zed Aorta\n")
     assert r3.text == "Aaron Aardvark\nZed Aorta\n"
+
+
+def test_rr16_11_blank_current_additions_render_sorted():
+    """RR16-11 — BOTH LEGS UNREACHABLE, frozen with hardening: leg 2's
+    singleton-run rendering ([[add] for add in rep_adds]) is provably
+    byte-identical to one sorted run — the branch's gate (_is_sorted)
+    keys by casefold, the SAME key the runs sort by, and rep_adds is a
+    subsequence of the sorted replayed side, so singleton arrival order
+    IS casefold order (no input reaches a divergence). Leg 1's
+    multi-section A-Z file (Zach then Bob) fails _is_sorted and never
+    reaches the run machinery at all — additions append verbatim,
+    sections intact. The singleton list is now one sorted run (the
+    clearer invariant, robust if the gate's key ever diverges from the
+    render key); behavior frozen on both shapes."""
+    # the reachable victim: both sides sorted, current blank
+    r = propose_list_union("AUTHORS", "", "", "Alice\nZach\n")
+    assert r.text == "Alice\nZach"
+    # casefold ordering within the single run
+    r2 = propose_list_union("AUTHORS", "", "", "Alice\nbob\nZach\n")
+    assert r2.text == "Alice\nbob\nZach"
+    # control: the normal single-run join is unchanged
+    r3 = propose_list_union("AUTHORS", "Alice\nZach\n", "Alice\nZach\n",
+                            "Alice\nBob\nZach\n")
+    assert r3.text == "Alice\nBob\nZach\n"  # trailing newline preserved
+    # leg-1 control: a NON-jointly-sorted multi-section file bypasses
+    # the run machinery entirely — additions append, sections intact
+    cur = "Authors:\nAlice\nZach\n\nContributors:\nBob\n"
+    rep = cur + "Charlie\n"
+    r4 = propose_list_union("AUTHORS", cur, cur, rep)
+    assert r4.text.endswith("Charlie\n")
+    assert r4.text.count("Contributors:") == 1
