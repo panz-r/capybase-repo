@@ -198,13 +198,28 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
             # not_clean bucket and out of the metric's denominator
             in_progress = _run("rev-parse", "-q", "--verify",
                                "CHERRY_PICK_HEAD")
+            err_msg = (pick.stderr or pick.stdout).strip()
             if in_progress.ok:
                 _run("cherry-pick", "--abort")
                 return _done(OracleVerdict.NOT_CLEAN)
+            # RR18-39: git itself has NO ground truth for some
+            # legitimate picks — an empty/pre-applied change ("is
+            # now empty" / "nothing to commit") or a merge commit
+            # without -m. These declined WITHOUT a sequencer state
+            # and crashed the whole evaluation batch as
+            # RuntimeError; they are honest not-judged cases.
+            if any(sig in err_msg for sig in (
+                    "is now empty", "nothing to commit",
+                    "is a merge but no -m option")):
+                _run("cherry-pick", "--abort")  # best-effort
+                _run("reset", "--hard", base.stdout.strip())
+                return _done(OracleVerdict.NOT_CLEAN,
+                             mismatch=("git declined the pick: "
+                                       + err_msg[:120],))
             raise RuntimeError(
                 "cherry-pick failed without a conflict (input or "
                 "object error): "
-                + (pick.stderr or pick.stdout).strip()[:200])
+                + err_msg[:200])
         git_tree = _run("rev-parse", "HEAD^{tree}").stdout.strip()
 
         # -- the plan's side: reset to the target, apply, write --
@@ -232,8 +247,16 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
                          mismatch=structural)
         for f, lines in new_texts.items():
             path = Path(scratch_repo) / f
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("\n".join(lines), encoding="utf-8")
+            # RR18-40: an EMPTY result is a whole-file deletion —
+            # writing "\n".join([]) staged a 0-byte blob instead
+            # of removing the path, and every clean deletion
+            # commit mismatched the oracle's tree.
+            if not lines:
+                if path.exists():
+                    path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("\n".join(lines), encoding="utf-8")
         add = _run("add", "-A")
         wt = _run("write-tree")
         if not (add.ok and wt.ok):

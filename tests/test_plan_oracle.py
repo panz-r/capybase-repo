@@ -249,3 +249,79 @@ def test_the_summary_excludes_not_clean_from_the_denominator():
     # never reads a vacuous 1.0
     empty = summarize_oracle([])
     assert empty.correctness_rate is None
+
+
+def test_rr18_39_merge_commit_declines_not_crashes(repo, git_backend):
+    """RR18-39 (fails pre-fix): a merge-commit source_oid made git
+    refuse the cherry-pick WITHOUT a sequencer state ('is a merge
+    but no -m option was given') — no CHERRY_PICK_HEAD, so the
+    disambiguation raised RuntimeError and killed the whole
+    evaluation batch instead of classifying the case not-judged
+    (probe pre-fix verbatim: RuntimeError 'cherry-pick failed
+    without a conflict ... is a merge but no -m option')."""
+    import subprocess
+    from capybase.plan_oracle import run_differential_oracle
+    from capybase.replay_plan import build_replay_plan
+
+    # main carries a real merge commit (merge --no-ff of feat)
+    (repo / "f.py").write_text(BASE_TEXT)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "x.py").write_text("X = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat work")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "feat")
+    merge_oid = _oid(repo, "rev-parse", "HEAD")
+    target_tree = _oid(repo, "rev-parse", "HEAD^{tree}")
+    plan = build_replay_plan([], source_commit=merge_oid,
+                             target_tree=target_tree)
+    result = run_differential_oracle(
+        plan, git_backend, source_oid=merge_oid,
+        target_oid=merge_oid, case="merge-declined")
+    assert result.verdict is OracleVerdict.NOT_CLEAN
+    assert any("merge but no -m" in m for m in result.mismatch)
+    assert _teardown_complete({"repo": repo})
+
+
+def test_rr18_40_whole_file_deletion_is_not_an_empty_blob(repo,
+                                                          git_backend):
+    """RR18-40 (fails pre-fix): a whole-file deletion op (full-range
+    span, empty content) produced new_texts[f] == [] and the
+    materialization wrote join([]) == '' — a 0-byte blob staged at
+    the path instead of a deletion; git's cherry-pick cleanly
+    removed the file, so every clean deletion commit verdicted a
+    FALSE MISMATCH 'tree differs: f.py' (probe pre-fix verbatim).
+    Post-fix the empty result UNLINKS the path."""
+    from capybase.plan_oracle import run_differential_oracle
+    from capybase.replay_plan import build_replay_plan
+
+    (repo / "f.py").write_text(BASE_TEXT)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    git(repo, "rm", "-q", "f.py")
+    git(repo, "commit", "-qm", "delete f.py")
+    source = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "g.py").write_text("G = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "target work")
+    target = _oid(repo, "rev-parse", "HEAD")
+    tree = _oid(repo, "rev-parse", "HEAD^{tree}")
+    ob = PatchObligation(
+        obligation_id="O1", path="f.py", operation="DELETE",
+        source_span=(1, 6), target_span=(1, 6),
+        preimage=tuple(BASE_TEXT.splitlines()), postimage=(),
+        state=ObligationState.TRANSPORTED, replacement=())
+    plan = build_replay_plan(
+        [ob], source_commit=source, target_tree=tree,
+        transport_ops={"O1": {"file": "f.py", "span": (1, 6),
+                              "content": ()}})
+    result = run_differential_oracle(
+        plan, git_backend, source_oid=source, target_oid=target,
+        case="whole-file-delete")
+    assert result.verdict is OracleVerdict.CORRECT
+    assert result.git_tree == result.plan_tree
+    assert _teardown_complete({"repo": repo})

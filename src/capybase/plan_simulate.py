@@ -249,8 +249,16 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
         if not structural:
             for f, lines in new_texts.items():
                 path = Path(scratch_repo) / f
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("\n".join(lines), encoding="utf-8")
+                # RR18-40: an EMPTY result is a whole-file deletion —
+                # writing "\n".join([]) staged a 0-byte blob instead
+                # of removing the path, and every clean deletion
+                # commit mismatched the oracle's tree.
+                if not lines:
+                    if path.exists():
+                        path.unlink()
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("\n".join(lines), encoding="utf-8")
             add = scratch_git._run(
                 ["add", "-A"], what="simulate: stage the edits")
             wt = scratch_git._run(
