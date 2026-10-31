@@ -458,3 +458,42 @@ def test_whole_file_portfolio_reads_the_era_vote(monkeypatch):
         units, accepted, original, journal=_J(), path="f.cc",
         true_sides=true_sides, era_vote=era_current)
     assert out2 is not None and out2[1]["side"] == "replayed"
+
+
+def test_rr16_15_coverage_demands_contiguity():
+    """RR16-15 leg 1: _coverage_against SUMMED matching blocks — a
+    deleted block's braces/imports/blank lines scattered one-or-two at
+    a time across a long result summed past the resurrection threshold
+    (probe pre-fix: 1.0) without the block ever appearing whole. The
+    LARGEST contiguous run carries the coverage now."""
+    from capybase.merge_intent import _coverage_against
+
+    block = ["}", "import a", "", "let x = 1;", "import b", "}"]
+    scattered = (["}", "import a"] + ["filler"] * 50
+                 + ["", "let x = 1;"] + ["f"] * 50 + ["import b", "}"])
+    assert _coverage_against(block, scattered) <= 0.34
+    # the block whole, anywhere in the result: full coverage
+    assert _coverage_against(block, ["head"] + list(block) + ["tail"]) == 1.0
+
+
+def test_rr16_15_stale_lines_keep_token_boundaries():
+    """RR16-15 leg 2: _line_set joined with "" — 'return x' and
+    'returnx' collapsed to the same string, so an identifier split/join
+    drift between the merge and the winning side was invisible to the
+    stale-line gate (probe pre-fix on a genuine asymmetry shape: stale
+    0; post-fix: 1, sample names the drifted line)."""
+    from capybase.merge_intent import asymmetry_takeover_gates
+
+    base = "\n".join(f"base line {i} content" for i in range(20)) + "\n"
+    cur = "\n".join(f"NEW implementation {i}" for i in range(20)) + "\n"
+    rep = base + "# tiny\n"
+    merged = cur.replace("NEW implementation 5", "NEWimplementation 5")
+    g = asymmetry_takeover_gates(base, cur, rep, merged)
+    assert g["winner"] == "current"
+    assert g["stale_lines"] == 1
+    assert "NEWimplementation 5" in g["stale_sample"][0]
+    # control: whitespace/indentation drift alone is still NOT stale
+    merged2 = cur.replace("NEW implementation 5",
+                          "    NEW     implementation 5")
+    g2 = asymmetry_takeover_gates(base, cur, rep, merged2)
+    assert g2["stale_lines"] == 0

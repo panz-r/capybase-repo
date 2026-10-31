@@ -267,7 +267,13 @@ def _coverage_against(block_lines: list[str], result_lines: list[str]) -> float:
     if not block_lines:
         return 0.0
     matcher = line_matcher(block_lines, result_lines)
-    matched = sum(m.size for m in matcher.get_matching_blocks())
+    # RR16-15: the LARGEST contiguous matching run, not the sum —
+    # scattered 1-2 line boilerplate matches across a long file summed
+    # past the resurrection threshold without the block ever appearing
+    # whole (probe: a 6-line block's braces/imports scattered through a
+    # 100-line result scored 1.0).
+    matched = max((m.size for m in matcher.get_matching_blocks()),
+                  default=0)
     return matched / len(block_lines)
 
 
@@ -1005,9 +1011,13 @@ def asymmetry_takeover_gates(
 
     def _line_set(text: str) -> set[str]:
         # Whitespace-collapsed: semantically identical lines with different
-        # indentation must not count as stale.
+        # indentation must not count as stale. RR16-15: joined with a
+        # SPACE, not "" — the fused join collapsed 'return x' and
+        # 'returnx' to the same string, blinding stale-line detection to
+        # identifier changes; a single space keeps whitespace-insensitivity
+        # while preserving token boundaries.
         return {
-            "".join(ln.split())
+            " ".join(ln.split())
             for ln in text.splitlines()
             if ln.strip()
         }
