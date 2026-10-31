@@ -1214,3 +1214,43 @@ def test_rr14_34_jsdoc_enclosing_delimiters_not_nested():
                            "javascript") == "/** Validates input. */"
     assert _format_comment("* Validates.", "/** old */",
                            "javascript") == "/** Validates. */"
+
+
+def test_rr16_44_the_marker_hunt_knows_its_family():
+    """RR16-44: the leakage hunt ran BOTH markers against every
+    language — `# compute n // chunk_size` (python floor division)
+    and `// background: #ffffff` / `// # Overview` (rust hex colors,
+    markdown, pragmas) all flagged STYLE_VIOLATION and forced CEGIS
+    retries on valid rewrites. The hunt is FAMILY-AWARE now
+    (string_lexer's canonical dispatch): Family A (// comments) hunts
+    // only; Family B (# comments) hunts # only; the other marker is
+    content by definition. lang=None keeps the historical both-marker
+    default (the RR3-06 pins' path). The blueprint's regex exemptions
+    were rejected: `\\w+ // \\w+` strips the genuine nested-marker
+    shape too ('outer // inner' is lexically identical to 'n //
+    chunk_size') — the family is the discriminator."""
+    from types import SimpleNamespace as NS
+    from capybase.comment_verifiers import _check_style_violation
+
+    def _run(text, lang):
+        source = "x" * max(12, len(text))
+        plan = NS(actions=[NS(operation="rewrite", text=text,
+                              lineage_id="L1")])
+        frontier = {"L1": [NS(text=source)]}
+        return _check_style_violation(plan, frontier, lang)
+
+    # victims (each flagged pre-fix): python floor division and paths
+    assert _run("# compute n // chunk_size exactly", "python") == []
+    assert _run("# copies from /usr//opt staged tree", "python") == []
+    # rust/c hex colors, markdown headings, pragmas, C# notes
+    assert _run("// background: #ffffff on hover", "rust") == []
+    assert _run("// # Overview section", "rust") == []
+    assert _run("// #pragma once note", "cpp") == []
+    # the language's OWN marker nesting is still leakage
+    assert _run("// outer // inner nested", "rust")
+    assert _run("# outer # inner nested", "python")
+    # the historical default (no language at hand): both markers
+    plan = NS(actions=[NS(operation="rewrite",
+                          text="// outer // inner", lineage_id="L1")])
+    assert _check_style_violation(
+        plan, {"L1": [NS(text="x" * 40)]}, None)

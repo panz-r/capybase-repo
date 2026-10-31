@@ -269,14 +269,23 @@ _STYLE_MAX_LINE = 120
 _RAMBLING_FACTOR = 5
 
 
-def _check_style_violation(plan, frontier_by_id) -> list[CommentFailure]:
+def _check_style_violation(plan, frontier_by_id,
+                           lang: str | None = None) -> list[CommentFailure]:
     """§9 STYLE_VIOLATION — deterministic style heuristics (no LLM).
 
     Catches degenerate rewrites the executable-token invariant can't see:
     - **Rambling**: rewrite text > ``_RAMBLING_FACTOR`` × the longest source
-      variant (the model padded with irrelevant content).
-    - **Comment-syntax leakage**: the rewrite text contains ``//`` or ``#``
-      mid-line (a comment-within-a-comment — the model tried to nest syntax).
+      variant (the model padded the comment with irrelevant content).
+    - **Comment-syntax leakage**: the rewrite text contains the
+      LANGUAGE'S OWN comment marker mid-line (a comment-within-a-comment
+      — the model tried to nest syntax). RR16-44: the hunt is
+      family-aware (string_lexer's canonical dispatch) — a `//` inside
+      a PYTHON comment is floor division or a path (`# n // chunk`),
+      a `#` inside a RUST/C comment is a hex color, a markdown heading
+      or a pragma (`// # Overview`, `// bg: #ffffff`); only the
+      language's OWN marker nesting is leakage. ``lang=None`` (the
+      default) keeps the historical both-marker hunt — conservative
+      for callers with no language at hand.
     - **Degenerate text**: the rewrite is just punctuation/whitespace or a
       single word.
     - **Line-length**: the rewrite produces a line > ``_STYLE_MAX_LINE`` chars
@@ -303,7 +312,18 @@ def _check_style_violation(plan, frontier_by_id) -> list[CommentFailure]:
                 f"rewrite is {len(text)} chars, {_RAMBLING_FACTOR}× the longest "
                 f"source variant ({max_source} chars) — likely rambling"
             )
-        # Comment-syntax leakage: // or # mid-line (after the first char).
+        # Comment-syntax leakage: the LANGUAGE'S marker mid-line
+        # (after the first char). RR16-44: family-aware —
+        # Family A (// comments: rust/c/js/go) hunts // only; a bare
+        # # mid-line is content (hex colors, markdown, pragmas, C#).
+        # Family B (# comments: python/ruby) hunts # only; // is
+        # content (floor division, POSIX paths). None = both (the
+        # historical conservative default).
+        from capybase.adapters.string_lexer import (
+            _lang_uses_slash_comments,
+        )
+        hunt_slash = lang is None or _lang_uses_slash_comments(lang)
+        hunt_hash = lang is None or not _lang_uses_slash_comments(lang)
         for line in text.split("\n"):
             stripped = line.lstrip()
             # Find // or # not at the start (a nested comment marker).
@@ -316,7 +336,10 @@ def _check_style_violation(plan, frontier_by_id) -> list[CommentFailure]:
             # `#` (not before digits, not word-prefixed) is leakage.
             import re as _re3
             mid_nc = _re3.sub(r"[a-zA-Z][a-zA-Z0-9+.\-]*://", "", mid)
-            if "//" in mid_nc or _re3.search(r"(?<!\w)#(?!\d)", mid):
+            slash_hit = hunt_slash and "//" in mid_nc
+            hash_hit = hunt_hash and _re3.search(
+                r"(?<!\w)#(?!\d)", mid)
+            if slash_hit or hash_hit:
                 issues.append(
                     f"rewrite contains comment-syntax (// or #) mid-line: "
                     f"{line.strip()[:60]!r}"
@@ -443,7 +466,7 @@ def verify_comment_plan(
         code_idents = _code_identifier_set(resolved_text, lang)
         failures.extend(_check_stale_identifier(plan, code_idents))
     # STYLE_VIOLATION runs on every plan (cheap, no resolved-file parse).
-    failures.extend(_check_style_violation(plan, frontier_by_id))
+    failures.extend(_check_style_violation(plan, frontier_by_id, lang))
     # DOC_SIGNATURE_MISMATCH runs on Python rewrites whose enclosing function
     # we can identify. Degrades gracefully (no-op) for other languages.
     failures.extend(_check_doc_signature_mismatch(plan, frontier, resolved_text, lang))
