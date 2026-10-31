@@ -387,12 +387,20 @@ def materialize_series_context(source_repo, merge_sha: str,
                 text = ""
             if "<<<<<<<" not in text:
                 # the delete-class shape carries NO markers: the
-                # file sits in a conflicted porcelain state instead
-                st = _git(target_repo, "status", "--porcelain")
+                # file sits in a conflicted porcelain state instead.
+                # RR17-38: -z — paths arrive NUL-separated and
+                # UNQUOTED. Porcelain v1 QUOTES spaced paths (even
+                # with core.quotePath=false, live-probed) and
+                # octal-escapes non-ASCII by default, so a raw ==
+                # on ln[3:] missed every special path and the
+                # materializer falsely fell back to LEGACY_FLATTENED
+                # (dropping the series ancestry) for exactly the
+                # paths whose names need it most.
+                st = _git(target_repo, "status", "--porcelain", "-z")
                 conflicted = any(
                     ln[0:2] in ("DD", "AU", "UD", "UA", "DU", "AA",
                                 "UU") and ln[3:] == conflict_path
-                    for ln in st.stdout.splitlines())
+                    for ln in st.stdout.split("\0") if ln)
                 if not conflicted:
                     result = MaterializationResult(
                         mode=LEGACY_FLATTENED,

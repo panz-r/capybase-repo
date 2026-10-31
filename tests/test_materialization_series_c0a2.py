@@ -546,3 +546,56 @@ def test_a_source_missing_blobs_refuses_by_name(tmp_path):
     assert "partial clone" in result.reason
     # leave-no-trace: no partial build behind the refusal
     assert not target.exists()
+
+
+def test_rr17_38_quoted_and_non_ascii_paths_still_materialize(tmp_path):
+    """RR17-38 (fails pre-fix): porcelain v1 QUOTES paths with
+    spaces (live-probed: ' M \"docs/User Guide.md\"' — even with
+    core.quotePath=false) and octal-escapes non-ASCII by default,
+    so the raw `ln[3:] == conflict_path` missed every special path
+    and the delete-class materializer read 'not conflicted' —
+    declining the series ancestry for exactly the paths whose
+    names need it most. The status check now reads the -z form
+    (NUL-separated, never quoted)."""
+    for conflict_path, text in (
+            ("docs/User Guide.md", "guide v2\n"),
+            ("src/assets/icòon.png", "x\n")):
+        repo = Path(tempfile.mkdtemp(prefix="c0a2-rr38-",
+                                     dir=str(tmp_path)))
+        parent = repo / conflict_path
+        parent.parent.mkdir(parents=True, exist_ok=True)
+        parent.write_text("orig\n")
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "base")
+        _git(repo, "checkout", "-q", "-b", "upstream")
+        parent.write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "u1")
+        _git(repo, "checkout", "-q", "main")
+        _git(repo, "checkout", "-q", "-b", "topic")
+        _git(repo, "rm", "-q", str(parent))
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "t1 delete")
+        m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+                 "merge", "--no-edit", "upstream", check=False)
+        assert m.returncode != 0       # the modify/delete conflict
+        _git(repo, "rm", "-q", str(parent))
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "resolved")
+        merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+        check = verify_anchor(
+            repo, merge_sha, case_path=conflict_path,
+            current_text=text, replayed_text="")
+        assert check.usable is True
+        target = Path(tempfile.mkdtemp(prefix="c0a2-rr38-t-",
+                                       dir=str(tmp_path))) / "r"
+        result = materialize_series_context(
+            repo, merge_sha, target, conflict_path=conflict_path,
+            current_text=text, replayed_text="")
+        # pre-fix: LEGACY_FLATTENED — the quoted status line never
+        # matched, so the materializer read the conflict as absent
+        assert result.mode == SERIES_CONTEXT, \
+            (conflict_path, result.reason)
