@@ -33,7 +33,13 @@ def _normalize(text: str) -> str:
     if not text:
         return ""
     lines = text.split("\n")
-    return "\n".join(_WS_RE.sub(" ", ln.strip()) for ln in lines if ln.strip())
+    # RR17-32: blank lines are LINES — filtering them collapsed a
+    # deleted/inserted blank separator into shape (0,0,0) and made
+    # differently-spaced conflicts hash-identical, contradicting the
+    # docstring's own law. A whitespace-only line normalizes to ""
+    # (cosmetic), an empty line stays empty, and the line COUNT
+    # carries the structure.
+    return "\n".join(_WS_RE.sub(" ", ln.strip()) for ln in lines)
 
 
 def _side_shape(base_norm: str, side_norm: str) -> tuple[int, int, int]:

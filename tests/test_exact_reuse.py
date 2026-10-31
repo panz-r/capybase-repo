@@ -348,3 +348,28 @@ def test_rr_f35_same_shape_same_path_different_content_never_matches(
                    for nm in reuse.near_misses)
     if reuse is not None and not reuse.skip_reason:
         raise AssertionError("different code must never be reused")
+
+
+def test_rr17_32_blank_lines_are_lines_in_the_shape():
+    """RR17-32 (fails pre-fix): _normalize filtered blank lines,
+    contradicting its own docstring ('NEWLINES must be preserved') —
+    an edit consisting of deleting a blank separator read shape
+    (0,0,0), and differently-spaced conflicts hash-identical (a
+    false shape-cache collision). Blank lines now count: a
+    whitespace-only line normalizes to '' (cosmetic), and the line
+    COUNT carries the structure."""
+    from capybase.memory.shape import (_normalize, _side_shape,
+                                       conflict_shape_hash)
+    base = "def a(): pass\n\ndef b(): pass"
+    tight = "def a(): pass\ndef b(): pass"
+    assert _normalize(base) == "def a(): pass\n\ndef b(): pass"
+    assert _normalize(tight) == "def a(): pass\ndef b(): pass"
+    # deleting the blank separator is a REMOVED line, not nothing
+    assert _side_shape(_normalize(base), _normalize(tight)) == \
+        (0, 1, 0)                                    # pre-fix: (0,0,0)
+    # distinct spacing no longer hash-collides
+    assert conflict_shape_hash(base=base, current=base,
+                               replayed=tight) != \
+        conflict_shape_hash(base=base, current=base, replayed=base)
+    # cosmetic control: extra spaces inside a line still vanish
+    assert _normalize("a  b\n  \nc") == "a b\n\nc"
