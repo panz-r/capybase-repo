@@ -92,8 +92,18 @@ class SeriesCounterexample:
             # one line below sort for exactly this reason.
             ",".join(sorted(self.implicated_regions)),
             ",".join(sorted(self.implicated_symbols)),
-            "->".join(f"{l}->{e}" for l, e, _
-                      in self.dependency_path),
+            # RR18-24: the EDGE EVIDENCE rides the preimage — the
+            # old discard (l, e, _) collided distinct counterexamples
+            # that share a commit transition but prove DIFFERENT
+            # causal failures (a type mismatch vs a dropped handler),
+            # and the fabric's idempotent record silently dropped
+            # every one after the first.
+            "->".join(
+                "{}->{}:{}".format(
+                    l, e, "&".join(sorted(
+                        [ev] if isinstance(ev, str)
+                        else [str(x) for x in ev])))
+                for l, e, ev in self.dependency_path),
             # RR16-35: RECURSIVE canonical order.
             # repr(sorted(items())) sorted the OUTER keys only — a
             # nested dict (path_heads: {path: head}) hashed in

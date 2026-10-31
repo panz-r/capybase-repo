@@ -448,3 +448,30 @@ def test_rr16_06_root_level_non_tuple_files_are_paths():
     assert adm2.decision == ELIMINATED
     adm3 = admission_over_trajectory(cx([], ["main"]), {"main.go"}, texts)
     assert adm3.decision == ADMITTED
+
+
+def test_rr18_24_edge_evidence_joins_the_identity():
+    """RR18-24 (fails pre-fix): finalize discarded the dependency
+    edges' EVIDENCE (l, e, _) — two counterexamples sharing a
+    commit transition but proving DIFFERENT causal failures (a
+    signature mismatch vs a dropped timeout handler) hashed to one
+    id, and the fabric's idempotent record silently dropped every
+    one after the first: the planner's reconsideration context
+    named only the first failure and the model kept re-failing the
+    second. The evidence rides the preimage now (order-
+    insensitively within an edge)."""
+    from capybase.series_counterexample import SeriesCounterexample
+
+    def mk(ev):
+        return SeriesCounterexample(
+            originating_commit="c_alpha", failure_family="SEM",
+            witness="w",
+            dependency_path=[("c_beta", "c_alpha", ev)])
+
+    a = mk(["sig mismatch"]).finalize()
+    b = mk(["timeout handler dropped"]).finalize()
+    assert a.counterexample_id != b.counterexample_id   # pre: equal
+    assert mk(["sig mismatch"]).finalize().counterexample_id == \
+        a.counterexample_id                # stable identity
+    assert mk(["a", "b"]).finalize().counterexample_id == \
+        mk(["b", "a"]).finalize().counterexample_id
