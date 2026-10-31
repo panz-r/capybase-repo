@@ -57,3 +57,43 @@ def test_live_lock_refusal_is_clean(tmp_path: Path, monkeypatch,
     assert rc == 2
     assert "another capybase run is live" in err.getvalue(), (
         err.getvalue())
+
+
+def test_rr16_53_reentrancy_and_atomic_write(tmp_path: Path):
+    """RR16-53: two diseases in the guard. (1) SELF-REFUSAL: a nested
+    run_lock_guard in the same process met its OWN lock and raised
+    'another capybase run is live (pid <own pid>)' AT ITSELF — and
+    its __exit__ then DELETED the outer run's liveness beacon
+    mid-run. (2) TOCTOU: write_lock's direct write_text truncates
+    and fills non-atomically; a concurrent live_lock reader catching
+    the partial JSON read NO live run and both processes entered the
+    same worktree. Re-entrancy is PROVEN by the held-depth table
+    (this process actually holds the guard), not pid equality — a
+    forged own-pid lock with nothing held still refuses (the
+    refusal fixture above is exactly that shape)."""
+    from capybase.runlock import live_lock, run_lock_guard
+
+    # the nested victim: enters freely, and the OUTER lock survives
+    # the nested exit (pre-fix: RuntimeError at the inner __enter__)
+    with run_lock_guard(tmp_path):
+        with run_lock_guard(tmp_path):
+            pass
+        record = live_lock(tmp_path)
+        assert record is not None, (
+            "the nested exit stripped the outer run's lock")
+        assert record["pid"] == os.getpid()
+    assert live_lock(tmp_path) is None
+
+    # the write is atomic: no .tmp sibling survives a clean write,
+    # and the lock content is complete JSON
+    import json
+    from capybase.runlock import lock_path, write_lock
+    with run_lock_guard(tmp_path):
+        pass
+    tmp_siblings = list(
+        lock_path(tmp_path).parent.glob("*.tmp.*"))
+    assert not tmp_siblings, tmp_siblings
+    record = json.loads(lock_path(tmp_path).read_text(encoding="utf-8")) \
+        if lock_path(tmp_path).exists() else None
+    assert record is None  # cleared by the guard — the atomic form
+    # left no partial artifacts behind

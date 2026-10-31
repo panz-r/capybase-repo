@@ -66,11 +66,20 @@ def write_lock(repo: str | Path) -> None:
     p = lock_path(repo)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({
+        # RR16-53: write-then-rename — a direct write_text truncates
+        # and fills non-atomically, and a concurrent live_lock reader
+        # catching the partial JSON (JSONDecodeError -> None) would
+        # see NO live run and both processes would enter the same
+        # worktree. The rename is atomic; a leftover tmp on a crash
+        # is inert (live_lock reads only the real path).
+        data = json.dumps({
             "pid": os.getpid(),
             "start_time": _start_time(os.getpid()),
             "repo": str(Path(repo).resolve()),
-        }), encoding="utf-8")
+        })
+        tmp = p.with_suffix(f".tmp.{os.getpid()}")
+        tmp.write_text(data, encoding="utf-8")
+        tmp.replace(p)
     except OSError:
         pass  # locking is advisory; a run without a lock is still correct
 
@@ -108,6 +117,11 @@ def live_lock(repo: str | Path) -> dict | None:
     return record
 
 
+#: RR16-53: per-repo re-entrancy depth — only the outermOST
+#: run_lock_guard exit may clear the lock.
+_HELD: dict[str, int] = {}
+
+
 class run_lock_guard:
     """Context manager: hold the run lock for ``repo`` across a run.
 
@@ -124,16 +138,38 @@ class run_lock_guard:
         # stole the first's liveness beacon and `clean` would then see no
         # live run mid-rebase. Dead/stale locks are still overwritten.
         live = live_lock(self.repo)
+        # RR16-53: a live lock OWNED BY THIS PID is OURS — a re-entrant
+        # guard (a nested command in the same process) raised the
+        # refusal AT ITSELF, and its __exit__ then DELETED the outer
+        # run's liveness beacon mid-run. Re-entrancy enters freely at
+        # depth; only the OUTERMOST exit clears (a nested exit must
+        # not strip protection from the run that still holds it).
+        key = str(Path(self.repo).resolve())
         if live is not None:
+            # re-entrancy is PROVEN by the held-depth table — this
+            # process actually holds the guard — not by pid equality
+            # alone: a forged or leftover lock carrying OUR pid while
+            # we hold nothing is not ours to steam through (the
+            # refusal fixture forges exactly that shape).
+            if _HELD.get(key):
+                _HELD[key] += 1
+                return self
             raise RuntimeError(
                 f"another capybase run is live on this repo "
                 f"(pid {live.get('pid')}, started {live.get('start_time', '?')}). "
                 f"Refusing to start. Delete {lock_path(self.repo)} only if "
                 f"that process is really gone.")
         write_lock(self.repo)
+        _HELD[key] = 1
         return self
 
     def __exit__(self, *exc) -> None:
+        key = str(Path(self.repo).resolve())
+        depth = _HELD.get(key, 1)
+        if depth > 1:
+            _HELD[key] = depth - 1
+            return
+        _HELD.pop(key, None)
         clear_lock(self.repo)
 
 
