@@ -178,3 +178,73 @@ def test_packet_to_dict_serializable():
     json.dumps(d)
     assert d["claim"]["claim_id"] == "LC1.1"
     assert len(d["evidence"]) >= 1
+
+
+def test_rr17_53_no_code_evidence_never_builds_the_window_set(monkeypatch):
+    """RR17-53 (fails pre-fix): the O(lines x 40) window-hash set
+    built UNCONDITIONALLY on every per-claim invocation — a packet
+    with no code evidence paid it anyway, and K claims against one
+    buffer paid it K times. The set is now built lazily on the
+    first code evidence that needs it, and cached across the
+    per-claim invocations that share the frozen buffer."""
+    import hashlib as _hl
+    import capybase.jury_evidence as je
+    je._frozen_window_hashes.cache_clear()
+
+    calls = {"n": 0}
+    real = _hl.sha256
+
+    def counting(data):
+        calls["n"] += 1
+        return real(data)
+
+    monkeypatch.setattr(je.hashlib, "sha256", counting)
+
+    code = "\n".join(f"line {i}" for i in range(200)) + "\n"
+    claim = Claim(claim_id="LC1.1", lineage_id="LC1", text="Retries errors")
+    no_code = EvidencePacket(
+        claim=claim, evidence=[
+            EvidenceItem(id="SIG:fetch", kind="signature",
+                         text="fn fetch()", provenance=""),
+        ])
+    assert validate_evidence_packet(no_code, code, []) == []
+    assert calls["n"] == 0            # pre-fix: 8000 window digests
+
+    with_code = EvidencePacket(
+        claim=claim, evidence=[
+            EvidenceItem(
+                id="CODE:L0-2", kind="code", text="line 0\nline 1",
+                anchor_hash=real(b"line 0\nline 1").hexdigest()[:16],
+                provenance=""),
+        ])
+    assert validate_evidence_packet(with_code, code, []) == []
+    built = calls["n"]
+    assert built > 0                  # the lazy build paid once
+    # the cached second claim against the same buffer pays nothing
+    assert validate_evidence_packet(with_code, code, []) == []
+    assert calls["n"] == built
+
+
+def test_rr17_54_a_bare_anchor_names_itself_in_the_ids():
+    """RR17-54 (fails pre-fix): build_evidence_packet's two id sites
+    fell back to '' / 'fn' for a colon-less anchor while the
+    extractors themselves treat a bare anchor as the function name —
+    a bare 'compute' emitted 'SIG:' and 'CODE:fn:L1-2', and two
+    claims on different bare anchors in one batch collided on
+    'SIG:' (the duplicate-id check's false human_review, the exact
+    shape the dedupe comment exists to prevent)."""
+    import sys
+    sys.path.insert(0, "tests")
+    from test_jury_evidence import _ledger
+    claim = Claim(claim_id="LC1.1", lineage_id="LC1", text="Retries")
+    led = _ledger("LC1", "compute", [("base", "// x")])
+    packet = build_evidence_packet(
+        claim, "fn compute() { 1 }\n", led, lang="rust")
+    ids = [e.id for e in packet.evidence]
+    assert "SIG:compute" in ids             # pre-fix: 'SIG:'
+    assert any(i.startswith("CODE:compute:") for i in ids)  # 'CODE:fn:'
+    # the anchored form rides unchanged
+    led2 = _ledger("LC1", "function:compute", [("base", "// x")])
+    packet2 = build_evidence_packet(
+        claim, "fn compute() { 1 }\n", led2, lang="rust")
+    assert "SIG:compute" in [e.id for e in packet2.evidence]

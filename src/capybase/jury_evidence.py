@@ -25,6 +25,7 @@ on validated structured fields, not free-text explanations.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from dataclasses import dataclass, field
@@ -191,13 +192,16 @@ def build_evidence_packet(
     # Signature evidence.
     sig = _extract_signature(frozen_code, anchor_symbol, lang)
     if sig:
-        func_name = anchor_symbol.split(":", 1)[-1] if ":" in anchor_symbol else ""
+        # RR17-54: a bare anchor IS the name (the extractors' own
+        # law) — the old '' fallback emitted 'SIG:' and collided
+        # across claims in one batch
+        func_name = anchor_symbol.split(":", 1)[-1]
         packet.evidence.append(EvidenceItem(
             id=_sig_id(func_name), kind="signature", text=sig,
         ))
     # Code evidence (anchored blocks with hashes).
     for label, block_text, h in _extract_code_blocks(frozen_code, anchor_symbol, lang):
-        func_name = anchor_symbol.split(":", 1)[-1] if ":" in anchor_symbol else "fn"
+        func_name = anchor_symbol.split(":", 1)[-1]
         packet.evidence.append(EvidenceItem(
             id=_code_id(func_name, label), kind="code", text=block_text, anchor_hash=h,
         ))
@@ -224,6 +228,21 @@ def build_evidence_packet(
 # ---------------------------------------------------------------------------
 
 
+@functools.lru_cache(maxsize=4)
+def _frozen_window_hashes(frozen_code: str) -> frozenset:
+    """All sha256[:16] of 1..40-line contiguous windows of the code
+    (bounded: O(lines*40)) — the membership set a code evidence's
+    anchor_hash must belong to. Cached: validate_evidence_packet is
+    invoked per claim against the SAME frozen buffer."""
+    frozen_lines = frozen_code.split("\n") if frozen_code else []
+    out: set[str] = set()
+    for start in range(len(frozen_lines)):
+        for span in range(1, min(41, len(frozen_lines) - start + 1)):
+            chunk = "\n".join(frozen_lines[start:start + span])
+            out.add(hashlib.sha256(chunk.encode()).hexdigest()[:16])
+    return frozenset(out)
+
+
 def validate_evidence_packet(
     packet: EvidencePacket, frozen_code: str, ledger_entries: list,
 ) -> list[str]:
@@ -239,17 +258,11 @@ def validate_evidence_packet(
     """
     errors: list[str] = []
     seen_ids: set[str] = set()
-    # Pre-compute all sha256[:16] of contiguous substrings of the frozen code.
-    # (Expensive in general; we approximate by hashing line-chunks of the frozen
-    # code and checking membership. A code evidence block is valid if its hash
-    # matches any contiguous chunk.)
-    frozen_lines = frozen_code.split("\n") if frozen_code else []
-    frozen_hashes: set[str] = set()
-    # Hash all 1..40-line windows starting at each line (bounded: O(lines*40)).
-    for start in range(len(frozen_lines)):
-        for span in range(1, min(41, len(frozen_lines) - start + 1)):
-            chunk = "\n".join(frozen_lines[start:start + span])
-            frozen_hashes.add(hashlib.sha256(chunk.encode()).hexdigest()[:16])
+    # RR17-53: the window set is built LAZILY (a packet with no code
+    # evidence never pays it) and CACHED across the per-claim
+    # invocations that share one frozen buffer (the set is a pure
+    # function of frozen_code).
+    frozen_hashes: frozenset | None = None
     # Ledger provenance lookup.
     ledger_versions: dict[tuple[str, str], str] = {}
     for entry in ledger_entries:
@@ -263,6 +276,9 @@ def validate_evidence_packet(
             errors.append(f"duplicate evidence id: {ev.id}")
         seen_ids.add(ev.id)
         if ev.kind == "code":
+            if ev.anchor_hash:
+                if frozen_hashes is None:
+                    frozen_hashes = _frozen_window_hashes(frozen_code)
             if ev.anchor_hash and ev.anchor_hash not in frozen_hashes:
                 errors.append(
                     f"code evidence {ev.id} anchor_hash not found in frozen buffer "
