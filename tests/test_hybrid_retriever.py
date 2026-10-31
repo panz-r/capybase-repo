@@ -286,3 +286,60 @@ def test_hybrid_scores_flow_into_context_bundle(tmp_path):
     ctx = cb.build(unit)
     assert len(ctx.retrieval_scores) == len(ctx.retrieved_examples)
     assert all(isinstance(s, float) for s in ctx.retrieval_scores)
+
+def test_rr17_15_same_summary_explanations_do_not_cross(tmp_path):
+    """RR17-15: the explanation join keyed by ex.summary — summaries
+    collide routinely ("Update dependencies", ""), and a collided key
+    let one example's explanation (same_path, prior_outcome) be
+    attributed to a DIFFERENT example sharing the string. The join
+    keys by the example's full identity (summary/base/current/
+    replayed/resolved); the lexical side is stubbed to the collision
+    shape so the join itself is under test."""
+    from capybase.conflict_model import HistoricalExample
+    from capybase.memory.retriever import (
+        HybridRetriever, LexicalRetriever, RetrievalExplanation,
+    )
+    from capybase.memory.store import Experience, ExperienceStore
+
+    store = ExperienceStore(tmp_path / "mem.jsonl")
+    e1 = Experience(
+        example=HistoricalExample(
+            summary="Fix conflict", base="b1", current="c1",
+            replayed="r1", resolved="alpha-kept"),
+        outcome="accepted", language="python")
+    e2 = Experience(
+        example=HistoricalExample(
+            summary="Fix conflict", base="b2", current="c2",
+            replayed="r2", resolved="beta-kept"),
+        outcome="rejected", language="python")
+    store.append(e1)
+    store.append(e2)
+
+    # the collision shape: BOTH pairs share the summary; each
+    # explanation carries ITS example's outcome
+    pairs = [
+        (RetrievalExplanation(score=1.0, prior_outcome="accepted"),
+         e1.example),
+        (RetrievalExplanation(score=1.0, prior_outcome="rejected"),
+         e2.example),
+    ]
+    lex = LexicalRetriever(store)
+    lex.retrieve_explained = lambda *a, **k: list(pairs)
+    # the embedding side is irrelevant to the join — stub the
+    # hybrid's scored boundary so the JOIN is exactly under test
+    class _Any:
+        def __getattr__(self, name):
+            raise AssertionError("embedding side must not run")
+
+    class _JoinHarness(HybridRetriever):
+        def retrieve_scored(self, query, **kw):
+            return [(0.9, e1.example), (0.8, e2.example)]
+    r = _JoinHarness(lex, _Any())
+    got = r.retrieve_explained("anything", k=2)
+    by_resolved = {ex.resolved: expl for expl, ex in got}
+    assert len(by_resolved) == 2, got
+    # each explanation's outcome matches ITS example — pre-fix the
+    # summary-keyed join attributed the LAST pair's explanation to
+    # both (probe shape: both read "rejected")
+    assert by_resolved["alpha-kept"].prior_outcome == "accepted"
+    assert by_resolved["beta-kept"].prior_outcome == "rejected"
