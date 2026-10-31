@@ -592,21 +592,31 @@ def build_downstream_map(plan: SeriesPlan, i: int) -> DownstreamMap:
                                "mention", f"mention:{n} in {f_j}")
         # module-stem mentions (an import of the obligation's module) —
         # WEAK evidence (common stems match anything); M13-4 weighs it
-        # RR17-19 (RR16-36's law at this site): a GENERIC stem is
-        # not a module mention — 'types'/'log'/'error' appear in
-        # nearly every file's comments and annotations, and each
-        # match minted a "mention" edge: the downstream map densified
-        # quadratically with false dependencies. The reserved-stem
-        # set (the rename-mention site's own law) gates here too.
+        # RR17-19 (RR16-36's law at this site, refined): a GENERIC stem
+        # in PROSE is not a module mention — 'types'/'log'/'error'
+        # appear in nearly every file's comments and annotations, and
+        # each match minted a "mention" edge: the downstream map
+        # densified quadratically with false dependencies. But a
+        # generic stem in an IMPORT LINE is evidence by construction
+        # ('import util' IS a module reference — M13-4's designed case),
+        # so the reserved stems are gated to import lines, not silenced.
         for f_obl in sorted(files_obl):
             stem = f_obl.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-            if len(stem) < 2 or stem.lower() in _RESERVED_STEMS:
+            if len(stem) < 2:
                 continue
+            reserved = stem.lower() in _RESERVED_STEMS
             pat = re.compile(rf"\b{re.escape(stem)}\b")
             for f_j, text in sorted(cj.texts.items()):
                 if f_j == f_obl:
                     continue
-                if pat.search(text):
+                if reserved:
+                    hit = any(
+                        ln.lstrip().startswith(("import ", "from "))
+                        and pat.search(ln)
+                        for ln in text.splitlines())
+                else:
+                    hit = bool(pat.search(text))
+                if hit:
                     _touch(file_region(f_obl), cj.sha, "mention",
                            f"mention:{stem} in {f_j}")
     regions = sorted(

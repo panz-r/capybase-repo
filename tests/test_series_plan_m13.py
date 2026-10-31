@@ -323,3 +323,19 @@ def test_rr17_19_generic_stems_mint_no_downstream_mentions(tmp_path):
         if r == file_region("gateway.py")
         for t in touches if t.kind == "mention")
     assert gw_mentions, "the distinctive-stem mention edge died"
+
+    # the REFINEMENT's leg (M13-4's own designed case, caught by the
+    # full gate on test_the_import_is_stem_mention_evidence): a
+    # RESERVED stem in a real IMPORT line is evidence by construction
+    # — the blanket silence of the first cut of this fix broke it
+    _commit("C4 imports types", {
+        "importer.py": "import types\n\n\ndef use():\n"
+                       "    return types\n"})
+    plan4 = build_series_plan(repo, base, "HEAD")   # include C4
+    m4 = build_downstream_map(plan4, 0)
+    imp_mentions = sorted(
+        t for r, touches in m4.touches.items()
+        if r == types_region
+        for t in touches if t.kind == "mention")
+    assert imp_mentions, \
+        "a genuine import of a reserved-stem module must mint"
