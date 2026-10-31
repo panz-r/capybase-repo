@@ -336,3 +336,49 @@ def test_a_failed_repoint_withholds_the_candidate(tmp_path):
     # and NO stale bookmark lingers at the onto
     assert _git(repo, "for-each-ref", "refs/capybase/spec/",
                 check=True).stdout.strip() == ""
+
+
+def test_rr16_46_the_alternative_write_is_locale_proof(tmp_path):
+    """RR16-46: the alternative staging opened its target with a
+    BARE open("w") — the encoding follows the locale, and LC_ALL=C
+    CI runners resolved it to ASCII, so the first non-ASCII byte in
+    an alternative (an author's name, a copyright symbol) raised
+    UnicodeEncodeError and crashed the speculative fork. The write
+    is explicit UTF-8 now; the pin runs under a real C-locale child
+    so the locale dependence is exercised, not assumed away."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    # ASCII-only child source (the C-locale command line cannot
+    # carry the non-ASCII payload); the text is built from escapes.
+    script = tmp_path / "child.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        "src = Path('src/capybase/counterfactual_probe.py')"
+        ".read_text(encoding='utf-8')\n"
+        "assert 'open(target, \"w\", encoding=\"utf-8\")' in src, "
+        "'the staging write lost its encoding'\n"
+        "text = 'Ren\\xe9 M\\xfcller'\n"
+        "try:\n"
+        "    open('/tmp/rr16-46-pin-bare.txt', 'w').write(text)\n"
+        "    bare_ok = True\n"
+        "except UnicodeEncodeError:\n"
+        "    bare_ok = False\n"
+        "open('/tmp/rr16-46-pin-fixed.txt', 'w',"
+        " encoding='utf-8').write(text)\n"
+        "fixed = Path('/tmp/rr16-46-pin-fixed.txt').read_bytes()\n"
+        "assert fixed == text.encode('utf-8')\n"
+        "print('bare-crashes:', not bare_ok)\n"
+        "print('fixed-writes-utf8: True')\n",
+        encoding="ascii")
+    out = subprocess.run(
+        [sys.executable, str(script)], capture_output=True,
+        text=True, cwd=Path(__file__).resolve().parent.parent,
+        env={"LC_ALL": "C", "LANG": "C", "PATH": "/usr/bin:/bin",
+             "PYTHONUTF8": "0", "HOME": "/tmp"})
+    assert out.returncode == 0, out.stderr
+    assert "bare-crashes: True" in out.stdout, (
+        "the C-locale child did not reproduce the bare-open disease "
+        f"(stdout={out.stdout!r}) — the pin's premise is gone")
+    assert "fixed-writes-utf8: True" in out.stdout

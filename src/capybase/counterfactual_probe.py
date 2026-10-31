@@ -142,7 +142,11 @@ def run_counterfactual(repo, spec_journal, plan, origin_position,
         parent = os.path.dirname(target)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        with open(target, "w") as fh:
+        # RR16-46: explicit UTF-8 — a bare open() follows the locale,
+        # and LC_ALL=C CI runners resolved it to ASCII, crashing the
+        # speculative fork on the first non-ASCII byte in the
+        # alternative (a copyright symbol, an author's name).
+        with open(target, "w", encoding="utf-8") as fh:
             fh.write(alternative_text)
         if _git(branch.worktree, "add", "-A").returncode != 0:
             raise RuntimeError(
