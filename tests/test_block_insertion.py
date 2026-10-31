@@ -285,3 +285,35 @@ def test_rr10_44_verbatim_block_preserves_drops_and_closers():
                                  other_side_text=other2)
     assert r2.status == STATUS_APPLIED, r2.certificate
     assert r2.text.count("case") == 4
+
+
+class TestRR16_14:
+
+    def test_no_trailing_newline_does_not_fuse_tokens(self):
+        """RR16-14: a candidate lacking its trailing newline left the
+        last line bare — splicing the block after it fused the tokens
+        ('let c = 3;let z = 9;') and the round-trip presence check
+        DECLINED a purely mechanical insertion (probe pre-fix: BLOCKED,
+        'lines not present after edit'). The head's last line gains its
+        newline first; the insertion applies cleanly."""
+        resolved = "let a = 1;\nlet c = 3;"       # no trailing newline
+        other = "let a = 1;\nlet c = 3;\nlet z = 9;\n"
+        r = propose_block_insertion(
+            resolved, [_add_ob("let z = 9;")],
+            base_text="let a = 1;\nlet c = 3;",
+            other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert r.text.endswith("let c = 3;\nlet z = 9;\n")
+        assert "3;let" not in r.text     # no fused token
+
+    def test_midfile_insertion_unchanged(self):
+        """Control: newline-complete candidates splice exactly as
+        before (the head fix only touches a bare final line)."""
+        resolved = "let a = 1;\nlet c = 3;\n"
+        other = "let a = 1;\nlet b = 2;\nlet c = 3;\n"
+        r = propose_block_insertion(
+            resolved, [_add_ob("let b = 2;")],
+            base_text="let a = 1;\nlet c = 3;\n",
+            other_side_text=other)
+        assert r.status == STATUS_APPLIED
+        assert r.text == "let a = 1;\nlet b = 2;\nlet c = 3;\n"

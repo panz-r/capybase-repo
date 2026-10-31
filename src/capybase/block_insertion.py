@@ -262,8 +262,16 @@ def propose_block_insertion(
             for line in block_lines
         )
 
+        # RR16-14: a candidate without a trailing newline leaves its
+        # last line bare (splitlines keepends) — splicing the block
+        # after it FUSED the tokens ('let c = 3;let z = 9;') and the
+        # round-trip presence check declined a purely mechanical
+        # insertion. The head's last line gains its newline first.
+        head = list(candidate_lines_list[:insert_after_idx + 1])
+        if head and not head[-1].endswith("\n"):
+            head[-1] = head[-1] + "\n"
         edited_lines = (
-            candidate_lines_list[:insert_after_idx + 1]
+            head
             + [block_with_endings]
             + candidate_lines_list[insert_after_idx + 1:]
         )
