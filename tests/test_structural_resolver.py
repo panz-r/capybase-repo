@@ -2561,3 +2561,35 @@ def test_rr15_40_unrepairable_imbalance_declines():
         orch3, _rr15_40_unit({}), cand, "b", "    x", "r", core_offset=9)
     assert r3 is not None
     assert r3.count("{") == r3.count("}")
+
+
+def test_rr16_52_disjoint_delete_plus_keep_stays_the_r40_doctrine():
+    """RR16-52 DISPOSITIONED REJECTED (live evidence): the report is
+    right that the ``deleted - other_changed`` guards decline every
+    disjoint deletion — but that is the r40 doctrine, not an
+    accident: this resolver's deterministic tier NEVER silently
+    applies a deletion of a line the other side kept (r40's pin: the
+    disjoint merger once did exactly that and was judged data loss).
+    The blueprint's git-semantics fix (delete+keep is clean) breaks
+    two frozen laws — r40's never-silently-drop and RR-F-19's
+    decline-through-the-generalized-path — and the report's harm
+    claim ('clean deletions sent to the LLM') is false in the live
+    pipeline: the report's own scenario (line1 modified + line10
+    deleted) never reaches the disjoint rule — lint_vs_refactor
+    resolves it deterministically first. OBSERVATION registered out
+    of scope: lint_vs_refactor judges a pure-deletion side a
+    'subsequence of base' (lint) and takes the OTHER side verbatim —
+    the deletion is dropped, a data-loss shape neither the report
+    nor RR16-52's blueprint addresses."""
+    from capybase.structural_resolver import _try_disjoint_merge
+
+    base = "\n".join(f"line{i}" for i in range(1, 11)) + "\n"
+    cur = "LINE1-changed\n" + "\n".join(
+        f"line{i}" for i in range(2, 11)) + "\n"
+    rep = "\n".join(f"line{i}" for i in range(1, 10)) + "\n"
+    # the doctrine: delete+keep declines at the disjoint rule (r40)
+    assert _try_disjoint_merge(base, cur, rep) is None
+    # and the report's scenario still resolves deterministically —
+    # the pipeline never sends it to the LLM
+    r = resolve_structurally(_unit(base, cur, rep))
+    assert r.text is not None and r.rule != "llm"
