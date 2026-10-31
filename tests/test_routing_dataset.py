@@ -135,3 +135,42 @@ def test_the_committed_fixture():
     # determinism against the checked-in bytes
     assert render_jsonl(report) == render_jsonl(
         fold_routing_dataset([FIXTURE_DIR]))
+
+
+def test_rr18_59_envelope_session_id_not_state_machine(tmp_path):
+    """RR18-59 (fails pre-fix): the harvester tracked session
+    identity ONLY via a session_started state transition — journals
+    without a leading session_started (worker pods writing directly,
+    rotated/truncated journals) left sid='', every such session's
+    rows keyed ('', seq) collided, and sessions 2..N were silently
+    DROPPED from the training corpus (probe pre-fix: two pod
+    journals, envelope session_ids pod_a/pod_b, same seq ranges ->
+    2 rows / sessions=1 / all rows tagged '')."""
+    import json
+
+    from capybase.routing_dataset import fold_routing_dataset
+
+    for i, pod in enumerate(("pod_a", "pod_b")):
+        d = tmp_path / f"sess_{i}"
+        d.mkdir()
+        lines = [json.dumps({
+            "seq": q, "session_id": pod,
+            "event_type": "mechanism_attempt",
+            "payload": {"mechanism": "llm", "outcome": "ok",
+                        "fingerprint": "f"}})
+            for q in (1, 2)]
+        (d / "journal.jsonl").write_text("\n".join(lines) + "\n")
+    rep = fold_routing_dataset([tmp_path])
+    assert len(rep["rows"]) == 4
+    assert rep["sessions"] == 2
+    assert sorted({r["session_id"] for r in rep["rows"]}) == \
+        ["pod_a", "pod_b"]
+    # a journal with NO envelope ids at all: the directory names it
+    d3 = tmp_path / "sess_dirid"
+    d3.mkdir()
+    (d3 / "journal.jsonl").write_text(json.dumps({
+        "seq": 1, "event_type": "mechanism_attempt",
+        "payload": {"mechanism": "x", "outcome": "y",
+                    "fingerprint": "z"}}) + "\n")
+    rep2 = fold_routing_dataset([tmp_path])
+    assert any(r["session_id"] == "sess_dirid" for r in rep2["rows"])

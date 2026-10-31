@@ -76,11 +76,18 @@ def fold_routing_dataset(roots) -> dict:
                     pass
                 unreadable += 1
             final = _final_result(events)
-            sid = ""
+            # RR18-59: session identity comes from EVERY event's
+            # envelope (JournalEvent carries session_id on all lines),
+            # with the session DIRECTORY as the fallback — the old
+            # session_started state machine left sid="" for journals
+            # without a leading session_started (worker pods, rotated
+            # or truncated journals), every such session's rows
+            # keyed ("", seq) collided, and sessions 2..N were
+            # silently dropped from the training corpus.
+            fallback_sid = session_dir.name
             for ev in events:
+                sid = str(ev.get("session_id") or fallback_sid)
                 et = ev.get("event_type", "")
-                if et == "session_started":
-                    sid = str(ev.get("session_id") or "")
                 if et != "mechanism_attempt":
                     continue
                 p = ev.get("payload") or {}
