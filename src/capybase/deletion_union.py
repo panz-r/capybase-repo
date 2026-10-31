@@ -46,6 +46,7 @@ from capybase.import_union import (
 
 def propose_deletion_application(
     resolved_text: str, missing_obligations: list,
+    language: str = "",
 ) -> ImportUnionResult:
     """Propose a deterministic deletion of dropped-deletion lines.
 
@@ -54,6 +55,11 @@ def propose_deletion_application(
         missing_obligations: ``BranchObligation`` records. Only those with
             ``status == "DROPPED_DELETION"`` are acted on; everything else
             is ignored (additions are handled by import_union / the model).
+        language: the file's language ("rust"/"c"/"python"/...). Selects
+            the comment style for the brace-balance fallback — RR18-31:
+            without it a ``// comment {`` in a rust/c file was counted as
+            CODE by the python-defaulted lexer and every deletion in the
+            file falsely BLOCKED as "brace imbalance".
 
     Returns an :class:`ImportUnionResult`. Never raises — internal errors
     map to BLOCKED (transactional rollback).
@@ -144,9 +150,30 @@ def propose_deletion_application(
         ]
         edited_text = "".join(surviving)
 
+        # RR18-31: one chunk per CONTIGUOUS RUN of removed lines (the
+        # edit_preserves_balance contract: "one per CONTIGUOUS window the
+        # edit touches"). Per-line chunks starved the fast path forever
+        # (a multi-line statement's lines are individually unbalanced);
+        # a single all-lines join is UNSOUND for scattered deletions
+        # (distant windows interleaving as ``} {`` pass a joined-chunk
+        # check they must fail).
+        rem_chunks: list[str] = []
+        run: list[str] = []
+        last: int | None = None
+        for i in sorted(remove_indices):
+            if last is not None and i == last + 1:
+                run.append(candidate_lines[i])
+            else:
+                if run:
+                    rem_chunks.append("".join(run))
+                run = [candidate_lines[i]]
+            last = i
+        if run:
+            rem_chunks.append("".join(run))
+
         if not edit_preserves_balance(
-                [candidate_lines[i] for i in sorted(remove_indices)],
-                "", edited_text):
+                rem_chunks, "", edited_text,
+                language=language or None):
             return ImportUnionResult(
                 status=STATUS_BLOCKED, text=resolved_text,
                 certificate={"reason": "brace imbalance after deletion",

@@ -324,3 +324,65 @@ def test_rr16_02_review_scattered_neutral_deletions_cannot_break_nesting():
         "", "} ] [ {", "a } ] [ { b")
     assert not edit_preserves_balance(     # scattered chunks, broken file
         ["if a {\n", "let z = q }\n"], "", "fn t() {\n}\nif u {\n")
+
+
+def test_rr18_31_rust_comment_braces_do_not_block_deletion():
+    """RR18-31 (fails pre-fix): the brace gate called
+    edit_preserves_balance with per-line chunks and no language —
+    a multi-line statement's lines are individually unbalanced
+    (forcing the whole-file fallback), and the fallback's Family-B
+    default does not mask `//` comments, so `// e.g. fn foo() {`
+    counted as CODE and every deletion in the file falsely BLOCKED
+    as 'brace imbalance after deletion'."""
+    from capybase.change_accounting import BranchObligation
+
+    def ob(l):
+        return BranchObligation(
+            line=l, channel="code", status="DROPPED_DELETION",
+            side="current")
+
+    src = ("fn main() {\n"
+           "    // e.g. fn foo() {\n"
+           "    let (a,\n"
+           "        b) = fetch_pair();\n"
+           "    let z = 1;\n"
+           "}\n")
+    obs = [ob("    let (a,"), ob("        b) = fetch_pair();")]
+    r = propose_deletion_application(src, obs, language="rust")
+    assert r.status == "APPLIED", r.certificate
+    assert "// e.g. fn foo() {" in r.text  # the comment survives
+    # the fast path now covers the contiguous multi-line statement
+    # even without the language (one balanced run chunk)
+    r0 = propose_deletion_application(src, obs)
+    assert r0.status == "APPLIED", r0.certificate
+
+
+def test_rr18_31_scattered_and_loadbearing_deletions_still_block():
+    """The chunking is per CONTIGUOUS RUN: a scattered balanced
+    pair (an opener removed here, a closer removed there) and a
+    load-bearing deletion keep blocking — the single-join shape
+    the blueprint proposed would pass the `} {` interleave."""
+    from capybase.change_accounting import BranchObligation
+
+    def ob(l):
+        return BranchObligation(
+            line=l, channel="code", status="DROPPED_DELETION",
+            side="current")
+
+    scattered = ("fn a() {\n    q(\n    1);\n}\n"
+                 "fn b() {\n    w)\n}\n")
+    r = propose_deletion_application(
+        scattered, [ob("    q("), ob("    w)")], language="rust")
+    assert r.status == "BLOCKED"
+    assert (r.certificate or {}).get("reason") == \
+        "brace imbalance after deletion"
+
+    loadbearing = ("fn main() {\n"
+                   "    // e.g. fn foo() {\n"
+                   "    if cond {\n"
+                   "        work();\n"
+                   "    }\n"
+                   "}\n")
+    r2 = propose_deletion_application(
+        loadbearing, [ob("    if cond {")], language="rust")
+    assert r2.status == "BLOCKED"

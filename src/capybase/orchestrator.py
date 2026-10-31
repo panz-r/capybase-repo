@@ -28225,7 +28225,8 @@ attach_brief_advisory(prompt, _brief, _window)
             from capybase.import_union import propose_import_union
             _run_primitive(propose_import_union, "import_union")
             from capybase.deletion_union import propose_deletion_application
-            _run_primitive(propose_deletion_application, "deletion_union")
+            _run_primitive(propose_deletion_application, "deletion_union",
+                           language=lang or "")
             if lang == "rust" and True:
                 from capybase.attribute_meta_union import propose_attribute_meta_union
                 # RR-N-48: needs_other — the other side's text anchors each
