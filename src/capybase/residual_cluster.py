@@ -39,7 +39,12 @@ def _uses_symbol(preimage, symbol: str) -> bool:
     if not symbol or not preimage:
         return False
     text = "\n".join(preimage)
-    return re.search(rf"\b{re.escape(symbol)}\b",
+    # RR16-08: lookarounds, not \b — a symbol ENDING in punctuation
+    # (operator+, operator==, ~Foo) can never satisfy a trailing \b
+    # before '(' (\b needs a word char transition); the S29-273
+    # doctrine (send never matches sender) is preserved by (?<!\w)
+    # and (?!\w) exactly.
+    return re.search(rf"(?<!\w){re.escape(symbol)}(?!\w)",
                      text) is not None
 
 

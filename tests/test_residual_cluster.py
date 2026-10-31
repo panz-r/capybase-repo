@@ -322,3 +322,22 @@ def test_ambiguity_two_new_forms_one_old_symbol():
     assert clusters[0].evolution == [
         ("foo", "bar", _rel(old="foo", new="bar").evidence),
         ("foo", "baz", _rel(old="foo", new="baz").evidence)]
+
+
+def test_rr16_08_operator_symbols_are_used_symbols():
+    """RR16-08: \\b after a punctuation-terminated symbol (operator+,
+    operator==, ~Foo) demands a word-char transition that never comes —
+    'a.operator+(b)' failed _uses_symbol (probe pre-fix: False), so
+    operator refactor residuals never coalesced. Lookarounds carry the
+    S29-273 doctrine (send never matches sender) without the boundary
+    demand."""
+    from capybase.residual_cluster import _uses_symbol
+
+    assert _uses_symbol(["Matrix res = a.operator+(b);"], "operator+")
+    assert _uses_symbol(["bool operator==(const T&) const;"], "operator==")
+    assert _uses_symbol(["v = x.operator[](0);"], "operator[]")
+    assert _uses_symbol(["p->~Foo();"], "~Foo")
+    # the sender doctrine survives the lookaround swap
+    assert _uses_symbol(["foo();"], "foo")
+    assert not _uses_symbol(["sender();"], "send")
+    assert not _uses_symbol(["foobar();"], "foo")
