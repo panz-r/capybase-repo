@@ -175,7 +175,16 @@ def _field_codec():
                 # RR16-21: count braces on CODE only — a doc comment
                 # carrying braces ('/// uses {inner} internally')
                 # corrupted the depth and aborted the header walk early.
-                code_only = line.split("//")[0]
+                # RR18-42: the // split was blind to block comments
+                # ('/* drop } */') and string literals in attributes
+                # (#[doc = "maps key -> }"]) — any NET-unbalanced
+                # brace inside them broke the walk just the same;
+                # the canonical length-preserving mask covers every
+                # form (this primitive is rust-only by certificate).
+                from capybase.brace_utils import (
+                    _mask_strings_and_comments)
+                code_only = _mask_strings_and_comments(
+                    line, language="rust")
                 brace_depth += code_only.count("}") - code_only.count("{")
                 if brace_depth > 0:
                     break  # crossed a closer: outside any preceding struct

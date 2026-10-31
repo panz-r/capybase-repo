@@ -315,3 +315,43 @@ def test_rr16_21_missing_trailing_comma_and_doc_comment_braces():
                                    other_side_text=other3)
     assert r3.status == STATUS_APPLIED
     assert "    y: u8,\n" in r3.text
+
+
+def test_rr18_42_mask_covers_block_comments_and_string_attributes():
+    """RR18-42 (fails pre-fix on the net-unbalanced shapes): the
+    backward struct walk stripped comments via line.split('//')[0]
+    — blind to block comments ('/* drop } */'), doc-comment lines,
+    and string literals in attributes (#[doc = "maps key -> }"]):
+    any NET-unbalanced brace inside them incremented the walk's
+    depth and aborted the header search (NOT_APPLICABLE, field
+    never inserted). NOTE: the report's own serde example
+    ('{token_v2}') is brace-BALANCED — net zero, never a victim;
+    the disease is the net-unbalanced content, pinned here."""
+    from capybase.change_accounting import BranchObligation, classify_channel
+
+    def ob(line):
+        return BranchObligation(
+            line=line, channel=classify_channel(line),
+            status="MISSING", side="replayed",
+            operation="added", exclusive=False)
+
+    cand = "pub struct UserProfile {\n    pub name: String,\n}\n"
+    for attr in ('    #[doc = "maps key -> }"]\n',
+                 "    /* drop } */\n",
+                 "    /// uses } internally\n"):
+        other = ("pub struct UserProfile {\n    pub name: String,\n"
+                 + attr + "    pub user_token: String,\n}\n")
+        r = propose_named_field_union(
+            cand, [ob("    pub user_token: String,")],
+            other_side_text=other)
+        assert r.status == STATUS_APPLIED, (attr, r.certificate)
+        assert "pub user_token: String," in r.text
+    # the brace-balanced attribute shape (the report's example)
+    # stays green both sides — a control
+    other3 = ('pub struct UserProfile {\n    pub name: String,\n'
+              '    #[serde(rename = "{token_v2}")]\n'
+              '    pub user_token: String,\n}\n')
+    r3 = propose_named_field_union(
+        cand, [ob("    pub user_token: String,")],
+        other_side_text=other3)
+    assert r3.status == STATUS_APPLIED
