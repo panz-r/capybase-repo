@@ -212,3 +212,35 @@ def test_profile_restored_when_sampling_raises():
         assert active_profile() is base_before
     finally:
         _teardown_profile()
+
+
+def test_rr17_58_attempts_beyond_three_walk_the_full_palette():
+    """RR17-58 (fails pre-fix): every attempt >= 3 returned the
+    identical instruction-position flip — with max_retries_per_unit
+    configured above 3, attempts 3, 4, 5 sent byte-identical
+    presentations, re-creating the 'retry buys nothing' condition
+    R5 exists to remove, and the 8-corner palette was explored
+    through 3 corners. The cycle now walks the cumulative corners
+    (so+ol, so+ip, ol+ip, so+ol+ip, base) before wrapping — no two
+    consecutive attempts share a presentation, every corner
+    visited."""
+    from capybase.retry_ladder import retry_profile_variant
+    base = active_profile()
+    seen = []
+    prev = None
+    for attempt in range(1, 9):
+        prof = retry_profile_variant(base, attempt)
+        key = (prof.side_ordering, prof.output_layout,
+               prof.instruction_position)
+        assert key != prev, f"attempt {attempt} repeated attempt {attempt - 1}"
+        prev = key
+        seen.append(key)
+    # all 8 corners distinct (the full palette)
+    assert len(set(seen)) == 8, seen
+    # the first three single-axis flips ride unchanged
+    assert seen[0] != (base.side_ordering, base.output_layout,
+                       base.instruction_position)
+    assert seen[7] == (base.side_ordering, base.output_layout,
+                       base.instruction_position)   # attempt 8: base
+    # the cycle wraps: attempt 9 == attempt 1
+    assert retry_profile_variant(base, 9) == retry_profile_variant(base, 1)

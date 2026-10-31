@@ -11,6 +11,10 @@ renderers. Each attempt gets a profile variant; the axes rotate:
   attempt 1: side_ordering flipped (CURRENT_FIRST ↔ BASE_FIRST)
   attempt 2: output_layout changed (JSON_V6 ↔ MARKDOWN_CODE)
   attempt 3: instruction_position changed (BOTTOM ↔ TOP_HEAVY)
+  attempts 4+: the cumulative corners (RR17-58) — so+ol, so+ip,
+  ol+ip, so+ol+ip, base, then the cycle wraps (all 8 palette
+  corners before any repeat; no two consecutive attempts share
+  a presentation)
 """
 from __future__ import annotations
 
@@ -44,11 +48,30 @@ def retry_profile_variant(base_profile: PromptProfile, attempt: int) -> PromptPr
                   if base_profile.output_layout == OutputLayout.JSON_V6
                   else OutputLayout.JSON_V6)
         return base_profile.with_variant(output_layout=new_ol)
-    elif attempt >= 3:
+    elif attempt == 3:
         # Change instruction position (bottom ↔ top-heavy)
         new_ip = (InstructionPosition.TOP_HEAVY
                   if base_profile.instruction_position == InstructionPosition.BOTTOM
                   else InstructionPosition.BOTTOM)
         return base_profile.with_variant(instruction_position=new_ip)
 
-    return base_profile
+    # RR17-58: attempts 4+ cycle the palette CUMULATIVELY — the
+    # three axes span 8 corners and the single-axis ladder explored
+    # only 3 of them, so every attempt past 3 used to repeat
+    # attempt 3's presentation byte-for-byte (the exact 'retry
+    # buys nothing' condition this module exists to remove, reborn
+    # one floor up). The cycle walks the remaining corners
+    # (so+ol, so+ip, ol+ip, so+ol+ip, base) then wraps; no two
+    # consecutive attempts share a presentation, and every corner
+    # is visited before any repeats.
+    _CORNER_ORDER = (1, 2, 4, 3, 5, 6, 7, 0)  # masks: so, ol, ip,
+    #                                          # then the combos
+    mask = _CORNER_ORDER[(attempt - 1) % 8]
+    prof = base_profile
+    if mask & 1:
+        prof = retry_profile_variant(prof, 1)
+    if mask & 2:
+        prof = retry_profile_variant(prof, 2)
+    if mask & 4:
+        prof = retry_profile_variant(prof, 3)
+    return prof
