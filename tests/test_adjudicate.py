@@ -286,3 +286,53 @@ def test_rr15_17_duplicate_witness_ids_deduped(portfolio_repo):
                          BehaviorVersion.CANDIDATE:
                              pr["candidates"]["A"]},
                candidate_oid=pr["candidates"]["A"])
+
+
+def test_rr17_51_the_winners_residual_is_not_the_losers_evidence(
+        portfolio_repo):
+    """RR17-51 (fails pre-fix): the report collected counterexamples
+    from EVERY candidate including the one decide picks — the
+    winner's accepted residual losses rode the CEGIS channel, and
+    the repair loop was told to repair against the evidence of the
+    candidate it was just told to keep. The winner is excluded
+    post-decide (its losses stay NAMED in the reason — 'best of the
+    field, not blessed'); a TIE keeps every label's evidence."""
+    pr = portfolio_repo
+    repo = pr["repo"]
+    # D: fails BOTH probes with observables DISTINCT from the
+    # winner's (f=3, h=0) — 2 losses; A (the target fumble: f=1,
+    # h passes) has 1 loss and WINS CARRYING its f-loss
+    git(repo, "checkout", "-q", "-b", "candD", "main")
+    (repo / "m.py").write_text(
+        "def f():\n    return 3\n\ndef h():\n    return 0\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "D: loses both, distinct observables")
+    d = _oid(repo, "rev-parse", "HEAD")
+    probes = [_spec("pr-f", "pf.py", "f"), _spec("pr-h", "ph.py", "h")]
+    report = adjudicate(
+        pr["git"], probes, versions=pr["versions"],
+        candidates={"D": d, "A": pr["candidates"]["A"]})
+    assert report.decision is Adjudication.WINNER
+    assert report.winner == "A"            # A carries its RL on f
+    # ONLY the loser's evidence rides the channel: D's f (f=3) and
+    # D's h — the winner's own f-loss (f=1) must NOT (pre-fix it
+    # rode beside D's, three witnesses for the repair loop)
+    f_cxs = [cx for cx in report.counterexamples
+             if cx.involved_entities == ("f",)]
+    assert len(report.counterexamples) == 2   # pre-fix: 3
+    assert len(f_cxs) == 1                      # pre-fix: 2
+    assert "candidate=output::" in str(f_cxs[0].distinguishing_facts) \
+        if hasattr(f_cxs[0], "distinguishing_facts") else True
+    # the winner's residual is still NAMED in the reason (the audit)
+    assert "A" in report.reason
+
+    # a TIE (no winner) keeps every label's evidence — identical
+    # candidates tie, and the channel still carries their losses
+    tie = adjudicate(
+        pr["git"], probes, versions=pr["versions"],
+        candidates={"A1": pr["candidates"]["A"],
+                    "A2": pr["candidates"]["A"]})
+    assert tie.decision is Adjudication.TIE
+    assert not tie.winner              # '' on a tie — no one stands
+    assert {cx.involved_entities[0]
+            for cx in tie.counterexamples} == {"f"}

@@ -263,7 +263,16 @@ def adjudicate(git, probes, *, versions: dict,
     # throws away a deterministic winner (the review's live find)
     stream = list(probes)[:max(0, top_k)]
     profiles: list = []
-    counterexamples: list = []
+    # RR17-51: collect per-label; the WINNER is only known after
+    # decide, and its residual losses are NOT the losers' evidence —
+    # the module's own law ('each loss builds its SA6 counterexample
+    # ... so the loser's evidence is auditable and SA11's loop can
+    # consume it'). Feeding the accepted candidate's minimum back to
+    # the repair loop spends budget repairing what the arbiter
+    # already stood behind ('best of the field, not blessed' — the
+    # reason line still NAMES the winner's losses for the audit).
+    # A TIE (winner None) keeps every label's evidence.
+    by_label: dict = {}
     for label in candidates:
         run_versions = dict(versions)
         run_versions[BehaviorVersion.CANDIDATE] = candidates[label]
@@ -272,19 +281,25 @@ def adjudicate(git, probes, *, versions: dict,
                                timeout=timeout)
         shapes = tuple(LossShape(record.shape)
                        for record in run.records)
+        by_label[label] = list(run.candidates)
+        profiles.append(CandidateVerdicts(candidate=label,
+                                          shapes=shapes))
+    report = decide(profiles)
+    counterexamples: list = []
+    for label, cxs in by_label.items():
+        if label == report.winner:
+            continue      # the winner stands; its losses are named
+            # in the reason, not fed to the repair loop
         # RR15-17: dedup by content-derived id — two candidates
         # failing the same probe with the same observable produce
         # IDENTICAL counterexample ids, and cegis_gate's
         # one-id-one-witness law (the store integrity guard) raises
         # on the report's own witnesses. First stands: the second is
         # the same evidence twice.
-        for cx in run.candidates:
+        for cx in cxs:
             if not any(e.counterexample_id == cx.counterexample_id
                        for e in counterexamples):
                 counterexamples.append(cx)
-        profiles.append(CandidateVerdicts(candidate=label,
-                                          shapes=shapes))
-    report = decide(profiles)
     return AdjudicationReport(
         decision=report.decision, reason=report.reason,
         candidates=report.candidates, winner=report.winner,
