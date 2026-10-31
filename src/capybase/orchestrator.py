@@ -2993,6 +2993,7 @@ ADJUDICATION_CONFIDENCE_FLOOR = 0.70
 def _try_signature_injection(
     buffer: str, hard_failures: list, side_texts: list[str],
     declined: "set[tuple[str, str]] | None" = None,
+    target_path: str = "",
 ) -> "tuple[str | None, list[tuple[str, str]]]":
     """S28-54: build the signature-injected buffer, or None when nothing
     injectable.
@@ -3011,7 +3012,8 @@ def _try_signature_injection(
         extract_signature_gaps, find_declaration_lines, inject_declaration,
         undeclared_progress,
     )
-    gaps = extract_signature_gaps([f.message for f in hard_failures])
+    gaps = extract_signature_gaps(
+        [f.message for f in hard_failures], target_path)
     out = buffer
     injected = 0
     applied: list[tuple[str, str]] = []
@@ -20783,6 +20785,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                             _sig_side_texts,
                             declined=getattr(self, "_sig_declined_gate", {})
                             .get(path),
+                            target_path=path,
                         )
                         if _inj_buf is not None:
                             self._write_worktree_only(

@@ -340,3 +340,32 @@ def test_rr13_12_comment_tolerant_and_else_reserved():
     assert F(["ParserState state;\n"], "state") == ["ParserState state;"]
     for kw in ("else", "if", "while", "switch", "typedef"):
         assert F([f"{kw} foo = 1;\n"], "foo") == [], kw
+
+
+def test_rr16_05_gaps_are_attributed_to_their_own_file():
+    """RR16-05: _LOCATION_RE discarded the diagnostic's PATH — in a
+    multi-file build, an include/ header diagnostic's gap was injected
+    into whatever src/ file was under repair (probe pre-fix: the hpp
+    gap ('ParserCache', 50) rode beside the cpp gap). The path is
+    captured now and extract_signature_gaps filters by the repair
+    target's basename suffix; locationless messages pass through."""
+    from capybase.signature_repair import extract_signature_gaps
+
+    msgs = [
+        "include/parser.hpp:50:10: error: 'ParserCache' was not declared in this scope",
+        "src/parser.cpp:120:5: error: 'Token' was not declared in this scope",
+    ]
+    assert extract_signature_gaps(msgs) == \
+        [("ParserCache", 50), ("Token", 120)]  # unfiltered default
+    assert extract_signature_gaps(msgs, "src/parser.cpp") == \
+        [("Token", 120)]
+    assert extract_signature_gaps(msgs, "include/parser.hpp") == \
+        [("ParserCache", 50)]
+    # repo-relative diagnostic paths match by basename suffix
+    assert extract_signature_gaps(
+        ["../../src/parser.cpp:9:1: error: 'T' was not declared in this scope"],
+        "src/parser.cpp") == [("T", 9)]
+    # locationless messages carry no file — they pass through
+    assert extract_signature_gaps(
+        ["error: 'X' was not declared in this scope"], "src/parser.cpp") == \
+        [("X", None)]

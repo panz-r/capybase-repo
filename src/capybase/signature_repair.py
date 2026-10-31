@@ -34,8 +34,11 @@ import re
 _NOT_DECLARED_RE = re.compile("[‘']([^'’]+)['’] was not declared in this scope")
 _NO_MEMBER_RE = re.compile("has no member named [‘']([^'’]+)['’]")
 # Location prefix of a gcc diagnostic: <path>:<line>:<col>: — the path is
-# repo-relative (sometimes ../../-prefixed); only the line is usable.
-_LOCATION_RE = re.compile(r":(\d+):\d+:")
+# repo-relative (sometimes ../../-prefixed). RR16-05: the PATH is captured
+# too (only the line was), so multi-file builds can attribute each gap to
+# its own file — the old pathless extraction let an include/ header
+# diagnostic inject its declaration into the src/ file under repair.
+_LOCATION_RE = re.compile(r"(?:^|\n)\s*([^:\n]+):(\d+):\d+:")
 
 # A declaration-shaped line: optional whitespace, a TYPE-ish prefix
 # (identifiers, ::, templates, &, *, commas, spaces — no '=' '(' '.' '!'),
@@ -77,17 +80,29 @@ def _decl_pattern(identifier: str) -> re.Pattern:
     )
 
 
-def extract_signature_gaps(messages: list[str]) -> list[tuple[str, int | None]]:
+def extract_signature_gaps(
+    messages: list[str], target_path: str = "",
+) -> list[tuple[str, int | None]]:
     """Extract (identifier, reported_line) pairs from gcc failure messages.
 
     Order-preserving, de-duplicated by (identifier, line). ``reported_line``
     is None when the message carries no parseable ``:line:col:`` location.
+
+    RR16-05: ``target_path`` (the file under repair) filters the gaps to
+    THAT file's diagnostics — a gap attributed by basename suffix (the
+    diagnostic path may be repo-relative or ../../-prefixed). Messages
+    with no location carry no file and pass through unchanged; an empty
+    ``target_path`` keeps today's unfiltered behavior.
     """
     out: list[tuple[str, int | None]] = []
     seen: set[tuple[str, int | None]] = set()
+    _want_base = target_path.split("/")[-1] if target_path else ""
     for msg in messages or []:
         m_loc = _LOCATION_RE.search(msg or "")
-        line = int(m_loc.group(1)) if m_loc else None
+        loc_path = m_loc.group(1) if m_loc else ""
+        line = int(m_loc.group(2)) if m_loc else None
+        if _want_base and loc_path and not loc_path.endswith(_want_base):
+            continue
         for pat in (_NOT_DECLARED_RE, _NO_MEMBER_RE):
             for m in pat.finditer(msg or ""):
                 key = (m.group(1), line)
