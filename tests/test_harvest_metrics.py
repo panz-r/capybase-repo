@@ -185,3 +185,34 @@ def test_the_cli_dispatch(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "HARVEST REPORT:" in out
     assert "authoritative_effect 0" in out
+
+
+def test_rr17_06_generator_roots_do_not_fold_to_empty(tmp_path):
+    """RR17-06: fold_harvest_report consumed the roots iterable
+    THREE times (_scan_events, then list(roots) for the routing
+    dataset and again for the labels) — a generator input drained
+    on the first pass left the later folds with NOTHING: empty
+    dataset rows, empty labels, waste_ratio silently None. Roots
+    materialize once (the RR16-62 census class, next site)."""
+    _session(
+        tmp_path / "s1" / "journal.jsonl", "rescued", [
+            ("replay_plan_shadow", {}),
+            ("replay_plan_rescued", {}),
+        ])
+    # a SECOND session carrying a routing-dataset row: the LATER
+    # folds key on mechanism_attempt and must see it too (an
+    # attempt would re-classify the rescued session, so it rides
+    # its own session)
+    _session(
+        tmp_path / "s2" / "journal.jsonl", "cascaded", [
+            ("replay_plan_rescue_declined", {}),
+            _attempt("llm", "solved", 5),
+        ])
+    list_rep = fold_harvest_report([tmp_path])
+    gen_rep = fold_harvest_report(p for p in [tmp_path])
+    # the generator fold sees the SAME universe the list fold does
+    assert gen_rep["resolution_universe"]["entry_pre_cascade"] == \
+        list_rep["resolution_universe"]["entry_pre_cascade"] == 1
+    # and the downstream folds rode the same roots (not empty):
+    # the routing dataset and labels folds see the identical rows
+    assert gen_rep == list_rep

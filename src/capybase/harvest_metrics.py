@@ -156,6 +156,12 @@ def fold_harvest_report(roots) -> dict:
     from capybase.policy_v1 import merge_labeled
     from capybase.routing_dataset import fold_routing_dataset
 
+    # RR17-06: materialize ONCE — _scan_events drains an iterator
+    # input on the first pass and the two later list(roots) folds
+    # read an exhausted generator (empty dataset, empty labels, the
+    # waste ratio silently None) — the RR16-62 census class, next
+    # site.
+    roots = list(roots)
     events, unreadable = _scan_events(roots)
 
     # per-session grouping (one journal per session by the
