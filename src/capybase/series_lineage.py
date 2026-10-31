@@ -181,7 +181,17 @@ class SeriesLineageStore:
 
 
 def _lines(text: str) -> list[str]:
-    return (text or "").split("\n")
+    """Real lines, 1-based-inclusive — the convention every span
+    writer in this flow uses (the planner's op.span, the region
+    finders). RR16-43: the old split("\\n") semantics (RR14-23's
+    disease, second site): a newline-terminated N-line text counted
+    N+1 lines, so the out-of-bounds span (N+1, N+1) FIT and a stale
+    lineage entry certified verified; an empty text counted one
+    phantom line, fitting span (1, 1). splitlines() counts real
+    lines; empty/None is NO lines — a missing file fits nothing."""
+    if not text:
+        return []
+    return text.splitlines()
 
 
 def _brackets_entity(lines: list[str], span: tuple[int, int],

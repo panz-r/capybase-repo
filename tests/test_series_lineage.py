@@ -261,3 +261,41 @@ def test_rr14_33_operator_entities_bracket():
     assert _brackets_entity(lines, (2, 2), "operator[]")
     assert _brackets_entity(lines, (3, 3), "plain_fn")
     assert not _brackets_entity(lines, (4, 4), "send")
+
+
+def test_rr16_43_phantom_trailing_line_no_longer_fits_any_span():
+    """RR16-43: _lines was (text or "").split("\\n") — a newline-
+    terminated 10-line text counted ELEVEN lines, so the stale
+    out-of-bounds span (11, 11) FIT and its lineage entry certified
+    verified (promoted, consumed by later replays); an empty text
+    counted one PHANTOM line, fitting span (1, 1). RR14-23's
+    disease (upstream_check), second site. splitlines() counts real
+    lines; empty is NO lines — a missing file fits nothing."""
+    from capybase.series_lineage import (
+        EntityRegion, SeriesLineage, verify_lineage,
+    )
+
+    def mk(orig, cur):
+        return SeriesLineage(series_id="s", original=orig, current=cur)
+
+    text = "\n".join(f"line{i}" for i in range(1, 11)) + "\n"
+    texts = {"foo.py": text}
+    # the victim: (11, 11) on a 10-line file — pre-fix it fit
+    entry = mk(EntityRegion("", "foo.py", (1, 1)),
+               EntityRegion("", "foo.py", (11, 11)))
+    reasons = verify_lineage(entry, original_texts=texts,
+                             current_texts=texts)
+    assert any("no longer fits" in r and "(10 lines)" in r
+               for r in reasons)
+    # the empty-file leg: one phantom line fitted (1, 1) pre-fix
+    empty = {"foo.py": ""}
+    entry2 = mk(EntityRegion("", "foo.py", (1, 1)),
+                EntityRegion("", "foo.py", (1, 1)))
+    assert any("no longer fits" in r
+               for r in verify_lineage(entry2, original_texts=empty,
+                                       current_texts=empty))
+    # the control: a real span of a real line still verifies clean
+    entry3 = mk(EntityRegion("", "foo.py", (2, 3)),
+                EntityRegion("", "foo.py", (9, 10)))
+    assert verify_lineage(entry3, original_texts=texts,
+                          current_texts=texts) == []
