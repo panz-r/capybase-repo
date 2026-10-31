@@ -310,3 +310,18 @@ def test_style_violation_skipped_for_keep():
     ])
     failures = verify_comment_plan(plan, frontier, resolved, "rust")
     assert all(f.kind != STYLE_VIOLATION for f in failures), failures
+
+
+def test_rr18_23_builtin_and_prose_tokens_never_stale():
+    """RR18-23 (fails pre-fix): the STALE check treated stdlib
+    exception names a docstring legitimately names (':raises
+    TimeoutError:'), comment tags (NOTE/TODO), and capitalized
+    type words (String/Boolean) as code identifiers absent from
+    the resolved text — the plan was rejected and the model could
+    not repair it without destroying the docstring's meaning.
+    Language/prose vocabulary is exempt from the candidate set;
+    the code's OWN macros (MAX_RETRIES) still stale-check."""
+    from capybase.comment_verifiers import _comment_identifiers
+    text = ("# NOTE: returns None; raises TimeoutError on hangup; "
+            "uses MAX_RETRIES")
+    assert _comment_identifiers(text) == {"MAX_RETRIES"}

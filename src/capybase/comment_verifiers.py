@@ -120,6 +120,24 @@ def _looks_like_symbol(tok: str) -> bool:
     return False
 
 
+#: RR18-23: tokens that look like symbols but are LANGUAGE or
+#: PROSE vocabulary — standard-library exceptions a docstring
+#: legitimately names (':raises TimeoutError:'), comment tags
+#: (NOTE/TODO), and capitalized common-noun type words. The STALE
+#: check rejected comment plans over these (the model cannot
+#: satisfy the verifier without destroying the docstring's meaning).
+_COMMON_BUILTINS_AND_WORDS = frozenset({
+    "None", "True", "False", "Exception", "ValueError", "TypeError",
+    "KeyError", "IndexError", "RuntimeError", "AttributeError",
+    "NotImplementedError", "IOError", "OSError", "TimeoutError",
+    "FileNotFoundError", "StopIteration", "GeneratorExit",
+    "NOTE", "TODO", "FIXME", "XXX", "WARNING", "CAUTION",
+    "IMPORTANT", "BUG", "HACK", "OPTIMIZE", "DEPRECATED", "RFC",
+    "String", "Integer", "Boolean", "Object", "Array", "List",
+    "Dict", "Set", "Tuple", "Vector", "Map", "Pair",
+})
+
+
 def _comment_identifiers(comment_text: str) -> set[str]:
     """Identifier-shaped tokens in ``comment_text`` that are candidates for the
     STALE check — i.e. tokens that plausibly NAME a code symbol.
@@ -130,7 +148,8 @@ def _comment_identifiers(comment_text: str) -> set[str]:
     """
     stripped = _COMMENT_PREFIX_RE.sub("", comment_text)
     return {m.group(0) for m in _IDENT_RE.finditer(stripped)
-            if _looks_like_symbol(m.group(0))}
+            if _looks_like_symbol(m.group(0))
+            and m.group(0) not in _COMMON_BUILTINS_AND_WORDS}
 
 
 def _code_identifier_set(resolved_text: str, lang: str) -> set[str]:
