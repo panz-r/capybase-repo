@@ -5321,3 +5321,44 @@ def test_rr_n71_clean_deletion_with_add_no_union_suffix_no_resurrection():
     assert merged, ctx
     assert "sys" not in merged[0], ctx      # never resurrected
     assert "json" in merged[0] and "os" in merged[0], ctx
+
+
+def test_rr17_45_rust_lifetimes_extract_clean_and_python_quotes_blank():
+    """RR17-45 DISPOSITIONED REJECTED-AS-REGISTERED-RESIDUAL
+    (REPORT-5, CRITICAL): the same-line apostrophe pairing (Rust
+    'a, 'b) is the RR-N-04 comment's own REGISTERED RESIDUAL —
+    'bounded to that line' — and the report's corruption claims are
+    disproven on the live paths: Rust entity extraction is
+    byte-identical with and without lifetime parameters (the Family
+    A extractor never consults _STRING_LIT_RE), and the fingerprint
+    layer's mispairing is the module's own declared LOW-COST
+    direction ('a false same-body is a missed rename'). The
+    blueprint (single-quote alternation allows ONE unit) would
+    break Python multi-char single-quoted strings ('abc' never
+    matches) — a Python-wide blanking regression traded for a
+    bounded Rust heuristic. This pin freezes both sides of that
+    trade-off so neither regresses silently."""
+    from capybase.adapters.structural import enumerate_entities
+    from capybase.adapters.abstract_parser import _STRING_LIT_RE
+
+    # the report's corruption claim, disproven: extraction identical
+    lifetimed = ("struct Ref<'a, 'b: 'a> {\n    a: &'a i32,\n}\n\n"
+                 "impl<'a, 'b> Ref<'a, 'b> {\n"
+                 "    fn convert<'x, 'y>(s: &'x str, t: &'y str)"
+                 " -> &'x str { s }\n}\n")
+    plain = ("struct Ref {\n    a: i32,\n}\n\n"
+             "impl Ref {\n    fn convert(s: str, t: str) -> str"
+             " { s }\n}\n")
+    a = [(e.kind, e.name, e.span) for e in
+         enumerate_entities(lifetimed, 'rust', recursive=True)]
+    b = [(e.kind, e.name, e.span) for e in
+         enumerate_entities(plain, 'rust', recursive=True)]
+    assert a == b and a            # lifetimes extract identically
+
+    # the load-bearing control the blueprint would break: python
+    # multi-char single-quoted strings blank (value-only changes
+    # still fingerprint-equal — the layer's stated purpose)
+    assert _STRING_LIT_RE.sub("'_'", "x = 'abc'") == "x = '_'"
+    # and the registered residual itself: rust same-line lifetimes
+    # pair (bounded, low-cost direction — frozen as the stance)
+    assert _STRING_LIT_RE.sub("'_'", "f<'a, 'b>(x)") == "f<'_'b>(x)"
