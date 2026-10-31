@@ -570,3 +570,33 @@ class TestUserRecoveryDataNeverPurged:
             ["git", "reflog", "main"], cwd=repo,
             capture_output=True, text=True).stdout
         assert after == main_reflog  # not one user entry expired
+
+
+def test_rr16_31_session_branches_clean_without_crashing(tmp_path):
+    """RR16-31: cleanup enumerates the WHOLE capybase branch namespace
+    (its module contract: 'candidate, dryrun, and backup — the whole
+    capybase branch namespace') but delete_ref's rail whitelisted only
+    the three known sub-prefixes — a crashed run's branch DIRECTLY
+    under capybase/ (capybase/session-<id>) raised GitError mid-loop,
+    aborting the clean before recovery refs and state dirs. The rail
+    now allows refs/heads/capybase/ as a whole: everything under it
+    is capybase's own by construction, and the user's branches stay
+    refused (the rail's purpose is unchanged)."""
+    repo = _repo(tmp_path)
+    subprocess.run(["git", "branch", "capybase/session-4a8f9b"],
+                   cwd=repo, check=True)
+    subprocess.run(["git", "branch", "feature-user"],
+                   cwd=repo, check=True)
+    report = clean_capybase_state(repo)          # pre-fix: GitError
+    assert report.candidate_branches == ["capybase/session-4a8f9b"]
+    # the crash used to abort the loop; now the branch is GONE
+    assert subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", "capybase/session-4a8f9b"],
+        cwd=repo).returncode != 0
+    # the user's branch never entered the rail's reach
+    assert subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", "feature-user"],
+        cwd=repo).returncode == 0
+    from capybase.git_backend import GitError
+    with pytest.raises(GitError, match="refuses to delete"):
+        GitBackend(repo).delete_ref("feature-user")

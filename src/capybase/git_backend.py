@@ -407,30 +407,34 @@ class GitBackend:
     def delete_ref(self, ref: str) -> None:
         """Delete a ref, restricted to capybase's own namespaces (safety rail).
 
-        Allows ``refs/heads/capybase/backup/``, ``refs/heads/capybase/candidate/``
-        (candidate-ref mode's retained branches), ``refs/rebase-agent/``
-        (internal recovery refs — ``capybase clean`` removes those too), and
-        the session-ODB namespaces ``refs/capybase/anchors/`` + ``refs/capybase/
-        import/`` (run-start protective refs and promotion-import refs).
-        Refuses anything else so a stray call can never delete the user's
-        real branches. Raises :class:`GitError` on a namespace violation.
+        Allows the WHOLE ``refs/heads/capybase/`` branch namespace
+        (backup, candidate, dryrun — and anything else a crashed run
+        leaves directly under ``capybase/``, which ``capybase clean``
+        enumerates by contract: RR16-31, the enumeration and the rail
+        disagreed and a stray ``capybase/session-*`` branch crashed
+        the clean mid-loop), ``refs/rebase-agent/`` (internal recovery
+        refs — ``capybase clean`` removes those too), and the
+        session-ODB namespaces ``refs/capybase/anchors/`` +
+        ``refs/capybase/import/`` (run-start protective refs and
+        promotion-import refs). Refuses anything else so a stray call
+        can never delete the user's real branches. Raises
+        :class:`GitError` on a namespace violation.
         """
         short = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
         full = ref if ref.startswith("refs/") else f"refs/heads/{short}"
         allowed = (
-            self.BACKUP_NAMESPACE + "/",
-            "refs/heads/capybase/candidate/",
-            "refs/heads/capybase/dryrun/",
+            "refs/heads/capybase/",
             "refs/rebase-agent/",
             "refs/capybase/anchors/",
             "refs/capybase/import/",
         )
-        if not full.startswith(allowed):
+        if not full.startswith(allowed) or full == "refs/heads/capybase/":
+            # the namespace PREFIX alone is not a ref (empty tail)
             raise GitError(
                 f"delete_ref refuses to delete {ref!r}: only capybase's own "
-                "namespaces (capybase/backup, capybase/candidate, "
-                "capybase/dryrun, refs/rebase-agent, refs/capybase/anchors, "
-                "refs/capybase/import) may be deleted via this method"
+                "namespaces (refs/heads/capybase/, refs/rebase-agent, "
+                "refs/capybase/anchors, refs/capybase/import) "
+                "may be deleted via this method"
             )
         self._run_ok(["update-ref", "-d", full], what=f"delete ref {full}")
 
