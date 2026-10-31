@@ -957,7 +957,14 @@ def classify_line(line: str) -> SymbolSeed | None:
     #    assignment-LHS shape (`params.can_be_null = ...` writes)
     m = _RX_MEMBER.findall(s)
     if m:
-        eq = s.find("=")
+        # RR17-14: a REAL assignment '=' — the bare s.find("=") hit
+        # the '=' inside ==/!=/<=/>= and read every member BEFORE a
+        # comparison as an LHS write (if obj.flag == True: dropped the
+        # flag seed entirely; probe pre-fix: all four comparison
+        # shapes returned None). The lookarounds exclude the compound
+        # operators and keep the plain write shape.
+        m_assign = re.search(r"(?<![!<>=])=(?!=)", s)
+        eq = m_assign.start() if m_assign else -1
         for name in reversed(m):
             if eq >= 0:
                 hit = s.find(name)

@@ -401,3 +401,28 @@ def test_moved_to_object_never_matches_a_mid_token():
     assert res.hits == []          # the garbage token matches NOTHING
     res2 = SearchExpander(d).expand("moved_to_object", "ConstructorSlot")
     assert len(res2.hits) == 1     # the whole name matches
+
+
+def test_rr17_14_comparisons_are_not_assignment_writes():
+    """RR17-14: the member-access LHS filter searched the BARE '='
+    character — the '=' inside ==/!=/<=/>= read every member before
+    a comparison as an LHS WRITE and dropped its seed entirely
+    (probe pre-fix: 'if response.status_code == 200:' returned None;
+    all four comparison shapes silenced). A REAL assignment '=' is
+    the lookaround match (excluding the compound operators); the
+    plain write shape stays filtered."""
+    from capybase.investigation import classify_line
+
+    cases = [
+        "if response.status_code == 200:",
+        "if obj.flag != False:",
+        "while obj.count <= 10:",
+        "assert obj.threshold >= limit",
+        "x = obj.field + 1",          # a genuine READ on the RHS
+    ]
+    for line in cases:
+        s = classify_line(line)
+        assert s is not None, f"comparison misread as a write: {line!r}"
+        assert s.syntactic_role == "member_access"
+    # the LHS write keeps declining (the filter's purpose)
+    assert classify_line("params.can_be_null = True") is None
