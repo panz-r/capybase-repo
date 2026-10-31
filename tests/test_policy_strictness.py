@@ -211,3 +211,42 @@ def test_explicit_unattended_mode_is_respected(repo):
     cfg.policy.policy_mode = "unattended"
     orch = Orchestrator(cfg, repo=str(repo), out=lambda *_a, **_k: None)
     assert orch.strictness.mode == "unattended"
+
+
+def test_rr17_55_absence_credit_is_the_designed_partial_score():
+    """RR17-55 DISPOSITIONED REJECTED-AS-DESIGNED-LAW (REPORT-5,
+    HIGH): the +0.15 absence credit is the ORIGINAL landing's own
+    scored table (348e26a: 'No ratios computed — can't penalize for
+    missing signal. Give partial credit'), and the live-orchestrator
+    pin test_no_interactive_tightens_default_to_ci depends on it
+    (the clickhouse-0041 relaxation: hard validators passed, so the
+    model-OPINION floor yields). The report's 'inversion' is the
+    scale working as scored: MEASURED preservation at 0.85 means
+    15% of a side's entities verifiably dropped — escalation is the
+    intended answer — so the deliberate ordering is measured>0.9
+    (0.8, at the bar) >= unmeasured-clean (0.85 with a matching
+    length) > measured-mediocre (0.5). The override only runs AFTER
+    the block reasons (dropped obligation, introduced diagnostics,
+    needs-human, band) — it is the LAST gate and relaxes opinion,
+    not evidence. This pin freezes that ordering and the exact
+    arithmetic the report challenges."""
+    import sys
+    sys.path.insert(0, "tests")
+    from test_policy_strictness import _unit, _cand, _validation
+    from capybase.policy_strictness import _deterministic_confidence
+
+    u = _unit(current="a = 1\nb = 2", replayed="a = 1\nb = 2")
+    c = _cand(resolved="a = 1\nb = 2", confidence=0.1)
+    unmeasured = _deterministic_confidence(
+        u, c, _validation(features={}))
+    assert abs(unmeasured - 0.85) < 1e-9    # 0.3+0.15+0.2+0.1+0.1
+    measured_ok = _deterministic_confidence(
+        u, c, _validation(features={
+            "current_preservation_ratio": 0.95,
+            "replayed_preservation_ratio": 0.95}))
+    assert measured_ok == 1.0              # full credit: well over
+    measured_mediocre = _deterministic_confidence(
+        u, c, _validation(features={
+            "current_preservation_ratio": 0.85,
+            "replayed_preservation_ratio": 0.95}))
+    assert measured_mediocre < 0.8          # escalated, by design
