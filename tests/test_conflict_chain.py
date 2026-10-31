@@ -164,11 +164,14 @@ def test_wide_chain_recommends_holistic():
 
 
 def test_multi_commit_chain_recommends_squash():
-    """A 3-commit chain recommends squashing the specific commit range."""
-    chain = _chain([2, 4, 5])  # 3 commits, no escalation
+    """A 3-commit CONTIGUOUS chain recommends squashing the specific
+    commit range. (RR17-44: the old fixture [2, 4, 5] was
+    non-contiguous and pinned the destructive range "3-6" — advice
+    that would have swallowed unrelated commit 4.)"""
+    chain = _chain([2, 3, 4])  # 3 contiguous commits, no escalation
     rec = chain.recommendation()
     assert "squash" in rec.lower()
-    assert "3-6" in rec  # 1-based: commits 3,5,6 → range 3-6
+    assert "3-5" in rec  # 1-based: commits 3,4,5 → range 3-5
 
 
 def test_rename_chain_recommends_split():
@@ -189,7 +192,9 @@ def test_dryrun_summary_renders_chain_recommendation():
     """summary_history() shows each chain with its specific recommendation."""
     from capybase.dryrun import RehearsalReport, RehearsalStep
 
-    chain = _chain([2, 4, 5])  # 3 commits → squash recommendation
+    # RR17-44: contiguous (the old [2, 4, 5] fixture was
+    # non-contiguous and its advice became the reorder/group form)
+    chain = _chain([2, 3, 4])  # 3 commits → squash recommendation
     report = RehearsalReport(
         would_succeed=True, target="main", head_before="aaa", head_after="bbb",
         session_id="s", history_active=True,
@@ -234,3 +239,21 @@ def test_rr15_18_conflict_count_not_commit_count():
     ch2 = detect_conflict_chains(obs2).chains[0]
     assert ch2.conflict_count == 2
     assert "2 conflict(s) in" in ch2.characterization()
+
+
+def test_rr17_44_non_contiguous_chains_never_advise_a_range_squash():
+    """RR17-44 (fails pre-fix): a non-contiguous chain's min-max
+    range named commits that were never in the chain — 'consider
+    squashing commits 1-10' for a [0, 4, 9] chain advises destroying
+    the 7 unrelated intermediate commits. Squash advice now requires
+    contiguity; a non-contiguous chain gets the safe reorder/group
+    form naming the actual commits."""
+    chain = _chain([0, 4, 9])            # 1-based: 1, 5, 10
+    rec = chain.recommendation()
+    assert "squash" not in rec.lower()   # pre-fix: 'squashing 1-10'
+    assert "reordering or grouping" in rec
+    assert "1, 5, 10" in rec             # the actual commits named
+    # the contiguous control keeps the range-squash advice
+    contig = _chain([0, 1, 2])
+    rec2 = contig.recommendation()
+    assert "squashing commits 1-3" in rec2

@@ -107,8 +107,19 @@ class ConflictChain:
                 f"resolution may miss the migration's intent)"
             )
         if n >= 3:
+            # RR17-44: squashing a RANGE is destructive advice — it
+            # is only valid when the chain's commits are CONTIGUOUS;
+            # a non-contiguous chain's range would swallow unrelated
+            # intermediate commits, so the advice becomes the safe
+            # reorder/group form naming the actual commits.
+            ordered = sorted(commits_human)
+            if ordered == list(range(ordered[0], ordered[-1] + 1)):
+                action = f"squashing commits {commit_range}"
+            else:
+                listed = ", ".join(str(c) for c in ordered)
+                action = f"reordering or grouping commits {listed}"
             return (
-                f"consider squashing commits {commit_range} before rebasing "
+                f"consider {action} before rebasing "
                 f"(the {name} chain touches {n} commits)"
             )
         # Heuristic: a name containing "rename"/"renamed" suggests a rename chain.
