@@ -25,7 +25,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
-from capybase.brace_utils import brackets_balanced
+from capybase.brace_utils import edit_preserves_balance
 from capybase.import_union import (
     ImportUnionResult,
     STATUS_APPLIED, STATUS_NOT_APPLICABLE, STATUS_BLOCKED, STATUS_AMBIGUOUS,
@@ -144,7 +144,9 @@ def propose_deletion_application(
         ]
         edited_text = "".join(surviving)
 
-        if not brackets_balanced(edited_text):
+        if not edit_preserves_balance(
+                "".join(candidate_lines[i] for i in sorted(remove_indices)),
+                "", edited_text):
             return ImportUnionResult(
                 status=STATUS_BLOCKED, text=resolved_text,
                 certificate={"reason": "brace imbalance after deletion",

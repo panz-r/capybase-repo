@@ -41,7 +41,8 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from capybase.brace_utils import brackets_balanced
+from capybase.cross_commit import _language_for_path
+from capybase.brace_utils import brackets_balanced_masked
 from capybase.candidate_ref import (
     _create_session_odb,
     _delete_anchors,
@@ -98,7 +99,7 @@ class SimulationReport:
 def _brace_validator(path: str, text: str) -> list[str]:
     if PurePosixPath(path).suffix.lower() not in _CODE_EXTS:
         return []
-    if not brackets_balanced(text):
+    if not brackets_balanced_masked(text, _language_for_path(path)):
         return [f"{path}: braces unbalanced after the edit"]
     return []
 

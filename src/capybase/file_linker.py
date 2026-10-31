@@ -36,7 +36,8 @@ from capybase.import_union import (
     _parse_visibility_and_attrs,
 )
 from capybase.langs import is_c_family
-from capybase.brace_utils import brackets_balanced
+from capybase.brace_utils import \
+    brackets_balanced, edit_preserves_balance
 
 
 
@@ -175,7 +176,9 @@ def deduplicate_imports(
         result = "".join(result_lines)
 
         # Safety: brace balance must hold.
-        if not brackets_balanced(result):
+        if not edit_preserves_balance(
+                "".join(lines[i] for i in lines_to_remove),
+                "", result):
             return text, 0  # transactional rollback
 
         return result, removed_count

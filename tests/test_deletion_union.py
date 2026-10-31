@@ -230,3 +230,53 @@ def test_rr14_11_remaining_obligations_counts_unmatched():
     # control: all deletions matched -> 0 remains
     r2 = propose_deletion_application(text, [ob("    drop_me();")])
     assert r2.certificate["remaining_obligations"] == 0
+
+
+def test_rr16_02_mechanical_edits_pass_bracket_gates_on_string_files():
+    """RR16-02/27/45 (one disease, five sites): the naive whole-file
+    brackets_balanced gate (documented as a FRAGMENT pre-filter) blocked
+    purely mechanical Tier-A edits on any file whose strings or comments
+    carry unbalanced brackets (probe pre-fix: deleting 'let unused_var'
+    from a file with a regex r"\\{...\\}" and '// todo: closure {' ->
+    BLOCKED). The gates now follow the language-free delta law: a
+    bracket-NEUTRAL edit cannot change the file's balance state (pass by
+    construction); a bracket-shifting edit still faces the masked
+    whole-file check; plan_simulate (which HAS the path) masks with the
+    real language."""
+    from capybase.change_accounting import BranchObligation, classify_channel
+    from capybase.deletion_union import propose_deletion_application
+    from capybase.import_union import STATUS_APPLIED, STATUS_BLOCKED
+    from capybase.plan_simulate import _brace_validator
+    from capybase.brace_utils import edit_preserves_balance
+
+    def ob(line):
+        return BranchObligation(
+            line=line, channel=classify_channel(line),
+            status="DROPPED_DELETION", side="replayed",
+            operation="deleted", exclusive=False)
+
+    text = ("fn main() {\n"
+            "    let re = Regex::new(r\"\\{(\\w+)\\}\")?;\n"
+            "    let unused_var = 1;\n"
+            "    // todo: add closure {\n"
+            "    work();\n"
+            "}\n")
+    r = propose_deletion_application(text, [ob("    let unused_var = 1;\n")])
+    assert r.status == STATUS_APPLIED
+    assert "unused_var" not in r.text
+
+    # control: a bracket-SHIFTING deletion (an opener line) still blocks
+    r2 = propose_deletion_application(
+        "fn a() {\n    work();\n}\nfn b() {\n    x();\n}\n",
+        [ob("fn b() {\n")])
+    assert r2.status == STATUS_BLOCKED
+
+    # the delta law itself
+    assert edit_preserves_balance("let x = 1;", "", "any { content")
+    assert edit_preserves_balance("", "fn q() {}", "fn q() {}")
+    assert edit_preserves_balance("", "fn q() {", "fn q() {") is False
+
+    # plan_simulate masks with the path's real language
+    rust = 'fn f() {\n    let s = "unbalanced { in string";\n    work();\n}\n'
+    assert _brace_validator("a.rs", rust) == []
+    assert _brace_validator("a.rs", "fn f() {\n    x();\n") != []

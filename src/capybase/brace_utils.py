@@ -31,6 +31,38 @@ def _mask_strings_and_comments(text: str, language: str | None = None) -> str:
     return blank_strings_and_comments(text, language, string_char=" ")
 
 
+def brackets_balanced_masked(s: str, language: str | None = None) -> bool:
+    """Whole-file bracket balance with strings/comments MASKED.
+
+    RR16-02: the naive :func:`brackets_balanced` is a FRAGMENT pre-filter
+    (its own docstring says so), but whole-file gates used it — any file
+    whose strings or comments carry unbalanced brackets (``println!("{")``,
+    ``r"\\{"``, ``// todo: closure {``) failed the gate and BLOCKED purely
+    mechanical Tier-A edits. NOTE: language=None is the lexer's Family B
+    default (``#`` comments) — pass the real language when the path is
+    known; language-less sites should prefer :func:`edit_preserves_balance`.
+    """
+    return brackets_balanced(_mask_strings_and_comments(s, language))
+
+
+def edit_preserves_balance(
+    removed: str, added: str, edited_text: str,
+    language: str | None = None,
+) -> bool:
+    """RR16-02's language-free law for whole-file edit gates: a
+    bracket-NEUTRAL edit (per pair, the removed text's net equals the
+    added text's net) cannot change the file's balance state — whatever
+    strings and comments do to the count, they did the same before the
+    edit — so the mechanical edit passes by construction and is never
+    the culprit. A bracket-SHIFTING edit is structural and must pass the
+    masked whole-file check (or be refused, per the site's policy)."""
+    for o, c in ("()", "[]", "{}"):
+        if (removed.count(o) - removed.count(c)
+                != added.count(o) - added.count(c)):
+            return brackets_balanced_masked(edited_text, language)
+    return True
+
+
 def brackets_balanced(s: str) -> bool:
     """True when ``()``, ``[]``, ``{}`` are properly nested and balanced.
 
@@ -115,6 +147,7 @@ def find_container_close_line(
 
 __all__ = [
     "brackets_balanced",
+    "brackets_balanced_masked",
     "find_closing_brace",
     "find_container_close_line",
 ]

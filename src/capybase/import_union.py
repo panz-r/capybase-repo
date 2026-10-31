@@ -34,7 +34,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import NamedTuple
-from capybase.brace_utils import brackets_balanced
+from capybase.brace_utils import edit_preserves_balance
 
 
 # ---------------------------------------------------------------------------
@@ -869,7 +869,8 @@ def _import_codec():
             return None
 
         def local_validity(self, text):
-            ok = brackets_balanced(text) and \
+            ok = edit_preserves_balance(
+                "", "\n".join(self.edit_strings), text) and \
                 _roundtrip_confirms(text, self._closed_leaves)
             if not ok:
                 self._blocked = True
