@@ -72,8 +72,13 @@ def _is_correct(candidate_text: str, expected: str) -> bool:
         return False
     if norm_cand == norm_exp:
         return True
-    # Containment as a fallback: the merge must be present verbatim (normalized).
-    return norm_exp in norm_cand
+    # Containment as a bounded fallback (RR16-07): the merge must be
+    # present verbatim AND the candidate must not be bloated — wrapping
+    # with a few surrounding lines is the licensed shape; a hallucinated
+    # wall of code that happens to contain the snippet is not (the old
+    # unconstrained containment certified any superset).
+    return (norm_exp in norm_cand
+            and len(norm_cand) <= len(norm_exp) * 1.25 + 50)
 
 
 # ---------------------------------------------------------------------------

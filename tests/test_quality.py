@@ -293,3 +293,23 @@ def test_pass_at_k_replicated_partial():
     assert score.pass_at_k == 1.0
     # No conflict had all 3 succeed → Pass^3 = 0.0.
     assert score.pass_all_k == 0.0
+
+
+def test_rr16_07_bloated_containment_is_not_correct():
+    """RR16-07: _is_correct's fallback containment was unbounded — a
+    hallucinated candidate containing the blessed snippet as a substring
+    was certified correct (probe pre-fix: 300 junk lines + 'return
+    None;' -> True), corrupting calibration labels and rankings.
+    Containment is bounded now: wrapping the merge with a few
+    surrounding lines stays correct; bloat does not."""
+    from capybase.quality import _is_correct
+
+    assert _is_correct("return None;", "return None;") is True
+    assert _is_correct("fn f() {\n    return None;\n}",
+                       "return None;") is True
+    assert _is_correct("junk " * 300 + "return None;",
+                       "return None;") is False
+    assert _is_correct("return None; " * 50, "return None;") is False
+    # a long expectation with a normal wrap still passes the bound
+    exp = "do_work(); " * 40
+    assert _is_correct("ctx {\n" + exp + "\n}", exp) is True
