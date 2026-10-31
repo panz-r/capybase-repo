@@ -291,8 +291,15 @@ def _logical_spans(lines: list, language: str) -> list:
                 # a line that STARTED inside a block comment carries
                 # no statement code either — its close must not
                 # swallow the assertion that follows it
-                if was_in_block or term or not stripped \
-                        or stripped.startswith(("//", "/*", "#")):
+                # RR18-28: these terminations apply only at bracket
+                # depth ZERO. Inside an open assertion (EXPECT_EQ(
+                # ... );) a blank line, a comment, or a block-comment
+                # continuation is part of the statement — breaking
+                # there bisected the logical span and left the
+                # argument payload (the expected values!) outside
+                # every ProtectedRegion.
+                if depth == 0 and (was_in_block or term or not stripped
+                                   or stripped.startswith(("//", "/*", "#"))):
                     break
             j += 1
         spans.append((i + 1, j + 1))
@@ -444,14 +451,26 @@ _EARLY_EXIT_PREFIXES = ("return", "exit", "quit", "sys.exit",
                         "os._exit")
 
 
-def _statements(text: str) -> list:
+def _statements(text: str, language: str | None = None) -> list:
     """The statement fragments of one (replacement) line — split on
     the statement separators, so an inline smuggle
     (``x = 1; assert y == 2``, ``if cfg: assert y``) is checked
-    with the same shapes a line-start would be."""
+    with the same shapes a line-start would be.
+
+    RR18-29: the split runs on the string/comment-MASKED text. A
+    colon inside a literal (``"done: return code 200"``) or a URL
+    (``http://host:8080``) is not a statement separator — the raw
+    split once isolated ``return status ok")`` as a fragment and
+    the early-exit prefix test rejected whole valid plans. Masking
+    blanks literal CONTENT, so a literal-born fragment is dropped
+    by the strip filter and never reaches the prefix checks. The
+    language selects the comment style (``//`` needs rust/c; the
+    default is the python ``#`` family)."""
     import re
+    from capybase.brace_utils import _mask_strings_and_comments
+    masked = _mask_strings_and_comments(text, language)
     parts = []
-    for semi in text.split(";"):
+    for semi in re.split(r";", masked):
         # RR14-24: never split a :: path — Rust/C++ namespace tails
         # (Mode::quit, Service::Exit) became bare fragments and the
         # early-exit prefix test rejected the whole transplant plan.
@@ -459,8 +478,9 @@ def _statements(text: str) -> list:
     return [p.strip() for p in parts if p.strip()]
 
 
-def _introduces_early_exit(text: str) -> bool:
-    for stmt in _statements(text):
+def _introduces_early_exit(text: str,
+                           language: str | None = None) -> bool:
+    for stmt in _statements(text, language):
         for pre in _EARLY_EXIT_PREFIXES:
             if _word_start(stmt, pre):
                 return True
@@ -541,7 +561,7 @@ def verify_transplant(plan: TestTransplantPlan, source_text: str, *,
         if e.new_text == orig:
             reasons.append(f"{tag}: no-op (new_text == source line)")
         if not _is_assertion_statement(orig.strip(), lang):
-            for stmt in _statements(e.new_text):
+            for stmt in _statements(e.new_text, lang):
                 if _is_assertion_statement(stmt, lang):
                     reasons.append(
                         f"{tag}: introduces assertion syntax — an "
@@ -551,8 +571,8 @@ def verify_transplant(plan: TestTransplantPlan, source_text: str, *,
         for tok in _TRANSPLANT_SUPPRESSIONS:
             if tok in e.new_text and tok not in orig:
                 reasons.append(f"{tag}: adds suppression {tok!r}")
-        if _introduces_early_exit(e.new_text) \
-                and not _introduces_early_exit(orig):
+        if _introduces_early_exit(e.new_text, lang) \
+                and not _introduces_early_exit(orig, lang):
             reasons.append(
                 f"{tag}: introduces an early exit — every assertion "
                 f"downstream would pass vacuously")

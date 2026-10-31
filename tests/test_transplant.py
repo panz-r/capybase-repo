@@ -676,3 +676,86 @@ def test_rr16_33_disposition_freeze_lifetimes_do_not_swallow():
         "}\n", language="rust")
     assert any(r.start == 2 and "assert_eq!" in r.text
                for r in regions)
+
+
+def test_rr18_28_multiline_assertions_not_bisected_by_inner_comments():
+    """RR18-28 (fails pre-fix): the C/Rust logical-span break had no
+    bracket-depth guard, so a blank line, // comment, or block
+    comment INSIDE a multi-line assertion terminated the logical
+    span — the argument payload and expected values fell into a
+    fresh span that starts with an argument line (not an assertion
+    header) and lost protection entirely."""
+    comment = """TEST(Api, Health) {
+  EXPECT_EQ(
+      // verify response status code
+      response.status_code(),
+      200
+  );
+}"""
+    blank = """TEST(Api, Health) {
+  assert_eq!(
+      client.get("/health").await.status,
+
+      StatusCode::OK
+  );
+}"""
+    blockc = """TEST(Api, Health) {
+  assert_eq!(
+      /* keep
+      in sync */ actual(),
+      expected()
+  );
+}"""
+    for text, lang in ((comment, "c"), (blank, "rust"),
+                       (blockc, "rust")):
+        regions = protected_regions(text, language=lang)
+        assert [(r.start, r.end) for r in regions] == [(2, 6)], \
+            (lang, [(r.start, r.end) for r in regions])
+        # the expected value rides INSIDE the protected text
+        assert "200" in regions[0].text or "OK" in regions[0].text \
+            or "expected()" in regions[0].text
+
+
+def test_rr18_28_depth0_comment_boundaries_still_terminate():
+    """The anti-merge law is depth-conditional, not gone: a
+    full-line comment, a block-comment close, and a preprocessor
+    directive at depth 0 still each end their logical line (a
+    comment before an assertion must never merge with it)."""
+    for text, want in (("// note\nEXPECT_EQ(x, 1);", (2, 2)),
+                       ("/* block\n */\nEXPECT_EQ(x, 1);", (3, 3)),
+                       ("#include <x.h>\nEXPECT_EQ(x, 1);", (2, 2))):
+        regions = protected_regions(text, language="c")
+        assert [(r.start, r.end) for r in regions] == [want], text
+
+
+def test_rr18_29_colons_in_literals_are_not_statement_separators():
+    """RR18-29 (fails pre-fix): _statements split raw text on ; and
+    single colons, so a colon inside a string literal isolated the
+    literal's tail as a fragment — 'logger.info("Execution
+    complete: return status ok")' produced the fragment
+    'return status ok")' and _introduces_early_exit rejected the
+    whole transplant plan on a logging string."""
+    from capybase.transplant import _introduces_early_exit, _statements
+    # false rejections — all decline now
+    assert not _introduces_early_exit(
+        'logger.info("Execution complete: return status ok")',
+        "python")
+    assert not _introduces_early_exit(
+        'msg = "Status: exit requested"', "python")
+    assert not _introduces_early_exit(
+        'headers = {"X-Notice": "return false if cache miss", '
+        '"Authorization": token}', "python")
+    assert not _introduces_early_exit(
+        'url = "http://host:8080/return"', "python")
+    # a // comment's colon must not split either (c/rust masking)
+    assert not _introduces_early_exit(
+        'x = 1; // note: return later', "c")
+    assert _statements('url = "http://host:8080/return"',
+                       "python") == ["url ="]
+    # the real smuggles still bite (masked text keeps code shape)
+    assert _introduces_early_exit("x = 1; return None", "python")
+    assert _introduces_early_exit("if cfg: exit(1)", "python")
+    assert _introduces_early_exit("if bad: quit()", "python")
+    # and an inline assertion smuggle is still visible to the
+    # assertion-syntax guard (the other _statements consumer)
+    assert "assert" in _statements('x = 1; assert "y"', "python")
