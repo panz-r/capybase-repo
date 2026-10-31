@@ -172,7 +172,11 @@ def _field_codec():
             brace_depth = 0
             for j in range(field_line_idx - 1, -1, -1):
                 line = other_lines[j]
-                brace_depth += line.count("}") - line.count("{")
+                # RR16-21: count braces on CODE only — a doc comment
+                # carrying braces ('/// uses {inner} internally')
+                # corrupted the depth and aborted the header walk early.
+                code_only = line.split("//")[0]
+                brace_depth += code_only.count("}") - code_only.count("{")
                 if brace_depth > 0:
                     break  # crossed a closer: outside any preceding struct
                 stripped = line.strip()
@@ -236,8 +240,26 @@ def _field_codec():
             # Insert before the closing brace (keepends offsets are
             # the exact string positions).
             cand_lines = text.splitlines(keepends=True)
-            pos = sum(len(l) for l in cand_lines[:close_line])
-            pos = min(pos, len(text))
+            pos = min(sum(len(l) for l in cand_lines[:close_line]),
+                      len(text))
+            # RR16-21: Rust's trailing comma on the LAST field is
+            # optional — when the struct omitted it, the inserted field
+            # spliced in without a separator ('expected ',', found
+            # <field>'). The comma rides IN THE EDIT SPAN (the engine
+            # splices against the ORIGINAL text — mutating cand_lines
+            # alone was invisible and shifted pos): the span covers the
+            # preceding field line, the replacement re-emits it WITH
+            # the comma plus the new field.
+            if close_line > header_idx + 1:
+                prev = close_line - 1
+                prev_text = cand_lines[prev].strip()
+                if (prev_text and not prev_text.endswith(",")
+                        and not prev_text.endswith("{")
+                        and "\n" in cand_lines[prev]):
+                    body = cand_lines[prev].rstrip("\r\n")
+                    start = pos - len(cand_lines[prev])
+                    return (start, pos,
+                            body + ",\n" + field_text + "\n")
             return (pos, pos, field_text + "\n")
 
         def local_validity(self, text):

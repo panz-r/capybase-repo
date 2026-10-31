@@ -271,3 +271,47 @@ def test_rr15_45_generic_named_struct_union_no_longer_declines():
     from capybase.import_union import STATUS_APPLIED
     assert r.status == STATUS_APPLIED
     assert "retries" in r.text
+
+
+def test_rr16_21_missing_trailing_comma_and_doc_comment_braces():
+    """RR16-21: (leg 1) Rust's last-field trailing comma is optional —
+    inserting a field under a comma-less last field spliced without a
+    separator ('expected ',', found retries'; probe pre-fix: the
+    inserted field landed comma-less under 'pub timeout: u64'). The
+    comma rides IN THE EDIT SPAN (the engine splices against the
+    original text). (leg 2) the backward header walk counted braces on
+    RAW lines — a doc comment carrying braces corrupted the depth."""
+    from capybase.change_accounting import BranchObligation, classify_channel
+    from capybase.named_field_union import propose_named_field_union
+    from capybase.import_union import STATUS_APPLIED
+
+    def ob(line):
+        return BranchObligation(
+            line=line, channel=classify_channel(line), status="MISSING",
+            side="replayed", operation="added", exclusive=False)
+
+    # leg 1: the comma-less struct gets the separator
+    cand = "pub struct Session {\n    pub timeout: u64\n}\n"
+    other = ("pub struct Session {\n    pub timeout: u64,\n"
+             "    pub retries: u32,\n}\n")
+    r = propose_named_field_union(cand, [ob("    pub retries: u32,")],
+                                  other_side_text=other)
+    assert r.status == STATUS_APPLIED
+    assert r.text == ("pub struct Session {\n    pub timeout: u64,\n"
+                      "    pub retries: u32,\n}\n")
+
+    # control: comma-present structs byte-identical
+    cand2 = "pub struct S {\n    a: u32,\n}\n"
+    other2 = "pub struct S {\n    a: u32,\n    b: u8,\n}\n"
+    r2 = propose_named_field_union(cand2, [ob("    b: u8,")],
+                                   other_side_text=other2)
+    assert r2.text == "pub struct S {\n    a: u32,\n    b: u8,\n}\n"
+
+    # leg 2: doc-comment braces in the header walk
+    cand3 = "/// Session config {inner}\npub struct Cfg {\n    x: u32,\n}\n"
+    other3 = ("/// Session config {inner}\npub struct Cfg {\n"
+              "    x: u32,\n    y: u8,\n}\n")
+    r3 = propose_named_field_union(cand3, [ob("    y: u8,")],
+                                   other_side_text=other3)
+    assert r3.status == STATUS_APPLIED
+    assert "    y: u8,\n" in r3.text
