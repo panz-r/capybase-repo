@@ -2593,3 +2593,26 @@ def test_rr16_52_disjoint_delete_plus_keep_stays_the_r40_doctrine():
     # the pipeline never sends it to the LLM
     r = resolve_structurally(_unit(base, cur, rep))
     assert r.text is not None and r.rule != "llm"
+
+
+def test_rr16_55_both_sides_added_eof_newline_rides():
+    """RR16-55: the restore required BASE to end with the newline —
+    so a file that originally lacked EOF-newline hygiene, edited by
+    two branches whose editors both appended it (the universal
+    save-time fix), merged WITHOUT the newline both sides agreed on
+    (probe pre-fix: 'a2\\nb2' for sides 'a2\\nb\\n'/'a\\nb2\\n') and
+    the last line fused with the following conflict marker on
+    splice. The newline rides when base had it (inherited) OR both
+    sides ADDED it; one side alone stays unrestored (ambiguous)."""
+    from capybase.structural_resolver import _restore_trailing_newline as f
+
+    # the victim: base lacks it, both sides added it
+    assert f("a2\nb2", "a\nb", "a2\nb\n", "a\nb2\n") == "a2\nb2\n"
+    # inherited: all three carry it
+    assert f("a\nb", "a\nb\n", "a\nb\n", "a\nb\n") == "a\nb\n"
+    # ONE side added it: ambiguous, unrestored (both orders)
+    assert f("a\nb", "a\nb", "a\nb", "a\nb\n") == "a\nb"
+    assert f("a\nb", "a\nb", "a\nb\n", "a\nb") == "a\nb"
+    # already terminated or empty: untouched
+    assert f("a\nb\n", "a\nb", "a\nb\n", "a\nb\n") == "a\nb\n"
+    assert f(None, "a\n", "a\n", "a\n") is None

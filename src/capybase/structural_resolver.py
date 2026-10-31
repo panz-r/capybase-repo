@@ -826,7 +826,14 @@ def _restore_trailing_newline(merged: str | None, base: str, current: str, repla
     """
     if not merged or merged.endswith("\n"):
         return merged
-    if base.endswith("\n") and current.endswith("\n") and replayed.endswith("\n"):
+    # RR16-55: the newline rides when base had it (inherited) OR both
+    # sides ADDED it (both branches made the same EOF-hygiene fix —
+    # editors append it on save; the merged result must carry the
+    # agreement, else the last line fuses with the next conflict
+    # marker). One side alone adding it stays unrestored (a single
+    # side's intent is ambiguous).
+    if base.endswith("\n") or (current.endswith("\n")
+                               and replayed.endswith("\n")):
         return merged + "\n"
     return merged
 
