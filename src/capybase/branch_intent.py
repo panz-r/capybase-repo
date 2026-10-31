@@ -45,8 +45,10 @@ _DEF_RE = re.compile(
     r"(" + _IDENT + r")"
 )
 # Added/removed definition lines.
-_ADD_DEF_RE = re.compile(r"^\+\s*(?:pub\s+|async\s+)*(?:fn|def|struct|enum|trait|class)\s+(" + _IDENT + r")")
-_REM_DEF_RE = re.compile(r"^-\s*(?:pub\s+|async\s+)*(?:fn|def|struct|enum|trait|class)\s+(" + _IDENT + r")")
+# RR16-04: Go func + const/static join the family (the summary-level
+# regex above already carried const|static — the ADD/REM pair lagged).
+_ADD_DEF_RE = re.compile(r"^\+\s*(?:pub\s+|async\s+)*(?:fn|func|def|struct|enum|trait|class|const|static)\s+(" + _IDENT + r")")
+_REM_DEF_RE = re.compile(r"^-\s*(?:pub\s+|async\s+)*(?:fn|func|def|struct|enum|trait|class|const|static)\s+(" + _IDENT + r")")
 
 
 @dataclass(frozen=True)
@@ -229,5 +231,11 @@ def _split_patch_by_file(patch: bytes, commit: "ReplayCommit"):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         section = text[start:end].encode("utf-8")
         # The destination path (b/PATH) is the post-commit name.
+        # RR16-04: a DELETED file's destination is /dev/null — group(1)
+        # (the pre-delete path) is the file's name; the old unconditional
+        # group(2) collapsed every deletion in the branch into one bogus
+        # "dev/null" bucket.
         fpath = m.group(2)
+        if fpath in ("dev/null", "/dev/null"):
+            fpath = m.group(1)
         yield fpath, section

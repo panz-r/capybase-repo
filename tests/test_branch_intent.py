@@ -189,3 +189,43 @@ def test_rr_n57_quoted_path_sections_split_per_file():
     by_path2 = {f.path: set(f.symbols_changed) for f in intent2.files}
     assert by_path2.get("cfg.py") == {"parse_config"}, by_path2
     assert by_path2.get("my file.py") == {"mine"}, by_path2
+
+
+def test_rr16_04_deletions_keep_their_path_and_go_defs_visible():
+    """RR16-04: _split_patch_by_file used the b/PATH unconditionally —
+    a deleted file's destination is /dev/null, so EVERY deletion in the
+    branch collapsed into one bogus 'dev/null' bucket (probe pre-fix:
+    ['dev/null', 'dev/null'] for two distinct deletions), blinding the
+    intent prompt to what was actually removed. The ADD/REM definition
+    regexes also omitted Go func and const/static (probe: '+func
+    ServeHTTP' no match). Deletions now carry their pre-delete path;
+    func/const/static join the keyword family."""
+    from types import SimpleNamespace as NS
+    from capybase.branch_intent import (
+        _ADD_DEF_RE, _REM_DEF_RE, _split_patch_by_file,
+    )
+
+    commit = NS(touched_files=["src/legacy.py", "src/old.py"])
+    patch = (
+        b"diff --git a/src/legacy.py b/dev/null\n"
+        b"--- a/src/legacy.py\n+++ /dev/null\n"
+        b"@@ -1,1 +0,0 @@\n-def old_one():\n"
+        b"diff --git a/src/old.py b/dev/null\n"
+        b"--- a/src/old.py\n+++ /dev/null\n"
+        b"@@ -1,1 +0,0 @@\n-def old_two():\n"
+    )
+    assert [f for f, _ in _split_patch_by_file(patch, commit)] == \
+        ["src/legacy.py", "src/old.py"]
+
+    # controls: additions/renames still carry the b/ destination
+    assert [f for f, _ in _split_patch_by_file(
+        b"diff --git a/x.py b/src/renamed.py\n"
+        b"--- a/x.py\n+++ b/src/renamed.py\n", NS(touched_files=[]))
+    ] == ["src/renamed.py"]
+
+    # the definition family: Go func + const/static added, controls hold
+    assert _ADD_DEF_RE.match("+func ServeHTTP(w) {").group(1) == "ServeHTTP"
+    assert _REM_DEF_RE.match("-const MAX: u32 = 3;").group(1) == "MAX"
+    assert _ADD_DEF_RE.match("+static int helper(void) {") is not None
+    assert _ADD_DEF_RE.match("+def foo():").group(1) == "foo"
+    assert _ADD_DEF_RE.match("+pub fn encode(&self) {").group(1) == "encode"
