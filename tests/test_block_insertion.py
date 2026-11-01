@@ -374,3 +374,58 @@ def test_rr18_38_brace_mask_uses_the_real_comment_language():
     r2 = propose_block_insertion(resolved, m2, base_text=resolved,
                                  other_side_text=other_bad)
     assert r2.status == STATUS_BLOCKED
+
+
+def test_rr21_24_string_braces_do_not_steal_enclosing_closers():
+    """RR21-24 (fails pre-fix at the APPLIED corruption): _net_braces
+    counted RAW braces — a brace inside a string ('log << "State: {";')
+    made the block read brace-deficient and the absorption stole the
+    ENCLOSING scope's closer; the stolen pair then sneaks past the
+    validity gate whenever the block carries no other brackets to
+    poison the raw stack (probe pre-fix: a bracket-free C++ block
+    APPLIED with a doubled closer — run() closed early plus the
+    stray). The rust println! shape was caught only by the call-parens
+    accident ('(' atop the stack when ')' arrives). Masked counts now
+    gate the absorption; the RR10-44 brace-deficient absorption (a
+    block genuinely missing its own closer) still works."""
+    from capybase.change_accounting import BranchObligation, classify_channel
+    from capybase.block_insertion import propose_block_insertion
+
+    def ob(line):
+        return BranchObligation(
+            line=line, channel=classify_channel(line), status="MISSING",
+            side="replayed", operation="added", exclusive=False)
+
+    # the victim: bracket-free statements, string brace — probe
+    # pre-fix APPLIED with '}' twice
+    r = propose_block_insertion(
+        "void run() {\n    init_all();\n}\n",
+        [ob('    log << "State: {";'), ob("    flush_log();")],
+        other_side_text=(
+            "void run() {\n    init_all();\n"
+            '    log << "State: {";\n    flush_log();\n}\n'),
+        language="cpp")
+    assert r.status == "APPLIED"
+    assert r.text == ("void run() {\n    init_all();\n"
+                      '    log << "State: {";\n    flush_log();\n}\n')
+    # the rust println! shape (caught pre-fix only by the parens
+    # accident) inserts cleanly too
+    r2 = propose_block_insertion(
+        "fn main() {\n    init();\n}\n",
+        [ob('    println!("State: {");'), ob("    dump_state();")],
+        other_side_text=(
+            "fn main() {\n    init();\n"
+            '    println!("State: {");\n    dump_state();\n}\n'))
+    assert r2.status == "APPLIED"
+    assert r2.text.count("}") == 1
+    # control: a GENUINELY brace-deficient block still absorbs its
+    # own closer (RR10-44's law)
+    r3 = propose_block_insertion(
+        "fn main() {\n    init();\n}\n",
+        [ob("    if cfg::debug() {"), ob("        dump_state();")],
+        other_side_text=(
+            "fn main() {\n    init();\n"
+            "    if cfg::debug() {\n        dump_state();\n    }\n}\n"))
+    assert r3.status == "APPLIED"
+    assert "if cfg::debug() {" in r3.text
+    assert r3.text.endswith("}\n}\n")     # the absorbed own closer

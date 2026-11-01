@@ -155,13 +155,19 @@ def propose_block_insertion(
         # its own — and absorbing it unbalanced the insertion (the
         # RR-F-31 statement-class batch regression, caught by the gate).
         from capybase.change_accounting import classify_channel as _cc2
+        from capybase.brace_utils import _mask_strings_and_comments
 
         def _net_braces(ln: str) -> int:
-            # raw counts (unmasked): a brace inside a string in the
-            # block can mis-gate the absorption one closer either way —
-            # both directions end in the brace-balance validity DECLINE
-            # below, never in a corrupt insert.
-            return ln.count("{") - ln.count("}")
+            # RR21-24: MASKED counts — a brace inside a string or
+            # comment ("State: {", // Note: {key}) made the raw count
+            # brace-deficient and the absorption stole the ENCLOSING
+            # scope's closer; the stolen pair then sneaks past the
+            # validity gate whenever the block carries no other
+            # brackets to poison the raw stack (probed: a bracket-
+            # free C++ block APPLIED with a doubled closer — caught
+            # before only by the call-parens accident).
+            masked = _mask_strings_and_comments(ln, language=language or None)
+            return masked.count("{") - masked.count("}")
 
         _net = sum(_net_braces(l)
                    for l in other_lines[block_start:block_end + 1])
