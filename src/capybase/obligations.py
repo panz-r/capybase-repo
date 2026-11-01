@@ -213,8 +213,17 @@ def obligations_satisfied(
         # without penalizing a valid combined merge. A pair where NEITHER
         # side carries an identifier is the same line-noise class.
         for old, new in side.changed:
+            # RR20-70: a MULTI-LINE replacement can never be found in
+            # the single-line `present` set — the not-reverted leg was
+            # permanently True for it, so a common base line ("return 0;")
+            # duplicated anywhere else in the file false-flagged the
+            # faithful resolution as a revert. ANY line of the new
+            # content present anywhere satisfies the leg (single-line
+            # pairs reduce to the previous exact-line test unchanged).
+            new_tokens = {ln.strip() for ln in new.splitlines() if ln.strip()}
+            new_satisfied = any(tok in present for tok in new_tokens)
             if (old.strip() and old.strip() in present
-                    and new.strip() not in present
+                    and not new_satisfied
                     and (_has_ident.search(old) or _has_ident.search(new))):
                 dropped.append(f"{label} changed (reverted to base): {_trunc(old)} -> {_trunc(new)}")
 

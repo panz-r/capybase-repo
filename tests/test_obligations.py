@@ -290,3 +290,52 @@ def test_s31_a4_line_noise_never_trips_the_obligation_check():
         replayed=SideObligations(added=[], changed=[], removed=[]))
     ok4, dropped4 = obligations_satisfied(real2, "int a = old();\n")
     assert not ok4 and any("reverted to base" in d for d in dropped4)
+
+
+def test_rr20_70_multiline_change_not_false_flagged_as_revert():
+    """RR20-70 (fails pre-fix): the changed-pair guard tested
+    new.strip() against `present` — a set of SINGLE lines — so a
+    multi-line replacement could NEVER be found there, and a common
+    base line ("return 0;") duplicated anywhere else in the file
+    made the conjunction fire: the FAITHFUL resolution was vetoed as
+    'reverted to base'. Any line of the new content present anywhere
+    now satisfies the not-reverted leg; single-line pairs are
+    byte-identical to the previous exact-line test."""
+    from capybase.obligations import Obligations, SideObligations, obligations_satisfied
+
+    obls = Obligations(
+        current=SideObligations(
+            added=[], changed=[("  return 0;", "  log_exit();\n  return 0;")],
+            removed=[]),
+        replayed=SideObligations(added=[], changed=[], removed=[]))
+    # the resolution carries the two-line block; an UNRELATED
+    # "return 0;" lives elsewhere in the file
+    resolved = ("int helper(void) {\n"
+                "  log_exit();\n"
+                "  return 0;\n"
+                "}\n"
+                "int other(void) {\n"
+                "  return 0;\n"
+                "}\n")
+    ok, dropped = obligations_satisfied(obls, resolved)
+    assert ok, dropped
+    # control: a REAL revert — none of the new content's lines
+    # anywhere — still flags. (When the multi-line new EMBEDS the old
+    # line, as "log_exit();\nreturn 0;" embeds "return 0;", a revert
+    # is indistinguishable from the faithful resolution at line-set
+    # granularity — the obligations carry no hunk coordinates, and
+    # the pre-fix code caught that shape only by the multiline
+    # accident that produced this round's false positive.)
+    obls2 = Obligations(
+        current=SideObligations(
+            added=[], changed=[("  return 0;", "  log_exit();\n  return -1;")],
+            removed=[]),
+        replayed=SideObligations(added=[], changed=[], removed=[]))
+    resolved_revert = ("int helper(void) {\n"
+                       "  return 0;\n"
+                       "}\n"
+                       "int other(void) {\n"
+                       "  return 0;\n"
+                       "}\n")
+    ok2, dropped2 = obligations_satisfied(obls2, resolved_revert)
+    assert not ok2 and any("reverted to base" in d for d in dropped2)
