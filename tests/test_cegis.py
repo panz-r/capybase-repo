@@ -594,3 +594,38 @@ def test_rr20_64_stamped_shrunk_witness_reruns(o17_repo):
 def _fingerprint_of(command, cwd_rel):
     from capybase.semantic_assurance import _input_fingerprint
     return _input_fingerprint(list(command), cwd_rel)
+
+
+def test_rr22_19_deserialized_classifications_keep_identity():
+    """RR22-19 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green both
+    sides, live-probed): the claim was that a reloaded Counterexample
+    carries a classification that fails `is not` against the fresh
+    one — 'the class flipped from PRESERVED to PRESERVED'. It cannot:
+    BehaviorClass is a plain Enum, and Python enums deserialize to the
+    CANONICAL SINGLETON member by design — by-value construction
+    (exactly what Counterexample.from_dict does), pickle, and deepcopy
+    all return the identical object (each probed True), so the in-
+    process comparison in rerun_witness is exact on every reachable
+    state. Identity would require a re-imported duplicate module — no
+    live path. The blueprint's != is behaviorally identical churn."""
+    import copy
+    import pickle
+
+    from capybase.counterexample import (
+        BehaviorClass, Counterexample, ProbeRef,
+    )
+    member = BehaviorClass.BOTH_AGREE
+    assert BehaviorClass(member.value) is member
+    assert pickle.loads(pickle.dumps(member)) is member
+    assert copy.deepcopy(member) is member
+    # the real deserialization path: to_dict -> from_dict round-trip
+    cx = Counterexample(
+        counterexample_id="cx1",
+        probe=ProbeRef(probe_id="p1", command=["echo"]),
+        classification=member,
+        violated_obligations=("SA3-1",),
+    )
+    cx2 = Counterexample.from_dict(cx.to_dict())
+    assert cx2.classification is cx.classification
+    # the comparison rerun_witness makes is False (no flip)
+    assert not (cx2.classification is not cx.classification)
