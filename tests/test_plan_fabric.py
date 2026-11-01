@@ -407,3 +407,33 @@ def test_rr19_45_policy_execution_errors_are_reported_never_fatal(tmp_path):
         jp, policies={"boom_policy": _Boom(), "ok_policy": _Ok})
     assert report2["decisions"] == 3
     assert report2["agreed"] == 1 and len(report2["unresolved"]) == 2
+
+
+def test_rr19_53_mismatched_upstream_verdict_observes_not_crashes():
+    """RR19-53 (fails pre-fix): the upstream loop built its claim key
+    with ALREADY_SATISFIED unconditionally while the declare loop only
+    declared the plan's OWN states — an advisory satisfied verdict for
+    an obligation the planner classified otherwise (transformed,
+    direct-transported; the check runs independently of the planner)
+    hit Fabric.observe's declare-before-observe contract as an uncaught
+    KeyError. Every observed claim is now pre-declared (idempotent —
+    the matching case is a no-op). CALIBRATION: the orchestrator's
+    fabric call is already shadow-guarded ('the records are a shadow,
+    never a gate' — a replay_plan_error event, not an abort), so the
+    crash never killed a rebase; the fix honors the fabric contract at
+    the adapter itself."""
+    plan, _ = _rescue_plan()  # O17 classified DIRECT_TRANSPORT
+    verdict = UpstreamVerdict(
+        "O17", True,
+        level=UpstreamEvidenceLevel.EXACT_POSTIMAGE,
+        where=("f.py", 2, 2),
+        evidence=("target f.py holds the postimage verbatim",))
+    fab = adapt_replay_plan(
+        plan, stopped_oid="c0", candidate_ref=_cand(),
+        upstream_verdicts=(verdict,))
+    from capybase.plan_fabric_adapter import plan_claim_key
+    key = plan_claim_key("O17", ReplayObligationState.ALREADY_SATISFIED,
+                         _cand())
+    assert fab.claim_state(key) == "ESTABLISHED"
+    assert any(r.producer == "upstream-check/check_commit_upstream"
+               for r in fab.evidence_for(key))

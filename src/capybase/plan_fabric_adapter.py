@@ -100,6 +100,19 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
     for oid, state in sorted(plan.obligation_states.items()):
         fab.declare(PREDICATE_FOR_PLAN_STATE[state],
                     EntityRef("plan_obligation", oid), cand)
+    # RR19-53: every claim the adapter OBSERVES must be declared first
+    # (Fabric's contract) — an advisory upstream verdict can name an
+    # obligation whose plan state is something else (the planner
+    # transformed it; the check ran before/independently), and the
+    # upstream loop below builds its key with ALREADY_SATISFIED
+    # unconditionally. declare is idempotent, so the matching case is a
+    # no-op.
+    for v in upstream_verdicts:
+        if v.satisfied:
+            fab.declare(
+                PREDICATE_FOR_PLAN_STATE[
+                    ReplayObligationState.ALREADY_SATISFIED],
+                EntityRef("plan_obligation", v.obligation_id), cand)
     for oid, state in sorted(plan.obligation_states.items()):
         key = plan_claim_key(oid, state, cand)
         fab.observe(EvidenceRecord(
