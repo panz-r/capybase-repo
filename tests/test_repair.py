@@ -795,3 +795,37 @@ def test_rr17_42_edit_spans_are_ordered_and_boundary_inserts_link():
     c2 = "def a():\n    return 1\n\nimport os\n\ndef b():\n    return 2\n"
     e2 = edits_from_diffs({"a.py": t2}, {"a.py": c2})
     assert e2 and all(e.span[0] <= e.span[1] for e in e2)
+
+
+def test_rr19_41_deletion_span_is_the_survivor_anchor():
+    """RR19-41 REJECTED against pinned design (the RR17-42 pin two tests
+    up freezes the (k, k) one-line span as the convention for empty
+    candidate ranges — a deletion's j1 == j2 is the same arithmetic).
+    The span's role is a CONTEXT ANCHOR for snippet extraction (±5
+    lines around it; before/after carry the deleted content itself) —
+    anchoring at the first surviving line AT the deletion point is the
+    standard diff-context choice. THE INDEXERROR CLAIM IS REFUTED BY
+    THE REPORT'S OWN WALKTHROUGH: the emptied-file case walks
+    range(0, 0) — empty, no indexing ever occurs. And the blueprint's
+    (j1, j1) is worse at the boundary it claims to fix: a file-head
+    deletion (j1=0) names 1-based line 0 — a nonexistent line — and
+    the consumer's (span-1) arithmetic yields (-1, -1)."""
+    from capybase.repair_graph import edits_from_diffs
+    # interior deletion: lines 2-4 of a 5-line target removed
+    t = "\n".join(f"line{i}" for i in range(5))
+    c = "line0\nline4\n"
+    edits = edits_from_diffs({"u.py": t}, {"u.py": c})
+    assert len(edits) == 1
+    e = edits[0]
+    assert e.span == (2, 2), e.span  # anchored at the survivor line
+    assert e.before == "line1\nline2\nline3"
+    assert e.after == ""
+    # the emptied file: the report's IndexError shape — no edit crashes,
+    # and the consumer's walk is empty, not indexing
+    edits2 = edits_from_diffs({"u.py": t}, {"u.py": ""})
+    assert edits2 and edits2[0].span == (1, 1)
+    # the boundary the blueprint breaks: deletion at the file HEAD
+    t3 = "a\nb\nc\n"
+    c3 = "b\nc\n"
+    e3 = edits_from_diffs({"u.py": t3}, {"u.py": c3})[0]
+    assert e3.span[0] >= 1, e3.span  # never 1-based line 0
