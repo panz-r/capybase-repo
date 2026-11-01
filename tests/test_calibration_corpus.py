@@ -101,3 +101,23 @@ def test_conflicts_with_context_pairs_resolve_prompt_ready():
         assert isinstance(context, ContextBundle)
         # Resolving under the real engine needs a buildable prompt.
         build_resolve_prompt(conflict.unit, context)
+
+
+def test_rr19_35_empty_task_fails_loudly():
+    """RR19-35 leg 2 (fails pre-fix): the s27-82 loud-fail guard tested
+    `task_type and ...` — the empty string (an empty --task CLI arg, an
+    unset env var's '' default) waved past validation into
+    ALL_CONFLICTS_BY_TASK.get('', CALIBRATION_CONFLICTS) — the SILENT
+    default-corpus fallback the guard's own comment forbids. '' is the
+    same typo class; it now raises. Controls: None still reads the
+    active/default corpus (backward compat), and a valid task filters."""
+    import pytest
+    from capybase.calibration_corpus import conflicts_with_context
+    with pytest.raises(ValueError, match="unknown calibration task ''"):
+        conflicts_with_context(task_type="")
+    # None -> the default corpus (backward-compatible)
+    assert conflicts_with_context(task_type=None)
+    # a valid task filters to its family
+    from capybase.calibration_corpus import ALL_CONFLICTS_BY_TASK
+    any_task = sorted(ALL_CONFLICTS_BY_TASK)[0]
+    assert conflicts_with_context(task_type=any_task)

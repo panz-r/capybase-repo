@@ -312,8 +312,10 @@ def conflicts_with_context(
         task_type = _active_task_type or "merge_conflict_resolution"
     # s27-82: an unknown --task value (typo) used to fall back to the
     # default corpus SILENTLY — and the calibration still rewrote the
-    # global profile. Fail loudly instead.
-    if task_type and task_type not in ALL_CONFLICTS_BY_TASK:
+    # global profile. Fail loudly instead. RR19-35: the empty string is
+    # the same typo class — the truthiness guard used to wave it past
+    # validation into the silent default-corpus fallback.
+    if not task_type or task_type not in ALL_CONFLICTS_BY_TASK:
         raise ValueError(
             f"unknown calibration task {task_type!r}; "
             f"valid tasks: {', '.join(sorted(ALL_CONFLICTS_BY_TASK))}")
