@@ -268,3 +268,34 @@ def test_rr16_48_disposition_freeze_the_documented_07_line():
     high = "always retry the request before logging a warning now"
     # (control only: the documented line's exact pins live in the
     # RR15-36 set — 0.67 and 6/7 shapes)
+
+
+def test_rr21_04_merge_detection_is_coverage_based_not_jaccard_gated():
+    """RR21-04 (fails pre-fix): the ≥2-source merge check sat INSIDE
+    `best_jaccard < 0.3` — but a TIGHT two-source split (each source
+    exactly half the claim) scores Jaccard ≈0.5, so the truest
+    composites fell through to origin_uncertain while only PADDED
+    sources (large unions dragging Jaccard under 0.3) ever merged
+    (live-probed both shapes pre-fix: tight split -> uncertain,
+    padded -> merged). Coverage — each source supplying ≥50% of the
+    claim's tokens — is the merge's defining evidence and is
+    independent of single-source Jaccard."""
+    from capybase.comment_claims import classify_claim_origin
+    # the victim: tight two-source split, Jaccard 0.5 each
+    assert classify_claim_origin(
+        "alpha beta gamma delta", ["alpha beta", "gamma delta"]) == \
+        "merged_from_sources"
+    # the padded shape (the only one that merged pre-fix) — unchanged
+    assert classify_claim_origin(
+        "alpha beta gamma delta",
+        ["alpha beta x y z w extra", "gamma delta q r s t extra"]) == \
+        "merged_from_sources"
+    # controls: the single-source ladder is untouched
+    assert classify_claim_origin(
+        "alpha beta gamma", ["alpha beta gamma"]) == "inherited_exact"
+    assert classify_claim_origin(
+        "alpha beta gamma plus one more shared tail words",
+        ["alpha beta gamma extra filler words here"]) == \
+        "origin_uncertain"   # one source, moderate overlap, no second
+    assert classify_claim_origin(
+        "totally unrelated words", ["alpha beta gamma"]) == "synthesized"

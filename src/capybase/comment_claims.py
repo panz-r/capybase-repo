@@ -226,16 +226,23 @@ def classify_claim_origin(
     if any(norm_claim_verbatim == " ".join(src.lower().split())
            for src in source_variants):
         return "inherited_exact"
+    # RR21-04: a merge of ≥2 sources is detected by COVERAGE (each
+    # source supplies ≥50% of the claim's tokens) — a STRONGER
+    # signal than any single-source Jaccard, and independent of it:
+    # a tight two-source split (each source exactly half the claim)
+    # scores Jaccard ≈0.5 and the merge check used to sit inside
+    # `best_jaccard < 0.3`, so the truest composites fell through to
+    # origin_uncertain while only PADDED sources (large unions
+    # dragging Jaccard down) ever merged.
+    sources_covering: set[str] = set()
+    for _j, _ns, st, _src in overlaps:
+        # Does this source cover >50% of the claim's tokens?
+        if len(claim_tokens & st) >= len(claim_tokens) * 0.5:
+            sources_covering.add(_ns)
+    if len(sources_covering) >= 2:
+        return "merged_from_sources"
     best_jaccard = max(o[0] for o in overlaps)
     if best_jaccard < 0.3:
-        # Low overlap with all → check if it's a merge of ≥2 sources.
-        sources_covering: set[str] = set()
-        for _j, _ns, st, _src in overlaps:
-            # Does this source cover >50% of the claim's tokens?
-            if len(claim_tokens & st) >= len(claim_tokens) * 0.5:
-                sources_covering.add(_ns)
-        if len(sources_covering) >= 2:
-            return "merged_from_sources"
         return "synthesized"
     # Find the best-matching source for strengthen/narrow detection.
     best = max(overlaps, key=lambda o: o[0])
