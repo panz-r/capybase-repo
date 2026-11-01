@@ -764,3 +764,28 @@ def test_rr20_57_derive_obligations_are_never_exclusive():
     packet = [o for o in missing
               if o.line.strip() == "#[derive(Debug, Serialize)]"]
     assert packet and all(not o.exclusive for o in packet)
+
+
+def test_rr21_39_bare_extern_fn_is_an_item_definition():
+    """RR21-39 (fails pre-fix): _is_item_definition's extern leg
+    demanded a following token — extern\\s+\\S+\\s+ — and \\S+ ate the
+    'fn' keyword itself, so every BARE `extern fn` header (the
+    implicit-"C"-ABI idiom) classified as a STATEMENT (probe
+    pre-fix: pub extern fn ffi_init -> False while extern "C" fn ->
+    True); in _audit_hunk_transformations the misclassification
+    sends sibling FFI definitions through the structural-suffix
+    path, where identical (handle: *mut c_void) -> i32 signatures
+    read as mutual renames and the rename-exclusivity guard fires
+    against clean function additions. extern's ABI string is
+    optional now (same law as RR21-14's item-name regex)."""
+    from capybase.change_accounting import _is_item_definition
+    assert _is_item_definition("pub extern fn ffi_init() -> i32") is True
+    assert _is_item_definition("extern fn ffi_cleanup()") is True
+    assert _is_item_definition("pub unsafe extern fn cb()") is True
+    # the ABI-string shapes (always worked)
+    assert _is_item_definition('extern "C" fn ffi_ok()') is True
+    assert _is_item_definition('pub extern "system" fn tick()') is True
+    # statements, extern blocks, extern-crate stay non-items
+    assert _is_item_definition("let x = 1;") is False
+    assert _is_item_definition("extern {") is False
+    assert _is_item_definition("extern crate serde;") is False

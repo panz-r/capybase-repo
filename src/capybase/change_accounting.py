@@ -280,9 +280,15 @@ def _is_item_definition(line: str) -> bool:
     s = (line or "").strip()
     if not s:
         return False
+    # RR21-39: extern's ABI string is OPTIONAL (bare `extern fn` is
+    # the implicit-"C"-ABI idiom) — the old extern\s+\S+\s+ let \S+
+    # eat the `fn` keyword itself, so every bare extern fn header
+    # classified as a STATEMENT (sibling FFI definitions then read as
+    # mutual renames through their shared signatures, arming the
+    # rename-exclusivity guard against clean additions).
     return bool(_re.match(
         r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:pub\s+)?"
-        r"(?:async\s+|unsafe\s+|extern\s+\S+\s+)*"
+        r"(?:async\s+|unsafe\s+|extern(?:\s+\"[^\"]+\")?\s+)*"
         r"(?:fn|struct|enum|trait|impl|mod|const|static|type|macro_rules!)\b",
         s)
         or _re.match(r"^\s*(?:async\s+)?def\s+\w+|^\s*class\s+\w+", s))
