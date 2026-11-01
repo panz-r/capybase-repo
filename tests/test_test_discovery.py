@@ -426,3 +426,47 @@ def test_rr20_58_modify_delete_stays_the_deletion_doctrine():
         is TestProvenance.TARGET_DELETED    # modify/delete, T deleted
     assert _classify("sha_s", None, "sha_s") \
         is TestProvenance.REPLAY_DELETED    # clean deletion
+
+
+def test_rr21_25_candidate_leg_reads_verbatim_paths(tmp_path):
+    """RR21-25 (fails pre-fix; triggers CALIBRATED by live probe):
+    the candidate-presence leg ran an inline newline-split
+    `ls-tree -r` without -z — git C-quotes paths carrying
+    BACKSLASHES or NON-ASCII ("tests/uni-\\303\\251.py"), the quoted
+    key never matched the canonical -z-discovered path, and a
+    PRESENT test read as missing (a false transplant obligation).
+    (Spaces alone are NOT quoted by ls-tree — the report's premise;
+    the real triggers are backslash and non-ASCII, probed.) The
+    candidate leg now rides the same -z law as S/R/T (RR20-31),
+    keeping the documented bogus-oid tolerance (empty presence)."""
+    import subprocess as sp
+    from capybase.git_backend import GitBackend
+    from capybase.test_discovery import discover_tests
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def g(*a):
+        r = sp.run(["git", "-C", str(repo), *a],
+                   capture_output=True, text=True)
+        assert r.returncode == 0, (a, r.stderr)
+        return r
+    g("init", "-q", "-b", "main")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "uni-é.py").write_text("def test_u(): pass\n")
+    (repo / "tests" / "back\\slash.py").write_text("def test_b(): pass\n")
+    (repo / "tests" / "plain.py").write_text("def test_p(): pass\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c1")
+    git = GitBackend(repo)
+    inv = discover_tests(git, source_oid="HEAD", replay_oid="HEAD",
+                         target_oid="HEAD", candidate_oid="HEAD")
+    assert inv.candidate_presence == {
+        "tests/back\\slash.py": True,
+        "tests/plain.py": True,
+        "tests/uni-é.py": True,
+    }
+    # the documented tolerance: a bogus candidate oid reports empty
+    # presence (all False), never raises
+    inv2 = discover_tests(git, source_oid="HEAD", replay_oid="HEAD",
+                          target_oid="HEAD", candidate_oid="deadbeef")
+    assert inv2.candidate_presence and all(
+        v is False for v in inv2.candidate_presence.values())

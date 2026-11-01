@@ -288,14 +288,18 @@ def discover_tests(git: GitBackend, *, source_oid: str,
     t_blobs = _ls_tree_blobs(git, target_oid)
     c_blobs: dict[str, str] = {}
     if candidate_oid:
-        res = git._run(["ls-tree", "-r", candidate_oid],
-                       what="test discovery: candidate ls-tree")
-        if res.ok:
-            for line in res.stdout.splitlines():
-                meta, _, path = line.partition("\t")
-                parts = meta.split()
-                if len(parts) >= 3 and parts[1] == "blob":
-                    c_blobs[path] = parts[2]
+        # RR21-25: the candidate leg rode the SAME -z law as S/R/T
+        # (RR20-31) — the inline newline-split ls-tree C-QUOTED paths
+        # carrying backslashes or non-ASCII ("tests/uni-\303\251.py"),
+        # the quoted key never matched the canonical path, and a
+        # present test read as MISSING (a false transplant
+        # obligation). A bogus candidate oid still reports EMPTY
+        # presence (the documented tolerance — _ls_tree_blobs
+        # raises, this leg swallows).
+        try:
+            c_blobs = _ls_tree_blobs(git, candidate_oid)
+        except ValueError:
+            c_blobs = {}
     paths = {p for p in
              (set(s_blobs) | set(r_blobs) | set(t_blobs))
              if _is_test_path(p)}
