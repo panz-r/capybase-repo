@@ -181,11 +181,16 @@ class DriftMonitor:
         if not self._history:
             return ""
         n = len(self._history)
-        det_regressions = sum(
-            len(r.regressed_tests)
+        # RR21-34: RR17-29's dedup law — a failure PERSISTING across
+        # deterministic steps is ONE regression (the distinct test),
+        # not one per step it survived; the raw sum inflated the
+        # pre-existing count one per replay.
+        det_regressions = len({
+            test
             for r in self._history
             if r.mechanism == "deterministic"
-        )
+            for test in r.regressed_tests
+        })
         llm_regressions = self.total_regressions
         drift_n = len(self.drift_steps)
         if drift_n == 0 and llm_regressions == 0:

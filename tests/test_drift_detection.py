@@ -316,3 +316,35 @@ def test_rr17_29_a_persistent_failure_is_one_regression():
     m2.observe(commit_index=3, mechanism="llm",
                regressed_tests=["persist", "new_break"], coverage_note="ok")
     assert m2.total_regressions == 2             # pre-fix: 3
+
+
+def test_rr21_34_persistent_deterministic_failures_dedupe():
+    """RR21-34 (fails pre-fix): summary()'s deterministic leg summed
+    RAW list lengths — a failure persisting across N deterministic
+    replays counted N times (probe pre-fix: 5 replays of one test
+    reported '5 pre-existing'), violating RR17-29's dedup law the
+    total_regressions property already implements ('a failure
+    PERSISTING across several steps is ONE regression — distinct
+    tests, never step-instances'). Distinct tests across steps now
+    union."""
+    from capybase.drift import DriftMonitor
+    m = DriftMonitor()
+    for i in range(5):
+        m.observe(commit_index=i, mechanism="deterministic",
+                  regressed_tests=["test_foo"])
+    s = m.summary()
+    assert "(1 pre-existing under deterministic replays)" in s
+    # a second DISTINCT failure joining later: two pre-existing
+    m2 = DriftMonitor()
+    for i in range(5):
+        m2.observe(commit_index=i, mechanism="deterministic",
+                   regressed_tests=["test_foo"])
+    for i in range(5, 8):
+        m2.observe(commit_index=i, mechanism="deterministic",
+                   regressed_tests=["test_foo", "test_bar"])
+    assert "(2 pre-existing under deterministic replays)" in m2.summary()
+    # no deterministic regressions: the clean line unchanged
+    m3 = DriftMonitor()
+    m3.observe(commit_index=0, mechanism="deterministic",
+               regressed_tests=[])
+    assert "pre-existing" not in m3.summary()
