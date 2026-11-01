@@ -64,7 +64,15 @@ def _stack(tmp_path, with_unknown=False):
         _git(repo, "add", "-A")
         _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
              "commit", "-qm", "C3 typechange")
-    return repo, build_series_plan(repo, base, "HEAD")
+    plan = build_series_plan(repo, base, "HEAD")
+    # RR20-20: the typechange parses as a modification now; the
+    # UNKNOWN-extraction state is manufactured on the facts (the LAW
+    # under test is the sensitivity gap's own feature).
+    from capybase.series_plan import UNKNOWN as _U
+    for c in plan.commits:
+        if c.subject.endswith("typechange"):
+            c.extraction = _U
+    return repo, plan
 
 
 def test_every_feature_carries_phase_and_provenance(tmp_path):

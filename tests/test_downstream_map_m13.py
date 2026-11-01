@@ -78,7 +78,14 @@ def _series(tmp):
     _git(repo, "add", "-A")
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
          "commit", "-qm", "C7 typechange")
-    return build_series_plan(repo, base, "HEAD")
+    plan = build_series_plan(repo, base, "HEAD")
+    # RR20-20: a typechange now parses as a MODIFICATION (T handled);
+    # the extraction-UNKNOWN state these pins exercise (the unknown-
+    # propagation LAW) is manufactured directly on the facts.
+    for c in plan.commits:
+        if c.subject.endswith("typechange"):
+            c.extraction = UNKNOWN
+    return plan
 
 
 def test_the_registered_example(tmp_path):

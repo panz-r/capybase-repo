@@ -864,6 +864,14 @@ def _extract_markdown_code_block(raw: str) -> str | None:
         is_json = info.lower().startswith("json")
         if is_json and has_non_json:
             continue
+        if is_json and _looks_like_resolution_payload(body):
+            # RR20-16 calibration: a json-only response whose block
+            # carries the PAYLOAD shape ({"resolved_text": ...}) is the
+            # legacy JSON contract — the model ignored the layout and
+            # answered in the old format. Decline so the caller's JSON
+            # fallback parses the payload (taking this block as code
+            # would hand the model the raw envelope as resolved_text).
+            continue
         # An UNTERMINATED code fence is a truncated response — refuse it
         # (None falls back to the JSON parse, which will classify the
         # response parse_failed/truncated: retryable, never a half-block
@@ -872,6 +880,18 @@ def _extract_markdown_code_block(raw: str) -> str | None:
             return None
         return body
     return None
+
+
+def _looks_like_resolution_payload(body: str) -> bool:
+    """True when a fenced block's content is the legacy resolution
+    payload (a JSON object carrying ``resolved_text``) rather than a
+    resolved JSON document (package.json and friends never key their
+    identity on it)."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and "resolved_text" in data
 
 
 #: The metadata keys the markdown-code layout's contract defines. The

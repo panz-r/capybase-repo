@@ -80,7 +80,15 @@ def _series(tmp_path):
     commit("C2 unrelated", {"b.txt": "hello\n"})
     commit("C3 edit foo", {"a.py": "def foo():\n    return 2\n"})
     from capybase.series_plan import build_series_plan
-    return build_series_plan(repo, base, "HEAD"), shas
+    plan = build_series_plan(repo, base, "HEAD")
+    # RR20-20: a typechange now parses as a MODIFICATION; the
+    # extraction-UNKNOWN state the pins exercise is manufactured
+    # directly on the facts (the LAW is unknown propagation).
+    from capybase.series_plan import UNKNOWN
+    for c in plan.commits:
+        if c.subject.endswith("typechange"):
+            c.extraction = UNKNOWN
+    return plan, shas
 
 
 def test_the_eligibility_table():
@@ -164,8 +172,25 @@ def test_the_unknown_edge_connection_is_undecidable(tmp_path):
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
          "commit", "-qm", "C3 typechange")
     c3 = _git(repo, "rev-parse", "HEAD").stdout.strip()
-    from capybase.series_plan import build_series_plan
-    plan = build_series_plan(repo, base, "HEAD")
+    # RR20-20: the typechange parses as a modification now, so the
+    # extraction-UNKNOWN state this pin exercises (the LAW is the
+    # undecidable-edge connection) rides a REAL extraction failure —
+    # C3's name-status diff fails, exactly the `returncode != 0`
+    # branch the plan's own conservative law defines.
+    import subprocess as _sp
+    import capybase.series_plan as _spmod
+    _real_git = _spmod._git
+
+    def _failing_diff(repo_, *args):
+        if len(args) >= 2 and args[0] == "diff" and args[-1] == c3:
+            return _sp.CompletedProcess(args, returncode=1, stdout="",
+                                        stderr="forced extraction failure")
+        return _real_git(repo_, *args)
+    _spmod._git = _failing_diff
+    try:
+        plan = _spmod.build_series_plan(repo, base, "HEAD")
+    finally:
+        _spmod._git = _real_git
     assert plan.dependency(c3, c2).kind == EXTRACTION_UNKNOWN
     rec = attribute_escalation(_pt(c2), plan, c3)
     assert rec.level == UNKNOWN_LEVEL

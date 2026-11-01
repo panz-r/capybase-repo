@@ -172,10 +172,16 @@ def test_the_renames_parent_query_uses_the_old_path(tmp_path):
     assert c2.renames.get("a.py") == "a2.py"
     assert "a2.py" not in c2.added_symbols
     assert "a2.py" not in c2.removed_symbols
-    # ...and it mints NO dependency on the commit that added those
-    # symbols (pre-fix: DEPENDENT via the phantom symbols: edge)
+    # ...and it mints NO PHANTOM-SYMBOL dependency on the commit that
+    # added those symbols (pre-fix: DEPENDENT via "symbols:"). RR20-19
+    # EVOLVED: the rename DOES carry a direct rename-pre link (the
+    # rename needs the file C1 created — a true structural coupling),
+    # so the edge is DEPENDENT, but never via symbol evidence.
     d = plan.dependency(shas["C2 pure rename"], shas["C1 add foo+bar"])
-    assert d.kind == NO_KNOWN_DEPENDENCY, d.evidence
+    assert not any(e.startswith("symbols:") for e in d.evidence), \
+        d.evidence
+    assert any(e == "rename-pre:a.py->a2.py" for e in d.evidence), \
+        d.evidence
 
     # 2. a rename WITH an edit diffs the parent's true content: only
     #    the genuinely-added symbol appears (pre-fix: every symbol)

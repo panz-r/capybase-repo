@@ -269,8 +269,13 @@ def test_rr16_36_generic_stems_carry_no_rename_mention(tmp_path):
 
     plan = build_series_plan(repo, base, "HEAD")
     for edge in plan.dependencies.values():
-        assert not any("__init__" in e for e in edge.evidence), \
-            edge.evidence
+        # RR20-19 EVOLVED: the ban is on generic-stem MENTIONS (the
+        # RR16-36 disease). A DIRECT rename-pre link (C2 renaming the
+        # __init__.py that C1 created) is a true structural coupling
+        # and now rides — only synthesized mentions stay banned.
+        assert not any(e.startswith("rename-mention")
+                       and "__init__" in e
+                       for e in edge.evidence), edge.evidence
         assert not any("rename-mention" in e for e in edge.evidence)
 
     # the control: a DISTINCTIVE rename mention still makes the edge

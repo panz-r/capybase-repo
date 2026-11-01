@@ -153,6 +153,13 @@ def test_sensitivity_unknown_regions_are_visible_never_silent(
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
          "commit", "-qm", "C3 typechange")
     plan = build_series_plan(repo, base, "HEAD")
+    # RR20-20: the typechange parses as a modification now; the
+    # UNKNOWN-extraction state is manufactured on the facts (the LAW
+    # under test is unknown sensitivity, never silent).
+    from capybase.series_plan import UNKNOWN as _U
+    for c in plan.commits:
+        if c.subject.endswith("typechange"):
+            c.extraction = _U
     dmap = build_downstream_map(plan, 0)
     assert dmap.sensitivity("file:b.txt") == "UNKNOWN"
     a = downstream_continuity(dmap=dmap)
