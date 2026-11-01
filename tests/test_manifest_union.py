@@ -408,3 +408,31 @@ def test_rr21_16_anchor_scope_ends_at_the_next_table_header():
     assert codec.try_edit(
         'tracing = "0.1"\nserde = "1.0"\n', 'log = "0.4"',
         'serde = "1.0"\nlog = "0.4"\n') is not None
+
+
+def test_rr22_09_quoted_feature_keys_read_as_present():
+    """RR22-09 (fails pre-fix): TOML dependency keys may be quoted
+    ("tokio-util" = { features = [...] }) — the array branch of
+    _text_array_vals took quotes but the features branch never did,
+    so an all-features-present dependency read as absent and the
+    idempotent update re-edited the file (formatting churn, duplicate
+    risk). The RR14-09 line-anchor law is untouched."""
+    from capybase.manifest_union import _manifest_codec
+    c = _manifest_codec()
+    text = ('[dependencies]\n'
+            '"tokio-util" = { version = "1.0", features = ["rt"] }\n')
+    item = 'tokio-util = { features = ["rt"] }'
+    assert c.already_present(text, item) is True
+    # single quotes are legal TOML too
+    text_sq = text.replace('"tokio-util"', "'tokio-util'")
+    assert c.already_present(text_sq, item) is True
+    # controls (green both sides): the bare key, the RR14-09 suffix
+    # trap (custom-tokio is NOT tokio-util), and a genuinely missing
+    # feature stay honest
+    assert c.already_present(
+        text.replace('"tokio-util"', 'tokio-util'), item) is True
+    assert c.already_present(
+        '[dependencies]\ncustom-tokio = { features = ["rt"] }\n',
+        item) is False
+    assert c.already_present(
+        text, 'tokio-util = { features = ["rt", "net"] }') is False

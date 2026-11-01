@@ -175,8 +175,13 @@ def _manifest_codec():
             # RR14-09: line-anchored — a bare search matched any crate
             # whose name ENDS with item_key (custom_tokio for tokio)
             # and spliced the features into the wrong dependency.
+            # RR22-09: quoted keys are legal TOML ("tokio-util" = {..})
+            # — the array branch took quotes, this branch never did,
+            # so a quoted dependency read as absent and an idempotent
+            # update re-edited the file.
             m_feat = _re.search(
-                rf"(?m)^\s*{_re.escape(item_key)}\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
+                rf"(?m)^\s*[\"']?{_re.escape(item_key)}[\"']?"
+                rf"\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
                 text)
             if m_feat:
                 return _parse_toml_array_items(m_feat.group(1))
