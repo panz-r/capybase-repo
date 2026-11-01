@@ -352,3 +352,58 @@ def test_rr18_15_upstream_proof_gates_polarity_class_freshness():
     assert PlannerStrictPolicy().decide_keys(
         _fab_with(POLARITY_SUPPORT, CLASS_PROOF),
         keys).result == "RESCUE_ALLOWED"
+
+
+def test_rr19_45_policy_execution_errors_are_reported_never_fatal(tmp_path):
+    """RR19-45 (fails pre-fix on both legs): the docstring's contract —
+    'unresolved: [{policy, reason}] — ... (reported, never fatal)' — was
+    violated twice: a policy EXECUTION error (a legacy journal's obsolete
+    claim schema raising inside decide_keys) killed the whole replay at
+    the failing decision, losing visibility into every remaining one;
+    and a pre-configured policy INSTANCE in the public policies= channel
+    crashed on cls(). Errors are now recorded by name and the replay
+    walks on; instances pass through the registry untouched."""
+    import json as _json
+    from types import SimpleNamespace as NS
+    from capybase.evidence_replay import (
+        EVENT_DECISION_MADE, replay_decisions)
+
+    class _Boom:
+        name = "boom_policy"
+        def decide_keys(self, fab, keys, current=None):
+            raise KeyError("obsolete_claim_schema")
+
+    # a journal with two decisions; the boom policy raises on both —
+    # pre-fix the FIRST raise killed the replay (decisions never
+    # counted past it); post-fix both are unresolved and the walk ends
+    events = []
+    for k in range(2):
+        events.append((EVENT_DECISION_MADE, {
+            "policy_name": "boom_policy", "policy_version": "1",
+            "result": "allow", "rule_path": "r1",
+            "input_claims": [["a", "b"]], "evidence_ids": []}))
+    jp = tmp_path / "journal.jsonl"
+    jp.write_text("\n".join(
+        _json.dumps({"event_type": et, "payload": p}) for et, p in events)
+        + "\n", encoding="utf-8")
+    report = replay_decisions(jp, policies={"boom_policy": _Boom()})
+    assert report["decisions"] == 2
+    assert len(report["unresolved"]) == 2, report["unresolved"]
+    assert all("policy execution error: KeyError" in u["reason"]
+               for u in report["unresolved"]), report["unresolved"]
+    # the walk continues past an execution error: a healthy policy
+    # after the failing one still agrees
+    class _Ok:
+        def decide_keys(self, fab, keys, current=None):
+            return NS(result="allow", rule_path="r1")
+    events.append((EVENT_DECISION_MADE, {
+        "policy_name": "ok_policy", "policy_version": "1",
+        "result": "allow", "rule_path": "r1",
+        "input_claims": [["a", "b"]], "evidence_ids": []}))
+    jp.write_text("\n".join(
+        _json.dumps({"event_type": et, "payload": p}) for et, p in events)
+        + "\n", encoding="utf-8")
+    report2 = replay_decisions(
+        jp, policies={"boom_policy": _Boom(), "ok_policy": _Ok})
+    assert report2["decisions"] == 3
+    assert report2["agreed"] == 1 and len(report2["unresolved"]) == 2

@@ -117,9 +117,25 @@ def replay_decisions(path, *, policies: dict | None = None,
                 {"policy": recorded.policy_name,
                  "reason": "no such policy in the replay registry"})
             continue
-        replayed = cls().decide_keys(
-            fab, [tuple(k) for k in recorded.input_claims],
-            current=current)
+        # RR19-45: the docstring's contract is "reported, never fatal"
+        # — a policy EXECUTION error (a legacy journal's obsolete claim
+        # schema raising inside decide_keys) used to kill the whole
+        # replay at decision #k, losing visibility into every remaining
+        # decision. The error is recorded by name and the replay walks
+        # on. The registry accepts pre-configured instances too (the
+        # policies= injection channel is public; classes instantiate,
+        # instances pass through).
+        policy_inst = cls() if isinstance(cls, type) else cls
+        try:
+            replayed = policy_inst.decide_keys(
+                fab, [tuple(k) for k in recorded.input_claims],
+                current=current)
+        except Exception as exc:  # noqa: BLE001 — never fatal, by contract
+            report["unresolved"].append(
+                {"policy": recorded.policy_name,
+                 "reason": f"policy execution error: "
+                           f"{type(exc).__name__}: {exc}"})
+            continue
         if (replayed.result == recorded.result
                 and replayed.rule_path == recorded.rule_path):
             report["agreed"] += 1
