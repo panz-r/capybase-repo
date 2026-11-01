@@ -183,8 +183,28 @@ def _digest(text: str, limit: int) -> str:
     lines = text.splitlines()
     if len(text) <= limit:
         return text
-    head = text[: limit // 2]
-    tail = text[-(limit // 2):]
+    # RR20-52: the cut is LINE-aligned — raw character slicing
+    # severed identifiers mid-token and fed the seats fractured
+    # syntax (the model read incomplete declarations as corruption).
+    # Whole lines accumulate within each half's budget.
+    budget = max(1, limit // 2)
+    head_lines: list = []
+    head_chars = 0
+    for line in lines:
+        if head_lines and head_chars + len(line) + 1 > budget:
+            break
+        head_lines.append(line)
+        head_chars += len(line) + 1
+    tail_lines: list = []
+    tail_chars = 0
+    for line in reversed(lines[len(head_lines):]):
+        if tail_lines and tail_chars + len(line) + 1 > budget:
+            break
+        tail_lines.append(line)
+        tail_chars += len(line) + 1
+    tail_lines.reverse()
+    head = "\n".join(head_lines)
+    tail = "\n".join(tail_lines)
     return (f"{head}\n[… {len(lines)} lines total, middle elided …]\n"
             f"{tail}")
 

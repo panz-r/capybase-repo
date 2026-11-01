@@ -937,3 +937,28 @@ def test_rr17_04_disposition_freeze_absent_choice_key_stands():
         allowed=set(probs))
     assert err == ERR_CHOICE_OUT_OF_OPTIONS
     assert detail == "CANDIDATE_Z"
+
+
+def test_rr20_52_digest_cuts_on_line_boundaries():
+    """RR20-52 (fails pre-fix: raw character slicing severed
+    identifiers mid-token — 'validate_credentials_and_perm' +
+    'issions(auth_token...') — feeding the seats fractured syntax
+    that read as corruption): head and tail are whole lines within
+    each half's budget; short texts verbatim; the elision mark
+    between."""
+    from capybase.decision_seats import _digest
+
+    lines = [f"line_{i:03d} {'x' * 41}" for i in range(60)]
+    text = "\n".join(lines) + "\n"
+    d = _digest(text, limit=400)
+    # every emitted line is a WHOLE original line (no fragments)
+    for ln in d.splitlines():
+        if ln.startswith("line_") or ln.startswith("["):
+            assert ln in lines or ln.startswith("["), ln
+    assert "[… " in d and "lines total" in d
+    head = d.splitlines()[0]
+    tail = [l for l in d.splitlines() if l.startswith("line_")][-1]
+    assert head == lines[0]
+    assert tail == lines[-1]
+    # short text verbatim
+    assert _digest("short text\n", limit=100) == "short text\n"
