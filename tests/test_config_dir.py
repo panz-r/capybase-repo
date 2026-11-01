@@ -210,3 +210,41 @@ def test_repo_local_override_deep_merges_nested_section(tmp_path, monkeypatch):
     assert cfg.model.temperature == 0.5  # override wins
     assert cfg.model.model == "chat"      # inherited
     assert cfg.model.max_tokens == 8192   # inherited
+
+
+def test_rr21_01_local_toml_outranks_tracked_template(tmp_path, monkeypatch):
+    """RR21-01 (fails pre-fix): both resolver loops checked the
+    tracked capybase.toml FIRST, so a repo carrying the standard
+    template never read the developer's uncommitted
+    capybase.local.toml at all — the override was silently dropped
+    (live probe pre-fix: pre_continue stayed 'false', source_path
+    the template). Standard .local semantics (git/docker/vite) put
+    the local override ABOVE the tracked base."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "capybase.toml").write_text(
+        '[tests]\npre_continue = "false"\nrequired = false\n')
+    (repo / "capybase.local.toml").write_text(
+        '[tests]\npre_continue = "true"\n')
+    monkeypatch.chdir(repo)
+    from capybase.config import (
+        _resolve_config_path, _repo_local_config_path)
+    assert _resolve_config_path(None) == \
+        (repo / "capybase.local.toml").resolve()
+    assert _repo_local_config_path(None) == \
+        (repo / "capybase.local.toml").resolve()
+    cfg = Config.load()
+    # the override wins the contested key (pre-fix: 'false' from the
+    # template — the local file was never read)
+    assert cfg.tests.pre_continue == "true"
+    assert cfg.source_path == str((repo / "capybase.local.toml").resolve())
+    # OBSERVATION (registered, unchanged behavior): un-contested keys
+    # do NOT inherit from the sibling tracked template — the merge
+    # chain is repo-local over CONFIG-DIR only (the documented law at
+    # Config.load); the template stands alone when no config-dir toml
+    # exists. Scoped beyond this finding's shadowing claim.
+    # control: the template alone still resolves (the both-absent and
+    # template-only shapes unchanged)
+    (repo / "capybase.local.toml").unlink()
+    assert _resolve_config_path(None) == \
+        (repo / "capybase.toml").resolve()

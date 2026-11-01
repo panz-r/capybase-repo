@@ -1436,8 +1436,9 @@ class Config(BaseModel):
 
         Resolution (highest precedence first):
         1. ``path`` — an explicit ``capybase.toml`` *file* (direct/test use).
-        2. Repo-local ``./capybase.toml`` (or ``capybase.local.toml``) in cwd —
-           per-repo overrides.
+        2. Repo-local in cwd — ``capybase.local.toml`` first (the uncommitted
+           developer override, RR21-01's precedence law), else the tracked
+           ``capybase.toml``.
         3. ``<config_dir>/capybase.toml`` — the user-global config dir (default
            ``~/.config/capybase``; override with the CLI ``--config DIR``).
         4. Built-in defaults.
@@ -1719,9 +1720,14 @@ def _resolve_config_path(
         if not p.is_file():
             raise FileNotFoundError(f"config file not found: {p}")
         return p
-    # Repo-local overrides (backward compat: a repo with its own toml wins).
+    # Repo-local overrides (backward compat: a repo with its own toml
+    # wins over the config dir). RR21-01: the .local file is the
+    # developer's UNCOMMITTED override — standard .local semantics
+    # (git/docker/vite) put it ABOVE the tracked template, so it is
+    # checked first; a tracked capybase.toml used to shadow it
+    # completely.
     # Resolve to absolute so ``source_path`` is stable regardless of cwd.
-    for name in ("capybase.toml", "capybase.local.toml"):
+    for name in ("capybase.local.toml", "capybase.toml"):
         candidate = Path(name)
         if candidate.is_file():
             return candidate.resolve()
@@ -1739,7 +1745,10 @@ def _repo_local_config_path(path: str | Path | None) -> Path | None:
     file for test use)."""
     if path is not None:
         return None
-    for name in ("capybase.toml", "capybase.local.toml"):
+    # RR21-01: same precedence law as _resolve_config_path — the
+    # developer's uncommitted .local override outranks the tracked
+    # template.
+    for name in ("capybase.local.toml", "capybase.toml"):
         candidate = Path(name)
         if candidate.is_file():
             return candidate.resolve()
