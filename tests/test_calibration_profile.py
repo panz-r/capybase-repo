@@ -486,26 +486,26 @@ def test_from_dict_accepts_valid_profile():
 
 
 def test_load_rejects_invalid_profile_on_disk(tmp_path: Path):
-    """A profile file on disk with an invalid knob loads as None (no overlay)."""
+    """RR20-62 EVOLVED: a profile file on disk with an invalid knob
+    is FATAL — load's own docstring and the 2026-09-02 strict
+    directive promise a raise with the concrete problem; the old pin
+    froze the silent-None workaround for exactly the problems()
+    sub-shape the directive removes (callers read it as 'no profile
+    configured', losing the reason)."""
+    import pytest as _pytest
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(_valid_dict(max_tokens=0)))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        p = ModelProfile.load(path)
-    assert p is None
+    with _pytest.raises(ValueError, match="invalid"):
+        ModelProfile.load(path)
 
 
-def test_apply_profile_noops_when_load_returned_none(tmp_path: Path):
-    """End-to-end: an invalid profile must not change the ModelConfig knobs."""
+def test_apply_profile_noops_when_profile_is_none(tmp_path: Path):
+    """End-to-end: the ABSENT-profile path (load returned None for a
+    missing file) must not change the ModelConfig knobs."""
     from capybase.config import ModelConfig
 
-    path = tmp_path / "profile.json"
-    path.write_text(json.dumps(_valid_dict(max_tokens=0)))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        profile = ModelProfile.load(path)
     cfg = ModelConfig(model="vibethink", max_tokens=8192)
-    new_cfg, overridden = apply_profile(cfg, profile)
+    new_cfg, overridden = apply_profile(cfg, None)
     assert overridden == []  # nothing overlaid
     assert new_cfg.max_tokens == 8192  # TOML value preserved
 
@@ -607,3 +607,24 @@ def test_merging_retrieval_into_a_capability_profile_preserves_capability():
     # Retrieval updated.
     assert merged.embedding_min_similarity == 0.99
     assert merged.fusion_method == "dbsf"
+
+
+def test_rr20_62_problems_path_is_fatal_through_load(tmp_path: Path):
+    """RR20-62 (fails pre-fix: a structurally-valid JSON with
+    semantically-invalid values — from_dict's problems() path —
+    warned and returned None through load: the caller then failed
+    with 'no profile configured', silently losing the reason; the
+    directive's fatal-with-reason only covered hard parse errors):
+    BOTH invalid shapes raise — missing sections (the hard path) and
+    bad values (the problems path); an ABSENT file still returns
+    None (the designed absent case)."""
+    import pytest
+
+    present_bad = tmp_path / "bad_values.json"
+    present_bad.write_text(json.dumps(
+        {"model": "m", "prompt": {}, "capability": {"context_tokens": -5},
+         "quality": {}, "retrieval": {}}))
+    with pytest.raises(ValueError, match="invalid"):
+        ModelProfile.load(present_bad)
+    missing = tmp_path / "nope.json"
+    assert ModelProfile.load(missing) is None

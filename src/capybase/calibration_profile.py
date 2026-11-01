@@ -487,13 +487,24 @@ class ModelProfile:
         if not p.is_file():
             return None
         try:
-            return cls.from_dict(json.loads(p.read_text(encoding="utf-8")))
+            profile = cls.from_dict(json.loads(p.read_text(encoding="utf-8")))
         except json.JSONDecodeError as exc:
             raise ValueError(
                 f"calibration profile {p} is not valid JSON: {exc}") from exc
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise ValueError(
                 f"calibration profile {p} is invalid: {exc}") from exc
+        # RR20-62: from_dict's problems() path warns and returns None
+        # (its in-memory contract); through load that read as SILENT
+        # ABSENCE — the caller then failed with 'no profile
+        # configured' instead of the directive's fatal-with-reason.
+        # A present-but-invalid FILE is fatal, same as malformed JSON.
+        if profile is None:
+            raise ValueError(
+                f"calibration profile {p} is invalid (the warning "
+                f"above names the concrete problems); invalid "
+                f"profiles are fatal by the 2026-09-02 directive")
+        return profile
 
     def save(self, path: str | Path) -> None:
         """Write the profile as pretty JSON, creating parent dirs.
