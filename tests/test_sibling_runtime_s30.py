@@ -306,3 +306,43 @@ def test_rr19_42_root_commit_is_named_and_skipped(tmp_path):
                           capture_output=True, text=True).stdout.strip()
     m2 = mine_commit(repo, head)
     assert m2.status == "mined" and len(m2.paths) == 1, (m2.status, m2.paths)
+
+
+def test_rr22_21_gitlink_and_tree_entries_are_not_read_failures(tmp_path):
+    """RR22-21 (fails pre-fix): _in_tree counted ANY tree entry, so a
+    submodule gitlink — whose git show read FAILS on this git
+    ('fatal: bad object', rc 128, live-probed; the report's
+    'commit <hash>' bytes never happen here) — was reported
+    read_failed, polluting the census with a phantom I/O failure on
+    every submodule bump. Only BLOB modes (100644/100755/120000)
+    count now; a gitlink reads as the honest empty VALUE, same as an
+    absent path."""
+    import subprocess
+    repo = tmp_path / "r"
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    _git(sub, "init", "-q", "-b", "main")
+    (sub / "a.txt").write_text("hi\n")
+    _git(sub, "add", ".")
+    _git(sub, "commit", "-q", "-m", "sub")
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("x\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    # register the gitlink without the submodule machinery: point a
+    # tree entry at the sub repo's HEAD
+    sub_sha = _git(sub, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "update-index", "--add", "--cacheinfo", "160000",
+         sub_sha, "vendor/sub")
+    _git(repo, "commit", "-q", "-m", "add gitlink")
+    # the gitlink read fails (bad object), the tree LISTS it — the
+    # disambiguator must not call that a read failure
+    from capybase.sibling_runtime import _in_tree, _read_side
+    assert _in_tree(repo, "HEAD", "vendor/sub") is False
+    assert _read_side(repo, "HEAD", "vendor/sub") == ("mined", "")
+    # blob entries of every mode still count (controls)
+    assert _in_tree(repo, "HEAD", "f.txt") is True
+    assert _read_side(repo, "HEAD", "f.txt") == ("mined", "x\n")
+    # a genuinely absent path stays absent (control)
+    assert _in_tree(repo, "HEAD", "gone.txt") is False

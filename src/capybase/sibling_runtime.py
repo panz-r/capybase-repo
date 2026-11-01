@@ -139,15 +139,22 @@ def _decode(raw: bytes) -> "tuple[str, str]":
 
 
 def _in_tree(repo, rev: str, path: str) -> bool:
-    """True when the path HAS an entry in the rev's tree (ls-tree
-    reads the TREE only — a present-but-unreadable blob still
-    lists). The absent/failed disambiguator: a failed read of a
-    path the tree still names is a READ FAILURE, never a
-    fabricated empty side."""
+    """True when the path HAS a BLOB entry in the rev's tree (ls-tree
+    reads the TREE only — a present-but-unreadable blob still lists).
+    The absent/failed disambiguator: a failed read of a blob the tree
+    still names is a READ FAILURE, never a fabricated empty side.
+    RR22-21: gitlinks (160000 — submodules; git show refuses them,
+    live-probed: 'fatal: bad object', rc 128) and trees (040000) are
+    NOT blobs — counting them here reported every submodule bump as a
+    phantom read failure in the census."""
     r = subprocess.run(
         ["git", "-C", str(repo), "ls-tree", rev, "--", path],
         capture_output=True, check=False, env=plumbing_env())
-    return r.returncode == 0 and bool(r.stdout.strip())
+    if r.returncode != 0 or not r.stdout.strip():
+        return False
+    # <mode> SP <type> SP <hash> TAB <path> — the MODE names the kind
+    mode = r.stdout.split(b"\t", 1)[0].split(b" ")[0]
+    return mode in (b"100644", b"100755", b"120000")
 
 
 def _read_side(repo, rev: str, path: str) -> "tuple[str, str]":
