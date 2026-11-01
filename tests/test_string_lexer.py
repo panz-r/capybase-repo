@@ -574,3 +574,37 @@ def test_rr9_43_escaped_newline_survives_masking():
     lines = src.split("\n")
     assert len(_brace_depths(lines)) == len(lines)
     assert _same_function(lines, 0, len(lines) - 1) is True
+
+
+def test_rr19_27_ast_byte_columns_convert_to_char_indices():
+    """RR19-27 (fails pre-fix): ast's col_offset/end_col_offset are UTF-8
+    BYTE columns; _line_col_to_byte added the byte column to the line's
+    CHARACTER start — a docstring with non-ASCII content overshot its end
+    span by the multibyte excess and swallowed the EXECUTABLE lines after
+    it (probe pre-fix: '\"\"\"café — naïve résumé\"\"\"\\nx = 1' spanned
+    into 'x = 1'; the blanking pass would erase live code as docstring).
+    Byte columns now convert to character columns per line."""
+    from capybase.adapters.string_lexer import (
+        _line_col_to_byte, enumerate_docstring_spans)
+    # the unit: a byte column past multibyte content converts
+    line = '"""café — naïve résumé"""'
+    text = line + "\nx = 1\n"
+    byte_end = len(line.encode("utf-8"))
+    assert _line_col_to_byte(text, 0, byte_end) == len(line)
+    # the integration: the docstring span is exactly the docstring
+    spans = enumerate_docstring_spans(text, lang="python")
+    assert len(spans) == 1
+    s, e, c = spans[0]
+    assert (s, e, c) == (0, len(line), line)
+    # a function docstring after a multibyte comment line (the line
+    # start does not accumulate earlier lines' width — ast restarts)
+    src = '# Author: José Álvarez ©\ndef f():\n    """sums two válués."""\n    return 1\n'
+    spans = enumerate_docstring_spans(src, lang="python")
+    assert len(spans) == 1
+    s, e, c = spans[0]
+    assert c == '"""sums two válués."""', repr(c)
+    # ascii behavior unchanged (byte column == char column)
+    assert _line_col_to_byte("    pass\n", 0, 4) == 4
+    assert _line_col_to_byte("a\nb\n", 1, 0) == 2
+    # past-the-end falls through to len(text)
+    assert _line_col_to_byte("a\n", 5, 0) == 2

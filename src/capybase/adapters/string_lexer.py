@@ -1060,21 +1060,26 @@ def enumerate_docstring_spans(
 
 
 def _line_col_to_byte(text: str, lineno: int, col: int) -> int:
-    """Convert 0-based (lineno, col) to a byte offset in ``text``.
+    """Convert 0-based (lineno, col) AST coordinates to a CHARACTER index
+    in ``text``.
 
-    Walks line-by-line because Python source uses 1-based lineno / 0-based col
-    offsets that don't account for multi-byte chars (we treat the text as a
-    byte/char stream — same assumption the rest of the lexer makes).
+    ast's col_offset/end_col_offset (3.8+) are UTF-8 BYTE columns on their
+    line; ``text`` is a str, so the byte column must be converted to the
+    equivalent character column (RR19-27: adding the byte column to the
+    line's character start overshot by the multibyte prefix — a docstring
+    with non-ASCII content swallowed the executable lines after it).
+    Lines are split on "\\n" only: ast counts lines by newline, not by
+    the extra separators str.splitlines honors (\\f is legal whitespace).
     """
-    offset = 0
-    cur_line = 0
-    for i, ch in enumerate(text):
-        if cur_line == lineno:
-            return i + col
-        if ch == "\n":
-            cur_line += 1
-    # Fell through — lineno was past the end.
-    return len(text)
+    lines = text.split("\n")
+    if lineno >= len(lines):
+        return len(text)
+    char_pos = sum(len(lines[i]) + 1 for i in range(lineno))
+    line_bytes = lines[lineno].encode("utf-8")
+    col_clipped = max(0, min(col, len(line_bytes)))
+    char_offset = len(line_bytes[:col_clipped].decode(
+        "utf-8", errors="ignore"))
+    return min(char_pos + char_offset, len(text))
 
 
 def multiline_string_line_mask(text: str, lang: str | None = None) -> list[bool]:
