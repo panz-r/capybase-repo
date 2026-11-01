@@ -263,3 +263,31 @@ def test_rr17_05_embeddings_provenance_names_its_own_source(
     assert "(file:" in emb_model_src, emb_model_src
     # the completion endpoint keeps its own (cli) provenance
     assert "(cli)" in cfg2.value_sources["model.base_url"]
+
+
+def test_rr21_23_systemone_credential_provenance_recorded(
+        tmp_path, real_profile_loader) -> None:
+    """RR21-23 (fails pre-fix): apply_to_config copied
+    systemone.api_key / api_key_env from the provider but recorded
+    provenance only for base_url and model — the audit's most
+    security-relevant values read as unrecorded defaults in
+    `config explain` (probe pre-fix through the real
+    resolve+apply flow: UNRECORDED for both), misleading an
+    operator auditing an auth failure into thinking CORP_AI_KEY
+    was ignored. The credentials now ride the same provenance as
+    the endpoint they authenticate (the model.api_key sibling's
+    law)."""
+    _write_profile(tmp_path, "e2b")
+    _write_provider(tmp_path, "acme", systemone={
+        "base_url": "http://dec.example:8080/v1", "model": "dm",
+        "api_key": "sk-x", "api_key_env": "CORP_AI_KEY"})
+    r = resolve_provider(provider="acme", environ=_no_env(),
+                         config_dir=tmp_path)
+    cfg, _, _report = apply_to_config(Config(), r)
+    src = cfg._value_sources
+    for key in ("systemone.base_url", "systemone.model",
+                "systemone.api_key", "systemone.api_key_env"):
+        assert key in src, key
+        assert "acme" in src[key]
+    assert cfg.systemone.api_key == "sk-x"
+    assert cfg.systemone.api_key_env == "CORP_AI_KEY"

@@ -416,6 +416,15 @@ def apply_to_config(
         cfg.systemone.api_key_env = p.systemone_api_key_env
         cfg.record_source("systemone.base_url", _prov_src("systemone_base_url"))
         cfg.record_source("systemone.model", _prov_src("systemone_model"))
+        # RR21-23: the credentials ride the same provenance as the
+        # endpoint they authenticate — the model api_key sibling
+        # (line 396) records its source; the systemone pair used to
+        # copy silently, and `config explain` reported the audit's
+        # most security-relevant values as unrecorded defaults.
+        cfg.record_source("systemone.api_key",
+                          _prov_src("systemone_api_key"))
+        cfg.record_source("systemone.api_key_env",
+                          _prov_src("systemone_api_key_env"))
     # apply_profile returns a NEW ModelConfig (model_copy); assign it back.
     cfg.model, overridden = apply_profile(
         cfg.model, resolved.profile, force=force_profile
