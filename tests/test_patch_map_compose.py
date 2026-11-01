@@ -228,3 +228,25 @@ def test_property_overlapping_edits_never_compose():
         out = _compose(p, t, r)
         assert out.verdict is ComposeVerdict.RESIDUAL, (p, t, r)
         assert out.lines == ()
+
+
+def test_rr19_03_block_deletion_plus_head_insertion_composes():
+    """RR19-03 DISPOSITIONED REJECTED-AGAINST-PINNED-DESIGN (the
+    report's exact shape, frozen): a whole-block deletion on one
+    side and an insertion at the deleted block's head boundary on
+    the other COMPOSE — ('@cached', 'tail();') — the orphan
+    decorator included. This is the deliberate, thrice-pinned law
+    ('strictly inside [ua..ub]' — test_delete_immediately_before/
+    _after_insertion_composes quote the predicate corners): the
+    composer is TEXTUAL (git merges this same shape identically,
+    no conflict, orphan included) and cannot know the inserted
+    line 'belongs' to the deleted entity; the blueprint's
+    ua <= va <= ub+1 would residualize every benign adjacent
+    insertion+replacement and break all three existing pins.
+    Genuine garbage is the downstream syntax gates' catch."""
+    out = _compose(
+        ["def old():", "    body", "tail();"],
+        ["tail();"],
+        ["@cached", "def old():", "    body", "tail();"])
+    assert out.verdict is ComposeVerdict.COMPOSED
+    assert out.lines == ("@cached", "tail();")
