@@ -198,12 +198,24 @@ def derive_candidate_transforms(intent_edges, obligations=()) \
         # ungrounded candidates flooding the solver's ambiguity lists
         # with adaptations that can never apply. The per-symbol check
         # subsumes the old gate entirely.
+        # RR19-43: \b collapses on symbols with punctuation edges —
+        # 'operator[]' ends non-word, so \b demanded a WORD char after
+        # ']' and could never match 'vec.operator[](idx)'. Explicit
+        # identifier-edge lookarounds keep the doctrine (no match
+        # inside a longer identifier) and work for operator overloads.
+        seen_candidates: set[tuple[str, str, str]] = set()
         for change in by_obligation.get(o.obligation_id, ()):
             for sym_ref in change_symbols.get(change, ()):
                 sym = sym_ref.split(":", 1)[1]
-                if not _re.search(rf"\b{_re.escape(sym)}\b", content):
+                pattern = (rf"(?<![A-Za-z0-9_]){_re.escape(sym)}"
+                           rf"(?![A-Za-z0-9_])")
+                if not _re.search(pattern, content):
                     continue   # this old form is not used here
                 for new_sym, evidence in evolved.get(sym, ()):
+                    cand_key = (o.obligation_id, sym, new_sym)
+                    if cand_key in seen_candidates:
+                        continue
+                    seen_candidates.add(cand_key)
                     out.append(CandidateTransformation(
                         obligation_id=o.obligation_id,
                         old_symbol=sym, new_symbol=new_sym,

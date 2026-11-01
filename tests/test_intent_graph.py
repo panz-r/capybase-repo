@@ -356,3 +356,46 @@ def test_rr17_02_multi_edit_obligations_link_every_edit():
     dsts = sorted(e.dst for e in intent
                   if e.kind == EDGE_OBLIGATION_AFFECTS)
     assert dsts == ["change:E1", "change:E2"]   # pre-fix: E1 only
+
+
+def test_rr19_43_operator_symbols_ground_and_duplicates_collapse():
+    """RR19-43 (fails pre-fix on both legs): \\b collapses on
+    punctuation-edged symbols — 'operator[]' ends non-word, so the
+    trailing \\b demanded a WORD character after ']' and could never
+    match 'vec.operator[](idx)' (every C++ operator-overload adaptation
+    silently discarded). Explicit identifier-edge lookarounds keep the
+    S29-273 doctrine (no match inside a longer identifier) and work for
+    operator overloads. And an obligation whose changes reference one
+    symbol twice emitted the identical CandidateTransformation twice —
+    deduped now by (obligation, old, new)."""
+    from capybase.intent_graph import (
+        IntentEdge, derive_candidate_transforms,
+        EDGE_EVOLVED_TO, EDGE_OBLIGATION_AFFECTS, EDGE_MODIFIED_BY)
+    from capybase.patch_map.partial import PatchObligation, ObligationState
+
+    edges = [
+        IntentEdge(EDGE_OBLIGATION_AFFECTS, "obligation:ob1",
+                   "change:c1", tier=1),
+        IntentEdge(EDGE_OBLIGATION_AFFECTS, "obligation:ob1",
+                   "change:c2", tier=1),
+        IntentEdge(EDGE_MODIFIED_BY, "change:c1",
+                   "symbol:operator[]", tier=1),
+        IntentEdge(EDGE_MODIFIED_BY, "change:c2",
+                   "symbol:operator[]", tier=1),
+        IntentEdge(EDGE_EVOLVED_TO, "symbol:operator[]",
+                   "symbol:at", tier=1, evidence=("l:1",)),
+    ]
+
+    def mk(post):
+        return PatchObligation(
+            obligation_id="ob1", path="src/container.cpp", operation="ADD",
+            source_span=(1, 1), target_span=(1, 1), preimage=(),
+            postimage=post, state=ObligationState.TRANSPORTED)
+
+    got = derive_candidate_transforms(
+        edges, [mk(("    return vec.operator[](idx);",))])
+    assert [(t.old_symbol, t.new_symbol) for t in got] == \
+        [("operator[]", "at")], got  # exactly one — grounded AND deduped
+    # the doctrine holds: no match with identifier chars at either edge
+    assert derive_candidate_transforms(
+        edges, [mk(("    my_operator[](z)\n    w.operator[]_fast(y)",))]) == []
