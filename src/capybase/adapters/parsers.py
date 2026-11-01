@@ -159,6 +159,18 @@ def parse_marker_blocks(text: str) -> list[MarkerBlock]:
         if base_marker_line is not None:
             j = base_marker_line + 1
             while j < n and _is_marker(lines[j]) != _MARK_DIVIDER:
+                if _is_marker(lines[j]) == _MARK_CURRENT:
+                    # RR20-15: the nested-opener guard the current and
+                    # replayed sides already carry — a '<<<<<<<' inside
+                    # the base section is a truncated block whose base
+                    # was silently absorbing the NEXT block's opener
+                    # (and the next block's content rode into this
+                    # block's replayed side through the divider).
+                    raise ValueError(
+                        f"malformed conflict markers: nested '<<<<<<<' "
+                        f"at line {j} inside base section starting at "
+                        f"line {base_marker_line}"
+                    )
                 base_lines.append(lines[j])
                 j += 1
         if j >= n or _is_marker(lines[j]) != _MARK_DIVIDER:
@@ -840,10 +852,17 @@ def _extract_markdown_code_block(raw: str) -> str | None:
     the trailing fragment after an inner fence (which silently truncated the
     resolved text).
     """
-    for info, body, closed in _iter_fenced_blocks(raw):
-        # A ```json fence (or one whose info string starts with json) is the
-        # metadata block; everything else is the merged code.
-        if info.lower().startswith("json"):
+    blocks = list(_iter_fenced_blocks(raw))
+    # RR20-16: when the TARGET FILE is itself JSON (package.json,
+    # tsconfig.json, ...), the model tags the CODE fence ```json too.
+    # A json fence is the METADATA block only when a non-json code
+    # fence accompanies it; when every fence is json-tagged, the FIRST
+    # is the resolved document and the second (if any) the metadata.
+    has_non_json = any(
+        not info.lower().startswith("json") for info, _, _ in blocks)
+    for info, body, closed in blocks:
+        is_json = info.lower().startswith("json")
+        if is_json and has_non_json:
             continue
         # An UNTERMINATED code fence is a truncated response — refuse it
         # (None falls back to the JSON parse, which will classify the
