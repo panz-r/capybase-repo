@@ -96,9 +96,16 @@ class ConflictChain:
         name = self.name or self.kind
 
         if self.escalated_count > 0:
+            # RR21-35: name the ACTUAL commits and the escalated
+            # share — the old min-max range asserted every commit in
+            # the span escalated (and swallowed untouched commits
+            # between non-contiguous members): a chain at 1, 2, 8
+            # with only 8 escalated read '1-8 escalated'.
+            listed = ", ".join(str(c) for c in commits_human)
             return (
                 f"resolve the {name} chain in {self.path} manually "
-                f"(conflicts at commit(s) {commit_range} escalated)"
+                f"({self.escalated_count} of {len(commits_human)} "
+                f"conflict(s) across commit(s) {listed} escalated)"
             )
         if n >= 4:
             return (

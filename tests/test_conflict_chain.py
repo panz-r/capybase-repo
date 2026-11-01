@@ -152,7 +152,12 @@ def test_escalated_chain_recommends_manual():
     rec = chain.recommendation()
     assert "manually" in rec
     assert "parse" in rec
-    assert "2-4" in rec  # 1-based range of commits at indices 1,3
+    # RR21-21 EVOLVED by RR21-35: the min-max range ('2-4') asserted
+    # every commit in the span escalated and swallowed untouched
+    # commits between non-contiguous members — the actual commits are
+    # LISTED now, with the escalated share named.
+    assert "commit(s) 2, 4 escalated" in rec
+    assert "1 of 2 conflict(s)" in rec
 
 
 def test_wide_chain_recommends_holistic():
@@ -257,3 +262,23 @@ def test_rr17_44_non_contiguous_chains_never_advise_a_range_squash():
     contig = _chain([0, 1, 2])
     rec2 = contig.recommendation()
     assert "squashing commits 1-3" in rec2
+
+
+def test_rr21_35_escalated_advice_names_the_actual_commits():
+    """RR21-35 (fails pre-fix): the escalated recommendation formatted
+    a min-max RANGE — a chain at commits 1, 2, 8 with only 8
+    escalated read 'conflicts at commit(s) 1-8 escalated', asserting
+    that untouched commits 3-7 and cleanly-resolved 1-2 all escalated
+    (probe pre-fix: exactly that string). The advice names the ACTUAL
+    commits and the escalated share now — the same honesty law
+    RR17-44 applied to the squash advice (non-contiguous chains list,
+    never range)."""
+    chain = _chain([0, 1, 7], escalated=1)  # 1-based commits 1, 2, 8
+    rec = chain.recommendation()
+    assert "manually" in rec
+    assert "1 of 3 conflict(s) across commit(s) 1, 2, 8 escalated" in rec
+    assert "1-8" not in rec               # the false range is gone
+    # the contiguous all-escalated shape reads the same way
+    chain2 = _chain([2, 3], escalated=2)
+    rec2 = chain2.recommendation()
+    assert "2 of 2 conflict(s) across commit(s) 3, 4 escalated" in rec2
