@@ -698,3 +698,37 @@ def test_a_shadow_exception_is_inert(tmp_path):
     r_off = _drive(repo_off, _config(tmp_path),
                    client=_UnionClient())
     assert _tree(repo) == _tree(repo_off)
+
+
+def test_rr19_20_revert_resolution_is_no_change():
+    """RR19-20 leg 1 (fails pre-fix): with accepted == base (the human
+    resolved the conflict by reverting), a proposal of base matched
+    accepted FIRST and returned WOULD_HAVE_SOLVED — a mechanism that
+    unconditionally returns base harvested solver credit on exactly the
+    revert class (its no-op coincided with the human's revert). NO_CHANGE
+    now outranks: credit requires a resolution act. Controls: a proposal
+    equal to a NON-base accepted text still solves; the collision-free
+    vocabulary (pinned one test up) is unchanged."""
+    from capybase.counterfactual import (
+        NO_CHANGE, WOULD_HAVE_SOLVED, classify_proposal)
+    assert classify_proposal(
+        "base", accepted_text="base", base_text="base") == NO_CHANGE
+    assert classify_proposal(
+        "x", accepted_text="x", base_text="base") == WOULD_HAVE_SOLVED
+
+
+def test_rr19_20_session_cap_branch_orders_like_ranked_info():
+    """RR19-20 leg 2: the session_cap-exhausted branch built not_shadowed
+    from the UNRANKED candidates while ranked_info carried the ranked
+    order — the journal's not-shadowed list and its re-derivable ranking
+    disagreed in order. Both lists now ride the same ranked sequence
+    (stable sort: ties keep whitelist order)."""
+    from capybase.counterfactual import select_alternatives
+    snap = {"mechanisms": {"m_well": {"n": 9}, "m_poor": {"n": 0}}}
+    kept, not_shadowed, ranked_info = select_alternatives(
+        ["m_well", "m_poor"], snapshot=snap,
+        session_cap=0, rows_used=0)
+    assert kept == []
+    order = [r["mechanism"] for r in ranked_info]
+    assert order == ["m_poor", "m_well"]
+    assert [n["mechanism"] for n in not_shadowed] == order

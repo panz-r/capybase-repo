@@ -117,10 +117,17 @@ def classify_proposal(proposed: "str | None", *,
     """The proposal-level outcome vocabulary."""
     if proposed is None:
         return DECLINED
+    if _eq(proposed, base_text):
+        # NO_CHANGE outranks WOULD_HAVE_SOLVED: on a conflict the human
+        # resolved by REVERTING to base (accepted == base), a proposal of
+        # base matches the accepted text only because doing nothing
+        # coincided with the revert — crediting it would let a mechanism
+        # that unconditionally returns base harvest solver credit on
+        # exactly that class. Credit requires a resolution act (a text
+        # that differs from base and matches the accepted outcome).
+        return NO_CHANGE
     if _eq(proposed, accepted_text):
         return WOULD_HAVE_SOLVED
-    if _eq(proposed, base_text):
-        return NO_CHANGE
     return DIFFERS
 
 
@@ -227,7 +234,7 @@ def select_alternatives(candidates, *, snapshot=None,
         return [], [{"mechanism": m,
                      "reason": "session_cap",
                      "n": _observation_count(snapshot, m)}
-                    for m in candidates], ranked_info
+                    for m in ranked], ranked_info
     slot_bound = (len(ranked) if max_per_acceptance is None
                   else max(0, int(max_per_acceptance)))
     slots = slot_bound
