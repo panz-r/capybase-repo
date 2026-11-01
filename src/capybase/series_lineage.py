@@ -227,7 +227,7 @@ def verify_lineage(entry: SeriesLineage, *, original_texts,
             continue
         lines = _lines(texts[region.path])
         # RR20-78: order is part of fit — an inverted span (start >
-        # end, e.g. (20, 10)) satifies both boundary tests and, on a
+        # end, e.g. (20, 10)) satisfies both boundary tests and, on a
         # region-only entry (entity "" — no bracket claim to
         # falsify), sailed through as "verified" while every
         # downstream slice lines[span[0]-1:span[1]] came back EMPTY.
