@@ -76,12 +76,23 @@ class OriginalEscalationSnapshot:
     snapshot_fingerprint: str = ""
 
     def _material(self) -> str:
-        return "|".join((
+        # RR19-02: length-prefixed framing — the old "|" join let a
+        # pipe in the FREEFORM fields (validation_evidence,
+        # failure_state — compiler text, table-formatted errors)
+        # shift the field boundary: ('ERR|fatal', 'aborted') and
+        # ('ERR', 'fatal|aborted') hashed IDENTICALLY, and a
+        # substituted snapshot state verified True against the
+        # original's fingerprint (probe pre-fix verbatim). The
+        # <len>:<field> frames make the serialization injective —
+        # no separator occurs in a length prefix, so distinct
+        # field tuples always produce distinct preimages.
+        fields = (
             self.session_id, self.head_fingerprint,
             self.tree_fingerprint, self.index_fingerprint,
             str(self.todo_position), self.candidate_tree,
             self.verdict, "\x00".join(self.root_diagnostics),
-            self.validation_evidence, self.failure_state))
+            self.validation_evidence, self.failure_state)
+        return "\x1f".join(f"{len(f)}:{f}" for f in fields)
 
     def verify(self) -> bool:
         """The tamper check: the self-fingerprint recomputes over

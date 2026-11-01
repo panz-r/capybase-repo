@@ -222,3 +222,45 @@ def test_the_report_separates_speculation(tmp_path):
     # THE COMPLETE-WHEN: the injected failures at several stages
     # left the snapshot intact
     assert snap.verify() is True
+
+
+def test_rr19_02_no_pipe_preimage_collision_in_the_fingerprint():
+    """RR19-02 (fails pre-fix): _material joined freeform fields
+    with an unescaped '|' — a pipe in validation_evidence or
+    failure_state (compiler text, table-formatted errors) shifted
+    the field boundary and two DIFFERENT escalation states hashed
+    identically (probe pre-fix: ('ERR|fatal', 'aborted') vs
+    ('ERR', 'fatal|aborted') -> one fingerprint 80fc866ad4a8c633,
+    and the substituted state verified True against the original's
+    fingerprint — the tamper barrier broken for the shifted
+    shape). The <len>:<field> framing is injective."""
+    import hashlib
+
+    from capybase.escalation_snapshot import OriginalEscalationSnapshot
+
+    def mk(**kw):
+        base = dict(session_id="s", head_fingerprint="h",
+                    tree_fingerprint="t", index_fingerprint="i",
+                    todo_position=3, candidate_tree="c",
+                    verdict="ESCALATE", root_diagnostics=(),
+                    validation_evidence="", failure_state="")
+        base.update(kw)
+        snap = OriginalEscalationSnapshot(**base)
+        object.__setattr__(
+            snap, "snapshot_fingerprint",
+            hashlib.sha256(
+                snap._material().encode()).hexdigest()[:16])
+        return snap
+
+    a = mk(validation_evidence="ERR|fatal", failure_state="aborted")
+    b = mk(validation_evidence="ERR", failure_state="fatal|aborted")
+    assert a.snapshot_fingerprint != b.snapshot_fingerprint
+    # the substituted state no longer verifies against A's print
+    object.__setattr__(b, "snapshot_fingerprint",
+                       a.snapshot_fingerprint)
+    assert b.verify() is False
+    # self-consistency intact, and the tamper check still catches
+    # ordinary post-capture mutation
+    assert a.verify() is True
+    object.__setattr__(a, "failure_state", "tampered")
+    assert a.verify() is False
