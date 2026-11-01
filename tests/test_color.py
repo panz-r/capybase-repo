@@ -124,3 +124,28 @@ def test_color_enabled_empty_env_values_ignored(monkeypatch):
     monkeypatch.setenv("FORCE_COLOR", "")
     tty = type("S", (), {"isatty": lambda self: True})()
     assert color_enabled(tty) is True
+
+
+def test_rr22_42_force_color_falsy_spellings_do_not_force(monkeypatch):
+    """RR22-42 (fails pre-fix): Python's non-empty-string truthiness
+    read FORCE_COLOR=0 and FORCE_COLOR=false as ENABLE — the
+    ecosystem convention (npm/chalk/Node) reads them as 'do not
+    force', and CI pipelines setting FORCE_COLOR=0 got ANSI escapes
+    poured into piped log files. Explicit falsy spellings now fall
+    through to the TTY probe; any other value still forces."""
+    import io
+
+    from capybase.color import color_enabled
+    non_tty = io.StringIO()          # no isatty -> non-TTY
+    for falsy in ("0", "false", "off", "no", "FALSE", " 0 "):
+        monkeypatch.setenv("FORCE_COLOR", falsy)
+        assert color_enabled(non_tty) is False, falsy
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    assert color_enabled(non_tty) is True
+    monkeypatch.setenv("FORCE_COLOR", "true")
+    assert color_enabled(non_tty) is True
+    monkeypatch.delenv("FORCE_COLOR")
+    assert color_enabled(non_tty) is False   # the TTY probe's verdict
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    assert color_enabled(non_tty) is False   # NO_COLOR still wins

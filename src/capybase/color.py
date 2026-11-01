@@ -71,8 +71,14 @@ def color_enabled(stream: object | None = None) -> bool:
     # NO_COLOR (any non-empty value) wins — disable even on a real TTY.
     if os.environ.get("NO_COLOR"):
         return False
-    # FORCE_COLOR (any non-empty value) enables even when piped/redirected.
-    if os.environ.get("FORCE_COLOR"):
+    # FORCE_COLOR enables even when piped/redirected — UNLESS it
+    # carries an explicit falsy spelling (RR22-42: the ecosystem
+    # convention — npm/chalk/Node — reads FORCE_COLOR=0/false/off/no
+    # as 'do not force', and Python's non-empty-string truthiness
+    # read '0' as ENABLE, pouring ANSI escapes into CI log files).
+    force = os.environ.get("FORCE_COLOR")
+    if force is not None and force.strip().lower() not in (
+            "", "0", "false", "no", "off"):
         return True
     s = stream if stream is not None else sys.stdout
     return bool(getattr(s, "isatty", lambda: False)())
