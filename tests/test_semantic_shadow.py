@@ -257,3 +257,57 @@ def test_rr15_30_witness_ids_canonical_order():
     d = verdict("s", [cx("A")])
     assert len(dedup_verdicts([a, c])) == 2
     assert len(dedup_verdicts([a, d])) == 2
+
+
+def test_rr19_23_strict_ladder_and_shape_honest_dedup():
+    """RR19-23, three legs (each fails pre-fix on its leg):
+    (1) duplicates passed the 'ascending' check — (1, 1, 2) satisfied
+    sorted() equality; the ladder's law is each rung runs ONCE.
+    (2) the report's POSITIVITY demand is calibrated WRONG: the live
+    vocabulary is 0-BASED (pins above use (0, 1, 2); the orchestrator
+    emits (0, 2)) — level 0 is legal, negatives are not.
+    (3) the dedup key omitted levels_run/stop_reason — an aborted
+    budget-exhausted L0 run and a complete (0, 1, 2) walk of the same
+    clean subject collapsed to one row, deflating SA22's rung-coverage
+    union; the widened key still collapses true replay copies."""
+    import pytest
+    from capybase.counterexample import Counterexample, ProbeRef
+    from capybase.ladder import (
+        STOP_ALL_LEVELS_RAN, STOP_BUDGET_EXHAUSTED)
+    from capybase.semantic_shadow import (
+        ShadowVerdict, dedup_verdicts, shadow_verdict)
+
+    # leg 1: duplicates decline, both construction paths
+    with pytest.raises(ValueError, match="strictly ascending"):
+        shadow_verdict(subject="s", normal_accepted=True,
+                       counterexamples=[], levels_run=(1, 1, 2),
+                       stop_reason=STOP_ALL_LEVELS_RAN)
+    with pytest.raises(ValueError, match="strictly ascending"):
+        ShadowVerdict.from_dict({
+            "subject": "s", "normal_accepted": True,
+            "would_accept": True, "would_reject": False,
+            "silent_wrong_merge": False,
+            "counterexample_ids": [], "levels_run": [1, 1, 2],
+            "stop_reason": STOP_ALL_LEVELS_RAN})
+    # leg 2: 0 stays legal (the live vocabulary), negatives decline
+    v0 = shadow_verdict(subject="s", normal_accepted=True,
+                        counterexamples=[], levels_run=(0, 1, 2),
+                        stop_reason=STOP_ALL_LEVELS_RAN)
+    assert v0.levels_run == (0, 1, 2)
+    with pytest.raises(ValueError, match="non-negative"):
+        shadow_verdict(subject="s", normal_accepted=True,
+                       counterexamples=[], levels_run=(-1, 0),
+                       stop_reason=STOP_ALL_LEVELS_RAN)
+    # leg 3: distinct runs are distinct rows; replay copies collapse
+    partial = shadow_verdict(
+        subject="s", normal_accepted=True, counterexamples=[],
+        levels_run=(0,), stop_reason=STOP_BUDGET_EXHAUSTED)
+    complete = shadow_verdict(
+        subject="s", normal_accepted=True, counterexamples=[],
+        levels_run=(0, 1, 2), stop_reason=STOP_ALL_LEVELS_RAN)
+    assert len(dedup_verdicts([partial, complete])) == 2
+    # identical replay copies still collapse to one row
+    replay = shadow_verdict(
+        subject="s", normal_accepted=True, counterexamples=[],
+        levels_run=(0, 1, 2), stop_reason=STOP_ALL_LEVELS_RAN)
+    assert len(dedup_verdicts([complete, replay])) == 1

@@ -137,10 +137,11 @@ class ShadowVerdict:
             raise ValueError(
                 "shadow verdict silent_wrong_merge must equal "
                 "normal_accepted AND would_reject")
-        if list(levels_raw) != sorted(levels_raw):
+        if list(levels_raw) != sorted(levels_raw) \
+                or len(set(levels_raw)) != len(levels_raw):
             raise ValueError(
-                "shadow verdict levels must be ascending — the "
-                "ladder walks in order")
+                "shadow verdict levels must be strictly ascending "
+                "— each rung runs once; the ladder walks in order")
         return cls(
             subject=subject,
             normal_accepted=d["normal_accepted"],
@@ -199,10 +200,18 @@ def shadow_verdict(*, subject: str, normal_accepted: bool,
             raise ValueError(
                 "levels_run must be integers, got "
                 f"{type(level).__name__}")
-    if levels != tuple(sorted(levels)):
+        # RR19-23 (calibrated): the ladder's vocabulary is 0-BASED
+        # (L0 is the first rung — the orchestrator emits (0, 2));
+        # negatives are not levels any walker produces.
+        if level < 0:
+            raise ValueError(
+                "levels_run must be non-negative (the ladder's "
+                f"rungs are 0-based), got {level}")
+    if any(levels[i] >= levels[i + 1]
+           for i in range(len(levels) - 1)):
         raise ValueError(
-            "levels_run must be ascending — the ladder walks "
-            "in order")
+            "levels_run must be strictly ascending — each rung "
+            "runs once; the ladder walks in order")
     if stop_reason not in _STOP_REASONS:
         raise ValueError(
             f"stop_reason {stop_reason!r} is outside SA16's "
@@ -240,9 +249,16 @@ def dedup_verdicts(verdicts) -> list:
             raise ValueError(
                 "shadow rows fold ShadowVerdicts, got "
                 f"{type(verdict).__name__}")
+        # RR19-23: the run's SHAPE is part of the row's identity —
+        # an aborted L0 run and a complete (0, 1, 2) walk of the
+        # same clean subject are DIFFERENT measurements (levels_run
+        # feeds SA22's rung-coverage union); replay copies carry
+        # identical fields and still collapse.
         key = (verdict.subject,
                verdict.counterexample_ids,
-               verdict.normal_accepted)
+               verdict.normal_accepted,
+               verdict.levels_run,
+               verdict.stop_reason)
         if key in seen:
             continue
         seen.add(key)
