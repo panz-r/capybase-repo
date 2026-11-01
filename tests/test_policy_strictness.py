@@ -250,3 +250,43 @@ def test_rr17_55_absence_credit_is_the_designed_partial_score():
             "current_preservation_ratio": 0.85,
             "replayed_preservation_ratio": 0.95}))
     assert measured_mediocre < 0.8          # escalated, by design
+
+
+def test_rr22_46_none_sides_cannot_reach_the_scorer():
+    """RR22-46 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green both
+    sides, model evidence): the claim was that unit.current/replayed
+    can be None on whole-file/synthetic units, crashing
+    _deterministic_confidence with AttributeError. The model forbids
+    it — ConflictUnit.current and .replayed are REQUIRED ConflictSide
+    (pydantic ValidationError on None, live-probed) — and a file that
+    does not exist on a side is the EMPTY-STRING side, which the
+    existing `or ""` guards already carry. The blueprint's
+    getattr-chains are dead code on every reachable input."""
+    import pytest as _pytest
+
+    from capybase.conflict_model import (
+        CandidateResolution, ConflictSide, ConflictUnit,
+        VerificationResult,
+    )
+    with _pytest.raises(Exception):
+        ConflictUnit(
+            session_id="s", step_index=0, path="p", unit_id="u",
+            base=None, current=None, replayed=None,
+            original_worktree_text="")
+    # the whole-file shape the report describes (one side absent ==
+    # empty text) scores cleanly
+    from capybase.policy_strictness import _deterministic_confidence
+    u = ConflictUnit(
+        session_id="s", step_index=0, path="new.py", unit_id="u",
+        language="python",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=""),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="l1\nl2\n"),
+        original_worktree_text="")
+    c = CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m",
+        prompt_version="t", resolved_text="l1\nl2\n")
+    v = VerificationResult(candidate_id="c", unit_id="u", passed=True)
+    score = _deterministic_confidence(u, c, v)
+    assert score > 0.0
