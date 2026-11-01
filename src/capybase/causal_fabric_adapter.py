@@ -64,9 +64,20 @@ def diagnostic_ref(fingerprint) -> EntityRef:
 
 def delta_claim_key(relation: Relation, fingerprint,
                     candidate_ref) -> tuple[str, str, str]:
+    # RR21-32: RR19-75's law at unit_claim_key — the inline coerce
+    # dereferenced .text and crashed with a bare AttributeError on an
+    # unparseable ref. The tolerant 'candidate:?' fallback was
+    # DECLINED there and stays declined here: a fabricated key
+    # matches nothing on the fabric and the parity gate reports
+    # discrepancies born from a typo'd ref — loud and named, per the
+    # house law (adapt_delta_report validates the same coerce).
+    ref = EntityRef.coerce(candidate_ref)
+    if ref is None:
+        raise ValueError(
+            f"candidate_ref must be a parseable ref, "
+            f"got {candidate_ref!r}")
     predicate = PREDICATE_FOR_RELATION[relation]
-    return (predicate, diagnostic_ref(fingerprint).text,
-            EntityRef.coerce(candidate_ref).text)
+    return (predicate, diagnostic_ref(fingerprint).text, ref.text)
 
 
 def asserted_deltas(delta_report):

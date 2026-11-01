@@ -244,3 +244,28 @@ def test_rr19_61_one_fingerprint_many_relations_distinct_records():
         assert recs[0].raw_details["relation"] == rel.value
         assert recs[0].raw_details["candidate_count"] == cc
         assert recs[0].raw_details["baseline_count"] == bc
+
+
+def test_rr21_32_delta_claim_key_names_the_bad_ref_loudly():
+    """RR21-32 (fails pre-fix at the AttributeError): delta_claim_key
+    inline-dereferenced EntityRef.coerce(...).text — an unparseable
+    candidate_ref crashed with a bare 'NoneType' object has no
+    attribute 'text'. RR19-75's law applies (unit_claim_key's
+    precedent): the tolerant 'candidate:?' fallback stays DECLINED —
+    a fabricated key matches nothing on the fabric and the parity
+    gate reports discrepancies born from a typo'd ref — the error is
+    loud and names the value."""
+    import pytest
+    from capybase.causal_fabric_adapter import delta_claim_key
+    from capybase.causal_validation import Relation
+    from capybase.causal_validation import DiagnosticFingerprint
+    fp = DiagnosticFingerprint(tool="t", message="m", path="p",
+                               code="E1", failure_class="c",
+                               symbol="s")
+    for bad in (None, "", "not a ref!!"):
+        with pytest.raises(ValueError,
+                           match="parseable ref"):
+            delta_claim_key(Relation.NEW, fp, bad)
+    # a valid ref still keys normally
+    key = delta_claim_key(Relation.NEW, fp, "candidate:abc123")
+    assert key[2] == "candidate:abc123"
