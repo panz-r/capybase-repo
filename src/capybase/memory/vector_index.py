@@ -247,10 +247,19 @@ class SqliteVecCache(VectorCache):
     def _open(self) -> sqlite3.Connection:
         import sqlite_vec  # lazy; optional dep
 
-        db = sqlite3.connect(str(self.db_path))
+        # RR22-07: the cache is a shared-workspace concurrency point
+        # (parallel workers) — a 30s busy wait instead of the 5s
+        # default, and WAL so readers never queue behind a writer's
+        # exclusive lock. The blueprint's post-DDL commit and explicit
+        # busy_timeout PRAGMA were calibrated off: Python's sqlite3
+        # autocommits DDL (in_transaction is False after CREATE, live-
+        # probed) and connect(timeout=...) already installs the busy
+        # handler the PRAGMA would duplicate.
+        db = sqlite3.connect(str(self.db_path), timeout=30.0)
         db.enable_load_extension(True)
         sqlite_vec.load(db)
         db.enable_load_extension(False)
+        db.execute("PRAGMA journal_mode=WAL")
         return db
 
     def _table_exists(self) -> bool:

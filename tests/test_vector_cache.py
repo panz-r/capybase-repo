@@ -361,3 +361,27 @@ def test_rr19_11_orphaned_half_never_drifts_the_cache(tmp_path):
     c3.add([[0.0, 1.0]], ["b"])
     vecs3, keys3 = c3.load()
     assert keys3 == ["a", "b"] and len(vecs3) == 2
+
+
+def test_rr22_07_connection_is_wal_with_long_busy_wait(tmp_path):
+    """RR22-07 (fails pre-fix on both asserts): the vec cache's sqlite
+    connection is a shared-workspace concurrency point — pre-fix it
+    carried the 5s default busy wait and the rollback journal (readers
+    queue behind a writer's exclusive lock). Now: WAL mode and a 30s
+    busy wait. The blueprint's DDL-commit leg was calibrated off with
+    probe evidence (Python 3.14's sqlite3 autocommits DDL — CREATE
+    leaves in_transaction False — and connect(timeout=...) already
+    installs the busy handler)."""
+    pytest.importorskip("sqlite_vec")
+    cache = SqliteVecCache(tmp_path / "vec.db")
+    _ = cache.conn  # force open
+    mode = cache.conn.execute(
+        "PRAGMA journal_mode").fetchone()[0]
+    assert mode == "wal"
+    busy = cache.conn.execute(
+        "PRAGMA busy_timeout").fetchone()[0]
+    assert busy == 30000
+    # the functional roundtrip still works over WAL
+    cache.add([[0.1, 0.2, 0.3]], ["k1"])
+    vecs, keys = cache.load()
+    assert keys == ["k1"] and len(vecs[0]) == 3
