@@ -2773,7 +2773,15 @@ def _semver_key(version: str) -> tuple:
         return (0, version, "")
     # A version WITH a pre-release suffix sorts BEFORE the same version without
     # one (semver rule); represent "no suffix" as a high-sentinel so it wins.
-    suffix_key = (1, "") if suffix == "" else (0, suffix)
+    # RR22-12: pre-release identifiers compare PER DOT with numeric ones
+    # NUMERICALLY (1.0.0-alpha.10 > 1.0.0-alpha.2 — raw lexicographic
+    # said 10 < 2) and numeric identifiers below alphanumeric ones (the
+    # semver precedence rule: -1 < -alpha).
+    def _pre_key(s: str) -> tuple:
+        return tuple(
+            (0, int(p), "") if p.isdigit() else (1, 0, p)
+            for p in s.lstrip("-+").split("."))
+    suffix_key = (1, "") if suffix == "" else (0, _pre_key(suffix))
     return (1, nums, suffix_key)
 
 
@@ -2898,7 +2906,10 @@ def _try_dependency_version_resolution(unit: ConflictUnit) -> str | None:
         return text.replace(f"{q}{v}{q}", f"{q}__VER__{q}", 1)
     cur_masked = _mask(current, cur_v, cur_q)
     rep_masked = _mask(replayed, rep_v, rep_q)
-    if cur_masked != rep_masked:
+    # RR22-12: quote-agnostic comparison — TOML admits ' and " and a
+    # bump across branches may switch spellings; the masks must differ
+    # only in the version, never in quote style.
+    if cur_masked.replace("'", '"') != rep_masked.replace("'", '"'):
         return None  # the sides differ in MORE than just the version
 
     # Resolve: take the semver-greater version. _semver_key handles numeric

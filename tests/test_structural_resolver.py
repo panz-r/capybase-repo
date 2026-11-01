@@ -2681,3 +2681,46 @@ def test_rr20_35_multiline_side_expansions_decline():
     assert _try_dict_union(dbase, dcur, drep) is None
     assert _try_brace_union("S = {A, B}", "S = {\n  A,\n  B,\n  C,\n}",
                             "S = {A, B, D}") is None
+
+
+def test_rr22_12_quote_agnostic_mask_and_numeric_prerelease_key():
+    """RR22-12 (both legs fail pre-fix). Leg A: the version mask kept
+    each side's QUOTE character — a bump that crossed quote spellings
+    ('...' vs "...") read as 'differs in more than the version' and a
+    mechanical dependency bump escalated to the LLM. Leg B:
+    _semver_key compared pre-release suffixes as raw strings, so
+    1.0.0-alpha.10 sorted BELOW 1.0.0-alpha.2 (lexicographic '10' <
+    '2') — the resolver downgraded to the older pre-release."""
+    # Leg A victim: mixed quotes resolve, greater version wins
+    base = 'serde = { version = "1.0.200" }'
+    cur = 'serde = { version = "1.0.205" }'
+    rep = "serde = { version = '1.0.204' }"
+    r = resolve_structurally(_md_unit(base, cur, rep))
+    assert r.resolved and r.rule == "dependency_version_resolution"
+    assert "1.0.205" in r.text
+    # and the mirrored spelling (current single, replayed double)
+    r2 = resolve_structurally(_md_unit(base,
+                                       cur.replace('"', "'"),
+                                       rep.replace("'", '"')))
+    assert r2.resolved and "1.0.205" in r2.text
+    # Leg A control: a NON-version difference still declines
+    r3 = resolve_structurally(
+        _md_unit('serde = { version = "1.0.200" }',
+                 'serde = { version = "1.0.205" }',
+                 "serde = { version = '1.0.204', features = ['x'] }"))
+    assert not r3.resolved
+    # Leg B victims: numeric pre-release identifiers compare numerically
+    from capybase.structural_resolver import _semver_key as key
+    assert key("1.0.0-alpha.10") > key("1.0.0-alpha.2")
+    assert key("1.0.0-rc.10") > key("1.0.0-rc.9")
+    # and through the resolver: rc.10 wins over rc.2
+    rb = resolve_structurally(
+        _md_unit('tokio = "1.0.0-rc.1"',
+                 'tokio = "1.0.0-rc.10"',
+                 'tokio = "1.0.0-rc.2"'))
+    assert rb.resolved and "rc.10" in rb.text
+    # Leg B controls (green both sides): pre-release < release,
+    # numeric identifiers below alphanumeric, alpha < beta
+    assert key("1.0.0-beta") < key("1.0.0")
+    assert key("1.0.0-1") < key("1.0.0-alpha")
+    assert key("1.0.0-alpha") < key("1.0.0-beta")
