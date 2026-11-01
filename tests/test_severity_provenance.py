@@ -164,3 +164,32 @@ def test_risk_score_incorporates_severity():
     high = _risk_score({**base, "conflict_severity": 2.0})
     assert high > low, "high-severity conflict must raise the risk score"
     assert high - low == pytest.approx(0.2)
+
+
+def test_rr19_17_provenance_advisory_contract_holds_at_the_transport_layer(
+        repo: Path):
+    """RR19-17 REJECTED (observation-false): the report's exception scenario
+    (shallow history / corruption / unreferenced OID raising through
+    _blob_provenance) is refuted at the layer that owns the git transport —
+    last_touch_blob's own contract is 'Never raises — provenance is advisory'
+    (internal try/except absorbs the git call's failure into the documented
+    empty record, pinned one test up). The end-to-end advisory contract the
+    report claimed broken HOLDS today without any guard in _blob_provenance:
+    an unfindable OID flows through the extractor-level function to the
+    empty record. The blueprint's except/hasattr wall is the RR19-01
+    getattr-wall disease — it would mask a backend that violates its own
+    never-raise contract instead of naming it."""
+    from capybase.conflict_extractor import _blob_provenance
+    (repo / "f.txt").write_text("hello\n")
+    git(repo, "add", "f.txt")
+    git(repo, "commit", "-q", "-m", "add file")
+    gb = GitBackend(str(repo))
+    oid = git(repo, "rev-parse", "HEAD:f.txt").stdout.strip()
+    # absence -> empty record
+    assert _blob_provenance(gb, None) == {"sha": "", "subject": ""}
+    # unfindable OID (the shallow/corruption failure class) -> empty record,
+    # no raise, through the real transport
+    assert _blob_provenance(gb, "0" * 40) == {"sha": "", "subject": ""}
+    # and the resolve path still populates
+    got = _blob_provenance(gb, oid)
+    assert got["sha"] != "" and got["subject"] == "add file"
