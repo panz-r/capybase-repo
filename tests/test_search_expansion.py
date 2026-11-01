@@ -312,3 +312,43 @@ def test_rr19_64_every_definition_carries_its_verbatim_line(tmp_path):
     by_path = {h.anchor.repo_path: h.line_text for h in hits}
     assert "username, password, domain" in by_path["ldap.py"]
     assert "token, scopes" in by_path["oauth.py"]
+
+
+def test_rr21_46_control_flow_never_ranks_as_definitions():
+    """RR21-46 (fails pre-fix): def_rx's first branch had NO control-
+    keyword lookahead (branch 3 had one) — if/while/for/switch/catch
+    statements matched as function definition heads (probe pre-fix:
+    'if (status == 0) {' -> name 'if'), and the call-statement guard
+    passed because bodies end in '{' not ';' — control-flow blocks
+    then ranked as near-name definition candidates for short symbols
+    (_edit_distance('if','of')==1), polluting speculative search
+    with every if-statement in the repository."""
+    # through the REAL expander: a repo whose only 'if'-shaped line
+    # is a control-flow statement — the near-name expansion for 'of'
+    # (distance 1 from 'if') must find NO definition hits
+    (repo_fixture := __import__("tempfile").mkdtemp())
+    import pathlib, shutil
+    root = pathlib.Path(repo_fixture)
+    # col-0 control flow: the pre-fix branch-1 regex anchored at the
+    # string start with no \s* tolerance — indented statements never
+    # matched it, so the victim shape is the COLUMN-ZERO statement
+    (root / "ctrl.c").write_text(
+        "int run(void) {\n"
+        "if (status == 0) {\n"
+        "work();\n"
+        "}\n"
+        "while (running) {\n"
+        "step();\n"
+        "}\n"
+        "return 0;\n"
+        "}\n")
+    res = SearchExpander(root).expand(STRATEGY_SIGNATURE_COMPATIBLE,
+                                      "of")
+    assert res.hits == [], _anchors(res)
+    # control: a REAL near-name definition still ranks
+    (root / "def.c").write_text(
+        "int ofx(int a) {\n    return a;\n}\n")
+    res2 = SearchExpander(root).expand(STRATEGY_SIGNATURE_COMPATIBLE,
+                                       "of")
+    assert "ofx" in {h.anchor.symbol for h in res2.hits}
+    shutil.rmtree(repo_fixture, ignore_errors=True)

@@ -334,7 +334,8 @@ class SearchExpander:
         # definition-ish: optional return-type chunk + optional
         # qualifier, then NAME(params); call statements (lines ending
         # in ";") are excluded — bodies open with "{" or close with "}".
-        def_rx = (rf"^(?P<c>{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
+        def_rx = (rf"^\s*(?!if\b|while\b|for\b|switch\b|catch\b|return\b)"
+                  rf"(?P<c>{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
                   r"(?P<n>[A-Za-z_]\w*)\s*\((?P<p>[^)]*)\)"
                   rf"|\b(?:class|struct|enum|union|interface|trait)\s+"
                   r"(?P<n2>[A-Za-z_]\w*)\b"
