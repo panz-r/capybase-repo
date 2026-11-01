@@ -29,7 +29,13 @@ from __future__ import annotations
 import re
 from difflib import SequenceMatcher
 
-_REF_RE = re.compile(r"^@A(\d+)\b")
+# RR22-36: a reference line is @A<digits> optionally followed ONLY by
+# the renderer's own whitespace + parenthesized annotation — never
+# code shapes (@A1(cls) decorators, @A1.prop accesses, @A1 = value
+# assignments), which the old \b boundary intercepted as references,
+# discarding real code lines or aborting expansion on a phantom
+# duplicate.
+_REF_RE = re.compile(r"^@A(\d+)(?:\s+\(.*?\))?$")
 
 #: Smallest run (lines) eligible for factoring — shorter runs stay inline
 #: (the reference line itself costs ~1 token, so tiny runs are net losses).

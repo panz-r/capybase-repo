@@ -385,3 +385,28 @@ def test_rr16_10_no_none_sides_ever_ship():
             assert isinstance(r["rendered_cur"], str)
             assert isinstance(r["rendered_rep"], str)
     assert checked > 50  # the battery really exercised factored results
+
+
+def test_rr22_36_code_shaped_at_lines_stay_literal():
+    """RR22-36 (fails pre-fix): the \\b boundary let @A<digits>
+    followed by ANY non-word char match — decorators (@A1(cls)),
+    attribute accesses, and ruby-style assignments were intercepted
+    as span references: real code lines DISCARDED and replaced with
+    span text, or the later true reference read as a duplicate and
+    the expansion aborted (probe pre-fix: ref_index('@A1(cls)') == 0,
+    expansion None). A reference line is @A<digits> optionally
+    followed ONLY by the renderer's own parenthesized annotation."""
+    from capybase.common_spans import expand_factored_resolution, ref_index
+    assert ref_index("@A1(cls)") is None
+    assert ref_index("@A1.prop") is None
+    assert ref_index("@A1 = calc()") is None
+    assert ref_index("@A1") == 0
+    assert ref_index("@A2 (12 shared lines elided)") == 1
+    # the decorator line survives literally; the true reference expands
+    spans = ["def common():\n    pass\n"]
+    resolved = "@A1(cls)\ndef serialize():\n    pass\n@A1 (2 elided)\n"
+    out = expand_factored_resolution(resolved, spans)
+    assert out is not None
+    assert "@A1(cls)" in out          # the decorator kept
+    assert "def common():" in out     # the span expanded
+    assert "def serialize():" in out
