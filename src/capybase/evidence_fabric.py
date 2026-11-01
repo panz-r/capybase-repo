@@ -66,8 +66,11 @@ THE RETIREMENT LEDGER (EF-M — the migration's own rule: legacy
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
+
+_log = logging.getLogger("capybase.fabric")
 
 # ---------------------------------------------------------------------------
 # EF-C (EF14's representation): the journal event vocabulary
@@ -691,8 +694,14 @@ class Fabric:
     def save(self, path: Path | str) -> None:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(self.to_dict(), ensure_ascii=False,
-                                indent=1), encoding="utf-8")
+        # RR21-54: atomic (tmp + rename), the s27-85 artifact law — a
+        # crash mid-write left a TORN fabric that load's tolerance then
+        # silently emptied (every record gone, zero visibility).
+        import os as _os
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False,
+                                  indent=1), encoding="utf-8")
+        _os.replace(tmp, p)
 
     @classmethod
     def load(cls, path: Path | str) -> "Fabric":
@@ -702,7 +711,13 @@ class Fabric:
         try:
             d = json.loads(p.read_text(encoding="utf-8",
                                        errors="replace"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            # Still the honest empty — the tolerant-reader law (an
+            # audit never crashes over the corpus it reads) — but never
+            # SILENTLY: an unreadable fabric file is the loss of every
+            # accumulated record, and that gets said out loud.
+            _log.warning("unreadable fabric at %s (%s); "
+                         "returning empty fabric", path, exc)
             return cls()
         return cls.from_dict(d) if isinstance(d, dict) else cls()
 

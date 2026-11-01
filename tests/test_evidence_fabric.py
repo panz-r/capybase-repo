@@ -320,6 +320,57 @@ def test_save_load_round_trip_and_tolerance(tmp_path):
     assert fab2.claim_state(claim) == ClaimState.CONTESTED
 
 
+def test_rr21_54_save_is_atomic_and_loss_is_never_silent(tmp_path,
+                                                         monkeypatch,
+                                                         caplog):
+    """RR21-54 (both legs fail pre-fix). Save is atomic (tmp +
+    os.replace): a save that dies at the rename leaves the PREVIOUS
+    fabric intact — pre-fix the direct write_text had already
+    overwritten the target, so the accumulated records were gone.
+    Load keeps the tolerant empty (the pinned law above: an audit
+    never crashes over the corpus it reads) but says the loss out
+    loud — pre-fix the empty came back with zero visibility."""
+    import logging
+    import os
+
+    a = Fabric()
+    a.declare("PREDICATE_OLD", "change:OLD", "change:OLD2")
+    path = tmp_path / "fabric.json"
+    a.save(path)
+    old_text = path.read_text(encoding="utf-8")
+
+    # a save that dies AT the rename: the target keeps the old state
+    def boom(src, dst):
+        raise OSError("replace failed")
+    monkeypatch.setattr(os, "replace", boom)
+    b = Fabric()
+    b.declare("PREDICATE_NEW", "change:NEW", "change:NEW2")
+    try:
+        b.save(path)
+        raise AssertionError("save must propagate the failed rename")
+    except OSError:
+        pass
+    assert path.read_text(encoding="utf-8") == old_text
+    monkeypatch.undo()
+    # the dead save's tmp may litter; the target state is the law
+
+    # no tmp litter after a clean save; roundtrip intact
+    assert "PREDICATE_NEW" not in path.read_text(encoding="utf-8")
+    c = Fabric()
+    c.declare("PREDICATE_NEW", "change:NEW", "change:NEW2")
+    c.save(path)
+    assert not list(tmp_path.glob("*.tmp"))
+    assert Fabric.load(path).claims
+
+    # corrupt file: honest empty, but never silent
+    path.write_text('{"records": [{"id": "e1"', encoding="utf-8")
+    with caplog.at_level(logging.WARNING,
+                         logger="capybase.fabric"):
+        loaded = Fabric.load(path)
+    assert loaded.records == ()
+    assert "unreadable fabric" in caplog.text
+
+
 def test_observe_requires_a_declared_claim():
     fab = Fabric()
     try:
