@@ -86,8 +86,16 @@ def project_separators(text: str, language: str | None) -> str:
     from capybase.adapters.string_lexer import blank_strings_and_comments
     masked_lines = blank_strings_and_comments(text, language).split("\n")
     for idx, line in enumerate(text.split("\n")):
-        mline = masked_lines[idx] if idx < len(masked_lines) else line
-        out_lines.extend(_split_line(line, mline))
+        # RR22-24: a CRLF source leaves "\r" on each line's tail —
+        # split WITHOUT it (the projection is alignment-only by this
+        # docstring's own law; the CR must not become a phantom
+        # standalone line after every separator, where diff3 reads it
+        # as content). Line and mask rstrip TOGETHER so positions
+        # stay aligned.
+        clean_line = line.rstrip("\r")
+        mline = (masked_lines[idx].rstrip("\r")
+                 if idx < len(masked_lines) else clean_line)
+        out_lines.extend(_split_line(clean_line, mline))
     # RR19-07: a POSIX trailing newline survives every OTHER path of
     # this function (the no-op returns, the no-separator return) but
     # was STRIPPED here — the empty final split fragment filtered to

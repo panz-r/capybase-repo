@@ -217,3 +217,28 @@ def test_rr19_07_trailing_newline_survives_projection():
     # the no-op paths keep their byte shape (controls)
     assert project_separators("x\n", "rust") == "x\n"
     assert project_separators("", "rust") == ""
+
+
+def test_rr22_24_crlf_lines_never_yield_phantom_cr_fragments():
+    """RR22-24 (fails pre-fix): a CRLF source split on bare '\\n'
+    leaves '\\r' on every line's tail, and after the final separator
+    _split_line flushed that '\\r' as its own NON-EMPTY fragment —
+    a phantom standalone '\\r' LINE after every separator-bearing
+    line, which diff3 then aligned as content and the resolver/prompt
+    view carried. The projection (alignment-only by its docstring)
+    now rstrips the CR from line and mask TOGETHER (positions stay
+    aligned)."""
+    from capybase.adapters.separator_projection import project_separators
+    out = project_separators(
+        "int x = foo();\r\nint y = bar();\r\n", "c")
+    assert "\n\r" not in out
+    assert out == "int x = foo\n(\n)\n;\nint y = bar\n(\n)\n;\n"
+    # the mask still guards separators inside strings (CRLF file)
+    out_s = project_separators('p("a;b")\r\n', "c")
+    assert '"a;b"' in out_s and "\n\r" not in out_s
+    # controls (green both sides): LF text and the no-op paths
+    assert project_separators("int x = foo();\n", "c") == \
+        "int x = foo\n(\n)\n;\n"
+    assert project_separators("no seps here\r\n", "c") == \
+        "no seps here\r\n"
+    assert project_separators("plain text", "python") == "plain text"
