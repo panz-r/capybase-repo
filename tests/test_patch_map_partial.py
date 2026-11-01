@@ -986,3 +986,133 @@ def test_rr17_21_a_multiline_rep_declines_fail_closed(tmp_path):
     results = construct_partial(
         plan, tt, {res_id: ("y = 1\nz = 2",)})
     assert results is None
+
+
+def test_rr19_37_identical_shapes_stay_a_non_unique_match():
+    """RR19-37 REJECTED (the no-guess contract): the report wanted
+    order-based pairing (assigned_units) so two identical-shape changes
+    map to two identical-shape units — but content-identical sides make
+    each triple's match NON-UNIQUE (both units match it), and the
+    function's documented law declines exactly there ('None when ANY
+    residual triple has no unique match — the granularity escape
+    hatch... always correct'). Order-based pairing GUESSES position from
+    list order: when the plan's change order and the target's marker
+    order disagree, it splices the wrong resolution at the wrong span —
+    the same wrong-site splice disease RR-N-66 just fixed cross-file,
+    now same-file. When the duplicate changes' resolutions are also
+    identical the decline costs nothing (interchangeable bytes); when
+    they differ, the guess is dangerous — decline dominates both ways."""
+    from types import SimpleNamespace as NS
+
+    def unit(uid, cur, rep):
+        return NS(unit_id=uid, path="svc.c", unit_kind="text_marker_block",
+                  current=NS(text=cur), replayed=NS(text=rep))
+
+    ev = [
+        {"path": "svc.c", "change_id": "ch_1",
+         "current": ['    log_error("timeout");'],
+         "replayed": ["    metrics.record_timeout();"]},
+        {"path": "svc.c", "change_id": "ch_2",
+         "current": ['    log_error("timeout");'],
+         "replayed": ["    metrics.record_timeout();"]},
+    ]
+    units = [unit("unit_alpha", '    log_error("timeout");\n',
+                  "    metrics.record_timeout();\n"),
+             unit("unit_beta", '    log_error("timeout");\n',
+                  "    metrics.record_timeout();\n")]
+    assert match_residual_units(ev, units) is None
+
+
+def test_rr19_38_file_top_spans_are_one_based_and_slice_cleanly():
+    """RR19-38 REJECTED (observation-false — the 0-based span has no
+    producer): the report premised target_span.start == 0 driving
+    lines[-1:hi] wraparound. Every producer is 1-BASED — the patch
+    parser (git hunk headers count target lines from 1; an insertion at
+    the file top yields Span(1, 0)), the classifier (t0+1 delete spans;
+    anchor spans from 1-based target_line, minimum Span(1, 0)), and
+    transport's own fallback (mc.target_span or Span(1, 0)) — and
+    residual.py's docstring states the contract ('the plan's spans,
+    1-based inclusive; the empty span slices empty'). lo = start - 1
+    >= 0 on every reachable state; the file-top empty insertion slices
+    EMPTY, never wraps to the file's bottom. The clamping blueprint
+    would mask a hypothetical 0-based producer instead of exposing its
+    off-by-convention bug."""
+    from capybase.patch_map.residual import extract_residuals
+    from capybase.patch_map.transport import (
+        ChangeOp, Eligibility, EligibilityReason, FilePlan, PlannedChange,
+        Span, TransportPlan)
+
+    elig = Eligibility(
+        kind=None, reason=EligibilityReason.INSERTION_SLOT_OCCUPIED,
+        detail="")
+    # the file-top insertion: the MINIMUM span, Span(1, 0) — empty
+    ch = PlannedChange(
+        change_id="f.py:insert:0", source_path="f.py",
+        target_span=Span(1, 0), operation=ChangeOp.INSERT,
+        eligibility=elig, preimage=(), postimage=("# new header",),
+        preimage_hash="p", postimage_hash="q")
+    plan = TransportPlan(commit="c0", target="t0",
+                            files=(FilePlan("f.py", (ch,), 0, 1),),
+                            verdict=None)
+    text = "\n".join(f"line{i}" for i in range(10)) + "\n"
+    out = extract_residuals(plan, {}, {"f.py": text})
+    assert len(out) == 1
+    # empty span slices empty — NOT the wraparound's last line
+    assert out[0].current == ()
+    # a span at the file HEAD takes the head lines
+    ch2 = PlannedChange(
+        change_id="f.py:replace:1", source_path="f.py",
+        target_span=Span(1, 3), operation=ChangeOp.REPLACE,
+        eligibility=elig, preimage=("line0", "line1", "line2"),
+        postimage=("LINE0", "LINE1", "LINE2"),
+        preimage_hash="p", postimage_hash="q")
+    plan2 = TransportPlan(commit="c0", target="t0",
+                             files=(FilePlan("f.py", (ch2,), 0, 1),),
+                             verdict=None)
+    out2 = extract_residuals(plan2, {}, {"f.py": text})
+    assert out2[0].current == ("line0", "line1", "line2"), out2[0].current
+
+
+def test_rr19_39_same_name_cross_file_move_is_the_designed_moved(tmp_path):
+    """RR19-39 REJECTED — the collision is real but the module is
+    UNWIRED (build_correspondence has zero callers repo-wide: no src
+    consumer, no test, no script — no false classification can ever be
+    consumed) and the bare-name keying is LOAD-BEARING for the
+    documented MOVED relation: with name keys, a same-name cross-file
+    move classifies MOVED (the lookup guarantees nm == b_name; path
+    differs; fingerprint equal), while the blueprint's (path, name)
+    keying degrades exactly this shape to DELETED + ADDED — the
+    fingerprint-pairing rescue filters `n != name`, so a same-name
+    candidate can never rescue it. The fix for the collision, when the
+    module is ever wired, must be collision-AWARE (per-name entity
+    lists, path-aligned pairing first, ambiguity flagged per the
+    docstring's 'ambiguity flagged rather than resolved'), not a key
+    swap that deletes a documented relation. This witness pins the
+    relation through the real build_correspondence on a real repo."""
+    import subprocess
+    from pathlib import Path as P
+    from capybase.correspondence import build_correspondence
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def _git(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True)
+    _git("init", "-q", "-b", "main")
+    (repo / "a.py").write_text("def validate():\n    return 1\n")
+    _git("add", "."); _git("commit", "-qm", "base")
+    _git("checkout", "-q", "-b", "src")
+    (repo / "a.py").write_text("def other():\n    pass\n")
+    (repo / "b.py").write_text("def validate():\n    return 1\n")
+    _git("add", "."); _git("commit", "-qm", "move validate to b")
+    base = _rev = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "main"],
+        capture_output=True, text=True).stdout.strip()
+    src = subprocess.run(
+        ["git", "-C", str(repo), "revparse" if False else "rev-parse", "src"],
+        capture_output=True, text=True).stdout.strip()
+    # both sides moved validate -> the pure MOVED relation (a target
+    # left at base would render MIXED(UNCHANGED|MOVED) — also correct)
+    recs = build_correspondence(repo, base, src, src, "python")
+    rel = {r.relation for r in recs}
+    assert "MOVED" in rel, (
+        rel, [(r.base.name if r.base else None, r.relation) for r in recs])
