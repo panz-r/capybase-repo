@@ -188,6 +188,15 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
     if not journal.is_file():
         return
     stats.sessions_scanned += 1
+    # RR19-25: the dedup domain is THIS SESSION — the same commit may be
+    # a legitimate fresh observation in another session (competing
+    # strategies replaying one commit range, retained re-runs). Keying
+    # the shared accumulator's set dropped later sessions' conflicts
+    # while series_commits counted every session's events — numerator
+    # and denominator in different domains, the rate halved. The global
+    # sets stay as tallies; the DECISION is session-local.
+    session_seen_conflicts: set[str] = set()
+    session_seen_partials: set[str] = set()
     for line in journal.read_text(encoding="utf-8",
                                   errors="replace").splitlines():
         try:
@@ -202,9 +211,10 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             _add(stats.series_kinds, payload.get("counts") or {})
         elif et == "patch_map_conflict":
             commit = str(payload.get("commit") or "")
-            if commit in stats.seen_conflict_commits:
+            if commit in session_seen_conflicts:
                 continue  # the rescue's attempt + the shadow pass, and
                 # the journal's two copies: ONE conflict
+            session_seen_conflicts.add(commit)
             stats.seen_conflict_commits.add(commit)
             stats.conflicts += 1
             counts = payload.get("counts") or {}
@@ -221,8 +231,9 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             stats.rescues += 1
         elif et == "patch_map_partial":
             commit = str(payload.get("commit") or "")
-            if commit in stats.seen_partial_commits:
+            if commit in session_seen_partials:
                 continue
+            session_seen_partials.add(commit)
             stats.seen_partial_commits.add(commit)
             stats.partials += 1
             for o in payload.get("obligations") or []:

@@ -293,16 +293,61 @@ def test_partial_arm_funnel(tmp_path):
 
 def test_partial_events_dedup_by_commit(tmp_path):
     root = _partial_journal(tmp_path)
-    # the journal's TWO-copies shape: same events, one more copy of the
-    # partial row — one commit counts once
-    d2 = root / "session2"
-    d2.mkdir()
-    (d2 / "journal.jsonl").write_text(json.dumps({
+    # the journal's TWO-copies shape: the same partial row AGAIN in the
+    # SAME session's journal (the shadow pass / the journal's copies) —
+    # one commit counts once PER SESSION (RR19-25: the dedup domain is
+    # the session; the code's own comment scopes it to within-journal
+    # phenomena — the rescue's attempt + the shadow pass + the copies)
+    jp = root / "session" / "journal.jsonl"
+    jp.write_text(jp.read_text(encoding="utf-8") + json.dumps({
         "event_type": "patch_map_partial",
         "payload": {"commit": "c1", "applies": 8, "satisfied": 4,
                     "residuals": 3, "obligations": [
-                        {"id": "o1", "state": "transported"}]}}),
+                        {"id": "o1", "state": "transported"}]}}) + "\n",
         encoding="utf-8")
     stats = aggregate_roots([root])
     assert stats.partials == 1
     assert stats.obligation_states["transported"] == 1
+
+
+def test_rr19_25_dedup_domain_is_the_session_not_the_aggregate(tmp_path):
+    """RR19-25 (fails pre-fix): the conflict/partial dedup keyed the
+    SHARED accumulator's seen-sets, so session 2's observation of the
+    same commit was dropped while its series_commits counted — numerator
+    and denominator in different domains, the conflict rate halved
+    across two strategies replaying one commit range (probe pre-fix:
+    2 sessions, series 2, conflicts 1). The dedup's own comment names
+    its domain ('the rescue's attempt + the shadow pass, and the
+    journal's two copies') — all WITHIN one session; a second session
+    observing the same commit (a competing strategy, a retained re-run)
+    is a fresh observation. This pin also RECALIBRATES the sibling
+    test_partial_events_dedup_by_commit above, whose session2-dir
+    'copy' froze the incoherent global domain (series_commits was
+    never deduped — copies in separate dirs would corrupt the ratio
+    regardless)."""
+    ev = [
+        {"event_type": "patch_map", "payload": {"counts": {"mapped": 3}}},
+        {"event_type": "patch_map_conflict",
+         "payload": {"commit": "abc1234", "counts": {"insert": 1},
+                     "eligibility_counts": {"supported": 1}}},
+        # the within-session second copy (the shadow pass) — deduped
+        {"event_type": "patch_map_conflict",
+         "payload": {"commit": "abc1234", "counts": {"insert": 1},
+                     "eligibility_counts": {"supported": 1}}},
+        {"event_type": "patch_map_partial",
+         "payload": {"commit": "abc1234", "obligations": [],
+                     "applies": 0, "satisfied": 0, "residuals": 0}},
+    ]
+    blob = "\n".join(json.dumps(e) for e in ev) + "\n"
+    for name in ("greedy", "mcts"):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "journal.jsonl").write_text(blob, encoding="utf-8")
+    stats = aggregate_roots([tmp_path])
+    assert stats.sessions_scanned == 2
+    assert stats.series_commits == 2
+    assert stats.conflicts == 2, (
+        "each session's observation of the commit is a real conflict; "
+        f"got {stats.conflicts}")
+    assert stats.conflict_kinds.get("insert") == 2
+    assert stats.partials == 2, stats.partials

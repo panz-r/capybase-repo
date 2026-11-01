@@ -386,3 +386,5 @@ def test_rr18_46_construction_decline_obligations_are_residual(tmp_path):
     assert stats.residual == 25
     assert stats.residual_reduction == 0.0   # nothing was reduced
     assert stats.discharge_rate == 0.0       # nothing was discharged
+
+
