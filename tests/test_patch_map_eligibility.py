@@ -142,3 +142,36 @@ def test_support_gate_scope():
                         kind=MappingKind.AMBIGUOUS)
     assert is_supported(ambiguous, _group()).reason \
         is EligibilityReason.NOT_UNIQUELY_LOCATABLE
+
+
+def test_rr22_47_one_sided_delete_replace_never_transports():
+    """RR22-47 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green both
+    sides; the blueprint REJECTED — it would collapse the pinned
+    ONE_SIDED_BOUNDARY vs NOT_UNIQUELY_LOCATABLE funnel distinction):
+    the claim was that a one-sided anchor's empty span turns a
+    multi-line DELETE/REPLACE into a zero-width insertion and partial
+    transport resurrects the deleted code. Unreachable: ONE_SIDED_
+    ANCHOR mappings are not UNIQUELY_LOCATABLE — is_supported returns
+    UNSUPPORTED (ONE_SIDED_BOUNDARY) before any transport, so the
+    empty span never reaches construct_partial; it is the boundary
+    MARKER of an unmapped-but-anchored change, not a transport plan."""
+    from capybase.patch_map.eligibility import (
+        EligibilityKind, is_supported,
+    )
+    from capybase.patch_map.types import (
+        ChangeOp, MappingKind, Span,
+    )
+    mc_del = _mapped(ChangeOp.DELETE, Span(2, 21), Span(101, 100),
+                     kind=MappingKind.ONE_SIDED_ANCHOR)
+    e = is_supported(mc_del, _group())
+    assert e.kind is EligibilityKind.UNSUPPORTED
+    assert e.reason is EligibilityReason.ONE_SIDED_BOUNDARY
+    mc_rep = _mapped(ChangeOp.REPLACE, Span(2, 21), Span(101, 100),
+                     kind=MappingKind.ONE_SIDED_ANCHOR)
+    e2 = is_supported(mc_rep, _group())
+    assert e2.kind is EligibilityKind.UNSUPPORTED
+    # the funnel keeps its reason distinction (the pinned census law)
+    amb = _mapped(ChangeOp.DELETE, Span(2, 21), Span(2, 2),
+                  kind=MappingKind.AMBIGUOUS)
+    assert is_supported(amb, _group()).reason \
+        is EligibilityReason.NOT_UNIQUELY_LOCATABLE
