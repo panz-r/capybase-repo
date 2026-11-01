@@ -240,3 +240,30 @@ def test_rr18_48_section_identity_and_rst_boundaries():
     lines2 = out2.splitlines()
     u = lines2.index("1.9.0")
     assert lines2[u + 1].strip() and set(lines2[u + 1]) <= {"-"}
+
+
+def test_rr20_45_rst_subheadings_are_transparent():
+    """RR20-45 (fails pre-fix: ANY RST heading broke the walk — with
+    the anchor above the subheadings, the replayed side's new
+    SUBSECTION spliced before the current side's new subsection
+    instead of after it; the RR11-49 transparency law never spoke
+    RST): with an RST-underlined anchor, the adornment hierarchy
+    decides — DEEPER headings walk through, at-or-above breaks."""
+    from capybase.docs_union import propose_docs_union as P
+
+    head = "Changelog\n=========\n\n2.0.0\n-----\n* shared entry\n"
+    base = head
+    cur = head + "Added\n~~~~\n* cur add\n"
+    rep = head + "Fixed\n~~~~\n* rep fix\n"
+    out = P("CHANGELOG.rst", base, cur, rep).text
+    # both new SUBSECTIONS ride, and rep's lands AFTER cur's
+    # (pre-fix: the walk broke at cur's Added heading and rep's
+    # Fixed subsection spliced BEFORE it)
+    assert out.index("Added") < out.index("Fixed"), out
+    assert out.index("* rep fix") > out.index("* cur add"), out
+    # a SIBLING section (new '-----' release) still stops the walk
+    base2 = head + "1.9.0\n-----\n* historical\n"
+    cur2 = head + "Added\n~~~~\n* cur add\n\n1.9.0\n-----\n* historical\n"
+    rep2 = head + "Fixed\n~~~~\n* rep fix\n\n1.9.0\n-----\n* historical\n"
+    out2 = P("CHANGELOG.rst", base2, cur2, rep2).text
+    assert out2.index("* rep fix") < out2.index("1.9.0"), out2

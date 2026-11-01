@@ -36,6 +36,10 @@ _DOCS_EXT = (".rst", ".md", ".txt")
 #: Content-shape gate: RST section underline, Markdown ATX heading, or
 #: a bulleted/numbered/directive entry line.
 _RST_UNDERLINE = re.compile(r"^[=\-~^\"']{3,}\s*$")
+#: RR20-45: the RST adornment hierarchy's conventional depth order
+#: (a document may override it, but the convention is the default
+#: reading and far better than every heading reading as a peer).
+_RST_LEVELS = {"=": 1, "-": 2, "~": 3, "^": 4, "'": 5, '"': 5}
 _MD_HEADING = re.compile(r"^#{1,6}\s+\S")
 _ENTRY_LINE = re.compile(r"^\s*(?:[-*+]\s+\S|\d+\.\s+\S|\.\. \S)")
 
@@ -293,6 +297,28 @@ def propose_docs_union(
             # RR11-49 transparency law) and still walk through.
             _anchor_lvl = (len(anchor) - len(anchor.lstrip("#"))
                            if anchor.lstrip().startswith("#") else 99)
+            # RR20-45: the anchor's own RST adornment level (an
+            # underline char in the anchor block), for the same
+            # at-or-above stop the MD levels carry. None = the anchor
+            # is not RST-underlined (an MD heading or plain text) and
+            # every RST heading stays a hard boundary (RR18-48's law).
+            _anchor_rst = None
+            for _al in anchor.split("\n"):
+                m = _RST_UNDERLINE.match(_al)
+                if m:
+                    _anchor_rst = _RST_LEVELS.get(m.group(0)[0], 6)
+                    break
+            if _anchor_rst is None and i2 >= 0:
+                # a plain-text anchor inside a section: the ENCLOSING
+                # section's underline (the nearest one above the
+                # anchor) carries the level — its subheadings are the
+                # section's furniture, at-or-above it is a boundary.
+                for _bk in range(min(i2, len(out) - 1), -1, -1):
+                    m = _RST_UNDERLINE.match(out[_bk])
+                    if m:
+                        _anchor_rst = _RST_LEVELS.get(
+                            m.group(0)[0], 6)
+                        break
             while k < len(out_norm) and (
                     out_norm[k] not in base_set
                     or rep_norm_count.get(out_norm[k], 0) > 1):
@@ -312,7 +338,16 @@ def propose_docs_union(
                     # line (a non-empty line whose next line is an
                     # underline) so the splice never splits a heading
                     # from its underline, and the underline itself.
-                    break
+                    # RR20-45: with an RST-underlined anchor, the
+                    # adornment hierarchy decides — a DEEPER heading
+                    # is the section's own furniture (the RR11-49
+                    # transparency law, now speaking RST) and walks
+                    # through; at-or-above the anchor's level breaks.
+                    _u = (out[k] if _RST_UNDERLINE.match(out[k])
+                          else out[k + 1])
+                    _lvl_rst = _RST_LEVELS.get(_u.strip()[0], 6)
+                    if _anchor_rst is None or _lvl_rst <= _anchor_rst:
+                        break
                 k += 1
             # RR13-17: place-aware leading-blank trim — the join
             # point is out[k-1], not the array end (a block-leading
