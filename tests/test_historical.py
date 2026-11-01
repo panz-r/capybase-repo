@@ -235,4 +235,77 @@ def test_rr16_61_generator_probes_and_asymmetric_runs(history_repo):
             historical_oid=pr["historical"])
     finally:
         mod._one_run = orig
-    assert rep2.probe_pairs == ()
+    # RR20-09 supersedes the silent drop: the asymmetric pair now
+    # RIDES the report stamped NOT_RELATABLE on the missing side (the
+    # old inner join truncated it — a probe without a counterpart is
+    # a pair, visible, not a hole). No crash either way (RR16-61's law).
+    from capybase.differ import LossShape as LS
+    assert [(p.c_shape, p.h_shape) for p in rep2.probe_pairs] \
+        == [(LS.PRESERVED, LS.NOT_RELATABLE)]
+    assert rep2.findings == {"both_clean": 1}
+
+
+def test_rr20_09_unilateral_records_pair_symmetrically(history_repo):
+    """RR20-09 (fails pre-fix: the H-only probe vanished — the inner
+    join walked c_run.records only): a probe that executed on ONE
+    side (timeout/crash/divergence on the other) keeps its pair, the
+    missing side stamped NOT_RELATABLE per the SA19 boundary law (no
+    authority is not a loss; a one-sided loss still names its side).
+    The report can no longer score 100% parity over the survivors of
+    a candidate that crashed half the probes."""
+    import dataclasses
+    from capybase import historical as H
+    from capybase.differ import LossShape as LS
+
+    pr = history_repo
+    probes = [_probe(),
+              dataclasses.replace(_probe(), probe_id="pr-only-h")]
+    real_one_run = H._one_run
+    calls = {"n": 0}
+
+    def _one_run(git, pl, versions, oid, top_k, timeout):
+        calls["n"] += 1
+        run = real_one_run(git, pl, versions, oid, top_k, timeout)
+        if calls["n"] == 1:          # the CANDIDATE side
+            run = dataclasses.replace(
+                run, records=tuple(
+                    r for r in run.records
+                    if r.probe_id != "pr-only-h"))
+        return run
+
+    orig = H._one_run
+    H._one_run = _one_run
+    try:
+        rep = compare_with_history(
+            pr["git"], probes, versions=pr["versions"],
+            candidate_oid=pr["candidate"],
+            historical_oid=pr["historical"])
+    finally:
+        H._one_run = orig
+    by_id = {p.probe_id: (p.c_shape, p.h_shape)
+             for p in rep.probe_pairs}
+    # the fixture probe replays pr-f's shapes: H recorded a REPLAY
+    # loss — the one-sided loss still names its side (the pinned law)
+    assert by_id["pr-only-h"] == (LS.NOT_RELATABLE,
+                                  LS.REPLAY_BEHAVIOR_LOST)
+    assert rep.findings.get("c_preserves_h_loses") == 2
+    # determinism: sorted probe ids
+    assert [p.probe_id for p in rep.probe_pairs] == \
+        sorted(p.probe_id for p in rep.probe_pairs)
+
+
+def test_rr20_10_not_relatable_boundary_is_the_pinned_law():
+    """RR20-10 DISPOSITIONED — pinned conservative design (SA19's own
+    boundary law, b6f0cac): NOT_RELATABLE means NO AUTHORITY, not a
+    loss — the abstention doctrine. The blueprint would fabricate
+    losses the evidence does not support (H indeterminate ->
+    'H_LOSES' is confidence AUTHORIZING, the exact anti-pattern the
+    decision seats' law names) and would read two-unmeasurable as
+    EQUIVALENT (verified equivalence from no evidence at all). The
+    twelve-shape table above already pins every NR combination; this
+    marker makes the RR20-10 disposition greppable."""
+    from capybase.differ import LossShape as LS
+    assert ProbePair("p", LS.PRESERVED, LS.NOT_RELATABLE).finding \
+        is Finding.BOTH_CLEAN
+    assert ProbePair("p", LS.NOT_RELATABLE, LS.NOT_RELATABLE).finding \
+        is Finding.BOTH_CLEAN

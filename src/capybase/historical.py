@@ -290,15 +290,27 @@ def compare_with_history(git, probes, *, versions: dict,
                      top_k, timeout)
     h_by_probe = {record.probe_id: record
                   for record in h_run.records}
+    c_by_probe = {record.probe_id: record
+                  for record in c_run.records}
+    # RR20-09: SYMMETRIC pairing — the old inner join driven by
+    # c_run.records dropped every unilateral record (a probe that
+    # timed out or crashed on ONE side simply vanished from the
+    # report): a candidate failing 10 of 50 probes scored 100%
+    # parity over the 40 survivors. A missing side rides as
+    # NOT_RELATABLE — the SA19 boundary law already gives it its
+    # honest verdict (no authority is not a loss; a one-sided loss
+    # still names its side), and the pair is now VISIBLE in the
+    # telemetry instead of silently truncated away.
     pairs = []
-    for record in c_run.records:
-        h_record = h_by_probe.get(record.probe_id)
-        if h_record is None:
-            continue
+    for pid in sorted(set(c_by_probe) | set(h_by_probe)):
+        c_rec = c_by_probe.get(pid)
+        h_rec = h_by_probe.get(pid)
         pairs.append(ProbePair(
-            probe_id=record.probe_id,
-            c_shape=LossShape(record.shape),
-            h_shape=LossShape(h_record.shape)))
+            probe_id=pid,
+            c_shape=(LossShape(c_rec.shape) if c_rec is not None
+                     else LossShape.NOT_RELATABLE),
+            h_shape=(LossShape(h_rec.shape) if h_rec is not None
+                     else LossShape.NOT_RELATABLE)))
     return ComparisonReport(
         probe_pairs=tuple(pairs),
         counterexamples_c=tuple(c_run.candidates),
