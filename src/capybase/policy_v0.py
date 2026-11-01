@@ -86,11 +86,14 @@ def routing_features(unit, *, causal_regressions=(),
     }
 
 
-def policy_v0_choose(features: dict) -> "tuple[str, str] | None":
+def policy_v0_choose(features: dict) -> "tuple[str, str]":
     """The conservative rules, ordered — the first matching
-    evidence wins, and every choice carries its reason. None
-    when the features support no rule (the caller falls back
-    to the legacy's own choice; v0 never guesses)."""
+    evidence wins, and every choice carries its reason. The
+    terminal fallback tier (source_portfolio) is itself a
+    choice: the shadow journals record it, and the acting gate
+    defers to the legacy order BY NAME on it (M11-3 — the
+    legacy order IS the tier's implementation, M10-5). The
+    function never returns None; callers unpack the pair."""
     if features.get("semantic_counterexamples"):
         return (SEMANTIC_REPAIR,
                 "a semantic counterexample stands against the "

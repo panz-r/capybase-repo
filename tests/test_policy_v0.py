@@ -165,3 +165,29 @@ def test_the_shadow_rides_the_real_flow(tmp_path):
     for s in shadows:
         assert {"legacy_choice", "v0_choice", "agree",
                 "disagree", "v0_reason", "state_key"} <= set(s)
+
+
+def test_rr19_16_rejection_witnesses():
+    """RR19-16 both legs REJECTED against pinned design; this pin freezes
+    the two declines. (1) The fallback tier is a CHOICE, not None: the
+    registered fixture #5 and the acting gate's M10-5 conservative
+    doctrine (source_portfolio defers to legacy BY NAME, M11-3) make the
+    terminal return the contract — a None would crash both shadow call
+    sites' 2-tuple unpacks inside their best-effort guards; only the
+    docstring's stale None prose was corrected. (2) The ordered ladder
+    puts the STRUCTURAL empty_side evidence above path priors (pinned:
+    'empty side before path shapes'): a CHANGELOG.md conflict with one
+    empty side is genuinely ambiguous (append vs deliberate deletion of
+    the log region) and routes to the side-discriminated option space —
+    docs_union would deterministically resurrect a deliberate deletion;
+    for the report's append scenario the two routes converge in content
+    anyway (union with an empty side is the non-empty side's entries)."""
+    from capybase.policy_v0 import policy_v0_choose, routing_features
+    # leg 1: generic unresolved returns the tier choice, never None
+    out = policy_v0_choose(routing_features(_unit()))
+    assert isinstance(out, tuple) and len(out) == 2
+    assert out[0] == "source_portfolio"
+    # leg 2: the report's exact scenario declines the reorder
+    f = routing_features(_unit(path="CHANGELOG.md", cur="", rep="## 2.1\n- fix\n"))
+    assert f["empty_side"] and f["changelog_path"]
+    assert policy_v0_choose(f)[0] == "empty_side_fragment"
