@@ -325,3 +325,39 @@ def test_rr15_10_empty_table_dim_from_ddl(tmp_path):
     assert c2._existing_dim() == 4
     c2.add([[1.0] * 8] * 1, ["z"])
     assert c2.load()[1] == ["z"]
+
+
+def test_rr19_11_orphaned_half_never_drifts_the_cache(tmp_path):
+    """RR19-11 (fails pre-fix on BOTH legs — the report's orphaned
+    array, and the MIRROR orphaned manifest the report missed):
+    stacking keyed on dimension-match alone while the manifest
+    append keyed on its own file's existence — an orphaned ARRAY
+    stacked N+K rows over a rewritten K-key manifest, and an
+    orphaned MANIFEST appended N+K keys over K fresh rows: both
+    permanently cold ([], [] on every future load — the whole
+    store re-embedded every run). Stacking now requires the
+    manifest IN LOCKSTEP with the existing rows."""
+    from capybase.memory.vector_index import NumpyVectorCache
+
+    # leg 1: the manifest is lost, the array survives
+    c = NumpyVectorCache(tmp_path / "a")
+    c.add([[1.0, 0.0], [0.0, 1.0]], ["a", "b"])
+    c.manifest_path.unlink()
+    c.add([[1.0, 1.0]], ["c"])
+    vecs, keys = c.load()
+    assert keys == ["c"] and len(vecs) == 1   # rebuilt, not drifted
+
+    # leg 2: the array is lost, the manifest survives
+    c2 = NumpyVectorCache(tmp_path / "b")
+    c2.add([[1.0, 0.0], [0.0, 1.0]], ["a", "b"])
+    c2.array_path.unlink()
+    c2.add([[1.0, 1.0]], ["c"])
+    vecs2, keys2 = c2.load()
+    assert keys2 == ["c"] and len(vecs2) == 1
+
+    # the healthy append keeps every key (control)
+    c3 = NumpyVectorCache(tmp_path / "d")
+    c3.add([[1.0, 0.0]], ["a"])
+    c3.add([[0.0, 1.0]], ["b"])
+    vecs3, keys3 = c3.load()
+    assert keys3 == ["a", "b"] and len(vecs3) == 2

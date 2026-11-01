@@ -146,13 +146,26 @@ class NumpyVectorCache(VectorCache):
             # or it keeps the old keys and every future load() sees
             # manifest/array drift and returns cold forever (probe
             # pre-fix: permanently ([], []) after one 768->1536 add).
-            append = True
-            if self.array_path.is_file():
+            # RR19-11: stacking the array is only sound when the
+            # manifest is IN LOCKSTEP with it (present, and its key
+            # count == the existing rows). The old code stacked on
+            # dims-match alone while _write appended the manifest
+            # only when its file existed — an orphaned ARRAY
+            # (manifest pruned/lost) stacked N+K rows over a "w"
+            # manifest of K keys, and the MIRROR (orphaned manifest,
+            # array lost) appended N+K keys over K rows: both drift
+            # permanently and every future load() reads cold
+            # (re-embedding the whole store each run).
+            append = False
+            if self.array_path.is_file() \
+                    and self.manifest_path.is_file():
                 existing = np.load(self.array_path)
-                if existing.ndim == 2 and existing.shape[1] == new.shape[1]:
+                if (existing.ndim == 2
+                        and existing.shape[1] == new.shape[1]
+                        and len(self._read_manifest())
+                        == existing.shape[0]):
                     new = np.vstack([existing, new])
-                else:
-                    append = False
+                    append = True
             self._write(new, keys, append_manifest=append)
         except Exception:  # noqa: BLE001 - never break the run for a cache write
             pass
