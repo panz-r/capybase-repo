@@ -625,3 +625,25 @@ def test_drift_report_to_dict_roundtrips():
     assert "related_median_shift" in d
     assert "related_mad_ratio" in d
     assert "ks_separation_delta" in d
+
+
+def test_rr19_50_the_boundary_is_directional():
+    """RR19-50 (fails pre-fix): the gap walk accepted ANY class switch —
+    an isolated related OUTLIER below the unrelated cluster produced an
+    r→u boundary that won the largest-gap contest and placed the
+    threshold BELOW the unrelated scores (probe pre-fix: 0.235 under
+    unrelated [0.42, 0.45]) — every unrelated pair then cleared the
+    'minimum similarity for related' bar (retrieval pollution) while the
+    outlier's sibling related scores sat far above it unexamined. Only a
+    u→r switch can host the threshold ('below = unrelated, above =
+    related'); with no valid boundary the medians' midpoint stands."""
+    # the outlier-wins shape: inverted gap 0.37 beats the valid 0.25
+    t = _largest_gap_threshold([0.05, 0.70, 0.72], [0.42, 0.45])
+    assert t == (0.45 + 0.70) / 2, t  # the VALID boundary's midpoint
+    # clean separation unchanged (the only switch is u->r already)
+    t2 = _largest_gap_threshold([0.8, 0.85, 0.9], [0.2, 0.25, 0.3])
+    assert t2 == (0.3 + 0.8) / 2, t2
+    # fully inverted distributions have NO valid boundary: the medians'
+    # midpoint (a weak-model signal, not an inverted threshold)
+    t3 = _largest_gap_threshold([0.1, 0.2], [0.8, 0.9])
+    assert t3 == (0.15 + 0.85) / 2, t3

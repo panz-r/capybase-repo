@@ -231,9 +231,10 @@ def _largest_gap_threshold(related: list[float], unrelated: list[float]) -> floa
     decision boundary. Robust to scale and to a few outliers (it looks for the
     widest *class-switching* gap, not a single adjacency).
 
-    Algorithm: merge and sort all scores with their class tag. Walk the sequence;
-    whenever the class changes (r→u or u→r), the gap between the two adjacent
-    values is a candidate boundary. The LARGEST such gap is where the two
+    Algorithm: merge and sort all scores with their class tag. Walk the
+    sequence; a valid boundary is a DIRECTIONAL class switch —
+    unrelated(low) → related(high) (RR19-50: an inverted r→u switch is an
+    outlier boundary, never a threshold). The LARGEST such gap is where the two
     distributions are most separated — the threshold goes at its midpoint. If the
     classes are well-separated, this is the empty space between them; if they
     overlap heavily, the gaps shrink (correctly signaling a weak model).
@@ -252,7 +253,14 @@ def _largest_gap_threshold(related: list[float], unrelated: list[float]) -> floa
     for i in range(len(merged) - 1):
         lo_val, lo_tag = merged[i]
         hi_val, hi_tag = merged[i + 1]
-        if lo_tag != hi_tag:  # a class-switching boundary
+        # RR19-50: the boundary is DIRECTIONAL — only an
+        # unrelated(LOW) → related(HIGH) switch can host the threshold
+        # ('below = unrelated, above = related'). An inverted r→u
+        # switch (an isolated related outlier below the unrelated
+        # cluster) used to win the largest-gap contest and place the
+        # threshold BELOW the unrelated scores — accepting unrelated
+        # pairs into retrieval and rejecting legitimate matches.
+        if lo_tag == "u" and hi_tag == "r":  # the valid boundary
             gap = hi_val - lo_val
             if gap > best_gap:
                 best_gap = gap
