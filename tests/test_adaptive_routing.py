@@ -1105,3 +1105,33 @@ def test_rr20_32_rank_uses_the_context_tier():
         "n": 2, "solve_rate": 0.20, "backoff": "mechanism"}
     order_py2 = rank(["rust_special", "general_llm"], snap, context="py")
     assert order_py2[0] == "general_llm"     # inherited 0.20 stands
+
+
+def test_rr22_45_cached_nones_distinguish_from_misses():
+    """RR22-45 (CALIBRATED: the only production caller — the
+    obligation-digest cache — stores STRING digests, never None, so
+    the re-run-the-work harm was unreachable; adopted as container
+    hygiene): get(key) returned None for BOTH a cached None (a valid
+    negative fact) and a miss, and the audit counted a hit for the
+    cached-None read. The dict-protocol remedies: get(key, default)
+    with the caller's own sentinel, and `in` (counter-free);
+    get(key) keeps its historical None-on-miss shape."""
+    from capybase.freshness_cache import FreshnessCache
+    _MISS = object()
+    c = FreshnessCache("rr22-45")
+    c.put("clean_unit", None)          # a valid negative fact
+    assert c.get("clean_unit", _MISS) is None    # cached, not missing
+    assert c.get("absent", _MISS) is _MISS       # genuinely missing
+    assert "clean_unit" in c
+    assert "absent" not in c
+    # the audit stays honest: the two get() calls counted exactly one
+    # hit and one miss, and the `in` probes added NOTHING
+    s = c.stats()
+    assert s["hits"] == 1 and s["misses"] == 1
+    assert "clean_unit" in c and "absent" not in c
+    s2 = c.stats()
+    assert s2["hits"] == 1 and s2["misses"] == 1
+    # the historical string-valued caller shape unchanged
+    c.put("digest", "abc")
+    assert c.get("digest") == "abc"
+    assert c.get("nope") is None

@@ -47,13 +47,25 @@ class FreshnessCache:
         self.misses = 0
         self.evictions = 0
 
-    def get(self, key: str):
+    def get(self, key: str, default=None):
+        """The cached value, or ``default`` (None) on a miss.
+
+        RR22-45: a cached None (a valid negative fact) and a miss
+        both returned None — the caller re-ran the avoided work and
+        the audit counted a hit for it. Callers holding negative
+        facts pass their own sentinel (``get(k, _MISSING)``) or use
+        ``in``; the historical ``get(key) -> None``-on-miss behavior
+        is unchanged for the string-valued production caller."""
         if key in self._store:
             self._store.move_to_end(key)
             self.hits += 1
             return self._store[key]
         self.misses += 1
-        return None
+        return default
+
+    def __contains__(self, key: str) -> bool:
+        """Membership without touching the audit counters (RR22-45)."""
+        return key in self._store
 
     def put(self, key: str, value) -> None:
         if key in self._store:
