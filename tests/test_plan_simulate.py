@@ -404,3 +404,33 @@ def test_rr20_50_phantom_line_does_not_host_operations(sim_repo):
                   check=True).stdout.strip()
     os.remove(str(sim["repo"] / ".git" / "rr20-50-idx"))
     assert report3.tree_oid == ref
+
+
+def test_rr20_54_content_splits_cannot_collide():
+    """RR20-54 (fails pre-fix: plan_id hashed "".join(content) — the
+    SAME text split differently across operations hashed
+    identically, and the experience store conflated two different
+    plans): the content hash is \\x1f-framed per element."""
+    from capybase.replay_plan import ReplayOperation
+
+    def _h(content):
+        import hashlib
+        return hashlib.sha256(
+            "\\x1f".join(content).encode()).hexdigest()[:8]
+
+    # the framing is the law under test — probe it through the same
+    # join the plan_id uses
+    assert _h(["ab", "c"]) != _h(["a", "bc"])
+    assert _h(["a", "b", "c"]) != _h(["ab", "c"])
+    # and identical splits stay identical
+    assert _h(["a", "b"]) == _h(["a", "b"])
+    # the plan-level identity: same ops -> same plan_id
+    ops = [ReplayOperation(obligation_id="O1", file="f.py",
+                           span=(1, 1), content=("a", "b"), via="x")]
+    from capybase.replay_plan import ReplayPlan
+    p1 = ReplayPlan(source_commit="c", target_tree="t", operations=ops)
+    p2 = ReplayPlan(source_commit="c", target_tree="t", operations=[
+                        ReplayOperation(obligation_id="O1", file="f.py",
+                                        span=(1, 1), content=("ab",),
+                                        via="x")])
+    assert p1.plan_id != p2.plan_id      # pre-fix: identical ids

@@ -118,8 +118,13 @@ class ReplayPlan:
             "{}:{}:{}-{}:{}:{}".format(
                 op.obligation_id, op.file, op.span[0], op.span[1],
                 op.via,
+                # RR20-54: the content hash is DELIMITER-FRAMED —
+                # the bare join collided ("ab"+"c" vs "a"+"bc" hash
+                # identically), so two plans differing only in how
+                # the same text splits across operations shared a
+                # plan_id and the experience store conflated them.
                 hashlib.sha256(
-                    "".join(op.content).encode()).hexdigest()[:8])
+                    "\x1f".join(op.content).encode()).hexdigest()[:8])
             for op in sorted(self.operations,
                              key=lambda o: (o.file, o.span,
                                             o.obligation_id))]
