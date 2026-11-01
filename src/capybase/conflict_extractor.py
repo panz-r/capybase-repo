@@ -2153,12 +2153,25 @@ def _match_blocks_to_units(
                 best_idx = bi
                 best_ratio = 1.0
                 break
-            # Quick check: if one is a substring of the other, accept
+            # Substring shortcut — RR21-45: only for SUBSTANTIAL
+            # sides (>=30 chars, or both multiline). A short fragment
+            # ('return 0;', '}') is a substring of nearly every
+            # block in a C-family file: the old unconstrained check
+            # claimed the FIRST such block, broke, and silently
+            # SWAPPED alignments (the fragment's exact 1.0 match
+            # went to the big unit's fuzzy fallback). The shortcut
+            # also no longer breaks — an exact match later in the
+            # file must outrank it.
             if block_ours and unit_cur:
-                if block_ours in unit_cur or unit_cur in block_ours:
-                    best_idx = bi
-                    best_ratio = 0.9
-                    break
+                min_len = min(len(block_ours), len(unit_cur))
+                if min_len >= 30 or ("\n" in block_ours
+                                     and "\n" in unit_cur):
+                    if (block_ours in unit_cur
+                            or unit_cur in block_ours):
+                        if 0.9 > best_ratio:
+                            best_idx = bi
+                            best_ratio = 0.9
+                            continue
             # Fuzzy match
             ratio = SequenceMatcher(None, block_ours[:200], unit_cur[:200]).ratio()
             if ratio > best_ratio:

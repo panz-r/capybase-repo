@@ -573,3 +573,49 @@ def test_rr20_68_policy_gate_classifies_absent_worktree_via_stages(tmp_path):
                            stages={3: "0" * 40})])
     assert [(s.path, s.reason) for s in d2.skipped] == [
         ("nonexistent-absent.txt", "non-text file")]
+
+
+def test_rr21_45_short_fragments_do_not_steal_blocks():
+    """RR21-45 (fails pre-fix at a SILENT SWAP): the substring
+    shortcut accepted any containment — a short fragment ('return
+    0;', '}') is a substring of nearly every block in a C-family
+    file, so the FIRST containing block was claimed at 0.9 with an
+    immediate break (probe pre-fix: the 'return 0;' unit took the
+    big function block and the big unit took the exact fragment
+    block — aligned [base_foo, base_ret], silently WRONG base hunks,
+    no None). The shortcut now demands SUBSTANTIAL sides (>=30
+    chars or both multiline) and no longer breaks — a later exact
+    match outranks it."""
+    from collections import namedtuple
+    from capybase.conflict_model import ConflictUnit, ConflictSide
+    from capybase.conflict_extractor import _match_blocks_to_units
+    Block = namedtuple("Block", ["ours", "theirs", "base"])
+    blocks = [
+        Block(ours="void foo() {\n    return 0;\n}", theirs="",
+              base="base_foo"),
+        Block(ours="return 0;", theirs="", base="base_ret"),
+    ]
+
+    def mk(uid, cur):
+        return ConflictUnit(
+            session_id="s", step_index=0, path="t.c", language="c",
+            conflict_type="content", unit_id=uid,
+            unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text=""),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
+            original_worktree_text="", marker_span=(0, 2))
+
+    units = [mk("u0", "return 0;"),
+             mk("u1", "void foo() {\n    return 0;\n}")]
+    res = _match_blocks_to_units(blocks, units, "base_foo\nbase_ret")
+    # the exact fragment match and the big block each land on their
+    # own unit
+    assert [b.base for b in res] == ["base_ret", "base_foo"]
+    # a substantial substring still shortcuts: the big block's text
+    # contained in an even bigger unit-side block aligns correctly
+    blocks2 = [Block(ours="void foo() {\n    return 0;\n}",
+                     theirs="", base="base_foo")]
+    units2 = [mk("u2", "void foo() {\n    return 0;\n}\n// tail line here")]
+    res2 = _match_blocks_to_units(blocks2, units2, "base_foo")
+    assert res2 is not None and res2[0].base == "base_foo"
