@@ -69,14 +69,22 @@ def _is_tuple_struct(header: str) -> bool:
     struct with trait bounds carrying parens (``struct H<F: Fn(i32) ->
     i32> {``) is NOT a tuple struct; the old raw scan saw Fn's parens
     and declined the union, forcing an LLM call for a deterministic
-    merge."""
+    merge.
+    RR20-74: the same parens live in trailing WHERE clauses (``struct
+    Worker<F> where F: Fn(Job) -> Result<()> {``) — angle stripping
+    can't touch them, so the where clause is cut from the head before
+    the paren scan. ``where`` is a reserved word in Rust: a bare
+    lowercase ``where`` can only be the clause keyword, never an
+    identifier in the head."""
     import re as _re
     stripped = _re.sub(r"<[^<>]*>", "", header)
     while "<" in stripped and ">" in stripped:
         stripped = _re.sub(r"<[^<>]*>", "", stripped)
     if "struct" not in stripped:
         return False
-    return "(" in stripped.split("struct", 1)[1].split("{", 1)[0]
+    head = stripped.split("struct", 1)[1].split("{", 1)[0]
+    head_no_where = _re.split(r"\bwhere\b", head, maxsplit=1)[0]
+    return "(" in head_no_where
 
 
 def _field_codec():

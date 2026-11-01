@@ -355,3 +355,39 @@ def test_rr18_42_mask_covers_block_comments_and_string_attributes():
         cand, [ob("    pub user_token: String,")],
         other_side_text=other3)
     assert r3.status == STATUS_APPLIED
+
+
+def test_rr20_74_where_clause_bounds_are_not_tuple_parens():
+    """RR20-74 (fails pre-fix): RR15-45 stripped angle-bracket trait
+    bounds, but the same Fn-parens live in trailing WHERE clauses
+    (``struct Worker<F> where F: Fn(Job) -> Result<()> {``) which
+    angle stripping can't touch — the classifier saw Fn's parens,
+    called the named-field struct a TUPLE struct, and the union
+    declined (probe pre-fix: NOT_APPLICABLE while the byte-identical
+    struct without the where clause APPLIED). ``where`` is reserved
+    in Rust, so cutting the head at \\bwhere\\b never eats a real
+    identifier."""
+    from capybase.named_field_union import _is_tuple_struct
+    # the classifier law
+    assert _is_tuple_struct(
+        "pub struct Worker<F> where F: Fn(Job) -> Result<()> {") is False
+    assert _is_tuple_struct(
+        "pub struct Wrapper<T> where T: (Send + Sync) {") is False
+    # true tuple structs stay tuple (parens in the HEAD, pre-where)
+    assert _is_tuple_struct("struct Point(f64, f64);") is True
+    assert _is_tuple_struct("struct Pair<A, B>(A, B);") is True
+    # the RR15-45 angle leg is untouched
+    assert _is_tuple_struct("struct H<F: Fn(i32) -> i32> {") is False
+
+    # the victim through the real entry
+    ob = BranchObligation(
+        line="pub timeout: Duration,", status="MISSING",
+        channel=classify_channel("pub timeout: Duration,"),
+        side="replayed", operation="added", exclusive=False)
+    header = "pub struct Service<H> where H: Fn(Request) -> Response {"
+    resolved = f"{header}\n    pub name: String,\n}}\n"
+    other = f"{header}\n    pub name: String,\n    pub timeout: Duration,\n}}\n"
+    r = propose_named_field_union(
+        resolved, [ob], other_side_text=other)
+    assert r.status == STATUS_APPLIED
+    assert "pub timeout: Duration," in r.text
