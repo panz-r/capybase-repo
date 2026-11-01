@@ -479,9 +479,16 @@ def baseline_cache_key(tree_oid: str, validator: str, command: str,
     """The draft's cache identity: target tree + validator config +
     command + relevant environment + toolchain fingerprint. A different
     toolchain (or relevant env) MUST miss the cache."""
+    # RR19-05: key and value are SEPARATE parts — the old
+    # 'f"{k}={v}"' collapsed the boundary ('CFLAGS=-DOPT=1' from
+    # both {'CFLAGS': '-DOPT=1'} and {'CFLAGS=-DOPT': '1'}) and
+    # differing environments shared a cache key (a false baseline
+    # hit, P24's MUST-miss broken). NUL never occurs in a real env
+    # name or value (execve semantics), so the \x00 framing is
+    # injective here.
     parts = [tree_oid, validator, command, toolchain or ""]
     for k in sorted((env or {}).items()):
-        parts.append(f"{k[0]}={k[1]}")
+        parts.extend((str(k[0]), str(k[1])))
     return hashlib.sha256("\x00".join(parts).encode()).hexdigest()
 
 

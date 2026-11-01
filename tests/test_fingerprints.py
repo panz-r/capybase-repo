@@ -323,3 +323,30 @@ def test_the_composite_form_errs_conservative():
     fab.observe(sloppy, claims=[c])
     assert fab.claim_state(c, current={"tree:abc": "real-tree-fp"}) \
         == ClaimState.UNKNOWN
+
+
+def test_rr19_05_env_boundary_shift_never_shares_a_cache_key():
+    """RR19-05 (fails pre-fix): the env rode as 'k=v' parts — a
+    shifted boundary collided ({'CFLAGS': '-DOPT=1'} and
+    {'CFLAGS=-DOPT': '1'} both appended 'CFLAGS=-DOPT=1') and
+    differing environments shared a baseline cache key (probe
+    pre-fix: equal digests), P24's 'a different relevant env MUST
+    miss' broken. Key and value are separate NUL-framed parts now."""
+    from capybase.causal_validation import (
+        baseline_cache_key as cv_key,
+    )
+    from capybase.fingerprints import baseline_cache_key as fp_key
+    a = fp_key("t", "v", "c", None, {"CFLAGS": "-DOPT=1"})
+    b = fp_key("t", "v", "c", None, {"CFLAGS=-DOPT": "1"})
+    assert a != b
+    # different env still misses; identical env still hits
+    assert fp_key("t", "v", "c", None, {"A": "1"}) != \
+        fp_key("t", "v", "c", None, {"A": "2"})
+    assert fp_key("t", "v", "c", None, {"A": "1"}) == \
+        fp_key("t", "v", "c", None, {"A": "1"})
+    # values containing '=' and NUL-adjacent shapes stay distinct
+    assert fp_key("t", "v", "c", None, {"O": "--x=1"}) != \
+        fp_key("t", "v", "c", None, {"O": "--x=2"})
+    # the two implementations stay byte-identical (P24's pin law)
+    assert cv_key("t", "v", "c", "tc", {"K": "V"}) == \
+        fp_key("t", "v", "c", "tc", {"K": "V"})
