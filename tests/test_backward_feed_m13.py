@@ -475,3 +475,36 @@ def test_rr18_24_edge_evidence_joins_the_identity():
         a.counterexample_id                # stable identity
     assert mk(["a", "b"]).finalize().counterexample_id == \
         mk(["b", "a"]).finalize().counterexample_id
+
+
+def test_rr19_47_a_clearing_stage_is_a_loud_dead_end_not_restored(tmp_path):
+    """RR19-47 REJECTED (no producer + mask disease): the report's
+    stage-4-clears-the-realization behavior exists in NO injected stage
+    (ExplicitReplayMode has no production constructor — the only stage
+    set is this suite's hand-built one, which sets on success; the
+    driver 'owns no policy'). The blueprint's restore-guard would
+    silently paper over a misbehaving injected stage (restoring the
+    pre-clear realization), hiding the bug the dead end exists to name.
+    This pin freezes the loud path: a stage that clears a valid
+    realization yields a dead end with the note — the stage bug is
+    OBSERVABLE at the exact commit it corrupts."""
+    from capybase.explicit_replay import ExplicitReplayMode
+
+    def stages():
+        return {
+            "patch_map_transport": lambda ctx: None,
+            "replay_planner": lambda ctx: None,
+            "deterministic_portfolio": lambda ctx: ctx.update(
+                {"realization": "valid:from-portfolio"}),
+            # the misbehaving stage: clobbers a valid realization
+            "repair_or_model": lambda ctx: ctx.update(
+                {"realization": ""}),
+        }
+
+    mode = ExplicitReplayMode(stages(), lambda r, c: r.startswith("valid:"))
+    plan = type("P", (), {"commits": [type("C", (), {"sha": "s1"})]})()
+    out = mode.replay_segment(plan, 0, 0)
+    assert len(out) == 1
+    assert not out[0].locally_valid
+    assert out[0].realization == ""
+    assert "dead end" in (out[0].note or "")
