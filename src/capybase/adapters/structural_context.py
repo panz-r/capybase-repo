@@ -104,18 +104,23 @@ def _render_import_surface(diff: StructuralDiff3Way) -> str:
         if a.kind != KIND_MODULE_STMT:
             continue
         ck = a.change_kind
+        # RR19-28: an anonymous import's placeholder name never reaches the
+        # prompt verbatim — "<import>" reads like broken template output; the
+        # label keeps the surface change visible without the leak.
+        label = (a.name if a.name and a.name != "<import>"
+                 else "unnamed import")
         if ck == _CHANGE_KIND_ADDED_LEFT:
-            cur_adds.append(a.name)
+            cur_adds.append(label)
         elif ck == _CHANGE_KIND_ADDED_RIGHT:
-            rep_adds.append(a.name)
+            rep_adds.append(label)
         elif ck == _CHANGE_KIND_ADDED_BOTH:
-            cur_adds.append(a.name)
-            rep_adds.append(a.name)
+            cur_adds.append(label)
+            rep_adds.append(label)
         elif ck == _CHANGE_KIND_ADDED_BOTH_CONFLICT:
             # Both sides added this import with divergent bodies — a conflict,
             # NOT a simple union. Surface it in both lists with a conflict note.
-            cur_adds.append(f"{a.name} (CONFLICT — divergent)")
-            rep_adds.append(f"{a.name} (CONFLICT — divergent)")
+            cur_adds.append(f"{label} (CONFLICT — divergent)")
+            rep_adds.append(f"{label} (CONFLICT — divergent)")
         elif ck in (_CHANGE_KIND_DELETED_LEFT,
                     _CHANGE_KIND_DELETED_LEFT_CLEAN):
             # RR-N-18: left IS current (the production call passes
@@ -126,25 +131,33 @@ def _render_import_surface(diff: StructuralDiff3Way) -> str:
             # matched no branch at all, fell through to the survivor
             # union below, and resurrected the deleted import as one the
             # merge MUST include.
-            cur_drops.append(a.name)
+            cur_drops.append(label)
         elif ck in (_CHANGE_KIND_DELETED_RIGHT,
                     _CHANGE_KIND_DELETED_RIGHT_CLEAN):
-            rep_drops.append(a.name)
+            rep_drops.append(label)
         elif ck == _CHANGE_KIND_DELETED_BOTH:
             pass  # removed by both — not a survivor
         elif ck == _CHANGE_KIND_RENAMED:
             # Bug #9b: a renamed import (rare — requires a content fingerprint on
-            # the import) is old-name-dropped + new-name-added. Surface it in
-            # both change lists so the LLM sees the rename, and remember ONLY the
+            # the import) is old-name-dropped + new-name-added. Surface it in the
+            # change lists so the LLM sees the rename, and remember ONLY the
             # NEW name as a survivor (the old name was renamed away).
+            # RR19-28: attribute the rename to the side(s) that MADE it —
+            # the one-sided rename (RR-N-74 built the shape: the other
+            # side kept the unit under the ORIGINAL name) used to be told
+            # to the model as BOTH branches renaming.
             new_name = (a.left.name if a.left else None) or (a.right.name if a.right else None)
             old_name = a.base.name if a.base else a.name
-            if new_name:
-                cur_adds.append(new_name)
-                rep_adds.append(new_name)
-            if old_name and old_name != new_name:
-                cur_drops.append(old_name)
-                rep_drops.append(old_name)
+            if new_name and new_name != "<import>":
+                if a.left is not None and a.left.name == new_name:
+                    cur_adds.append(new_name)
+                if a.right is not None and a.right.name == new_name:
+                    rep_adds.append(new_name)
+            if old_name and old_name != "<import>" and old_name != new_name:
+                if a.left is None or a.left.name != old_name:
+                    cur_drops.append(old_name)
+                if a.right is None or a.right.name != old_name:
+                    rep_drops.append(old_name)
             if new_name:
                 remember(new_name)
             continue  # already handled survivors above; skip the generic remember

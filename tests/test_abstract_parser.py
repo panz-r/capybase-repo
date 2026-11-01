@@ -5362,3 +5362,49 @@ def test_rr17_45_rust_lifetimes_extract_clean_and_python_quotes_blank():
     # and the registered residual itself: rust same-line lifetimes
     # pair (bounded, low-cost direction — frozen as the stance)
     assert _STRING_LIT_RE.sub("'_'", "f<'a, 'b>(x)") == "f<'_'b>(x)"
+
+
+def test_rr19_28_one_sided_rename_and_anonymous_import_labels():
+    """RR19-28 (fails pre-fix on both legs):
+    (1) the RENAMED branch appended the new/old names to BOTH branches'
+    lists — a one-sided rename (RR-N-74 built exactly this shape: left
+    renamed, right kept the unit under the original name) was told to
+    the model as BOTH branches renaming, inviting the model to discard
+    the keeper's original-symbol references. Attribution now rides side
+    presence; the agreed both-rename (pinned above) keeps both lists.
+    (2) the anonymous import placeholder leaked verbatim — an unnamed
+    side-effect import rendered 'Added by current: <import>' like
+    broken template output; it now carries the 'unnamed import' label
+    (survivors already filtered it at remember())."""
+    from capybase.adapters.structural_diff import (
+        AlignedUnit, _CHANGE_KIND_ADDED_LEFT, _CHANGE_KIND_RENAMED,
+    )
+    from capybase.adapters.abstract_parser import KIND_MODULE_STMT
+    from capybase.adapters.structural_context import _render_import_surface
+
+    class _U:
+        def __init__(self, kind, name, base=None, left=None,
+                     right=None, change_kind=None):
+            self.kind = kind
+            self.name = name
+            self.base = type("X", (), {"name": base})() if base else None
+            self.left = type("X", (), {"name": left})() if left else None
+            self.right = type("X", (), {"name": right})() if right else None
+            self.change_kind = change_kind
+
+    # one-sided rename: current renamed, replayed kept the original
+    one_sided = _U(KIND_MODULE_STMT, "old_path",
+                   base="old_path", left="new_path", right="old_path",
+                   change_kind=_CHANGE_KIND_RENAMED)
+    out = _render_import_surface(type("D", (), {"aligned": [one_sided]})())
+    assert "CURRENT adds new_path" in out, out
+    assert "REPLAYED adds" not in out, (
+        f"the keeper branch must not be told it renamed: {out}")
+    assert "CURRENT removes old_path" in out, out
+    assert "REPLAYED removes" not in out, out
+    # anonymous import add: the label, never the placeholder
+    anon = _U(KIND_MODULE_STMT, "<import>", left="<import>",
+              change_kind=_CHANGE_KIND_ADDED_LEFT)
+    out2 = _render_import_surface(type("D", (), {"aligned": [anon]})())
+    assert "<import>" not in out2, out2
+    assert "unnamed import" in out2, out2
