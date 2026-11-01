@@ -250,3 +250,39 @@ def test_the_alias_fixes_real_journals(tmp_path, monkeypatch):
                if r.get("outcome") == "solved"}
     assert solved2 == {"combination_search":
                        "unique_contribution"}
+
+
+def test_rr19_21_torn_journal_never_launders():
+    """RR19-21 leg 1 REJECTED (observation-false, and the blueprint is a
+    total regression): the report's failure states ('timeout', 'error',
+    'aborted') DO NOT EXIST in the final_result vocabulary — both
+    derivations (routing_dataset._final_result and fold_contributions)
+    map any journal with neither an escalated event nor session_completed
+    to 'unknown', and the consumer ALREADY launders unknown to
+    UNKNOWN-for-all ('a torn journal's counterfactual is also unknowable
+    — unknown, never laundered'). The blueprint's whitelist
+    ('accepted'/'resolved'/'merged') does not contain the REAL success
+    value 'completed' — adopting it would label every successful session
+    UNKNOWN. This pin freezes the timeout/crash class (the torn journal)
+    through the real fold."""
+    import json
+    from pathlib import Path
+    from capybase.contribution_labels import UNKNOWN, fold_contributions
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        # the report's timeout journal: attempts + an acceptance recorded,
+        # but the session DIED before session_completed (no terminal event)
+        events = [
+            {"event_type": "mechanism_attempt", "unit_id": "u1",
+             "payload": {"mechanism": "list_union", "outcome": "solved"}},
+            {"event_type": "candidate_accepted", "unit_id": "u1",
+             "payload": {"via": "list_union"}},
+        ]
+        (d / "journal.jsonl").write_text(
+            "\n".join(json.dumps(e) for e in events) + "\n",
+            encoding="utf-8")
+        out = fold_contributions([str(d)])
+        assert out["sessions"] == 1
+        assert out["rows"], "the torn journal still reports its rows"
+        assert all(r["contribution"] == UNKNOWN for r in out["rows"]), out
