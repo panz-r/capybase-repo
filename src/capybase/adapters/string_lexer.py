@@ -326,6 +326,31 @@ def _blank_strings_and_comments_scan(
             # Nested braces inside the interpolation (e.g. ``f"{d['x']}"`` or
             # ``f"{ {x:1} }"``) — track depth so the interpolation's own ``}``
             # doesn't end it prematurely.
+            if ch in ("'", '"'):
+                # RR21-26: a quote opens a NESTED string literal inside
+                # the interpolation expression — its content may carry
+                # braces ('}'), and the depth counter read one as the
+                # interpolation's terminator, closed the state early,
+                # and blanked the REST OF THE LINE as string content
+                # (the mask corrupted the source). Scan the nested
+                # literal to its own closer (backslash escapes
+                # honored), emitting verbatim: the delimiters bound
+                # what the brace counter may see.
+                quote_char = ch
+                out.append(ch)
+                i += 1
+                while i < n and src[i] != quote_char:
+                    if src[i] == "\\" and i + 1 < n:
+                        out.append(src[i])
+                        out.append(src[i + 1])
+                        i += 2
+                        continue
+                    out.append(src[i])
+                    i += 1
+                if i < n:
+                    out.append(src[i])
+                    i += 1
+                continue
             if ch == "{":
                 st.fstring_depth += 1
                 out.append(ch)

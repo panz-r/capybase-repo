@@ -608,3 +608,40 @@ def test_rr19_27_ast_byte_columns_convert_to_char_indices():
     assert _line_col_to_byte("a\nb\n", 1, 0) == 2
     # past-the-end falls through to len(text)
     assert _line_col_to_byte("a\n", 5, 0) == 2
+
+
+def test_rr21_26_nested_string_braces_do_not_end_interpolation():
+    """RR21-26 (fails pre-fix): inside a preserved f-string
+    interpolation, a NESTED string literal carrying a brace
+    (f"{data.get('}', '')}") ended the interpolation at the string's
+    own '}' — the depth counter hit zero, the state closed early,
+    and the REST OF THE LINE was blanked as string content (probe
+    pre-fix: 'msg = f_________{data.get(\\'}\\'____________' — the
+    source corrupted by its own mask). The nested literal is now
+    scanned to its own closer (escapes honored), emitted verbatim:
+    its delimiters bound what the brace counter may see."""
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    code = 'msg = f"Result: {data.get(\'}\', \'\')} end"\nassert len(msg) > 0\n'
+    masked = blank_strings_and_comments(
+        code, lang="python", preserve_fstring_interpolation=True)
+    # the interpolation code stays verbatim (braces countable)
+    assert "{data.get('}', '')}" in masked
+    # the literal segments around it blank, structure intact, and
+    # the FOLLOWING line survives untouched
+    assert masked.startswith("msg = f_________{data.get('}', '')}")
+    assert masked.endswith("_\nassert len(msg) > 0\n")
+    # control: no brace in the nested string (always worked)
+    ok = blank_strings_and_comments(
+        'msg = f"Result: {data.get(\'k\', \'\')} end"\n',
+        lang="python", preserve_fstring_interpolation=True)
+    assert "{data.get('k', '')}" in ok
+    # control: nested braces in interpolation (the depth law)
+    nested = blank_strings_and_comments(
+        'x = f"{ {\'a\': 1}[\'a\'] }"\n',
+        lang="python", preserve_fstring_interpolation=True)
+    assert "{ {'a': 1}['a'] }" in nested
+    # control: a non-f-string brace stays blanked
+    plain = blank_strings_and_comments(
+        'y = "plain string } here"\n', lang="python",
+        preserve_fstring_interpolation=True)
+    assert "}" not in plain
