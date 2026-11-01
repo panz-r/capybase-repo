@@ -371,3 +371,46 @@ def test_rr16_23_crlf_separators_keep_the_file_s_convention():
     ch3 = decompose_chunks("a1\r\n\r\n\r\na2\r\n", "r1\r\n")
     out3 = materialize(ch3, ["A1", "A2", "R1"], [])
     assert "\r\n\r\n\r\n" in out3 and "\r\n\n" not in out3
+
+
+def test_rr21_10_glue_lines_follow_the_files_crlf_convention():
+    """RR21-10 (fails pre-fix): RR16-23 taught the SEPARATORS the
+    chunk's CRLF convention, but glue lines arrive from parsed JSON
+    (model output / heuristics) — no carriage returns — and were
+    appended raw: every glue boundary injected bare-LF newlines into
+    a CRLF file (live-probed pre-fix: 3 bare LFs from a two-line
+    glue block), the mixed-ending file git's safecrlf exists to
+    reject. The glue now follows the file-wide convention the chunks
+    declare."""
+    from capybase.splice_selection import materialize
+    chunks = [
+        {"id": "a", "side": "current", "index": 0, "blanks_before": 0,
+         "lines": ["int a() {\r", "\treturn 1;\r", "}\r"]},
+        {"id": "b", "side": "current", "index": 1, "blanks_before": 1,
+         "lines": ["int b() {\r", "\treturn 2;\r", "}\r"]},
+    ]
+    glue = [{"after": "a",
+             "lines": ["// glue comment", "using System.Threading;"]}]
+    out = materialize(chunks, ["a", "b"], glue)
+    # every newline pairs with a carriage return
+    bare = [i for i, ch in enumerate(out)
+            if ch == "\n" and (i == 0 or out[i - 1] != "\r")]
+    assert bare == []
+    assert "// glue comment\r" in out
+    # start/end anchors ride the same law
+    out2 = materialize(
+        chunks, ["a", "b"],
+        [{"after": "start", "lines": ["// header"]},
+         {"after": "end", "lines": ["// footer", "// tail"]}])
+    bare2 = [i for i, ch in enumerate(out2)
+             if ch == "\n" and (i == 0 or out2[i - 1] != "\r")]
+    assert bare2 == []
+    # control: an LF file's glue stays bare (no \r injected)
+    lf_chunks = [
+        {"id": "a", "side": "current", "index": 0, "blanks_before": 0,
+         "lines": ["int a() {", "\treturn 1;", "}"]},
+    ]
+    out3 = materialize(lf_chunks, ["a"],
+                       [{"after": "end", "lines": ["// footer"]}])
+    assert "\r" not in out3
+    assert out3.endswith("// footer")

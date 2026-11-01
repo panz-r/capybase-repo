@@ -239,6 +239,19 @@ def materialize(
     out: list[str] = []
     emitted: list[dict[str, Any]] = []
 
+    # RR21-10: the FILE's line-ending convention, decided across the
+    # chunks — glue lines arrive from parsed JSON (model output or
+    # heuristics), which carries NO carriage returns, and appending
+    # them raw into a CRLF file mixed endings at every glue boundary
+    # (git's safecrlf then rejects the staged file).
+    is_crlf = any(bool(c.get("lines")) and c["lines"][-1].endswith("\r")
+                  for c in chunks)
+
+    def _format_glue_lines(lines: list[str]) -> list[str]:
+        if not is_crlf:
+            return lines
+        return [l if l.endswith("\r") else l + "\r" for l in lines]
+
     def _sep_piece(c: dict) -> str:
         # RR16-23: the separator honors the chunk's line-ending
         # convention — a CRLF chunk's blank lines carry the carriage
@@ -266,7 +279,7 @@ def materialize(
 
     for g in glue:
         if g["after"] == "start":
-            out.append("\n".join(g["lines"]))
+            out.append("\n".join(_format_glue_lines(g["lines"])))
     for cid in order:
         # RR-F-21: the block emits FIRST — glue anchored "after" <cid>
         # lands AFTER the block's content (the old order fired the
@@ -279,8 +292,8 @@ def materialize(
         # and_end_glue_bracket_the_order). Kept as frozen.
         for g in glue:
             if g["after"] == cid:
-                out.append("\n".join(g["lines"]))
+                out.append("\n".join(_format_glue_lines(g["lines"])))
     for g in glue:
         if g["after"] == "end":
-            out.append("\n".join(g["lines"]))
+            out.append("\n".join(_format_glue_lines(g["lines"])))
     return "\n".join(out)
