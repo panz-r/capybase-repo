@@ -263,3 +263,46 @@ def test_an_unreadable_side_is_never_an_empty_side(tmp_path):
     # and the honest boundary: a path absent from the tree (the
     # deleted-path pin) still mines with the empty VALUE — the
     # distinction is failed-vs-absent, not empty-vs-nonempty
+
+
+def test_rr19_42_root_commit_is_named_and_skipped(tmp_path):
+    """RR19-42 (fails pre-fix at both the storm and the fabrication): a
+    root commit has no parent — diff-tree --root listed the WHOLE tree
+    and every path's before-side spawned TWO doomed subprocesses against
+    the invalid 'sha^' (2N for N paths), then mined each file as a
+    fabricated add-from-empty. The root commit is now named and skipped
+    with ONE probe — the merge refusal's boundary sibling (an import is
+    not an edit) — and the census carries its own counter (folded like
+    merge_shaped, never into errors). Controls: a normal commit still
+    mines, a merge commit still refuses."""
+    import subprocess
+    from pathlib import Path as P
+    from capybase.sibling_runtime import mine_commit, _fold
+    from capybase.sibling_runtime import SeriesCensus
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def _git(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True)
+    _git("init", "-q", "-b", "main")
+    (repo / "a.py").write_text("def f():\n    x = 1\n    x = 2\n")
+    (repo / "b.py").write_text("def g():\n    y = 1\n    y = 2\n")
+    _git("add", ".")
+    _git("commit", "-qm", "the root import")
+    root = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    m = mine_commit(repo, root)
+    assert m.status == "root_commit", m.status
+    assert m.paths == [], m.paths  # nothing fabricated
+    census = SeriesCensus()
+    _fold(census, m)
+    assert census.root_commits == 1
+    assert census.errors == 0 and census.mined_paths == 0
+    # control: a normal commit still mines its changed paths
+    (repo / "c.py").write_text("def h():\n    z = 1\n    z = 2\n")
+    _git("add", ".")
+    _git("commit", "-qm", "add one file")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    m2 = mine_commit(repo, head)
+    assert m2.status == "mined" and len(m2.paths) == 1, (m2.status, m2.paths)

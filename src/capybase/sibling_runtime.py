@@ -60,6 +60,7 @@ from capybase.sibling_evidence import (
 C_MINED = "mined"
 C_MERGE_SHAPED = "merge_shaped"
 C_LISTING_FAILED = "listing_failed"
+C_ROOT_COMMIT = "root_commit"
 
 #: the path statuses (closed)
 P_MINED = "mined"
@@ -94,6 +95,7 @@ class SeriesCensus:
 
     commits: int = 0
     merge_shaped: int = 0
+    root_commits: int = 0
     errors: int = 0
     paths: int = 0
     mined_paths: int = 0
@@ -186,6 +188,21 @@ def mine_commit(repo, sha: str,
         m.status = C_MERGE_SHAPED
         m.note = "a merge commit's diff is not the topic's edit"
         return m
+    # RR19-42: a root commit (or a shallow boundary, which looks like
+    # one) has NO parent — diff-tree --root lists the WHOLE tree, and
+    # every path's before-side read spawned TWO doomed subprocesses
+    # against the invalid 'sha^' and then mined the file as a fabricated
+    # add-from-empty (2N processes for N paths). A root commit is an
+    # IMPORT, not an edit — the merge refusal's boundary sibling: named
+    # and skipped with ONE probe.
+    root_probe = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "-q", "--verify",
+         f"{sha}^"], capture_output=True, check=False,
+        env=plumbing_env())
+    if root_probe.returncode != 0:
+        m.status = C_ROOT_COMMIT
+        m.note = "a root commit has no parent to diff against"
+        return m
     status, paths = _changed_paths(repo, sha)
     m.status = status
     if status != C_MINED:
@@ -219,6 +236,9 @@ def _fold(census: SeriesCensus, m: CommitMining) -> None:
     census.commits += 1
     if m.status == C_MERGE_SHAPED:
         census.merge_shaped += 1
+        return
+    if m.status == C_ROOT_COMMIT:
+        census.root_commits += 1
         return
     if m.status != C_MINED:
         census.errors += 1
