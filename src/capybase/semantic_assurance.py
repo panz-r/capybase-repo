@@ -122,7 +122,12 @@ def _classify(vector: BehaviorVector) -> ResultKind:
     if vector.exit_code == -2:
         return ResultKind.UNKNOWN
     if vector.exit_code != 0:
-        if _EXCEPTION_RE.search(vector.stderr):
+        # RR20-49: tracebacks ride EITHER stream — pytest/unittest
+        # print failure tracebacks to STDOUT by default; a
+        # stderr-only search normalized both to bare exit_status and
+        # a KeyError->ValueError fix read as no behavioral change.
+        if _EXCEPTION_RE.search(vector.stderr) \
+                or _EXCEPTION_RE.search(vector.stdout):
             return ResultKind.EXCEPTION
         return ResultKind.EXIT_STATUS
     if vector.stdout:
@@ -298,7 +303,8 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
     except OSError as exc:
         vector = BehaviorVector(exit_code=-2, stderr=str(exc)[:400])
     kind = _classify(vector)
-    m = _EXCEPTION_RE.search(vector.stderr)
+    m = (_EXCEPTION_RE.search(vector.stderr)
+         or _EXCEPTION_RE.search(vector.stdout))
     if kind is ResultKind.EXCEPTION and m:
         vector = BehaviorVector(
             exit_code=vector.exit_code, stdout=vector.stdout,

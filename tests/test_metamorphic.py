@@ -317,3 +317,31 @@ def test_rr19_10_relation_identity_is_framed_and_cwd_scoped():
     assert MetamorphicRelation(
         primary=("pytest",), followup=("pytest", "-k", "x"),
         cwd_rel="tests/unit").relation_id == c.relation_id
+
+
+def test_rr20_49_stdout_tracebacks_classify_as_exceptions():
+    """RR20-49 (fails pre-fix: pytest/unittest print failure
+    tracebacks to STDOUT; the stderr-only search normalized both to
+    bare exit_status and a KeyError->ValueError fix read as no
+    behavioral change — the false-equivalence blindspot): the
+    exception regex reads BOTH streams at both sites."""
+    from capybase.semantic_assurance import (
+        BehaviorVector, ResultKind, _classify)
+
+    v = BehaviorVector(exit_code=1, stdout="",
+                       stderr="Traceback (most recent call last):\n"
+                              "KeyError: 'timeout'\n")
+    assert _classify(v) is ResultKind.EXCEPTION        # stderr leg
+    # python/unittest tracebacks end with a BARE exception line on
+    # stdout (the regex is line-anchored; pytest's 'E   ' prefix
+    # never matched on EITHER stream — unchanged)
+    v2 = BehaviorVector(exit_code=1,
+                        stdout="Traceback (most recent call last):\n"
+                               "  File \"t.py\", line 3, in <module>\n"
+                               "AssertionError: Expected 200, got 404\n",
+                        stderr="")
+    assert _classify(v2) is ResultKind.EXCEPTION       # pre-fix: EXIT_STATUS
+    # no traceback anywhere stays a bare exit status
+    v3 = BehaviorVector(exit_code=1, stdout="panic-like noise",
+                        stderr="")
+    assert _classify(v3) is ResultKind.EXIT_STATUS
