@@ -100,14 +100,36 @@ class RepairApplication:
     rewrites: tuple[tuple[str, str], ...] = ()
 
 
-def _string_spans(ln: str) -> list[tuple[int, int]]:
+def _string_spans(ln: str, *, rust: bool = False) -> list[tuple[int, int]]:
     """Spans of ``ln`` inside string literals (quote-aware, escapes
     honored; an unterminated quote masks to end-of-line — the
-    conservative direction, it only declines a rewrite)."""
+    conservative direction, it only declines a rewrite).
+
+    RR20-07: with ``rust``, a LIFETIME quote (``'a`` / ``'static``)
+    is code, not a string opener — the lexical rule mirrors the
+    string_lexer's Family-A lifetime guard (an identifier char
+    follows, no closing quote after one char, no identifier char
+    precedes). The old scan paired lifetime quotes with each other
+    and the last one masked to end-of-line, hiding every identifier
+    after it from the renamer. ``rust=False`` (the default) keeps
+    today's behavior for every other language — python's multi-char
+    single-quoted strings stay masked."""
     spans: list[tuple[int, int]] = []
     i, n = 0, len(ln)
     while i < n:
         ch = ln[i]
+        if ch == "'" and rust:
+            nxt1 = ln[i + 1] if i + 1 < n else ""
+            nxt2 = ln[i + 2] if i + 2 < n else ""
+            prev = ln[i - 1] if i > 0 else ""
+            if ((nxt1.isalpha() or nxt1 == "_") and nxt2 != "'"
+                    and not (prev.isalnum() or prev == "_")):
+                # Rust lifetime — code, not a string. Skip the quote
+                # only; the identifier chars scan as code.
+                i += 1
+                continue
+            # a char literal ('X' / '\\n') or an unterminated quote
+            # falls through to the ordinary scan below.
         if ch in ('"', "'"):
             j = i + 1
             while j < n:
@@ -125,7 +147,8 @@ def _string_spans(ln: str) -> list[tuple[int, int]]:
 
 
 def _rewrite_identifier(text: str, old: str, new: str,
-                        target_lines: "set[int] | None" = None):
+                        target_lines: "set[int] | None" = None,
+                        language: str | None = None):
     """Whole-word replace; returns (new_text, changed 1-based lines).
     Substring occurrences inside longer identifiers are NOT touched.
     RR14-15: comment-LED lines are never rewritten, occurrences
@@ -145,7 +168,7 @@ def _rewrite_identifier(text: str, old: str, new: str,
         if rx.search(ln) and not stripped.startswith(
                 ("#", "//", "/*", "*", "<!--")):
             # substitute only OUTSIDE string literals
-            masked = _string_spans(ln)
+            masked = _string_spans(ln, rust=(language == "rust"))
             segs: list[str] = []
             pos = 0
             hit = False
@@ -426,7 +449,8 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                 new_text, changed = _rewrite_identifier(
                     text, sym_old, sym,
                     target_lines=(lines_by_path.get(cf.path, set())
-                                  if app is not None else None))
+                                  if app is not None else None),
+                    language=language_for(cf.path))
                 if changed:
                     capps.append(RepairApplication(
                         file=cf.path, new_text=new_text,

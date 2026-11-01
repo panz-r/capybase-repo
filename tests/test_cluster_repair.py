@@ -792,3 +792,35 @@ def test_rr14_15_review_caller_default_is_empty_set():
         "the applicability lookup must default to an EMPTY set"
     assert not re.search(r"lines_by_path\.get\(cf\.path\)\s*\n", src), \
         "a bare .get(cf.path) reintroduces the whole-file default"
+
+
+def test_rr20_07_lifetime_quotes_do_not_mask_the_renamer():
+    """RR20-07 (fails pre-fix: changed == []): Rust lifetime quotes
+    paired with each other in the string scanner and the LAST one
+    masked to end-of-line — every identifier after it (OldBuffer) was
+    invisible to the rename repair. Lifetimes are code: the scan
+    mirrors string_lexer's Family-A lifetime guard."""
+    from capybase.cluster_repair import _rewrite_identifier, _string_spans
+    ln = "fn parse<'a>(data: &'a [u8], buf: &'a mut OldBuffer) -> usize {"
+    # the spans contain no lifetime-pair masking to EOL
+    assert all(e < len(ln) - 1 for s, e in _string_spans(ln, rust=True))
+    out, changed = _rewrite_identifier(ln + "\n", "OldBuffer", "NewBuffer",
+                                      language="rust")
+    assert "NewBuffer" in out and changed == [1]   # pre-fix: unchanged []
+
+
+def test_rr20_07_char_literals_and_other_languages_unchanged():
+    """Controls: a real char literal ('X') still masks in rust, python
+    single-quoted strings (multi-char AND single) stay masked, and the
+    default language keeps today's behavior (python's 'x' pair also
+    masks without the rust flag)."""
+    from capybase.cluster_repair import _rewrite_identifier
+    out, ch = _rewrite_identifier("let c = 'a';\nlet d = 'b';\n", "a", "z",
+                                  language="rust")
+    assert out == "let c = 'a';\nlet d = 'b';\n" and ch == []
+    out2, ch2 = _rewrite_identifier("x = 'hello OldBuffer world'\n",
+                                    "OldBuffer", "NewBuffer",
+                                    language="python")
+    assert "OldBuffer" in out2 and ch2 == []
+    out3, ch3 = _rewrite_identifier("s = 'OldBuffer'\n", "OldBuffer", "N")
+    assert "OldBuffer" in out3 and ch3 == []  # default lang: masked as today
