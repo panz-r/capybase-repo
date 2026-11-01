@@ -440,3 +440,35 @@ def test_rr21_15_comma_lands_on_the_field_not_the_comment():
         [ob], other_side_text=other)
     assert r4.text == ("struct Config {\n    timeout_ms: u64,\n"
                        "    // note\n    retries: u32,\n}\n")
+
+
+def test_rr22_18_struct_field_splice_keeps_the_files_eol():
+    """RR22-18 (fails pre-fix): both return paths of the struct field
+    codec hardcoded bare '\\n' — on a CRLF file (Windows-native repos,
+    eol=crlf gitattributes) the spliced comma and field seeded MIXED
+    line endings (git whitespace rejections, patch-application
+    failures). The splice now uses the file's own eol; LF files are
+    byte-identical to before."""
+    from capybase.named_field_union import _field_codec
+    codec = _field_codec()
+    # the CRLF victim: comma-path splice stays uniformly CRLF
+    text = "pub struct Config {\r\n    pub timeout: u64\r\n}\r\n"
+    ctx = ("pub struct Config {\r\n    pub timeout: u64\r\n"
+           "    pub retries: u32\r\n}\r\n")
+    start, end, repl = codec.try_edit(text, "    pub retries: u32,", ctx)
+    out = text[:start] + repl + text[end:]
+    assert out == ("pub struct Config {\r\n"
+                   "    pub timeout: u64,\r\n"
+                   "    pub retries: u32,\r\n"
+                   "}\r\n")
+    assert "\n" not in out.replace("\r\n", "")  # no bare LF anywhere
+    # the LF control: byte-identical to the historical splice
+    text2 = "pub struct Config {\n    pub timeout: u64\n}\n"
+    ctx2 = ("pub struct Config {\n    pub timeout: u64\n"
+            "    pub retries: u32\n}\n")
+    s2, e2, r2 = codec.try_edit(text2, "    pub retries: u32,", ctx2)
+    out2 = text2[:s2] + r2 + text2[e2:]
+    assert out2 == ("pub struct Config {\n"
+                    "    pub timeout: u64,\n"
+                    "    pub retries: u32,\n"
+                    "}\n")

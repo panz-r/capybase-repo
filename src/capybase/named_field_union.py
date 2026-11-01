@@ -256,6 +256,10 @@ def _field_codec():
             # Insert before the closing brace (keepends offsets are
             # the exact string positions).
             cand_lines = text.splitlines(keepends=True)
+            # RR22-18: splice with the file's OWN eol — hardcoded "\n"
+            # seeded bare LFs into CRLF files (mixed endings, git
+            # whitespace rejections).
+            eol = "\r\n" if "\r\n" in text else "\n"
             pos = min(sum(len(l) for l in cand_lines[:close_line]),
                       len(text))
             # RR16-21: Rust's trailing comma on the LAST field is
@@ -293,9 +297,9 @@ def _field_codec():
                         start = min(sum(len(l) for l in cand_lines[:prev]),
                                     len(text))
                         return (start, pos,
-                                body + ",\n" + trailing
-                                + field_text + "\n")
-            return (pos, pos, field_text + "\n")
+                                body + "," + eol + trailing
+                                + field_text + eol)
+            return (pos, pos, field_text + eol)
 
         def local_validity(self, text):
             return True
