@@ -308,3 +308,47 @@ def test_rr15_29_null_witness_entries_are_empty_views():
     src = inspect.getsource(counterexample_from)
     assert 'witness.get("result_kinds") or {}' in src
     assert 'witness.get("normalized") or {}' in src
+
+
+def test_rr19_09_self_comparisons_are_cache_hits_not_budget_burn():
+    """RR19-09 DISPOSITIONED OBSERVATION-FALSE ON BOTH LEGS (probe
+    evidence, no source change). LEG 1: _simplifications yields
+    the current value for already-minimal scalars (0 -> (0, 1)
+    tests 0) — but the rebuild for an UNCHANGED value equals the
+    CURRENT input, which the oracle has ALWAYS just cached (the
+    baseline caches the original; every accepted reduction caches
+    the new current): the report's exact defaults-heavy shape
+    records cache_hits=3 and ZERO predicate calls burned on the
+    self-tests — the budget-burn claim missed the cache. LEG 2:
+    complements-only IS classic Zeller ddmin (the module's own
+    docstring says 'Classic delta debugging'); chunk-self testing
+    is the ISOLATION variant — a speed heuristic, not a defect."""
+    from capybase.minimize import _Oracle, _simplifications, \
+        minimize_input
+
+    calls = {"n": 0}
+
+    def pred(w):
+        calls["n"] += 1
+        return (isinstance(w, dict)
+                and w.get("timeout") == 0
+                and w.get("flag") is False
+                and w.get("tag") == ""
+                and w.get("real") == 7)
+
+    out, rep = minimize_input(
+        {"timeout": 0, "flag": False, "tag": "", "real": 7},
+        pred, max_calls=96)
+    # the three self-comparisons (0, False, "") are cache hits —
+    # the budget never paid for them
+    assert rep.cache_hits == 3
+    assert rep.predicate_calls == calls["n"]
+    assert not rep.budget_exhausted
+    assert out == {"timeout": 0, "flag": False, "tag": "",
+                   "real": 7}
+    # the oracle-level law, byte-explicit
+    o = _Oracle(lambda w: True, 5)
+    o.verify({"a": 0})
+    o.verify({"a": 0})
+    assert (o.calls, o.cache_hits) == (1, 1)
+    assert _simplifications(0) == (0, 1)   # the documented ladder
