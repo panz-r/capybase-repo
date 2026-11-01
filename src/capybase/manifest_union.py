@@ -41,8 +41,10 @@ from capybase.brace_utils import brackets_balanced
 #: Matches a TOML key = [...] array assignment, capturing the key and the
 #: bracket-internal content. Handles both single-line and the key prefix of
 #: multi-line arrays (we only handle single-line arrays in v1).
+# RR20-22: keys may be QUOTED ("tokio-util" = [...] / 'x' = [...]) —
+# quote-optional around the key group, unquoted shapes byte-identical.
 _TOML_ARRAY_RE = re.compile(
-    r"^(\s*)([\w.-]+)\s*=\s*\[([^\]]*)\]\s*(#.*)?$"
+    r"^(\s*)[\"']?([\w.-]+)[\"']?\s*=\s*\[([^\]]*)\]\s*(#.*)?$"
 )
 
 #: Matches a TOML inline table assignment: key = { ... features = [...] ... }
@@ -164,7 +166,8 @@ def _manifest_codec():
                 for raw_line in text.splitlines(keepends=True):
                     line = raw_line.rstrip("\r\n")
                     m_old = _re.match(
-                        rf"^\s*{_re.escape(item_key)}\s*=\s*\[(.*)\]\s*$",
+                        rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
+                        rf"\s*=\s*\[(.*)\]\s*$",
                         line)
                     if m_old:
                         return _parse_toml_array_items(m_old.group(1))
@@ -214,7 +217,16 @@ def _manifest_codec():
             # lost the edit when no prefix crate existed. The escaped
             # interpolations below are load-bearing now that the key
             # can carry '.' (a raw dot is a regex wildcard).
-            m = _re.match(r"\s*([\w.-]+)", item.strip())
+            # RR20-22: TOML keys may be QUOTED ("tokio-util" = ... /
+            # 'my-crate' = ...) — the word-char matcher refused the
+            # opening quote and the key read as "" (the deterministic
+            # union declined and a trivial feature splice escalated).
+            s = item.strip()
+            if s.startswith(('"', "'")):
+                q = s[0]
+                end = s.find(q, 1)
+                return s[1:end] if end != -1 else ""
+            m = _re.match(r"\s*([\w.-]+)", s)
             return m.group(1) if m else ""
 
         @staticmethod
@@ -241,7 +253,11 @@ def _manifest_codec():
             sit under the SAME header. No context / no derivable
             header / no match under it → the first occurrence
             (single-table files, backward compat)."""
-            pat = (rf"(?m)^\s*{_re.escape(item_key)}\s*=\s*\{{"
+            # RR20-22: the key may appear QUOTED in the text
+            # ("serde_json" = {...}) — quote-optional on both sides of
+            # the escaped key, unquoted shapes byte-identical.
+            pat = (rf"(?m)^\s*[\"']?{_re.escape(item_key)}[\"']?"
+                   rf"\s*=\s*\{{"
                    rf"[^}}]*?features\s*=\s*\[([^\]]*)\]")
             matches = list(_re.finditer(pat, text))
             if not matches:
@@ -284,8 +300,8 @@ def _manifest_codec():
                 # values carry the addition's), the features leg's own rule.
                 occs = []
                 off = 0
-                arr_rx = (rf"^\s*{_re.escape(item_key)}\s*=\s*"
-                          rf"\[(.*)\]\s*$")
+                arr_rx = (rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
+                          rf"\s*=\s*\[(.*)\]\s*$")
                 for raw_line in text.splitlines(keepends=True):
                     line = raw_line.rstrip("\r\n")
                     m_old = _re.match(arr_rx, line)

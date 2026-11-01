@@ -333,3 +333,34 @@ def test_rr18_49_review_array_form_scoped_to_the_source_table():
     d = lines[lines.index("[target.'cfg(unix)'.dev]") + 1]
     assert '"-g"' in b and "-Zx" not in b     # production untouched
     assert '"-O0"' in d and '"-Zx"' in d
+
+
+def test_rr20_22_quoted_toml_keys_union():
+    """RR20-22 (fails pre-fix: _item_key returned '' on any quoted key
+    and the deterministic union declined, escalating a trivial feature
+    splice): TOML legally quotes keys ('serde_json' = ...); the key
+    extraction unquotes and BOTH lookup regexes tolerate the quotes in
+    the matched text."""
+    from capybase.manifest_union import _manifest_codec
+
+    codec = _manifest_codec()
+    base = (
+        '[dependencies]\n'
+        '"serde_json" = { version = "1.0", features = ["preserve_order"] }\n'
+    )
+    # the replayed side's addition: the same quoted crate gains a feature
+    addition = '"serde_json" = { version = "1.0", features = ["preserve_order", "arbitrary_precision"] }\n'
+    out = codec.try_edit(base, addition, context=base)
+    assert out is not None
+    # the wrapped codec returns the edit triple (off, end, replacement)
+    assert "arbitrary_precision" in out[2]
+    # single-quoted keys and the bare array form too
+    base2 = "[dependencies]\n'tokio-x' = [\"rt\"]\n"
+    add2 = "'tokio-x' = [\"rt\", \"macros\"]\n"
+    out2 = codec.try_edit(base2, add2, context=base2)
+    assert out2 is not None and "macros" in out2[2]
+    # unquoted shapes unchanged (control)
+    base3 = "[dependencies]\nplain = [\"rt\"]\n"
+    out3 = codec.try_edit(base3, "plain = [\"rt\", \"macros\"]\n",
+                          context=base3)
+    assert out3 is not None and "macros" in out3[2]
