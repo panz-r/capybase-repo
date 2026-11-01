@@ -299,3 +299,38 @@ def test_rr16_43_phantom_trailing_line_no_longer_fits_any_span():
                 EntityRegion("", "foo.py", (9, 10)))
     assert verify_lineage(entry3, original_texts=texts,
                           current_texts=texts) == []
+
+
+def test_rr20_78_inverted_span_declines_instead_of_promoting():
+    """RR20-78 (fails pre-fix): the fit check tested both boundaries
+    but never ORDER — an inverted span (start > end, e.g. (20, 10) on
+    a 100-line file) satisfied span[1] <= len and span[0] >= 1, and a
+    region-only entry (entity "" — no bracket claim to falsify) was
+    PROMOTED with last_verified_tree set while every downstream
+    slice lines[span[0]-1:span[1]] came back silently EMPTY
+    (live-probed pre-fix). from_dict already rejects the shape at
+    load; the judge now distrusts its in-memory inputs the same way."""
+    from capybase.series_lineage import (
+        EntityRegion, SeriesLineage, verify_series_lineage)
+    texts = {"a.py": "\n".join(f"line{i}" for i in range(1, 101))}
+    entry = SeriesLineage(
+        series_id="s1",
+        original=EntityRegion(entity="", path="a.py", span=(20, 10)),
+        current=EntityRegion(entity="", path="a.py", span=(45, 12)))
+    verified, stale = verify_series_lineage(
+        [entry], tree="T2", original_texts=texts, current_texts=texts)
+    assert verified == []
+    assert len(stale) == 1
+    # both sides' drift reasons, joined per the stale-report contract
+    assert "original: span (20, 10) no longer fits" in stale[0][1]
+    assert "current: span (45, 12) no longer fits" in stale[0][1]
+    # controls: the degenerate-but-ordered spans still verify — a
+    # single line (5, 5) and a legal multi-line span
+    ok = SeriesLineage(
+        series_id="s2",
+        original=EntityRegion(entity="", path="a.py", span=(5, 5)),
+        current=EntityRegion(entity="", path="a.py", span=(10, 20)))
+    verified2, _ = verify_series_lineage(
+        [ok], tree="T2", original_texts=texts, current_texts=texts)
+    assert len(verified2) == 1
+    assert verified2[0].last_verified_tree == "T2"

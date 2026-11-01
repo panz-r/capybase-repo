@@ -226,7 +226,15 @@ def verify_lineage(entry: SeriesLineage, *, original_texts,
                            f"{side} texts — cannot verify")
             continue
         lines = _lines(texts[region.path])
-        if region.span[1] > len(lines) or region.span[0] < 1:
+        # RR20-78: order is part of fit — an inverted span (start >
+        # end, e.g. (20, 10)) satifies both boundary tests and, on a
+        # region-only entry (entity "" — no bracket claim to
+        # falsify), sailed through as "verified" while every
+        # downstream slice lines[span[0]-1:span[1]] came back EMPTY.
+        # from_dict already rejects the shape at load; the judge
+        # must distrust its in-memory inputs the same way.
+        if (region.span[1] > len(lines) or region.span[0] < 1
+                or region.span[0] > region.span[1]):
             reasons.append(f"{side}: span {region.span} no longer "
                            f"fits {region.path} "
                            f"({len(lines)} lines) — the region "
