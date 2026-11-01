@@ -600,9 +600,12 @@ def _dbsf_scores(
     a near-zero cosine) no longer skews the whole fusion the way min-max would.
     Returns content-key -> normalized score.
 
-    Degenerate cases (matching the prior min-max contract): MAD=0 (all scores
-    equal, or a step-function's tied values) → every result gets the same neutral
-    weight (1.0); empty input → {}.
+    Degenerate cases: MAD=0 (all scores equal, or a step-function's tied
+    values) → every result gets the scale's NEUTRAL midpoint (0.5 — the
+    z=0 point where score == median; RR20-24: the old 1.0, inherited
+    from the min-max contract, read as z=+3 MAXIMUM confidence and let
+    an uninformative retriever — BM25 with zero keyword matches —
+    dominate the hybrid fusion); empty input → {}.
     """
     if not ranked:
         return {}
@@ -610,8 +613,9 @@ def _dbsf_scores(
     med = _median(vals)
     scale = _mad(vals)
     if scale <= 0:
-        # No robust spread — neutral weight, same as the all-equal min-max case.
-        return {_example_key(ex): 1.0 for _, ex in ranked}
+        # No robust spread — the neutral midpoint, matching z=0 where
+        # score == median, never max confidence.
+        return {_example_key(ex): 0.5 for _, ex in ranked}
     out: dict[tuple[str, ...], float] = {}
     for s, ex in ranked:
         z = (s - med) / scale

@@ -197,8 +197,11 @@ def test_dbsf_robust_to_a_single_extreme_score(tmp_path):
 
 
 def test_dbsf_equal_scores_get_neutral_weight(tmp_path):
-    """MAD=0 (all scores equal) → every result gets the same neutral weight, not
-    a division-by-zero (the documented degeneracy path)."""
+    """MAD=0 (all scores equal) → every result gets the same neutral weight,
+    not a division-by-zero (the documented degeneracy path). RR20-24 EVOLVED:
+    the neutral is the scale's z=0 MIDPOINT (0.5) — the old 1.0, inherited
+    from the min-max contract, read as z=+3 maximum confidence and let an
+    uninformative retriever dominate the hybrid fusion."""
     from capybase.memory.retriever import _dbsf_scores, _example_key
     from capybase.conflict_model import HistoricalExample
 
@@ -207,7 +210,7 @@ def test_dbsf_equal_scores_get_neutral_weight(tmp_path):
 
     ranked = [(5.0, _ex("a")), (5.0, _ex("b")), (5.0, _ex("c"))]
     norm = _dbsf_scores(ranked)
-    assert all(v == 1.0 for v in norm.values())
+    assert all(v == 0.5 for v in norm.values())
 
 
 def test_unknown_fusion_falls_back_to_rrf(tmp_path):
