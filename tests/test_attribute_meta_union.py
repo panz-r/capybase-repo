@@ -468,3 +468,40 @@ def test_rr20_48_multiline_derive_blocks_union():
                          status="MISSING", side="replayed",
                          operation="added")])
     assert r2.text is not None and "Clone" in r2.text
+
+
+def test_rr21_37_multiline_blocks_keep_their_closer():
+    """RR21-37 (fails pre-fix at an APPLIED corruption): RR20-48's
+    multiline derive handling INSERTS trait lines before the ')]'
+    closer — but try_edit located the change with zip(before,
+    edited), a single-line replacement: the first differing line
+    (the closer) was swapped for the first inserted trait and the
+    block's remainder DROPPED (probe pre-fix: APPLIED with the ')'
+    closer GONE — 'Serialize,' where ')]' belonged, syntax
+    corruption shipped as a successful union). The edit span now
+    covers the full changed region (difflib opcodes, bounding
+    range). The blueprint's traversal-extension leg was REJECTED:
+    RR20-48's opener-shape sites already anchor multiline blocks,
+    and the proposed ','/')]'-suffix walk would climb into foreign
+    code lines."""
+    cand = ("#[derive(\n"
+            "    Debug,\n"
+            "    Clone,\n"
+            ")]\n"
+            "struct ServerConfig {\n"
+            "    port: u16,\n"
+            "}\n")
+    r = propose_attribute_meta_union(cand, [_ob("#[derive(Serialize)]")])
+    assert r.status == STATUS_APPLIED
+    assert r.text == ("#[derive(\n"
+                      "    Debug,\n"
+                      "    Clone,\n"
+                      "    Serialize,\n"
+                      ")]\n"
+                      "struct ServerConfig {\n"
+                      "    port: u16,\n"
+                      "}\n")
+    # the single-line shape is byte-identical to before
+    cand2 = "#[derive(Debug, Clone)]\nstruct S { x: u32 }\n"
+    r2 = propose_attribute_meta_union(cand2, [_ob("#[derive(Serialize)]")])
+    assert r2.text == "#[derive(Debug, Clone, Serialize)]\nstruct S { x: u32 }\n"

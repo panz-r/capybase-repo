@@ -119,12 +119,30 @@ def _attribute_codec():
                 lines, item, self.risk_flags, context or "")
             if edited is None:
                 return None
-            # Locate the changed line (exactly one is rewritten in place).
-            for i, (b, a) in enumerate(zip(before, edited)):
-                if b != a:
-                    start = sum(len(l) for l in before[:i])
-                    return (start, start + len(b), a)
-            return None
+            # RR21-37: the union may CHANGE LENGTH — RR20-48's
+            # multiline derive block INSERTS trait lines before the
+            # closer, and the old zip(before, edited) single-line
+            # replacement returned the FIRST differing line only:
+            # the closer line was swapped for the first inserted
+            # trait and the block's remainder DROPPED (a rustfmt
+            # derive block lost its ')]' — corruption APPLIED as a
+            # successful union). The edit span now covers the full
+            # changed region.
+            import difflib
+            matcher = difflib.SequenceMatcher(
+                None, before, edited, autojunk=False)
+            opcodes = [op for op in matcher.get_opcodes()
+                       if op[0] != "equal"]
+            if not opcodes:
+                return None
+            b_start_idx = opcodes[0][1]
+            b_end_idx = opcodes[-1][2]
+            a_start_idx = opcodes[0][3]
+            a_end_idx = opcodes[-1][4]
+            start_char = sum(len(l) for l in before[:b_start_idx])
+            end_char = sum(len(l) for l in before[:b_end_idx])
+            replacement_text = "".join(edited[a_start_idx:a_end_idx])
+            return (start_char, end_char, replacement_text)
 
         def local_validity(self, text):
             return True
