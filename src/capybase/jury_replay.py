@@ -682,7 +682,13 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
     the executable tokens; a real code change would not — and the comment pass
     forbids that by construction via ApplyError).
     """
-    for case_dir in flights_dir.iterdir():
+    # RR19-67: absent flights dir = nothing to verify, no violation —
+    # the sibling counter (_count_verbatim_preserved) already globs to
+    # zero gracefully; iterdir raised FileNotFoundError and killed the
+    # whole replay report for a corpus with no comment flights.
+    if not flights_dir.is_dir():
+        return True
+    for case_dir in sorted(flights_dir.iterdir()):
         if not case_dir.is_dir():
             continue
         for session_dir in case_dir.iterdir():
@@ -691,22 +697,31 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
             after_dir = ca / "candidate_after"
             if not before_dir.is_dir() or not after_dir.is_dir():
                 continue
-            before_files = sorted(before_dir.glob("*.txt"))
-            after_files = sorted(after_dir.glob("*.txt"))
-            if not before_files or not after_files:
-                continue
-            # Compare the canonical (first/last) before vs after by executable
-            # token stream. The hashes in the filenames differ when text
-            # differs, but the executable-token stream MUST be identical.
-            # Detect the language from the buffer so the correct lexer is used
-            # (a Rust buffer tokenized as Python produces false mismatches).
-            try:
-                before_text = before_files[-1].read_text("utf-8")
-                after_text = after_files[-1].read_text("utf-8")
-                lang = _detect_lang(before_text, case_dir.name)
-                before = _executable_tokens(before_text, lang)
-                after = _executable_tokens(after_text, lang)
-            except Exception:  # noqa: BLE001 — advisory
+            # RR19-67: the artifacts are CONTENT-HASH-named (journal's
+            # store hashes the text), so a before/after pair whose
+            # comments differ has DIFFERENT filenames — name matching
+            # pairs nothing (the very case under test), and the old
+            # lexicographical tail comparison paired two RANDOM hashes
+            # (z_main vs b_impl — unrelated files, false FAILs). The
+            # invariant is pairing-free: the MULTISET of executable-
+            # token streams is preserved across the pass (a comment-only
+            # change keeps every before stream exactly once among the
+            # after streams; an executable change or an added/removed
+            # buffer breaks it).
+            def _token_streams(d: Path):
+                streams = []
+                for f in d.glob("*.txt"):
+                    try:
+                        text = f.read_text("utf-8")
+                        lang = _detect_lang(text, case_dir.name)
+                        streams.append(
+                            tuple(_executable_tokens(text, lang)))
+                    except Exception:  # noqa: BLE001 — advisory
+                        continue
+                return sorted(streams)
+            before = _token_streams(before_dir)
+            after = _token_streams(after_dir)
+            if not before or not after:
                 continue
             if before != after:
                 return False

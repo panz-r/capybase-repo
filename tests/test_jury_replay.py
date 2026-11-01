@@ -267,3 +267,38 @@ class TestReplayHelpers:
         assert "Recording mode" in text
         assert "Invariants" in text
         assert "Idempotent" in text
+
+
+def test_rr19_67_multiset_invariant_and_absent_flights(tmp_path):
+    """RR19-67 (fails pre-fix on both legs): (1) the artifacts are
+    CONTENT-HASH-named (journal's store hashes the text), so before/after
+    pairs whose comments differ carry DIFFERENT filenames — the old
+    lexicographical tail comparison paired two random hashes (the report's
+    z_main vs b_impl: unrelated files, false FAIL for a clean corpus; the
+    blueprint's name-matching pairs NOTHING in the case under test).
+    The invariant is pairing-free: the MULTISET of executable-token
+    streams is preserved across the pass. (2) an absent flights dir
+    raised FileNotFoundError out of the replay report while the sibling
+    counter globbed to zero — vacuous True now (nothing to verify)."""
+    from pathlib import Path
+    from capybase.jury_replay import _check_verbatim_byte_identical
+    # absent dir: no crash, vacuous True
+    assert _check_verbatim_byte_identical(tmp_path / "nope") is True
+    # the report's victim shape: two files per side, comment-only change,
+    # hash-shifted names — pre-fix compared z_main vs b_impl (False)
+    case = tmp_path / "flights" / "c1" / "s1" / "comment_artifacts"
+    (case / "candidate_before").mkdir(parents=True)
+    (case / "candidate_after").mkdir(parents=True)
+    b, a = case / "candidate_before", case / "candidate_after"
+    # the CROSSED hash order (content hashes are name-random): before's
+    # largest name holds main-tokens, after's holds foo-tokens — the
+    # tail comparison paired main vs foo and FALSE-FAILED the clean
+    # corpus (the report's z_main vs b_impl)
+    (b / "aaa.txt").write_text("def foo():  # note\n    pass\n")
+    (b / "zzz.txt").write_text("def main():\n    return 0\n")
+    (a / "aaa.txt").write_text("def main():\n    return 0\n")
+    (a / "zzz.txt").write_text("def foo():  # NOTE CHANGED\n    pass\n")
+    assert _check_verbatim_byte_identical(tmp_path / "flights") is True
+    # a REAL executable change breaks the multiset
+    (a / "zzz.txt").write_text("def foo():\n    return 9\n")
+    assert _check_verbatim_byte_identical(tmp_path / "flights") is False
