@@ -86,14 +86,18 @@ def _safe_tree(tree: dict) -> dict:
 def snapshot_tree(git, oid: str) -> dict:
     """Capture a live tree as {path: text} — the fixture's
     durable form, straight from the ODB."""
-    res = git._run(["ls-tree", "-r", "--name-only", oid],
+    # RR19-60: -z — NUL-separated RAW paths. The default ls-tree quoting
+    # octal-escapes and double-quotes non-ASCII paths, and git show
+    # cannot resolve the quoted form — a UTF-8 filename killed the
+    # snapshot at the cat-file read.
+    res = git._run(["ls-tree", "-r", "--name-only", "-z", oid],
                    what="corpus snapshot: ls-tree")
     if not res.ok:
         raise ValueError(
             f"the tree {oid[:12]} did not read: "
             f"{res.stderr.strip()[:200]}")
     tree: dict = {}
-    for path in res.stdout.splitlines():
+    for path in res.stdout.split("\0"):
         if not path:
             continue
         show = git._run(["show", f"{oid}:{path}"],
@@ -169,7 +173,10 @@ class SemanticCorpus:
         for path, text in sorted(tree.items()):
             target = directory / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text)
+            # RR19-60: the write/read pair is utf-8 (an LC_ALL=C runner
+            # would UnicodeEncodeError on non-ASCII fixtures at write
+            # and mangle them at read)
+            target.write_text(text, encoding="utf-8")
 
     def _read_tree(self, directory: Path) -> dict:
         tree = {}
@@ -178,7 +185,7 @@ class SemanticCorpus:
         for path in sorted(
                 p.relative_to(directory).as_posix()
                 for p in directory.rglob("*") if p.is_file()):
-            tree[path] = (directory / path).read_text()
+            tree[path] = (directory / path).read_text(encoding="utf-8")
         return tree
 
     def add_case(self, *, case_id: str, s_tree: dict,

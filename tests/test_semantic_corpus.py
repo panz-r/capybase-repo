@@ -256,3 +256,39 @@ def test_snapshot_refuses_binary(discovered, tmp_path):
     binary_oid = _oid(repo, "rev-parse", "HEAD")
     with pytest.raises(ValueError, match="binary"):
         snapshot_tree(discovered["git"], binary_oid)
+
+
+def test_rr19_60_utf8_paths_and_content_round_trip(tmp_path):
+    """RR19-60 (fails pre-fix on the quotepath leg): ls-tree's DEFAULT
+    output octal-escapes and double-quotes non-ASCII paths, and git show
+    cannot resolve the quoted form — a UTF-8 filename killed the
+    snapshot at the cat-file read; and the disk write/read pair rode
+    the locale's encoding (an LC_ALL=C runner UnicodeEncodeError'd on
+    non-ASCII fixtures at write). -z paths (raw, NUL-separated) and the
+    explicit utf-8 pair fix both."""
+    import subprocess as _sp
+    from pathlib import Path as P
+    from capybase.git_backend import GitBackend
+    from capybase.semantic_corpus import SemanticCorpus, snapshot_tree
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def _git(*a):
+        r = _sp.run(["git", "-C", str(repo), *a], capture_output=True)
+        assert r.returncode == 0, r.stderr
+    _git("init", "-q", "-b", "main")
+    _git("config", "core.quotepath", "true")  # the hostile default
+    (repo / "doc").mkdir()
+    (repo / "doc" / "résumé.py").write_text(
+        "# café — naïve\nx = 1\n", encoding="utf-8")
+    _git("add", ".")
+    _git("commit", "-qm", "utf8 fixture")
+    oid = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                  capture_output=True, text=True).stdout.strip()
+    g = GitBackend(repo)
+    tree = snapshot_tree(g, oid)
+    assert tree == {"doc/résumé.py": "# café — naïve\nx = 1\n"}, tree
+    # the disk pair round-trips byte-for-byte
+    corpus = SemanticCorpus(tmp_path / "corpus")
+    corpus._write_tree(tmp_path / "corpus" / "t", tree)
+    back = corpus._read_tree(tmp_path / "corpus" / "t")
+    assert back == tree
