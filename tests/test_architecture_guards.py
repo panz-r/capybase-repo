@@ -151,10 +151,25 @@ class TestProvenanceCoverage:
         for model_prov in ("plain_llm", "plain_llm+intent_coverage", ""):
             assert safety_class_for(model_prov) is None
 
-    def test_unlisted_deterministic_defaults_structural(self):
+    def test_rr19_55_unlisted_deterministic_defaults_least_privilege(self):
+        """RR19-55 (fails pre-fix): the unlisted-deterministic default
+        was STRUCTURAL (D1) — feeding Tier A AUTO-APPLY (acceptance:
+        safety in ("exact", "structural")), so an unvetted mechanism
+        outranked vetted policies, against the tier law's own words
+        ("'Deterministic' alone is NOT enough — a reproducible heuristic
+        is D3 and needs the evidence tiers"). The default is now
+        HEURISTIC (D3): class-graded, below every cataloged tier,
+        evidence-gated. The old pin froze the arithmetic without a
+        design claim (the code comment called D1 'conservative' —
+        incoherent with the hierarchy it sits in)."""
         from capybase.langs import SafetyClass, safety_class_for
         assert safety_class_for("deterministic_new_thing") == \
+            SafetyClass.HEURISTIC
+        # the cataloged entries keep their classes (the coverage guard
+        # above pins the mapping; the bare cataloged prefix included)
+        assert safety_class_for("deterministic_structural") == \
             SafetyClass.STRUCTURAL
+        assert safety_class_for("exact_history_reuse") == SafetyClass.EXACT
 
 
 class TestCrossLanguageAlgebra:

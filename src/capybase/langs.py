@@ -116,6 +116,11 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     # D0 — exact algebra
     "exact_history_reuse": SafetyClass.EXACT,
     "deterministic_exact": SafetyClass.EXACT,
+    # RR19-55: the acceptance tier-A fixtures' spelling of exact reuse —
+    # previously uncataloged, riding the (now HEURISTIC) unlisted
+    # default; cataloged to its true class (the coverage guard's
+    # catalog-lockstep law).
+    "deterministic_exact_reuse": SafetyClass.EXACT,
     # D1 — structure-preserving transplants
     "deterministic_structural": SafetyClass.STRUCTURAL,
     "deterministic_side_pick": SafetyClass.STRUCTURAL,
@@ -224,5 +229,13 @@ def safety_class_for(provenance: str | None) -> SafetyClass | None:
                     or candidate_key.startswith(prefix + ":")):
                 return cls
     if p.startswith("deterministic"):
-        return SafetyClass.STRUCTURAL  # conservative default for unlisted det.
+        # RR19-55: least privilege for unlisted mechanisms. The old
+        # STRUCTURAL (D1) default fed Tier A AUTO-APPLY (acceptance:
+        # safety in ("exact", "structural")) — an unvetted mechanism
+        # outranked vetted policies, against the tier law's own words
+        # ("'Deterministic' alone is NOT enough — a reproducible
+        # heuristic is D3 and needs the evidence tiers"). HEURISTIC (D3)
+        # keeps an unlisted deterministic mechanism class-graded, below
+        # every cataloged tier, evidence-gated like its peers.
+        return SafetyClass.HEURISTIC
     return None
