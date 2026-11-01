@@ -350,9 +350,19 @@ def _find_destination_container(
     # depth before the scan reaches the keyword line, so they still match.
     container_header = None
     depth = 0
+    # RR22-14: braces counted on MASKED lines — string/comment braces
+    # (format!("}}"), // handle { case) drifted the cumulative depth
+    # below zero at the true header and the item escaped its container
+    # to a file-level destination. Whole-text masking (once) keeps
+    # multi-line raw strings honest too; indices align because the
+    # mask is length-preserving.
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    _masked_other = blank_strings_and_comments(
+        other_side_text, "rust").split("\n")
     for j in range(item_line_idx - 1, -1, -1):
         line = other_lines[j]
-        depth -= line.count("}") - line.count("{")
+        mline = _masked_other[j] if j < len(_masked_other) else line
+        depth -= mline.count("}") - mline.count("{")
         stripped = line.strip()
         if depth > 0 and _CONTAINER_HEAD_RE.match(stripped):
             container_header = stripped
@@ -381,8 +391,22 @@ def _find_destination_container(
     # Find the same container header in the candidate text.
     cand_lines = text.splitlines()
     header_idx = None
+
+    # RR22-15: headers drift across branches — cargo-fmt spacing
+    # (impl<T:  Clone>) and inline trailing comments (impl Cache { //
+    # LRU). Byte equality first, then comment-blanked + whitespace-
+    # normalized equality (the RR14-16 item-line law, applied to the
+    # header whose EXACT text the candidate may legitimately respell).
+    def _norm_head(s: str) -> str:
+        from capybase.adapters.string_lexer import (
+            blank_strings_and_comments)
+        clean = blank_strings_and_comments(s, "rust")
+        return " ".join(clean.split())
+
+    target_norm = _norm_head(container_header)
     for i, cl in enumerate(cand_lines):
-        if cl.strip() == container_header:
+        if cl.strip() == container_header or \
+                _norm_head(cl) == target_norm:
             header_idx = i
             break
     if header_idx is None:

@@ -580,3 +580,72 @@ def test_rr21_14_bare_extern_fn_names_itself():
     # extern blocks and extern-crate still decline (not items)
     assert _item_name("extern {") is None
     assert _item_name("extern crate serde;") is None
+
+
+def test_rr22_14_15_masked_depth_and_normalized_headers():
+    """RR22-14 + RR22-15 (both victims fail pre-fix). 14: the backward
+    container scan counted braces on RAW lines, so a string literal's
+    braces (format!("}}") — the report's own replace() worked example
+    balances 3-3 by accident and is inert; THIS is the real shape)
+    drifted depth negative at the true header and the item escaped to
+    a FILE-LEVEL destination — pre-fix (3, '    ') = EOF, post-fix
+    (2, '    ') = inside the container. 15: the header lookup demanded
+    byte equality, so cargo-fmt spacing and inline trailing comments
+    (impl CacheService { // LRU backend) aborted the merge."""
+    from capybase.keyed_item_union import _find_destination_container as F
+    cand = "impl Engine {\n    fn existing(&self) {}\n}\n"
+    other = (
+        "impl Engine {\n"
+        "    fn esc(&self) -> String {\n"
+        '        let s = format!("}}");\n'
+        "        s\n"
+        "    }\n"
+        "    pub fn render(&self) -> String {\n"
+        '        format!("hi")\n'
+        "    }\n"
+        "}\n"
+    )
+    # RR22-14 victim: inside the container (close brace line 2), not EOF
+    assert F(cand, "    pub fn render(&self) -> String {", other) == \
+        (2, "    ")
+    # a comment brace also stays transparent to the depth math
+    other_cb = (
+        "impl Engine {\n"
+        "    // TODO: handle { case\n"
+        "    pub fn render(&self) -> String {\n"
+        '        format!("hi")\n'
+        "    }\n"
+        "}\n"
+    )
+    assert F(cand, "    pub fn render(&self) -> String {",
+             other_cb) == (2, "    ")
+    # RR22-15 victims: trailing comment and cargo-fmt spacing drift
+    other_lru = (
+        "impl CacheService { // LRU backend\n"
+        "    pub fn evict_oldest(&mut self) {\n"
+        "    }\n"
+        "}\n"
+    )
+    assert F("impl CacheService {\n    fn a(&self) {}\n}\n",
+             "    pub fn evict_oldest(&mut self) {",
+             other_lru) == (2, "    ")
+    other_sp = "impl<T:  Clone> Svc<T: Clone> {\n    pub fn go(&self) {}\n}\n"
+    assert F("impl<T: Clone> Svc<T: Clone> {\n    fn a(&self) {}\n}\n",
+             "    pub fn go(&self) {}", other_sp) == (2, "    ")
+    # controls (green both sides): the clean header still resolves,
+    # and a DIFFERENT container never matches the normalized header
+    other_clean = (
+        "impl Clean {\n"
+        "    pub fn render(&self) -> String {\n"
+        '        format!("x")\n'
+        "    }\n"
+        "}\n"
+    )
+    assert F("impl Clean {\n    fn a(&self) {}\n}\n",
+             "    pub fn render(&self) -> String {",
+             other_clean) == (2, "    ")
+    other_diff = "impl OtherEngine {\n    pub fn render(&self) -> String {\n    }\n}\n"
+    assert F(cand, "    pub fn render(&self) -> String {",
+             other_diff) is None or \
+        F(cand, "    pub fn render(&self) -> String {",
+          other_diff) != (2, "    ")
