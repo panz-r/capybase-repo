@@ -326,3 +326,23 @@ def test_context_builder_scores_empty_when_nothing_retrieved(populated_store):
     ctx = cb.build(unit)
     assert ctx.retrieved_examples == []
     assert ctx.retrieval_scores == []
+
+
+def test_rr19_19_len_agrees_with_iteration_on_corrupt_lines(store):
+    """RR19-19 REJECTED (cold path + contract-breaking blueprint): the
+    deserialization cost claim is real but the hot loop is fabricated —
+    NO production caller invokes len(store) (the report's orchestrator
+    gate 'len(store) >= min_experiences' does not exist in the codebase;
+    the only callers are these tests), so the LOW-severity perf trade has
+    no buyer. The blueprint (raw non-empty line count) would break the
+    Sized/Iterable agreement on exactly the pathology __iter__ tolerates:
+    a corrupt JSONL line is SKIPPED by iteration but would be COUNTED by
+    the raw count — len(store) == 3 while list(store) has 2 items. This
+    pin freezes the agreement the current implementation guarantees."""
+    import json as _json
+    store.append(_exp("a"))
+    store.append(_exp("b"))
+    with open(store.path, "a", encoding="utf-8") as fh:
+        fh.write("{not valid json\n")  # the tolerated pathology
+    assert len(list(store)) == 2
+    assert len(store) == 2
