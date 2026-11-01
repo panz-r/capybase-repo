@@ -410,6 +410,14 @@ def _manifest_codec():
             if target_header is not None and cl == target_header:
                 header_seen = True
                 continue
+            if (header_seen and target_header is not None
+                    and cl.startswith("[") and cl.endswith("]")):
+                # RR21-16: the target section ENDED without the
+                # anchor — header_seen never reset, so an identical
+                # anchor line in a LATER table (dev-dependencies)
+                # stole the splice and the item leaked across
+                # sections. Decline: position unknown.
+                break
             if header_seen and cl == anchor:
                 pos = min(sum(len(l) for l in cand_lines[:j + 1]),
                           len(text))

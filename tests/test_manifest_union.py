@@ -364,3 +364,47 @@ def test_rr20_22_quoted_toml_keys_union():
     out3 = codec.try_edit(base3, "plain = [\"rt\", \"macros\"]\n",
                           context=base3)
     assert out3 is not None and "macros" in out3[2]
+
+
+def test_rr21_16_anchor_scope_ends_at_the_next_table_header():
+    """RR21-16 (fails pre-fix): RR16-20's section-scoped anchor set
+    header_seen at the target table but NEVER reset it — an anchor
+    missing from [dependencies] yet present in a LATER table
+    ([dev-dependencies]) matched there, and the transplanted item
+    leaked across sections (probe pre-fix: log = "0.4" spliced
+    inside dev-dependencies — a production dependency installed as
+    a dev one). The section now ENDS at the next table header: no
+    anchor in scope -> decline, position honestly unknown."""
+    from capybase.manifest_union import _manifest_codec
+    codec = _manifest_codec()
+    other = ('[dependencies]\n'
+             'serde = "1.0"\n'
+             'log = "0.4"\n'
+             '\n'
+             '[dev-dependencies]\n'
+             'serde = "1.0"\n'
+             'tempfile = "3"\n')
+    cand = ('[dependencies]\n'
+            '# serde was removed in this branch\n'
+            'tracing = "0.1"\n'
+            '\n'
+            '[dev-dependencies]\n'
+            'serde = "1.0"\n'
+            'tempfile = "3"\n')
+    assert codec.try_edit(cand, 'log = "0.4"', other) is None
+    # control: the anchor inside the TARGET section still splices there
+    cand2 = ('[dependencies]\n'
+             'serde = "1.0"\n'
+             'tracing = "0.1"\n'
+             '\n'
+             '[dev-dependencies]\n'
+             'tempfile = "3"\n')
+    edit = codec.try_edit(cand2, 'log = "0.4"', other)
+    assert edit is not None
+    start = edit[0]
+    out = cand2[:start] + edit[2] + cand2[edit[1]:]
+    assert out.index('log = "0.4"') < out.index('[dev-dependencies]')
+    # control: headerless content (target_header None) anchors anywhere
+    assert codec.try_edit(
+        'tracing = "0.1"\nserde = "1.0"\n', 'log = "0.4"',
+        'serde = "1.0"\nlog = "0.4"\n') is not None
