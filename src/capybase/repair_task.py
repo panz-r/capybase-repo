@@ -40,7 +40,7 @@ def _rewrite_scoped(text: str, old: str, new: str, lines: tuple[int, ...]):
     for i, ln in enumerate(text.splitlines(keepends=True), start=1):
         if i in wanted and rx.search(ln):
             changed.append(i)
-            out.append(rx.sub(new, ln))
+            out.append(rx.sub(lambda _m: new, ln))
         else:
             out.append(ln)
     return "".join(out), changed

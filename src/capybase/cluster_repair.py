@@ -176,14 +176,16 @@ def _rewrite_identifier(text: str, old: str, new: str,
                 code = ln[pos:s]
                 if rx.search(code):
                     hit = True
-                    code = rx.sub(new, code)
+                    # RR22-04: literal replacement — a template parses
+                    # backslashes in `new` (crash or silent corrupt)
+                    code = rx.sub(lambda _m: new, code)
                 segs.append(code)
                 segs.append(ln[s:e])
                 pos = e
             tail = ln[pos:]
             if rx.search(tail):
                 hit = True
-                tail = rx.sub(new, tail)
+                tail = rx.sub(lambda _m: new, tail)
             segs.append(tail)
             if hit:
                 changed.append(i)

@@ -520,3 +520,28 @@ def test_rr18_26_ambient_single_line_never_certifies_globally():
         ["a", "    self._cache.clear_all()", "b"],
         ["    self._cache.clear_all()"], (0, 0),
         preimage=["    self._cache.reset()"]) == ("unique", (2, 2))
+
+
+def test_rr22_04_rewrite_substitutes_literally():
+    """RR22-04 (fails pre-fix): the replacement rode re.sub's TEMPLATE
+    grammar — a backslash-bearing symbol either CRASHED (re.error:
+    invalid group reference / bad escape, aborting the whole upstream
+    verification) or, for valid template escapes, SILENTLY CORRUPTED
+    the text (C:\\test became C:<TAB>est). The callable replacement
+    substitutes LITERALLY; the same law applied to the rx.sub(new,...)
+    twins in cluster_repair._rewrite_identifier and
+    repair_task._rewrite_scoped."""
+    from capybase.upstream_check import _rewrite
+    # the crash victim (probe pre-fix: PatternError bad escape \d)
+    out = _rewrite(["use OLD;", "x = OLD"], "OLD", r"prefix_(\d+)_\1")
+    assert out == ("use prefix_(\\d+)_\\1;", "x = prefix_(\\d+)_\\1")
+    # the silent-corruption victim: a Windows path constant stays byte-exact
+    assert _rewrite(["OLD"], "OLD", r"C:\test\new_fn") == \
+        (r"C:\test\new_fn",)
+    # the twins carry the same law
+    from capybase.repair_task import _rewrite_scoped
+    text = "int OLD = 1;\nint other = OLD + 2;\n"
+    out_s, changed = _rewrite_scoped(
+        text, "OLD", r"C:\new\path", (1,))
+    assert out_s == "int C:\\new\\path = 1;\nint other = OLD + 2;\n"
+    assert changed == [1]

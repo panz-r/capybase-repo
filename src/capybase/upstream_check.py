@@ -267,7 +267,10 @@ def _find_all_blocks(hay: list[str], block) -> "list[tuple[int, int]]":
 def _rewrite(lines, old: str, new: str) -> tuple[str, ...]:
     """Word-boundary rewrite (the S29-273 doctrine)."""
     pat = re.compile(rf"\b{re.escape(old)}\b")
-    return tuple(pat.sub(new, ln) for ln in lines)
+    # RR22-04: a template-string replacement parses backslashes —
+    # \1 raised re.error (no groups in pat) and \t/\n silently
+    # corrupted the text; the callable substitutes LITERALLY.
+    return tuple(pat.sub(lambda _m: new, ln) for ln in lines)
 
 
 def _uses_symbol(lines, symbol: str) -> bool:
