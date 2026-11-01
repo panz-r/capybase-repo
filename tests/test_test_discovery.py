@@ -403,3 +403,26 @@ def test_rr20_31_quoted_tree_paths_stay_raw(tmp_path):
         ["git", "-C", str(repo), "cat-file", "-t", sha],
         capture_output=True, text=True, check=True).stdout.strip()
     assert out == "blob"
+
+
+def test_rr20_58_modify_delete_stays_the_deletion_doctrine():
+    """RR20-58 DISPOSITIONED — PINNED DOCTRINE (freeze marker): the
+    report wants (s present, r deleted, t modified) reclassified from
+    REPLAY_DELETED to TEST_INTERACTION (modify/delete conflict). The
+    module's own docstring legislates the current law verbatim ('a
+    test a branch DELETED is that branch's provenance regardless of
+    the other side's content — the deletion is the information; the
+    surviving side's copy is exactly what the candidate's tree alone
+    would show, and it LIES'), and the capturing-test fixture pins
+    the exact shape (test_t_captures: T-captured, R-deleted ->
+    REPLAY_DELETED). The doctrine exists so deliberate deletions
+    never resurface as transplant candidates. This marker freezes
+    the modify/delete legs of that table."""
+    from capybase.test_discovery import TestProvenance, _classify
+
+    assert _classify("sha_s", None, "sha_t_differs") \
+        is TestProvenance.REPLAY_DELETED    # modify/delete, R deleted
+    assert _classify("sha_s", "sha_r_differs", None) \
+        is TestProvenance.TARGET_DELETED    # modify/delete, T deleted
+    assert _classify("sha_s", None, "sha_s") \
+        is TestProvenance.REPLAY_DELETED    # clean deletion
