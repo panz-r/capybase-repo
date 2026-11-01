@@ -206,7 +206,18 @@ def _brackets_entity(lines: list[str], span: tuple[int, int],
     # WORD character where the grammar has whitespace/parens, and no
     # operator declaration ever matched. (?<!\w)...(?!\w) keeps the
     # word-boundary discipline without that demand.
-    pat = re.compile(rf"(?<!\w){re.escape(entity)}(?!\w)")
+    # RR21-17: an OPERATOR-tailed entity needs more — (?!\w) rejects
+    # only word characters, so 'operator+' verified against the
+    # COMPOUNDS 'operator+=' / 'operator++' ('=' and '+' are not
+    # \w) and a deleted operator's span passed as intact. The tail
+    # now also refuses the operator-continuation characters (the
+    # same law plan_adapt's rewrite tail applies).
+    _op_chars = "=+\-*/%&|^!<>~"
+    if entity and entity[-1] in _op_chars:
+        pat = re.compile(
+            rf"(?<!\w){re.escape(entity)}(?![{re.escape(_op_chars)}\w])")
+    else:
+        pat = re.compile(rf"(?<!\w){re.escape(entity)}(?!\w)")
     return any(pat.search(ln)
                for ln in lines[span[0] - 1:span[1]])
 

@@ -334,3 +334,37 @@ def test_rr20_78_inverted_span_declines_instead_of_promoting():
         [ok], tree="T2", original_texts=texts, current_texts=texts)
     assert len(verified2) == 1
     assert verified2[0].last_verified_tree == "T2"
+
+
+def test_rr21_17_operator_tails_do_not_match_compound_operators():
+    """RR21-17 (fails pre-fix): _brackets_entity's (?!\w) tail
+    rejects only WORD characters — an operator-tailed entity
+    ('operator+') verified against the COMPOUNDS ('operator+=' /
+    'operator++': '=' and '+' are not \\w), so a deleted or drifted
+    operator's span passed as intact while its compound sibling
+    stayed (probed pre-fix: operator+ True in a compound-only span).
+    The operator-tailed tail now also refuses the
+    operator-continuation characters — the same law plan_adapt's
+    rewrite tail applies."""
+    from capybase.series_lineage import _brackets_entity
+    lines = [
+        "Vector operator+(const Vector& a, const Vector& b);",
+        "Vector& operator+=(const Vector& rhs);",
+        "Vector& operator++(int);",
+        "bool operator<(const Vector&) const;",
+        "bool operator<=(const Vector&) const;",
+        "T operator~();",
+    ]
+    # the compounds alone never verify the shorter operator
+    assert _brackets_entity(lines, (2, 3), "operator+") is False
+    assert _brackets_entity(lines, (5, 5), "operator<") is False
+    # the operator's own declaration still verifies
+    assert _brackets_entity(lines, (1, 1), "operator+") is True
+    assert _brackets_entity(lines, (4, 4), "operator<") is True
+    # a tiltailed operator followed by '(' still verifies
+    assert _brackets_entity(lines, (6, 6), "operator~") is True
+    # the RR14-33 word-prefix discipline is untouched
+    assert _brackets_entity(
+        ["int sender_note;"], (1, 1), "send") is False
+    assert _brackets_entity(
+        ["int sender_note;"], (1, 1), "sender_note") is True
