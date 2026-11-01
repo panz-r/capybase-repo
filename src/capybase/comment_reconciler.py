@@ -67,13 +67,27 @@ def _anchor_for_span(
         return ""
     # Convert byte offset to line number.
     line = text[:start].count("\n")
+    # RR19-71: the docstring's own law — the LOWEST enclosing entity —
+    # implemented order-independently (the old first-match loop returned
+    # whatever led the list: an outer class before its method when the
+    # parser emits containers first, so a method's comment anchored to
+    # the class — spurious changed_with_code when the class head moved,
+    # and stale-method comments bypassing reconciliation entirely when
+    # only the method changed).
+    best_ent = None
+    best_span_len = None
     for ent in entities:
         ent_span = getattr(ent, "span", None)
         if ent_span and line >= ent_span[0] and line <= ent_span[1]:
-            kind = getattr(ent, "kind", "")
-            name = getattr(ent, "name", "") or ""
-            return f"{kind}:{name}"
-    return ""
+            span_len = ent_span[1] - ent_span[0]
+            if best_span_len is None or span_len < best_span_len:
+                best_span_len = span_len
+                best_ent = ent
+    if best_ent is None:
+        return ""
+    kind = getattr(best_ent, "kind", "")
+    name = getattr(best_ent, "name", "") or ""
+    return f"{kind}:{name}"
 
 
 def _token_jaccard(a: str, b: str) -> float:
@@ -718,7 +732,16 @@ def apply_comment_plan(
             skipped.append((action.lineage_id, action.operation,
                             _region_lines))
             continue
-        if action.operation == "delete":
+        if action.operation == "delete" or (
+                action.operation in ("rewrite", "move", "merge")
+                and not (action.text or "").strip()):
+            # RR19-72: an empty rewrite/move/merge is semantically a
+            # DELETION — the old `continue` appended no edit at all and
+            # the stale comment survived verbatim (the inline comment
+            # said 'empty rewrite = delete' but continue SKIPS, it does
+            # not delete). It now takes the delete branch's exact
+            # semantics: the space-blanking offset convention and the
+            # python pass guard included.
             seg = resolved_text[entry.start:entry.end]
             # Blank the comment region (replace with spaces, preserve newlines).
             replacement = "\n".join(
@@ -744,9 +767,10 @@ def apply_comment_plan(
             # logic is generalized (K2) to handle line comments (//, #), block
             # comments (/* */), JSDoc (/** */), and triple-quoted docstrings
             # (""" """, ''' ''') so the same path serves Rust/Python/JS/TS.
+            # (an empty text never reaches here — the branch above took it)
             new_text = (action.text or "").strip()
             if not new_text:
-                continue  # empty rewrite = delete (skip)
+                continue
             orig = entry.text
             new_full = _format_comment(new_text, orig, lang)
             edits.append((entry.start, entry.end, new_full))
@@ -1108,6 +1132,13 @@ def parse_comment_plan(raw_response: str) -> CommentPlan | None:
         if not isinstance(a, dict):
             continue
         derived_raw = a.get("derived_from", [])
+        # RR19-73: JSON null parses to None — a model serializing an
+        # absent derivation as null used to coerce to the PHANTOM
+        # lineage id ['None'], dangling in the lineage graph and
+        # shifting the plan hash away from the schema-corrected [] on
+        # the next CEGIS round (the exact-repeat backstop blind).
+        if derived_raw is None:
+            derived_raw = []
         if not isinstance(derived_raw, list):
             derived_raw = [str(derived_raw)]
         actions.append(CommentAction(

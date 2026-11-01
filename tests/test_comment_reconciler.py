@@ -1296,3 +1296,82 @@ def test_rr18_22_surviving_code_keeps_its_dropped_comment():
     assert any(a.operation == "delete" and
                a.reason_code == "ATTACHED_CODE_REMOVED"
                for a in result2.fast_path_actions)
+
+
+def test_rr19_71_the_lowest_enclosing_entity_wins():
+    """RR19-71 (fails pre-fix): _anchor_for_span's docstring promises
+    'the LOWEST enclosing entity' but the loop returned the FIRST
+    enclosing one — with containers-first entity lists a method's
+    comment anchored to its outer class, so a class-head edit marked
+    every method's comment changed_with_code (spurious LLM churn) and a
+    method-only edit left the method's stale comment unreconciled. The
+    smallest enclosing span wins now, order-independently."""
+    from types import SimpleNamespace as NS
+    from capybase.comment_reconciler import _anchor_for_span
+    text = "\n".join(f"l{i}" for i in range(60))
+    entities = [
+        NS(kind="class", name="SessionManager", span=(0, 119)),
+        NS(kind="def", name="disconnect", span=(44, 64)),
+        NS(kind="def", name="tiny", span=(50, 51)),  # nested deeper
+    ]
+    # a comment on line 50 (byte offset = start of line 50)
+    start = sum(len(f"l{i}") + 1 for i in range(50))
+    # entities in REVERSE order too — order-independence
+    assert _anchor_for_span(text, start, "python", entities) == \
+        "def:tiny"
+    assert _anchor_for_span(text, start, "python",
+                            list(reversed(entities))) == "def:tiny"
+    # outside every entity: empty anchor
+    assert _anchor_for_span(text, 0, "python", entities[1:]) == ""
+
+
+def test_rr19_72_empty_rewrite_deletes_the_comment():
+    """RR19-72 (fails pre-fix): the rewrite handler's inline comment
+    said 'empty rewrite = delete (skip)' — but continue SKIPS, it does
+    not delete: no edit was appended and the stale comment survived
+    VERBATIM while the plan recorded the action as applied (the report's
+    obsolete async-leak advisory retained intact). An empty
+    rewrite/move/merge now takes the delete branch's exact semantics —
+    the space-blanking offset convention and the python pass guard
+    included."""
+    from capybase.comment_reconciler import (
+        build_comment_ledger, select_comment_frontier,
+        CommentPlan, CommentAction, apply_comment_plan)
+    resolved = ("fn foo() {\n"
+                "    // IMPORTANT: caller must poll this future\n"
+                "    let x = 1;\n}\n")
+    base_diff = resolved.replace("IMPORTANT: caller must poll",
+                                 "DIFFERENT")
+    ledger = build_comment_ledger(base_diff, resolved, resolved,
+                                  resolved, "rust")
+    frontier = select_comment_frontier(ledger)
+    lid = [e for e in frontier if e.version == "resolved"][0].lineage_id
+    plan = CommentPlan(actions=[CommentAction(
+        lineage_id=lid, operation="rewrite", text="   ",
+        confidence=0.9)])
+    result, skipped = apply_comment_plan(resolved, frontier, plan, "rust")
+    assert skipped == []
+    assert "IMPORTANT" not in result, result
+    assert "poll this future" not in result, result
+    assert "fn foo()" in result and "let x = 1;" in result
+
+
+def test_rr19_73_null_derived_from_is_empty_not_phantom():
+    """RR19-73 (fails pre-fix): JSON null parses to None —
+    a.get('derived_from', []) returns None (the KEY exists), and the
+    non-list coercion str()'d it into the PHANTOM lineage id ['None']:
+    a dangling dependency in the lineage graph, and a plan hash that
+    differs from the schema-corrected [] the model emits on the next
+    CEGIS round (the exact-repeat backstop blind). None normalizes to
+    [] now; a real string id still coerces to a one-element list."""
+    import json
+    from capybase.comment_reconciler import parse_comment_plan
+    raw = json.dumps({"actions": [
+        {"lineage_id": "c_42", "operation": "rewrite",
+         "text": "New doc", "derived_from": None},
+        {"lineage_id": "c_43", "operation": "keep",
+         "derived_from": "c_9"},   # a bare string id still coerces
+    ]})
+    plan = parse_comment_plan(raw)
+    assert plan.actions[0].derived_from == []
+    assert plan.actions[1].derived_from == ["c_9"]
