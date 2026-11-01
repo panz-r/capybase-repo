@@ -243,8 +243,15 @@ def parse_position_prefix(message: str) -> tuple[str | None, int | None, int | N
 # -fno-diagnostics-show-caret emit `path:line: severity: ...`; a
 # mandatory column demoted those to derivative noise, losing causal
 # root attribution (col 0 = the no-column sentinel downstream).
+# RR22-10: a Windows drive prefix (C:\workspace\lib.c:15:2) carries
+# a colon the path class refused — every absolute-path diagnostic on a
+# Windows build dropped and the parse read a broken build as clean.
+# The drive group consumes LETTER+COLON+SLASH (a lone drive colon is
+# not a path: a single-letter RELATIVE file a:15:2 keeps its parse —
+# the group declines without the slash).
 _GCC_DIAG_RE = re.compile(
-    r"^(?P<path>[^:\n<][^:\n]*?):(?P<line>\d+)(?::(?P<col>\d+))?: "
+    r"^(?P<path>(?:[A-Za-z]:[\\/])?[^:\n<][^:\n]*?)"
+    r":(?P<line>\d+)(?::(?P<col>\d+))?: "
     r"(?P<sev>fatal error|error|warning|note): (?P<msg>.*)$")
 _RUSTC_HEAD_RE = re.compile(
     r"^(?P<sev>error|warning)(?:\[(?P<code>E\d+)\])?: (?P<msg>.*)$")

@@ -901,3 +901,65 @@ def test_rr21_18_spaced_parameterized_nodes_parse():
     ]
     assert diags[2].message == ""          # no real message
     assert diags[4].message == "ValueError: bad - value"
+
+
+def test_rr22_10_windows_drive_paths_parse():
+    """RR22-10 (fails pre-fix — every shape returned []): the gcc
+    diagnostic path class refused the Windows drive colon, so
+    C:\\workspace\\lib.c:15:2 never matched and a broken Windows build
+    read as clean (zero diagnostics). The drive group consumes
+    LETTER+COLON+SLASH; a lone drive colon is NOT a path — the
+    single-letter relative file (a:15:2) keeps its original parse.
+    Paths normalize to forward slashes downstream (normalize_path's
+    pre-existing root-matching law)."""
+    from capybase.causal_validation import parse_gcc_diagnostics as p
+    r1 = p(r"C:\workspace\lib.c:15:2: error: expected ';'")
+    assert len(r1) == 1
+    assert r1[0].path == "C:/workspace/lib.c"  # normalized downstream
+    assert (r1[0].line, r1[0].col, r1[0].severity) == (15, 2, "error")
+    r2 = p("C:/workspace/lib.c:15: error: x")
+    assert r2[0].path == "C:/workspace/lib.c"
+    assert (r2[0].line, r2[0].col) == (15, 0)
+    # controls (green both sides): the drive-colon collision guard —
+    # a one-letter RELATIVE file keeps its parse; posix shapes and
+    # the RR3-07 no-column sentinel unchanged
+    r3 = p("a:15:2: error: x")
+    assert (r3[0].path, r3[0].line) == ("a", 15)
+    assert p("src/lib.c:15:2: error: x")[0].path == "src/lib.c"
+    assert p("/usr/src/lib.c:3:1: error: boom")[0].path == \
+        "/usr/src/lib.c"
+    assert p("src/lib.c:15: error: x")[0].col == 0
+
+
+def test_rr22_11_duplicate_spanless_headers_keep_their_multiset():
+    """RR22-11 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green both
+    sides, live-probed): the claim was that out.remove(pending) in the
+    span-attach path deletes an EARLIER structurally-equal spanless
+    error and drops the diagnostic count (2 -> 1). It cannot: remove()
+    deletes a structural TWIN, and the spanned copy is appended in its
+    place — Diagnostic is @dataclass(frozen=True) (structural
+    equality; every consumer — fingerprint_counts, deltas, counts —
+    reads fields, none reads identity), so the resulting MULTISET is
+    exactly correct in every configuration (probed: 2 headers + 1
+    span -> 2 diagnostics, one spanless one spanned; 3 headers + 1
+    span -> {spanless: 2, spanned: 1}). The O(N) scan over a
+    diagnostic list is not a defect. No source change; the blueprint's
+    identity-scan would be behaviorally identical churn."""
+    from capybase.causal_validation import parse_rustc_diagnostics
+    from collections import Counter
+    msg = "cannot find value `x` in this scope"
+    two = parse_rustc_diagnostics(
+        f"error: {msg}\nerror: {msg}\n --> src/main.rs:25:5\n")
+    assert len(two) == 2
+    assert Counter((d.path, d.line) for d in two) == \
+        Counter({(None, None): 1, ("src/main.rs", 25): 1})
+    three = parse_rustc_diagnostics(
+        f"error: {msg}\nerror: {msg}\nerror: {msg}\n"
+        " --> src/main.rs:25:5\n")
+    assert len(three) == 3
+    assert Counter((d.path, d.line) for d in three) == \
+        Counter({(None, None): 2, ("src/main.rs", 25): 1})
+    # the ordinary single-header shape is unchanged (control)
+    one = parse_rustc_diagnostics(
+        f"error: {msg}\n --> src/main.rs:25:5\n")
+    assert len(one) == 1 and one[0].line == 25
