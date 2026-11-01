@@ -302,9 +302,24 @@ class SearchExpander:
                               symbol=symbol)
         call_rx = rf"\b{re.escape(symbol)}\s*\("
         for path, line, text in self._scan(call_rx):
-            if (not text.rstrip().endswith(";") and re.match(
-                    rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
-                    text)):
+            # RR19-63 = RR14-36's law, which this site missed: the
+            # keyword and return-type definition forms never matched
+            # the bare symbol-head pattern, so `def compute(`, `fn
+            # compute(` and `void compute(` were reported as call
+            # sites of themselves (the wrapper site's comment carries
+            # the full history). Same three clauses, same semantics.
+            _s = text.lstrip()
+            if (not text.rstrip().endswith(";")) and (
+                    re.match(rf"(?:def\s+|fn\s+){re.escape(symbol)}\s*\(",
+                             _s)
+                    or re.match(
+                        rf"(?!(?:return|let|else|if|while|for|switch"
+                        rf"|match)\b)"
+                        rf"(?:{_RET_TYPE_CHUNK}|\w[\w:<>,\s]*::)"
+                        rf"{re.escape(symbol)}\s*\(", _s)
+                    or re.match(
+                        rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
+                        text)):
                 continue  # definition heads are not callers (a trailing
                           # ';' marks a call STATEMENT, even qualified)
             res.hits.append(self._hit(path, line, text, "call_site", symbol))
@@ -326,7 +341,12 @@ class SearchExpander:
                   rf"|^\s*(?!return\b|throw\b|yield\b|await\b"
                   rf"|case\b|goto\b|else\b)"
                   rf"(?P<c2>{_RET_TYPE_CHUNK})(?P<n3>[A-Za-z_]\w*)\s*[=;]")
-        seen: dict[str, tuple[str, int]] = {}
+        # RR19-64: collect EVERY definition of a near-name (overloads,
+        # interface implementations, multi-crate twins across files) and
+        # carry the VERBATIM line — the old first-wins dict dropped all
+        # but the first file, and line_text carried the bare identifier,
+        # starving downstream signature parsing of every parameter.
+        defs_by_name: dict[str, list[tuple[str, int, str]]] = {}
         for path, line, text in self._scan(def_rx):
             m = re.match(def_rx, text)
             if not m:
@@ -340,19 +360,18 @@ class SearchExpander:
             if (m.group("p") is not None and m.group("c") is None
                     and text.rstrip().endswith(";")):
                 continue
-            seen.setdefault(name, (str(path.relative_to(self.root)),
-                                   line))
-        for name in sorted(seen):
+            defs_by_name.setdefault(name, []).append(
+                (str(path.relative_to(self.root)), line, text))
+        for name in sorted(defs_by_name):
             if name == symbol:
                 continue
             if _edit_distance(name, symbol) <= 2:
-                rel, line = seen[name]
-                p = self.root / rel
-                res.hits.append(ExpansionHit(
-                    anchor=SourceAnchor(repo_path=rel, symbol=name,
-                                        line=line),
-                    kind="near_name_definition",
-                    line_text=name))
+                for rel, line, line_text in defs_by_name[name]:
+                    res.hits.append(ExpansionHit(
+                        anchor=SourceAnchor(repo_path=rel, symbol=name,
+                                            line=line),
+                        kind="near_name_definition",
+                        line_text=line_text[:200]))
         res.evidence["edit_distance_max"] = 2
         return res
 

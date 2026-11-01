@@ -260,3 +260,55 @@ def test_rr15_14_polyglot_extensions_scanned(tmp_path):
                   SearchExpander(str(tmp_path))._scan(r"target"))
     assert hits == ["a.tsx", "b.jsx", "c.mts", "d.cts", "e.mjs",
                     "f.cjs", "g.hxx", "h.inl", "i.tpp"]
+
+
+def test_rr19_63_definition_heads_are_not_their_own_call_sites(tmp_path):
+    """RR19-63 (fails pre-fix) = RR14-36's law, which the original-callers
+    site missed: the exclusion tested only the bare/qualified symbol head —
+    `def compute(`, `fn compute(` and `void compute(` never matched, so
+    every python/rust/free-C definition was reported as a CALL SITE of
+    itself (the report's circular-self-call rejection of legitimate
+    migrations). The wrapper site's three-clause exclusion applies here
+    too; genuine calls (bare, qualified, statement-with-semicolon) stay
+    hits."""
+    (tmp_path / "a.py").write_text(
+        "def compute(x):\n    return x\n\nresult = compute(1)\n")
+    (tmp_path / "b.rs").write_text(
+        "fn compute(x: i32) -> i32 { x }\nlet y = compute(2);\n")
+    (tmp_path / "c.cpp").write_text(
+        "void compute(int x) { }\ncompute(3);\n")
+    from capybase.search_expansion import SearchExpander
+    exp = SearchExpander(tmp_path)
+    res = exp.expand("original_callers", "compute")
+    texts = [h.line_text for h in res.hits]
+    # the definitions are NOT their own call sites
+    assert not any(t.lstrip().startswith(("def compute", "fn compute",
+                                          "void compute")) for t in texts), texts
+    # the genuine calls ARE
+    assert any("compute(1)" in t for t in texts), texts
+    assert any("compute(2)" in t for t in texts), texts
+    assert any("compute(3)" in t for t in texts), texts
+
+
+def test_rr19_64_every_definition_carries_its_verbatim_line(tmp_path):
+    """RR19-64 (fails pre-fix on both legs): the near-name collector's
+    first-wins dict kept ONE file per name — a second definition of the
+    same near-name (the report's ldap/oauth twins, overloads, interface
+    implementations) was silently dropped; and line_text carried the
+    BARE IDENTIFIER, violating ExpansionHit's own contract ('the matched
+    line... carried verbatim') and starving downstream signature
+    parsing of every parameter. Every definition is collected with its
+    verbatim line (the _hit convention's 200-char guard)."""
+    (tmp_path / "ldap.py").write_text(
+        "def authenticate_user(username, password, domain):\n    pass\n")
+    (tmp_path / "oauth.py").write_text(
+        "def authenticate_user(token, scopes):\n    pass\n")
+    from capybase.search_expansion import SearchExpander
+    exp = SearchExpander(tmp_path)
+    res = exp.expand("signature_compatible", "authenticate_users")
+    hits = [h for h in res.hits
+            if h.anchor.symbol == "authenticate_user"]
+    assert len(hits) == 2, [(h.anchor.repo_path, h.line_text) for h in res.hits]
+    by_path = {h.anchor.repo_path: h.line_text for h in hits}
+    assert "username, password, domain" in by_path["ldap.py"]
+    assert "token, scopes" in by_path["oauth.py"]
