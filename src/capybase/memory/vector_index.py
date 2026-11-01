@@ -259,7 +259,15 @@ class SqliteVecCache(VectorCache):
         db.enable_load_extension(True)
         sqlite_vec.load(db)
         db.enable_load_extension(False)
-        db.execute("PRAGMA journal_mode=WAL")
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            # RR22-07 review pass: filesystems without WAL's shared-memory
+            # primitives (network mounts, some overlayfs) refuse the
+            # pragma — the default journal beats a crashed cache:
+            # ensure_embedded's own contract is 'Never raises', and
+            # load()'s _table_exists sits outside its try.
+            pass
         return db
 
     def _table_exists(self) -> bool:

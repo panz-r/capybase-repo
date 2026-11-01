@@ -385,3 +385,63 @@ def test_rr22_07_connection_is_wal_with_long_busy_wait(tmp_path):
     cache.add([[0.1, 0.2, 0.3]], ["k1"])
     vecs, keys = cache.load()
     assert keys == ["k1"] and len(vecs[0]) == 3
+
+
+
+
+def test_rr22_07_review_wal_refusal_never_breaks_the_cache(tmp_path,
+                                                            monkeypatch):
+    """RR22-07 REVIEW PASS (fails pre-touchup): the WAL pragma added a
+    raise surface to _open — and load()'s _table_exists touches conn
+    OUTSIDE its try, while ensure_embedded's contract is 'Never
+    raises' — so a filesystem without WAL's shared-memory primitives
+    (network mounts, some overlayfs) would crash the retrieval path.
+    The pragma is now best-effort: refused WAL means the default
+    journal, never a raised cache."""
+    import sqlite3 as sq
+
+    import pytest
+
+    pytest.importorskip("sqlite_vec")
+    import capybase.memory.vector_index as vi
+
+    real_connect = sq.connect
+
+    class _Proxy:
+        def __init__(self, real):
+            self._real = real
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+        # special methods bind on the TYPE, never through
+        # __getattr__ — the `with self.conn:` commit needs them
+        def __enter__(self):
+            return self._real.__enter__()
+
+        def __exit__(self, *exc):
+            return self._real.__exit__(*exc)
+
+        def execute(self, sql, *a):
+            if "journal_mode" in str(sql):
+                raise sq.OperationalError(
+                    "wal-incapable mount refuses the pragma")
+            return self._real.execute(sql, *a)
+
+    class _Sq:
+        OperationalError = sq.OperationalError
+        connect = staticmethod(
+            lambda *a, **k: _Proxy(real_connect(*a, **k)))
+
+    monkeypatch.setattr(vi, "sqlite3", _Sq)
+    import sqlite_vec as _sv
+    _real_load = _sv.load
+    monkeypatch.setattr(
+        _sv, "load",
+        lambda db: _real_load(db._real if isinstance(db, _Proxy)
+                              else db))
+    cache = vi.SqliteVecCache(tmp_path / "vec2.db")
+    _ = cache.conn  # opens WITHOUT raising despite the refused pragma
+    cache.add([[0.1, 0.2]], ["k"])
+    vecs, keys = cache.load()
+    assert keys == ["k"]
