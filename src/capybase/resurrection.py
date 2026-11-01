@@ -31,8 +31,19 @@ from capybase.merge_intent import (
     detect_resurrection,
 )
 
-#: Lockfile suffixes exempt from resurrection scanning (see scan_resurrections).
+#: Lockfile suffixes AND NAMES exempt from resurrection scanning
+#: (see scan_resurrections). RR20-42: npm/pnpm/yarn lockfiles carry no
+#: lock-ish SUFFIX — package-lock.json and pnpm-lock.yaml end in
+#: .json/.yaml — so the suffix guard missed them and a dependency
+#: entry reappearing after a version bump SAFE_STOPped the whole
+#: rebase on merge noise (the exact false positive the guard exists
+#: to prevent).
 _LOCKFILE_SUFFIXES = (".lock", ".sum")
+_LOCKFILE_NAMES = frozenset({
+    "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
+    "yarn.lock", "composer.lock", "poetry.lock", "Gemfile.lock",
+    "pipfile.lock", "packages.lock.json",
+})
 
 if TYPE_CHECKING:
     from capybase.git_backend import GitBackend
@@ -118,7 +129,8 @@ def scan_resurrections(
             # semantics don't apply, and stopping a whole rebase on version
             # pins is a false positive (axum-0017: a 103-marker Cargo.lock
             # conflict SAFE_STOPped on 143 lines of pins).
-            if path.lower().endswith(_LOCKFILE_SUFFIXES):
+            if (path.lower().endswith(_LOCKFILE_SUFFIXES)
+                    or path.rsplit("/", 1)[-1].lower() in _LOCKFILE_NAMES):
                 continue
             base_blob = _blob_text(git, base_oid, path)
             side_blob = _blob_text(git, side_oid, path)
