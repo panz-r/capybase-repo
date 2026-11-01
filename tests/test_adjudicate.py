@@ -349,3 +349,32 @@ def test_rr17_51_the_winners_residual_is_not_the_losers_evidence(
     assert not tie.winner              # '' on a tie — no one stands
     assert {cx.involved_entities[0]
             for cx in tie.counterexamples} == {"f"}
+
+
+def test_rr20_63_top_k_buys_distinct_probes(portfolio_repo):
+    """RR20-63 (fails pre-fix: the slice-then-dedup starved the
+    budget — top_k=4 over [dup,dup,p1,p2,p3] bought TWO distinct
+    probes while p3 waited; RR19-12's disease in the adjudication
+    seat): dedup first, cap after."""
+    pr = portfolio_repo
+    specs = [_spec("dup", "probe.py", "f"),
+             _spec("dup", "probe.py", "f"),
+             _spec("p1", "probe.py", "f"),
+             _spec("p2", "const.py", "f"),
+             _spec("p3", "const.py", "f")]
+    report = adjudicate(pr["git"], iter(specs), versions=pr["versions"],
+                        candidates=pr["candidates"], top_k=4)
+    # the verdicts' shapes ride in STREAM order — the probe set each
+    # candidate saw is observable through the run count (the verdict
+    # carries shapes; dedup-first means 4 DISTINCT probes ran)
+    shapes = [len(c.shapes) for c in report.candidates]
+    assert all(n == 4 for n in shapes), shapes
+
+
+def test_rr20_63_zero_cap_buys_nothing(portfolio_repo):
+    """The zero-cap law (a896532's own) in the adjudication seat."""
+    pr = portfolio_repo
+    report = adjudicate(pr["git"], iter([_spec("z", "probe.py", "f")]),
+                        versions=pr["versions"],
+                        candidates=pr["candidates"], top_k=0)
+    assert all(len(c.shapes) == 0 for c in report.candidates)

@@ -261,7 +261,23 @@ def adjudicate(git, probes, *, versions: dict,
     # consumption would give the first candidate the evidence and
     # every later one an empty stream — a spurious tie that
     # throws away a deterministic winner (the review's live find)
-    stream = list(probes)[:max(0, top_k)]
+    # RR20-63: dedup FIRST, cap AFTER — the old slice-then-dedup
+    # (differential_run dedups internally) starved the budget
+    # whenever duplicates sat inside the first top_k of the ranked
+    # stream: top_k bought fewer DISTINCT probes while candidates
+    # waited behind them (RR19-12's disease in the adjudication
+    # seat). A cap of 0 buys nothing (the a896532 law).
+    _cap = max(0, top_k)
+    _seen_ids: set = set()
+    stream = []
+    for _p in probes:
+        if len(stream) >= _cap:      # checked BEFORE the append: a cap
+            break                    # of 0 buys nothing (a896532's law)
+        _pid = getattr(_p, "probe_id", None)
+        if _pid in _seen_ids:
+            continue
+        _seen_ids.add(_pid)
+        stream.append(_p)
     profiles: list = []
     # RR17-51: collect per-label; the WINNER is only known after
     # decide, and its residual losses are NOT the losers' evidence —
