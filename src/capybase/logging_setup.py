@@ -101,4 +101,11 @@ def configure_logging(
     # own INFO level filters the file independently.
     log.setLevel(logging.DEBUG)
     log.propagate = False  # don't double-log through the root logger
+    # RR23-05: a read-only home skipped the file handler and a
+    # non-verbose run has no console handler — an EMPTY handler list
+    # with propagate=False lets logging.lastResort dump RAW warning
+    # text onto stderr, corrupting --quiet/porcelain output. The
+    # stdlib protocol for optional-handler loggers: NullHandler.
+    if not log.handlers:
+        log.addHandler(logging.NullHandler())
     return log

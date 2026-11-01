@@ -51,3 +51,35 @@ def test_rr21_21_reconfigure_closes_prior_handlers(tmp_path):
     streams2 = [h.stream for h in log2.handlers if hasattr(h, "stream")]
     configure_logging(data_dir=tmp_path)
     assert all(s.closed for s in streams2)
+
+
+def test_rr23_05_no_handlerless_logger_ever_leaks(tmp_path):
+    """RR23-05 (fails pre-fix — raw 'HEAD is detached' hit stderr):
+    a read-only home skips the file handler (OSError best-effort) and
+    a non-verbose run adds no console handler — an EMPTY handler list
+    with propagate=False hands every WARNING+ record to
+    logging.lastResort, which dumps unformatted text onto stderr and
+    corrupts --quiet/porcelain pipelines. The stdlib protocol:
+    NullHandler when no real handler attached."""
+    import contextlib
+    import io
+    import logging as _logging
+
+    from capybase.logging_setup import configure_logging
+    blocker = tmp_path / "logs"
+    blocker.write_text("not a dir")     # mkdir fails -> no file handler
+    log = configure_logging(verbose=False, quiet=False, data_dir=tmp_path)
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        log.warning("HEAD is detached; capybase rebases a branch")
+    assert err.getvalue() == ""
+    assert any(isinstance(h, _logging.NullHandler)
+               for h in log.handlers)
+    # control (green both sides): a healthy data dir still gets the
+    # real file handler
+    d2 = tmp_path / "ok"
+    log2 = configure_logging(verbose=False, data_dir=d2)
+    assert any(type(h).__name__ == "RotatingFileHandler"
+               for h in log2.handlers)
+    assert not any(isinstance(h, _logging.NullHandler)
+                   for h in log2.handlers)
