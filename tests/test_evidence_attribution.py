@@ -161,3 +161,30 @@ def test_the_restricted_producer_subset(tmp_path):
                        producers=["repair/model_ladder"])
     assert [e["producer"] for e in report["producers"]] == \
         ["repair/model_ladder"]
+
+
+def test_rr19_70_unknown_policies_do_not_certify_vacuously(tmp_path):
+    """RR19-70 (fails pre-fix on both fields): the honesty guard filtered
+    to re-derivable decisions and took all([]) — a journal whose
+    policies are ALL unknown to the registry (the report's renamed or
+    custom policy) certified baseline agreement over ZERO re-derived
+    decisions, and every producer then reported redundant_support (no
+    flips — None pairs are skipped — and touched > 0): a deprecation
+    recommendation for evidence that was never counterfactually tested.
+    The guard now demands at least one evaluable decision, and
+    redundant_support requires baseline agreement."""
+    src_path = _journal(tmp_path)
+    lines = []
+    for ln in src_path.read_text(encoding="utf-8").splitlines():
+        d = json.loads(ln)
+        if d.get("event_type") == "decision_made":
+            d["payload"]["policy_name"] = "hybrid_v3"  # unregistered
+        lines.append(json.dumps(d))
+    path = tmp_path / "unknown_policy_journal.jsonl"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    report = attribute(path)
+    assert report["decisions"] >= 1
+    assert report["baseline_agreed"] is False
+    for entry in report["producers"]:
+        if entry["decisions_consuming"] > 0:
+            assert entry["redundant_support"] is False, entry

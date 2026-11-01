@@ -112,9 +112,20 @@ def attribute(path, *, producers: list | None = None) -> dict:
     registry = policy_registry()
     base_fab = Fabric.from_events(events)
     base = _derive(base_fab, decisions, registry)
-    baseline_agreed = all(
-        b["result"] == (b["decision"].result, b["decision"].rule_path)
-        for b in base if b["result"] is not None)
+    # RR19-70: the honesty guard must not pass VACUOUSLY — a journal
+    # whose policies are ALL unknown to the registry (renamed, custom,
+    # un-migrated) filtered to an empty generator and all([]) read
+    # True, certifying baseline agreement over ZERO re-derived
+    # decisions; every producer then reported redundant_support (no
+    # flips — None pairs are skipped — and touched > 0), recommending
+    # deprecation of evidence that was never actually counterfactually
+    # tested.
+    evaluable_base = [b for b in base if b["result"] is not None]
+    baseline_agreed = (
+        bool(evaluable_base) and all(
+            b["result"] == (b["decision"].result,
+                            b["decision"].rule_path)
+            for b in evaluable_base)) if decisions else True
     observed = _producers_of(events)
     names = sorted(observed) if producers is None else \
         sorted(p for p in producers if p in observed)
@@ -185,7 +196,8 @@ def attribute(path, *, producers: list | None = None) -> dict:
             "decisions_consuming": touched,
             "decisions_changed": len(flips),
             "flips": flips[:20],
-            "redundant_support": (not flips and touched > 0),
+            "redundant_support": (not flips and touched > 0
+                                  and baseline_agreed),
             "unconsumed": touched == 0,
         })
     # uniqueness: a decision is this producer's UNIQUE contribution
