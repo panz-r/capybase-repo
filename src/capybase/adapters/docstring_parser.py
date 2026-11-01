@@ -255,11 +255,17 @@ def _parse_google_sections(text: str, info: DocstringInfo) -> None:
             continue
         if current_section is None:
             continue
-        # An entry under the current section: indented more than the header.
+        # An entry under the current section: indented more than the
+        # header. RR20-29: indentation is measured by WIDTH, not by
+        # literal spaces — the old startswith(" " * (n+1)) refused
+        # tab-indented docstrings outright (every \t-indented parameter
+        # read as a dedent and the whole section aborted, feeding
+        # DOC_SIGNATURE_MISMATCH verifiers an empty parameter set for
+        # valid documentation).
         stripped = line.strip()
         if not stripped:
             continue
-        if not line.startswith(" " * (section_indent + 1)):
+        if len(line) - len(line.lstrip()) <= section_indent:
             # Dedented back to or past the header → end of section.
             current_section = None
             continue

@@ -291,3 +291,23 @@ def test_rr17_47_indented_numpy_docstrings_parse():
               "  --\nmore : int\n    desc\n")
     info2 = parse_docstring_params(tricky, "python")
     assert info2.params == {"x", "more"}
+
+
+def test_rr20_29_tab_indented_google_sections_parse():
+    """RR20-29 (fails pre-fix: every tab-indented parameter read as a
+    dedent — the whole Args section aborted and the verifier saw an
+    EMPTY parameter set for valid documentation): indentation is
+    measured by width, not literal spaces. Space-indented sections
+    and the dedent-ends-section law are unchanged."""
+    from capybase.adapters.docstring_parser import parse_docstring_params
+    tab = ('Search API.\n\n\tArgs:\n\t\tquery: the search text.\n'
+           '\t\tlimit: max results.\n')
+    info = parse_docstring_params(tab, "python")
+    assert set(info.params) == {"query", "limit"}
+    space = ('Search API.\n\n    Args:\n        query: the text.\n'
+             '        limit: max results.\n')
+    assert set(parse_docstring_params(space, "python").params) == \
+        {"query", "limit"}
+    dedent = 'API.\n\n    Args:\n        q: text.\n\nReturns:\n    list.\n'
+    d = parse_docstring_params(dedent, "python")
+    assert set(d.params) == {"q"}     # dedent ended the section
