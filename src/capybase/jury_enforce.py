@@ -470,13 +470,21 @@ class EnforcementRouter:
         # This is the hard gate that means "the jury is inspecting what was
         # actually frozen." A mismatch is ALWAYS human_review (never accept,
         # never a comment counterexample that assumes the frozen buffer).
-        if ctx.frozen_fingerprint and ctx.candidate_fingerprint and (
+        # RR20-67: fail CLOSED on either fingerprint being EMPTY too
+        # — the old truthiness guard skipped the check exactly when
+        # verification was absent (an empty fingerprint means "not
+        # computed", and a gate that only fires when both values
+        # conveniently exist fail-OPENS). The invariant is "the jury
+        # inspected what was frozen": missing evidence is a refusal,
+        # never a pass.
+        if not (ctx.frozen_fingerprint and ctx.candidate_fingerprint) or (
             ctx.frozen_fingerprint != ctx.candidate_fingerprint
         ):
             return _to_human_review(
                 ctx, claim,
-                f"executable fingerprint changed before jury enforcement "
-                f"(frozen={ctx.frozen_fingerprint} candidate={ctx.candidate_fingerprint})",
+                f"executable fingerprint changed or missing before jury "
+                f"enforcement (frozen={ctx.frozen_fingerprint!r} "
+                f"candidate={ctx.candidate_fingerprint!r})",
                 decision, c_verdict, p_verdict, effective,
             )
 

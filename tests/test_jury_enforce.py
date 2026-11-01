@@ -692,3 +692,36 @@ def test_the_call_site_honors_the_latch_before_staging():
     assert i_latch < i_floor < i_stage
     # and the stop sets the escalation BEFORE returning
     assert "comment jury: human review required" in src[i_latch:i_latch + 600]
+
+
+def test_rr20_67_empty_fingerprints_fail_closed():
+    """RR20-67 (fails pre-fix: the truthiness guard skipped the
+    fingerprint check exactly when verification was ABSENT — an
+    empty fingerprint pair sailed through to the chair's route;
+    fail-open on missing evidence): either fingerprint empty, or a
+    mismatch, is ALWAYS human_review; matching non-empty
+    fingerprints pass the gate."""
+    ledger = _ledger()
+    claim = _claim()
+    packet = _packet(claim, ledger)
+    ev = [e for e in packet.evidence if e.kind == "code"][0]
+    src = [e for e in packet.evidence if e.kind == "source_comment"][0]
+    c = _v(evidence_ids=[ev.id])
+    p = _v(evidence_ids=[src.id], juror="provenance")
+    # both empty -> fail closed (pre-fix: the truthiness guard let
+    # this pass to the chair's route)
+    out = EnforcementRouter().route(claim, c, p, packet,
+                                    _ctx(ledger=ledger, fingerprint=""))
+    assert isinstance(out, HumanReviewOutcome)
+    assert "missing" in out.reason
+    # one empty -> fail closed (the candidate was never verified)
+    ctx = _ctx(ledger=ledger, fingerprint="frozen_fp")
+    ctx.candidate_fingerprint = ""
+    out2 = EnforcementRouter().route(claim, c, p, packet, ctx)
+    assert isinstance(out2, HumanReviewOutcome)
+    assert "missing" in out2.reason
+    # matching non-empty -> the gate passes and the supported pair
+    # accepts (the happy path the fix must not disturb)
+    out3 = EnforcementRouter().route(claim, c, p, packet,
+                                     _ctx(ledger=ledger))
+    assert isinstance(out3, AcceptOutcome)
