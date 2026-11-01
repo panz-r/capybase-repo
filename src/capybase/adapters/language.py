@@ -274,6 +274,26 @@ class RustAdapter(_BaseAdapter):
         )
 
 
+class RubyAdapter(_BaseAdapter):
+    """The Ruby language adapter (RR22-25: Family B — ``#`` comments,
+    ``def ... end`` blocks, no braces — the brace-family loop never
+    carried it and every ``.rb`` unit fell through to NullAdapter with
+    NO definition patterns and no comment-line knowledge, breaking
+    comment filtering and symbol search for Ruby conflicts)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            name="ruby",
+            comment_prefix="#",
+            comment_line_prefixes=("#", "=begin"),
+            source_extension=".rb",
+            _definition_patterns=(
+                "def {name}", "class {name}", "module {name}",
+            ),
+            container_has_braces=False,
+        )
+
+
 #: Per-language configuration for the brace-family adapters. Each
 #: entry is the keyword set for ``definition_patterns``; the rest (``//``
 #: comment prefix, ``container_has_braces=True``) is shared. Languages not
@@ -446,6 +466,7 @@ class LanguageAdapterRegistry:
 _REGISTRY = LanguageAdapterRegistry()
 _REGISTRY.register(PythonAdapter())
 _REGISTRY.register(RustAdapter())
+_REGISTRY.register(RubyAdapter())  # RR22-25: Family B, no braces
 for _lang in _BRACE_LANG_DEFINITION_PATTERNS:
     _REGISTRY.register(_BraceLangAdapter(_lang))
 

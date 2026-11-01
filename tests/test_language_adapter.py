@@ -203,10 +203,14 @@ def test_java_and_cpp_adapters_shape():
 
 
 def test_ruby_still_uses_null_adapter():
-    """Fix #12 regression guard: Ruby is NOT in the brace-language set (it's
-    Family B, indentation-delimited), so it still gets the NullAdapter. Ruby
-    support would need its own adapter (comment_prefix '#', no braces)."""
-    assert isinstance(adapter_for("ruby"), NullAdapter)
+    """Fix #12 regression guard, EVOLVED by RR22-25: Ruby is NOT in
+    the brace-language set (it's Family B, indentation-delimited) —
+    that law stands; the guard's own docstring said ruby support
+    'would need its own adapter (comment_prefix #, no braces)', and
+    RR22-25 delivered exactly that. The brace family must never pick
+    it up; the dedicated RubyAdapter owns it."""
+    assert not isinstance(adapter_for("ruby"), NullAdapter)
+    assert not isinstance(adapter_for("ruby"), type(adapter_for("c")))
 
 
 def test_language_map_single_source_of_truth():
@@ -790,3 +794,33 @@ def test_rr18_57_registry_aliases_derive_from_the_catalog():
     assert adapter_for("rs").comment_prefix == "//"
     assert adapter_for("golang").name == "go"
     assert adapter_for("golang").container_has_braces is True
+
+
+def test_rr22_25_ruby_has_a_family_b_adapter():
+    """RR22-25 (fails pre-fix): Ruby is Family B (# comments, def...end
+    blocks — not a brace language), so the brace-family registration
+    loop never carried it and adapter_for('ruby') returned NullAdapter
+    with NO definition patterns and NO comment-line knowledge — yet
+    detect_language tags .rb units 'ruby' (probed), so comment
+    filtering and symbol search were silently blind for Ruby
+    conflicts."""
+    from capybase.adapters.language import adapter_for, registry
+    from capybase.conflict_extractor import detect_language
+    assert detect_language("app/services/payment_service.rb") == "ruby"
+    a = adapter_for("ruby")
+    assert type(a).__name__ == "RubyAdapter"
+    assert a.name == "ruby"
+    assert a.comment_prefix == "#"
+    assert a.comment_line_prefixes == ("#", "=begin")
+    assert a.source_extension == ".rb"
+    assert a.container_has_braces is False
+    # the definition patterns format like every other adapter's
+    formatted = [p.format(name="process_payment")
+                 for p in a.definition_patterns()]
+    assert formatted == [
+        "def process_payment", "class process_payment",
+        "module process_payment",
+    ]
+    assert "ruby" in registry().supported
+    # control: a genuinely unknown language still gets the NullAdapter
+    assert type(adapter_for("cobol")).__name__ == "NullAdapter"
