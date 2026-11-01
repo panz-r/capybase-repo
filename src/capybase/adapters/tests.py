@@ -41,6 +41,22 @@ class TestRunner:
 
     def run(self, command: str, *, cwd: str | None = None) -> TestRunResult:
         argv = shlex.split(command)
+        # RR19-58: an empty/whitespace command (an unset config value)
+        # crashed Popen with IndexError — the structured unknown verdict,
+        # same as the not-found arm below, so the orchestrator's
+        # verdict-aware path surfaces the configuration problem.
+        if not argv:
+            return TestRunResult(
+                passed=False,
+                returncode=-1,
+                stdout="",
+                stderr="empty test command",
+                command=command,
+                verdict=TestVerdict(
+                    kind="unknown", tool="",
+                    summary="empty test command",
+                ),
+            )
         # s27-74 (ninth pass): reap the WHOLE process tree on timeout —
         # subprocess.run(timeout=...) kills only the direct child, and a
         # test suite that spawns servers/daemons (pytest fixtures, cargo
@@ -55,6 +71,11 @@ class TestRunner:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                # RR19-58: strict decode raised UnicodeDecodeError out of
+                # communicate() on binary output (core dumps, memory
+                # prints), skipping the killpg cleanup below and leaking
+                # the whole session as an orphaned daemon.
+                errors="replace",
                 start_new_session=True,
             )
         except FileNotFoundError as exc:

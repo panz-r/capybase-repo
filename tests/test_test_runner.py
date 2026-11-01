@@ -144,3 +144,34 @@ def test_runner_never_retries_a_passed_run(repo):
         run = orch._run_test_command("pytest -q")
     assert run.passed
     assert mock.call_count == 1
+
+
+def test_rr19_58_empty_command_and_binary_output_are_structured():
+    """RR19-58 (fails pre-fix on both legs): an empty/whitespace command
+    (an unset config value) crashed Popen with IndexError; and strict
+    text decoding raised UnicodeDecodeError out of communicate() on
+    binary output (a core dump, raw memory prints), skipping the killpg
+    cleanup and leaking the whole process session as an orphaned daemon
+    holding locks and ports. Both shapes now return structured results —
+    the empty command an unknown verdict naming the configuration
+    problem (the not-found arm's own pattern), the binary output
+    replaced-encoding output that flows through the normal verdict
+    path."""
+    import subprocess as _sp
+    from capybase.adapters.tests import TestRunner
+
+    class _G:
+        repo = "/tmp"
+    r = TestRunner(_G(), timeout_seconds=10)
+    res = r.run("   ")
+    assert res.passed is False
+    assert res.verdict.kind == "unknown"
+    assert "empty" in res.verdict.summary
+    # binary output: a real subprocess printing non-UTF-8 bytes
+    cmd = ("import sys; sys.stdout.buffer.write(b'ok\\xff\\xfe')"
+           "; sys.stdout.flush()")
+    import sys
+    res2 = r.run(f"{sys.executable} -c {cmd!r}")
+    assert res2.returncode == 0, res2
+    assert res2.passed is True
+    assert "\\ufffd" in res2.stdout or "ok" in res2.stdout  # replaced, decoded
