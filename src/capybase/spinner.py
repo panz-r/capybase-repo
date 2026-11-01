@@ -105,6 +105,15 @@ class Spinner:
     def stop(self, final_msg: str | None = None) -> None:
         """Stop the thread and clear the bottom line (or leave ``final_msg``)."""
         if not self.active:
+            # RR21-05: the non-TTY shape (CI, redirection, pipes —
+            # start() was a no-op, no thread ever ran) used to drop
+            # final_msg ENTIRELY: the completion summary never reached
+            # the stream. flush_line already falls back to a plain
+            # stream-faithful write in exactly this state (RR19-79);
+            # stop's final message rides the same fallback.
+            if final_msg:
+                self.stream.write(final_msg + "\n")
+                self.stream.flush()
             return
         self._stop.set()
         t = self._thread
@@ -115,10 +124,14 @@ class Spinner:
         with self._paint_lock:
             if self._painting:
                 self._clear_line_locked()
-                if final_msg:
-                    self.stream.write(final_msg + "\n")
-                self.stream.flush()
                 self._painting = False
+            # RR21-05 leg 2: the message rides whether or not a frame
+            # had painted yet (stop() before the first frame, or
+            # right after a pause, leaves _painting False — the old
+            # nesting dropped the message in exactly those states).
+            if final_msg:
+                self.stream.write(final_msg + "\n")
+            self.stream.flush()
 
     # ------------------------------------------------------- pause/resume (human)
 

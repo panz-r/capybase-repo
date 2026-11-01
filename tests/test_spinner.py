@@ -301,3 +301,37 @@ def test_rr19_79_inactive_flush_line_writes_the_configured_stream():
         sp.flush_line("second line")
     assert out.getvalue() == ""
     assert "second line" in buf.getvalue()
+
+
+def test_rr21_05_final_msg_reaches_the_stream_in_every_state():
+    """RR21-05 (fails pre-fix, both legs): stop() returned
+    IMMEDIATELY when inactive — the non-TTY shape (CI, redirection,
+    pipes: start() is a designed no-op, no thread ever ran) — so the
+    completion summary never reached the stream at all; and when
+    active but _painting False (stop before the first frame paints,
+    or right after a pause), the `if final_msg` nested inside
+    `if self._painting` skipped the write the same way. flush_line
+    already falls back to a plain stream-faithful write in the
+    inactive state (RR19-79); stop's final message rides it too."""
+    import io
+    from capybase.spinner import Spinner
+    # leg 1: non-TTY (a StringIO is not a TTY) — start() is a no-op
+    buf = io.StringIO()
+    s = Spinner(stream=buf)
+    s.start("working")
+    s.stop(final_msg="done: reconciled 3 picks")
+    assert "done: reconciled 3 picks" in buf.getvalue()
+    # stop with no message stays a silent no-op
+    buf2 = io.StringIO()
+    s2 = Spinner(stream=buf2)
+    s2.start("working")
+    s2.stop()
+    assert buf2.getvalue() == ""
+    # leg 2: TTY path, stopped before any frame paints (_painting
+    # False) — the message must still land
+    buf3 = io.StringIO()
+    s3 = Spinner(stream=buf3, isatty=lambda: True,
+                 get_width=lambda: 80)
+    s3.start("working")
+    s3.stop(final_msg="done before first frame")
+    assert "done before first frame" in buf3.getvalue()
