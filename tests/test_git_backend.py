@@ -128,3 +128,53 @@ def test_rr20_12_backup_namespace_matching_is_component_bound(tmp_path):
     gb = GitBackend(repo)
     assert gb.list_backup_refs() == \
         ["capybase/backup/main@20260101-000000"]
+
+
+def test_rr20_37_empty_tree_oid_matches_repo_format(tmp_path):
+    """RR20-37 (live-probed: the SHA-1 literal is 'unknown revision'
+    in a --object-format=sha256 repo — root-commit diffs aborted):
+    the empty-tree oid is computed per repo format (hash-object of
+    empty stdin), matching the SHA-1 constant on sha1 repos and
+    git's own value on sha256; the diff against it works in both."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+
+    for fmt, want in (
+            ("sha1", "4b825dc642cb6eb9a060e54bf8d69288fbee4904"),
+            # git's canonical sha256 empty tree — NOTE the report's
+            # own constant (6ef8700683...) is WRONG; the live value is
+            # 6ef19b41..., which is exactly why the fix computes it
+            # per repo instead of trusting a table.
+            ("sha256",
+             "6ef19b41225c5369f1c104d45d8d85efa9b057b5"
+             "3b14b4b9b939dd74decc5321")):
+        repo = tmp_path / fmt
+        repo.mkdir()
+        subprocess.run(
+            ["git", "init", "-q", "-b", "main",
+             "--object-format", fmt, str(repo)],
+            check=True, capture_output=True)
+        gb = GitBackend(repo)
+        assert gb.empty_tree_oid() == want, fmt
+        # cached (same value twice)
+        assert gb.empty_tree_oid() == want
+        # and the sha256 repo's root commit diffs against it
+        if fmt == "sha256":
+            subprocess.run(
+                ["git", "-C", str(repo), "config", "user.email", "t@t"],
+                check=True, capture_output=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "config", "user.name", "t"],
+                check=True, capture_output=True)
+            (repo / "f").write_text("x\n")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"],
+                           check=True, capture_output=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.email=t@t",
+                 "-c", "user.name=t", "commit", "-q", "-m", "root"],
+                check=True, capture_output=True)
+            head = gb._run_ok(["rev-parse", "HEAD"], what="head")
+            out = gb._run_ok(
+                ["diff", "--name-status", "-M", want, head.strip()],
+                what="root diff")
+            assert out.strip().startswith("A\tf")

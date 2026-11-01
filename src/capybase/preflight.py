@@ -154,6 +154,22 @@ def _check_clean_worktree(git: "GitBackend", *, autostash: bool) -> PreflightChe
             detail="working tree is clean",
         )
     if autostash:
+        # RR20-38: --autostash stashes TRACKED modifications only —
+        # untracked files ride the checkout and abort the rebase the
+        # moment a replayed commit creates a colliding path. The green
+        # "will stash and reapply them" was a promise git never makes
+        # for untracked content.
+        untracked = git.untracked_files()
+        if untracked:
+            return PreflightCheck(
+                name="clean-worktree", ok=False, blocking=True,
+                detail=(f"working tree has {len(untracked)} untracked "
+                        f"file(s) (e.g. {untracked[0]!r}); --autostash "
+                        f"stashes tracked modifications only — a "
+                        f"replayed commit creating a colliding path "
+                        f"aborts the rebase. Clean, commit, or stash "
+                        f"(-u) them first."),
+            )
         return PreflightCheck(
             name="clean-worktree", ok=True, blocking=True,
             detail="working tree has changes; --autostash will stash and reapply them",

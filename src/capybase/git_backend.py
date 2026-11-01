@@ -92,10 +92,33 @@ class GitBackend:
         # backward compat). When > 0, subprocess.run gets timeout= and a
         # TimeoutExpired is caught → GitResult(ok=False, stderr="timed out").
         self.timeout_seconds = timeout_seconds
+        # RR20-37: the canonical empty-tree OID, per REPOSITORY object
+        # format (SHA-1 and SHA-256 repos hash the empty tree
+        # differently) — resolved lazily, cached.
+        self._empty_tree_cache: "str | None" = None
         if check_git:
             self._run_ok(["rev-parse", "--git-dir"], what="rev-parse")
 
     # ------------------------------------------------------------------ low level
+
+    def empty_tree_oid(self) -> str:
+        """The canonical empty-tree object id for THIS repo's format.
+
+        RR20-37: the hardcoded SHA-1 empty tree (4b825dc...) is not a
+        valid object name in a --object-format=sha256 repository —
+        root-commit diffing/mapping aborted with 'Not a valid object
+        name'. hash-object of the empty stdin computes the right id
+        under either format (git does not need the object to exist);
+        the SHA-1 constant stays as the offline fallback.
+        """
+        if self._empty_tree_cache is None:
+            res = self._run(["hash-object", "-t", "tree", "--stdin"],
+                            input_bytes=b"", what="empty tree oid")
+            self._empty_tree_cache = (
+                res.stdout.strip()
+                if res.ok and res.stdout.strip()
+                else "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+        return self._empty_tree_cache
 
     def _run(
         self,
@@ -307,6 +330,21 @@ class GitBackend:
                 except ValueError:
                     continue
         return (0, 0)
+
+    def untracked_files(self) -> "list[str]":
+        """Untracked files in the worktree (RR20-37's sibling).
+
+        RR20-38: git's --autostash stashes TRACKED modifications only —
+        untracked files ride the checkout and collide with any file
+        the rebase creates. Same .rebase-agent exclusion as
+        worktree_is_clean.
+        """
+        out = self._run_ok(
+            ["status", "--porcelain", "--", ":(exclude).rebase-agent"],
+            what="status --porcelain",
+        )
+        return [line[3:].strip() for line in out.splitlines()
+                if line.startswith("?? ")]
 
     def worktree_is_clean(self) -> bool:
         """True if the worktree has no user changes.

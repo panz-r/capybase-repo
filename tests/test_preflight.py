@@ -277,3 +277,41 @@ def test_rr18_44_unparseable_git_version_warns_not_blocks():
     assert not PreflightReport(checks=[old]).passed
     new = _check_git_version(SimpleNamespace(git_version=lambda: (2, 45)))
     assert new.ok and new.blocking
+
+
+def test_rr20_38_autostash_refuses_untracked_files(repo: Path):
+    """RR20-38 (fails pre-fix: green 'will stash and reapply them'
+    while git's --autostash stashes TRACKED modifications only — an
+    untracked file colliding with a replayed path aborts the rebase
+    mid-flight): untracked presence under --autostash BLOCKS with the
+    honest reason; tracked-only dirt still passes; a clean tree still
+    passes."""
+    from pathlib import Path as P
+    from capybase.git_backend import GitBackend
+    from capybase.preflight import _check_clean_worktree
+
+    gb = GitBackend(repo)
+    # clean tree passes
+    r0 = _check_clean_worktree(gb, autostash=True)
+    assert r0.ok and "clean" in r0.detail
+    # untracked file under --autostash BLOCKS
+    scratch = P(repo) / "scratch"
+    scratch.mkdir(exist_ok=True)
+    (scratch / "config.json").write_text("{}\n")
+    r1 = _check_clean_worktree(gb, autostash=True)
+    assert not r1.ok and r1.blocking
+    assert "untracked" in r1.detail
+    assert "autostash" in r1.detail.lower()
+    # tracked-only dirt still passes under --autostash
+    import subprocess
+    (P(repo) / "tracked.txt").write_text("edited\n")
+    subprocess.run(["git", "-C", str(repo), "add", "tracked.txt"],
+                   check=True, capture_output=True)
+    (P(repo) / "tracked.txt").write_text("edited again\n")
+    # remove the untracked scratch so the shape is tracked-only
+    subprocess.run(["rm", "-rf", str(scratch)], check=True)
+    r2 = _check_clean_worktree(gb, autostash=True)
+    assert r2.ok and "autostash will stash" in r2.detail
+    # and without --autostash any dirt still blocks (control)
+    r3 = _check_clean_worktree(gb, autostash=False)
+    assert not r3.ok

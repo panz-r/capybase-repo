@@ -163,7 +163,7 @@ def shadow_report_for_commit(
     # EMPTY TREE — commit_patch's diff-tree --root already supports
     # roots; the old hard None aborted the whole report.
     source_tree = (parent.stdout.strip() if parent.ok
-                   else "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+                   else git.empty_tree_oid())
     report = map_versions(
         git, source_tree, target_tree,
         [(g.old_path, g.new_path) for g in groups])
@@ -234,7 +234,7 @@ def rescue_bundle(
     # sibling's law) — the hard None aborted rescue on the very first
     # commit of a repository or orphaned branch.
     source_tree = (parent.stdout.strip() if parent.ok
-                   else "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+                   else git.empty_tree_oid())
     report = map_versions(
         git, source_tree, target_tree,
         [(g.old_path, g.new_path) for g in groups])

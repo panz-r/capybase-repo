@@ -149,7 +149,15 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
     if not shas:
         plan.replay_order_status = UNKNOWN
         return plan
-    _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    # RR20-37: the empty tree is hashed per repo object format — the
+    # SHA-1 literal is invalid in a sha256 repo and root-commit diffs
+    # aborted. Computed once (hash-object of empty stdin); the SHA-1
+    # constant remains the offline fallback.
+    _tree_probe = _git(repo, "hash-object", "-t", "tree", "--stdin")
+    _EMPTY_TREE = (_tree_probe.stdout.strip()
+                   if _tree_probe.returncode == 0
+                   and _tree_probe.stdout.strip()
+                   else "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
     for cf, sha in zip(plan.commits, shas):
         # RR15-24: a ROOT commit (orphan branch or repo start) has no
         # sha^ — the unconditional parent diff exits 128 and degraded
