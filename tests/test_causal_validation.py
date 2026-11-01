@@ -838,3 +838,32 @@ def test_rr20_59_hidden_paths_keep_their_dot():
     # unknown plain path returns verbatim
     assert canonicalize_build_path(".circleci/c.yml", keys) \
         == ".circleci/c.yml"
+
+
+def test_rr20_79_rootless_families_count_their_real_members():
+    """RR20-79 (fails pre-fix): size unconditionally added 1 for the
+    root — but build_families' own None-root shapes (derivative-only
+    and unclassified families) have NO root to count, so a single
+    unclassified diagnostic reported size 2 (probe pre-fix: three
+    unclassified warnings -> sizes [2, 2, 2], the orchestrator's
+    'sizes' telemetry counting 6 for 3 real diagnostics)."""
+    from capybase.causal_validation import Diagnostic, build_families
+    diags = [
+        Diagnostic(tool="gcc", message="unused variable x", path="a.c", line=3),
+        Diagnostic(tool="gcc", message="unused variable y", path="b.c", line=4),
+        Diagnostic(tool="gcc", message="unused variable z", path="c.c", line=5),
+    ]
+    fams = build_families(diags)
+    assert len(fams) == 3
+    assert all(f.root is None for f in fams)   # unclassified-only
+    assert [f.size for f in fams] == [1, 1, 1]
+    assert sum(f.size for f in fams) == 3      # telemetry totals truth
+    # the rooted control: root + derivatives counts all members
+    from capybase.causal_validation import ROLE_ROOT, ROLE_DERIVATIVE
+    root = Diagnostic(tool="rustc", message="E0432", path="m.rs",
+                      role=ROLE_ROOT)
+    deriv = Diagnostic(tool="rustc", message="note: imported here",
+                       path="m.rs", role=ROLE_DERIVATIVE)
+    fams2 = build_families([root, deriv])
+    assert len(fams2) == 1 and fams2[0].root is root
+    assert fams2[0].size == 2

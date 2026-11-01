@@ -959,7 +959,12 @@ class DiagnosticFamily:
 
     @property
     def size(self) -> int:
-        return 1 + len(self.derivatives)
+        # RR20-79: a rootless family (derivative-only or
+        # unclassified — build_families' own None-root shapes) has no
+        # root to count; the unconditional +1 doubled every one of
+        # them in the telemetry (3 unclassified warnings -> sizes
+        # [2, 2, 2] — 6 counted for 3 real diagnostics).
+        return (1 if self.root is not None else 0) + len(self.derivatives)
 
 
 def build_families(diags) -> list:
