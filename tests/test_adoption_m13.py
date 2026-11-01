@@ -247,3 +247,41 @@ def test_adoption_bounds_refuse_loudly(tmp_path):
             assert "bounds" in str(e)
         else:
             raise AssertionError(f"bounds {bad} accepted")
+
+
+def test_rr19_01_cleanup_failure_never_aborts_the_all_fail_report(
+        tmp_path):
+    """RR19-01 (fails pre-fix on the cleanup leg): a teardown
+    failure (locked ref, PermissionError) propagated straight
+    through all_fail_report — aborting the report whose entire
+    purpose is preserving the original escalation snapshot, and
+    losing the bookmark deletion that follows it in the recovery
+    loop. The failure is now isolated AND recorded (the house's
+    observable-failure doctrine — never a silent swallow). The
+    journal-schema leg of the report was CALIBRATED UNREACHABLE:
+    the orchestrator's only constructor site passes the
+    BridgedSpeculationJournal, a SpeculationJournal subclass with
+    the exact pinned schema — the blueprint's getattr wall was
+    rejected as dead hardening that fabricates 'unknown' events
+    against the pinned audit shape."""
+    repo, plan, snapshot, branch, semantics, shas = _fixture(
+        tmp_path)
+    j, refs = _journal_with_refs()
+
+    def cleanup():
+        raise PermissionError("/tmp locked")
+
+    adoption = SeriesAdoption(snapshot, j, cleanup=cleanup)
+    report = adoption.all_fail_report()          # no raise
+    audit = report["backtracking_audit"]
+    assert audit["speculative_refs_deleted"] == []
+    assert "PermissionError" in audit["cleanup_error"]
+    # the snapshot report itself is intact and untouched
+    assert report["original_escalation"]["verdict"] == "ESCALATE"
+    assert snapshot.verify() is True
+    # a healthy cleanup still returns its refs and records no error
+    adoption2 = SeriesAdoption(snapshot, j,
+                               cleanup=lambda: list(refs))
+    audit2 = adoption2.all_fail_report()["backtracking_audit"]
+    assert audit2["speculative_refs_deleted"] == list(refs)
+    assert audit2["cleanup_error"] == ""

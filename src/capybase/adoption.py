@@ -170,13 +170,29 @@ class SeriesAdoption:
         injected cleanup over the journal's minted refs) and report
         the UNTOUCHED snapshot state verbatim plus the backtracking
         audit appendix (events and REAL charges — discarded
-        branches included)."""
-        deleted = []
+        branches included).
+
+        RR19-01: the cleanup is ISOLATED — a teardown failure (a
+        locked ref, a permission error) must not abort the report
+        whose entire purpose is preserving the original snapshot;
+        the failure is RECORDED in the audit (observable, never a
+        silent swallow). The journal schema stays STRICT: the
+        constructor's journal is the SpeculationJournal contract
+        (the orchestrator's bridge subclasses it) — a getattr wall
+        would fabricate 'unknown'-kind events for a journal shape
+        nothing constructs."""
+        deleted: list = []
+        cleanup_error = ""
         if self._cleanup is not None:
-            deleted = list(self._cleanup() or [])
+            try:
+                deleted = list(self._cleanup() or [])
+            except Exception as exc:  # noqa: BLE001 — teardown
+                # never aborts the all-fail report
+                cleanup_error = f"{type(exc).__name__}: {exc}"[:200]
         report = self._snapshot.report(self._journal)
         report["backtracking_audit"] = {
             "speculative_refs_deleted": deleted,
+            "cleanup_error": cleanup_error,
             "charges": self._journal.charge_summary(),
             "events": [
                 {"kind": e.kind, "branch_ref": e.branch_ref,
