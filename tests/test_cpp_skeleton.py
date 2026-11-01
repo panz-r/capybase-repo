@@ -373,3 +373,39 @@ def test_rr19_46_inline_class_methods_enter_the_skeleton():
     # the field never enters
     assert not any("count_" == f.split("(")[0].split(" ")[-1].strip()
                    for f in fns if "(" in f), fns
+
+
+def test_rr21_42_operator_overloads_join_the_skeleton():
+    """RR21-42 (fails pre-fix, both legs): the member scanner passed
+    j-1 (the operator SYMBOL, never the 'operator' keyword) to
+    _is_operator_name — every operator overload was silently ERASED
+    from extracted class skeletons (probe pre-fix: only Vector::size
+    survived); and the helper's symbol collection — dead code until
+    the caller fix reached it — swallowed the parameter '(' of
+    single-symbol operators ('operator+' read as 'operator+()').
+    The scanner scans back for the 'operator' ident now, and '(' may
+    only OPEN a symbol (the call operator)."""
+    from capybase.adapters.cpp_skeleton import extract_skeleton
+    src = (
+        "class Vector {\n"
+        "public:\n"
+        "    Vector operator+(const Vector& other);\n"
+        "    bool operator==(const Vector& other);\n"
+        "    bool operator<(const Vector& o);\n"
+        "    int& operator[](int i);\n"
+        "    void operator()(int x);\n"
+        "    Vector operator<<(int n);\n"
+        "    void* operator new(size_t s);\n"
+        "    int size();\n"
+        "};\n")
+    fns = list(extract_skeleton(src).functions)
+    assert "Vector::operator+(const Vector & other)" in fns
+    assert "Vector::operator==(const Vector & other)" in fns
+    assert "Vector::operator<(const Vector & o)" in fns
+    assert "Vector::operator[](int i)" in fns
+    assert "Vector::operator()()" in fns          # the call operator
+    assert "Vector::operator<<(int n)" in fns
+    assert "Vector::operator new(size_t s)" in fns
+    assert "Vector::size()" in fns                # the plain member
+    # no 'operator+('-shaped over-collection remains
+    assert not any("(" in fn.split("(")[0] for fn in fns)

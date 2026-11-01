@@ -78,9 +78,15 @@ def _is_operator_name(tokens: list, start: int) -> tuple[bool, str]:
     if t.kind != "ident" or t.text != "operator":
         return False, ""
     # Collect the operator symbol from the following punctuation tokens.
+    # RR21-42 (leg 2 — dead code until the caller fix above reached
+    # it): a '(' after a collected symbol is the PARAMETER list of a
+    # non-call operator (operator+(const T&) collected '+(' before)
+    # — '(' may only OPEN the symbol (the call operator '()').
     parts: list[str] = []
     k = start + 1
     while k < len(tokens) and tokens[k].kind == "punct" and tokens[k].text in _OPERATOR_PUNCT:
+        if tokens[k].text == "(" and parts:
+            break
         parts.append(tokens[k].text)
         k += 1
         # ``()`` and ``[]`` are two-token operators; stop after the closing half.
@@ -211,7 +217,22 @@ def _classify_member(
                     p_depth += 1
                     continue
                 # Extract the method name (handle operator overloads).
-                is_op, op_name = _is_operator_name(buf_tokens, j - 1)
+                # RR21-42: the operator SYMBOL sits between
+                # 'operator' and '(' — j-1 is the symbol, never the
+                # keyword, so the old _is_operator_name(buf_tokens,
+                # j - 1) failed for EVERY overload (operator+,
+                # operator==, operator[] erased from the skeleton).
+                # Scan back for the 'operator' ident (within the
+                # operator-symbol span) and classify from there.
+                is_op = False
+                op_name = ""
+                for op_k in range(max(0, j - 4), j):
+                    if (buf_tokens[op_k].kind == "ident"
+                            and buf_tokens[op_k].text == "operator"):
+                        is_op, op_name = _is_operator_name(
+                            buf_tokens, op_k)
+                        if is_op:
+                            break
                 if is_op:
                     method_name = op_name
                 elif name_tok.kind == "ident":
