@@ -386,3 +386,31 @@ def test_rr18_31_scattered_and_loadbearing_deletions_still_block():
     r2 = propose_deletion_application(
         loadbearing, [ob("    if cond {")], language="rust")
     assert r2.status == "BLOCKED"
+
+
+def test_rr22_32_frequency_matched_repeats_delete():
+    """RR22-32 (fails pre-fix): the ambiguity gate flagged ANY line
+    occurring multiple times in the candidate — but a dead block
+    carrying repeated lines (two pass statements, repeated dividers)
+    targets ALL occurrences 1:1, and there is no site selection to
+    be ambiguous about. Only a PARTIAL match (candidate 2, deleting
+    1) stays ambiguous — the RR-era site-selection law."""
+    resolved = (
+        "class Stub:\n"
+        "    pass\n"
+        "    pass\n"
+        "\n"
+        "def live():\n"
+        "    return 1\n"
+    )
+    missing = [_del_ob("    pass"), _del_ob("    pass"),
+               _del_ob("class Stub:")]
+    r = propose_deletion_application(resolved, missing)
+    assert r.status == STATUS_APPLIED, r.certificate
+    assert "pass" not in r.text
+    assert "def live()" in r.text
+    # the partial-match control: candidate 2, deleting 1 -> AMBIGUOUS
+    missing2 = [_del_ob("    pass")]
+    r2 = propose_deletion_application(resolved, missing2)
+    assert r2.status == STATUS_AMBIGUOUS
+    assert "multiple times" in r2.certificate["reason"]

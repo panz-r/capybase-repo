@@ -110,9 +110,20 @@ def propose_deletion_application(
             _n = _normalize(cl)
             if _n in delete_norms:
                 norm_counts[_n] = norm_counts.get(_n, 0) + 1
+        # RR22-32: frequency-MATCHED deletions are not ambiguous — a
+        # dead block carrying repeated lines (two pass statements,
+        # repeated dividers) deletes ALL of them 1:1; the ambiguity
+        # law is about SITE SELECTION, and there is no site to choose
+        # when every occurrence is targeted.
+        delete_counts: dict[str, int] = {}
+        for dl in to_delete:
+            _n = _normalize(dl)
+            delete_counts[_n] = delete_counts.get(_n, 0) + 1
         ambiguous = sorted({
             ln for ln in to_delete
-            if norm_counts.get(_normalize(ln), 0) > 1})
+            if norm_counts.get(_normalize(ln), 0) > 1
+            and norm_counts.get(_normalize(ln), 0)
+            != delete_counts.get(_normalize(ln), 0)})
         if ambiguous:
             return ImportUnionResult(
                 status=STATUS_AMBIGUOUS, text=resolved_text,

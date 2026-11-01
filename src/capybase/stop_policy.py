@@ -99,7 +99,11 @@ def consider_stop(*, eligible, attempted,
         return StopDecision(
             True, NO_ELIGIBLE,
             "nothing is invocable at this seam")
-    if set(eligible) <= set(attempted):
+    # RR22-31: an unpopulated attempt history (initial state, an
+    # audit journal entry not yet carrying it) is the EMPTY set —
+    # set(None) crashed the whole stop evaluation with TypeError.
+    attempted_set = set(attempted) if attempted is not None else set()
+    if set(eligible) <= attempted_set:
         return StopDecision(
             True, EXHAUSTED,
             "every eligible mechanism already ran for this "

@@ -174,3 +174,21 @@ def test_rr18_41_exhausted_semantics_and_the_architectural_census():
         budget_exhausted=False, state_seen_before=False,
         cegis_cap_reached=False)
     assert d2.stop is False  # structural still unattempted
+
+
+def test_rr22_31_unpopulated_attempt_history_is_the_empty_set():
+    """RR22-31 (fails pre-fix): attempted=None (an initial state, an
+    audit journal entry not yet carrying the history) crashed
+    consider_stop with TypeError at set(None) — the policy's own
+    doctrine is 'pure and total'; None reads as the empty set."""
+    from capybase.stop_policy import consider_stop
+    d = consider_stop(eligible=("llm",), attempted=None,
+                      budget_exhausted=False, state_seen_before=False,
+                      cegis_cap_reached=False)
+    assert d.stop is False
+    # and None with everything eligible already tried elsewhere still
+    # declines properly (control)
+    d2 = consider_stop(eligible=(), attempted=None,
+                       budget_exhausted=False, state_seen_before=False,
+                       cegis_cap_reached=False)
+    assert d2.stop is True
