@@ -194,7 +194,12 @@ def run_speculative_search(candidates, history: SeriesSearchHistory,
                 stopped_by="exhausted")
         outcome = runner()
         attempts.append((key, outcome))
-        history.record(key, key[0], outcome)
+        # RR20-40: a runner may have recorded ITS OWN attempt (the
+        # public observe_failure seat exists for exactly that) — the
+        # loop's record was unconditional and crashed the whole
+        # search with the never-twice ValueError on return.
+        if not history.seen(key):
+            history.record(key, key[0], outcome)
         if outcome == BRANCH_PASSED:
             return SearchOutcome(
                 outcome=outcome, attempts=attempts)

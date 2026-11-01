@@ -240,3 +240,40 @@ def test_rr18_51_all_duplicates_report_the_cycle():
     out2 = run_speculative_search(
         [(key, runner2), (key, runner2)], h2, Budget(64), None)
     assert out2.stopped_by == "candidates_exhausted"
+
+
+def test_rr20_40_self_recording_runner_does_not_crash_the_search():
+    """RR20-40 (fails pre-fix: ValueError 'attempt ... already
+    recorded — never the same branch twice' escaping the loop): a
+    runner may record ITS OWN attempt through the public
+    observe_failure seat; the loop's unconditional record then hit
+    the memory's own never-twice guard and crashed the whole search.
+    The loop now records only what the runner left unrecorded."""
+    from capybase.search_history import (
+        FailureSignature, SeriesSearchHistory, branch_key,
+        run_speculative_search, speculative_budget)
+
+    FAILED = "branch_failed"
+    h = SeriesSearchHistory()
+    key = branch_key("C1", "alt-self", 3, "ce-self")
+
+    def self_recording_runner():
+        sig = FailureSignature(family="f", root_diagnostic="d",
+                                implicated=("p",), causal_cluster="c",
+                                residual_obligation="")
+        h.observe_failure("C1", "alt-self", 3, "ce-self",
+                          sig, sig, FAILED)
+        return FAILED
+
+    budget = speculative_budget(shared_total=8, reserved=4)
+    result = run_speculative_search(
+        [(key, self_recording_runner)], h, budget, None)
+    assert result.attempts == [(key, FAILED)]          # ran, no crash
+    assert h.seen(key)                                  # recorded ONCE
+    # and an unrecording runner still records through the loop
+    h2 = SeriesSearchHistory()
+    key2 = branch_key("C1", "alt-plain", 3, "ce-2")
+    r2 = run_speculative_search(
+        [(key2, lambda: "dead_end")], h2,
+        speculative_budget(shared_total=8, reserved=4), None)
+    assert h2.seen(key2)
