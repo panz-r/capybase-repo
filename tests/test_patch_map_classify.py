@@ -355,3 +355,52 @@ def test_rr18_47_bare_empty_context_still_counts():
             for c in g.changes]
     assert prefixed == bare == [
         ("replace", Span(start=13, end=13), Span(start=13, end=13))]
+
+
+def test_rr19_24_weak_before_strong_after_is_ambiguous_not_misanchored(
+        tmp_path):
+    """RR19-24 BOTH LEGS REJECTED (guard-reachability proof, live through
+    the real pipeline): leg 1 claimed the one-sided-anchor branch picks
+    the WEAK before-anchor when b_map holds while after is strong — but
+    that mixed state never REACHES the elif: the earlier two-sided branch
+    (b_map and a_map) intercepts every both-mapped state (rendering the
+    weak/strong mix AMBIGUOUS by design), and the elif's reachable states
+    are exactly (b_map, strong-before, no-after-map) or (a_map,
+    strong-after, no-before-map) — in both, 'before if b_map else after'
+    selects the STRONG side. The blueprint is a no-op on every reachable
+    state. Leg 2 (line-1 changes 'drop boundary evidence') names evidence
+    that does not exist: a boundary anchor carries target_line=None by
+    construction and cannot flip any mapping kind; the designed boundary
+    case is the empty-source INSERT branch. This witness pins the mixed
+    state's actual outcome: AMBIGUOUS with the weak-anchor reason — never
+    a one-sided anchor at a duplicate site."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    # vouch-proof duplicate run (context lines duplicate too), then a
+    # unique 'middle' — the insertion's before neighbor is weak, its
+    # after neighbor strong, BOTH mapped in T
+    (repo / "f.py").write_text(
+        "x = 1\nx = 1\nx = 1\nmiddle\ndef unique():\n")
+    _commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text(
+        "x = 1\nx = 1\nx = 1\nINSERTED\nmiddle\ndef unique():\n")
+    head = _commit(repo, "feat: insert after the duplicate run")
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text(
+        "x = 1\nx = 1\nx = 1\nmiddle\ndef unique():\n# tail\n")
+    main_tip = _commit(repo, "main: tail append (T keeps the region)")
+    g = GitBackend(repo)
+    patch = parse_patch(g.commit_patch(head))
+    report = map_versions(
+        g, f"{head}^", main_tip,
+        [(grp.old_path, grp.new_path) for grp in patch])
+    enriched = map_patch(patch, report, g, f"{head}^", main_tip)
+    mc = enriched.mapped_changes[0]
+    assert mc.mapping_kind is MappingKind.AMBIGUOUS, (
+        "the both-mapped weak/strong mix belongs to the two-sided "
+        "branch, not the one-sided elif")
+    assert mc.reject_reason and "weak anchor" in mc.reject_reason
+    assert mc.target_span is None, (
+        "no anchor is placed at a duplicate site for this state")
