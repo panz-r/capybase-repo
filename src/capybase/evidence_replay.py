@@ -58,25 +58,16 @@ def policy_registry() -> dict:
 
 
 def _journal_events(path) -> list[tuple[str, object]]:
-    p = Path(path)
-    if not p.is_file():
-        return []
-    try:
-        text = p.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    out: list[tuple[str, object]] = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            d = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(d, dict) and d.get("event_type"):
-            out.append((str(d["event_type"]), d.get("payload")))
-    return out
+    # RR21-52: project from the CANONICAL tolerant reader (EF-M /
+    # S29-255's partial-states doctrine — its own docstring: 'a
+    # second tolerant parser is a defect'). The hand-rolled twin
+    # caught only JSONDecodeError (a torn line raising anything
+    # else crashed the whole replay) and passed non-dict payloads
+    # through to consumers that assume dicts.
+    from capybase.journal import iter_journal_events
+    return [(event_type, payload)
+            for _session_id, event_type, payload
+            in iter_journal_events(path)]
 
 
 def replay_decisions(path, *, policies: dict | None = None,

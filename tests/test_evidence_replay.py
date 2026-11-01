@@ -165,3 +165,36 @@ def test_the_cli_rejects_an_ambiguous_directory(tmp_path, capsys):
     # one journal under a tree: fine
     (tmp_path / "s2" / "journal.jsonl").unlink()
     assert main(["evidence", "replay", str(tmp_path)]) == 0
+
+
+def test_rr21_52_projects_from_the_canonical_journal_reader(tmp_path):
+    """RR21-52 (fails pre-fix at the crash): _journal_events was a
+    hand-rolled tolerant-parser TWIN — the exact defect the canonical
+    reader's docstring names ('a second tolerant parser is a defect',
+    EF-M / S29-255) — and the twin was WEAKER: it caught only
+    json.JSONDecodeError, so a torn journal line raising anything
+    else crashed the whole offline replay, and it passed non-dict
+    payloads to consumers that assume dicts. The projection now
+    rides iter_journal_events: broad tolerance, dict-validated
+    payloads, session-id-bearing."""
+    import json as _json
+    from capybase.evidence_replay import _journal_events, replay_decisions
+    p = tmp_path / "journal.jsonl"
+    lines = [
+        _json.dumps({"session_id": "s1", "event_type": "e1",
+                     "payload": {"k": 1}}),
+        "{torn line",                                   # corrupt
+        _json.dumps({"event_type": "e2",
+                     "payload": "not-a-dict"}),         # wrong shape
+        _json.dumps({"event_type": "e3"}),              # no payload
+        _json.dumps({"session_id": "s1", "event_type": "e4",
+                     "payload": {"k": 2}}),
+    ]
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    evs = _journal_events(p)
+    # only the two well-formed dict-payload events survive
+    assert [et for et, _ in evs] == ["e1", "e4"]
+    assert all(isinstance(pl, dict) for _, pl in evs)
+    # the full replay over the same torn journal never crashes
+    report = replay_decisions(p)
+    assert report["decisions"] == 0
