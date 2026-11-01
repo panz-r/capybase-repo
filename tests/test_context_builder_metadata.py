@@ -161,3 +161,65 @@ def test_rr17_24_docstrings_and_block_comments_are_not_import_sites():
         quota += f"    from ex{i} import f{i}\n"
     quota += '"""\nimport the_real_one\n'
     assert _extract_existing_imports(quota) == ["import the_real_one"]
+
+
+def test_rr20_77_duck_typed_sides_build_the_same_way():
+    """RR20-77, calibrated (fails pre-fix at the crash legs): the
+    claimed PRODUCTION crash is unconstructible — ConflictUnit.base
+    and ConflictSide.text are required non-optional pydantic fields
+    (base=None and text=None both raise ValidationError; the legal
+    AA shape carries EMPTY base text and builds fine). But build()
+    already tolerates the UNVALIDATED seam by its own RR15-32
+    doctrine (model_construct/mutation skip the guarantees — this
+    suite itself feeds SimpleNamespace sides through build), and the
+    three side reads were the one unguarded leg of that seam: a
+    model_construct unit with base=None crashed at the summaries,
+    and a retriever-bearing builder crashed at the query join."""
+    from types import SimpleNamespace as NS
+    # leg 1: base=None through the RR15-32 seam (model_construct)
+    u = ConflictUnit.model_construct(
+        path="a.py", language="python", unit_kind="hunk",
+        base=None,
+        current=NS(text="cur", label="CURRENT_UPSTREAM_SIDE"),
+        replayed=NS(text="rep", label="REPLAYED_COMMIT_SIDE"),
+        original_worktree_text="x\n", marker_span=(0, 1),
+        enclosing_symbol=None, structural_metadata={},
+        session_id="s", step_index=0, unit_id="u0",
+    )
+    bundle = ResolveContextBuilder().build(u)
+    assert bundle.side_summaries["base"] == ""
+    assert bundle.side_summaries["current"].startswith("cur")
+    # leg 2: a side object with NO text attribute at all
+    u2 = ConflictUnit.model_construct(
+        path="a.py", language="python", unit_kind="hunk",
+        base=NS(label="BASE"),
+        current=NS(text="c", label="CURRENT_UPSTREAM_SIDE"),
+        replayed=NS(text="r", label="REPLAYED_COMMIT_SIDE"),
+        original_worktree_text="x\n", marker_span=(0, 1),
+        enclosing_symbol=None, structural_metadata={},
+        session_id="s", step_index=0, unit_id="u1",
+    )
+    b2 = ResolveContextBuilder().build(u2)
+    assert b2.side_summaries["base"] == ""
+    # control: the legal AA shape (validated, EMPTY base text) is
+    # unchanged — identity on every production unit
+    from capybase.conflict_model import ConflictSide
+    aa = ConflictUnit.model_construct(
+        path="cfg.json", language=None, unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text='{"a": 1}'),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text='{"b": 2}'),
+        original_worktree_text='<<<<<<<\n{"a": 1}\n=======\n{"b": 2}\n>>>>>>>\n',
+        marker_span=(0, 4), enclosing_symbol=None,
+        structural_metadata={}, session_id="s", step_index=0,
+        unit_id="u2", conflict_type="AA",
+    )
+    b3 = ResolveContextBuilder().build(aa)
+    assert b3.side_summaries == {"base": "",
+                                 "current": '{"a": 1}',
+                                 "replayed": '{"b": 2}'}
+    # the model invariant that makes production units safe (frozen)
+    import pytest as _pytest
+    from pydantic import ValidationError
+    with _pytest.raises(ValidationError):
+        ConflictSide(label="BASE", text=None)

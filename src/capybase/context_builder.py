@@ -512,10 +512,25 @@ class ResolveContextBuilder:
         else:
             primary_lines = lines
         primary = "\n".join(primary_lines)
+        # RR20-77: build() already tolerates the unvalidated seam
+        # (RR15-32's doctrine — model_construct/mutation skip the
+        # pydantic guarantees, and duck-typed sides reach this
+        # function); the three side texts take it the same way the
+        # sibling extractors do (counterfactual.unit_texts,
+        # decision_seats). Every PRODUCTION construction validates,
+        # so on live units this is identity — including the AA shape,
+        # whose absent base is the EMPTY string by the extractor's
+        # documented representation.
+        base_text = getattr(unit.base, "text", None) or "" \
+            if getattr(unit, "base", None) is not None else ""
+        current_text = getattr(unit.current, "text", None) or "" \
+            if getattr(unit, "current", None) is not None else ""
+        replayed_text = getattr(unit.replayed, "text", None) or "" \
+            if getattr(unit, "replayed", None) is not None else ""
         side_summaries = {
-            "base": _head(unit.base.text),
-            "current": _head(unit.current.text),
-            "replayed": _head(unit.replayed.text),
+            "base": _head(base_text),
+            "current": _head(current_text),
+            "replayed": _head(replayed_text),
         }
         structural_view: dict[str, object] = {}
         if siblings:
@@ -611,7 +626,7 @@ class ResolveContextBuilder:
         retrieval_scores: list[float] = []
         retrieval_explanations: list[str] = []
         if self.retriever is not None:
-            query = " ".join([unit.base.text, unit.current.text, unit.replayed.text])
+            query = " ".join([base_text, current_text, replayed_text])
             self.last_retrieval_error = ""  # reset per build
             try:
                 # Prefer the explained retrieval API (#9 step 5) so the reasons
@@ -655,7 +670,8 @@ class ResolveContextBuilder:
         repair_retrieved: list = []
         if self.repair_retriever is not None:
             try:
-                repair_query = " ".join([unit.base.text, unit.current.text, unit.replayed.text])
+                repair_query = " ".join([base_text, current_text,
+                                         replayed_text])
                 repair_scored = self.repair_retriever.retrieve_scored(
                     repair_query, k=self.repair_retriever_k, language=unit.language,
                     path=unit.path,
