@@ -317,3 +317,30 @@ def test_rr14_04_include_dedup_tolerates_trailing_comments():
     assert n2 == 1 and out2.count("win_io.h") == 2
     # control: include text inside a CODE comment never matches
     assert D('int x = 1; // #include <y.h>\nint y = 2;\n')[1] == 0
+
+
+def test_rr20_46_balance_gate_speaks_the_files_language():
+    """RR20-46 DISPOSITIONED LATENT (calibrated by live probe: the
+    masked whole-file path is UNREACHABLE through this caller today —
+    every edit shape it produces (whole balanced use lines, balanced
+    partial-line leaf merges) passes edit_preserves_balance BY
+    CONSTRUCTION, so the language flag cannot change any outcome;
+    probed: plain dups, partial merges, group single-line dups, alias
+    dups all identical with rust vs None). The one-word language pass
+    is kept as CORRECT HYGIENE: the gate must speak the file's
+    language the day a new edit shape reaches the masked check.
+    This pin freezes the observable contract: brace-carrying Rust
+    comments never roll back a dedup."""
+    from capybase.file_linker import deduplicate_imports
+
+    text = ("use std::sync::Arc;\n"
+            "use std::sync::Arc;\n"
+            "fn main() {\n"
+            "    // Note: closure shape |x| { x + 1 }\n"
+            "    /// Config table (see {default_config})\n"
+            "    let _a = Arc::new(1);\n"
+            "}\n")
+    result, count = deduplicate_imports(text, "rust")
+    assert count == 1
+    assert result.count("use std::sync::Arc;") == 1
+    assert "{default_config}" in result

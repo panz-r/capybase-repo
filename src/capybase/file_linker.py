@@ -180,7 +180,7 @@ def deduplicate_imports(
         # of scattered unbalanced windows is NOT a sound pass).
         if not edit_preserves_balance(
                 [lines[i] for i in lines_to_remove],
-                "", result):
+                "", result, language=language):
             return text, 0  # transactional rollback
 
         return result, removed_count
