@@ -445,13 +445,21 @@ def _try_union_one_attribute(
     lm = _LINT_ATTR_RE.match(missing_line.strip())
     if lm and lm.group(3) in ("allow", "warn"):
         missing_level = lm.group(3)
+        # RR23-02: the BANG is polarity — an outer #[allow] annotates
+        # the NEXT item, an inner #![allow] the ENCLOSING one (crate/
+        # module scope). Matching on level alone anchored an outer
+        # obligation onto the crate root (dead_code suppressed crate-
+        # wide) and an inner one onto a local item (crate suppression
+        # demoted, or rustc's "an inner attribute is wanted here").
+        missing_bang = lm.group(2)
         missing_items = set(_split_meta_items(lm.group(4)))
         if not missing_items:
             return None
 
         def _lint_site(cl):
             cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
-            return bool(cm) and cm.group(3) == missing_level
+            return (bool(cm) and cm.group(3) == missing_level
+                    and cm.group(2) == missing_bang)
 
         i = _anchor_target_index(lines, missing_line, context,
                                  _lint_site)

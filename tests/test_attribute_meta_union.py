@@ -505,3 +505,32 @@ def test_rr21_37_multiline_blocks_keep_their_closer():
     cand2 = "#[derive(Debug, Clone)]\nstruct S { x: u32 }\n"
     r2 = propose_attribute_meta_union(cand2, [_ob("#[derive(Serialize)]")])
     assert r2.text == "#[derive(Debug, Clone, Serialize)]\nstruct S { x: u32 }\n"
+
+
+def test_rr23_02_lint_polarity_is_part_of_the_site_identity():
+    """RR23-02 (fails pre-fix — both directions APPLIED the wrong
+    merge): _lint_site matched on lint LEVEL alone, so an outer
+    #[allow(dead_code)] obligation anchored onto the crate-root
+    #![allow(clippy::all)] (dead_code suppressed crate-wide) and an
+    inner #![allow(non_snake_case)] obligation anchored onto a
+    struct's #[allow(unused)] (crate suppression demoted to one item,
+    or rustc's 'an inner attribute is wanted here'). The bang is
+    polarity — part of the site's identity."""
+    res = propose_attribute_meta_union(
+        "#![allow(clippy::all)]\n\npub fn a() {}\n",
+        [_ob("#[allow(dead_code)]")])
+    assert res.status == STATUS_NOT_APPLICABLE
+    res2 = propose_attribute_meta_union(
+        "#[allow(unused)]\nstruct S;\n",
+        [_ob("#![allow(non_snake_case)]")])
+    assert res2.status == STATUS_NOT_APPLICABLE
+    # controls (green both sides): matching polarity still unions
+    r3 = propose_attribute_meta_union(
+        "#[allow(unused)]\nstruct S;\n", [_ob("#[allow(dead_code)]")])
+    assert r3.status == STATUS_APPLIED
+    assert "dead_code" in r3.text
+    r4 = propose_attribute_meta_union(
+        "#![allow(clippy::all)]\nfn a() {}\n",
+        [_ob("#![allow(dead_code)]")])
+    assert r4.status == STATUS_APPLIED
+    assert "#![allow(clippy::all, dead_code)]" in r4.text
