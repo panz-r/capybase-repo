@@ -269,7 +269,14 @@ _LINKER_DUP_RE = re.compile(
     r"[`'\"\u2018]?(?P<sym>[^`'\"\u2018\u2019\s]+)[`'\"\u2019]?",
     re.IGNORECASE)
 _PYTEST_RES_RE = re.compile(
-    r"^(?P<sev>FAILED|ERROR)\s+(?P<node>\S+)(?:\s+-\s+(?P<msg>.*))?$")
+    # RR21-18: the node may carry SPACES — pytest embeds
+    # parameterized ids verbatim (test_x[case 1 - basic]), and the
+    # old \S+ stopped at the first whitespace so the whole line
+    # failed to match and the failure was silently DROPPED (a
+    # regressing candidate read as clean). Lazy node + the same
+    # ' - ' message separator; a node with no separator takes the
+    # whole rest of the line.
+    r"^(?P<sev>FAILED|ERROR)\s+(?P<node>.+?)(?:\s+-\s+(?P<msg>.*))?$")
 
 _BACKTICK_RE = re.compile(r"`([^`]+)`")
 # gcc/clang under a UTF-8 locale quote entities with U+2018/U+2019
@@ -385,9 +392,28 @@ def parse_pytest_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Dia
         m = _PYTEST_RES_RE.match(ln.strip())
         if not m:
             continue
+        node, msg = m.group("node"), m.group("msg")
+        # RR21-18 refinement: a parameterized id may itself contain
+        # the ' - ' separator (test_x[case 1 - basic]) with NO real
+        # message behind it — the lazy split cut the node at the
+        # param's own dash. Prefer the first split whose node side
+        # has BALANCED brackets (a node id's [param] group is
+        # always closed); fall back to the regex's split.
+        if msg is not None and node.count("[") > node.count("]"):
+            whole = f"{node} - {msg}"
+            cut = m.start("msg") - m.start("node")
+            k = whole.find(" - ", cut)
+            while k != -1:
+                cand = whole[:k]
+                if cand.count("[") == cand.count("]"):
+                    node, msg = cand, whole[k + 3:]
+                    break
+                k = whole.find(" - ", k + 1)
+            else:
+                node, msg = whole, ""
         out.append(Diagnostic(
-            tool="pytest", message=normalize_message(m.group("msg") or ""),
-            symbol=m.group("node"),
+            tool="pytest", message=normalize_message(msg or ""),
+            symbol=node,
             failure_class="test_" + m.group("sev").lower(),
             severity="error", role=ROLE_ROOT))
     return out

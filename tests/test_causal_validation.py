@@ -867,3 +867,37 @@ def test_rr20_79_rootless_families_count_their_real_members():
     fams2 = build_families([root, deriv])
     assert len(fams2) == 1 and fams2[0].root is root
     assert fams2[0].size == 2
+
+
+def test_rr21_18_spaced_parameterized_nodes_parse():
+    """RR21-18 (fails pre-fix): _PYTEST_RES_RE's node was \\S+ —
+    pytest embeds parameterized ids VERBATIM (test_x[case 1 - basic
+    syntax]), so the node stopped at the first whitespace, the
+    whole summary line failed to match, and the failure was
+    silently DROPPED from causal validation (probe pre-fix: only
+    the non-spaced line parsed) — a regressing candidate read as
+    clean. The node is now lazy-any; the split prefers the first
+    ' - ' whose node side has BALANCED brackets (a [param] group is
+    always closed), so a param containing ' - ' with no real
+    message keeps the whole node."""
+    from capybase.causal_validation import parse_pytest_diagnostics
+    text = (
+        "FAILED tests/test_sanitizer.py::test_sanitize[hello world]"
+        " - AssertionError: assert 'hello' == 'hello world'\n"
+        "FAILED tests/test_auth.py::test_login[admin]"
+        " - PermissionError: denied\n"
+        "ERROR tests/test_pack.py::test_pack[case 1 - basic syntax]\n"
+        "FAILED tests/test_plain.py::test_simple\n"
+        "FAILED tests/test_multi.py::test_x[a - b]"
+        " - ValueError: bad - value\n")
+    diags = parse_pytest_diagnostics(text)
+    symbols = [d.symbol for d in diags]
+    assert symbols == [
+        "tests/test_sanitizer.py::test_sanitize[hello world]",
+        "tests/test_auth.py::test_login[admin]",
+        "tests/test_pack.py::test_pack[case 1 - basic syntax]",
+        "tests/test_plain.py::test_simple",
+        "tests/test_multi.py::test_x[a - b]",
+    ]
+    assert diags[2].message == ""          # no real message
+    assert diags[4].message == "ValueError: bad - value"
