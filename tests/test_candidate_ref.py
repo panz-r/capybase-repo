@@ -748,3 +748,42 @@ def test_rr19_78_session_repo_tree_is_self_building(tmp_path):
     _sp.run(["git", "-C", str(repo), "for-each-ref",
              "--format=%(refname)", "refs/rebase-agent/anchors/s_probe"],
             capture_output=True, text=True)
+
+
+def test_rr21_40_pushdefault_names_its_remote_not_the_literal(tmp_path):
+    """RR21-40 (fails pre-fix): the remote-probe loop extracted the
+    remote name from the probe KEY whenever it started with
+    'remote.' — remote.pushDefault's key yields the LITERAL
+    'pushDefault' while its VALUE is the configured remote (probe
+    pre-fix on a real repo: 'pushDefault' returned, 'myfork'
+    discarded), and publish_candidate then ran 'git push pushDefault
+    ...' — fatal for every developer or CI environment with
+    remote.pushDefault configured. Only the remote.<name>.url probe
+    names its remote in the key; every other probe returns its
+    value."""
+    import subprocess as sp
+    from capybase.git_backend import GitBackend
+    from capybase.candidate_ref import _default_remote
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def g(*a):
+        r = sp.run(["git", "-C", str(repo), *a],
+                   capture_output=True, text=True)
+        assert r.returncode == 0, (a, r.stderr)
+        return r
+    g("init", "-q", "-b", "main")
+    g("remote", "add", "origin", "https://example.com/origin.git")
+    g("remote", "add", "myfork", "https://example.com/fork.git")
+    g("config", "remote.pushDefault", "myfork")
+    git = GitBackend(repo)
+    assert _default_remote(git, "refs/heads/main") == "myfork"
+    # the branch-scoped legs keep their precedence
+    g("config", "branch.main.pushRemote", "origin")
+    assert _default_remote(git, "refs/heads/main") == "origin"
+    g("config", "--unset", "branch.main.pushRemote")
+    g("config", "branch.main.remote", "myfork")
+    assert _default_remote(git, "refs/heads/main") == "myfork"
+    # the url-only fallback extracts the remote from the key
+    g("config", "--unset", "branch.main.remote")
+    g("config", "--unset", "remote.pushDefault")
+    assert _default_remote(git, "refs/heads/main") == "origin"

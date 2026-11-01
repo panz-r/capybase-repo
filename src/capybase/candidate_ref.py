@@ -181,7 +181,14 @@ def _default_remote(git: GitBackend, source_ref: str) -> str | None:
     ):
         r = git._run(probe, what="remote probe")
         if r.ok and r.stdout.strip():
-            if probe[-1].startswith("remote."):
+            # RR21-40: only the remote.<name>.url probe names its
+            # remote in the KEY — remote.pushDefault's VALUE is the
+            # remote name, and the old startswith('remote.') guard
+            # extracted the literal 'pushDefault' from the key,
+            # publishing to a nonexistent remote (probe pre-fix on a
+            # real repo: 'pushDefault' returned, 'myfork' discarded).
+            if probe[-1].startswith("remote.") \
+                    and probe[-1].endswith(".url"):
                 return probe[-1].split(".")[1]
             return r.stdout.strip()
     return None
