@@ -659,3 +659,53 @@ def test_residual_triple_carries_anchor_evidence(tmp_path):
     # the two-sided anchors bracket the diverged line (target 2)
     tl = {a[2] for a in t.anchors}
     assert tl == {1, 3}
+
+def test_rr22_27_missing_target_file_is_ineligible_through_the_pipeline(
+        tmp_path):
+    """RR22-27 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green both
+    sides, live-probed): the claim was that a modification whose
+    target file is absent fabricates target_lines=[], every deletion
+    matches postimage=[], and the commit reads falsely TRANSPORTABLE/
+    SATISFIED_ALREADY. Unreachable through the live pipeline: the
+    mapper cannot produce a LOCATABLE mapping for a file the target
+    tree lacks (no anchors — map_versions reads the tree itself), so
+    the change arrives UNSUPPORTED not_uniquely_locatable and the
+    verdict is INELIGIBLE_WHOLE_COMMIT BEFORE the fabricated [] is
+    ever compared (live-probed pre-fix). The report's path needs a
+    locatable mapping and a missing target_texts entry SIMULTANEOUSLY
+    — the production caller builds target_texts from the same tree
+    the mapper read. (The report's SATISFIED_ALREADY verdict also
+    does not exist in the live enum — stale base.)"""
+    from capybase.patch_map.mapper import map_patch, map_versions
+    from capybase.patch_map.transport import plan_transport
+    # feat deletes a block from f.py; main DELETED f.py entirely
+    repo = _build(tmp_path, "missing-target",
+                  "header\nvalue = 0\nfooter\n",
+                  "header\nfooter\n",
+                  "header\nvalue = 0\nfooter\n")
+    (repo / "f.py").unlink()
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "T deletes f.py")
+    flow = _Flow(repo)
+    report = map_versions(flow.g, flow.parent, flow.target_tree,
+                          [(g.old_path, g.new_path)
+                           for g in flow.groups])
+    enriched = map_patch(flow.groups, report, flow.g,
+                         flow.parent, flow.target_tree)
+    by_path: dict[str, list] = {}
+    for mc in enriched.mapped_changes:
+        by_path.setdefault(mc.source_path, []).append(mc)
+    # target_texts WITHOUT f.py (the file is absent on the target)
+    plan = plan_transport(flow.groups, by_path, {},
+                          commit=flow.head, target=flow.target_tree)
+    assert plan.verdict is TransportVerdict.INELIGIBLE_WHOLE_COMMIT
+    assert plan.reject_reason is not None
+    # control (green both sides): with the target present the same
+    # commit transports (the stale-context APPLY law)
+    repo2 = _build(tmp_path, "present-target",
+                   "header\nvalue = 0\nfooter\n",
+                   "header\nfooter\n",
+                   "header\nvalue = 0\nfooter\n")
+    flow2 = _Flow(repo2)
+    plan2, _tt, _bp = flow2.plan_against(flow2.target_tree)
+    assert plan2.verdict is TransportVerdict.TRANSPORTABLE
