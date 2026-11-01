@@ -436,3 +436,35 @@ def test_rr18_50_review_two_complete_siblings_then_the_third():
         "#[derive(Debug, Clone)]"
     assert lines[lines.index("struct A { a: u8 }") - 1] == \
         "#[derive(Debug, Clone)]"  # A, B untouched in content
+
+
+def test_rr20_48_multiline_derive_blocks_union():
+    """RR20-48 (fails pre-fix: the rustfmt multiline opener
+    '#[derive(' failed the single-line regex — the anchored site
+    never matched and the deterministic Tier-A union declined every
+    multiline derive in the file, burning LLM calls on a mechanical
+    trait union): the missing traits append as BLOCK LINES before
+    the closer, preserving the multiline shape (collapsing would be
+    RR20-35's disease in reverse); the single-line form unchanged."""
+    from capybase.change_accounting import BranchObligation
+    from capybase.attribute_meta_union import propose_attribute_meta_union
+
+    resolved = (
+        "#[derive(\n    Debug,\n    Clone,\n)]\nstruct User {\n    id: u32,\n}\n"
+    )
+    missing = [BranchObligation(
+        line="#[derive(Serialize)]", channel="directive",
+        status="MISSING", side="replayed", operation="added")]
+    r = propose_attribute_meta_union(resolved, missing)
+    assert r.text is not None
+    assert "Serialize" in r.text
+    # the multiline shape survives — traits stay on their own lines
+    assert "    Debug,\n" in r.text and "    Clone,\n" in r.text
+    assert "Serialize," in r.text.split(")]")[0]
+    # the single-line form is unchanged (control)
+    resolved2 = "#[derive(Debug)]\nstruct V {\n}\n"
+    r2 = propose_attribute_meta_union(resolved2, [
+        BranchObligation(line="#[derive(Clone)]", channel="directive",
+                         status="MISSING", side="replayed",
+                         operation="added")])
+    assert r2.text is not None and "Clone" in r2.text

@@ -298,16 +298,55 @@ def _try_union_one_attribute(
         if not missing_traits:
             return None
 
+        # RR20-48: rustfmt MULTILINE derive blocks — the opener line
+        # alone fails the single-line regex; sites accept the opener
+        # shape and the loop below re-validates through the block
+        # reader (traits + closer).
+        _DERIVE_OPEN_RE = re.compile(r"^(\s*)#(\!?)\[derive\s*\($")
+
         def _derive_site(cl):
-            return _is_derive_attr(cl.rstrip("\n")) and bool(
-                _derive_trait_set(cl.rstrip("\n")))
+            _c = cl.rstrip("\n")
+            return (_is_derive_attr(_c) and bool(_derive_trait_set(_c))) \
+                or _DERIVE_OPEN_RE.match(_c) is not None
+
+        def _derive_block(idx):
+            """The derive at lines[idx]: (traits, closer_idx,
+            opener_match) — single-line (closer == idx) or a
+            multiline block (opener at idx, ')]' at closer_idx);
+            None when neither shape holds."""
+            _c = lines[idx].rstrip("\n")
+            m = _DERIVE_OUTER_RE.match(_c)
+            if m is not None:
+                return (_split_meta_items(m.group(3)), idx, m)
+            mo = _DERIVE_OPEN_RE.match(_c)
+            if mo is None:
+                return None
+            j = idx + 1
+            traits: list = []
+            while j < len(lines):
+                lj = lines[j].rstrip("\n").strip()
+                if lj.startswith(")]"):
+                    return (traits, j, mo)
+                for t in _split_meta_items(lj.rstrip(",")):
+                    if t:
+                        traits.append(t)
+                j += 1
+            return None
 
         i = _anchor_target_index(lines, missing_line, context,
                                  _derive_site)
         tried: set[int] = set()
         while i is not None:
             cl = lines[i]
-            cand_traits = _derive_trait_set(cl.rstrip("\n"))
+            blk = _derive_block(i)
+            if blk is None:
+                tried.add(i)
+                i = _anchor_target_index(
+                    lines, missing_line, context, _derive_site,
+                    _skip_sites=tried)
+                continue
+            cand_traits, _closer, _ = blk
+            cand_traits = set(cand_traits)
             new_traits = missing_traits - cand_traits
             if new_traits:
                 break
@@ -325,6 +364,25 @@ def _try_union_one_attribute(
             return None  # every anchored site already complete
         # Build merged list: candidate order + new appended.
         _dm = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
+        if _dm is None and _closer > i:
+            # RR20-48: the multiline block — append the missing traits
+            # as block LINES before the closer, preserving the rustfmt
+            # shape (collapsing to one line would be RR20-35's
+            # disease in reverse). Indent copies the block's own
+            # first trait line.
+            trait_indent = "    "
+            for _t in lines[i + 1:_closer]:
+                if _t.strip():
+                    trait_indent = _t[:len(_t) - len(_t.lstrip())]
+                    break
+            m_miss0 = _DERIVE_OUTER_RE.match(missing_line.strip())
+            if m_miss0 is None:
+                return None
+            add = [f"{trait_indent}{raw.strip()},\n"
+                   for raw in _split_meta_items(m_miss0.group(3))
+                   if raw.strip() in new_traits]
+            lines[_closer:_closer] = add
+            return lines
         # RR15-35: the CANDIDATE leg of RR13-15's law — the loose
         # change-accounting gate admits derive lines with trailing
         # tokens (a block comment, any non-// syntax) that the strict
