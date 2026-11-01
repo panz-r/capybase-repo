@@ -889,3 +889,49 @@ def test_rr17_40_grouped_uses_and_masked_braces_place_the_use():
     out6 = apply_use_line(pub, "use c::d;")
     assert out6.splitlines() == ["pub use a::b;", "use c::d;",
                                  "fn f() {}"]
+
+
+def test_rr21_53_git_is_bounded_and_timeout_tolerant(tmp_path):
+    """RR21-53 (CALIBRATED against the live code): the report quotes
+    a timeout=15 form whose TimeoutExpired CRASHED locate_member —
+    the LIVE _git ran with NO timeout at all (an indefinitely
+    hanging git grep on a disk-thrashing monorepo froze the whole
+    unattended rebase — worse than the crash). _git is bounded AND
+    tolerant now: a timeout/OSError returns the synthetic failed
+    CompletedProcess (rc 124, the conventional timeout code) that
+    every caller's rc!=0 path already handles — the honest empty,
+    per locate_member's own contract ('never a crash, never a
+    guess')."""
+    import subprocess as sp
+    from capybase.member_lookup import _git, locate_member
+    # a command that exceeds the bound: synthetic rc 124, no raise
+    r = _git(tmp_path, "sleep", "30") if False else None
+    # (git has no sleep; use a real slow path: grep over /dev/null
+    # is instant — instead simulate via monkeypatched run)
+    import capybase.member_lookup as ML
+    class _Boom(sp.TimeoutExpired):
+        pass
+    def _slow_run(cmd, **kw):
+        raise sp.TimeoutExpired(cmd, 15)
+    orig = ML.subprocess.run
+    ML.subprocess.run = _slow_run
+    try:
+        r = _git(tmp_path, "grep", "-l", "x")
+    finally:
+        ML.subprocess.run = orig
+    assert r.returncode == 124
+    assert r.stdout == b""
+    assert b"failed" in r.stderr
+    # and locate_member rides the rc!=0 note path, never raising
+    repo = tmp_path / "r"
+    repo.mkdir()
+    import subprocess as _sp
+    _sp.run(["git", "-C", str(repo), "init", "-q", "-b", "main"],
+            capture_output=True)
+    ML.subprocess.run = _slow_run
+    try:
+        loc = locate_member(repo, "", "SomeSym")
+    finally:
+        ML.subprocess.run = orig
+    assert not loc.sites and loc.conflict_file_hits == 0
+    assert "grep failed" in loc.note

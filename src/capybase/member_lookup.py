@@ -200,9 +200,27 @@ class MemberLocation:
 
 
 def _git(repo, *args):
-    return subprocess.run(
-        ["git", "-C", str(repo), *args],
-        capture_output=True, check=False, env=plumbing_env())
+    # RR21-53: the report quotes a timeout=15 form from the stale
+    # base — the LIVE code ran with NO timeout (an indefinitely
+    # hanging git grep on a disk-thrashing monorepo froze the whole
+    # unattended rebase), and a timeout without handling would CRASH
+    # it (TimeoutExpired propagating out of locate_member, against
+    # its own contract: 'never a crash, never a guess'). Bounded AND
+    # tolerant: a timeout/OSError returns the synthetic failed
+    # CompletedProcess every caller's rc!=0 path already handles —
+    # the honest empty (rc 124, the conventional timeout code).
+    cmd = ["git", "-C", str(repo), *args]
+    try:
+        return subprocess.run(
+            cmd, capture_output=True, check=False, timeout=15,
+            env=plumbing_env())
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=124 if isinstance(exc, subprocess.TimeoutExpired)
+            else 1,
+            stdout=b"",
+            stderr=f"git command failed: {exc}".encode("utf-8"))
 
 
 def locate_member(repo, sha: str, symbol: str,
