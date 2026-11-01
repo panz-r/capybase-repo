@@ -68,9 +68,18 @@ def plan_claim_key(obligation_id: str, state, candidate_ref) \
         -> tuple[str, str, str]:
     """The claim key for one obligation's planned terminal state
     under a candidate."""
+    # RR21-33: RR19-75's law (unit_claim_key) — the inline coerce
+    # crashed with a bare AttributeError on an unparseable ref; the
+    # tolerant fallback stays DECLINED (a fabricated key matches
+    # nothing and the parity gate reports phantom discrepancies) —
+    # loud and named, matching adapt_plan's own intake validation.
+    ref = EntityRef.coerce(candidate_ref)
+    if ref is None:
+        raise ValueError(
+            f"candidate_ref must be a parseable ref, "
+            f"got {candidate_ref!r}")
     return (PREDICATE_FOR_PLAN_STATE[state],
-            f"plan_obligation:{obligation_id}",
-            EntityRef.coerce(candidate_ref).text)
+            f"plan_obligation:{obligation_id}", ref.text)
 
 
 def plan_claim_keys(plan, candidate_ref) -> list[tuple]:

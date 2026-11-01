@@ -437,3 +437,26 @@ def test_rr19_53_mismatched_upstream_verdict_observes_not_crashes():
     assert fab.claim_state(key) == "ESTABLISHED"
     assert any(r.producer == "upstream-check/check_commit_upstream"
                for r in fab.evidence_for(key))
+
+
+def test_rr21_33_plan_claim_key_names_the_bad_ref_loudly():
+    """RR21-33 (fails pre-fix at the AttributeError): plan_claim_key
+    inline-dereferenced EntityRef.coerce(candidate_ref).text — an
+    unparseable ref crashed offline decision replay with a bare
+    AttributeError. RR19-75's law (unit_claim_key) applies: the
+    tolerant 'candidate:?' fallback stays DECLINED (a fabricated key
+    matches nothing on the fabric and the parity gate reports phantom
+    discrepancies) — loud and named, matching adapt_plan's own
+    intake validation."""
+    import pytest
+    from capybase.plan_fabric_adapter import plan_claim_key
+    from capybase.replay_plan import ReplayObligationState
+    for bad in (None, "", "not a ref!!"):
+        with pytest.raises(ValueError, match="parseable ref"):
+            plan_claim_key("ob_1",
+                            ReplayObligationState.DIRECT_TRANSPORT, bad)
+    key = plan_claim_key("ob_1",
+                         ReplayObligationState.DIRECT_TRANSPORT,
+                         "candidate:abc")
+    assert key == ("plan:direct_transport", "plan_obligation:ob_1",
+                   "candidate:abc") or key[2] == "candidate:abc"
