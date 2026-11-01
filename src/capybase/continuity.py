@@ -53,11 +53,22 @@ class ContinuityAssessment:
     notes: dict = field(default_factory=dict)  # region -> why
 
     def rung_value(self):
-        """The comparator feed: the preserved count, or None when
-        nothing is decidable (all unknown) — the rung abstains."""
+        """The comparator feed: NET continuity (preserved minus
+        broken), or None when nothing is decidable (all unknown) —
+        the rung abstains.
+
+        RR19-06: the preserved count alone made a candidate
+        preserving 5-and-breaking-10 score IDENTICALLY to one
+        preserving 5-and-breaking-0 — the comparator blind to
+        downstream destruction until an arbitrary tie-break
+        decided. The net penalizes each broken region; a
+        known-broken-only candidate (0 preserved, N broken) reads
+        a negative known value — still a KNOWN (it outranks the
+        abstaining unknown by the comparator's own rule), never a
+        fabricated zero."""
         if not self.preserved and not self.broken:
             return None
-        return len(self.preserved)
+        return len(self.preserved) - len(self.broken)
 
 
 def downstream_continuity(dmap=None, lookahead=None,

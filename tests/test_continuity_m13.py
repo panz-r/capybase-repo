@@ -186,3 +186,26 @@ def test_the_composition_orders_candidates(tmp_path):
            downstream_preserved=keep.rung_value()),
     ])
     assert [c.identity for c in r.tie_set] == ["keeper", "destroyer"]
+
+
+def test_rr19_06_broken_downstream_penalizes_the_rung():
+    """RR19-06 (fails pre-fix): rung_value returned the preserved
+    count alone — a candidate preserving 2 regions while breaking
+    5 scored IDENTICALLY to one preserving 2 and breaking 0 (probe
+    pre-fix: 2 == 2), the comparator blind to downstream
+    destruction. The feed is NET continuity now; the M13
+    integration pin (keep > break) and the choice-point rung
+    fixtures (1 preserved, 0 broken -> 1) are unchanged."""
+    from capybase.continuity import ContinuityAssessment
+    clean = ContinuityAssessment(preserved=["r1", "r2"], broken=[])
+    destroyer = ContinuityAssessment(
+        preserved=["r1", "r2"], broken=["r3", "r4", "r5", "r6",
+                                         "r7"])
+    assert clean.rung_value() > destroyer.rung_value()
+    # a known-broken-only candidate is a NEGATIVE known, not zero
+    only_broken = ContinuityAssessment(
+        preserved=[], broken=["r1", "r2"])
+    assert only_broken.rung_value() == -2
+    # the abstain rule is unchanged
+    assert ContinuityAssessment(
+        preserved=[], broken=[], unknown=["r"]).rung_value() is None
