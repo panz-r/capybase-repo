@@ -152,6 +152,15 @@ class SharedBuilderCore:
                 return int(m.group(1))
             except ValueError:
                 pass
+        # RR21-41: rustc's arrow coordinate line ('--> file:line:col')
+        # — the compiler's own location format, carried beside the
+        # error text (a bare rustc error line names no line at all).
+        m = re.search(r"-->\s*[^:\s]+:(\d+):\d+", msg)
+        if m:
+            try:
+                return int(m.group(1))
+            except ValueError:
+                pass
         m = re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", msg)
         if m:
             try:

@@ -369,3 +369,46 @@ def test_rr_f11_seam_capture_and_disk_write_wiring():
     assert i_write < i_cfr, "the buffer is written BEFORE the round"
     run_src = inspect.getsource(orch_mod.Orchestrator.run)
     assert "self._seam_entry_diagnostics = []" in run_src
+
+
+def test_rr21_41_rustc_arrow_coordinates_parse():
+    """RR21-41 (fails pre-fix, both legs): _compile_rust returned only
+    the first 'error...' line — rustc keeps the COORDINATES on the
+    NEXT line ('--> file:line:col') — and parse_failure_line had no
+    arrow arm, so the failure was LINELESS: fault attribution fell to
+    the file-midpoint window and the repair prompt centered on
+    unrelated code (an error at line 42 of a 2000-line file read as
+    line 1000). The compiler leg carries the coordinate line beside
+    the error text; the parser reads the arrow format."""
+    from capybase.context_builder import SharedBuilderCore
+    msg = ("error[E0425]: cannot find value `foo` in this scope "
+           "(  --> src/main.rs:42:15)")
+    assert SharedBuilderCore.parse_failure_line(msg) == 42
+    # the arrow arm works standalone too
+    assert SharedBuilderCore.parse_failure_line("  --> lib.rs:7:9") == 7
+    # controls: the gcc and python arms unchanged; a genuinely
+    # lineless rustc line still None (the honest unknown)
+    assert SharedBuilderCore.parse_failure_line(
+        "src/main.c:10:3: error: undeclared") == 10
+    assert SharedBuilderCore.parse_failure_line("line 7 failed") == 7
+    assert SharedBuilderCore.parse_failure_line(
+        "error[E0425]: cannot find value `foo`") is None
+    # the compiler leg: the coordinate rides beside the error
+    from capybase.verification import _compile_rust
+    err_lines = [
+        "error[E0425]: cannot find value `foo` in this scope",
+        "  --> src/main.rs:42:15",
+        "   |",
+        "42 |     let x = foo();",
+    ]
+    import capybase.verification as V
+    orig = V._rustc_metadata_compile
+    V._rustc_metadata_compile = (
+        lambda *a, **k: (False, err_lines))
+    try:
+        ok, msg2 = _compile_rust("fn main() { foo(); }")
+    finally:
+        V._rustc_metadata_compile = orig
+    assert ok is False
+    assert "--> src/main.rs:42:15" in msg2
+    assert SharedBuilderCore.parse_failure_line(msg2) == 42

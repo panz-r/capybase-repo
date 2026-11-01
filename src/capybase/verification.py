@@ -6279,8 +6279,16 @@ def _compile_rust(
         return False, "rustc failed"
     # Prefer the first real diagnostic line (starts with "error"); it names
     # the actual problem. Fall back to the last non-empty line.
-    for line in err_lines:
+    # RR21-41: rustc keeps the COORDINATES on the NEXT line
+    # ('--> file:line:col') — the bare error line is lineless to
+    # parse_failure_line, fault attribution fell to the file-midpoint
+    # window, and the repair prompt centered on unrelated code. The
+    # coordinate line rides along in parentheses.
+    for idx, line in enumerate(err_lines):
         if line.startswith("error"):
+            if (idx + 1 < len(err_lines)
+                    and err_lines[idx + 1].strip().startswith("-->")):
+                return False, f"{line} ({err_lines[idx + 1].strip()})"
             return False, line
     return False, err_lines[-1]
 
