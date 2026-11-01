@@ -408,3 +408,82 @@ def test_rr_n02_s30_151a_guard_names_compile_commands():
     i = src.index(needle)
     window = src[i:i + 200]
     assert '"compile_commands"' in window, window
+
+
+def test_rr21_60_ambiguous_basenames_and_quoted_arguments(tmp_path,
+                                                          monkeypatch):
+    """RR21-60 (both victims fail pre-fix). Basename fuzzy entries are
+    now stored only when UNAMBIGUOUS: two TUs sharing a basename
+    (duckdb's src/parser/matcher.cpp vs src/execution/matcher.cpp)
+    used to last-writer-win, so the basename fallback compiled one TU
+    under the OTHER's flags and directory — cross-TU contamination;
+    the ambiguous basename now has no entry and the consumer's miss
+    falls to the build gate. `arguments` lists join with shell
+    quoting: the bare " ".join flattened -DVERSION="1.0 beta" into
+    two tokens that _cc_run_adapted's shlex.split tore apart."""
+    from capybase import verification as V
+    import shlex
+    monkeypatch.setattr(V, "_COMPILE_COMMANDS_CACHE", {})
+    (tmp_path / "src" / "parser").mkdir(parents=True)
+    (tmp_path / "src" / "execution").mkdir(parents=True)
+    _write_cc(tmp_path, [
+        {"file": "src/parser/matcher.cpp",
+         "command": "g++ -DPARSER -c src/parser/matcher.cpp",
+         "directory": str(tmp_path)},
+        {"file": "src/execution/matcher.cpp",
+         "command": "g++ -DEXEC -c src/execution/matcher.cpp",
+         "directory": str(tmp_path)},
+        {"file": "src/unique.cpp",
+         "arguments": ["clang", "-DVERSION=1.0 beta", "-c",
+                       "src/unique.cpp"],
+         "directory": str(tmp_path)},
+    ])
+    cc = V._load_compile_commands(str(tmp_path))
+    assert cc is not None
+    # victim 1 (pre-fix: the LAST entry's flags sat under the bare
+    # basename, whichever file lost the race): ambiguous -> no entry
+    assert "matcher.cpp" not in cc
+    # exact paths carry their OWN flags, untouched
+    assert cc["src/parser/matcher.cpp"][0].startswith("g++ -DPARSER")
+    assert cc["src/execution/matcher.cpp"][0].startswith("g++ -DEXEC")
+    # victim 2 (pre-fix: " ".join flattened the whitespace token):
+    # the join must round-trip through shlex.split token-exact
+    tokens = shlex.split(cc["src/unique.cpp"][0])
+    assert "-DVERSION=1.0 beta" in tokens
+    # controls (green both sides): a UNIQUE basename keeps its fuzzy
+    # entry; the same rel listed twice (multi-config) is not ambiguity
+    _write_cc(tmp_path, [
+        {"file": "src/unique.cpp", "command": "clang -c src/unique.cpp",
+         "directory": str(tmp_path)},
+        {"file": "src/unique.cpp", "command": "clang -O2 -c src/unique.cpp",
+         "directory": str(tmp_path)},
+    ])
+    monkeypatch.setattr(V, "_COMPILE_COMMANDS_CACHE", {})
+    cc2 = V._load_compile_commands(str(tmp_path))
+    assert cc2.get("unique.cpp") is not None
+
+
+def test_rr21_60_review_unity_route_joins_quoted(tmp_path, monkeypatch):
+    """RR21-60 review pass: _load_unity_map carries the same
+    arguments-list join — the unity route feeds _cc_run_adapted's
+    shlex.split too, so an unquoted join tore the same whitespace-
+    bearing tokens there (the orchestrator's journal 'cmd' string is
+    display-only and stays a bare join)."""
+    import shlex
+    from capybase import verification as V
+    _reset_cc_caches(monkeypatch)
+    (tmp_path / "build").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.cpp").write_text("int b;\n")
+    (tmp_path / "build" / "ub_one.cpp").write_text(
+        '#include "../src/a.cpp"\n', encoding="utf-8")
+    _write_cc(tmp_path, [
+        {"file": "build/ub_one.cpp",
+         "arguments": ["clang", "-DVERSION=1.0 beta", "-c",
+                       "build/ub_one.cpp"],
+         "directory": str(tmp_path)},
+    ], name="build/compile_commands.json")
+    unity = V._load_unity_map(str(tmp_path))
+    hit = unity.get("src/a.cpp")
+    assert hit is not None
+    assert "-DVERSION=1.0 beta" in shlex.split(hit[0])

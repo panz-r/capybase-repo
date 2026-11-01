@@ -6728,7 +6728,8 @@ def _is_ccache_failure(stderr: str) -> bool:
 
 
 # Compile_commands.json cache: parsed once per repo, keyed by repo_root path.
-# Values map lookup key (relative path + basename) -> (command, directory).
+# Values map lookup key (relative path, plus basename when UNAMBIGUOUS
+# across the database — RR21-60) -> (command, directory).
 _COMPILE_COMMANDS_CACHE: dict[str, dict[str, tuple[str, str]]] = {}
 
 
@@ -6758,13 +6759,29 @@ def _load_compile_commands(repo_root: str) -> dict[str, tuple[str, str]] | None:
         if not cc_path.exists():
             continue
         try:
+            import shlex as _shlex_cc
             entries = _json_cc.loads(cc_path.read_text(encoding="utf-8"))
             mapping: dict[str, tuple[str, str]] = {}
+            # RR21-60: basename fuzzy entries only when UNAMBIGUOUS —
+            # two TUs sharing a basename (duckdb's two matcher.cpp)
+            # used to last-writer-win, compiling one TU under the
+            # OTHER's flags and directory (cross-TU contamination); an
+            # ambiguous basename now simply has no fuzzy entry and the
+            # consumer's miss falls to the build gate (the honest
+            # unavailable, never the wrong TU).
+            basename_rel: dict[str, str] = {}
+            ambiguous: set[str] = set()
             for entry in entries:
                 f = entry.get("file", "")
                 cmd = entry.get("command") or entry.get("arguments")
                 if isinstance(cmd, list):
-                    cmd = " ".join(cmd)
+                    # RR21-60: join with shell quoting — the bare
+                    # " ".join flattened tokens carrying internal
+                    # whitespace (-DVERSION="1.0 beta"), which
+                    # _cc_run_adapted's shlex.split then tore apart
+                    # into a stray-input false failure.
+                    cmd = " ".join(
+                        _shlex_cc.quote(str(c)) for c in cmd)
                 directory = entry.get("directory", "") or str(repo_root)
                 if f and cmd:
                     # Normalize to relative path for lookup
@@ -6773,8 +6790,15 @@ def _load_compile_commands(repo_root: str) -> dict[str, tuple[str, str]] | None:
                     except ValueError:
                         rel = f  # file outside repo_root (worktree mismatch)
                     mapping[rel] = (cmd, directory)
-                    # Also store the basename for fuzzy matching
-                    mapping[Path(f).name] = (cmd, directory)
+                    bn = Path(f).name
+                    if bn in basename_rel:
+                        if basename_rel[bn] != rel:
+                            ambiguous.add(bn)
+                    else:
+                        basename_rel[bn] = rel
+            for bn, rel in basename_rel.items():
+                if bn not in ambiguous and bn not in mapping:
+                    mapping[bn] = mapping[rel]
             _COMPILE_COMMANDS_CACHE[repo_root] = mapping
             return mapping if mapping else None
         except Exception:  # noqa: BLE001
@@ -6986,7 +7010,11 @@ def _load_unity_map(repo_root: str) -> dict[str, tuple[str, str, str, str]]:
             f = entry.get("file", "") or ""
             cmd = entry.get("command") or entry.get("arguments")
             if isinstance(cmd, list):
-                cmd = " ".join(cmd)
+                # RR21-60's law (review pass): the unity route feeds
+                # the same _cc_run_adapted shlex.split — join quoted.
+                import shlex as _shlex_unity
+                cmd = " ".join(
+                    _shlex_unity.quote(str(c)) for c in cmd)
             if not f or not cmd:
                 continue
             # Only generated TUs under the build dir unity-include sources.
