@@ -97,3 +97,34 @@ def test_rr15_22_run_raw_sanitization_wired():
     assert '"GIT_PAGER"] = "cat"' in src
     assert '"PAGER"] = "cat"' in src
     assert "stdin=subprocess.DEVNULL" in src
+
+
+def test_rr20_12_backup_namespace_matching_is_component_bound(tmp_path):
+    """RR20-12 DISPOSITIONED OBSERVATION-FALSE (freeze pin): the report
+    claims for-each-ref's bare pattern (no trailing slash) matches
+    STRING prefixes, so capybase/backup_test and capybase/backups-archive
+    would be listed (and pruned!). Live-probed on git 2.53: the pattern
+    matches 'completely or from the beginning up to a slash' (component
+    boundary, git-for-each-ref's documented rule) — the sibling-prefix
+    branches are NOT listed, bare and slash forms identical. This pin
+    freezes that boundary so a regression (or a git behavior change)
+    can't silently admit user branches to backup pruning."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+
+    repo = tmp_path / "ns"
+    repo.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True)
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "t@t"); g("config", "user.name", "t")
+    (repo / "f").write_text("x\n")
+    g("add", "-A"); g("commit", "-q", "-m", "base")
+    g("branch", "capybase/backup/main@20260101-000000")
+    g("branch", "capybase/backup_test")
+    g("branch", "capybase/backups-archive")
+    gb = GitBackend(repo)
+    assert gb.list_backup_refs() == \
+        ["capybase/backup/main@20260101-000000"]
