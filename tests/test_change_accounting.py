@@ -689,3 +689,44 @@ class TestRR19_77ImportListForms:
         missing = derive_missing_obligations(base, cur, rep, resolved)
         c = [o for o in missing if "C" in o.line]
         assert len(c) == 1, [o.line for o in missing]
+
+
+def test_rr20_27_docstring_spans_are_comment_channel_whole():
+    """RR20-27 (fails pre-fix: 13 BODY lines of a 15-line docstring
+    classified executable — a candidate that reformatted the docstring
+    was rejected on phantom code obligations, and the deferred-comment
+    ledger never received the body lines either). The blueprint's
+    regex (delimiter lines only) does not fix the reported shape; the
+    fix is a SPAN mask over the changed lines: opener+body+closer ride
+    the comment channel together."""
+    base = "class Ema:\n    def calc(self):\n        return 1\n"
+    doc = ['    """Calculate exponential moving average.', ""] + \
+          [f"    invariant {i} of the module." for i in range(13)] + \
+          ['    """']
+    rep = base.replace("        return 1\n",
+                       "        return 1\n" + "\n".join(doc) + "\n")
+    # the candidate resolves but REFORMATS the docstring body
+    cand = base.replace("        return 1\n",
+                        "        return 1\n" + "\n".join(
+                            l.replace("invariant", "Invariant")
+                            for l in doc) + "\n")
+    missing = [o for o in derive_missing_obligations(base, base, rep, cand)
+               if o.status == "MISSING"]
+    assert missing == []                    # pre-fix: body lines MISSING
+    # and the comment ledger carries the docstring (body included) —
+    # the ledger derives for the one-sided-copy routing (resolved ==
+    # the kept side; the dropped side's docstring rides to the pass)
+    deferred = derive_deferred_comments(base, rep, base, base)
+    assert any("invariant 3" in o.line for o in deferred)
+    # controls: real code lines still obligate, and a single-line
+    # docstring rides the mask too
+    rep2 = base + "def helper():\n    \"\"\"one-liner.\"\"\"\n    pass\n"
+    missing2 = [o for o in derive_missing_obligations(base, base, rep2, base)
+                if o.status == "MISSING"]
+    assert not any('"""' in o.line for o in missing2)  # docstring is not code
+    assert any(o.line == "def helper():" for o in missing2)  # code still does
+    base3 = "x = 1\n"
+    rep3 = base3 + "y = compute(z)\n"
+    missing3 = [o for o in derive_missing_obligations(base3, base3, rep3, base3)
+                if o.status == "MISSING"]
+    assert [o.line for o in missing3] == ["y = compute(z)"]

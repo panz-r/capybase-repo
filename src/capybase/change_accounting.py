@@ -114,6 +114,39 @@ _COMMENT_RE = re.compile(
 _FORMATTING_RE = re.compile(r"^[\s{}()\[\];,]*$")
 
 
+
+_PY_TRIPLE = ('"""', "'''")
+
+
+def _docstring_mask(lines: "list[str]") -> "list[bool]":
+    """RR20-27: which lines sit inside a python triple-quoted span
+    (a docstring or a multi-line string literal). Line-LOCAL channel
+    classification cannot see spans - the opener line reads as prose
+    but the BODY lines classify executable, manufacturing phantom code
+    obligations for docstring edits (the report's 15-line docstring
+    -> 13 MISSING body-line obligations rejecting valid candidates)
+    while the deferred-comment ledger never received them either. The
+    triple-quote delimiters occur only in python-family text, so the
+    mask is inert for other languages. Heuristic tier: diff lines are
+    fragments, escapes and mixed-quote interleavings approximate.
+    """
+    mask = [False] * len(lines)
+    open_q = None
+    for i, ln in enumerate(lines):
+        if open_q is None:
+            for q in _PY_TRIPLE:
+                if q in ln:
+                    mask[i] = True
+                    if ln.count(q) % 2 == 1:
+                        open_q = q       # multi-line span opened
+                    break
+        else:
+            mask[i] = True
+            if open_q in ln:
+                open_q = None           # span closed on this line
+    return mask
+
+
 def classify_channel(line: str) -> str:
     """Classify a single line into a change channel.
 
@@ -468,6 +501,14 @@ def derive_missing_obligations(
     obligations: list[BranchObligation] = []
     seen_norm: set[str] = set()  # dedupe by normalized content (a line modified
     #                                 in multiple contexts shouldn't appear twice)
+    # RR20-27: docstring spans classify WHOLE (opener+body+closer ride
+    # the comment channel) - the mask walks the changed lines in order.
+    diff = list(diff)   # unified_diff is a generator; two walks need a list
+    _changed_seq = [line[1:] for line in diff
+                    if line.startswith(("+", "-"))
+                    and not line.startswith(("+++", "---"))]
+    _doc_mask = _docstring_mask(_changed_seq)
+    _doc_i = 0
     for line in diff:
         if line.startswith("+++") or line.startswith("---"):
             continue
@@ -479,7 +520,9 @@ def derive_missing_obligations(
             op = "removed"
         else:
             continue
-        channel = classify_channel(changed)
+        in_doc = _doc_mask[_doc_i] if _doc_i < len(_doc_mask) else False
+        _doc_i += 1
+        channel = "comment" if in_doc else classify_channel(changed)
         # Deferred / ignored channels never produce a code-phase obligation.
         if channel in ("comment", "formatting"):
             continue
@@ -678,14 +721,24 @@ def _derive_missing_for_genuine_merge(
 
     for side_text, side_label in ((current, "current"), (replayed, "replayed")):
         side_lines = (side_text or "").splitlines()
-        diff = difflib.unified_diff(base_lines, side_lines, lineterm="", n=0)
+        diff = list(difflib.unified_diff(
+            base_lines, side_lines, lineterm="", n=0))
+        # RR20-27: docstring spans classify WHOLE here too (the
+        # single-branch path's own walk) — mask over the added lines.
+        _added_seq = [line[1:] for line in diff if line.startswith("+")
+                      and not line.startswith("+++")]
+        _doc_mask = _docstring_mask(_added_seq)
+        _doc_i = 0
         for line in diff:
             if line.startswith("+++") or line.startswith("---"):
                 continue
             if not line.startswith("+"):
                 continue
             changed = line[1:]
-            channel = classify_channel(changed)
+            in_doc = (_doc_mask[_doc_i]
+                      if _doc_i < len(_doc_mask) else False)
+            _doc_i += 1
+            channel = "comment" if in_doc else classify_channel(changed)
             if channel in ("comment", "formatting"):
                 continue
             norm = _norm(changed)
@@ -788,6 +841,15 @@ def derive_deferred_comments(
     res_norm = {_norm(l) for l in res.splitlines() if l.strip()}
 
     deferred: list[BranchObligation] = []
+    # RR20-27: docstring spans ride the deferred ledger WHOLE (body
+    # lines are comment-channel here too - a stateless check dropped
+    # them from the comment reconciliation pass entirely).
+    diff = list(diff)   # unified_diff is a generator; two walks need a list
+    _changed_seq = [line[1:] for line in diff
+                    if line.startswith(("+", "-"))
+                    and not line.startswith(("+++", "---"))]
+    _doc_mask = _docstring_mask(_changed_seq)
+    _doc_i = 0
     for line in diff:
         if line.startswith("+++") or line.startswith("---"):
             continue
@@ -795,10 +857,13 @@ def derive_deferred_comments(
             changed = line[1:]
             op = "added"
         elif line.startswith("-"):
+            _doc_i += 1      # keep the mask aligned over both ops
             continue  # removed comments aren't obligations
         else:
             continue
-        if classify_channel(changed) != "comment":
+        in_doc = _doc_mask[_doc_i] if _doc_i < len(_doc_mask) else False
+        _doc_i += 1
+        if not in_doc and classify_channel(changed) != "comment":
             continue
         if _norm(changed) not in res_norm:
             deferred.append(BranchObligation(
