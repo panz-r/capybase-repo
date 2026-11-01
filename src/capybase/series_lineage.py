@@ -164,17 +164,31 @@ class SeriesLineageStore:
         """Tolerant read: a corrupt line skips, never fails."""
         if not self.path.exists():
             return []
+        # RR22-16: the read itself is raced (exists() then read_text()
+        # — a concurrent scratch sweep can unlink between them; the
+        # RR18-54 OSError tolerance, this store's own doctrine) and
+        # from_dict's coercions (int(schema_version), the evidence
+        # tuple comprehension) raise on schema-deviant VALID JSON —
+        # one foreign debug line must never take the good records
+        # down with it.
+        try:
+            content = self.path.read_text(encoding="utf-8",
+                                          errors="replace")
+        except OSError:
+            return []
         out: list[SeriesLineage] = []
-        for line in self.path.read_text(encoding="utf-8",
-                                        errors="replace").splitlines():
+        for line in content.splitlines():
             line = line.strip()
             if not line:
                 continue
             try:
                 d = json.loads(line)
-            except json.JSONDecodeError:
+                if not isinstance(d, dict):
+                    continue
+                entry = SeriesLineage.from_dict(d)
+            except (json.JSONDecodeError, TypeError, ValueError,
+                    KeyError, AttributeError):
                 continue
-            entry = SeriesLineage.from_dict(d)
             if entry is not None:
                 out.append(entry)
         return out

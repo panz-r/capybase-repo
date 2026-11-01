@@ -368,3 +368,40 @@ def test_rr21_17_operator_tails_do_not_match_compound_operators():
         ["int sender_note;"], (1, 1), "send") is False
     assert _brackets_entity(
         ["int sender_note;"], (1, 1), "sender_note") is True
+
+
+def test_rr22_16_deviant_lines_skip_and_the_read_never_raises(tmp_path,
+                                                               monkeypatch):
+    """RR22-16 (fails pre-fix — the WHOLE load crashed): from_dict's
+    coercions raise on schema-deviant VALID JSON (int('v1.0') on a
+    schema_version string, TypeError on evidence=42), taking the good
+    records down with the foreign debug line; and read_text sat
+    outside any OSError guard — the exists()-then-read race every
+    tolerant reader in this codebase already guards (the RR18-54
+    law). One corrupt line skips; the good records survive."""
+    import json
+    from capybase.series_lineage import (
+        EntityRegion, SeriesLineage, SeriesLineageStore,
+    )
+    lin = SeriesLineage(
+        series_id="s1",
+        original=EntityRegion(entity="fn a", path="src/x.rs", span=(1, 3)),
+        current=EntityRegion(entity="fn a", path="src/x.rs", span=(1, 3)),
+    )
+    good = lin.to_dict()
+    p = tmp_path / "lineage.jsonl"
+    p.write_text("\n".join([
+        json.dumps(good),
+        json.dumps({**good, "schema_version": "v1.0"}),   # ValueError
+        json.dumps({**good, "evidence": 42}),             # TypeError
+        json.dumps(["not", "a", "dict"]),                 # non-dict
+        "not json",                                       # JSONDecodeError
+        json.dumps(good),                                 # a second good one
+    ]) + "\n")
+    out = SeriesLineageStore(p).load()
+    assert len(out) == 2 and all(e.series_id == "s1" for e in out)
+    # the read race: the file vanishes between exists() and read_text()
+    def gone(*a, **k):
+        raise FileNotFoundError("swept")
+    monkeypatch.setattr("pathlib.Path.read_text", gone)
+    assert SeriesLineageStore(p).load() == []
