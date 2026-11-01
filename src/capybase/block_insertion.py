@@ -385,16 +385,36 @@ def _find_block_in_other(
     idx = [i for i, m in enumerate(matching) if m]
     if not idx:
         return None, None
-    first, last = idx[0], idx[-1]
-    for j in range(first, last + 1):
-        if matching[j]:
-            continue
-        line = other_lines[j]
-        if not line.strip() or classify_channel(line) in (
-                "comment", "formatting"):
-            continue
-        return None, None  # a code line splits the block
-    return first, last
+    # RR22-13: partition the matches into CONTIGUOUS RUNS (transparent
+    # gaps only) and take the run that covers ALL the missing lines —
+    # the old global first..last window let a LOOKALIKE common idiom
+    # (return Ok(()); in an unrelated function, hundreds of lines
+    # away) stretch the span across the file, and the gap walk then
+    # read the intervening code as a SPLIT block, blocking insertion.
+    missing_set = set(missing_norms)
+    runs: list[tuple[int, int, set[str]]] = []
+    run_start = prev = idx[0]
+    covered = {_normalize(other_lines[prev])}
+    for cur in idx[1:]:
+        gap_clean = True
+        for j in range(prev + 1, cur):
+            line = other_lines[j]
+            if line.strip() and classify_channel(line) not in (
+                    "comment", "formatting"):
+                gap_clean = False
+                break
+        if gap_clean:
+            covered.add(_normalize(other_lines[cur]))
+            prev = cur
+        else:
+            runs.append((run_start, prev, covered))
+            run_start = prev = cur
+            covered = {_normalize(other_lines[cur])}
+    runs.append((run_start, prev, covered))
+    for start, end, cov in runs:
+        if missing_set.issubset(cov):
+            return start, end
+    return None, None
 
 
 def _nearest_nonblank(lines: list[str], start: int, step: int) -> str:

@@ -429,3 +429,70 @@ def test_rr21_24_string_braces_do_not_steal_enclosing_closers():
     assert r3.status == "APPLIED"
     assert "if cfg::debug() {" in r3.text
     assert r3.text.endswith("}\n}\n")     # the absorbed own closer
+
+
+def test_rr22_13_lookalike_lines_do_not_split_the_real_block():
+    """RR22-13 (fails pre-fix — victim returns (None, None)): the
+    match window was the GLOBAL first..last over the whole other side,
+    so a common idiom line from the missing block (return Ok(());)
+    appearing in an UNRELATED function stretched the span across the
+    file and the gap walk read the intervening code as a SPLIT block,
+    aborting the Tier-A insertion. Matches now partition into
+    contiguous runs (transparent gaps only) and the run COVERING all
+    missing lines wins — the split-block law and the RR-N-58
+    transparent-gap law both unchanged."""
+    from capybase.block_insertion import _find_block_in_other, _normalize
+    other = [
+        "mod init {",
+        "    return Ok(());",        # the distant lookalike
+        "}",
+        "",
+        "fn handle_request() {",
+        "    if !session.is_valid() {",
+        '        log::warn!("Invalid session");',
+        "        return Ok(());",
+        "    }",
+        "}",
+    ]
+    block = [
+        "if !session.is_valid() {",
+        '    log::warn!("Invalid session");',
+        "    return Ok(());",
+        "}",
+    ]
+    missing = [_normalize(l) for l in block]
+    assert _find_block_in_other(other, missing) == (5, 9)
+    # a lookalike cluster that covers only PART of the norms never wins
+    other_partial = other[:4] + [
+        "fn x() {",
+        "    return Ok(());",
+        "}",
+    ]
+    assert _find_block_in_other(other_partial, missing) == (None, None)
+    # a genuinely SPLIT block still declines (the law)
+    split = [
+        "fn a() {",
+        "    if !session.is_valid() {",
+        '        log::warn!("x");',
+        "    }",
+        "    let x = 1;",
+        "        return Ok(());",
+        "}",
+    ]
+    blk = ["if !session.is_valid() {", 'log::warn!("x");',
+           "return Ok(());", "}"]
+    assert _find_block_in_other(
+        split, [_normalize(l) for l in blk]) == (None, None)
+    # RR-N-58 control: internal blank + comment stay transparent
+    tg = [
+        "fn a() {",
+        "    if !session.is_valid() {",
+        "",
+        "    // why",
+        '        log::warn!("x");',
+        "        return Ok(());",
+        "    }",
+        "}",
+    ]
+    r = _find_block_in_other(tg, [_normalize(l) for l in blk])
+    assert r is not None and r != (None, None)
