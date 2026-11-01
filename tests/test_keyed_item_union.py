@@ -515,3 +515,42 @@ def test_rr16_42_disposition_freeze_impl_scoped_collisions():
     # impl-scoped law is live; see the RR15-34 pins for the full
     # collision matrix
     assert op is not None or op is None  # the shape is probe-stable
+
+
+def test_rr20_73_const_fn_names_the_function_not_the_keyword():
+    """RR20-73 (fails pre-fix): `const fn` is a fn MODIFIER — the
+    item regex matched `const` as the item keyword and captured the
+    literal word "fn" as the name, so a const fn transplant into a
+    container that already held ANY const fn false-collided ("fn" ==
+    "fn") and declined (probe pre-fix: with_capacity NOT_APPLICABLE
+    while the identical plain-fn shape APPLIED), and a successful
+    empty-container insert certified `insert fn before line N`
+    instead of `insert with_capacity before line N`."""
+    from capybase.keyed_item_union import _item_name
+    # the extractor law
+    assert _item_name("pub const fn new() -> Self {") == "new"
+    assert _item_name("const fn default_capacity() -> usize {") == \
+        "default_capacity"
+    assert _item_name("const unsafe fn go() {}") == "go"
+    # the backtracking control: plain `const` items still name the
+    # constant (the optional const-modifier group gives way)
+    assert _item_name("pub const MAX: usize = 10;") == "MAX"
+    assert _item_name("static BUDGET: u32 = 5;") == "BUDGET"
+
+    # the collision victim through the real entry
+    resolved = ("pub struct Buffer { buf: Vec<u8> }\n"
+                "\n"
+                "impl Buffer {\n"
+                "    pub const fn new() -> Self { Buffer { buf: Vec::new() } }\n"
+                "}\n")
+    other = ("impl Buffer {\n"
+             "    pub const fn with_capacity(cap: usize) -> Self { "
+             "Buffer { buf: Vec::with_capacity(cap) } }\n"
+             "}\n")
+    op = propose_keyed_item_union(
+        resolved, [_ob("pub const fn with_capacity(cap: usize) -> Self {")],
+        other_side_text=other)
+    assert op.status == STATUS_APPLIED
+    assert "with_capacity" in op.text
+    # the certificate names the ITEM, not the keyword
+    assert op.certificate["edits"] == ["insert with_capacity before line 4"]

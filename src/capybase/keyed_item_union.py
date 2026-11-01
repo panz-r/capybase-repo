@@ -40,8 +40,13 @@ def _normalize(line: str) -> str:
 
 #: Extracts the item name from a Rust declaration line.
 #: Handles: fn, async fn, pub fn, const, static, type, struct, enum, trait, mod, macro_rules!
+#: RR20-73: `const fn` is a fn MODIFIER, not a const item — the old
+#: regex matched `const` as the item keyword and captured the literal
+#: word "fn" as the name, so every const fn collided with every other
+#: (both sides extract "fn") and applied certificates read
+#: "insert fn before line N".
 _ITEM_NAME_RE = re.compile(
-    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+\S+\s+)?"
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?(?:unsafe\s+)?(?:extern\s+\S+\s+)?"
     r"(?:fn|const|static|type|struct|enum|trait|mod)\s+"
     r"([A-Za-z_]\w*)"
 )
