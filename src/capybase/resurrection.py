@@ -187,7 +187,7 @@ def scan_resurrections(
                     # added the block AS A BLOCK: the nonblank sequence
                     # appears contiguously in the other side AND
                     # nowhere in base (not carried forward — the
-                    # the old _added_lines set discipline encoded, now structural).
+                    # old _added_lines set discipline encoded, now structural).
                     other_seq = [ln for ln in other_blob.splitlines()
                                  if ln.strip()]
                     base_seq = [ln for ln in (base_blob or "").splitlines()
