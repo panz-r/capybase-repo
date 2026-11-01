@@ -189,3 +189,32 @@ def test_non_deferable_comments_are_normal_trust():
         cls, trust = classify_comment_trust(text, lang)
         assert cls != CommentClass.DEFERRED
         assert trust == "normal"
+
+
+def test_rr19_26_block_directives_and_block_doc_doctests():
+    """RR19-26 (fails pre-fix on both legs, live-probed): the machine
+    patterns anchored suppression directives to '//' only, so the BLOCK
+    forms (/* eslint-disable ... */, /* noinspection ALL */) — which the
+    span extractor emits as single comment entries for c/js/ts/rust —
+    fell to DEFERRED (prose), leaking lint suppressions onto natural-
+    language surfaces; and the Rust doctest gate accepted only /// //!
+    leads, so a block doc comment carrying a fenced block (/** ``` ... ```
+    */) was DEFERRED despite the pattern itself matching. Controls: a
+    pragma INSIDE a comment stays DEFERRED (commented-out directives are
+    inert — the blueprint's '// pragma' addition is declined on exactly
+    this), and plain prose block comments stay DEFERRED."""
+    from capybase.adapters.comment_classifier import classify_comment
+    assert classify_comment(
+        "/* eslint-disable no-console */", "ts").value == "machine"
+    assert classify_comment(
+        "/* noinspection ALL */", "js").value == "machine"
+    assert classify_comment(
+        "// eslint-disable no-console", "ts").value == "machine"
+    assert classify_comment(
+        "/* #pragma once */", "c").value == "deferred"
+    assert classify_comment(
+        "/* just a note */", "c").value == "deferred"
+    block_doc = "/**\n```\nassert_eq!(f(), 1);\n```\n*/"
+    assert classify_comment(block_doc, "rs").value == "doctest"
+    assert classify_comment(
+        "/// ```\nassert_eq!(f(), 1);\n```", "rs").value == "doctest"

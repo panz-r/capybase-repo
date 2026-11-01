@@ -57,7 +57,12 @@ class ClassifiedComment:
 #: comment-shaped). However, a ``//noinspection`` in a JetBrains IDE or a
 #: ``#pragma`` in C/C++ IS a comment that's machine-significant.
 _MACHINE_COMMENT_PATTERNS = [
-    re.compile(r"^\s*//\s*(?:noinspection|eslint-disable|ts-ignore|spelling-disable)", re.IGNORECASE),
+    # RR19-26: the suppression directives come in BLOCK form too
+    # (/* eslint-disable ... */) in JS/TS/C — the span extractor emits
+    # block comments as single entries, so the opening accepts both //
+    # and /*. A pragma INSIDE a comment (/* #pragma */) stays DEFERRED:
+    # a commented-out directive is inert prose.
+    re.compile(r"^\s*(?://|/\*)\s*(?:noinspection|eslint-disable|ts-ignore|spelling-disable)", re.IGNORECASE),
     re.compile(r"^\s*#\s*pragma\b", re.IGNORECASE),
     re.compile(r"^\s*//\s*noinspection\b", re.IGNORECASE),
     re.compile(r"^\s*#\s*type:\s*ignore", re.IGNORECASE),  # mypy: # type: ignore
@@ -203,8 +208,13 @@ def classify_comment(comment_text: str, lang: str | None = None) -> CommentClass
         if _PYTHON_DOCTEST_PATTERN.search(stripped) or _PYTHON_DOCTEST_PATTERN.search(comment_text):
             return CommentClass.DOCTEST
     elif lang in ("rust", "rs"):
-        # Rust doc comment (/// or //!) with a fenced code block.
-        if (comment_text.strip().startswith("///") or comment_text.strip().startswith("//!")):
+        # Rust doc comment (///, //!, /**, or /*! — the block doc forms
+        # carry doctests too) with a fenced code block.
+        stripped_lead = comment_text.strip()
+        if (stripped_lead.startswith("///")
+                or stripped_lead.startswith("//!")
+                or stripped_lead.startswith("/**")
+                or stripped_lead.startswith("/*!")):
             if _RUST_DOCTEST_PATTERN.search(comment_text):
                 return CommentClass.DOCTEST
 
