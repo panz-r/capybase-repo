@@ -270,3 +270,33 @@ def test_rejected_answers_never_trip_the_availability_breaker():
         assert outcome_class(out) == OUTCOME_REJECTED
     assert not cached.budget.breaker_open
     assert cached.budget.consecutive_failures == 0
+
+
+def test_rr19_66_breaker_state_is_timestamp_paired_by_construction():
+    """RR19-66 REJECTED (unreachable premise + concurrency-free probe
+    claim): the report premised breaker_open True with breaker_opened_at
+    None ('restored from state, tripped by an external fault detector,
+    or reset without timestamping') — no such path exists: the pair is
+    SET together and RESET together at decisions.py's only two mutation
+    sites (the _tick trip and the heal), Budget is never serialized or
+    restored, and no external code touches the fields (grep: every
+    assignment lives in the same five lines). The 'or 0.0' fallback is
+    dead code for a violated invariant. The probe-flood leg needs
+    CONCURRENT asks during the half-open window — the decision client
+    runs inside the sequential orchestration (one ask in flight; the
+    probe's own _tick re-arms or heals before the next ask), and the
+    probe-uniqueness pins (heals-via-probe, reopens-when-probe-fails)
+    freeze exactly that sequential contract. This witness freezes the
+    pairing invariant through the real trip/heal cycle."""
+    from capybase.decisions import Budget
+    b = Budget(breaker_failures=2, breaker_cooldown_seconds=30.0)
+    assert not b.breaker_open and b.breaker_opened_at is None
+    # the trip path sets the pair TOGETHER
+    b._tick("u", transport_failed=True, wall=0.0)
+    b._tick("u", transport_failed=True, wall=0.0)
+    assert b.breaker_open and b.breaker_opened_at is not None
+    # the refusal honors the cooldown while paired
+    assert b.refusal("u") == "budget:circuit_open"
+    # the heal path resets the pair TOGETHER
+    b._tick("u", transport_failed=False, wall=0.0)
+    assert not b.breaker_open and b.breaker_opened_at is None
