@@ -332,3 +332,40 @@ def test_rr20_20_typechange_is_a_modification_not_unknown(tmp_path):
         assert "file:a.py" in getattr(edge, "evidence", ())
     finally:
         shutil.rmtree(repo, ignore_errors=True)
+
+
+def test_rr22_43_refused_branch_carries_no_visited_tree(tmp_path):
+    """RR22-43 (CALIBRATED: the report's poisoning CALLER does not
+    exist — SpeculativeForwardReplay.run has no production reader of
+    visited_tree, probed; the internal visited-set law of RR17-59
+    already holds. Adopted as semantic hygiene): the field's own
+    contract is 'the tree that JOINED the visited state' — a refused
+    branch never joined, so carrying the OID published a false value
+    any future coordinator trusting the contract would re-poison the
+    novelty set with. The refused tree is named in the note."""
+    replay = SpeculativeForwardReplay(_mode(lambda p: "valid:x"))
+    refused = replay.run(
+        _plan4(tmp_path), 0, 3, alternative_tree="T_B",
+        original_tree="T_A", alternative_floor=0.8,
+        acceptance_floor=0.9)
+    assert refused.outcome == FLOOR_REFUSED
+    assert refused.visited_tree == ""     # never joined
+    assert "T_B" in refused.note          # still attributable
+    # the RR17-59 law: the refused tree does NOT block a later
+    # sufficient-floor alternative converging on it
+    visited = set()
+    replay.run(_plan4(tmp_path), 0, 3, alternative_tree="T_B",
+               original_tree="T_A", visited_trees=visited,
+               alternative_floor=0.95, acceptance_floor=0.9)
+    later = replay.run(_plan4(tmp_path), 0, 3,
+                       alternative_tree="T_B", original_tree="T_A",
+                       visited_trees=visited,
+                       alternative_floor=0.95, acceptance_floor=0.9)
+    assert later.outcome == NO_DISTINCT_ALTERNATIVE  # joined ONCE
+    # a PASSED branch still carries its tree (control)
+    passed = replay.run(_plan4(tmp_path), 0, 3,
+                        alternative_tree="T_C", original_tree="T_A",
+                        alternative_floor=0.95,
+                        acceptance_floor=0.9)
+    assert passed.outcome == BRANCH_PASSED
+    assert passed.visited_tree == "T_C"

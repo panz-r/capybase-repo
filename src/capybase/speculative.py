@@ -99,10 +99,17 @@ class SpeculativeForwardReplay:
                     alternative_floor < acceptance_floor:
                 return SpeculativeBranch(
                     outcome=FLOOR_REFUSED,
-                    visited_tree=alternative_tree,
-                    note=("the alternative does not meet the "
-                          "acceptance floor of the originally "
-                          "accepted realization"))
+                    # RR22-43: visited_tree stays EMPTY — the field's
+                    # own contract is 'the tree that JOINED the
+                    # visited state', and a refused branch never
+                    # joined (RR17-59); carrying the OID here let any
+                    # reader that trusts the contract re-poison the
+                    # novelty set. The refused tree is named in the
+                    # note for attribution.
+                    visited_tree="",
+                    note=(f"the alternative (tree {alternative_tree}) "
+                          "does not meet the acceptance floor of the "
+                          "originally accepted realization"))
         visited.add(alternative_tree)   # candidate-tree novelty
         #                                   # joins the visited state
         #                                   # only once the branch
