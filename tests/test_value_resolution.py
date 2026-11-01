@@ -312,9 +312,13 @@ def test_typed_declarations_classify_s29_377():
              "c").target == "pp"
     assert c("int* p = a;", "int p = c;", "int* p = r;",
              "c") is None
-    # RECORDED RESIDUAL: the K&R glued-to-target form declines
-    # (handling it means touching the target group itself)
+    # RECORDED RESIDUAL RESOLVED by RR21-48 (the deferred target-
+    # group touch): the K&R glued-to-target form now classifies —
+    # target '*s', and the raw-prefix signature ('char *s' vs
+    # 'long *s') keeps the type-change decline sound.
     assert c("char *s = a;", "char *s = c;", "char *s = r;",
+             "c").target == "*s"
+    assert c("char *s = a;", "long *s = c;", "char *s = r;",
              "c") is None
     # the pre-existing shapes unchanged
     assert c("t = 10", "t = 30", "t = 20", "rust").target == "t"
@@ -545,3 +549,31 @@ def test_rr19_33_string_semicolon_and_multiline_stay_conservative():
     assert classify_value_resolution(
         "x = foo()\n    .bar()\n    .baz();", "x = 1;", "x = 2;", "rust") \
         is None
+
+
+def test_rr21_48_pointer_targets_classify():
+    """RR21-48 (fails pre-fix): the assignment target group knew
+    only dot access — C/C++ pointer targets (node->value, *ptr)
+    never matched (probe pre-fix: all declined), and every clean
+    one-value pointer-field conflict escalated to the LLM. The
+    target group takes the arrow chain and a leading dereference;
+    the raw-prefix SIGNATURE (everything up to the target's end)
+    keeps type changes declining ('char *s' vs 'long *s' differ)
+    and mixed pointer chains declining (a->val vs b->val)."""
+    from capybase.value_resolution import classify_value_resolution as c
+    assert c("ctx->flags = 0x01;", "ctx->flags = 0x02;",
+             "ctx->flags = 0x04;", "c").target == "ctx->flags"
+    assert c("node->left->value = 1;", "node->left->value = 2;",
+             "node->left->value = 3;", "cpp").target == \
+        "node->left->value"
+    assert c("*dest = 1;", "*dest = 2;", "*dest = 3;",
+             "c").target == "*dest"
+    # the declines that keep the extension sound
+    assert c("a->val = 1;", "b->val = 2;", "a->val = 3;",
+             "c") is None                     # different receivers
+    assert c("char *s = a;", "long *s = c;", "char *s = r;",
+             "c") is None                     # type change
+    # the pre-existing shapes unchanged
+    assert c("t = 10", "t = 30", "t = 20", "rust").target == "t"
+    assert c("obj.field = 1;", "obj.field = 2;", "obj.field = 3;",
+             "c").target == "obj.field"

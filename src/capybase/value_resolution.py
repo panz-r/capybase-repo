@@ -325,7 +325,12 @@ _A_ASSIGN_RE = re.compile(
     # live: every one declined, the same defect one shape
     # over; K&R glued-to-target `char *s` still declines —
     # handling it means touching the target group itself)
-    r"(?P<target>[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)"  # name or obj.field
+    # RR21-48: C/C++ pointer targets — the arrow operator
+    # (node->value) and a leading dereference (*ptr), the deferred
+    # touch the comment above names ('handling it means touching the
+    # target group itself'); without them every pointer-field
+    # assignment declined and a clean one-value conflict escalated.
+    r"(?P<target>\*?[A-Za-z_][\w]*(?:(?:\.|->)[A-Za-z_][\w]*)*)"  # name, obj.field, ptr->field, *ptr
     r"(?P<type_annot>\s*:\s*[^=]+)?"  # RR-N-52: named — post-target
     # RR19-33: an optional compound-assignment operator (the Python
     # family's pinned augassign twin — an accumulator update with the
