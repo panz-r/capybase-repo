@@ -351,3 +351,34 @@ def test_rr19_25_dedup_domain_is_the_session_not_the_aggregate(tmp_path):
         f"got {stats.conflicts}")
     assert stats.conflict_kinds.get("insert") == 2
     assert stats.partials == 2, stats.partials
+
+
+def test_rr20_76_direct_session_root_scans_its_own_sessions(tmp_path):
+    """RR20-76 (fails pre-fix): the direct-session branch set
+    candidates = [root] (a DIRECTORY), but the loop treats candidates
+    as JOURNAL FILES and steps j.parent — so a direct session root
+    aggregated its own PARENT, where no journal lives, and came back
+    sessions_scanned=0 (probe pre-fix: direct root 0, the same
+    session via its parent 1 — the docstring's own promised shape
+    'or direct session dirs' was dead)."""
+    sess = tmp_path / "sess-42"
+    sess.mkdir()
+    (sess / "journal.jsonl").write_text(json.dumps({
+        "event_type": "patch_map_partial",
+        "payload": {"commit": "c1", "applies": 8, "satisfied": 4,
+                    "residuals": 3, "obligations": [
+                        {"id": "o1", "state": "transported"}]}}) + "\n",
+        encoding="utf-8")
+    # the direct-session shape: the session dir ITSELF is the root
+    stats = aggregate_roots([sess])
+    assert stats.sessions_scanned == 1
+    assert stats.partials == 1
+    # the parent-root glob shape finds the same session...
+    stats2 = aggregate_roots([tmp_path])
+    assert stats2.sessions_scanned == 1
+    assert stats2.partials == 1
+    # ...and the two shapes agree on the session's identity: passing
+    # BOTH roots still counts the session ONCE (the seen-set dedup)
+    stats3 = aggregate_roots([sess, tmp_path])
+    assert stats3.sessions_scanned == 1
+    assert stats3.partials == 1

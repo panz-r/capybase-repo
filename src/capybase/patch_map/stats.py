@@ -276,7 +276,11 @@ def aggregate_roots(roots: list[Path]) -> ShadowStats:
     for root in roots:
         root = Path(root)
         if (root / "journal.jsonl").is_file():
-            candidates = [root]
+            # RR20-76: candidates are JOURNAL FILES (j.parent is the
+            # session dir below) — the old [root] made j.parent step
+            # UP into the enclosing dir, where no journal lives, and
+            # every direct-session scan came back empty.
+            candidates = [root / "journal.jsonl"]
         else:
             candidates = sorted(root.glob("**/journal.jsonl"),
                                 key=lambda p: p.stat().st_mtime,
