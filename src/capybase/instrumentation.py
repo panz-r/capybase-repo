@@ -44,16 +44,27 @@ def instrumented(
                 host = args[0] if args else None
                 journal = getattr(host, "journal", None)
                 if journal is not None:
-                    fields = (
-                        extract(result, **kwargs)
-                        if extract is not None
-                        else {
+                    # RR20-60: the extract callable receives the
+                    # POSITIONAL arguments too (minus the host object)
+                    # — the old kwargs-only call raised TypeError for
+                    # any extract declared with positional parameters,
+                    # and the never-break blanket except SWALLOWED it:
+                    # zero telemetry, zero signal, every event missing.
+                    # The kwargs-only shape (the documented contract)
+                    # falls back on TypeError, so both extract styles
+                    # emit.
+                    if extract is not None:
+                        try:
+                            fields = extract(result, *args[1:], **kwargs)
+                        except TypeError:
+                            fields = extract(result, **kwargs)
+                    else:
+                        fields = {
                             "result_type": type(result).__name__,
                             "result_len": (
                                 len(result) if hasattr(result, "__len__")
                                 else None),
                         }
-                    )
                     journal.emit(event_name, fields)
             except Exception:  # noqa: BLE001 — never break the primary path
                 pass
