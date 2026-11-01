@@ -372,3 +372,115 @@ def test_the_todo_signature_counts_sha_bearing_entries(tmp_path):
     t2 = _git(repo, "rev-list", "--reverse",
               mb + "..topic").stdout.split()[-1]
     assert t2 in state.todo_picks
+
+
+def test_rr21_07_stage_verification_matches_on_sha256_repos(tmp_path):
+    """RR21-07 (fails pre-fix): hash_blob ran `git hash-object
+    --stdin` AMBIENTLY — no -C repo — so the hash used whatever
+    object format the process cwd sat in (or sha1 in no repo): on a
+    SHA-256 repository the index stages carry 64-char hashes while
+    the expected side computed a 40-char sha1, and EVERY stage
+    comparison mismatched byte-for-byte-identical content (probed:
+    ambient sha1 e535f7... vs in-repo 64-char 212dab...). hash_blob
+    now anchors to the repo and honors ITS format."""
+    import subprocess as sp
+    can = sp.run(["git", "init", "-q", "--object-format=sha256",
+                  str(tmp_path / "probe")],
+                 capture_output=True, text=True)
+    if can.returncode != 0:
+        import pytest as _pytest
+        _pytest.skip(f"host git lacks sha256: {can.stderr[:60]}")
+    repo = tmp_path / "r256"
+    repo.mkdir()
+    def g(*a):
+        r = sp.run(["git", "-C", str(repo), *a], capture_output=True,
+                   text=True)
+        assert r.returncode == 0, (a, r.stderr)
+        return r
+    g("init", "-q", "-b", "main", "--object-format=sha256")
+    (repo / "a.py").write_text("def foo():\n    return 0\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+    g("checkout", "-q", "-b", "topic")
+    (repo / "a.py").write_text("def foo():\n    return 21\n")
+    g("commit", "-qam", "topic")
+    g("checkout", "-q", "main")
+    (repo / "a.py").write_text("def foo():\n    return 1\n")
+    g("commit", "-qam", "main")
+    sp.run(["git", "-C", str(repo), "rebase", "main", "topic"],
+           capture_output=True, text=True)   # stops in conflict (rc 1)
+    # the stages are sha256 (64-char) hashes
+    state = capture_stopped_state(repo)
+    assert all(len(b) == 64 for (_, _, _, b) in state.stages)
+    # verification matches from ANY process cwd (pytest runs outside
+    # the repo — the ambient-hash shape that failed)
+    check = check_expected_stages(
+        repo, "a.py",
+        base_text="def foo():\n    return 0\n",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="def foo():\n    return 21\n")
+    assert check.path_unmerged is True
+    assert check.matched == ("base", "ours", "theirs")
+    assert check.mismatched == ()
+    # the anchored hash honors the repo's format
+    from capybase.rewind_replay import hash_blob as _hb
+    assert len(_hb("x\n", repo=repo)) == 64
+
+
+def test_rr21_08_rebase_merge_dir_resolves_linked_worktrees(tmp_path):
+    """RR21-08, CALIBRATED DISPOSITION + HARDENING: the claimed
+    crash (NotADirectoryError traversing the worktree's pointer
+    .git) is NOT reproducible on modern git — 2.53 answers
+    --git-path rebase-merge ABSOLUTE in linked worktrees, and the
+    old os.path.join(repo, abs) landed correctly BY ACCIDENT
+    (live-probed: capture + round trip both work in a linked
+    worktree with a stopped rebase). The resolution is now an
+    explicit law (the _rebase_merge_dir helper, both call sites):
+    absolute answers pass through; RELATIVE answers join under the
+    repo root in the main layout; in a LINKED worktree a relative
+    answer resolves against rev-parse --git-dir (the report's
+    shape — correct on any git that answers relative there)."""
+    import subprocess as sp
+    from capybase.rewind_replay import _rebase_merge_dir
+    # unit: the three resolution branches
+    assert _rebase_merge_dir(
+        "/any/repo", "/abs/main/.git/worktrees/wt/rebase-merge") == \
+        "/abs/main/.git/worktrees/wt/rebase-merge"      # absolute
+    assert _rebase_merge_dir(
+        "/tmp/r", ".git/rebase-merge") == "/tmp/r/.git/rebase-merge"
+    # a REAL linked worktree handed the report's relative shape
+    main = tmp_path / "m"
+    main.mkdir()
+    def g(*a):
+        r = sp.run(["git", "-C", str(main), *a],
+                   capture_output=True, text=True)
+        assert r.returncode == 0, (a, r.stderr)
+        return r
+    g("init", "-q", "-b", "main")
+    (main / "a.txt").write_text("one\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c1")
+    g("worktree", "add", str(tmp_path / "wt"), "-b", "feat")
+    wt = tmp_path / "wt"
+    assert (wt / ".git").is_file()                     # pointer file
+    resolved = _rebase_merge_dir(
+        str(wt), ".git/worktrees/wt/rebase-merge")     # relative shape
+    assert resolved == str(main / ".git" / "worktrees" / "wt"
+                           / "rebase-merge")
+    # end-to-end freeze (green both sides on absolute-answer gits —
+    # the accidental-correctness the helper makes a law): a stopped
+    # rebase in the linked worktree captures and round-trips
+    # feat lives checked-out IN the worktree — commit on it there
+    (wt / "a.txt").write_text("two\n")
+    sp.run(["git", "-C", str(wt), "add", "-A"], capture_output=True)
+    sp.run(["git", "-C", str(wt), "-c", "user.email=t@t",
+            "-c", "user.name=t", "commit", "-qm", "c2"],
+           capture_output=True)
+    (main / "a.txt").write_text("MAIN\n")
+    g("commit", "-qam", "c3")
+    sp.run(["git", "-C", str(wt), "rebase", "main"],
+           capture_output=True, text=True)             # stops (rc 1)
+    st = capture_stopped_state(wt)
+    assert st is not None and len(st.stages) == 3
+    rt = rewind_round_trip(wt)
+    assert rt.ok is True

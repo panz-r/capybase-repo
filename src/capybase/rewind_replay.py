@@ -75,11 +75,46 @@ def _git_bytes(repo, *args):
         env=plumbing_env())
 
 
-def hash_blob(text: str) -> str:
+def _rebase_merge_dir(repo, git_path_output: str) -> str:
+    """Resolve ``--git-path rebase-merge`` output to a real directory.
+
+    RR21-08: modern git answers ABSOLUTE in linked worktrees (the
+    per-worktree dir under the common .git), and os.path.join's
+    absolute-second-arg semantics made that work by accident; this
+    resolver makes it a LAW. A RELATIVE answer names a path under
+    the repo's git dir — for the main worktree that is
+    ``<repo>/<rel>``; for a LINKED worktree (``.git`` a pointer
+    FILE) it must be resolved against ``rev-parse --git-dir``, never
+    naively joined under the worktree root (traversing the .git
+    file raises NotADirectoryError, which the callers' OSError
+    guards turned into a silent None)."""
+    raw = git_path_output.strip()
+    if os.path.isabs(raw):
+        return raw
+    if os.path.isfile(os.path.join(str(repo), ".git")):
+        gd = _git(repo, "rev-parse", "--git-dir")
+        if gd.returncode == 0 and gd.stdout.strip():
+            return os.path.normpath(
+                os.path.join(gd.stdout.strip(), "rebase-merge"))
+    return os.path.join(str(repo), raw)
+
+
+def hash_blob(text: str, repo=None) -> str:
     """The text's blob sha (git hash-object) — '' on failure,
-    fail-closed."""
+    fail-closed.
+
+    RR21-07: ``repo`` anchors the hash to the repository's OBJECT
+    FORMAT — run ambiently (no -C), git hash-object uses whatever
+    repository the process cwd sits in (or sha1 in no repo), so on a
+    SHA-256 repository the stages carry 64-char hashes while the
+    expected side computed a 40-char sha1 and EVERY stage comparison
+    mismatched byte-for-byte-identical content."""
+    cmd = ["git"]
+    if repo is not None:
+        cmd.extend(["-C", str(repo)])
+    cmd.extend(["hash-object", "--stdin"])
     r = subprocess.run(
-        ["git", "hash-object", "--stdin"],
+        cmd,
         input=text, capture_output=True, text=True,
         env=plumbing_env())
     return r.stdout.strip() if r.returncode == 0 else ""
@@ -161,7 +196,7 @@ def capture_stopped_state(repo) -> "StoppedState | None":
     # --git-path answers REPO-RELATIVE (or absolute when GIT_DIR
     # is); anchor it before the open, or the read lands in the
     # process cwd
-    rm_dir = os.path.join(str(repo), gm.stdout.strip())
+    rm_dir = _rebase_merge_dir(repo, gm.stdout)
     picks = []
     try:
         todo = open(os.path.join(rm_dir,
@@ -218,7 +253,7 @@ def rewind_round_trip(repo) -> RoundTripResult:
     gm = _git(repo, "rev-parse", "--git-path", "rebase-merge")
     if gm.returncode == 0 and gm.stdout.strip():
         onto_path = os.path.join(
-            str(repo), gm.stdout.strip(), "onto")
+            _rebase_merge_dir(repo, gm.stdout), "onto")
         if os.path.exists(onto_path):
             onto = open(onto_path, encoding="utf-8").read().strip()
     if not onto:
@@ -279,7 +314,7 @@ def check_expected_stages(repo, conflict_path: str,
                 STAGE_OURS: current_text,
                 STAGE_THEIRS: replayed_text}
     for role, text in expected.items():
-        want = hash_blob(text)
+        want = hash_blob(text, repo=repo)
         if role in at_path:
             if at_path[role] == want:
                 result.matched = (*result.matched,
