@@ -299,3 +299,27 @@ def test_rr_f09_revise_snapshots_only_the_symbols_claims():
         strat, RevisionResult(revised=g), graph=g, symbol="Bar")
     objs = {e.get("object") for e in rev.supporting_evidence}
     assert objs == {"Bar2"}, f"only Bar's claims, got {objs}"
+
+
+def test_rr19_32_old_site_sequence_indexing_is_the_produced_shape():
+    """RR19-32 REJECTED (observation-false — the shapes have no producer):
+    the report's string coordinate ('src/x.rs:18' -> repo_path='s') and
+    dict coordinate (KeyError: 0) describe evidence shapes that NOTHING
+    produces — the ONLY producer of 'old_site' evidence (investigation's
+    arity check) builds the 2-element LIST [anchor.repo_path,
+    anchor.line], and a journal round-trip preserves the list; the
+    existing pins (above) hand-build the same shape. The blueprint's
+    three-shape normalizer is the RR19-01 getattr-wall disease with a
+    worse failure mode: a dict missing both keys would silently file the
+    adaptation against repo_path='' instead of failing loudly at the
+    seam that shipped the malformed evidence. This witness pins the
+    produced shape flowing through byte-exactly."""
+    s = synthesize(EvolutionHypothesis([
+        _cv("ARGUMENT_ADDED", evidence={
+            "old_site": ["src/net/socket.rs", 18],
+            "definition_arity": 2, "old_call_arities": [1]}),
+    ]))
+    adapt = [o for o in s.operations if o.op == "adapt_callsite"]
+    assert len(adapt) == 1
+    assert adapt[0].repo_path == "src/net/socket.rs"
+    assert adapt[0].line == 18
