@@ -65,7 +65,14 @@ def configure_logging(
         log_dir = data_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         file_handler = RotatingFileHandler(
-            log_dir / "capybase.log", maxBytes=2_000_000, backupCount=3
+            log_dir / "capybase.log", maxBytes=2_000_000, backupCount=3,
+            # RR19-80: explicit utf-8 — the handler's default rides the
+            # locale (ASCII in a minimal container), where a non-ASCII
+            # commit message ("Fix résumé parsing") made emit() raise
+            # UnicodeEncodeError: the record dropped and the best-effort
+            # doctrine ("logging must never break a rebase") survived
+            # only by losing the log line.
+            encoding="utf-8",
         )
         file_handler.setLevel(logging.INFO)
         file_handler.setFormatter(formatter)
