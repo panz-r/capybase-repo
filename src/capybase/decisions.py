@@ -279,16 +279,22 @@ class DecisionQuestion:
                 f"CLAIM: {c.subject.symbol} {c.predicate} "
                 f"{c.obj.symbol} — {c.statement}"
                 if c is not None else "CLAIM"))
-            if self.anchor is not None:
-                state_lines.append(f"origin: {self.anchor.repo_path}")
-            for ev_line in (self.evidence_lines or []):
-                state_lines.append(ev_line)
             criteria = dict(_CLAIM_VERDICT_DESCRIPTIONS)
         else:
             criteria = {o: self.criteria_descriptions.get(o, o)
                         for o in self.options}
             if self.allow_none:
                 criteria[NONE_OF_THE_ABOVE] = _NONE_DESCRIPTION
+        # RR19-65: anchor/evidence_lines ride the state for BOTH kinds —
+        # the dataclass documents them as question-level fields, but the
+        # appends sat inside the claim branch (a choice question carrying
+        # them would have serialized neither). CALIBRATION: every live
+        # choice constructor passes its evidence through context=, so no
+        # live payload changes — the fields now function as documented.
+        if self.anchor is not None:
+            state_lines.append(f"origin: {self.anchor.repo_path}")
+        for ev_line in (self.evidence_lines or []):
+            state_lines.append(ev_line)
         return {
             "model": model,
             "state": "\n".join(state_lines) or "(no additional context)",
