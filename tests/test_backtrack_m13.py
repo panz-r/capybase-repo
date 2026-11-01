@@ -271,3 +271,40 @@ def test_rr17_52_the_barrier_commit_refusal_names_the_barrier():
     sel2 = select_origin(plan, [rec("c1")], 7)
     assert "depth cap" in sel2.refused[0][1]
     assert "barrier" not in sel2.refused[0][1]
+
+
+def test_rr21_29_proximity_is_total_the_later_legs_await_shapes():
+    """RR21-29 DISPOSITIONED PINNED-DESIGN + DEAD-CODE OBSERVATION
+    (no behavior change): over DISTINCT commits proximity is
+    INJECTIVE (one plan position per commit), so the lexicographic
+    key always resolves on evidence or proximity — the cost and
+    stored-alternative legs are computed but can never decide.
+    That is the PINNED law, not an accident: the stored-alternative
+    pin's own docstring states 'proximity outranks the
+    stored-alternative preference' verbatim, and the report's
+    horizon-bucketing blueprint (tie all within-horizon candidates,
+    let cost/alternatives decide) would REVERSE that letter — an
+    owner decision, not a silent reorder. The module law now
+    carries the observation. This witness freezes the live
+    semantics so a future shape change is a DELIBERATE evolution."""
+    plan, shas = _five(tmp_path := __import__("tempfile").mkdtemp())
+    esc = 4
+    # C4 (distance 1, no alt, 0 seats) vs C1 (distance 4, stored
+    # alt, more seats): proximity decides — the pinned order
+    store = ChoicePointStore()
+    r = rank_candidates([
+        RC("x", current_verdict="VALID", downstream_preserved=3)])
+    store.retain_from_ranking(
+        shas["C1"], "p1", r, tree_oids={"x": "tx"})
+    rec_c1 = attribute_escalation(_pt(shas["C1"]), plan, shas["C5"])
+    rec_c4 = attribute_escalation(_pt(shas["C4"]), plan, shas["C5"])
+    sel = select_origin(plan, [rec_c1, rec_c4], esc,
+                        choice_points=store.points())
+    assert sel.selected is rec_c4          # proximity, law's letter
+    # and evidence still outranks everything
+    rec_c1p = attribute_escalation(_pt(shas["C1"]), plan, shas["C5"])
+    rec_c1p.level = "PROVEN_INTERACTION"
+    sel2 = select_origin(plan, [rec_c4, rec_c1p], esc,
+                         choice_points=store.points())
+    assert sel2.selected is rec_c1p
+    import shutil; shutil.rmtree(tmp_path, ignore_errors=True)

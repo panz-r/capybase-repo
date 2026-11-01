@@ -19,6 +19,16 @@ order (stable). NO_KNOWN is SKIPPED — examined, no path, no
 origin. UNKNOWN is skipped too: undecidable evidence opens no
 backtracking effort (the interaction gate's spirit).
 
+RR21-29 OBSERVATION (registered, behavior unchanged): proximity
+over DISTINCT commits is injective (each commit holds one plan
+position), so comparisons always resolve on evidence or proximity
+and the cost / stored-alternative legs are computed but never
+decisive — deliberately kept: proximity-first is the PINNED law
+(the stored-alternative pin's docstring says so verbatim), and the
+later criteria await a non-injective ranking shape (multiple
+records per commit, or horizon bucketing) — an owner decision,
+not a silent reorder.
+
 THE PROBE DISPOSITION: a PROVEN selection's counterfactual already
 held ("counterfactual_held"); a PLAUSIBLE selection whose
 implicated relationship is testable within the bounded dry-replay
