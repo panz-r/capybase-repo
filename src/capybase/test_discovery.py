@@ -111,14 +111,22 @@ def is_executable_test_script(path: str) -> bool:
 
 def _ls_tree_blobs(git: GitBackend, oid: str) -> dict[str, str]:
     """path -> blob sha for one version (a commit or tree oid)."""
-    res = git._run(["ls-tree", "-r", oid],
+    # RR20-31: -z — NUL-separated RAW paths. The default output
+    # C-quotes paths carrying tabs/quotes/non-ASCII
+    # ("tests/test \"quoted\".py", octal-escaped unicode), and the
+    # quoted key both failed the _test suffix checks and could not be
+    # fed back to git for the blob read (the transplant engine's
+    # capturing test abandoned). -z never quotes (the RR19-60 law).
+    res = git._run(["ls-tree", "-r", "-z", oid],
                    what="test discovery: ls-tree")
     if not res.ok:
         raise ValueError(f"the version {oid[:12]} did not "
                          f"read: {res.stderr.strip()[:200]}")
     out: dict[str, str] = {}
-    for line in res.stdout.splitlines():
-        meta, _, path = line.partition("\t")
+    for entry in res.stdout.split("\0"):
+        if not entry:
+            continue
+        meta, _, path = entry.partition("\t")
         parts = meta.split()
         if len(parts) >= 3 and parts[1] == "blob":
             out[path] = parts[2]

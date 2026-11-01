@@ -356,3 +356,50 @@ def test_rr18_32_clean_target_deletion_stays_suppressed(repo):
         replay_oid=repo["replay"], target_oid=repo["target"],
         candidate_oid=repo["target"])
     assert "tests/test_r_captures.py" not in inv.transplant_signals()
+
+
+def test_rr20_31_quoted_tree_paths_stay_raw(tmp_path):
+    """RR20-31 (fails pre-fix: git C-quotes tree paths carrying
+    tabs/quotes/non-ASCII, and the quoted key failed the _test suffix
+    checks AND could not be fed back to git for the blob read): -z
+    emits NUL-separated RAW paths — the quoting never happens (the
+    RR19-60 law). NOTE the calibration: plain SPACES do not trigger
+    ls-tree quoting on git 2.53 (live-probed) — the report's
+    space-path example is unquoted by git itself; the quoted class is
+    tab/quote/non-ASCII, which this fixture carries."""
+    import subprocess
+    from pathlib import Path
+    from capybase.git_backend import GitBackend
+    from capybase.test_discovery import _is_test_path, _ls_tree_blobs
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True)
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "t@t"); g("config", "user.name", "t")
+    (repo / "pkg").mkdir()
+    quoted = 'pkg/weird"name_test.py'          # a quote forces quoting
+    (repo / quoted).write_text("def test_q():\n    pass\n")
+    (repo / "pkg/normal_test.py").write_text("def test_n():\n    pass\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "c")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True,
+                          check=True).stdout.strip()
+    # without -z, git quotes the path — the fixture's premise
+    plain = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", head],
+                           capture_output=True, text=True,
+                           check=True).stdout
+    assert '"' in plain                      # git really quoted it
+    blobs = _ls_tree_blobs(GitBackend(repo), head)
+    assert quoted in blobs                    # pre-fix: the quoted key
+    assert _is_test_path(quoted)              # suffix check passes raw
+    # and the raw path resolves the blob through git
+    sha = blobs[quoted]
+    out = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "-t", sha],
+        capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "blob"
