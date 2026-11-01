@@ -288,14 +288,19 @@ def differential_run(git, probes, *, versions: dict,
     # starved the budget whenever duplicates sat inside the first
     # top_k of the ranked stream (8 slots carrying [A,A,B,B,...]
     # ran 4 probes while distinct candidates waited behind them).
+    # The cap check runs BEFORE the append: top_k <= 0 buys NOTHING
+    # (the old slice's [:0] law), never one probe — the check placed
+    # after the append let the first distinct probe through (review
+    # catch on the round's own fix).
+    cap = max(0, top_k)
     seen_ids: set = set()
     deduped = []
     for spec in probes:
+        if len(deduped) >= cap:
+            break
         if spec.probe_id not in seen_ids:
             seen_ids.add(spec.probe_id)
             deduped.append(spec)
-            if len(deduped) >= max(0, top_k):
-                break
     stream = deduped
 
     records: list = []

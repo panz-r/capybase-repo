@@ -299,3 +299,22 @@ def test_rr19_12_top_k_buys_distinct_probes(o17_repo):
     assert len(ids) == 4 and len(set(ids)) == 4
     assert ids[0] == "dup"          # the duplicate runs ONCE
     assert {"p1", "p2", "p3"} <= set(ids)
+
+
+def test_rr19_12_review_zero_cap_runs_nothing(o17_repo):
+    """RR19-12 review catch (fails on the round's first-cut fix):
+    the cap check sat AFTER the append, so the first distinct probe
+    was appended before the break fired — top_k=0 (and negatives,
+    clamped by the same max(0, top_k)) ran ONE probe where the old
+    slice semantics (probes[:0]) ran none. A zero budget buys
+    nothing: no records, no candidates."""
+    specs = [_spec("z1", "const.py"), _spec("z2", "probe.py")]
+    report = differential_run(
+        o17_repo["git"], specs, versions=o17_repo["versions"],
+        top_k=0)
+    assert report.records == ()
+    assert report.candidates == ()
+    report_neg = differential_run(
+        o17_repo["git"], specs, versions=o17_repo["versions"],
+        top_k=-3)
+    assert report_neg.records == ()
