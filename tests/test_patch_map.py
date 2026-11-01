@@ -550,3 +550,25 @@ def test_rr20_14_start_zero_span_slices_the_head_not_the_wrap():
     e2 = classify_eligibility(_mc(Span(0, 1)), hc,
                               ["other head", "second"])
     assert e2.kind is EligibilityKind.BLOCKED
+
+
+def test_rr20_47_combined_diffs_are_out_of_vocabulary():
+    """RR20-47 DISPOSITIONED OBSERVATION-FALSE, TWICE (freeze): the
+    report claims (a) rebases hit diff --cc/@@@ combined hunks and
+    (b) parse_patch CRASHES on them. (a) is false — every producer
+    feeds `diff-tree -p --root` output (git_backend 535/1102, the
+    parser's own contract), and under that flag MERGE COMMITS YIELD
+    NO PATCH AT ALL (live-probed: a two-parent merge under diff-tree
+    -r -p --root prints nothing). (b) is false — the diff --cc line
+    is preamble-skipped, ---/+++ never open a group, and the @@@ line
+    matches no branch: the combined input DECLINES silently to zero
+    groups (no raise, live-probed), a benign decline. The blueprint's
+    tolerant skip would silently parse a 3-way hunk as a 2-way one."""
+    from capybase.patch_map.parser import parse_patch
+
+    combined = ("diff --cc src/main.rs\n"
+                "index abc,def..123\n"
+                "--- a/src/main.rs\n+++ b/src/main.rs\n"
+                "@@@ -10,4 -10,4 +10,6 @@@\n"
+                "++context line\n")
+    assert parse_patch(combined) == []      # declines, never crashes
