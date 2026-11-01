@@ -270,12 +270,40 @@ def _rebuild_import_line(
     gidx = _find_group_introducer(body)
     if gidx is not None:
         # Group form: rebuild the brace group with only fresh members.
-        # All fresh leaves must share the same prefix.
-        prefixes = {leaf.path[:-1] for leaf in fresh_leaves if leaf.path[:-1]}
-        if len(prefixes) != 1:
+        # RR21-38: the ROOT prefix comes from the introducer
+        # (body[:gidx]) — the old len(path[:-1])==1 gate demanded
+        # every member sit at the SAME depth, so a mixed-depth group
+        # (use std::{io, sync::Arc}) declined and a `self`-only
+        # remainder (path[:-1] == () filtered) declined too. Members
+        # render as their path RELATIVE to the root (sync::Arc keeps
+        # its depth); every fresh leaf must live under the root or
+        # the rebuild would lie — decline.
+        root_str = body[:gidx].strip()
+        if root_str.startswith("::"):
+            root_str = root_str[2:]
+        root_prefix = tuple(p for p in root_str.split("::") if p)
+        if not root_prefix:
             return None
-        prefix = next(iter(prefixes))
-        members = [_render_group_member(leaf) for leaf in fresh_leaves]
+        members: list[str] = []
+        for leaf in fresh_leaves:
+            lp = tuple(leaf.path)
+            if leaf.kind == "self":
+                # the self leaf's path IS the root; rendered bare
+                if lp != root_prefix:
+                    return None
+                members.append("self")
+                continue
+            if not lp[:len(root_prefix)] == root_prefix or \
+                    len(lp) <= len(root_prefix):
+                return None
+            rel = "::".join(lp[len(root_prefix):])
+            if leaf.kind == "glob":
+                # the leaf's path IS the globbed module — the member
+                # is the relative path plus the glob tail
+                rel = rel + "::*"
+            elif getattr(leaf, "alias", ""):
+                rel = f"{rel} as {leaf.alias}"
+            members.append(rel)
         # RR-N-60: the indent leads the rebuilt line — a nested ``use``
         # keeps its column through the dedup too.
         head = indent
@@ -284,7 +312,7 @@ def _rebuild_import_line(
         if vis:
             head += vis + " "
         inner = ", ".join(m for m in members if m)
-        return f"{head}use {'::'.join(prefix)}::{{{inner}}}{trailing}{ending}"
+        return f"{head}use {'::'.join(root_prefix)}::{{{inner}}}{trailing}{ending}"
 
     # Separate form: if there's only one fresh leaf, rebuild as a simple use.
     if len(fresh_leaves) == 1:

@@ -344,3 +344,50 @@ def test_rr20_46_balance_gate_speaks_the_files_language():
     assert count == 1
     assert result.count("use std::sync::Arc;") == 1
     assert "{default_config}" in result
+
+
+def test_rr21_38_mixed_depth_and_self_groups_rebuild():
+    """RR21-38 (fails pre-fix): the group rebuild demanded every
+    fresh leaf share ONE parent (len(path[:-1]) == 1) — a
+    mixed-depth group (use std::{io, sync::Arc}: prefixes
+    {('std',), ('std','sync')}) declined, and a self-only remainder
+    (path[:-1] == () filtered out of the set) declined too — the
+    dedup edit was skipped and duplicate imports stayed. The ROOT
+    prefix comes from the introducer now; members render as their
+    path RELATIVE to it (sync::Arc keeps its depth), self rides
+    bare, and any leaf not under the root declines rather than
+    lying."""
+    from capybase.file_linker import _rebuild_import_line
+    from types import SimpleNamespace as NS
+    # mixed depth: io at depth 2, sync::Arc at depth 3
+    fresh = [
+        NS(path=["std", "io"], alias=None, kind="name"),
+        NS(path=["std", "sync", "Arc"], alias=None, kind="name"),
+    ]
+    assert _rebuild_import_line(
+        "use std::{fs, io, sync::Arc};\n", fresh) == \
+        "use std::{io, sync::Arc};\n"
+    # self-only remainder
+    fresh2 = [NS(path=["std"], alias=None, kind="self")]
+    assert _rebuild_import_line("use std::{self, fs};\n", fresh2) == \
+        "use std::{self};\n"
+    # same-depth group unchanged (the old working shape)
+    fresh3 = [
+        NS(path=["std", "io"], alias=None, kind="name"),
+        NS(path=["std", "fs"], alias=None, kind="name"),
+    ]
+    assert _rebuild_import_line("use std::{io, fs};\n", fresh3) == \
+        "use std::{io, fs};\n"
+    # rename + deep glob members keep their relative depth
+    fresh4 = [
+        NS(path=["std", "sync", "Arc"], alias="A", kind="rename"),
+        NS(path=["std", "collections", "hash_map"], alias=None,
+           kind="glob"),
+    ]
+    assert _rebuild_import_line(
+        "use std::{sync::Arc as A, collections::hash_map::*};\n",
+        fresh4) == \
+        "use std::{sync::Arc as A, collections::hash_map::*};\n"
+    # a leaf NOT under the root declines (never a lying rebuild)
+    fresh5 = [NS(path=["tokio", "sync"], alias=None, kind="name")]
+    assert _rebuild_import_line("use std::{io};\n", fresh5) is None
