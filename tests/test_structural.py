@@ -538,3 +538,31 @@ def test_r44_deleted_by_both_import_not_resurrected():
     assert "must include: os" not in ctx and "must include: os," not in ctx, (
         f"deleted-by-both import 'os' resurrected: {ctx!r}"
     )
+
+
+def test_rr19_29_convergence_label_is_take_either_side():
+    """RR19-29 BOTH LEGS REJECTED against pinned design; this witness
+    freezes leg 1's exact surface. Leg 1 wanted a new
+    MODIFIED_BOTH_CONVERGED kind for identical convergence — but the
+    r44 fix's documented intent is 'agreed change; take either side'
+    (MODIFIED_LEFT, rendered as a current-side modification, zero
+    conflicts — pinned just above), NO consumer reads the aggregate
+    modified-left/right lists (every consumer dispatches on the
+    alignment's change_kind), and the vocabulary is a CLOSED frozenset
+    with an import-time label-coverage invariant — expanding it is a
+    cross-module redesign with no buyer. Leg 2 (clean 1-sided rename
+    pairing) is frozen by test_rename_one_sided_other_keeps_original
+    ('Conservative-correct': the original still lives on the keeper's
+    side, so the body-identical add is a genuine ADDITION, not a
+    rename) and the RR-N-74 pin's 'only the CLEAN keeper is excluded'
+    — the RR-F-38 doctrine: a copy that happens to share the body must
+    not pair."""
+    from capybase.adapters.structural_diff import (
+        _CHANGE_KIND_MODIFIED_LEFT, compute_structural_diff_3way)
+    base = "def foo():\n    return old_value\n"
+    left = "def foo():\n    return new_value\n"
+    right = "def foo():\n    return new_value\n"
+    diff = compute_structural_diff_3way(base, left, right, "python")
+    assert len(diff.structural_conflicts) == 0
+    kinds = {a.change_kind for a in diff.aligned}
+    assert kinds == {_CHANGE_KIND_MODIFIED_LEFT}, kinds
