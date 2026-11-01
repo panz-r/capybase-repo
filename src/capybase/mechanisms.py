@@ -77,6 +77,13 @@ class F1Tier1Takeover:
         # means no conflict content to take over.
         if min_churn > self.churn_threshold or max_churn == 0:
             return None  # Both sides changed significantly → tier-2
+        # RR19-59: EQUAL churn with DIFFERING sides is two-sided — the
+        # doctrine's premise ("that side barely changed") needs ASYMMETRY;
+        # the old tie-break silently took replayed and erased current's
+        # changes. Identical sides keep the takeover (either side is the
+        # same text — nothing is erased).
+        if c_churn == r_churn and current != replayed:
+            return None  # symmetric conflict → tier-2 adjudication
 
         # Take the high-churn side (the low-churn side ≈ base)
         side = "current" if c_churn > r_churn else "replayed"

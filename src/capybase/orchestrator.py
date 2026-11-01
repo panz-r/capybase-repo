@@ -3296,6 +3296,12 @@ def _near_one_sided_takeover(
     c = _whole_side_churn(base_text, sides.get("current", ""))
     r = _whole_side_churn(base_text, sides.get("replayed", ""))
     if min(c, r) <= threshold and max(c, r) > 0:
+        # RR19-59: equal churn with DIFFERING sides is two-sided (the
+        # doctrine needs asymmetry — "that side barely changed"); the
+        # twin fix in mechanisms.F1Tier1Takeover.engage matches this.
+        # Identical sides take either (same text, nothing erased).
+        if c == r and sides.get("current", "") != sides.get("replayed", ""):
+            return None
         return "current" if c > r else "replayed"
     return None
 

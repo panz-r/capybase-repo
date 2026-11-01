@@ -167,3 +167,45 @@ def test_rr17_07_oversized_first_hunk_keeps_its_prefix():
         re.S).group(1)
     assert "@@" in body2 and "+changed" in body2   # hunk one whole
     assert "more hunks" in body2                   # the tail marked
+
+
+def test_rr19_59_equal_churn_differing_sides_is_two_sided():
+    """RR19-59 (fails pre-fix on both twins): equal NONZERO churn with
+    DIFFERING sides hit the tie-break 'current if c > r else replayed'
+    → replayed unconditionally — a symmetric conflict (both branches
+    changed the same amount, differently) resolved by ARBITRARY side
+    favoritism, silently erasing current's changes with no tier-2
+    adjudication. The doctrine's own premise ('that side barely changed
+    — the correct merge is the OTHER side wholesale') requires
+    ASYMMETRY. Identical sides keep the takeover (either side is the
+    same text — nothing erased). Both twins fixed: the inline
+    _near_one_sided_takeover and mechanisms.F1Tier1Takeover.engage
+    ('match the inline semantics exactly')."""
+    from capybase.orchestrator import _near_one_sided_takeover
+    # the victim: 4-churn vs 4-churn, DIFFERENT texts (pre-fix: takes
+    # 'replayed', erasing current)
+    a = _side_with_churn(4) + "current marker\n"
+    b = _side_with_churn(4) + "replayed marker\n"
+    assert _near_one_sided_takeover(BASE, {"current": a, "replayed": b}) is None
+    # identical sides keep the takeover (same text either way)
+    same = _side_with_churn(4)
+    out = _near_one_sided_takeover(BASE, {"current": same, "replayed": same})
+    assert out in ("current", "replayed"), out
+    # the asymmetric shapes are unchanged (pinned above; controls here)
+    assert _near_one_sided_takeover(
+        BASE, {"current": _side_with_churn(80),
+               "replayed": _side_with_churn(5)}) == "current"
+
+    # the mechanism twin
+    from types import SimpleNamespace as NS
+    from capybase.mechanisms import F1Tier1Takeover
+    m = F1Tier1Takeover()
+    from capybase.pipeline import RepairExhaustedContext
+    ctx2 = RepairExhaustedContext(
+        path="f.py", language="python", step_index=0,
+        sides={"current": a, "replayed": b}, base_text=BASE)
+    assert m.engage(ctx2) is None
+    ctx3 = RepairExhaustedContext(
+        path="f.py", language="python", step_index=0,
+        sides={"current": same, "replayed": same}, base_text=BASE)
+    assert m.engage(ctx3) is not None  # identical sides still take over
