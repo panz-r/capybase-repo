@@ -71,7 +71,10 @@ def load_priors(path: str | Path) -> dict | None:
     if not p.is_file():
         return None
     try:
-        return json.loads(p.read_text())
+        # RR19-34: the read half of save_priors' utf-8 pair (a hand-edited
+        # or future non-ASCII table must not ride the locale's default
+        # encoding — a LANG=C container would disable priors invisibly).
+        return json.loads(p.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001 — a malformed table disables priors
         return None
 
@@ -84,7 +87,14 @@ def prior_for(priors: dict | None, language: str | None) -> dict | None:
     """
     if not priors:
         return None
-    entry = priors.get(str(language or "?"))
+    # RR19-34 (calibrated): the pipeline's keys and lookups both read
+    # unit.language VERBATIM (same source, same case), so this serves
+    # hand-edited tables — and the normalization is SYMMETRIC (both the
+    # table's keys and the lookup); the blueprint's lookup-only
+    # lowercasing would have broken the verbatim pipeline (a "Python"
+    # record's key missed by a "python" lookup of the same string).
+    table = {str(k).strip().lower(): v for k, v in priors.items()}
+    entry = table.get(str(language or "?").strip().lower())
     if not entry or entry.get("n", 0) < 20:
         return None
     return {"n": entry["n"], "pass_rate": entry.get("pass_rate", 0.0)}

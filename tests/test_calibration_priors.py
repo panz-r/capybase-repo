@@ -79,3 +79,37 @@ def test_prior_annotates_but_never_flips_tier():
     with_weak = decide([_O()], True, class_prior=weak)
     assert (with_weak.tier, with_weak.decision) == ("B", "PROPOSE_FOR_REVIEW")
     assert prior_reason(weak) in with_weak.reasons
+
+
+def test_rr19_34_utf8_pair_and_symmetric_case_normalization(tmp_path):
+    """RR19-34 (leg 1 fails pre-fix under a non-UTF-8 locale; leg 2 fails
+    pre-fix on the hand-edited shape). CALIBRATION: the report's LANG=C
+    scenario is unreachable for PRODUCED tables — save_priors writes with
+    json.dumps' default ensure_ascii=True (pure ASCII output), so the
+    encoding fix is the read half of the write/read pair, serving
+    hand-edited tables; the blanket except is the documented disable
+    contract, unchanged. The case fix is SYMMETRIC (table keys AND lookup
+    lowered) — the pipeline's own keys/lookups read unit.language
+    verbatim on both sides, and the blueprint's lookup-only lowercasing
+    would have broken that verbatim pipeline."""
+    import locale as _locale
+    from capybase.calibration_priors import load_priors, prior_for
+    # leg 1: a non-ASCII table loads under an ASCII-preferred locale
+    p = tmp_path / "priors.json"
+    p.write_text('{"pythön": {"n": 50, "pass_rate": 0.8}}',
+                 encoding="utf-8")
+    real = _locale.getpreferredencoding
+    _locale.getpreferredencoding = lambda do_cache=False: "ascii"
+    try:
+        loaded = load_priors(p)
+    finally:
+        _locale.getpreferredencoding = real
+    assert loaded == {"pythön": {"n": 50, "pass_rate": 0.8}}
+    # leg 2: symmetric normalization — hand-edited caps meet any case
+    assert prior_for({"Python": {"n": 50, "pass_rate": 0.9}}, "python") == {
+        "n": 50, "pass_rate": 0.9}
+    assert prior_for({"python": {"n": 50, "pass_rate": 0.9}}, "Python") == {
+        "n": 50, "pass_rate": 0.9}
+    # the verbatim pipeline shape is untouched, and the n>=20 law holds
+    assert prior_for({"python": {"n": 50}}, "python")["n"] == 50
+    assert prior_for({"python": {"n": 19, "pass_rate": 1.0}}, "python") is None
