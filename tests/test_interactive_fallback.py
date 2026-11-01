@@ -342,3 +342,38 @@ def _rebase_in_progress(repo: Path) -> bool:
     if not p.is_absolute():
         p = repo / p
     return p.exists()
+
+
+def test_rr22_37_none_text_cannot_reach_the_bundle_writer(tmp_path):
+    """RR22-37 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green both
+    sides, model-evidence): the claim was that unit.<side>.text and
+    candidate.resolved_text can be None at the bundle writer, a
+    TypeError then swallowed by the advisory wrapper leaving NO file
+    at the advertised path. The types forbid it: ConflictSide.text
+    and CandidateResolution.resolved_text are REQUIRED str (pydantic
+    ValidationError on None, live-probed) — the Optional
+    resolved_text the report read belongs to VerificationResult (the
+    REPAIRED-text channel), a class the writer never appends. The
+    getattr(...or '') guards would be dead code."""
+    import pytest as _pytest
+
+    from capybase.conflict_model import (
+        CandidateResolution, ConflictSide,
+    )
+    with _pytest.raises(Exception):
+        CandidateResolution(candidate_id="c", unit_id="u",
+                            model_name="m", prompt_version="t",
+                            resolved_text=None)
+    with _pytest.raises(Exception):
+        ConflictSide(label="BASE", text=None)
+    # and a real bundle write over a valid candidate lands the file
+    from capybase.escalation import write_review_bundle
+    from capybase.session import SessionPaths
+    paths = SessionPaths("rr22-37", repo_root=str(tmp_path))
+    paths.final.mkdir(parents=True, exist_ok=True)
+    cand = CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m",
+        prompt_version="t", resolved_text="def x(): pass")
+    out = write_review_bundle(paths, reason="probe", candidate=cand)
+    assert out.exists()
+    assert "def x(): pass" in out.read_text(encoding="utf-8")
