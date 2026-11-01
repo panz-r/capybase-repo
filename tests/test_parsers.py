@@ -747,3 +747,62 @@ def test_rr15_27_strict_first_wiring():
     i_strict = src.find("_try_json(raw.strip())")
     i_esc = src.find("_escape_code_quotes(raw)")
     assert 0 < i_fence < i_strict < i_esc
+
+
+def test_rr19_51_with_ranges_renders_the_canonical_splice_lines():
+    """RR19-51 (fails pre-fix): splice_all_resolutions_with_ranges
+    appended resolutions RAW while promising 'exactly
+    splice_all_resolutions' semantics — a trailing-newline resolution
+    joined into a SPURIOUS BLANK LINE and its composed span counted the
+    split's trailing \"\" as an occupied line, so the composed buffer
+    diverged from the canonical splice and every later span rode the
+    divergence. Both functions now render through the one shared law
+    (_resolved_splice_lines, the RR-F-07/RR3-14 context law)."""
+    from capybase.adapters.parsers import (
+        splice_all_resolutions, splice_all_resolutions_with_ranges)
+    original = "a\nb\nc\nd\n"
+    # two hunks; the first resolution carries a trailing newline
+    text, entries = splice_all_resolutions_with_ranges(
+        original, [((0, 0), "X\n"), ((2, 2), "Y\n")])
+    canonical = splice_all_resolutions(
+        original, [((0, 0), "X\n"), ((2, 2), "Y\n")])
+    assert text == canonical, (repr(text), repr(canonical))
+    assert "\n\n" not in text  # no injected blank
+    # composed spans track the REAL lines: X at 0, Y after it
+    (s0, e0), (s1, e1) = entries[0][1], entries[1][1]
+    assert text.split("\n")[s0:e0 + 1] == ["X"]
+    assert text.split("\n")[s1:e1 + 1] == ["Y"]
+    # the tail span keeps its POSIX terminator (followed=False pops
+    # nothing only when nothing follows)
+    text2, entries2 = splice_all_resolutions_with_ranges(
+        "a\nb\n", [((1, 1), "Z\n")])
+    assert text2 == "a\nZ\n"
+    assert text2.split("\n")[entries2[0][1][0]:entries2[0][1][1] + 1] == ["Z"]
+
+
+def test_rr19_52_quote_comma_and_backslash_shapes_salvage_end_to_end():
+    """RR19-52 REJECTED (observation-false END-TO-END — the RR4-15
+    doctrine): the report read _escape_code_quotes' regex in isolation
+    and declared the quote-comma shape 'permanently corrupting' with
+    'all repair tiers fail, the valid resolution discarded'. Probes:
+    the pre-processor does mis-close on quote+comma, BUT the tiered
+    salvage stack recovers the FULL CONTENT end-to-end — the pipeline
+    is designed for tiered repair, and the intermediate mis-close is
+    inert. The escaped-backslash lookbehind edge (leg 1) is the
+    docstring's own disclaimer ('a robust implementation would use a
+    stateful parser; this regex is the pragmatic middle ground') and
+    recovers the same way. This witness freezes the end-to-end
+    guarantee on both shapes."""
+    from capybase.adapters.parsers import parse_resolution_json
+    code = 'log("event", 123);' + chr(10) + "return 0;"
+    raw = '{"resolved_text": "' + code + '", "language": "cpp"}'
+    data, warns = parse_resolution_json(raw)
+    assert data["resolved_text"] == code
+    assert warns  # a salvage tier fired — observed, not silent
+    # the backslash-before-closer edge recovers the same way (a
+    # DOUBLE backslash run at the closer is genuinely ambiguous in
+    # malformed JSON — the stateful-parser edge the docstring disclaims)
+    code2 = 'x = "C:' + chr(92) + ';"'
+    raw2 = '{"resolved_text": "' + code2 + '", "language": "cpp"}'
+    data2, _ = parse_resolution_json(raw2)
+    assert data2["resolved_text"] == code2

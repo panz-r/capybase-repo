@@ -412,14 +412,16 @@ def splice_all_resolutions_with_ranges(
     for start, end, text in spans:
         out.extend(lines[cursor:start])
         pos += start - cursor
-        text_lines = len(text.split("\n")) if text else 0
+        # RR19-51: the SAME line-rendering law as splice_all_resolutions
+        # (the docstring promises "exactly" its semantics) — the raw
+        # append joined a trailing-newline text into a spurious blank
+        # line and counted the split's trailing "" as an occupied line,
+        # so the composed buffer diverged from the canonical splice and
+        # every composed span after it rode the divergence.
+        resolved_lines = _resolved_splice_lines(text, followed=end + 1 < n)
+        text_lines = len(resolved_lines)
         composed_by_span[(start, end)] = (pos, pos + text_lines - 1)
-        # RR-F-07: skip the append for "" — text_lines advances pos by 0,
-        # and appending "" would put ONE line in `out` (a spurious blank)
-        # while pos accounts none, desyncing every subsequent unit's
-        # composed_span by +1 per empty resolution.
-        if text:
-            out.append(text)
+        out.extend(resolved_lines)
         pos += text_lines
         cursor = end + 1
     out.extend(lines[cursor:])
