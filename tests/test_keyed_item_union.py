@@ -554,3 +554,29 @@ def test_rr20_73_const_fn_names_the_function_not_the_keyword():
     assert "with_capacity" in op.text
     # the certificate names the ITEM, not the keyword
     assert op.certificate["edits"] == ["insert with_capacity before line 4"]
+
+
+def test_rr21_14_bare_extern_fn_names_itself():
+    """RR21-14 (fails pre-fix): the extern qualifier demanded a
+    following token — (?:extern\\s+\\S+\\s+)? — and \\S+ ate the
+    'fn' keyword itself, so every BARE `extern fn` (the implicit
+    "C" ABI: extern fn / pub extern fn / pub unsafe extern fn)
+    declined at _item_name and a purely mechanical C-FFI insertion
+    fell to the LLM (probe pre-fix: all three shapes -> None while
+    the ABI-string shapes extracted fine). extern's ABI string is
+    now optional; extern BLOCKS and extern-crate still decline."""
+    from capybase.keyed_item_union import _item_name
+    assert _item_name("extern fn callback(p: *const u8) -> i32 {") == \
+        "callback"
+    assert _item_name("pub extern fn on_event(e: u32) {") == "on_event"
+    assert _item_name("pub unsafe extern fn handler() {") == "handler"
+    # the ABI-string shapes (always worked)
+    assert _item_name('pub extern "C" fn cb() {}') == "cb"
+    assert _item_name('unsafe extern "system" fn tick() {}') == "tick"
+    assert _item_name('pub const unsafe extern "C" fn api_fn() {}') == \
+        "api_fn"
+    # RR20-73's const-fn leg rides unchanged
+    assert _item_name("pub const fn new() -> Self {") == "new"
+    # extern blocks and extern-crate still decline (not items)
+    assert _item_name("extern {") is None
+    assert _item_name("extern crate serde;") is None

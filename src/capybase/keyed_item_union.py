@@ -45,8 +45,13 @@ def _normalize(line: str) -> str:
 #: word "fn" as the name, so every const fn collided with every other
 #: (both sides extract "fn") and applied certificates read
 #: "insert fn before line N".
+#: RR21-14: `extern` may carry NO ABI string (bare `extern fn` —
+#: the implicit "C" ABI); the old `(?:extern\s+\S+\s+)?` demanded a
+#: token after extern and \S+ ate "fn" itself, so every bare
+#: extern fn declined (_item_name -> None) and a purely mechanical
+#: C-FFI insertion fell to the LLM.
 _ITEM_NAME_RE = re.compile(
-    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?(?:unsafe\s+)?(?:extern\s+\S+\s+)?"
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?(?:unsafe\s+)?(?:extern(?:\s+(?:\"[^\"]*\"|\S+))?\s+)?"
     r"(?:fn|const|static|type|struct|enum|trait|mod)\s+"
     r"([A-Za-z_]\w*)"
 )
