@@ -647,3 +647,37 @@ def test_rr19_50_the_boundary_is_directional():
     # midpoint (a weak-model signal, not an inverted threshold)
     t3 = _largest_gap_threshold([0.1, 0.2], [0.8, 0.9])
     assert t3 == (0.15 + 0.85) / 2, t3
+
+
+def test_rr19_62_well_separated_zones_order_green_over_red(monkeypatch):
+    """RR19-62 (fails pre-fix): the zone assignment crossed the classes —
+    green rode the UNRELATED median (~0 on a well-separated model: any
+    noise scored 'high-confidence green') and red the RELATED median
+    (~1: genuine matches rejected below the hard floor). THE INVERSION
+    GREW WITH MODEL QUALITY — the mediocre _DomainFakeClient's mid-scale
+    calibrated medians masked it (its ordering pin passed by accident of
+    distribution, not by formula); the well-separated model, the case
+    the zones exist for, inverted fully. Green is now the related
+    cluster's LOWER edge, red the unrelated cluster's UPPER edge, the
+    percentile fallback the same semantics."""
+    from capybase.embeddings_corpus import SimilarityProbe
+    import capybase.embeddings_calibration as ec
+    # a cleanly-separable corpus: every related pair identical (cosine
+    # ~1 with per-text length noise), every unrelated pair orthogonal
+    triples = [SimilarityProbe(
+        query=f"fn alpha query {i}", related=f"fn alpha relate {i}",
+        unrelated=f"omega other {i}", label="t", language="python")
+        for i in range(12)]
+    monkeypatch.setattr(ec, "probes", lambda: triples)
+    cal = ec.calibrate_thresholds(_DomainFakeClient(),
+                                  embeddings_model="embed")
+    assert cal.has_isotonic_fit
+    assert cal.green_threshold >= cal.amber_threshold >= cal.red_threshold
+    # and the semantics, not just the ordering: green sits high (the
+    # related cluster's low edge), red sits low (the unrelated high edge)
+    assert cal.green_threshold > 0.5, cal.green_threshold
+    assert cal.red_threshold < 0.5, cal.red_threshold
+    # the mediocre fixture keeps its ordering too
+    cal2 = ec.calibrate_thresholds(_DomainFakeClient(),
+                                   embeddings_model="embed")
+    assert cal2.green_threshold >= cal2.amber_threshold >= cal2.red_threshold

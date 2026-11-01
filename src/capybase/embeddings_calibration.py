@@ -443,16 +443,37 @@ def calibrate_thresholds(
             if mad_rel > 0 and mad_unrel > 0:
                 med_rel = _median(cal_related)
                 med_unrel = _median(cal_unrelated)
-                green_t = med_unrel + _ZONE_K * mad_unrel
-                red_t = med_rel - _ZONE_K * mad_rel
+                # RR19-62: green is the LOWER edge of the RELATED cluster
+                # (everything above it is high-confidence related) and
+                # red the UPPER edge of the UNRELATED cluster (everything
+                # below it is confidently rejected). The old assignment
+                # crossed them — green rode the UNRELATED median (~0 on a
+                # well-separated model, so any noise scored 'green') and
+                # red the RELATED median (~1, rejecting genuine matches)
+                # — the inversion grew with model quality (the mediocre
+                # fixture masked it; the well-separated case, the one the
+                # zones exist for, inverted fully).
+                green_t = med_rel - _ZONE_K * mad_rel
+                red_t = med_unrel + _ZONE_K * mad_unrel
                 amber_t = (green_t + red_t) / 2.0
                 zone_method = "mad"
             else:
-                # MAD=0 degeneracy: fall back to percentile zones.
-                green_t = _percentile(sorted(cal_unrelated), 95)
-                red_t = _percentile(sorted(cal_related), 5)
+                # MAD=0 degeneracy: fall back to percentile zones (the
+                # same RR19-62 semantics — green from the RELATED low
+                # tail, red from the UNRELATED high tail).
+                green_t = _percentile(sorted(cal_related), 5)
+                red_t = _percentile(sorted(cal_unrelated), 95)
                 amber_t = (green_t + red_t) / 2.0
                 zone_method = "percentile"
+            if green_t < red_t:
+                # RR19-62: the calibrated classes OVERLAP (a weak model) —
+                # there is no clean band. The zone invariant downstream
+                # code relies on (green >= amber >= red) is enforced by
+                # collapsing all three to one boundary: everything is
+                # borderline, nothing autonomously green, nothing
+                # auto-rejected. (The old crossed formula happened to
+                # order on mid-scale models by accident of distribution.)
+                green_t = red_t = amber_t = (green_t + red_t) / 2.0
             ks_sep = ks_stat(sorted(cal_related), sorted(cal_unrelated))
             if ks_sep <= 0.0:
                 # No calibrated separation either — drop the fit, keep raw floor.
