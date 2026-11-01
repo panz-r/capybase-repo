@@ -935,3 +935,64 @@ def test_rr21_53_git_is_bounded_and_timeout_tolerant(tmp_path):
         ML.subprocess.run = orig
     assert not loc.sites and loc.conflict_file_hits == 0
     assert "grep failed" in loc.note
+
+
+def test_rr21_59_binary_crate_and_deep_modern_layout():
+    """RR21-59 (both victims fail pre-fix, live-probed): the root
+    candidate list was [src/lib.rs] ONLY — every pure-binary crate
+    (no lib.rs to read) refused its own `use crate::...;` — and the
+    parent's .rs-file variant was gated `len(prefix) == 1`, rejecting
+    the Rust 2018 layout below depth 1 (src/engine/parser.rs declaring
+    mod lexer;) against _chain_verified's own docstring ('the parent's
+    .rs file', no depth limit). The orphan refusal law is untouched."""
+    import shutil
+    import tempfile
+    from pathlib import Path
+    from capybase.member_lookup import resolve_use_line
+    base = Path(tempfile.mkdtemp(prefix="rr21-59-"))
+    try:
+        # victim 1: the pure-binary crate (main.rs is the crate root)
+        binroot = base / "bin-crate"
+        (binroot / "src").mkdir(parents=True)
+        (binroot / "Cargo.toml").write_text(
+            '[package]\nname = "cli-tool"\n')
+        (binroot / "src" / "main.rs").write_text(
+            "mod config;\nfn main() {}\n")
+        (binroot / "src" / "config.rs").write_text(
+            "pub struct Args;\n")
+        assert resolve_use_line(
+            str(base), "bin-crate/src/config.rs",
+            "bin-crate/src/main.rs", "Args") == \
+            "use crate::config::Args;"
+        # victim 2: the modern layout at depth 2 (no mod.rs anywhere)
+        deep = base / "deep-crate"
+        (deep / "src" / "engine" / "parser").mkdir(parents=True)
+        (deep / "Cargo.toml").write_text('[package]\nname = "deep"\n')
+        (deep / "src" / "lib.rs").write_text("pub mod engine;\n")
+        (deep / "src" / "engine.rs").write_text("pub mod parser;\n")
+        (deep / "src" / "engine" / "parser.rs").write_text(
+            "pub mod lexer;\n")
+        (deep / "src" / "engine" / "parser" / "lexer.rs").write_text(
+            "pub struct Token;\n")
+        assert resolve_use_line(
+            str(base), "deep-crate/src/engine/parser/lexer.rs",
+            "deep-crate/src/lib.rs", "Token") == \
+            "use crate::engine::parser::lexer::Token;"
+        # controls (green both sides): the never-invent law still
+        # refuses — an undeclared module chain invents nothing
+        (deep / "src" / "orphan").mkdir()
+        (deep / "src" / "orphan" / "lost.rs").write_text(
+            "pub struct Lost;\n")
+        assert resolve_use_line(
+            str(base), "deep-crate/src/orphan/lost.rs",
+            "deep-crate/src/lib.rs", "Lost") is None
+        # a crate with NEITHER root file cannot verify anything
+        empty = base / "empty-crate"
+        (empty / "src").mkdir(parents=True)
+        (empty / "Cargo.toml").write_text('[package]\nname = "e"\n')
+        (empty / "src" / "config.rs").write_text("pub struct X;\n")
+        assert resolve_use_line(
+            str(base), "empty-crate/src/config.rs",
+            "empty-crate/src/config.rs", "X") is None
+    finally:
+        shutil.rmtree(base, ignore_errors=True)

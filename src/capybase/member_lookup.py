@@ -626,8 +626,11 @@ def _mod_declared(parent_file, comp: str) -> bool:
 def _chain_verified(crate_root, mod_path: list) -> bool:
     """The never-invent VERIFICATION: every module component
     must be declared in its parent module's file — the first in
-    src/lib.rs (or the src/<mod>.rs root variant), each next in
-    the parent directory's mod.rs or the parent's .rs file."""
+    src/lib.rs or src/main.rs (library AND binary crate roots,
+    RR21-59: a pure-binary crate has no lib.rs to read), each
+    next in the parent directory's mod.rs or the parent's .rs
+    file (the Rust 2018 layout, at ANY depth — a parent .rs
+    declaring mod b; for a/b/ is just as legal two levels down)."""
     from pathlib import Path as _P
     src = _P(crate_root) / "src"
     prefix: list = []
@@ -635,11 +638,9 @@ def _chain_verified(crate_root, mod_path: list) -> bool:
         if prefix:
             candidates = [
                 src.joinpath(*prefix) / "mod.rs",
-                src.joinpath(*prefix).with_suffix(".rs")
-                if len(prefix) == 1 else None]
-            candidates = [c for c in candidates if c is not None]
+                src.joinpath(*prefix).with_suffix(".rs")]
         else:
-            candidates = [src / "lib.rs"]
+            candidates = [src / "lib.rs", src / "main.rs"]
         if not any(_mod_declared(c, comp) for c in candidates):
             return False
         prefix.append(comp)
