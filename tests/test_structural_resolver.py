@@ -2616,3 +2616,68 @@ def test_rr16_55_both_sides_added_eof_newline_rides():
     # already terminated or empty: untouched
     assert f("a\nb\n", "a\nb", "a\nb\n", "a\nb\n") == "a\nb\n"
     assert f(None, "a\n", "a\n", "a\n") is None
+
+
+def test_rr20_33_v_prefixed_versions_compare_numerically():
+    """RR20-33 (fails pre-fix: the v-prefix refused the numeric parse
+    and 'v1.9.0' >= 'v1.10.0' LEXICOGRAPHICALLY — the resolver
+    downgraded the dependency, the report's security-patch revert):
+    go.mod/git-tag versions compare numerically through the prefix."""
+    from capybase.structural_resolver import _semver_key
+    assert _semver_key("v1.10.0") > _semver_key("v1.9.0")
+    assert _semver_key("V5.10.0") > _semver_key("v5.2.0")
+    # the plain and pre-release shapes unchanged (controls)
+    assert _semver_key("1.10.0") > _semver_key("1.9.0")
+    assert _semver_key("1.0.0") > _semver_key("1.0.0-alpha")
+    # a non-version string keeps its identity in the fallback tier
+    assert _semver_key("verbose")[0] == 0
+    u = _unit('gin = "v1.9.0"', 'gin = "v1.9.0"', 'gin = "v1.10.0"')
+    r = resolve_structurally(u)
+    assert r.resolved and "v1.10.0" in r.text
+
+
+def test_rr20_34_single_quoted_versions_resolve():
+    """RR20-34 (fails pre-fix: the double-quote-only regexes declined
+    every single-quoted literal — a trivial version bump escalated to
+    the LLM): single-quoted TOML versions extract, mask, and resolve;
+    and the version-SHAPE gate keeps genuine value conflicts (colors)
+    unresolved in BOTH quote styles — the double-quote color hole the
+    old rule always had closes with it."""
+    u = _unit("serde = { version = '1.0.190' }",
+              "serde = { version = '1.0.195' }",
+              "serde = { version = '1.0.192' }")
+    r = resolve_structurally(u)
+    assert r.resolved and "1.0.195" in r.text
+    # genuine value conflicts stay unresolved — both quote styles
+    for style in ("'", '"'):
+        u2 = _unit(f"color = {style}red{style}",
+                   f"color = {style}blue{style}",
+                   f"color = {style}green{style}")
+        assert not resolve_structurally(u2).resolved, style
+
+
+def test_rr20_35_multiline_side_expansions_decline():
+    """RR20-35 (fails pre-fix: only base's inner text was checked — a
+    single-line base with a MULTILINE side expansion unioned anyway
+    and the rebuild flattened the side's formatting to one line,
+    E501 and destroyed layout): all three collection unions (list,
+    dict, brace) decline when EITHER side carries a newline."""
+    from capybase.structural_resolver import (
+        _try_brace_union, _try_dict_union, _try_list_union)
+    base = 'MODELS = ["gpt-4o", "claude-3-5"]'
+    cur = ('MODELS = [\n    "gpt-4o",\n    "claude-3-5",\n'
+           '    "gemini-1.5-pro",\n]')
+    rep = 'MODELS = ["gpt-4o", "claude-3-5", "o1-preview"]'
+    assert _try_list_union(base, cur, rep) is None
+    # the replayed-side mirror
+    assert _try_list_union(base, rep, cur) is None
+    # all-single-line unions still work (controls)
+    ok = _try_list_union(base,
+                         'MODELS = ["gpt-4o", "claude-3-5", "x"]', rep)
+    assert ok is not None and "x" in ok and "o1-preview" in ok
+    dbase = 'cfg = {"a": 1}'
+    dcur = 'cfg = {\n  "a": 1,\n  "b": 2,\n}'
+    drep = 'cfg = {"a": 1, "c": 3}'
+    assert _try_dict_union(dbase, dcur, drep) is None
+    assert _try_brace_union("S = {A, B}", "S = {\n  A,\n  B,\n  C,\n}",
+                            "S = {A, B, D}") is None

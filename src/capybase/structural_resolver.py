@@ -2750,13 +2750,21 @@ def _semver_key(version: str) -> tuple:
     (the caller takes the larger key).
     """
     import re as _re
+    # RR20-33: a single leading v/V before a digit (go.mod and git
+    # tags: v1.10.0) is the SAME version — strip it for the numeric
+    # parse (anchored to a digit so non-version strings keep their
+    # identity in the string fallback). The old parser refused the
+    # prefix outright and 'v1.9.0' >= 'v1.10.0' lexicographically —
+    # the resolver DOWNGRADED dependencies.
+    vm = _re.match(r"^[vV](?=[\d])", version)
+    work = version[1:] if vm else version
     # Split off any pre-release/build suffix after the numeric core.
-    core = version
+    core = work
     suffix = ""
-    m = _re.match(r"^[\d.]+", version)
+    m = _re.match(r"^[\d.]+", work)
     if m:
         core = m.group(0)
-        suffix = version[len(core):]
+        suffix = work[len(core):]
     parts = core.split(".")
     try:
         nums = tuple(int(p) for p in parts if p != "")
@@ -2845,31 +2853,51 @@ def _try_dependency_version_resolution(unit: ConflictUnit) -> str | None:
     # from each side. Two accepted shapes:
     #   name = "X.Y.Z"
     #   name = { ..., version = "X.Y.Z", ... }
-    _VERSION_IN_TABLE = _re.compile(r'version\s*=\s*"([^"]*)"')
-    _SIMPLE_VERSION = _re.compile(r'=\s*"([^"]*)"')
+    # RR20-34: quote-AGNOSTIC literals — TOML/YAML standardize single
+    # quotes too (serde = { version = '1.0.195' }); the old double-
+    # quote-only regexes declined the whole resolution and a trivial
+    # version bump escalated to the LLM.
+    _VERSION_IN_TABLE = _re.compile(r"version\s*=\s*(['\"])([^'\"]*)\1")
+    _SIMPLE_VERSION = _re.compile(r"=\s*(['\"])([^'\"]*)\1")
 
-    def _extract_version(text: str) -> str | None:
-        # Prefer the TOML inline-table `version = "..."` form; fall back to the
-        # simple `name = "..."` form only when there's no `{` (an inline table
-        # would also match the simple regex on its closing — avoid that).
+    def _extract_version(text: str) -> "tuple[str, str] | None":
+        # (version, quote) — Prefer the TOML inline-table
+        # `version = "..."` form; fall back to the simple
+        # `name = "..."` form only when there's no `{` (an inline
+        # table would also match the simple regex on its closing —
+        # avoid that).
         if "{" in text:
             m = _VERSION_IN_TABLE.search(text)
-            return m.group(1) if m else None
+            return (m.group(2), m.group(1)) if m else None
         m = _SIMPLE_VERSION.search(text)
-        return m.group(1) if m else None
+        return (m.group(2), m.group(1)) if m else None
 
-    cur_v = _extract_version(current)
-    rep_v = _extract_version(replayed)
-    base_v = _extract_version(base)
-    if not cur_v or not rep_v or not base_v:
+    cur_x = _extract_version(current)
+    rep_x = _extract_version(replayed)
+    base_x = _extract_version(base)
+    if not cur_x or not rep_x or not base_x:
         return None  # not a recognizable version-literal shape on all three
+    cur_v, cur_q = cur_x
+    rep_v, rep_q = rep_x
+    base_v, _base_q = base_x
+    # RR20-34's guard: quote-agnostic extraction admits ANY quoted
+    # literal — the rule fires only on version-SHAPED values (a
+    # numeric semver core on all three sides). Without the gate a
+    # `color = 'red'/'blue'/'green'` conflict "resolved" by string
+    # order (the pre-existing double-quote shape had the same hole);
+    # a genuine value conflict stays unresolved.
+    if not all(_semver_key(v)[0] == 1
+               for v in (cur_v, rep_v, base_v)):
+        return None
+    cur_v, cur_q = cur_x
+    rep_v, rep_q = rep_x
 
     # The sides must be IDENTICAL except for the version literal. Normalize by
     # replacing each side's version with a placeholder, then compare tokens.
-    def _mask(text: str, v: str) -> str:
-        return text.replace(f'"{v}"', '"__VER__"', 1)
-    cur_masked = _mask(current, cur_v)
-    rep_masked = _mask(replayed, rep_v)
+    def _mask(text: str, v: str, q: str) -> str:
+        return text.replace(f"{q}{v}{q}", f"{q}__VER__{q}", 1)
+    cur_masked = _mask(current, cur_v, cur_q)
+    rep_masked = _mask(replayed, rep_v, rep_q)
     if cur_masked != rep_masked:
         return None  # the sides differ in MORE than just the version
 
@@ -2904,6 +2932,11 @@ def _try_list_union(base: str, current: str, replayed: str) -> str | None:
     cur = _find_single_list(current)
     rep = _find_single_list(replayed)
     if cur is None or rep is None:
+        return None
+    # RR20-35: a SIDE's multiline expansion declines too — the base
+    # guard alone let a single-line base with a multiline side flatten
+    # the side's formatting back to one line (E501, destroyed layout).
+    if "\n" in cur[0] or "\n" in rep[0]:
         return None
     # Each side must preserve base items verbatim (same order, no removal) and
     # differ only by appending. Compute the appended tail.
@@ -2961,6 +2994,10 @@ def _try_dict_union(base: str, current: str, replayed: str) -> str | None:
     cur = _find_single_dict(current)
     rep = _find_single_dict(replayed)
     if cur is None or rep is None:
+        return None
+    # RR20-35: symmetric — a side's multiline dict expansion declines
+    # (the single-line rebuild would mangle its indentation).
+    if "\n" in cur[0] or "\n" in rep[0]:
         return None
     cur_entries = _split_dict_entries(cur[0])
     rep_entries = _split_dict_entries(rep[0])
@@ -3029,6 +3066,9 @@ def _try_brace_union(base: str, current: str, replayed: str) -> str | None:
         return None  # a side reordered/removed/edited base items
     if set(cur_appended) & set(rep_appended):
         return None  # shared addition → identical_sides/zealous territory
+    # RR20-35: symmetric — a side's multiline expansion declines.
+    if "\n" in cur[0] or "\n" in rep[0]:
+        return None
     merged_items = base_items + cur_appended + rep_appended
     # Surrounding text (prefix before ``{`` and suffix after ``}``) must be
     # invariant — a side that changed the enum/struct name or a trailing comment
