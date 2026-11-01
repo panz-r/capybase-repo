@@ -357,10 +357,15 @@ def _structural_suffix(line: str) -> str:
 #: Matches a brace-grouped item list line — either a full ``use path::{A, B}``
 #: import OR a continuation line ``path::{A, B},`` from a multi-line use
 #: statement. The key signal is ``identifiers::{comma, separated, items}``.
+#: RR19-77: visibility-qualified forms (``pub(crate) use path::{...}``)
+#: and pathless root imports (``use {a, b};``) parse too. A pathless
+#: line REQUIRES the ``use`` keyword — without it a struct-literal line
+#: (``Foo { a: 1 };``) would parse as an import list (the old mandatory
+#: ``::`` excluded them; a bare optional prefix would not).
 _IMPORT_LIST_RE = re.compile(
-    r"^\s*(?:pub\s+)?(?:use\s+)?"
-    r"([\w:]+)"          # the path prefix (crate::module / util)
-    r"::\s*\{([^}]*)\}"  # the brace-grouped item list
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?"
+    r"(?:(?:use\s+)?([\w:]+)::|use\s*)"
+    r"\s*\{([^}]*)\}"    # the brace-grouped item list
     r"\s*,?\s*;?\s*$"    # optional trailing comma/semicolon
 )
 
@@ -710,7 +715,43 @@ def _derive_missing_for_genuine_merge(
                         changed, res_lines[_i], base_lines)
                         for _i in res_anchors[anchor]):
                     continue  # value IS in a merged line — not dropped
-                continue  # exclusive choice — not a dropped addition
+                # RR19-76: the single-branch path's two refinements,
+                # which this genuine-merge path lacked — additive
+                # import lists and derive traits sharing an anchor are
+                # NOT exclusive choices (the model kept one side's list
+                # and dropped the other's ITEMS): the dropped side
+                # falls through to MISSING, where the fixup codecs
+                # synthesize the union.
+                exclusive = True
+                if _is_import_list_line(changed):
+                    added_items = _import_list_items(changed)
+                    for _i in res_anchors[anchor]:
+                        cand_items = _import_list_items(res_lines[_i])
+                        if added_items and cand_items and (
+                                added_items & cand_items
+                                or added_items >= cand_items
+                                or cand_items >= added_items):
+                            # shared items or a superset: both lists grow
+                            # one base list (the union is the natural
+                            # merge — the report's {Foo,Bar} vs
+                            # {Foo,Baz} shape, where the superset-only
+                            # test would still read exclusive); only
+                            # DISJOINT items are a genuine replacement
+                            exclusive = False
+                            break
+                elif _is_derive_attr(changed):
+                    missing_traits = _derive_trait_set(changed)
+                    if missing_traits:
+                        for _i in res_anchors[anchor]:
+                            cand_traits = _derive_trait_set(res_lines[_i])
+                            if cand_traits and (
+                                    missing_traits & cand_traits
+                                    or missing_traits >= cand_traits
+                                    or cand_traits >= missing_traits):
+                                exclusive = False  # shared/superset — additive
+                                break
+                if exclusive:
+                    continue  # exclusive choice — not a dropped addition
             # MISSING — this side's addition was dropped from the merge.
             seen_norm.add(norm)
             obligations.append(BranchObligation(

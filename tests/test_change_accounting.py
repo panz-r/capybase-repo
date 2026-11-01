@@ -605,3 +605,87 @@ def test_rr18_19_python_locals_in_different_fns_are_not_exclusive():
             '        let v = 3;', '    }', '}']
     print(_enclosing_container(rust, 3))
     assert _enclosing_container(rust, 3) is not None
+
+
+class TestRR19_76GenuineMergeRefinements:
+    """RR19-76 (fails pre-fix): the genuine-merge path's anchor-collision
+    branch treated EVERY collision as an exclusive choice — the
+    single-branch path's import-list and derive-attribute refinements
+    were missing, so a dropped import ITEM or derive trait vanished with
+    NO MISSING obligation (the fixup codecs never saw it). The fixtures
+    are GENUINE BLENDS (resolved != either side — the router sends a
+    side-copy to the single-branch path, which already had the
+    refinements)."""
+
+    def test_dropped_import_item_is_missing_not_exclusive(self):
+        base = "use crate::util::Foo;\nfn main(){}\n"
+        cur = "use crate::util::{Foo, Bar};\nfn main(){}\n"
+        rep = "use crate::util::{Foo, Baz};\nfn main(){}\n"
+        # a genuine blend: resolved differs from BOTH sides
+        resolved = "use crate::util::{Foo, Bar};\nfn main(){ merged }\n"
+        missing = derive_missing_obligations(base, cur, rep, resolved)
+        baz = [o for o in missing if "Baz" in o.line]
+        assert len(baz) == 1, [o.line for o in missing]
+        assert baz[0].side == "replayed"
+
+    def test_dropped_derive_trait_is_missing_not_exclusive(self):
+        base = "struct S;\n"
+        cur = "#[derive(Debug, Clone)]\nstruct S;\n"
+        rep = "#[derive(Debug, Serialize)]\nstruct S;\n"
+        resolved = "#[derive(Debug, Clone)]\nstruct S;\n// merged\n"
+        missing = derive_missing_obligations(base, cur, rep, resolved)
+        ser = [o for o in missing if "Serialize" in o.line]
+        assert len(ser) == 1, [o.line for o in missing]
+
+    def test_a_genuine_replacement_stays_exclusive(self):
+        # DISJOINT import items at one anchor — neither a superset, a
+        # genuine either/or replacement inside a genuine blend
+        base = "use crate::util::Foo;\nfn main(){}\n"
+        cur = "use crate::util::{Foo, Bar};\nfn main(){}\n"
+        rep = "use crate::util::{Zed};\nfn main(){}\n"
+        resolved = "use crate::util::{Quux};\nfn main(){ merged }\n"
+        missing = derive_missing_obligations(base, cur, rep, resolved)
+        assert missing == [], [o.line for o in missing]
+
+
+class TestRR19_77ImportListForms:
+    """RR19-77 (fails pre-fix): the import-list regex demanded plain
+    'pub ' and a mandatory 'path::' prefix — visibility-qualified forms
+    (pub(crate)/pub(super)/pub(in path)) and pathless root imports
+    (use {a, b};) parsed as opaque lines, so the additive-import
+    refinements (single-branch AND genuine-merge) never activated for
+    them. CALIBRATION beyond the malformed blueprint diff: a pathless
+    line REQUIRES the 'use' keyword — a bare optional prefix would
+    admit struct-literal lines (Foo { a: 1 };) as import lists."""
+
+    def test_visibility_and_pathless_forms_parse(self):
+        from capybase.change_accounting import (
+            _import_list_items, _is_import_list_line)
+        for line in (
+            "pub(crate) use crate::service::{AuthService, BillingService};",
+            "pub(super) use a::{X};",
+            "pub(in crate::foo) use b::{Y};",
+            "use {crate::a, crate::b};",
+        ):
+            assert _is_import_list_line(line), line
+        assert _import_list_items(
+            "pub(crate) use crate::service::{A, B};") == \
+            frozenset({"A", "B"})
+        assert _import_list_items("use {crate::a, crate::b};") == \
+            frozenset({"crate::a", "crate::b"})
+
+    def test_struct_literals_stay_opaque(self):
+        from capybase.change_accounting import _is_import_list_line
+        for line in ("Foo { a: 1 };", "let s = Foo { a: 1 };",
+                     "fn main() {}"):
+            assert not _is_import_list_line(line), line
+
+    def test_pub_form_participates_in_the_genuine_merge_refinement(self):
+        base = "pub(crate) use crate::svc::A;\nfn m(){}\n"
+        cur = "pub(crate) use crate::svc::{A, B};\nfn m(){}\n"
+        rep = "pub(crate) use crate::svc::{A, C};\nfn m(){}\n"
+        resolved = ("pub(crate) use crate::svc::{A, B};\n"
+                    "fn m(){ merged }\n")
+        missing = derive_missing_obligations(base, cur, rep, resolved)
+        c = [o for o in missing if "C" in o.line]
+        assert len(c) == 1, [o.line for o in missing]
