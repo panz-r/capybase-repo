@@ -108,7 +108,17 @@ class EditTransaction:
         # Check for overlaps.
         sorted_edits = sorted(self.edits, key=lambda e: -e.span.start)
         for i in range(len(sorted_edits) - 1):
-            if sorted_edits[i].span.start < sorted_edits[i + 1].span.end:
+            # RR20-25: the strict < let two COINCIDENT zero-length
+            # insertions ([k,k) + [k,k)) through — k < k is False —
+            # and both spliced at k in arbitrary submission order.
+            # Same-start spans overlap when the earlier one's end
+            # passes the later one's start, OR the spans are
+            # identically zero-length (the ambiguous insertion pair).
+            earlier, later = sorted_edits[i + 1], sorted_edits[i]
+            if (earlier.span.end > later.span.start
+                    or (earlier.span.start == later.span.start
+                        and earlier.span.end == later.span.end
+                        and earlier.span.start == earlier.span.end)):
                 raise ValueError(
                     f"overlapping edits: [{sorted_edits[i+1].span.start}, "
                     f"{sorted_edits[i+1].span.end}) and "

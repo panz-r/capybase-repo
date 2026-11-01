@@ -109,3 +109,44 @@ def test_rr19_36_rule6_already_edited_text_is_a_noop():
         source_hash=text_hash("a = 0\n"), edits=(e,), mechanism_id="m")
     with pytest.raises(ValueError, match="source hash mismatch"):
         tx2.apply("x = 1\na = 0\n")
+
+
+def test_rr20_25_coincident_zero_length_insertions_collide():
+    """RR20-25 (fails pre-fix: both spliced at the same offset in
+    arbitrary submission order, no raise): two DISTINCT zero-length
+    insertions at one coordinate are an ambiguous pair — which lands
+    first changes the output syntax — and the transaction's own
+    overlap law must refuse them. Adjacent legal shapes still pass:
+    an insertion at a replacement's end boundary, and distinct
+    offsets."""
+    import pytest
+    from capybase.deterministic_model import (
+        EditTransaction, SourceSpan, TextEdit, text_hash)
+
+    def E(a, b, r):
+        return TextEdit(span=SourceSpan(a, b), replacement=r)
+
+    src = "abcdef"
+    tx = EditTransaction(
+        source_hash=text_hash(src),
+        edits=(E(3, 3, "X"),
+               E(3, 3, "Y")),
+        mechanism_id="m")
+    with pytest.raises(ValueError, match="overlapping edits"):
+        tx.apply(src)
+    # an insertion at a replacement's END boundary is legal (not an overlap)
+    ok = EditTransaction(
+        source_hash=text_hash(src),
+        edits=(E(1, 3, "BC"),
+               E(3, 3, "!")),
+        mechanism_id="m")
+    out, edits = ok.apply(src)
+    assert out == "aBC!def" and len(edits) == 2
+    # distinct offsets unchanged
+    ok2 = EditTransaction(
+        source_hash=text_hash(src),
+        edits=(E(2, 2, "1"),
+               E(5, 5, "2")),
+        mechanism_id="m")
+    out2, _ = ok2.apply(src)
+    assert out2 == "ab1cde2f"
