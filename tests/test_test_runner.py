@@ -175,3 +175,34 @@ def test_rr19_58_empty_command_and_binary_output_are_structured():
     assert res2.returncode == 0, res2
     assert res2.passed is True
     assert "\\ufffd" in res2.stdout or "ok" in res2.stdout  # replaced, decoded
+
+
+def test_rr22_30_unexecutable_runner_is_a_verdict_not_a_crash(repo):
+    """RR22-30 (fails pre-fix): Popen was guarded only against
+    FileNotFoundError — a present-but-unexecutable runner (chmod -x)
+    raised PermissionError and a bad ELF/shebang raised OSError,
+    both escaping run() and crashing the rebase run. Each is now a
+    structured failed TestRunResult with a named summary."""
+    class _G:
+        repo = "/tmp"
+
+    r = TestRunner(_G())
+    with patch("subprocess.Popen",
+               side_effect=PermissionError(
+                   "[Errno 13] Permission denied: './scripts/test.sh'")):
+        res = r.run("./scripts/test.sh")
+    assert res.passed is False and res.returncode == -1
+    assert "not executable" in res.verdict.summary
+
+    with patch("subprocess.Popen",
+               side_effect=OSError(
+                   8, "Exec format error", "./tools/test.py")):
+        res2 = r.run("./tools/test.py")
+    assert res2.passed is False and res2.returncode == -1
+    assert "failed to start" in res2.verdict.summary
+
+    # control (green both sides): the not-found verdict unchanged
+    with patch("subprocess.Popen",
+               side_effect=FileNotFoundError("No such file: pytest")):
+        res3 = r.run("pytest -q")
+    assert "test command not found" in res3.verdict.summary

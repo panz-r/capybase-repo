@@ -94,6 +94,38 @@ class TestRunner:
                     summary=f"test command not found: {err}",
                 ),
             )
+        except PermissionError as exc:
+            # RR22-30: a present-but-unexecutable runner (chmod -x on a
+            # checked-in script) crashed the whole rebase run out of
+            # run() — a structured failed verdict, never an escape.
+            err = str(exc)
+            return TestRunResult(
+                passed=False,
+                returncode=-1,
+                stdout="",
+                stderr=err,
+                command=command,
+                verdict=TestVerdict(
+                    kind="unknown", tool="",
+                    summary=f"test command not executable: {err}",
+                ),
+            )
+        except OSError as exc:
+            # RR22-30: ENOEXEC (bad ELF header, missing shebang
+            # interpreter, architecture mismatch) — same structured
+            # decline, the launcher's own failure named.
+            err = str(exc)
+            return TestRunResult(
+                passed=False,
+                returncode=-1,
+                stdout="",
+                stderr=err,
+                command=command,
+                verdict=TestVerdict(
+                    kind="unknown", tool="",
+                    summary=f"test command failed to start: {exc}",
+                ),
+            )
         try:
             out, err = proc.communicate(timeout=self.timeout)
             returncode = proc.returncode
