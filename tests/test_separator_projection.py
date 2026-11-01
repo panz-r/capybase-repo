@@ -199,3 +199,21 @@ def test_rr10_47_separators_inside_strings_and_comments_never_split():
     assert "// note; (paren)" in out2    # the comment rides verbatim
     # the structural case is unchanged
     assert P("fn f() { x; }", "rust") == "fn f\n(\n)\n \n{\n x\n;\n \n}"
+
+
+def test_rr19_07_trailing_newline_survives_projection():
+    """RR19-07 (fails pre-fix): the projected path STRIPPED the
+    POSIX trailing newline — the empty final split fragment
+    filtered to [] left the join one newline short, while every
+    no-op path (no separators, unsupported language, no text)
+    preserved it: the same file flipped its trailing-newline shape
+    depending on separator presence (probe pre-fix: '();\\n' ->
+    '(\\n)\\n;'), an alignment-coordinate hazard for the diff3
+    refinement that consumes this projection."""
+    assert project_separators("();\n", "rust") == "(\n)\n;\n"
+    assert project_separators("fn f() { x; }\n", "c").endswith("}\n")
+    # inputs without a trailing newline gain none
+    assert project_separators("();", "rust") == "(\n)\n;"
+    # the no-op paths keep their byte shape (controls)
+    assert project_separators("x\n", "rust") == "x\n"
+    assert project_separators("", "rust") == ""

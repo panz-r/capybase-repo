@@ -88,7 +88,16 @@ def project_separators(text: str, language: str | None) -> str:
     for idx, line in enumerate(text.split("\n")):
         mline = masked_lines[idx] if idx < len(masked_lines) else line
         out_lines.extend(_split_line(line, mline))
-    return "\n".join(out_lines)
+    # RR19-07: a POSIX trailing newline survives every OTHER path of
+    # this function (the no-op returns, the no-separator return) but
+    # was STRIPPED here — the empty final split fragment filtered to
+    # [] left the join one newline short, and the same file flipped
+    # its trailing-newline shape depending on whether it happened to
+    # carry separators (an alignment-coordinate hazard for diff3).
+    res = "\n".join(out_lines)
+    if text.endswith("\n") and not res.endswith("\n"):
+        res += "\n"
+    return res
 
 
 def _split_line(line: str, masked: str | None = None) -> list[str]:
@@ -117,8 +126,10 @@ def _split_line(line: str, masked: str | None = None) -> list[str]:
         else:
             buf += ch
     parts.append(buf)
-    # Drop the empty strings that arise from separators at line start/end, but
-    # KEEP the ones between adjacent separators (they carry the structural split).
-    # An empty fragment adjacent to a separator is meaningful (it marks that the
-    # separator stood alone), so we only drop a trailing empty after the last sep.
+    # RR19-07 comment hygiene: empties are dropped UNCONDITIONALLY —
+    # each separator becomes its own bare line and empty fragments
+    # (edge or between adjacent separators) never emit extra lines
+    # (the docstring's own example pins "()" -> ["(", ")"]; the old
+    # comment claimed the intermediates were kept — stale prose from
+    # an earlier design, contradicted by both the example and code).
     return [p for p in parts if p != ""]
