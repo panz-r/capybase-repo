@@ -191,11 +191,25 @@ def test_rr_f15_combined_batch_budget_promise_now_real():
         SystemOneConfig(base_url="http://x/v1", model="m",
                         max_packet_chars=400),
         transport=transport)
-    ctx = ["x" * 60 for _ in range(6)]     # under per-question limits
+    # RR20-53 EVOLVED: the UNION's bound is the PACKET TOTAL (24k),
+    # not the per-question config — the old fixture's ~800-byte batch
+    # bound to the per-question knob; the law (oversize union declines,
+    # transport never called) now rides a union that genuinely
+    # exceeds the packet total while each member stays under
+    # max_packet_chars.
+    from capybase.decisions import DEFAULT_MAX_PACKET_TOTAL_CHARS
+    ctx = [f"{i}: " + "x" * 3990 for i in range(6)]  # 6 DISTINCT lines
     qs = [DecisionQuestion(text="q" + "y" * 60, options=["a", "b"],
                            context=ctx) for _ in range(2)]
+    # the union: two questions sharing ~24k of context + envelopes
     assert client.ask_batch(qs) is None
     assert calls == []
+    # and a UNION UNDER the packet total with the same per-question
+    # knob (400) now BATCHES (pre-RR20-53: refused by the wrong bound)
+    ctx_small = ["x" * 60 for _ in range(6)]
+    qs_small = [DecisionQuestion(text="q" + "y" * 60, options=["a", "b"],
+                                 context=ctx_small) for _ in range(2)]
+    assert client.ask_batch(qs_small) is not None
 
 
 def test_rr_f15_chokepoint_packet_budget_and_unit_key():

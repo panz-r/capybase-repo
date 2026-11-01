@@ -598,8 +598,13 @@ class SystemOneClient:
         # each member under max_packet_chars does NOT bound the UNION
         # (contexts ride once, deduped, but grow with every question);
         # an oversize batch falls back to per-question asks, where the
-        # packet budget abstains honestly.
-        if len(wire) > self.config.max_packet_chars:
+        # packet budget abstains honestly. RR20-53: the UNION's bound
+        # is the PACKET total (24k — QuestionPacket.max_total_chars'
+        # own default), not the per-question max (6k): the old check
+        # refused almost every legitimate 2-3 question batch and paid
+        # 3-5 sequential round trips for one packet's worth of
+        # questions.
+        if len(wire) > DEFAULT_MAX_PACKET_TOTAL_CHARS:
             return None
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
