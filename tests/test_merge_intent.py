@@ -252,3 +252,36 @@ def test_side_preservation_orchestrator_and_eval_delegates_agree():
     _sys.modules[spec.name] = mod  # dataclass resolution needs registration
     spec.loader.exec_module(mod)
     assert mod._side_preservation(base, side, out) == side_preservation(base, side, out)
+
+
+def test_rr21_50_scaffold_uses_the_canonical_marker_spans():
+    """RR21-50 (fails pre-fix): the hand-rolled marker scan matched
+    any '======='-prefixed line — an RST/Markdown section underline
+    (13 '=') inside the hunk armed past_sep early, and a quoted
+    '>>>>>>> note' marker line then CLOSED the hunk mid-dispute:
+    the divider, the replayed side, and the closing marker all
+    leaked into the scaffold as 'undisputed' bytes (probe pre-fix:
+    3 dispute lines certified), and scaffold_share then rejected
+    correct resolutions for omitting bytes that were never
+    undisputed. The CANONICAL parser's spans (exact-7 divider,
+    diff3-aware — _relevant_scaffold_lines' own law) decide now."""
+    from capybase.merge_intent import conflict_scaffold_lines
+    text = ("Undisputed preamble\n"
+            "<<<<<<< HEAD\n"
+            "Heading\n"
+            "=============\n"          # 13 '=' — NOT a divider
+            ">>>>>>> note: quoted marker example\n"
+            "=======\n"                 # the real, exact-7 divider
+            "Replayed side content\n"
+            ">>>>>>> branch\n"
+            "Undisputed trailing\n")
+    assert conflict_scaffold_lines(text) == [
+        "Undisputed preamble", "Undisputed trailing"]
+    # controls: no hunks — everything is scaffold; a plain conflict
+    # unchanged; an RST underline in UNDISPUTED text stays scaffold
+    assert conflict_scaffold_lines("a\nb\nc") == ["a", "b", "c"]
+    assert conflict_scaffold_lines(
+        "pre\n<<<<<<< H\ncur\n=======\nrep\n>>>>>>> b\npost\n") == \
+        ["pre", "post"]
+    assert conflict_scaffold_lines("Title\n=====\nbody\n") == \
+        ["Title", "=====", "body"]

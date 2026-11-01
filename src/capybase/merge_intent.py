@@ -648,18 +648,23 @@ def conflict_scaffold_lines(conflict_text: str) -> list[str]:
     the dispute, everything else is scaffold.
     """
     out: list[str] = []
-    in_hunk = False
-    past_sep = False
-    for ln in conflict_text.splitlines():
-        if not in_hunk and ln.startswith("<<<<<<<"):
-            in_hunk, past_sep = True, False
-        elif in_hunk and not past_sep and ln.startswith("======="):
-            past_sep = True
-        elif in_hunk and past_sep and ln.startswith(">>>>>>>"):
-            in_hunk = False
-        elif not in_hunk:
-            out.append(ln)
-    return out
+    # RR21-50: the CANONICAL marker parser's spans (exact-7 divider
+    # discipline, diff3-aware) — the hand-rolled scan matched any
+    # '======='-prefixed line, so an RST/Markdown underline inside
+    # the hunk armed past_sep early and a quoted '>>>>>>> note'
+    # marker line then CLOSED the hunk mid-dispute, leaking the
+    # divider, the replayed side, and the closing marker into the
+    # scaffold (probe: 3 dispute lines certified as undisputed).
+    from capybase.adapters.parsers import parse_marker_blocks
+    try:
+        spans = [b.span for b in parse_marker_blocks(conflict_text)]
+    except Exception:  # noqa: BLE001 — odd/nested markers: no spans
+        spans = []
+    lines = conflict_text.splitlines()
+    hunk_indices = {i for start, end in spans
+                    for i in range(start, end + 1)}
+    return [ln for i, ln in enumerate(lines)
+            if i not in hunk_indices]
 
 
 #: M12-5b: below this many nonblank scaffold lines the floor is
