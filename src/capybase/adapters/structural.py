@@ -328,8 +328,19 @@ def duplicate_definitions(
             # ``;`` and has no ``{``. (Rust has no forward declarations, so
             # every unit with a name is a definition — the distinction is
             # C/C++-specific and harmless for Rust.)
+            # RR20-61: PYTHON definitions carry no braces at all
+            # (colon + indentation) — the brace test blinded the
+            # detector to every python duplicate unless a dict/set
+            # literal happened to sit in the body. Python has no
+            # forward declarations: every named def/class/method IS
+            # a definition. The brace test stays for the C/C++
+            # declaration+definition pattern (and Rust, whose items
+            # all carry braces).
             body_stripped = (u.body or "").strip()
-            is_def = "{" in body_stripped
+            if language in ("python", "py"):
+                is_def = True
+            else:
+                is_def = "{" in body_stripped
             # 1-based start row for repair attribution.
             seen.setdefault(key, []).append((u.span[0] + 1, is_def))
         for (kind, name), occurrences in seen.items():

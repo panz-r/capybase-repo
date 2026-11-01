@@ -57,3 +57,34 @@ def test_rr15_43_true_duplicates_still_flagged():
         "class C:\n    @staticmethod\n    def m():\n        pass\n"
         "    @staticmethod\n    def m():\n        pass\n"
     ) == [("function", "m", [3, 6])]
+
+
+def test_rr20_61_python_duplicates_without_braces_flag():
+    """RR20-61 (fails pre-fix: python def/class bodies carry no
+    braces — the brace test read every python definition as a
+    declaration, defs stayed empty, and a both-sides-concatenated
+    duplicate file sailed through unflagged): python has no forward
+    declarations, every named def/class IS a definition; the C/C++
+    declaration+definition pattern keeps the brace test."""
+    from capybase.adapters.structural import duplicate_definitions
+
+    src = (
+        "def authenticate_token(token):\n"
+        "    return check(token)\n"
+        "\n"
+        "\n"
+        "def authenticate_token(token):\n"
+        "    return verify(token)\n"
+    )
+    findings = duplicate_definitions(src, "python")
+    assert findings, "the duplicate must flag"
+    kind, name, rows = findings[0]
+    assert name == "authenticate_token"
+    assert rows == [1, 5]
+    # single definition still clean
+    assert duplicate_definitions(
+        "def one():\n    return 1\n", "python") == []
+    # C declaration+definition stays legitimate (control)
+    csrc = ("int foo(int);\n"
+            "int foo(int x) { return x; }\n")
+    assert duplicate_definitions(csrc, "c") == []
