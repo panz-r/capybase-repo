@@ -528,3 +528,48 @@ def test_rr15_26_latin1_requires_printable_ratio():
     # latin-1 with heavy C1 control bytes (non-UTF-8) declines
     ctrl = bytes([0x41] * 10 + [0x90] * 30)        # 25% printable
     assert looks_like_text(ctrl) is False
+
+
+def test_rr20_68_policy_gate_classifies_absent_worktree_via_stages(tmp_path):
+    """RR20-68 (fails pre-fix): the POLICY gate runs first in the
+    orchestrator pipeline — its _is_text read only the worktree file,
+    so the absent-worktree AU/UA modify/delete shape (the deleting
+    side unlinked it) raised FileNotFoundError, returned False, and
+    the live text conflict was skipped as 'non-text file' BEFORE the
+    extractor's RR15-25 fallback ever saw the path. The gate now
+    rides the same shared stage-blob law (looks_like_text_via_stages)
+    as the extractor."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+    from capybase.policy import Policy
+    repo = tmp_path / "r"
+    repo.mkdir()
+
+    def g(*a):
+        return subprocess.run(["git", *a], cwd=repo,
+                              capture_output=True, text=True)
+    env = ["-c", "user.email=a@b", "-c", "user.name=a"]
+    g("init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("base\n")
+    g("add", "-A")
+    g(*env, "commit", "-qm", "base")
+    g("checkout", "-q", "-b", "topic")
+    (repo / "f.txt").write_text("modified by topic\n")
+    g(*env, "commit", "-qam", "topic edits")
+    g("checkout", "-q", "main")
+    g("rm", "-q", "f.txt")
+    g(*env, "commit", "-qm", "delete on main")
+    g("merge", "topic")
+    (repo / "f.txt").unlink()          # the absent-worktree shape
+    backend = GitBackend(repo)
+    unmerged = backend.list_unmerged_paths()
+    assert [(e.path, e.mode) for e in unmerged] == [("f.txt", "AU")]
+    decision = Policy(backend, supported_file_kinds={"text"}).classify(unmerged)
+    assert [(s.path, s.reason) for s in decision.skipped] == []
+    assert [e.path for e in decision.supported] == ["f.txt"]
+    # control: a genuinely absent-everywhere path still declines
+    d2 = Policy(backend, supported_file_kinds={"text"}).classify(
+        [type(unmerged[0])(path="nonexistent-absent.txt", mode="AU",
+                           stages={3: "0" * 40})])
+    assert [(s.path, s.reason) for s in d2.skipped] == [
+        ("nonexistent-absent.txt", "non-text file")]

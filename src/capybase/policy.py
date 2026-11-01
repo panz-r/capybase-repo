@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from capybase.conflict_extractor import SkippedPath, looks_like_text
+from capybase.conflict_extractor import SkippedPath, looks_like_text_via_stages
 from capybase.git_backend import GitBackend, UnmergedPath
 
 # The git unmerged modes capybase attempts — a fixed property of the
@@ -62,7 +62,8 @@ class Policy:
         return decision
 
     def _is_text(self, path: str) -> bool:
-        try:
-            return looks_like_text(self.git.read_worktree_file(path))
-        except Exception:  # noqa: BLE001
-            return False
+        # RR20-68: this gate runs FIRST in the orchestrator pipeline,
+        # so the absent-worktree AU/UA shape false-skipped here as
+        # "non-text file" before the extractor's RR15-25 fallback ever
+        # saw the path — one shared worktree-first/stage-blob law.
+        return looks_like_text_via_stages(self.git, path)

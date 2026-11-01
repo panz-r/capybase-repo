@@ -67,6 +67,29 @@ def looks_like_text(data: bytes) -> bool:
         return printable / len(text) > 0.85
 
 
+def looks_like_text_via_stages(git: GitBackend, path: str) -> bool:
+    """Worktree-first text classification with an index-stage fallback.
+
+    An AU/UA modify/delete conflict can leave the worktree without the
+    file — the classification then falls back to the index's STAGE BLOBS
+    (the conflict is real; "non-text file" was a false skip label for
+    it). One law for every classifier: the extractor site (RR15-25) and
+    the policy gate (RR20-68 — it runs FIRST in the orchestrator
+    pipeline, so a false skip there shadows the extractor's fallback).
+    """
+    try:
+        return looks_like_text(git.read_worktree_file(path))
+    except Exception:  # noqa: BLE001 - worktree file may be absent
+        for stage in (STAGE_CURRENT, STAGE_REPLAYED, STAGE_BASE):
+            try:
+                blob = git.read_stage_blob(path, stage)
+                if blob:
+                    return looks_like_text(blob)
+            except Exception:  # noqa: BLE001 - stage may not exist
+                continue
+        return False
+
+
 class ConflictExtractor:
     def __init__(
         self,
@@ -508,21 +531,10 @@ class ConflictExtractor:
         return units_by_path, skipped
 
     def _is_text_path(self, path: str) -> bool:
-        try:
-            return looks_like_text(self.git.read_worktree_file(path))
-        except Exception:  # noqa: BLE001
-            # RR15-25: an AU/UA modify/delete conflict can leave the
-            # worktree without the file — the classification falls
-            # back to the index's STAGE BLOBS (the conflict is real;
-            # "non-text file" was a false skip label for it).
-            for stage in (STAGE_CURRENT, STAGE_REPLAYED, STAGE_BASE):
-                try:
-                    blob = self.git.read_stage_blob(path, stage)
-                    if blob:
-                        return looks_like_text(blob)
-                except Exception:  # noqa: BLE001 - stage may not exist
-                    continue
-            return False
+        # RR15-25's law, centralized in looks_like_text_via_stages
+        # (RR20-68 split the shared helper out when the policy gate
+        # needed the identical fallback).
+        return looks_like_text_via_stages(self.git, path)
 
 
 class SkippedPath:
