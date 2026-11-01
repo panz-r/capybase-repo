@@ -297,6 +297,33 @@ def test_mapper_identity_is_full_correspondence():
     assert pairs == [(i, i) for i in range(500)]
 
 
+def test_rr20_72_allocation_is_itemsize_blind():
+    """RR20-72 (latent portability — green both sides on 4-byte-int
+    hosts, honestly labeled): the V buffer was allocated as
+    bytes(4 * (2*vmax + 1)) while the cap math right below read the
+    REAL v.itemsize — on any ABI where array('i').itemsize is 8,
+    4*odd is never a multiple of 8 (2*vmax+1 is odd by construction)
+    and the constructor raised 'bytes length not a multiple of item
+    size' before round 0, killing every map_lines call on the
+    platform. The init is now the itemsize-blind [0]*(2*vmax+1); the
+    pin exercises odd element counts (vmax odd AND even) through the
+    real allocator and freezes the platform-independence claim the
+    old comment already made."""
+    from array import array
+    # the element count is 2*vmax+1 — odd for EVERY vmax; exercised
+    # at both parities of vmax through the real map_lines
+    pairs_odd = map_lines(["a"], [])            # vmax=1 -> 3 elements
+    assert pairs_odd == []
+    pairs_even = map_lines(["a", "b"], ["b"])   # vmax=3 -> 7 elements
+    assert pairs_even == [(1, 0)]
+    big = [f"l{i}" for i in range(40)]
+    pairs_big = map_lines(big, big)             # vmax=80 -> 161 elements
+    assert pairs_big == [(i, i) for i in range(40)]
+    # the freeze: whatever THIS platform's itemsize is, a
+    # list-initialized array takes odd counts without byte arithmetic
+    assert len(array("i", [0] * 161)) == 161
+
+
 # ---------------------------------------------------------------------------
 # P2b (S29-206): the whitespace-tolerant refill — exact first, strip-keyed
 # Myers over the unmatched gaps; the kind rides the evidence, the transport

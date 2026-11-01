@@ -49,8 +49,12 @@ def map_lines(
     if vmax == 0:
         return []
     # array('i'): compact storage, no per-int object overhead; the cap
-    # math reads the REAL itemsize rather than assuming 4 bytes
-    v = array("i", bytes(4 * (2 * vmax + 1)))
+    # math reads the REAL itemsize rather than assuming 4 bytes, and
+    # (RR20-72) so does the INIT — the old bytes(4 * ...) allocation
+    # assumed a 4-byte C int: on any ABI where array('i').itemsize is
+    # 8, 4*odd can never be a multiple of 8 (2*vmax+1 is odd by
+    # construction) and the constructor raised before round 0.
+    v = array("i", [0] * (2 * vmax + 1))
     eff_max_d = min(
         max_d,
         max(1, _SNAPSHOT_BYTE_CAP // (v.itemsize * (2 * vmax + 1))))
