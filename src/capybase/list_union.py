@@ -53,6 +53,25 @@ def _norm(line: str) -> str:
 
 
 def _is_sorted(lines: list[str]) -> bool:
+    # RR22-06: sectioned list files (Maintainers / Contributors, [A] /
+    # [B] headers) are sorted PER SECTION, not globally — the old
+    # whole-file monotonicity check failed them and dumped replayed
+    # additions at the file bottom outside their sections. Each
+    # contiguous non-blank run must be internally sorted (the global
+    # check subsumes nothing a run check misses: a globally sorted
+    # sequence is sorted in every run).
+    runs: list[list[str]] = []
+    cur: list[str] = []
+    for l in lines:
+        if l.strip():
+            cur.append(l.casefold())
+        elif cur:
+            runs.append(cur)
+            cur = []
+    if cur:
+        runs.append(cur)
+    if runs:
+        return all(r == sorted(r) for r in runs)
     keyed = [l.casefold() for l in lines if l.strip()]
     return keyed == sorted(keyed)
 
@@ -163,7 +182,13 @@ def propose_list_union(
             seen.add(n)
 
     return ListUnionResult(
-        "\n".join(union) + ("\n" if current.endswith("\n") else ""),
+        # RR22-06: the trailing newline follows EITHER side's POSIX
+        # ending — never silently dropped when current was empty and
+        # replayed's entries carried one (the RR14-20/RR16-11 pins
+        # keep their byte-exact no-newline renders for inputs where
+        # neither side asked for one).
+        "\n".join(union) + ("\n" if (current.endswith("\n")
+                                     or replayed.endswith("\n")) else ""),
         None,
         current_entries=len(cur_set),
         replayed_entries=len(rep_adds),

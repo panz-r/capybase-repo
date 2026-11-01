@@ -113,7 +113,11 @@ def test_rr14_20_empty_current_forms_its_own_runs():
     the file's own runs, rendered sorted."""
     from capybase.list_union import propose_list_union as P
     r = P("AUTHORS", "", "", "Mallory Knox\nZed Aorta\n")
-    assert r.text == "Mallory Knox\nZed Aorta"
+    # RR22-06 pin evolution (explicit finding rationale): replayed's
+    # POSIX trailing newline is no longer dropped on empty current —
+    # the old render was internally inconsistent (the blank-only
+    # current case below KEPT it, the empty case dropped it).
+    assert r.text == "Mallory Knox\nZed Aorta\n"
     r2 = P("AUTHORS", "", "\n\n", "Mallory Knox\nZed Aorta\n")
     assert r2.text == "Mallory Knox\nZed Aorta\n"
     # control: the normal one-run merge is unchanged
@@ -136,10 +140,11 @@ def test_rr16_11_blank_current_additions_render_sorted():
     render key); behavior frozen on both shapes."""
     # the reachable victim: both sides sorted, current blank
     r = propose_list_union("AUTHORS", "", "", "Alice\nZach\n")
-    assert r.text == "Alice\nZach"
+    # RR22-06 pin evolution: replayed's trailing newline preserved
+    assert r.text == "Alice\nZach\n"
     # casefold ordering within the single run
     r2 = propose_list_union("AUTHORS", "", "", "Alice\nbob\nZach\n")
-    assert r2.text == "Alice\nbob\nZach"
+    assert r2.text == "Alice\nbob\nZach\n"
     # control: the normal single-run join is unchanged
     r3 = propose_list_union("AUTHORS", "Alice\nZach\n", "Alice\nZach\n",
                             "Alice\nBob\nZach\n")
@@ -151,3 +156,55 @@ def test_rr16_11_blank_current_additions_render_sorted():
     r4 = propose_list_union("AUTHORS", cur, cur, rep)
     assert r4.text.endswith("Charlie\n")
     assert r4.text.count("Contributors:") == 1
+
+
+def test_rr22_06_sections_sort_per_run_and_newline_follows_either_side():
+    """RR22-06 (both legs fail pre-fix): _is_sorted demanded GLOBAL
+    monotonicity, so a sectioned list file (every section internally
+    sorted, sections not globally ordered — Maintainers then
+    Contributors) fell to raw concatenation and replayed's additions
+    landed at the file bottom outside their sections; and the trailing
+    newline keyed on current alone — an empty current dropped
+    replayed's POSIX ending."""
+    cur = "# Maintainers\nAlice\nZach\n\n# Contributors\nCharlie\nDavid\n"
+    rep = "# Maintainers\nAlice\nBob\nZach\n\n# Contributors\nCharlie\nDavid\n"
+    base = cur
+    r = propose_list_union("AUTHORS", base, cur, rep)
+    lines = r.text.splitlines()
+    # Bob joins the Maintainers run, sorted inside it — not the bottom
+    assert lines[:4] == ["# Maintainers", "Alice", "Bob", "Zach"]
+    assert "Charlie" in lines and "David" in lines
+    assert lines[-1] == "David"  # no bottom-of-file appendage
+    assert r.text.endswith("\n")
+    # a properly-sorted replayed addition (Dan inside Contributors)
+    # takes the run-join path: it lands in the FIRST run whose max
+    # key can hold it (the run heuristic's known section imprecision —
+    # Maintainers' Zach precedes Dan alphabetically), sorted within
+    # its run, never dumped at the file bottom
+    rep2 = ("# Maintainers\nAlice\nZach\n\n"
+            "# Contributors\nCharlie\nDan\nDavid\n")
+    r2 = propose_list_union("AUTHORS", base, cur, rep2)
+    lines2 = r2.text.splitlines()
+    assert lines2[:4] == ["# Maintainers", "Alice", "Dan", "Zach"]
+    assert lines2[-3:] == ["# Contributors", "Charlie", "David"]
+    # within-run sortedness holds everywhere post-fix
+    runs, cur_run = [], []
+    for ln in r2.text.splitlines():
+        if ln.strip():
+            cur_run.append(ln.casefold())
+        elif cur_run:
+            runs.append(cur_run)
+            cur_run = []
+    if cur_run:
+        runs.append(cur_run)
+    assert all(run == sorted(run) for run in runs)
+    # the newline leg: empty current keeps replayed's ending; neither
+    # side asking for one keeps it off (the pinned bare renders)
+    assert propose_list_union(
+        "AUTHORS", "", "", "Alice\nBob\n").text == "Alice\nBob\n"
+    assert propose_list_union(
+        "AUTHORS", "", "", "Alice\nBob").text == "Alice\nBob"
+    # a genuinely UNSORTED run still bypasses the run machinery
+    cur3 = "Authors:\nAlice\nZach\n\nContributors:\nBob\n"
+    r3 = propose_list_union("AUTHORS", cur3, cur3, cur3 + "Charlie\n")
+    assert r3.text.endswith("Charlie\n")
