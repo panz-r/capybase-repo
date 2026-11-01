@@ -54,7 +54,16 @@ def _truncate_lines(text: str, max_lines: int = 5) -> str:
     lines = text.split("\n")
     if len(lines) <= max_lines:
         return text
-    return "\n".join(lines[:max_lines]) + "\n..."
+    head = lines[:max_lines]
+    # RR20-56: close any OPENED markdown code fence — a fenced block
+    # cut by the truncation left the rest of the prompt inside the
+    # fence (everything after it rendered as code, headers included,
+    # and layout-following models drifted). One closing fence
+    # rebalances; an already-closed block is untouched.
+    if sum(1 for ln in head
+           if ln.lstrip().startswith("```")) % 2 == 1:
+        head.append("```")
+    return "\n".join(head) + "\n..."
 
 
 from capybase.conflict_model import (
