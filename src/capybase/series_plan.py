@@ -175,6 +175,14 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
             elif len(parts) == 3 and parts[0].startswith("R"):
                 cf.renames[parts[1]] = parts[2]
                 cf.files.append(parts[2])
+            elif len(parts) == 2 and parts[0] == "T":
+                # RR20-20: a typechange (symlink -> regular file, a
+                # submodule flip) IS a content modification of the
+                # path — the old else dumped the WHOLE commit's
+                # extraction to UNKNOWN, and every dependency edge
+                # touching the commit degraded to kind=UNKNOWN (the
+                # conservative no-reorder bucket) for one honest row.
+                cf.files.append(parts[1])
             else:
                 cf.extraction = UNKNOWN
         # symbol diffs per changed file
@@ -243,6 +251,16 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
             for old in earlier.renames:
                 if old in later.files:
                     ev.append(f"rename-old:{old}")
+            # RR20-19: the MIRROR direction — LATER renamed a path
+            # EARLIER touched. The old code checked only
+            # earlier.renames, so (modify P; rename P->Q) shared no
+            # file (Q != P) and no rename of the earlier commit
+            # existed: the edit that MOTIVATED the rename read as
+            # NO_KNOWN_DEPENDENCY, and reordering split them into a
+            # guaranteed conflict.
+            for old, new in later.renames.items():
+                if old in earlier.files:
+                    ev.append(f"rename-pre:{old}->{new}")
             # ...or MENTIONS the NEW name in its diff content (the
             # import/use of the renamed module — C5's `from a2 import`)
             for old, new_name in earlier.renames.items():
