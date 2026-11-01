@@ -284,3 +284,18 @@ def test_probe_embeddings_falls_back_to_completion_model_when_no_alias(monkeypat
     result = probe_embeddings(cfg, embeddings_model="")
     assert result.ok is True
     assert seen_models == ["singlemodel"], seen_models
+
+
+def test_rr19_18_empty_batch_is_not_a_request():
+    """RR19-18 (fails pre-fix): embed([]) dispatched {"input": []} to the
+    server — the OpenAI schema rejects it (HTTP 400, 'array cannot be
+    empty'), so every filtered-to-nothing query list paid a guaranteed
+    failing network roundtrip (probe pre-fix against an unroutable host:
+    RuntimeError from the URLError path). Zero inputs are zero vectors —
+    no request at all."""
+    from capybase.config import ModelConfig
+    from capybase.memory.embeddings import OpenAIEmbeddingsClient
+
+    cfg = ModelConfig(model="emb", base_url="http://127.0.0.1:1")
+    client = OpenAIEmbeddingsClient(cfg, timeout=0.2)
+    assert client.embed([]) == []

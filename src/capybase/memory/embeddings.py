@@ -59,6 +59,11 @@ class OpenAIEmbeddingsClient:
 
     def embed(self, texts: str | list[str]) -> list[list[float]]:
         inputs = [texts] if isinstance(texts, str) else list(texts)
+        if not inputs:
+            # An empty batch is not a request: the OpenAI schema rejects
+            # "input": [] with HTTP 400, and a filtered-to-nothing query
+            # list is a routine state (below every length threshold).
+            return []
         body = json.dumps({"model": self.config.model, "input": inputs}).encode("utf-8")
         req = urllib.request.Request(
             _embeddings_url(self.config.base_url),
