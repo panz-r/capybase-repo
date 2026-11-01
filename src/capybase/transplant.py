@@ -210,6 +210,38 @@ def _scan_line(line: str, depth: int, in_triple, in_block: bool,
                 in_block = True
                 k += 2
                 continue
+        if language == "rust" and ch in "rR" and k + 1 < n \
+                and line[k + 1] in "\"#":
+            # RR20-44: a Rust RAW string opens here — r"..." or
+            # r#"..."# with any number of hashes. The terminator is
+            # a quote followed by the SAME hash count; backslashes
+            # are NOT escapes inside. Scanning it as a normal string
+            # closed at the first inner quote and the remainder
+            # ('": "ok", "count": 1}'#);) scanned as live code —
+            # braces corrupted depth and ';' fired the terminator
+            # early, misplacing assertion boundaries.
+            j = k + 1
+            hashes = 0
+            while j < n and line[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and line[j] == "\"":
+                # find quote + exactly `hashes` hashes
+                m = j + 1
+                while m < n:
+                    if line[m] == "\"":
+                        h = 0
+                        while m + h + 1 < n \
+                                and line[m + h + 1] == "#" \
+                                and h < hashes:
+                            h += 1
+                        if h == hashes:
+                            k = m + 1 + hashes
+                            break
+                    m += 1
+                else:
+                    k = n    # unterminated raw string: rest is string
+                continue
         if ch in "\"'":
             if language == "rust" and ch == "'":
                 # RR15-33: a Rust lifetime or loop label ('static,

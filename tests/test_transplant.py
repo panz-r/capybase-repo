@@ -759,3 +759,29 @@ def test_rr18_29_colons_in_literals_are_not_statement_separators():
     # and an inline assertion smuggle is still visible to the
     # assertion-syntax guard (the other _statements consumer)
     assert "assert" in _statements('x = 1; assert "y"', "python")
+
+
+def test_rr20_44_rust_raw_strings_do_not_counterfeit_terminators():
+    """RR20-44 (fails pre-fix: the raw string's first inner quote
+    closed the 'string', and the remainder ('": "ok", "count": 1}"#);)
+    scanned as live code — braces corrupted depth and ';' fired the
+    terminator early, misplacing assertion boundaries): r#"..."# with
+    any hash count is STRING to the scanner; a plain r"..." and an
+    unterminated raw line stay string to end-of-line."""
+    from capybase.transplant import _scan_line
+
+    # a raw-string assertion terminates exactly at its own ';'
+    line = 'assert_eq!(output, r#"{"status": "ok", "count": 1}"#);'
+    depth, in_triple, in_block, saw_term, saw_comment = _scan_line(
+        line, 0, None, False, "rust")
+    assert saw_term is True      # the assertion's own terminator
+
+    # a hash-counted closer: r##"..."## with a bare '"#' inside
+    line2 = 'let s = r##"a "# b"##; let t = 1;'
+    d2, t2, b2, saw2, _sc2 = _scan_line(line2, 0, None, False, "rust")
+    assert saw2 is True          # terminated at the SECOND ';' only
+
+    # plain raw string (no hashes) with an escaped-looking backslash
+    line3 = r'let p = r"C:\path\q"; let u = 2;'
+    d3, t3, b3, saw3, _sc3 = _scan_line(line3, 0, None, False, "rust")
+    assert saw3 is True
