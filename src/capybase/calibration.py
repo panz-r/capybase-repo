@@ -277,8 +277,15 @@ class ConformalRiskModel:
         # model thinks it will fail = atypical/nonconforming.
         candidate_score = proba_fail  # = 1 - P(success)
         if not self.calibration_scores:
-            # No calibration data: fall back to the raw failure probability.
-            return proba_fail
+            # No calibration data: the RAW logistic success probability on
+            # the p-value scale (RR19-49: the old fallback returned
+            # proba_fail ITSELF — a HIGH value for the most atypical
+            # candidate, but this function's contract (the docstring and
+            # should_escalate's < alpha check) reads HIGH as 'conforms to
+            # the successful majority → accept': an uncalibrated model
+            # accepted its worst candidates and escalated its best —
+            # the scale, not the calibration, was inverted).
+            return 1.0 - proba_fail
         n = len(self.calibration_scores)
         # p-value = share of calibration points MORE atypical than this
         # candidate (strictly-greater nonconformity). Add the standard

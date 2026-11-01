@@ -440,3 +440,28 @@ def test_review_bundle_without_alternates(tmp_path):
     content = bundle.read_text(encoding="utf-8")
     assert "alternate candidates" not in content
     assert "return 0" in content
+
+
+def test_rr19_49_uncalibrated_fallback_keeps_the_pvalue_scale():
+    """RR19-49 (fails pre-fix — CRITICAL): the empty-calibration fallback
+    returned proba_fail ITSELF from a function whose contract is a
+    conformal p-value (LOW = atypical = escalate): the WORST candidate
+    (proba_fail 0.99) read as maximally conforming (0.99 >= alpha →
+    ACCEPT) and the SAFEST (0.01) as an outlier (< alpha → ESCALATE) —
+    an uncalibrated model systematically passed broken merges and
+    escalated clean ones. The fallback now maps onto the p-value scale
+    (1 - proba_fail): monotone in the right direction, conservative
+    where the raw model is unsure (0.5 stays 0.5)."""
+    from capybase.calibration import ConformalRiskModel, _FEATURE_KEYS
+
+    idx_nh = _FEATURE_KEYS.index("model_needs_human")
+    coeffs = [0.0] * len(_FEATURE_KEYS)
+    coeffs[idx_nh] = 10.0
+    m = ConformalRiskModel(
+        coefficients=coeffs, intercept=-3.0, alpha=0.1,
+        calibration_scores=[])  # the uncalibrated deployment
+    p_safe = m.predict_proba({})
+    p_risky = m.predict_proba({"model_needs_human": True})
+    assert p_safe > p_risky, (p_safe, p_risky)
+    assert not m.should_escalate({})
+    assert m.should_escalate({"model_needs_human": True})
