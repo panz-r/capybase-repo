@@ -287,3 +287,75 @@ def test_rr18_21_body_only_edits_keep_the_file_in_the_intent():
     # added/removed; the changed names ride the render)
     block = f.render()
     assert "- handle_request: changed" in block
+
+
+def test_rr20_01_empty_patch_early_exit_returns_the_full_arity():
+    """RR20-01 (fails pre-fix with ValueError): the empty-patch early
+    exit returned a 2-tuple while the happy path (and the caller's
+    unpack) carry 3 — any route handing the seam b"" crashed at the
+    unpack. The exit now returns the signature's full shape."""
+    from capybase.branch_intent import _parse_file_patch
+    added, removed, contexts = _parse_file_patch(b"")
+    assert added == set() and removed == set() and contexts == set()
+
+
+def test_rr20_02_ephemeral_symbols_are_net_zero_not_phantom_removals():
+    """RR20-02 (fails pre-fix): a symbol ADDED in one branch commit and
+    DELETED in a later one never existed in the upstream base — its
+    net delta against base is ZERO. The old accumulator filed it under
+    'removed', and the renderer's precedence rendered 'removed:
+    dump_state' — the prompt claiming the branch deleted an upstream
+    function that never existed (the hallucination vector). It now
+    cancels out of both sets and renders 'changed'."""
+    c1 = _commit("c1", "add wrapper", ["m.py"], 1)
+    c3 = _commit("c3", "inline wrapper", ["m.py"], 3)
+    plan = _plan([c1, c3])
+    patches = {
+        "c1": _patch("m.py", added=["dump_state"]),
+        "c3": _patch("m.py", removed=["dump_state"]),
+    }
+    intent = build_branch_intent(plan, patches)
+    f = intent.files[0]
+    assert "dump_state" not in f.removed        # pre-fix: removed
+    assert "dump_state" not in f.added
+    assert "- dump_state: changed" in f.render()
+
+
+def test_rr20_02_mirror_removed_then_restored_is_net_zero():
+    """RR20-02's mirror leg (the report's blueprint missed it; the
+    symmetric law): a BASE symbol removed in one branch commit and
+    restored in a later one still exists at the tip — net zero. The
+    old accumulator filed it under 'added' (the prompt claiming the
+    branch introduced a symbol base already had)."""
+    c1 = _commit("c1", "temporarily drop", ["m.py"], 1)
+    c2 = _commit("c2", "restore", ["m.py"], 2)
+    plan = _plan([c1, c2])
+    patches = {
+        "c1": _patch("m.py", removed=["calc_totals"]),
+        "c2": _patch("m.py", added=["calc_totals"]),
+    }
+    intent = build_branch_intent(plan, patches)
+    f = intent.files[0]
+    assert "calc_totals" not in f.added         # pre-fix: added
+    assert "calc_totals" not in f.removed
+    assert "- calc_totals: changed" in f.render()
+
+
+def test_rr20_02_three_commit_interleave_resolves_to_tip():
+    """add(c1) -> remove(c2) -> add(c3): the tip HAS the symbol and
+    base does NOT — the honest net is 'added' (the interleave the
+    cancel-and-continue law must still resolve correctly)."""
+    c1 = _commit("c1", "a", ["m.py"], 1)
+    c2 = _commit("c2", "b", ["m.py"], 2)
+    c3 = _commit("c3", "c", ["m.py"], 3)
+    plan = _plan([c1, c2, c3])
+    patches = {
+        "c1": _patch("m.py", added=["fresh"]),
+        "c2": _patch("m.py", removed=["fresh"]),
+        "c3": _patch("m.py", added=["fresh"]),
+    }
+    intent = build_branch_intent(plan, patches)
+    f = intent.files[0]
+    assert "fresh" in f.added
+    assert "fresh" not in f.removed
+    assert "- fresh: added" in f.render()

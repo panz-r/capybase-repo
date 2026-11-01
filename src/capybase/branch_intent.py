@@ -118,10 +118,18 @@ class BranchIntent:
         return "\n".join(lines)
 
 
-def _parse_file_patch(patch: bytes) -> tuple[set[str], set[str]]:
-    """Return (added_def_names, removed_def_names) from a single file's patch."""
+def _parse_file_patch(patch: bytes) -> tuple[set[str], set[str], set[str]]:
+    """Return (added_def_names, removed_def_names, hunk_contexts) from a
+    single file's patch."""
+    # RR20-01: the arity must match the happy path's 3-tuple on EVERY
+    # exit — the old 2-tuple early return crashed the caller's unpack
+    # (through the advisory except it would have zeroed the WHOLE
+    # BranchIntent). Today unreachable via _split_patch_by_file (its
+    # own empty-patch guard never yields), but the function is a
+    # module-level seam: any route handing it b"" must get the same
+    # shape the signature promises.
     if not patch:
-        return set(), set()
+        return set(), set(), set()
     text = patch.decode("utf-8", errors="replace")
     added: set[str] = set()
     removed: set[str] = set()
@@ -189,20 +197,25 @@ def build_branch_intent(
                 modified = added & removed
                 net_added = added - modified
                 net_removed = removed - modified
-                # Net add/remove across the branch: a name added in some commit
-                # and removed in a later one cancels. We track the LAST seen
-                # state per name (the tip's view).
+                # RR20-02: NET against the BASE, with the tip's view
+                # resolving interleavings — a name added earlier and
+                # removed now (or removed earlier and restored now)
+                # neither vanishes from nor enters the base's view:
+                # net zero, so it cancels out of BOTH sets and the
+                # renderer's 'changed' tag names it honestly. The old
+                # code filed add-then-remove as 'removed' — a symbol
+                # the base NEVER had, claimed in the prompt as a base
+                # deletion — and the mirror leg filed
+                # remove-then-restore as 'added'.
                 for name in net_added:
                     if name in bucket["removed"]:
-                        bucket["removed"].discard(name)  # re-added later
+                        bucket["removed"].discard(name)  # restored: net zero
+                        continue
                     bucket["added"].add(name)
                 for name in net_removed:
                     if name in bucket["added"]:
-                        # Removed after being added earlier in the branch → net
-                        # change, not a clean add. Drop from added, keep in both
-                        # sets so render shows 'removed' (last state wins).
-                        pass
-                    bucket["added"].discard(name)
+                        bucket["added"].discard(name)   # ephemeral: net zero
+                        continue
                     bucket["removed"].add(name)
         # Freeze into FileIntent, sort by total symbol-change count desc.
         file_intents: list[FileIntent] = []
