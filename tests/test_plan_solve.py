@@ -298,3 +298,53 @@ def test_rr18_27_review_pub_space_crate_form():
     assert _DEFINE_RE.match("pub (crate) struct S {").group(1) == "S"
     assert _DEFINE_RE.match("pub(crate) fn helper():").group(1) \
         == "helper"   # canonical form unchanged
+
+
+def test_rr21_47_c_definitions_and_masked_stale_use():
+    """RR21-47 (fails pre-fix, both legs): (1) C/C++ functions lead
+    with TYPE/storage tokens, no definition keyword — _DEFINE_RE
+    never matched them, PlanCandidate.defines was EMPTY for C/C++,
+    and duplicate-definition constraints never fired there; (2) the
+    stale-use word scan read RAW content — a comment MENTIONING the
+    retired symbol ('// Replaced legacy_api with modern_api')
+    triggered transformation_compatibility and pruned valid pairs,
+    up to whole-plan false infeasibility when every candidate
+    carried explanatory comments."""
+    from capybase.plan_solve import _DEFINE_RE, PlanCandidate, _violates_pair
+    from capybase.replay_plan import ReplayOperation
+    # leg 1: C/C++ definition heads extract names
+    assert (_DEFINE_RE.match("int get_count(void) {").group(1)
+            or _DEFINE_RE.match("int get_count(void) {").group(2)) == \
+        "get_count"
+    assert _DEFINE_RE.match(
+        "static void handle_request() {").group(2) == "handle_request"
+    assert _DEFINE_RE.match(
+        "const uint8_t *compute_crc(const uint8_t *d, size_t n) {"
+    ).group(2) == "compute_crc"
+    op = ReplayOperation(
+        obligation_id="o1", file="a.c", span=(1, 2),
+        content=("int get_count(void) {", "    return 0;", "}"),
+        via="direct")
+    cand = PlanCandidate.from_operation(op)
+    assert "get_count" in cand.defines
+    # leg 2: a comment mentioning the retired symbol no longer
+    # counts as a stale USE
+    op_a = ReplayOperation(
+        obligation_id="oa", file="a.c", span=(1, 2),
+        content=("new_api();",), via="transform:old_api->new_api")
+    op_b = ReplayOperation(
+        obligation_id="ob", file="b.c", span=(1, 2),
+        content=("// Replaced old_api with new_api for thread safety",
+                 "new_api.run();"),
+        via="direct")
+    a = PlanCandidate.from_operation(
+        op_a, symbol_universe=("old_api", "new_api"))
+    b = PlanCandidate.from_operation(op_b)
+    assert _violates_pair("A", a, None, "B", b, None) is None
+    # control: a REAL stale code use still violates
+    op_b2 = ReplayOperation(
+        obligation_id="ob2", file="b.c", span=(1, 2),
+        content=("old_api.run();",), via="direct")
+    b2 = PlanCandidate.from_operation(op_b2)
+    v = _violates_pair("A", a, None, "B", b2, None)
+    assert v is not None and "still uses old_api" in v

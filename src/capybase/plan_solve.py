@@ -44,6 +44,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from capybase.brace_utils import _mask_strings_and_comments
 from capybase.replay_plan import (
     ReplayObligationState,
     ReplayOperation,
@@ -54,7 +55,16 @@ from capybase.replay_plan import (
 # combination, and Go func / Rust enum / trait are definitions too.
 _DEFINE_RE = re.compile(
     r"^\s*(?:pub(?:\s*\([^)]+\))?\s+|export(?:\s+default)?\s+|async\s+)*"
-    r"(?:def|fn|func|function|class|struct|enum|trait)\s+([A-Za-z_]\w*)")
+    r"(?:def|fn|func|function|class|struct|enum|trait)\s+([A-Za-z_]\w*)"
+    # RR21-47 leg 1: C/C++ function definitions lead with TYPE and
+    # storage tokens, no definition keyword — 'int compute_crc(...) {'
+    # never matched, PlanCandidate.defines was EMPTY for C/C++, and
+    # duplicate-definition / decl-def constraints never fired there.
+    r"|^\s*(?:(?:static|inline|extern|virtual|const|constexpr|unsigned|"
+    r"signed|void|int|char|long|short|float|double|bool|size_t|"
+    r"uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|"
+    r"int64_t)\s+)+"
+    r"[*&]*\s*([A-Za-z_]\w*)\s*\(")
 
 
 @dataclass(frozen=True)
@@ -90,7 +100,7 @@ class PlanCandidate:
             s for s in symbol_universe
             if re.search(rf"\b{re.escape(s)}\b", content)))
         defines = tuple(sorted({
-            m.group(1) for line in op.content
+            (m.group(1) or m.group(2)) for line in op.content
             if (m := _DEFINE_RE.match(line))}))
         return cls(state=ReplayObligationState.TRANSFORMED
                    if transforms
@@ -162,15 +172,26 @@ def _violates_pair(a_oid: str, a: PlanCandidate, a_span,
                 continue
             other = b if c is a else a
             other_map = b_map if c is a else a_map
-            if old in other_map and c.operation is not None and \
-                    re.search(rf"\b{re.escape(old)}\b",
-                              "\n".join(c.operation.content)):
-                who = a_oid if c is a else b_oid
-                transformer = b_oid if c is a else a_oid
-                return f"transformation_compatibility: {who} " \
-                       f"still uses {old} while {transformer} " \
-                       f"transforms it — the plan would " \
-                       f"re-introduce the stale call"
+            # RR21-47 leg 2: the stale-use scan reads MASKED content —
+            # a comment MENTIONING the retired symbol ('// Replaced
+            # legacy_api with modern_api') matched the raw scan and
+            # pruned valid candidate pairs as "still uses old while
+            # transforming it". A use is a CODE use; comment/string
+            # mentions never re-introduce a stale call. The solver is
+            # language-less, so BOTH comment families mask (two
+            # passes: C-family // and /* */, then the # default —
+            # string masking is idempotent across passes).
+            if old in other_map and c.operation is not None:
+                _code = _mask_strings_and_comments(
+                    "\n".join(c.operation.content), "c")
+                _code = _mask_strings_and_comments(_code, None)
+                if re.search(rf"\b{re.escape(old)}\b", _code):
+                    who = a_oid if c is a else b_oid
+                    transformer = b_oid if c is a else a_oid
+                    return f"transformation_compatibility: {who} " \
+                           f"still uses {old} while {transformer} " \
+                           f"transforms it — the plan would " \
+                           f"re-introduce the stale call"
     # RR16-41: one definition per symbol PER FILE — defines carries
     # bare names (no path), so the unscoped intersection read 'def
     # validate():' in src/foo/config.py and the same name in
