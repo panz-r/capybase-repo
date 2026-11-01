@@ -126,3 +126,65 @@ def test_rr18_45_stale_no_proc_lock_reads_dead(tmp_path):
     del rec["created_at"]
     lock_path(tmp_path).write_text(json.dumps(rec))
     assert live_lock(tmp_path) is not None
+
+
+def test_rr20_11_acquisition_is_atomic_under_the_race(tmp_path):
+    """RR20-11 (fails pre-fix: the second entrant CLOBBERS — no
+    raise, both 'hold' the exclusive guard): the check-then-write
+    window between live_lock() and write_lock() let two simultaneous
+    entrants both pass. The interleaving is simulated faithfully:
+    the pre-check sees nothing, but by acquisition time a live lock
+    exists (the other process won). os.link create-or-fail refuses;
+    __enter__ raises the standard refusal. The blueprint's re-check
+    was rejected — a check-then-write is still a check-then-write."""
+    from capybase.runlock import _acquire_lock_file, live_lock, \
+        run_lock_guard, write_lock
+
+    repo = tmp_path / "race"
+    repo.mkdir()
+    write_lock(repo)                 # the OTHER process's live lock
+    assert live_lock(repo) is not None
+
+    real_live = live_lock
+    calls = {"n": 0}
+
+    def _racy_live(r):
+        calls["n"] += 1
+        if calls["n"] == 1:          # __enter__'s pre-check: too early
+            return None
+        return real_live(r)          # acquire-time: the winner exists
+    import capybase.runlock as mod
+    orig = mod.live_lock
+    mod.live_lock = _racy_live
+    try:
+        guard = run_lock_guard(repo)
+        try:
+            guard.__enter__()
+            raise AssertionError("the race must refuse, not clobber")
+        except RuntimeError as exc:
+            assert "another capybase run is live" in str(exc)
+    finally:
+        mod.live_lock = orig
+    # the direct primitive refuses too (the loser's view)
+    assert _acquire_lock_file(repo) is False
+
+
+def test_rr20_11_stale_lock_is_evicted_and_taken(tmp_path):
+    """The stale-recovery contract survives the atomic acquire: a
+    lock naming a DEAD process must not block the next run — evicted
+    and taken in one pass."""
+    import json
+    import os
+    from capybase.runlock import _acquire_lock_file, lock_path, \
+        run_lock_guard
+    repo = tmp_path / "stale"
+    repo.mkdir()
+    p = lock_path(repo)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"pid": 999999999, "start_time": "?",
+                             "created_at": 0, "repo": str(repo)}),
+                 encoding="utf-8")
+    with run_lock_guard(repo):
+        data = json.loads(p.read_text(encoding="utf-8"))
+        assert data["pid"] == os.getpid()   # OUR lock replaced the stale
+    assert not p.exists()                    # outermost exit cleared

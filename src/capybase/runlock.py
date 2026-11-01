@@ -142,6 +142,55 @@ def live_lock(repo: str | Path) -> dict | None:
 _HELD: dict[str, int] = {}
 
 
+def _acquire_lock_file(repo: str | Path) -> bool:
+    """Atomically create-or-fail the lock file (RR20-11).
+
+    The old check-then-write (``live_lock`` then ``write_lock``'s
+    unconditional rename) left a TOCTOU window: two simultaneous
+    entrants both saw no live lock and the second ``replace()``
+    clobbered the first — both held the "exclusive" guard. Here the
+    fully-written tmp is ``os.link``\\ ed into place; link fails with
+    FileExistsError when anyone got there first. A lock that DOES
+    exist but names a dead process is the stale case ``write_lock``
+    documents — evicted (unlinked) and retried once. Losers re-read
+    ``live_lock`` so a just-created LIVE winner still refuses.
+    Best-effort parity with ``write_lock`` on OSError.
+    """
+    p = lock_path(repo)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        data = json.dumps({
+            "pid": os.getpid(),
+            "start_time": _start_time(os.getpid()),
+            "created_at": time.time(),
+            "repo": str(Path(repo).resolve()),
+        })
+        tmp = p.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
+        try:
+            tmp.write_text(data, encoding="utf-8")
+            for _ in range(2):
+                try:
+                    os.link(tmp, p)
+                    return True
+                except FileExistsError:
+                    if live_lock(repo) is not None:
+                        return False  # a live run won the race
+                    try:
+                        p.unlink()    # stale — evict, retry once
+                    except OSError:
+                        return False
+            return False
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    except OSError:
+        # the best-effort contract: a lock directory that cannot
+        # exist cannot exclude anyone — proceed (write_lock parity).
+        return True
+
+
 class run_lock_guard:
     """Context manager: hold the run lock for ``repo`` across a run.
 
@@ -179,7 +228,22 @@ class run_lock_guard:
                 f"(pid {live.get('pid')}, started {live.get('start_time', '?')}). "
                 f"Refusing to start. Delete {lock_path(self.repo)} only if "
                 f"that process is really gone.")
-        write_lock(self.repo)
+        # RR20-11: atomic create-or-fail — the pre-check above is
+        # only the fast refusal path; the ACQUISITION is exclusive by
+        # construction (os.link), so a simultaneous entrant that also
+        # saw no live lock cannot clobber the winner's beacon. A loss
+        # to a live run raises the same refusal as the fast path.
+        if not _acquire_lock_file(self.repo):
+            winner = live_lock(self.repo)
+            if _HELD.get(key):
+                _HELD[key] += 1
+                return self
+            raise RuntimeError(
+                f"another capybase run is live on this repo "
+                f"(pid {(winner or {}).get('pid')}, started "
+                f"{(winner or {}).get('start_time', '?')}). "
+                f"Refusing to start. Delete {lock_path(self.repo)} "
+                f"only if that process is really gone.")
         _HELD[key] = 1
         return self
 
