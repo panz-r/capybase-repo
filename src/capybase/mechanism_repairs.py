@@ -57,18 +57,33 @@ class StorageClassRelocationMechanism:
         mis = find_misplaced_declaration(spliced, failure_text)
         if mis is None:
             return None
+        # RR19-68: the no-repeat guard the constructor's tried_sigs
+        # parameter always implied — a relocation that did not clear
+        # the diagnostic must not re-engage the SAME declaration
+        # forever.
+        decl_sig = mis[1].strip()
+        if decl_sig in self._tried:
+            return None
+        self._tried.add(decl_sig)
         lines = spliced.split("\n")
         decl = lines.pop(mis[0])
         relocated = inject_symbol_declaration(
             "\n".join(lines), decl, ctx.language)
         if relocated is None:
             return None
-        unit = ctx.unit
+        # RR19-68: RepairContext carries path/language/step_index —
+        # not a unit. The unit reference (for the whole-file metadata)
+        # is OPTIONAL: a caller that stashes the unit on the context
+        # gets the model_copy'd whole-file twin; without one the
+        # candidate keys on the context's own path.
+        unit = getattr(ctx, "unit", None)
+        unit_id = getattr(unit, "unit_id", None) or f"{ctx.path}:wf"
         wf_unit = unit.model_copy(
-            update={"marker_span": None, "unit_kind": "whole_file"})
+            update={"marker_span": None, "unit_kind": "whole_file"}) \
+            if hasattr(unit, "model_copy") else None
         candidate = CandidateResolution(
-            candidate_id=f"{unit.unit_id}:stcreloc",
-            unit_id=unit.unit_id,
+            candidate_id=f"{unit_id}:stcreloc",
+            unit_id=unit_id,
             model_name="deterministic",
             resolved_text=relocated,
             prompt_version="deterministic_storage_class_relocation",
