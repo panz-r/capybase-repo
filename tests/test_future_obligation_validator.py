@@ -204,3 +204,119 @@ def test_rr17_12_dropped_keys_counts_absent_keys_not_the_bool():
     )
     f2 = v.verify(ctx2).features
     assert f2["future_obligation_dropped_keys"] == 1
+
+
+def test_rr20_05_multiline_grouped_use_imports_register():
+    """RR20-05 (fails pre-fix: imported == set()): rustfmt's grouped
+    imports span lines — `use crate::service::{\\n A,\\n B,\\n};` —
+    and the per-line regex required the `;` on the OPENING line, so
+    every grouped import in a future commit was invisible to the
+    obligation engine (renames/deletes of those symbols passed
+    validation unconstrained)."""
+    from capybase.future_obligations import _imports_from_added
+    defined = {"AuthenticationBackend", "SessionValidator", "Unused"}
+    added = (
+        "use crate::service::{\n"
+        "    AuthenticationBackend,\n"
+        "    SessionValidator as Validator,\n"
+        "};\n"
+    )
+    got = _imports_from_added(added, defined)
+    assert got == {"AuthenticationBackend", "SessionValidator"}
+
+
+def test_rr20_05_qualified_visibility_use_forms():
+    """RR20-05 leg 2 (fails pre-fix): pub(crate)/pub(super) re-exports
+    refused by the bare-`pub` group — single-line AND multiline."""
+    from capybase.future_obligations import _imports_from_added
+    defined = {"EngineContext", "Helper"}
+    got = _imports_from_added(
+        "pub(crate) use crate::engine::EngineContext;\n", defined)
+    assert got == {"EngineContext"}
+    got2 = _imports_from_added(
+        "pub(super) use crate::engine::{\n    EngineContext,\n};\n",
+        defined)
+    assert got2 == {"EngineContext"}
+
+
+def test_rr20_05_single_line_shapes_unchanged():
+    """Controls: the RR14-08 single-line shapes (plain path, group,
+    pub re-export, alias) behave identically through the joiner."""
+    from capybase.future_obligations import _imports_from_added
+    defined = {"Client", "Alpha", "Beta", "Alias"}
+    assert _imports_from_added("use crate::net::Client;\n", defined) \
+        == {"Client"}
+    assert _imports_from_added("use crate::x::{Alpha, Beta};\n", defined) \
+        == {"Alpha", "Beta"}
+    assert _imports_from_added("pub use crate::x::{Alpha as Alias};\n",
+                               defined) == {"Alpha"}
+    # python's per-line scan is untouched
+    assert _imports_from_added("from net import Client\n", defined) \
+        == {"Client"}
+
+
+def test_rr20_06_required_obligations_survive_the_cap():
+    """RR20-06 (fails pre-fix: required_symbols == set()): the return
+    sliced encounter order, so a config-heavy EARLIER future commit's
+    advisory key_edits saturated the 8-slot budget and the required
+    symbol_survival obligations of a LATER commit were sliced away —
+    obligations_satisfied then saw NO required symbols and a candidate
+    deleting them passed clean. Required first now."""
+    from capybase.future_obligations import extract_future_obligations
+    from capybase.history import ReplayCommit
+
+    c1 = ReplayCommit(oid="cfg", parent_oid="p", subject="tune config",
+                      body_summary="", touched_files=["cfg.toml"],
+                      diffstat={}, patch_id="", index=1)
+    c2 = ReplayCommit(oid="code", parent_oid="cfg", subject="add endpoint",
+                      body_summary="", touched_files=["main.py"],
+                      diffstat={}, patch_id="", index=2)
+    cfg_patch = (
+        "diff --git a/cfg.toml b/cfg.toml\n--- a/cfg.toml\n+++ b/cfg.toml\n"
+        "@@ -1,2 +1,10 @@\n"
+    ).encode() + b"".join(
+        f"+k{i} = v{i}\n".encode() for i in range(9))
+    code_patch = (
+        "diff --git a/main.py b/main.py\n--- a/main.py\n+++ b/main.py\n"
+        "@@ -1,1 +1,2 @@\n+start_health_server()\n"
+    ).encode()
+    resolved = "def start_health_server():\n    pass\n"
+    obls = extract_future_obligations(
+        resolved_text=resolved, future_commits=[c1, c2],
+        patches={"cfg": cfg_patch, "code": code_patch})
+    assert "start_health_server" in obls.required_symbols  # pre-fix: empty
+    # the required obligation rides the prompt block too
+    assert "start_health_server" in obls.render_block()
+    # advisory keys fill the REMAINING slots (9 keys, cap 8, one required)
+    assert len(obls.obligations) == 8
+    assert obls.obligations[0].required is True
+
+
+def test_rr20_06_subcap_mix_orders_required_first():
+    """The new ordering law: under the cap (no displacement), required
+    obligations list BEFORE advisory ones — the prompt leads with the
+    compile-breaking constraints."""
+    from capybase.future_obligations import extract_future_obligations
+    from capybase.history import ReplayCommit
+
+    c1 = ReplayCommit(oid="cfg", parent_oid="p", subject="cfg",
+                      body_summary="", touched_files=["cfg.toml"],
+                      diffstat={}, patch_id="", index=1)
+    c2 = ReplayCommit(oid="code", parent_oid="cfg", subject="code",
+                      body_summary="", touched_files=["main.py"],
+                      diffstat={}, patch_id="", index=2)
+    cfg_patch = (
+        "diff --git a/cfg.toml b/cfg.toml\n--- a/cfg.toml\n+++ b/cfg.toml\n"
+        "@@ -1,1 +1,2 @@\n+timeout = 30\n"
+    ).encode()
+    code_patch = (
+        "diff --git a/main.py b/main.py\n--- a/main.py\n+++ b/main.py\n"
+        "@@ -1,1 +1,2 @@\n+close_pool()\n"
+    ).encode()
+    obls = extract_future_obligations(
+        resolved_text="def close_pool():\n    pass\n",
+        future_commits=[c1, c2],
+        patches={"cfg": cfg_patch, "code": code_patch})
+    assert len(obls.obligations) == 2
+    assert obls.obligations[0].kind == "symbol_survival"
+    assert obls.obligations[1].kind == "key_edit"

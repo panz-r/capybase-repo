@@ -130,8 +130,14 @@ _DEF_RE = re.compile(
 _PY_IMPORT_RE = re.compile(
     r"^\s*from\s+\S+\s+import\s+(.+)|^\s*import\s+([A-Za-z_][\w.]*(?:\s+as\s+(\w+))?)"
 )
-# RR14-08: pub use re-exports are imports of the symbol too
-_RS_USE_RE = re.compile(r"^\s*(?:pub\s+)?use\s+(.+?);")
+# RR14-08: pub use re-exports are imports of the symbol too.
+# RR20-05: visibility may be QUALIFIED (pub(crate)/pub(super)/pub(in
+# path)) — the old bare-`pub` group refused every qualified form.
+_RS_USE_RE = re.compile(
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?use\s+(.+?);")
+#: RR20-05: a use statement may START on its own line — rustfmt's
+#: grouped imports span lines (`use p::{\n    A,\n    B,\n};`).
+_RS_USE_START_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?use\s")
 
 
 def _defined_symbols(resolved_text: str) -> set[str]:
@@ -211,6 +217,32 @@ def _references_in_added(added: str, defined: set[str]) -> set[str]:
     return candidates & found
 
 
+def _rs_use_statements(text: str):
+    """Yield complete Rust ``use`` statements from added diff text.
+
+    RR20-05: rustfmt's grouped imports SPAN lines — the statement
+    opens a brace on the `use` line and closes it lines later, so the
+    old per-line match (requiring the `;` on the opening line) saw
+    none of them. Statements are accumulated until their braces
+    balance and a `;` lands, then joined onto one line for the
+    single-statement regex. An unterminated tail is dropped (rustfmt
+    never emits one)."""
+    buf = ""
+    depth = 0
+    for line in text.split("\n"):
+        if not buf:
+            if not _RS_USE_START_RE.match(line):
+                continue
+            buf = line
+        else:
+            buf = buf + " " + line.strip()
+        depth += line.count("{") - line.count("}")
+        if depth <= 0 and ";" in line:
+            yield buf
+            buf = ""
+            depth = 0
+
+
 def _imports_from_added(added: str, defined: set[str]) -> set[str]:
     """Names from ``defined`` that a future commit IMPORTS."""
     if not defined or not added:
@@ -225,7 +257,10 @@ def _imports_from_added(added: str, defined: set[str]) -> set[str]:
                 n = n.strip().split(".")[-1]
                 if n and n in defined:
                     imported.add(n)
-        rsm = _RS_USE_RE.match(line)
+    # RR20-05: Rust statements join across lines (grouped imports)
+    # before matching; python's per-line scan is complete above.
+    for stmt in _rs_use_statements(added):
+        rsm = _RS_USE_RE.match(stmt)
         if rsm:
             # RR14-08: the three idiomatic shapes the old tail-only
             # grab refused — group imports (`p::{A, B}`, the tail was
@@ -346,7 +381,20 @@ def extract_future_obligations(
                     kind="key_edit", key=key_name,
                     commit_subject=subject, required=False,
                 ))
-    return FutureObligations(obligations=obligations[:_MAX_OBLIGATIONS])
+    # RR20-06: priority-ordered allocation — a required constraint
+    # (symbol_survival / import: a later commit FAILS TO COMPILE
+    # without it) must never be displaced by advisory key edits
+    # under the _MAX_OBLIGATIONS cap. The old linear slice took
+    # encounter order, so a config-heavy earlier commit saturated
+    # the budget and the required obligations of later commits were
+    # sliced away — obligations_satisfied saw NO required symbols
+    # and a candidate deleting them passed clean (the next replayed
+    # commit then failed with the import the engine never demanded).
+    # Required first (encounter order stable within each class).
+    _req = [o for o in obligations if o.required]
+    _adv = [o for o in obligations if not o.required]
+    return FutureObligations(
+        obligations=(_req + _adv)[:_MAX_OBLIGATIONS])
 
 
 def obligations_satisfied(
