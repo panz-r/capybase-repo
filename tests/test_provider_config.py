@@ -291,3 +291,48 @@ def test_rr21_23_systemone_credential_provenance_recorded(
         assert "acme" in src[key]
     assert cfg.systemone.api_key == "sk-x"
     assert cfg.systemone.api_key_env == "CORP_AI_KEY"
+
+
+def test_rr21_28_shell_exports_the_env_mappings_not_empty_keys(
+        tmp_path, real_profile_loader):
+    """RR21-28 (fails pre-fix; the report's auth-failure cascade
+    CALIBRATED obs-false — _pick skips empty env values, so an
+    exported CAPYBASE_API_KEY='' never overrides anything at
+    resolve time): the real defects were the doctrine violation —
+    --shell unconditionally exported CAPYBASE_API_KEY (empty string
+    when the env mapping was unpopulated, against the module's own
+    'exporting empty strings would look like a configured-but-broken
+    override' law) — and the MISSING env mappings: api_key_env /
+    systemone_api_key_env (the subshell's instructions for WHICH
+    var to populate) never rode the output at all."""
+    import io
+    import contextlib
+    from types import SimpleNamespace as NS
+    from capybase.cli import _run_provider
+    import capybase.provider_config as pc
+    _write_profile(tmp_path, "e2b")
+    _write_provider(tmp_path, "fast", llm={
+        "base_url": "https://api.gateway/v1", "model": "fast-model",
+        "api_key_env": "FAST_GATEWAY_TOKEN"},
+        systemone={"base_url": "http://d:8080/v1", "model": "dm",
+                   "api_key_env": "SYSTEMONE_TOKEN"})
+    old_dir = pc.providers_dir
+    pc.providers_dir = lambda config_dir=None: tmp_path / "providers"
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = _run_provider(
+                NS(provider_cmd="show", name="fast", shell=True))
+    finally:
+        pc.providers_dir = old_dir
+    assert rc == 0
+    out = buf.getvalue()
+    assert "export CAPYBASE_API_KEY_ENV='FAST_GATEWAY_TOKEN'" in out \
+        or "export CAPYBASE_API_KEY_ENV=FAST_GATEWAY_TOKEN" in out
+    assert "CAPYBASE_SYSTEMONE_API_KEY_ENV=SYSTEMONE_TOKEN" in out
+    # never an empty-string key export (the doctrine law)
+    assert "CAPYBASE_SYSTEMONE_API_KEY=''" not in out
+    assert "CAPYBASE_API_KEY=''" not in out
+    # the populated key still exports (sk-local placeholder or real)
+    assert any(l.startswith("export CAPYBASE_API_KEY=")
+               and not l.endswith("=''") for l in out.splitlines())
