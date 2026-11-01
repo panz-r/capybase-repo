@@ -183,9 +183,16 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             continue
         if line.startswith("new file mode "):
             group["created"] = True
+            # RR22-26: a ZERO-BYTE creation emits no ---/+++ lines at
+            # all, so the header-derived old_path stayed populated and
+            # the ChangeGroup invariant (old_path is None on creation)
+            # broke — downstream read preimages for a file that never
+            # existed in the old tree.
+            group["old_path"] = None
             continue
         if line.startswith("deleted file mode "):
             group["deleted"] = True
+            group["new_path"] = None   # RR22-26: the symmetric leg
             continue
         # RR16-25: "new mode " joins the skip tuple — a chmod +x
         # commit's 'new mode 100755' fell through every check to the
