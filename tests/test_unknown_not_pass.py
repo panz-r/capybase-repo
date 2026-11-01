@@ -304,3 +304,23 @@ def test_safety_class_handles_pipeline_stage_suffixes():
         "plain_llm+intent_coverage") is None
     assert safety_class_for(
         "deterministic_docs_union+prefix_dedup") == SafetyClass.POLICY
+
+
+def test_rr19_74_empty_evidence_names_the_state_not_a_phantom():
+    """RR19-74 (fails pre-fix): with zero accepted units the tier-C and
+    tier-A checks fell through to the model-assisted else-branch, whose
+    empty join rendered the PHANTOM audit reason 'model-assisted
+    unit(s): ; no test-gate evidence (...)' — the audit asserting
+    model-assisted resolution occurred when no unit was ever accepted
+    (the exact lie s27-72's empty-list fix was written against). The
+    honest early return names the actual state."""
+    from capybase.acceptance import decide
+    d = decide([], tests_passed=None)
+    assert (d.tier, d.decision) == ("B", "PROPOSE_FOR_REVIEW")
+    assert d.reasons == ["no accepted candidate units to evaluate"], d.reasons
+    # fully-superseded outcomes are the same empty-evidence state
+    class _Sup:
+        accepted = object()
+        superseded = True
+    d2 = decide([_Sup()], tests_passed=False)
+    assert d2.reasons == ["no accepted candidate units to evaluate"]

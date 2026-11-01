@@ -131,6 +131,16 @@ def decide(
     evidence = [_unit_evidence(o) for o in outcomes
                 if getattr(o, "accepted", None) is not None
                 and not getattr(o, "superseded", False)]
+    # RR19-74, s27-72's own concern: an EMPTY evidence
+    # list used to fall through to the model-assisted else-branch and
+    # render the phantom reason 'model-assisted unit(s): ; ...' — the
+    # audit asserting model-assisted resolution occurred when no unit
+    # was ever accepted. The honest early return names the actual
+    # state.
+    if not evidence:
+        return PolicyDecision(
+            "B", PROPOSE_FOR_REVIEW,
+            ["no accepted candidate units to evaluate"])
     reasons: list[str] = []
 
     # Tier C first: verifier disagreement on an ACCEPTED candidate is a
