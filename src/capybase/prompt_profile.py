@@ -288,12 +288,19 @@ class PromptProfile:
         }
 
     @classmethod
-    def from_dict(cls, d: dict | None) -> "PromptProfile":
+    def from_dict(cls, d: dict) -> "PromptProfile":
         """Build a profile from a dict. STRICT (user directive 2026-09-02):
         an invalid axis value RAISES ValueError naming the axis — never a
         silent fallback to default. A missing key uses the default (the
         profile need not pin every axis); an UNKNOWN/misspelled axis name
         in the dict is likewise an error (typos must not silently no-op).
+
+        RR19-14: the annotation once said ``dict | None`` while the
+        body rejected None — the signature lied. None stays an ERROR
+        (the blueprint's silent ``None -> defaults`` would bypass the
+        STRICT directive and the calibration loader's completeness
+        check — its one production caller guards non-dict BEFORE
+        us with its own descriptive message).
         """
         if not isinstance(d, dict):
             raise ValueError(
@@ -454,6 +461,12 @@ def profile_from_env() -> PromptProfile:
             pass
     try:
         example_limit = int(os.environ.get("CAPYBASE_PROMPT_EXAMPLES", "2"))
+        if example_limit < 0:
+            # RR19-14: align with from_dict's own non-negative
+            # validation — the slicing claim was refuted by the
+            # consumer's max(0, ...) guard, but the two profile
+            # paths should agree on the value space.
+            example_limit = 0
     except (TypeError, ValueError):
         example_limit = 2
     # RR15-50: the five axes profile_from_env never read — live A/B runs

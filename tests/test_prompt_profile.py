@@ -496,3 +496,35 @@ def test_rr15_50_all_ten_axes_read_from_env(monkeypatch):
     assert d == PromptProfile()
     monkeypatch.setenv("CAPYBASE_PROMPT_SIDE_ORDERING", "nonsense")
     assert profile_from_env().side_ordering is SideOrdering.CURRENT_FIRST
+
+
+def test_rr19_14_none_is_rejected_and_env_examples_clamped():
+    """RR19-14 (calibrated on both legs). LEG 1: from_dict's
+    annotation said 'dict | None' while the body rejected None —
+    the signature lied; the enforced contract is dict, and None
+    stays an ERROR (the blueprint's silent None->defaults would
+    bypass the STRICT directive and the calibration loader's
+    'must be complete' guard, whose one production caller rejects
+    non-dicts BEFORE us with its own message). LEG 2: the env
+    path accepted a negative CAPYBASE_PROMPT_EXAMPLES where
+    from_dict validates non-negative — the slicing-corruption
+    claim was refuted (the consumer reads max(0, limit)), but the
+    two paths now agree: negative clamps to 0."""
+    import os
+
+    import capybase.prompt_profile as pp
+
+    with _pytest.raises(ValueError, match="must be an object"):
+        pp.PromptProfile.from_dict(None)
+    monkeypatch_env = {"CAPYBASE_PROMPT_EXAMPLES": "-1"}
+    old = {k: os.environ.get(k) for k in monkeypatch_env}
+    os.environ.update(monkeypatch_env)
+    try:
+        assert pp.profile_from_env().example_limit == 0
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    assert pp.PromptProfile.from_dict({}).example_limit == 2  # default
