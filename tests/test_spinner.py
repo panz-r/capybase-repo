@@ -57,11 +57,21 @@ def test_non_tty_start_is_noop():
 
 
 def test_non_tty_flush_line_uses_plain_print(capsys):
-    """flush_line falls back to plain print() when inactive (non-TTY)."""
-    s = Spinner(io.StringIO(), isatty=lambda: False)
+    """flush_line writes the CONFIGURED stream when inactive (non-TTY).
+
+    RR19-79 recalibrated: this pin froze the mechanism (a bare print()
+    to stdout) rather than an outcome — with a StringIO stream
+    configured, the line landed in STDOUT, past the configured stream:
+    exactly the leak RR19-79 names for any non-default spinner in a
+    pipeline. The inactive branch now writes self.stream like the
+    active one always did (the default-stdout spinner — the only live
+    construction — is unchanged)."""
+    buf = io.StringIO()
+    s = Spinner(buf, isatty=lambda: False)
     s.flush_line("a scrolling line")
+    assert "a scrolling line" in buf.getvalue()
     captured = capsys.readouterr()
-    assert "a scrolling line" in captured.out
+    assert captured.out == ""
 
 
 # ---------------------------------------------------------------------------
@@ -268,3 +278,26 @@ def test_spinner_thread_survives_paint_exception():
     # survived and recovered — animation isn't permanently dead).
     frames_painted = sum(1 for f in _FRAMES if f in text)
     assert frames_painted >= 1, "spinner thread died on a paint exception"
+
+
+def test_rr19_79_inactive_flush_line_writes_the_configured_stream():
+    """RR19-79 (adopted as STREAM-FAITHFULNESS with the impact
+    calibrated): the inactive branch's bare print() wrote to sys.stdout
+    regardless of the configured stream — identical for the default
+    stdout spinner (the only live construction: orchestrator's
+    Spinner()), but corrupting redirected data for any stderr- or
+    file-directed spinner in a non-TTY pipeline. The write now targets
+    self.stream, active or not."""
+    import io
+    from capybase.spinner import Spinner
+    buf = io.StringIO()
+    sp = Spinner(stream=buf, isatty=lambda: False)  # inactive (non-TTY)
+    sp.flush_line("Evaluating Candidate 1...")
+    assert "Evaluating Candidate 1..." in buf.getvalue()
+    # and nothing leaked to stdout (the old print's destination)
+    import contextlib
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        sp.flush_line("second line")
+    assert out.getvalue() == ""
+    assert "second line" in buf.getvalue()

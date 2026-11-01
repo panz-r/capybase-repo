@@ -150,11 +150,17 @@ class Spinner:
         When the spinner is active and painting: clear the bottom line, write
         ``text + \\n`` (scrolling it up), then let the spinner thread reclaim the
         new bottom line on its next frame. When inactive (non-TTY, stopped, or
-        paused): a plain ``print(text)``. This is the route for ``self.out`` so a
+        paused): a plain write to ``self.stream``. This is the route for ``self.out`` so a
         scrolling colored line never garbles the sticky spinner.
         """
         if not self.active:
-            print(text)
+            # RR19-79: stream-faithful even when inactive — the old bare
+            # print() wrote to sys.stdout regardless of the configured
+            # stream (identical for the default-stdout spinner, the only
+            # live construction; corrupting redirected data for any
+            # stderr- or file-directed spinner in a pipeline).
+            self.stream.write(text + "\n")
+            self.stream.flush()
             return
         with self._paint_lock:
             if self._painting:
