@@ -805,3 +805,36 @@ def test_rr13_19_gcc_unicode_quotes_and_named_phrasing():
     assert _MEMBER_MISSING_RE.search(
         "'X' object has no attribute 'y'").group(1) == "y"
     assert _MEMBER_MISSING_RE.search("undeclared `bar`").group(1) == "bar"
+
+
+def test_rr20_59_hidden_paths_keep_their_dot():
+    """RR20-59 (fails pre-fix: lstrip('./') is SET stripping — a
+    leading '.' on a hidden dir vanished, and the corrupted suffix
+    could ride the build-prefix mapping to a WRONG canonical file):
+    each ./ and ../ SEGMENT is a well-defined prefix; interior and
+    hidden-directory dots stay."""
+    from capybase.causal_validation import canonicalize_build_path
+
+    # a UNIQUE suffix exposes the wrong mapping (with two same-suffix
+    # keys the ambiguity guard happens to save it)
+    keys = ["src/x.cpp", "src/.hidden/x.cpp", "only/x.cpp"]
+    # the plain shapes still work
+    assert canonicalize_build_path("./src/x.cpp", keys) == "src/x.cpp"
+    assert canonicalize_build_path("../src/x.cpp", keys) == "src/x.cpp"
+    # a hidden dir's leading dot survives: no build prefix fires
+    # (pre-fix: the dot vanished, 'build/...' prefix fired, and the
+    # suffix match mapped the WRONG file)
+    r = canonicalize_build_path(".hidden/build/x.cpp", keys)
+    assert r == ".hidden/build/x.cpp"      # verbatim, never a guess
+    # the dot-losing corruption mis-maps when the hidden dir is
+    # literally '.build' (pre-fix: '.build/x' -> 'build/x' -> prefix
+    # fires -> suffix-maps the WRONG file)
+    r_bad = canonicalize_build_path(".build/x.cpp", ["only/x.cpp"])
+    assert r_bad == ".build/x.cpp"         # pre-fix: "only/x.cpp"
+    # a build prefix under ./ still maps to the true canonical
+    r2 = canonicalize_build_path("./build/.config/x.cpp",
+                                 ["src/.config/x.cpp"])
+    assert r2 == "src/.config/x.cpp"
+    # unknown plain path returns verbatim
+    assert canonicalize_build_path(".circleci/c.yml", keys) \
+        == ".circleci/c.yml"

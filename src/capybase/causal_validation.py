@@ -914,7 +914,19 @@ def canonicalize_build_path(path: str | None, cc_keys,
     """
     if not path:
         return path
-    p = path.replace("\\", "/").lstrip("./")
+    # RR20-59: PREFIX stripping, not SET stripping — lstrip("./")
+    # removes any leading chars IN THE SET {'.', '/'}, so
+    # '.circleci/config.yml' lost its dot ('circleci/...') and
+    # matched nothing (or worse, a same-named suffix); each leading
+    # ./ and ../ segment is a well-defined prefix.
+    p = path.replace("\\", "/")
+    while True:
+        if p.startswith("./"):
+            p = p[2:]
+        elif p.startswith("../"):
+            p = p[3:]
+        else:
+            break
     keys = list(cc_keys)
     if p in keys:
         return p
