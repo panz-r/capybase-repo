@@ -95,10 +95,15 @@ def _merge_cluster(base: RepairCluster, add: RepairCluster) -> None:
                       if w not in f.why)
         snippet = f.snippet
         add_snip = add_snippets.get(f.path)
-        if (add_snip and add_snip != snippet):
+        if (add_snip and add_snip != snippet
+                and add_snip not in snippet):
             # both clusters carry context for this file: the model
             # sees BOTH diagnostic neighborhoods (each bounded; the
-            # context budget below re-sums the join)
+            # context budget below re-sums the join). RR20-66: the
+            # substring check — a THIRD cluster carrying a snippet
+            # already joined into the composite re-concatenated it
+            # (X\n...\nY\n...\nY), duplicating whole functions into
+            # the prompt and inflating the context budget.
             snippet = f"{snippet}\n...\n{add_snip}"
         ordered.append(ClusterFile(path=f.path, why=f.why + extra,
                                    snippet=snippet))
@@ -138,7 +143,16 @@ def coalesce_roots(keys: list[str], diagnostics: list,
                 placed = True
                 break
         if not placed:
+            # RR20-66: the problem's cluster is a COPY — merges below
+            # mutate it in place (union by assignment on base), and
+            # the caller's input cluster embedded BY REFERENCE was
+            # permanently modified (side-effects for callers that
+            # retain their clusters for tracking/logging). The `add`
+            # side is only ever READ, so the copy at embedding is the
+            # one seam that needs it.
+            import copy as _copy
             problems.append(RepairProblem(
-                keys=(key,), diagnostics=[diag], cluster=cluster,
+                keys=(key,), diagnostics=[diag],
+                cluster=_copy.deepcopy(cluster),
                 evidence=()))
     return problems

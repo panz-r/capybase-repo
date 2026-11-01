@@ -373,3 +373,40 @@ def test_rr18_34_generic_symbol_cross_file_never_links():
         [mkcluster("a.py"), mkcluster("b.py")])
     assert len(problems3) == 1
     assert "same evolved symbol 'fetch_user'" in problems3[0].evidence
+
+
+def test_rr20_66_merge_never_mutates_caller_clusters():
+    """RR20-66 leg 1 (fails pre-fix: the first problem embedded the
+    caller's cluster BY REFERENCE and every later merge into it
+    permanently modified the caller's input object): the problem's
+    cluster is a copy; the caller's clusters are byte-identical
+    after coalesce_roots."""
+    import dataclasses
+
+    g, texts, targets, diags, keys, cl_d, cl_c, _ = _shape(3)
+    snaps = [dataclasses.replace(c, files=c.files, edits=c.edits,
+                                 context_chars=c.context_chars)
+             for c in cl_c]
+    problems = coalesce_roots(keys, cl_d, cl_c)
+    assert len(problems) == 1 and len(problems[0].keys) == 3
+    for c, snap in zip(cl_c, snaps):
+        assert c.files == snap.files
+        assert c.edits == snap.edits
+        assert c.context_chars == snap.context_chars
+
+
+def test_rr20_66_duplicate_snippets_do_not_accumulate():
+    """RR20-66 leg 2 (fails pre-fix: a THIRD cluster carrying a
+    snippet already joined into the composite re-concatenated it —
+    X\n...\nY\n...\nY — duplicating whole functions into the prompt
+    and inflating the context budget): a snippet already INSIDE the
+    composite joins no second time."""
+    g, texts, targets, diags, keys, cl_d, cl_c, _ = _shape(3)
+    # callers share the manager.py snippet — the union joins it once
+    problems = coalesce_roots(keys, cl_d, cl_c)
+    mgr = [f for f in problems[0].cluster.files
+           if f.path == "manager.py"]
+    (f,) = mgr
+    assert f.snippet.count("class DatabaseManager") == 1
+    assert problems[0].cluster.context_chars == \
+        sum(len(x.snippet) for x in problems[0].cluster.files)
