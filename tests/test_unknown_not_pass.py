@@ -116,8 +116,13 @@ def test_safety_class_taxonomy():
     assert safety_class_for("combination_search") == SafetyClass.HEURISTIC
     assert safety_class_for("deterministic_symbol_injection") == SafetyClass.HEURISTIC
     assert safety_class_for("plain_llm") is None
-    # Unlisted deterministic-* provenances default conservative-STRUCTURAL.
-    assert safety_class_for("deterministic_new_thing") == SafetyClass.STRUCTURAL
+    # RR19-55: unlisted deterministic-* provenances default
+    # LEAST-PRIVILEGE (HEURISTIC, D3) — the old STRUCTURAL default fed
+    # Tier A AUTO-APPLY, granting an unvetted mechanism precedence over
+    # vetted policies, against the tier law's own words ("'Deterministic'
+    # alone is NOT enough"); conservative for trust-granting is the
+    # LOWEST tier, not the second-highest.
+    assert safety_class_for("deterministic_new_thing") == SafetyClass.HEURISTIC
 
 
 def test_tier_a_requires_d0_d1_not_heuristic_determinism():

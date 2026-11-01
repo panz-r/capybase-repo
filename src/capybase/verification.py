@@ -5298,7 +5298,14 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
                     # file gate's.
                     _rng = getattr(self, "_last_candidate_range", None)
                     if (_rng is not None and err_line is not None
-                            and not (_rng[0] <= err_line <= _rng[1])):
+                            and not (_rng[0] <= err_line - 1 <= _rng[1])):
+                        # RR19-51's followup: err_line is gcc's 1-BASED
+                        # line; the composed range is 0-based — the old
+                        # range's trailing-newline inflation (+1 per hunk)
+                        # masked the base mismatch; the corrected range
+                        # exposed it (the candidate's OWN error line read
+                        # out-of-region and the unit gate deferred on the
+                        # candidate's own semantics).
                         return replace(
                             result, features={
                                 **result.features,
