@@ -143,6 +143,16 @@ def _changed_regions(base_text: str, side_text: str, label: str,
     return result
 
 
+#: RR22-08: the vocabulary keywords in arrival order — 'both' rides
+#: weave; the FIRST keyword in a decorated phrase is the operative one
+#: ("current over replayed" is current, "replayed over current" is
+#: replayed).
+_F1_CHOICE_KW = re.compile(r"\b(weave|both|current|replayed)\b")
+#: a keyword NEGATED before it is an abstention, never a choice.
+_F1_CHOICE_NEG = re.compile(
+    r"\b(?:neither|not|rather\s+than|instead\s+of)\b")
+
+
 def parse_f1_tier2_response(raw: str) -> tuple[str, float, str] | None:
     """Parse the adjudication response. Returns (choice, conf, reason) or None.
 
@@ -168,6 +178,20 @@ def parse_f1_tier2_response(raw: str) -> tuple[str, float, str] | None:
     if parsed is None:
         return None
     choice = str(parsed.get("decision", "")).strip().lower()
+    # RR22-08: models decorate the vocabulary ("choice: current",
+    # "current side", "merge both") and the exact-match check threw
+    # the adjudication away. The first vocabulary keyword carries the
+    # decision — EXCEPT when negated before it ("not current",
+    # "neither current nor replayed"): a mangled parse may only
+    # ABSTAIN, never authorize the side the model rejected (the
+    # RR21-63 confidence law's parser cousin).
+    if choice not in ("current", "replayed", "weave"):
+        m = _F1_CHOICE_KW.search(choice)
+        if m is not None and _F1_CHOICE_NEG.search(choice[:m.start()]):
+            m = None
+        if m is not None:
+            kw = m.group(1)
+            choice = "weave" if kw == "both" else kw
     # RR14-13: qualitative labels ("high") and formatting noise (" ",
     # "0,95") must not abort the parse — the DECISION and REASON are
     # valid; an unmeasurable confidence reads as neutral 0.0 (the

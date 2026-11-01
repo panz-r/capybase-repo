@@ -209,3 +209,46 @@ def test_rr19_59_equal_churn_differing_sides_is_two_sided():
         path="f.py", language="python", step_index=0,
         sides={"current": same, "replayed": same}, base_text=BASE)
     assert m.engage(ctx3) is not None  # identical sides still take over
+
+
+def test_rr22_08_decorated_decisions_parse_negations_abstain():
+    """RR22-08 (victims fail pre-fix): the exact-match vocabulary check
+    discarded valid adjudications whose decision field carried natural
+    decoration ("choice: current", "current side", "merge both"). The
+    FIRST vocabulary keyword now carries the decision ('both' rides
+    weave) — and a keyword negated before it ABSTAINS: "not current"
+    must never authorize the side the model rejected (the RR21-63
+    confidence law's parser cousin)."""
+    import json
+
+    def d(s):
+        return json.dumps(
+            {"decision": s, "confidence": 0.9, "reason": "r"})
+
+    for phrase, want in [
+            ("choice: current", "current"),
+            ("current side", "current"),
+            ("Current branch", "current"),
+            ("keep current", "current"),
+            ("replayed branch", "replayed"),
+            ("accept replayed", "replayed"),
+            ("merge both", "weave"),
+            ("both", "weave"),
+            ("weave both current and replayed", "weave"),
+            ("current over replayed", "current"),
+            ("replayed over current", "replayed"),
+    ]:
+        r = parse_f1_tier2_response(d(phrase))
+        assert r is not None, phrase
+        assert r[0] == want, f"{phrase!r}: {r[0]!r} != {want!r}"
+    # negated keywords abstain — never the negated side
+    assert parse_f1_tier2_response(d("not current")) is None
+    assert parse_f1_tier2_response(
+        d("neither current nor replayed")) is None
+    # the exact vocabulary and garbage behavior unchanged (controls)
+    assert parse_f1_tier2_response(
+        d("current"))[0] == "current"
+    assert parse_f1_tier2_response(
+        d("weave"))[0] == "weave"
+    assert parse_f1_tier2_response(d("garbage")) is None
+    assert parse_f1_tier2_response("not json") is None
