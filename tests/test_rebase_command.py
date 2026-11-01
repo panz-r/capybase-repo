@@ -326,10 +326,15 @@ def test_rebase_autostash_allows_dirty(py_repo_before_rebase):
     """--autostash stashes dirty changes, proceeds, and re-applies them."""
     repo = py_repo_before_rebase["repo"]
     merged_block = py_repo_before_rebase["merged_block"]
-    # Dirty change: an untracked extra file (autostash handles tracked + untracked
-    # via stash --include-untracked when git rebase --autostash runs). Use a
-    # tracked modification so autostash definitely engages.
-    (repo / "extra.txt").write_text("uncommitted\n")
+    # Dirty change: a TRACKED modification (RR20-38 EVOLVED: the old
+    # fixture used an UNTRACKED file on the false belief that
+    # --autostash stashes untracked content — git's autostash stashes
+    # tracked modifications only, and preflight now BLOCKS untracked
+    # presence under --autostash, the exact mid-flight collision
+    # class). The law under test — dirty tree proceeds, the change is
+    # re-applied — rides a tracked edit.
+    (repo / "app.py").write_text(
+        (repo / "app.py").read_text() + "# uncommitted tweak\n")
     engine = ResolutionEngine(
         _config(repo).model, client=CyclingClient([_payload(merged_block)])
     )
@@ -342,7 +347,7 @@ def test_rebase_autostash_allows_dirty(py_repo_before_rebase):
     assert not result.escalated, result.reason
     assert not _rebase_in_progress(repo)
     # The dirty change was re-applied after the rebase.
-    assert (repo / "extra.txt").exists()
+    assert "# uncommitted tweak" in (repo / "app.py").read_text()
 
 
 # ---------------------------------------------------------------------------
