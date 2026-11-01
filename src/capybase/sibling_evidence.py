@@ -297,9 +297,12 @@ def correlate_sites(report, t0_whole: str, t1_whole: str
 # --- M14-2 slice 1: the argument-carrying call-site family ---
 
 #: a code-ish call line: INDENT CALLEE(ARGS) — the light v1
-#: shape (a real parser arrives with the families' maturation)
+#: shape (a real parser arrives with the families' maturation).
+#: RR22-17: an optional statement terminator — C/C++/Rust/Java call
+#: STATEMENTS end in ';' and the shape refused every one of them
+#: (the mining corpora are semicolon languages).
 _CALL_SHAPE = re.compile(
-    r"^(\s*)([A-Za-z_][\w.]*)\((.*)\)\s*$")
+    r"^(\s*)([A-Za-z_][\w.]*)\((.*)\)(?:\s*;)?\s*$")
 
 #: statement keywords, never a family's callee (the S30-95b
 #: review: `return(x)` was guarded, but assert/del/raise/yield/
@@ -676,9 +679,15 @@ def _parse_call_block(block: str):
     if callee in _STATEMENT_CALLEES:
         return None            # a statement, not a call
     rest = block[m.end():]
-    if not rest.rstrip().endswith(")"):
+    # RR22-17: strip the optional statement terminator before the
+    # closing-paren test — the multi-line blocks of semicolon
+    # languages end ');'.
+    trimmed = rest.rstrip()
+    if trimmed.endswith(";"):
+        trimmed = trimmed[:-1].rstrip()
+    if not trimmed.endswith(")"):
         return None
-    args = rest.rstrip()[:-1]
+    args = trimmed[:-1]
     if not _one_expression(args):
         return None
     return m.group(1), callee, args
