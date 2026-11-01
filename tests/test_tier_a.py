@@ -153,3 +153,36 @@ def test_rr18_54_unreadable_record_is_none_not_crash(tmp_path):
     # malformed JSON still tolerant; a good record still loads
     f.write_text("{not json")
     assert load_tier_a(f) is None
+
+
+def test_rr22_01_record_is_atomic(tmp_path, monkeypatch):
+    """RR22-01 (fails pre-fix): record_tier_a wrote the decision file
+    directly (O_TRUNC) — a kill mid-write left torn JSON that
+    load_tier_a's pinned tolerance then read as None, silently
+    erasing an approved calibrated decision (the RR21-54 Fabric.save
+    disease at the Tier-A store). Atomic tmp + rename: a save dying
+    AT the rename leaves the previous record byte-intact."""
+    import os
+
+    d1 = consider_tier_a(None, 0)
+    path = tmp_path / "tier_a_decision.json"
+    record_tier_a(d1, path)
+    old_text = path.read_text(encoding="utf-8")
+
+    def boom(src, dst):
+        raise OSError("replace failed")
+    monkeypatch.setattr(os, "replace", boom)
+    d2 = consider_tier_a(1.0, 500)  # a different, READY decision
+    try:
+        record_tier_a(d2, path)
+        raise AssertionError("record must propagate the failed rename")
+    except OSError:
+        pass
+    monkeypatch.undo()
+    # the prior calibrated record survives the dead save byte-intact
+    assert path.read_text(encoding="utf-8") == old_text
+    # a clean record leaves no tmp litter and round-trips
+    record_tier_a(d2, path)
+    assert not list(tmp_path.glob("*.tmp"))
+    back = load_tier_a(path)
+    assert back is not None and back.decision == READY

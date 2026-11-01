@@ -134,8 +134,15 @@ def record_tier_a(decision: TierADecision, path) -> None:
     presumed; the caller chooses the location)."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(decision.to_dict(), indent=2) + "\n",
-                 encoding="utf-8")
+    # RR22-01: atomic (tmp + rename), the s27-85/RR21-54 artifact
+    # law — a kill mid-write left a TORN record that load_tier_a's
+    # tolerance then read as None, silently erasing an approved,
+    # calibrated READY decision.
+    import os as _os
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(decision.to_dict(), indent=2) + "\n",
+                   encoding="utf-8")
+    _os.replace(tmp, p)
 
 
 def load_tier_a(path) -> "TierADecision | None":
