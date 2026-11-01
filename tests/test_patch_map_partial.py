@@ -1116,3 +1116,32 @@ def test_rr19_39_same_name_cross_file_move_is_the_designed_moved(tmp_path):
     rel = {r.relation for r in recs}
     assert "MOVED" in rel, (
         rel, [(r.base.name if r.base else None, r.relation) for r in recs])
+
+
+def test_rr22_41_multi_file_ledgers_verify_through_path_scoping(tmp_path):
+    """RR22-41 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green both
+    sides): the claim was that a multi-file plan's UNIFIED obligation
+    list collides on line coordinates when verify_accounting runs per
+    file. No live caller does that — the orchestrator groups the
+    ledger by_path before each call (the RR-N-32 fix whose comment
+    names exactly this multi-file disease) and the fabric adapter
+    receives verify_ok as a computed flag; the function's own
+    contract is 'the ledger for THIS file's text pair'. The misuse
+    shape (full ledger against one file) declines as it should; the
+    production grouping verifies every file."""
+    from capybase.patch_map.partial import verify_accounting
+    ledger, results, tt = _ledger_of(tmp_path)
+    assert len({o.path for o in ledger}) >= 1
+    by_path: dict[str, list] = {}
+    for o in ledger:
+        by_path.setdefault(o.path, []).append(o)
+    # the production shape: each file against its OWN obligations
+    for path, obs in by_path.items():
+        if path in results:
+            assert verify_accounting(results[path], tt[path], obs)
+    # the misuse shape the report describes (full ledger against one
+    # file) declines — cross-file contamination never verifies
+    if len(by_path) > 1:
+        some_path = next(iter(by_path))
+        assert verify_accounting(
+            results[some_path], tt[some_path], ledger) is False
