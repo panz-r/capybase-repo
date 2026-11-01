@@ -201,6 +201,13 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             continue
         if line.startswith("\\ No newline at end of file"):
             continue  # a marker, never a line
+        if group.get("binary"):
+            # RR21-19: a --binary patch's payload — 'literal <n>' /
+            # 'delta <n>' headers and base-85 data lines — has no
+            # hunk grammar; drain it (the group is already marked
+            # binary). The old fall-through raised 'unexpected diff
+            # line: literal 1024' and killed the whole parse.
+            continue
         if line.startswith("-"):
             if d_start is None:
                 d_start = src_line

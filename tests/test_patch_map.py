@@ -599,3 +599,48 @@ def test_rr20_47_combined_diffs_are_out_of_vocabulary():
                 "@@@ -10,4 -10,4 +10,6 @@@\n"
                 "++context line\n")
     assert parse_patch(combined) == []      # declines, never crashes
+
+
+def test_rr21_19_binary_patch_payloads_drain_not_crash():
+    """RR21-19 (fails pre-fix at the parser's own contract): a
+    --binary patch's payload — 'literal <n>'/'delta <n>' headers
+    and base-85 data lines — has no hunk grammar, and the old
+    fall-through raised 'unexpected diff line: literal 1024',
+    killing the whole parse (probe pre-fix: ValueError). PRODUCER
+    CALIBRATION (registered): every parse_patch caller today feeds
+    commit_patch's 'diff-tree -r -p --root' output, which emits the
+    handled 'Binary files ... differ' line for binary changes, not
+    the payload — the sole --binary producer (lookahead.py:336)
+    feeds git apply, not the parser; the drain is latent hygiene
+    for the parser's documented contract ('GIT binary patch'
+    groups, its docstring's own vocabulary)."""
+    from capybase.patch_map.parser import parse_patch
+    patch = (
+        "diff --git a/logo.png b/logo.png\n"
+        "index 0000000..abcdef1 100644\n"
+        "GIT binary patch\n"
+        "literal 1024\n"
+        "zcmeAS@N?(olHy`u{ack!AeQe0v_?#<Z)9<;hF2-Xg_n\n"
+        "\n"
+        "literal 0\n"
+        "HcmV?d00001\n"
+        "\n"
+        "diff --git a/text.txt b/text.txt\n"
+        "--- a/text.txt\n"
+        "+++ b/text.txt\n"
+        "@@ -1 +1 @@\n"
+        "-old\n"
+        "+new\n")
+    groups = parse_patch(patch)
+    assert len(groups) == 2
+    assert groups[0].binary is True
+    assert groups[0].old_path == "logo.png"
+    # the following TEXT group parses normally
+    assert groups[1].binary is False
+    assert groups[1].changes
+    # the reachable 'Binary files differ' shape still works
+    reachable = parse_patch(
+        "diff --git a/img.png b/img.png\n"
+        "index 111..222 100644\n"
+        "Binary files a/img.png and b/img.png differ\n")
+    assert reachable[0].binary is True
