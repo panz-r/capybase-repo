@@ -333,7 +333,14 @@ def _tool_of(command: str) -> str:
 # ---------------------------------------------------------------------------
 
 # pytest -v line: ``tests/test_x.py::test_name PASSED`` / ``... FAILED``.
-_PYTEST_NODEID_RE = re.compile(r"^\s*(?P<nodeid>\S+::\S+)\s+(?P<outcome>PASSED|FAILED)\b")
+# RR21-27: the node id may carry SPACES — parameterized ids embed
+# parameter reprs verbatim (test_login[valid token]) — and the old
+# \S+ halted at the first whitespace so the outcome never matched
+# and the passing test was silently DROPPED from the continuity
+# baseline (a regression in a parameterized suite then read as no
+# change). Lazy tail up to the outcome word; the outcome is the
+# line's last outcome-shaped token in pytest -v format.
+_PYTEST_NODEID_RE = re.compile(r"^\s*(?P<nodeid>\S+::(?:\[.*?\]|\S+.*?))\s+(?P<outcome>PASSED|FAILED)\b")
 # cargo test line: ``test path::test_name ... ok`` / ``... FAILED``.
 _CARGO_TEST_RE = re.compile(r"^\s*test\s+(?P<name>\S+)\s+\.\.\.\s+(?P<outcome>ok|FAILED)\b")
 

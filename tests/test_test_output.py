@@ -47,3 +47,28 @@ def test_rr20_39_nonzero_rc_never_certifies_a_pass():
     assert parse_pytest("=== 2 failed ===\n", "", returncode=1).kind \
         == "failed"
     assert parse_pytest("", "", returncode=1).kind == "failed"
+
+
+def test_rr21_27_spaced_parameter_ids_join_the_baseline():
+    """RR21-27 (fails pre-fix): _PYTEST_NODEID_RE's node group was
+    \\S+ — parameterized ids embed parameter reprs VERBATIM
+    (test_login[valid token]), the match halted at the first
+    whitespace, the outcome never matched, and the PASSING test was
+    silently dropped from the continuity baseline (probe pre-fix: a
+    four-line -v output yielded only the non-parameterized test) —
+    a later regression in the parameterized suite then read as NO
+    CHANGE against the incomplete baseline. The node tail is now
+    lazy up to the outcome word."""
+    from capybase.test_output import parse_passing_node_ids
+    out = ("tests/test_service.py::test_login[valid token] PASSED\n"
+           "tests/test_service.py::test_login[expired token] FAILED\n"
+           "tests/test_service.py::test_health PASSED\n"
+           "tests/test_q.py::test_filter[WHERE id = 1] PASSED [ 99%]\n")
+    assert parse_passing_node_ids(out, tool="pytest") == {
+        "tests/test_service.py::test_login[valid token]",
+        "tests/test_service.py::test_health",
+        "tests/test_q.py::test_filter[WHERE id = 1]",
+    }
+    # the FAILED spaced id stays excluded (outcome parsing intact)
+    out2 = "tests/x.py::t[a b] FAILED\n"
+    assert parse_passing_node_ids(out2, tool="pytest") == set()
