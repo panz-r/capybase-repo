@@ -606,3 +606,125 @@ def test_rr18_17_the_pickaxe_needle_is_distinctive(tmp_path):
     assert _deleting_commit_subject(
         gb, base, onto, "auth.py",
         needle="pass") == "B: reformat handlers"
+
+
+def test_rr22_05_dispersed_additions_are_not_convergence():
+    """RR22-05 (fails pre-fix): the convergent-add filter compared the
+    block's nonblank lines against an unordered SET of the other
+    side's added lines — order, contiguity, and multiplicity blind.
+    A deleted statement block of COMMON idioms (cursor.close() /
+    conn.close() / return None) was silenced as a "convergent
+    addition" whenever the other side added those same lines
+    DISPERSEDLY in unrelated functions. Convergence now means the
+    other side added the block AS A BLOCK: the nonblank sequence
+    contiguously in the other side's blob and nowhere in base."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        rp = Path(d)
+        git(rp, "init", "-q", "-b", "main")
+        base = (
+            "def process():\n"
+            "    open_conn()\n"
+            "    cursor.close()\n"
+            "    conn.close()\n"
+            "    return None\n"
+            "    # continue\n"
+            "\n"
+            "def keep():\n"
+            "    return 1\n"
+        )
+        (rp / "db.py").write_text(base)
+        git(rp, "add", "db.py")
+        git(rp, "commit", "-q", "-m", "base")
+        base_oid = git(rp, "rev-parse", "HEAD").stdout.strip()
+
+        # onto (main): the cleanup deletes the guard statements cleanly
+        git(rp, "branch", "feat")
+        (rp / "db.py").write_text(
+            "def process():\n"
+            "    open_conn()\n"
+            "    # continue\n"
+            "\n"
+            "def keep():\n"
+            "    return 1\n"
+        )
+        git(rp, "add", "db.py")
+        git(rp, "commit", "-q", "-m", "main: drop the guard")
+        onto_oid = git(rp, "rev-parse", "HEAD").stdout.strip()
+
+        # replayed (feat): DISPERSED additions — each guard line added
+        # in a DIFFERENT unrelated function, never the block as a unit
+        git(rp, "checkout", "-q", "feat")
+        (rp / "db.py").write_text(
+            "def export_a():\n"
+            "    start()\n"
+            "    cursor.close()\n"
+            "    finish()\n"
+            "\n"
+            "def export_b():\n"
+            "    start()\n"
+            "    conn.close()\n"
+            "    finish()\n"
+            "\n"
+            "def export_c():\n"
+            "    start()\n"
+            "    return None\n"
+            "\n"
+            "def process():\n"
+            "    open_conn()\n"
+            "    cursor.close()\n"
+            "    conn.close()\n"
+            "    return None\n"
+            "    # continue\n"
+            "\n"
+            "def keep():\n"
+            "    return 1\n"
+        )
+        git(rp, "add", "db.py")
+        git(rp, "commit", "-q", "-m", "replayed: unrelated error handling")
+        replayed_oid = git(rp, "rev-parse", "HEAD").stdout.strip()
+
+        # result: the rebase kept the replayed side's file WHOLE — the
+        # guard block (deleted by onto) resurrected inside process()
+        (rp / "db.py").write_text(
+            "def export_a():\n"
+            "    start()\n"
+            "    cursor.close()\n"
+            "    finish()\n"
+            "\n"
+            "def export_b():\n"
+            "    start()\n"
+            "    conn.close()\n"
+            "    finish()\n"
+            "\n"
+            "def export_c():\n"
+            "    start()\n"
+            "    return None\n"
+            "\n"
+            "def process():\n"
+            "    open_conn()\n"
+            "    cursor.close()\n"
+            "    conn.close()\n"
+            "    return None\n"
+            "    # continue\n"
+            "\n"
+            "def keep():\n"
+            "    return 1\n"
+        )
+        git(rp, "add", "db.py")
+        git(rp, "commit", "-q", "--allow-empty",
+            "-m", "result: kept replayed whole")
+        result_oid = git(rp, "rev-parse", "HEAD").stdout.strip()
+
+        g = GitBackend(rp)
+        findings = scan_resurrections(
+            g, base_oid=base_oid, onto_oid=onto_oid,
+            result_oid=result_oid, replayed_oid=replayed_oid,
+            history_depth=0,
+        )
+        assert findings, (
+            "a genuine resurrection must not be silenced by DISPERSED "
+            "single-line additions in unrelated functions"
+        )
+        assert findings[0].path == "db.py"

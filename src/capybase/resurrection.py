@@ -158,7 +158,6 @@ def scan_resurrections(
             # replayed never touched it, so replayed's blob still contained it).
             other_oid = replayed_oid if side_label == "onto" else onto_oid
             other_blob = _blob_text(git, other_oid, path) if other_oid else None
-            other_added_lines = _added_lines(base_blob or "", other_blob or "")
             # History-walk stability verification: for each candidate block,
             # check whether the deletion was stable on this branch.
             blob_seq = None
@@ -177,11 +176,30 @@ def scan_resurrections(
                 # generic boilerplate that the other side independently added
                 # elsewhere (false negative on the resurrection guard).
                 block_nonblank = [ln for ln in block_lines if ln.strip()]
-                if block_nonblank and other_added_lines:
-                    in_other = sum(
-                        1 for ln in block_nonblank if ln in other_added_lines
-                    )
-                    if in_other == len(block_nonblank):
+                if block_nonblank and other_blob:
+                    # RR22-05: a CONTIGUOUS window, not a line-set — the
+                    # set form matched DISPERSED additions (one line here,
+                    # another hundreds of lines away in an unrelated
+                    # function) and ignored multiplicity (two `}` needs
+                    # two added braces), silently waving genuine
+                    # resurrections of common idioms through as
+                    # "convergent". Convergence means the other side
+                    # added the block AS A BLOCK: the nonblank sequence
+                    # appears contiguously in the other side AND
+                    # nowhere in base (not carried forward — the
+                    # the old _added_lines set discipline encoded, now structural).
+                    other_seq = [ln for ln in other_blob.splitlines()
+                                 if ln.strip()]
+                    base_seq = [ln for ln in (base_blob or "").splitlines()
+                                if ln.strip()]
+                    n = len(block_nonblank)
+
+                    def _has_window(seq: list[str]) -> bool:
+                        return any(
+                            seq[i:i + n] == block_nonblank
+                            for i in range(len(seq) - n + 1))
+
+                    if _has_window(other_seq) and not _has_window(base_seq):
                         continue  # convergent addition, not a resurrection
                 if blob_seq:
                     stability = classify_deletion_stability(
@@ -314,32 +332,6 @@ def _blob_text(git: "GitBackend", rev: str, path: str) -> str | None:
     if raw is None:
         return None
     return raw.decode("utf-8", errors="replace")
-
-
-def _added_lines(base: str, side: str) -> set[str]:
-    """Non-blank lines ``side`` introduced relative to ``base``.
-
-    Used by the convergent-add filter: a candidate block is only a convergent
-    addition if the OTHER side actually ADDED those lines, not merely carried
-    them forward unchanged from base. Uses difflib to isolate the inserted /
-    replaced-into lines, so content present in base (and thus in any side that
-    didn't edit it) is excluded — which is what distinguishes a genuine
-    convergent addition from a plain resurrection.
-    """
-    import difflib
-
-    if not side:
-        return set()
-    base_lines = base.splitlines()
-    side_lines = side.splitlines()
-    added: set[str] = set()
-    matcher = difflib.SequenceMatcher(a=base_lines, b=side_lines, autojunk=False)
-    for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
-        if tag in ("insert", "replace"):
-            for ln in side_lines[j1:j2]:
-                if ln.strip():
-                    added.add(ln)
-    return added
 
 
 def _deleting_commit_subject(
