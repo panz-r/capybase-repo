@@ -13,6 +13,7 @@ record — the pointer is not).
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,6 +87,12 @@ def open_speculative_branch(repo, spec_journal, origin_oid: str,
                 f"{r.stderr.strip()[:120]}")
     except BaseException:
         _git(repo, "update-ref", "-d", ref)
+        # RR19-08: a failed `worktree add` can leave the directory
+        # (and the admin entry under .git/worktrees) behind — the
+        # leave-no-trace law (S30-79) applies to the INIT failure
+        # too, not just the branch's later close path.
+        shutil.rmtree(wt, ignore_errors=True)
+        _git(repo, "worktree", "prune")
         raise
     branch = SpeculativeBranch(ref=ref, origin_oid=origin_oid,
                                worktree=str(wt))

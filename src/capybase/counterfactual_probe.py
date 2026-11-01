@@ -154,6 +154,26 @@ def run_counterfactual(repo, spec_journal, plan, origin_position,
         c = _git(branch.worktree, "commit", "-qm",
                  "speculative alternative at the origin")
         if c.returncode != 0:
+            # RR19-08: an alternative IDENTICAL to the fork state is
+            # a no-op commit ("nothing to commit, working tree
+            # clean" — rc 1) and used to RAISE straight through the
+            # probe. It is not an error: an identical tree replays
+            # the authoritative trajectory identically, so the focal
+            # conflict cannot vanish under it — DECLINE with the
+            # named class (cheaper and more exact than --allow-empty
+            # re-running the whole suffix to rediscover the same
+            # conflict). Any OTHER commit failure stays an error.
+            if "nothing to commit" in (c.stdout + c.stderr):
+                close_speculative_branch(
+                    repo, spec_journal, branch,
+                    counter_evidence="")
+                return CounterfactualOutcome(
+                    outcome="", ref=branch.ref,
+                    reason="the alternative is identical to the "
+                           "fork state — not a distinct "
+                           "alternative, the counterfactual is "
+                           "not run",
+                    charged=round(time.monotonic() - t0, 3))
             raise RuntimeError(
                 "the alternative could not be committed in the "
                 f"fork: {c.stderr.strip()[:120]}")

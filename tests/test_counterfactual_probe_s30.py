@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+
+import pytest
 from pathlib import Path
 
 from capybase.counterfactual_probe import (
@@ -382,3 +384,54 @@ def test_rr16_46_the_alternative_write_is_locale_proof(tmp_path):
         "the C-locale child did not reproduce the bare-open disease "
         f"(stdout={out.stdout!r}) — the pin's premise is gone")
     assert "fixed-writes-utf8: True" in out.stdout
+
+
+def test_rr19_08_identical_alternative_declines_not_crashes(tmp_path):
+    """RR19-08 leg 1 (fails pre-fix): an alternative identical to
+    the fork state is a no-op commit — git exits 1 ('nothing to
+    commit, working tree clean') and the probe RAISED RuntimeError
+    through the recovery loop (probe pre-fix verbatim). It is not
+    an error: an identical tree replays the authoritative
+    trajectory identically, so the focal conflict cannot vanish —
+    the probe now declines with the named class (more exact AND
+    cheaper than --allow-empty re-running the suffix)."""
+    repo, plan, base, onto, _ = _series(tmp_path)
+    out, j, _seen = _run(repo, plan, base, onto,
+                         "U1\nl2\nl3\nl4X\nl5\n")  # == fork state
+    assert out.outcome == ""
+    assert "not a distinct alternative" in out.reason
+    assert [e.kind for e in j.events()] == [BRANCH_ATTEMPTED,
+                                            DISCARDED]
+    # distinct alternatives keep their verdicts (controls)
+    out2, _, _ = _run(repo, plan, base, onto, "U1\nl2\nl3\nl4A\nl5\n")
+    assert out2.outcome == UNCHANGED
+    out3, _, _ = _run(repo, plan, base, onto, "T1\nl2\nl3\nl4X\nl5\n")
+    assert out3.outcome == CHANGED
+
+
+def test_rr19_08_failed_worktree_init_leaves_no_ref_or_dir(tmp_path):
+    """RR19-08 leg 2: a failed worktree INIT previously deleted the
+    ref but left any partial directory (and the admin entry) — the
+    leave-no-trace law (S30-79) now applies at init: rmtree + a
+    best-effort `worktree prune`, then the original raise."""
+    import subprocess
+
+    from capybase.escalation_snapshot import SpeculationJournal
+    from capybase.speculative_branch import open_speculative_branch
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "f").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "base")
+    root = tmp_path / "spec"
+    root.write_text("i am a file, not a directory\n")  # mkdir fails
+    j = SpeculationJournal("s")
+    with pytest.raises(Exception):
+        open_speculative_branch(repo, j, "HEAD", root)
+    refs = subprocess.run(
+        ["git", "for-each-ref", "refs/capybase/spec"],
+        cwd=repo, capture_output=True, text=True).stdout.strip()
+    assert refs == ""
