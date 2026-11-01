@@ -278,3 +278,32 @@ def test_rr17_50_a_large_hunk_is_not_also_moderate():
         "modify_delete": False, "ops_renamed": 0, "ops_modified": 0}}
     c2 = classify(u2)
     assert "hunk is moderate (20 lines)" in c2.reasons
+
+
+def test_rr20_03_add_add_shape_yields_the_overlap_signal():
+    """RR20-03 DISPOSITIONED OBSERVATION-FALSE (freeze pin): the report
+    claims unit.base is None on add/add conflicts and _same_symbol_overlap
+    crashes into its advisory except (declining the signal). The real
+    model forbids the premise — ConflictUnit.base is a REQUIRED
+    ConflictSide (pydantic rejects None), and the extractor degrades an
+    absent stage-1 blob to an EMPTY base side (its own comment names
+    'the add/add stage-1 tolerance'). With the empty base, every name in
+    each side is 'changed' and a both-sides-added collision DETECTS.
+    This pin freezes that the AA shape carries the signal (green both
+    sides by design — it guards the empty-base leg against regressions)."""
+    from capybase.classifier import _same_symbol_overlap
+
+    unit = _unit("", "def authenticate(token):\n    ...\n",
+                 "def authenticate(token, provider):\n    ...\n")
+    unit = unit.model_copy(update={"conflict_type": "AA"})
+    assert _same_symbol_overlap(unit) is True
+    # and the model itself rejects a None base — the premise shape
+    import pytest
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        ConflictUnit(session_id="s", step_index=1, path="p", language="python",
+                     conflict_type="AA", unit_id="u",
+                     base=None,
+                     current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="x"),
+                     replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="y"),
+                     original_worktree_text="")
