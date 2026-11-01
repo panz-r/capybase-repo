@@ -142,14 +142,30 @@ def render_snapshot(snapshot: dict) -> str:
 
 
 def rank(mechanisms: list, snapshot: dict, *,
+         context: str | None = None,
          cost_weight: float = 0.0) -> list:
     """Order mechanisms by the snapshot: solve rate, minus the
     cost weight times the normalized p90 wall (a cheap
-    near-equivalent can rank first when configured)."""
+    near-equivalent can rank first when configured).
+
+    RR20-32: with ``context`` (the file-suffix bucket learn() keyed
+    its per-context rates by), the HIERARCHICAL BACKOFF finally acts
+    at decision time — the context entry's own rate when it carries
+    one (learn() already recorded the backoff-resolved value: a
+    sparse bucket inherits the mechanism rate, so reading
+    ``contexts[c]`` IS the (mechanism, context) -> mechanism ->
+    global ladder); without a context entry the mechanism rate; the
+    global rate only for unmeasured mechanisms. The old body erased
+    the context tier entirely — a mechanism scoring 0.95 on rs and
+    0.20 globally ranked off the 0.20 on every Rust conflict."""
     def _score(m):
         e = snapshot["mechanisms"].get(m)
-        rate = e["solve_rate"] if e else \
-            snapshot["global"]["solve_rate"]
+        rate = snapshot["global"]["solve_rate"]
+        if e:
+            ctx_info = (e.get("contexts", {}).get(context)
+                        if context else None)
+            rate = (ctx_info["solve_rate"] if ctx_info
+                    else e["solve_rate"])
         cost = e["p90_wall_ms"] if e else \
             snapshot["global"]["p90_wall_ms"]
         if cost_weight <= 0 or cost <= 0:

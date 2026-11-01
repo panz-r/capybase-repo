@@ -1066,3 +1066,42 @@ def test_rr17_34_the_cache_is_a_bounded_lru():
     assert st["evictions"] == 2 and st["entries"] == 3
     assert c.get("b") == "b" and c.get("c") is None \
         and c.get("e") == "e"
+
+
+def test_rr20_32_rank_uses_the_context_tier():
+    """RR20-32 (fails pre-fix: rank() read only the mechanism-level
+    rate — learn()'s hierarchical backoff trained per-context rates
+    that the decision time erased entirely): with the context bucket,
+    a mechanism scoring 0.95 on rs (0.20 globally) ranks ABOVE one
+    scoring 0.50 globally on Rust conflicts; without the context
+    entry the mechanism rate stands; unmeasured mechanisms keep the
+    global rate."""
+    from capybase.policy_v1 import rank
+
+    snap = {
+        "global": {"solve_rate": 0.30, "p90_wall_ms": 100},
+        "mechanisms": {
+            "rust_special": {
+                "solve_rate": 0.20, "p90_wall_ms": 100, "n": 40,
+                "contexts": {"rs": {"n": 12, "solve_rate": 0.95,
+                                    "backoff": None}},
+            },
+            "general_llm": {
+                "solve_rate": 0.50, "p90_wall_ms": 100, "n": 40,
+                "contexts": {},
+            },
+        },
+    }
+    order_rs = rank(["rust_special", "general_llm"], snap, context="rs")
+    assert order_rs[0] == "rust_special"     # pre-fix: general_llm
+    # without a context entry the mechanism rate stands (0.50 wins)
+    order_plain = rank(["rust_special", "general_llm"], snap)
+    assert order_plain[0] == "general_llm"
+    order_py = rank(["rust_special", "general_llm"], snap, context="py")
+    assert order_py[0] == "general_llm"
+    # a sparse context inherits the mechanism rate at learn() time —
+    # reading contexts[c] IS the ladder (backoff recorded verbatim)
+    snap["mechanisms"]["rust_special"]["contexts"]["py"] = {
+        "n": 2, "solve_rate": 0.20, "backoff": "mechanism"}
+    order_py2 = rank(["rust_special", "general_llm"], snap, context="py")
+    assert order_py2[0] == "general_llm"     # inherited 0.20 stands
