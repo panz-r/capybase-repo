@@ -405,3 +405,34 @@ def test_rr18_43_indentation_levels_never_collide_in_preimage(tmp_path):
                    rep4),
         store=store, language="python", region_kind="function")
     assert r3.resolved_text == res4
+
+
+def test_rr20_26_contraction_conflicts_keep_their_exact_reuse(tmp_path):
+    """RR20-26 (fails pre-fix: near-miss 'whole-file-on-region record'
+    — the accepted 25-line resolution over a 45-line base with 3/4-line
+    sides exceeded 3*max(3,4)+10=22): a contraction conflict's
+    resolution legitimately spans BASE scale — the bound includes base
+    now, and the exact history reuse survives instead of falling to
+    LLM re-synthesis. The guard itself stays: a record far beyond even
+    base scale still declines."""
+    base = "\n".join(f"base line {i} of the old error block" for i in range(45)) + "\n"
+    cur = "    return helper_a(errors)\n" * 3
+    rep = "    return helper_b(errors)\n" * 4
+    resolved = "\n".join(f"consolidated line {i}" for i in range(25)) + "\n"
+    unit = _unit(base, cur, rep)
+    exp = _exp(base, cur, rep, resolved)
+    store = _store(tmp_path, [exp])
+    cand = find_exact_reuse(
+        unit=unit, store=store, language="python",
+        region_kind="function")
+    assert cand is not None                    # pre-fix: None (near-miss)
+    assert cand.resolved_text == resolved
+    # the guard still refuses a record FAR beyond every side incl. base
+    huge = "\n".join(f"line {i}" for i in range(400)) + "\n"
+    exp2 = _exp(base, cur, rep, huge)
+    store2 = _store(tmp_path / "s2", [exp2])
+    declined = find_exact_reuse(
+        unit=unit, store=store2, language="python",
+        region_kind="function")
+    assert declined.resolved_text == ""           # no full match
+    assert any("whole-file-on-region" in nm for nm in declined.near_misses)

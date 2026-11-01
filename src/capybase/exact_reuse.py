@@ -246,7 +246,16 @@ def find_exact_reuse(
         # pre-fix stores) would splice an entire stale file into the region.
         # Generous bound: 3x the larger side + 10 lines of legitimate
         # expansion (the sibling guard pattern from _try_step_pattern_reuse).
+        # RR20-26: BASE rides the bound too — a contraction conflict
+        # (both sides shrank a large base block; the accepted
+        # resolution legitimately spans base scale) read
+        # side_max = max(3, 4, 1) = 4 and a 25-line resolution was
+        # falsely filed as whole-file-on-region, dropping the exact
+        # history reuse to an LLM re-synthesis. The guard's purpose —
+        # refusing a record FAR beyond the region — is untouched: a
+        # whole-file record still exceeds 3x base + 10.
         _side_max = max(
+            len(base.splitlines()),
             len(current.splitlines()), len(replayed.splitlines()), 1)
         if len(resolved.splitlines()) > 3 * _side_max + 10:
             near_misses.append(
