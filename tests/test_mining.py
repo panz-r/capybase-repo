@@ -288,3 +288,34 @@ def test_rr17_39_generic_calls_group_under_the_callee():
     assert rules[0].pattern_new.startswith("allocate_buffer")
     # the plain-call law rides unchanged (the connect corpus)
     assert len(mine_patterns(_connect_records(), min_support=3)) == 1
+
+
+def test_rr22_23_sigil_literals_cannot_shadow_placeholders():
+    """RR22-23 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green
+    both sides, live-probed): the claim was that the ANCHOR rule's
+    bare startswith('$v') counts literal sigil tokens ($val,
+    $version) as placeholders and declines valid rules. It cannot:
+    _tokens SPLITS sigils from identifiers ('$val' -> ['$', 'val'],
+    live-probed; the quoted forms too), so no literal token's text
+    ever begins '$v' — the loose check only ever matches genuine
+    $vN placeholders, which are exactly f'$v{i}'. The stricter
+    digit check at _side_regex stays the load-bearing one. The
+    blueprint's tightening is behaviorally identical churn."""
+    from capybase.mining import _tokens, normalize_group
+    assert _tokens("$val") == ["$", "val"]
+    assert _tokens("$verbose=1") == ["$", "verbose", "=", "1"]
+    assert " \"$" in _tokens("echo \"$version\"")  # sigil split here too
+    # an invariant sigil literal is a real anchor: the rule passes
+    # with the literal preserved in the pattern
+    out = normalize_group([
+        ("$val 1;", "log 1;"),
+        ("$val 2;", "log 2;"),
+    ])
+    assert out is not None
+    assert out[0].startswith("$val") and out[1].startswith("log")
+    # control (green both sides): the genuine all-variable wash
+    # (every column varies on both sides) still declines
+    assert normalize_group([
+        ("1 2;", "3 4;"),
+        ("5 6;", "7 8;"),
+    ]) is None
