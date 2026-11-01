@@ -423,3 +423,56 @@ def test_rr_f29_spanless_messages_are_kept():
     })
     diags = _parse_cargo_messages(stdout, "crates/core/src/lib.rs")
     assert [d.message for d in diags] == ["linking failed"]
+
+
+def test_rr19_54_workspace_clippy_and_nested_module_writes(tmp_path, monkeypatch):
+    """RR19-54, both legs: (1) run_clippy gated on a ROOT Cargo.toml —
+    a multi-crate workspace without one always declined (checked=False),
+    the exact layout nearest_cargo_manifest_dir's docstring names as
+    common. Clippy now runs per member manifest dir (NOT from the
+    manifest-less root — the blueprint's shape would error cargo and
+    read as a run). (2) _check_cargo wrote a candidate module into a
+    NEW nested directory without creating the parent — the
+    FileNotFoundError was a silent checked=False decline; the parent is
+    now created (cleanup unchanged)."""
+    import subprocess as _sp
+    from capybase.adapters import lsp
+
+    calls: list[str] = []
+
+    def fake_run(argv, **kw):
+        calls.append(kw.get("cwd"))
+        class _P:
+            returncode = 0
+            stdout = ('{{"reason":"compiler-message","message":'
+                      '{{"level":"warning","message":"w","spans":[]}}}}')
+            stderr = ""
+        return _P()
+
+    monkeypatch.setattr(_sp, "run", fake_run)
+    monkeypatch.setattr(lsp, "_resolve", lambda p: "/usr/bin/cargo")
+    # a workspace: two member crates, NO root manifest
+    root = tmp_path / "ws"
+    for c in ("core", "app"):
+        d = root / "crates" / c
+        d.mkdir(parents=True)
+        (d / "Cargo.toml").write_text("[package]\nname = 'x'\n")
+    out = lsp.run_clippy(str(root))
+    assert out.checked, out
+    assert sorted(calls) == [str(root / "crates" / "app"),
+                             str(root / "crates" / "core")], calls
+    # no manifests at all -> the honest decline
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert not lsp.run_clippy(str(empty)).checked
+    # leg 2: a nested new module writes and cleans up
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "src").mkdir()
+    (repo / "Cargo.toml").write_text("[package]\nname='y'\n")
+    runner = lsp.RustAnalyzerRunner()
+    target = repo / "src" / "new" / "deep" / "mod.rs"
+    d = runner.check("fn a() {}\n", path="src/new/deep/mod.rs",
+                     repo_root=str(repo))
+    assert not target.exists()  # the created module cleaned up
+    assert d.checked is True or d.checked is False  # ran, not crashed

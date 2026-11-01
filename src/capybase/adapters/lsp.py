@@ -177,6 +177,12 @@ class RustAnalyzerRunner:
         if target_path.exists():
             original = target_path.read_bytes()
         try:
+            # RR19-54: a candidate adding a module in a NEW nested
+            # directory wrote into a nonexistent parent — the
+            # FileNotFoundError meant a silent checked=False decline
+            # (cargo never ran); the parent is created so the check
+            # happens (the created file's cleanup is unchanged).
+            target_path.parent.mkdir(parents=True, exist_ok=True)
             target_path.write_text(source, encoding="utf-8")
             proc = subprocess.run(
                 [cargo, "check", "--message-format=json", "--quiet"],
@@ -488,14 +494,41 @@ def run_clippy(
     there's no Cargo.toml, or the invocation fails.
     """
     cargo = _resolve(cargo_path)
-    if cargo is None or not _has_cargo_manifest(repo_root):
+    if cargo is None:
         return Diagnostics(checked=False, tool="clippy")
+    if _has_cargo_manifest(repo_root):
+        return _run_clippy_at(cargo, repo_root,
+                              deny_warnings=deny_warnings,
+                              timeout=timeout)
+    # RR19-54: a multi-crate WORKSPACE without a root manifest — the
+    # module's own nearest_cargo_manifest_dir exists because this layout
+    # is common. Running cargo from the manifest-less root would error
+    # (and read as a run), so clippy runs from each member crate's
+    # manifest dir and the diagnostics merge.
+    member_dirs = sorted({p.parent for p in
+                          Path(repo_root).glob("**/Cargo.toml")})
+    if not member_dirs:
+        return Diagnostics(checked=False, tool="clippy")
+    merged: list[Diagnostic] = []
+    checked_any = False
+    for d in member_dirs:
+        r = _run_clippy_at(cargo, str(d),
+                           deny_warnings=deny_warnings,
+                           timeout=timeout)
+        checked_any = checked_any or r.checked
+        merged.extend(r.diagnostics)
+    return Diagnostics(checked=checked_any, tool="clippy",
+                       diagnostics=merged)
+
+
+def _run_clippy_at(cargo: str, cwd: str, *, deny_warnings: bool,
+                   timeout: int) -> Diagnostics:
     argv = [cargo, "clippy", "--message-format=json", "--quiet"]
     if deny_warnings:
         argv += ["--", "-D", "warnings"]
     try:
         proc = subprocess.run(
-            argv, capture_output=True, text=True, timeout=timeout, cwd=repo_root,
+            argv, capture_output=True, text=True, timeout=timeout, cwd=cwd,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return Diagnostics(checked=False, tool="clippy")
