@@ -892,12 +892,18 @@ class GitBackend:
         doesn't exist at that revision — the caller treats a missing blob as
         "deleted", which is the correct signal for the resurrection scan.
         """
-        res = self._run(["show", f"{rev}:{path}"])
-        if not res.ok:
+        # RR21-49: the TEXT _run decoded stdout as UTF-8 with
+        # errors="replace" and re-encoding mapped every invalid byte
+        # to the 3-byte replacement sequence — binary blobs and
+        # non-UTF-8 legacy files came back irreversibly mangled
+        # (probed: \xff\xfe -> \xef\xbf\xbd\xef\xbf\xbd), their
+        # digests diverging from git's own object database. The RAW
+        # runner preserves bytes end-to-end; its GitError on a
+        # missing path is the same None the old !res.ok produced.
+        try:
+            return self._run_raw(["show", f"{rev}:{path}"])
+        except GitError:
             return None
-        return res.stdout.encode("utf-8", errors="replace") if isinstance(
-            res.stdout, str
-        ) else res.stdout
 
     def blob_sequence(
         self, base_oid: str, tip_oid: str, path: str, *, max_depth: int = 50,

@@ -178,3 +178,33 @@ def test_rr20_37_empty_tree_oid_matches_repo_format(tmp_path):
                 ["diff", "--name-status", "-M", want, head.strip()],
                 what="root diff")
             assert out.strip().startswith("A\tf")
+
+
+def test_rr21_49_blob_at_preserves_binary_bytes(tmp_path):
+    """RR21-49 (fails pre-fix): blob_at ran the TEXT runner — stdout
+    decoded as UTF-8 with errors='replace' and re-encoded, mapping
+    every invalid byte to the 3-byte replacement sequence (probe
+    pre-fix on a real repo: b'\\xff\\xfe\\x00...\\x80' came back as
+    b'\\xef\\xbf\\xbd\\xef\\xbf\\xbd\\x00...\\xef\\xbf\\xbd') — binary
+    blobs and non-UTF-8 legacy files irreversibly mangled, their
+    digests diverging from git's object database. The RAW runner
+    preserves bytes end-to-end; a missing path still reads as None
+    (the resurrection scan's deleted-signal)."""
+    import subprocess as sp
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def g(*a):
+        r = sp.run(["git", "-C", str(repo), *a],
+                   capture_output=True, text=True)
+        assert r.returncode == 0, (a, r.stderr)
+        return r
+    g("init", "-q", "-b", "main")
+    payload = b"text\xff\xfe\x00binary\x80data"
+    (repo / "bin.dat").write_bytes(payload)
+    (repo / "t.txt").write_text("plain\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c1")
+    git = GitBackend(repo)
+    assert git.blob_at("HEAD", "bin.dat") == payload
+    assert git.blob_at("HEAD", "t.txt") == b"plain\n"
+    assert git.blob_at("HEAD", "nope.bin") is None
