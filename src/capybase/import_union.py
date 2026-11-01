@@ -296,7 +296,11 @@ def _parse_use_tree(
         items = _split_top_level(inner, ",")
         leaves: list[ImportLeaf] = []
         new_prefix = prefix + tuple(pre_segs)
-        new_raw = raw_prefix + "::".join(pre_segs) if raw_prefix else "::".join(pre_segs)
+        # RR21-13: the delimiter between the accumulated raw prefix
+        # and this group's own path — the old bare concatenation
+        # glued "std" + "io" into "stdio" for every nested leaf.
+        new_raw = ((raw_prefix + "::") if raw_prefix else "") \
+            + "::".join(pre_segs)
         for item in items:
             sub = _parse_use_tree(item.strip(), new_prefix, vis, cfg, new_raw)
             if sub is None:
@@ -339,7 +343,11 @@ def _parse_use_tree(
         real = list(full[:-1])
         return [ImportLeaf(
             path=tuple(real), binding=real[-1], visibility=vis, cfg=cfg,
-            kind="self", raw_path_text=raw_prefix + "::".join(segs),
+            # RR21-13: same delimiter law — "std::io" + "self" glued
+            # into "std::ioself" without it.
+            kind="self",
+            raw_path_text=((raw_prefix + "::") if raw_prefix else "")
+                          + "::".join(segs),
         )]
     binding = segs[-1]
     raw = (raw_prefix + ("::" if raw_prefix else "") + "::".join(segs)) if raw_prefix else "::".join(segs)

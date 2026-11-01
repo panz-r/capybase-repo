@@ -818,3 +818,33 @@ def test_rr20_75_leading_root_colon_paths_parse():
         "use std::sync::Arc;\n", [ob("use ::std::sync::Mutex;")])
     assert r2.status == STATUS_APPLIED
     assert "Mutex" in r2.text
+
+
+def test_rr21_13_raw_path_text_keeps_its_delimiters():
+    """RR21-13 (fails pre-fix): two composition sites concatenated
+    the accumulated raw_prefix onto child paths WITHOUT the '::'
+    delimiter — the brace-group prefix glued "std"+"io" into "stdio"
+    (corrupting every leaf under a nested group: probe pre-fix
+    'use std::{io::{self, Read}}' -> raws 'stdioself'/'stdio::Read')
+    and the self leaf glued "std::io"+"self" into "std::ioself".
+    path/binding were always correct (the dedup channel keys on the
+    path tuple — calibrated); raw_path_text is the display/splice
+    text and now reads like Rust."""
+    from capybase.import_union import parse_use_leaves
+    leaves = parse_use_leaves("use std::{io::{self, Read}};")
+    assert [(l.kind, l.raw_path_text) for l in leaves] == [
+        ("self", "std::io::self"), ("name", "std::io::Read")]
+    assert [l.path for l in leaves] == [
+        ("std", "io"), ("std", "io", "Read")]
+    assert parse_use_leaves("use std::{io::self};")[0].raw_path_text == \
+        "std::io::self"
+    assert parse_use_leaves(
+        "use std::io::{self, Read};")[0].raw_path_text == \
+        "std::io::self"
+    # deep nesting rides the same law
+    deep = parse_use_leaves("use a::b::{c::d::{e, f}, g};")
+    assert [l.raw_path_text for l in deep] == [
+        "a::b::c::d::e", "a::b::c::d::f", "a::b::g"]
+    # single-level groups unchanged (always correct)
+    pair = parse_use_leaves("use std::{io, fs};")
+    assert [l.raw_path_text for l in pair] == ["std::io", "std::fs"]
