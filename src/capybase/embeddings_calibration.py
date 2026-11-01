@@ -599,6 +599,13 @@ def compare_calibration(
     or the class separation changed. Pure advisory; never raises (a degenerate
     baseline yields ``drifted=False`` with empty reasons).
     """
+    # RR22-40: a FAILED probe (ok=False — 503, timeout, credentials)
+    # carries degenerate zeros, and the statistics then manufactured a
+    # full drift alarm (KS -0.8, MAD ratios 0.0) out of a transient
+    # outage — the docstring's own degenerate contract, now enforced
+    # for BOTH sides.
+    if not current.ok or not baseline.ok:
+        return DriftReport(drifted=False, reasons=[])
     reasons: list[str] = []
     rel_shift = _median_shift(current.related, baseline.related)
     unrel_shift = _median_shift(current.unrelated, baseline.unrelated)

@@ -681,3 +681,26 @@ def test_rr19_62_well_separated_zones_order_green_over_red(monkeypatch):
     cal2 = ec.calibrate_thresholds(_DomainFakeClient(),
                                    embeddings_model="embed")
     assert cal2.green_threshold >= cal2.amber_threshold >= cal2.red_threshold
+
+
+def test_rr22_40_failed_probe_never_manufactures_drift():
+    """RR22-40 (fails pre-fix — three drift reasons from an outage):
+    a failed probe (ok=False — 503, timeout, credentials) carries
+    degenerate zeros, and the statistics manufactured a full drift
+    alarm (KS Δ -0.8, MAD ratios 0.0) out of a TRANSIENT outage —
+    cache invalidation and drift telemetry firing on a connection
+    failure. The docstring's own degenerate contract now holds for
+    both sides: drifted=False, no reasons."""
+    from dataclasses import replace
+
+    from capybase.embeddings_calibration import compare_calibration
+    failed = replace(_cal(), ok=False, ks_separation=0.0,
+                     related_mad=0.0, unrelated_mad=0.0)
+    r = compare_calibration(failed, _cal())
+    assert r.drifted is False and r.reasons == []
+    r2 = compare_calibration(_cal(), failed)
+    assert r2.drifted is False and r2.reasons == []
+    # control (green both sides): a genuine drift still fires
+    shifted = _cal(related_median=0.4, ks_separation=0.3)
+    r3 = compare_calibration(shifted, _cal())
+    assert r3.drifted is True and r3.reasons
