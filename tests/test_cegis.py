@@ -525,7 +525,11 @@ def test_the_reproducer_is_the_run(o17_repo):
         cx, minimal_input={"command": [sys.executable,
                                        "other-script"],
                            "cwd_rel": ""})
-    with pytest.raises(ValueError, match="probe identity"):
+    # RR20-64 EVOLVED: the tamper shape (a foreign command, no
+    # stamp) now names itself honestly — 'neither its recorded
+    # command nor a stamped shrunk input'
+    with pytest.raises(ValueError,
+                       match="neither its recorded command"):
         rerun_witness(o17_repo["git"], tampered,
                       versions=o17_repo["versions"],
                       candidate_oid=o17_repo["fix"])
@@ -545,3 +549,48 @@ def test_the_reproducer_is_the_run(o17_repo):
                             versions=o17_repo["versions"],
                             candidate_oid=o17_repo["fumble"])
     assert fixed.passed and not fumbled.passed
+
+
+def test_rr20_64_stamped_shrunk_witness_reruns(o17_repo):
+    """RR20-64 (fails pre-fix: the guard compared EVERY reproducer
+    to the PROBE's fingerprint — the original command's hash — so a
+    legitimately SHRUNK reproducer (SA7 delta debugging) raised
+    'tampered with or badly shrunk' and the CEGIS round died the
+    moment minimization SUCCEEDED): the shrunk input carries its OWN
+    stamp (minimize stamps it at shrink time) and the gate verifies
+    THAT; the tamper shapes still refuse."""
+    import dataclasses
+    import sys as _sys
+
+    cx = _witness(o17_repo)
+    shrunk = dataclasses.replace(
+        cx, minimal_input={
+            "command": list(cx.minimal_input["command"])[:1],
+            "cwd_rel": cx.minimal_input.get("cwd_rel", ""),
+            # the stamp minimize would have written
+            "input_fingerprint": _fingerprint_of(
+                list(cx.minimal_input["command"])[:1],
+                cx.minimal_input.get("cwd_rel", "")),
+        })
+    # the stamped shrunk witness passes the identity gate (its rerun
+    # outcome is whatever the probe does — the gate must NOT raise)
+    try:
+        rerun_witness(o17_repo["git"], shrunk,
+                      versions=o17_repo["versions"],
+                      candidate_oid=o17_repo["fix"])
+    except ValueError as e:
+        raise AssertionError(f"stamped shrunk witness refused: {e}")
+    # a WRONG stamp still refuses
+    bad = dataclasses.replace(
+        shrunk, minimal_input={
+            **shrunk.minimal_input, "input_fingerprint": "0" * 16})
+    import pytest as _pytest
+    with _pytest.raises(ValueError, match="minimal_input fingerprint"):
+        rerun_witness(o17_repo["git"], bad,
+                      versions=o17_repo["versions"],
+                      candidate_oid=o17_repo["fix"])
+
+
+def _fingerprint_of(command, cwd_rel):
+    from capybase.semantic_assurance import _input_fingerprint
+    return _input_fingerprint(list(command), cwd_rel)

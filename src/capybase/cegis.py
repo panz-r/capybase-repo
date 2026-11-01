@@ -128,15 +128,43 @@ def rerun_witness(git, cx: Counterexample, *, versions: dict,
     # wrong witness (the review's live find: the class-flip guard
     # only catches this by accident, when the wrong probe happens
     # to read differently on S/R/T)
-    if cx.probe.input_fingerprint and \
-            _input_fingerprint(list(command), cwd_rel) \
-            != cx.probe.input_fingerprint:
+    # RR20-64: WHICH fingerprint the reproducer must match — the
+    # probe's names the ORIGINAL command; a legitimately-SHRUNK
+    # reproducer (SA7 delta debugging) never matches it, and the
+    # old unconditional comparison made every minimized witness
+    # raise 'tampered with or badly shrunk', killing the CEGIS
+    # round the moment minimization SUCCEEDED. The shrunk input
+    # carries its OWN stamp (minimize stamps input_fingerprint at
+    # shrink time); an UNSTAMPED minimal_input falls back to the
+    # probe comparison only when the command is UNCHANGED (the
+    # shapes the probe fingerprint was meant to bind).
+    _min_fp = cx.minimal_input.get("input_fingerprint") \
+        if isinstance(cx.minimal_input, dict) else None
+    if _min_fp:
+        if _input_fingerprint(list(command), cwd_rel) != _min_fp:
+            raise ValueError(
+                f"the witness {cx.counterexample_id}'s reproducer "
+                f"does not match its minimal_input fingerprint — "
+                f"the stored reproducer was tampered with; "
+                f"refusing to judge the wrong witness")
+    elif list(command) == list(cx.probe.command):
+        if (cx.probe.input_fingerprint
+                and _input_fingerprint(list(command), cwd_rel)
+                != cx.probe.input_fingerprint):
+            raise ValueError(
+                f"the witness {cx.counterexample_id}'s reproducer "
+                f"does not match its probe identity (input "
+                f"fingerprint mismatch) — the stored minimal_input "
+                f"was tampered with or badly shrunk; refusing to "
+                f"judge the wrong witness")
+    elif cx.probe.input_fingerprint:
+        # a DIFFERENT command with no minimal stamp and a recorded
+        # probe fingerprint: neither the original nor a stamped
+        # shrunk reproducer — the tamper shape.
         raise ValueError(
-            f"the witness {cx.counterexample_id}'s reproducer "
-            f"does not match its probe identity (input "
-            f"fingerprint mismatch) — the stored minimal_input "
-            f"was tampered with or badly shrunk; refusing to "
-            f"judge the wrong witness")
+            f"the witness {cx.counterexample_id}'s reproducer is "
+            f"neither its recorded command nor a stamped shrunk "
+            f"input — refusing to judge the wrong witness")
     for anchor in (BehaviorVersion.SOURCE, BehaviorVersion.REPLAY,
                    BehaviorVersion.TARGET):
         if anchor not in versions:

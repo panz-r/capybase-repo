@@ -329,6 +329,16 @@ def minimize_counterexample(cx, predicate, *, max_calls: int = 96):
     minimized = {**minimized_noise, **reproducer}
     if minimized == cx.minimal_input:
         return cx, report
+    # RR20-64: stamp the SHRUNK reproducer's own fingerprint — the
+    # CEGIS rerun guard compares against it (the probe's fingerprint
+    # names the ORIGINAL command and a legitimately-shrunk reproducer
+    # never matches it; without a stamp the rerun could not verify a
+    # shrunk witness at all).
+    from capybase.semantic_assurance import _input_fingerprint
+    _cmd = minimized.get("command")
+    if isinstance(_cmd, (list, tuple)):
+        minimized["input_fingerprint"] = _input_fingerprint(
+            list(_cmd), str(minimized.get("cwd_rel", "")))
     return replace(cx, minimal_input=minimized), report
 
 

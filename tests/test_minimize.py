@@ -231,9 +231,14 @@ def test_minimize_counterexample():
     cx2, rep = minimize_counterexample(
         cx, lambda v: "--timeout" in v.get("args", []))
     # the noise shrinks; the reproducer floor holds
+    # RR20-64: the shrunk reproducer carries its OWN fingerprint
+    # stamp (the CEGIS rerun gate's binding for minimized inputs)
+    from capybase.semantic_assurance import _input_fingerprint
     assert cx2.minimal_input == {
         "command": [sys.executable, "probe.py"],
-        "cwd_rel": "", "args": ["--timeout"]}
+        "cwd_rel": "", "args": ["--timeout"],
+        "input_fingerprint": _input_fingerprint(
+            [sys.executable, "probe.py"], "")}
     assert cx2.counterexample_id == cx.counterexample_id
     assert cx2.violated_obligations == cx.violated_obligations
     assert cx.minimal_input["env"] == {"A": "1"}   # untouched
@@ -270,8 +275,15 @@ def test_the_reproducer_floor():
         cx.minimal_input["command"]
     assert cx2.minimal_input.get("cwd_rel") == \
         cx.minimal_input["cwd_rel"]
-    # the noise around the reproducer is gone
-    assert set(cx2.minimal_input) == {"command", "cwd_rel"}
+    # the noise around the reproducer is gone (RR20-64: beside the
+    # reproducer's own fingerprint STAMP — the CEGIS gate's binding
+    # for minimized inputs)
+    from capybase.semantic_assurance import _input_fingerprint
+    assert set(cx2.minimal_input) == \
+        {"command", "cwd_rel", "input_fingerprint"}
+    assert cx2.minimal_input["input_fingerprint"] == \
+        _input_fingerprint(cx2.minimal_input["command"],
+                           cx2.minimal_input["cwd_rel"])
     assert cx2.counterexample_id == cx.counterexample_id
     assert rep.final_recheck_passed is True
 
