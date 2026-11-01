@@ -164,13 +164,20 @@ def build_residual_clusters(plan: ReplayPlan, obligations, *,
         # indexes (the symbol tier + the include chain) — absent
         # without a graph, present as bounded context with one
         if graph is not None:
+            # RR21-31: declarations ride the same sorted-deduplicated
+            # law as every other section (the builder's own contract)
+            # — the old extend() listed by SYMBOL iteration order and
+            # duplicated on overlapping homes, non-canonical for the
+            # serializers hashing these sections.
+            decl_pairs: set[tuple[str, str]] = set()
             import_pairs: set[tuple[str, str]] = set()
             for sym in sorted({r.new for r in rels}):
                 homes = sorted(graph.files_defining(sym))
-                cluster.declarations.extend((f, sym) for f in homes)
+                decl_pairs.update((f, sym) for f in homes)
                 import_pairs.update(
                     (imp, sym) for f in homes
                     for imp in graph.files_including(f))
+            cluster.declarations = sorted(decl_pairs)
             cluster.imports = sorted(import_pairs)
 
         # related replay obligations: the plan's non-residual work

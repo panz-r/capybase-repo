@@ -341,3 +341,40 @@ def test_rr16_08_operator_symbols_are_used_symbols():
     assert _uses_symbol(["foo();"], "foo")
     assert not _uses_symbol(["sender();"], "send")
     assert not _uses_symbol(["foobar();"], "foo")
+
+
+def test_rr21_31_declarations_are_a_sorted_deduplicated_union():
+    """RR21-31 (fails pre-fix): declarations was the ONE section
+    built by in-place extend() — ordered by SYMBOL iteration rather
+    than (file, symbol) tuple order (probe pre-fix on a coalesced
+    cluster: [('z_file.py', 'alpha_sym'), ('a_file.py',
+    'zeta_sym')] — non-canonical), violating the builder's own
+    contract ('Deterministic: every section is a sorted,
+    deduplicated union') and the serializers hashing these
+    sections. Same set-then-sorted law as every sibling now."""
+    from capybase.repair_graph import CandidateEdit, build_repair_graph
+    edits = [
+        CandidateEdit(id="E1", file="z_file.py", span=(1, 1),
+                      before="def old_a():", after="def alpha_sym():"),
+        CandidateEdit(id="E2", file="a_file.py", span=(1, 1),
+                      before="def old_z():", after="def zeta_sym():"),
+    ]
+    graph = build_repair_graph(
+        candidate_texts={"z_file.py": "def alpha_sym():\n    pass\n",
+                         "a_file.py": "def zeta_sym():\n    pass\n"},
+        target_texts={}, edits=edits, new_diagnostics=[])
+    obs = [_ob("O1", "net_a.py",
+               ("use old_s1() and old_s2()", "", "t")),
+           _ob("O2", "net_b.py",
+               ("use old_s1() and old_s2()", "", "t"))]
+    plan = build_replay_plan(obs, source_commit="c", target_tree="t")
+    rels = [_rel(old="old_s1", new="alpha_sym", owner="A", proven=True),
+            _rel(old="old_s2", new="zeta_sym", owner="B", proven=True)]
+    clusters = build_residual_clusters(plan, obs, relations=rels,
+                                       graph=graph)
+    assert len(clusters) == 1
+    c = clusters[0]
+    # canonical tuple order — file-first, NOT symbol-iteration order
+    assert c.declarations == [("a_file.py", "zeta_sym"),
+                              ("z_file.py", "alpha_sym")]
+    assert c.declarations == sorted(set(c.declarations))
