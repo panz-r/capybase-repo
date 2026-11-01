@@ -509,3 +509,24 @@ def test_rr17_61_a_flagged_packet_never_reaches_a_juror():
     assert ContradictionJuror(_complete).judge(self_citing) is None
     assert ProvenanceJuror(_complete).judge(self_citing) is None
     assert calls == []                    # no model call was spent
+
+
+def test_rr20_41_null_evidence_ids_parse_to_absence():
+    """RR20-41 (fails pre-fix: evidence_ids == ["None"] — the literal
+    string token from str(None), failing every citation lookup): JSON
+    null is absence, not a citation; a scalar id still coerces; an
+    honest list parses verbatim."""
+    from capybase.shadow_jury import parse_juror_verdict
+
+    raw_null = ('{"verdict": "SUPPORTED", "claim_id": "c1", '
+                '"evidence_ids": null}')
+    v = parse_juror_verdict(raw_null, juror_name="j")
+    assert v is not None and v.evidence_ids == []
+    raw_scalar = ('{"verdict": "SUPPORTED", "claim_id": "c1", '
+                  '"evidence_ids": "ev-7"}')
+    v2 = parse_juror_verdict(raw_scalar, juror_name="j")
+    assert len(v2.evidence_ids) == 1      # scalar coercion stands
+    raw_list = ('{"verdict": "SUPPORTED", "claim_id": "c1", '
+                '"evidence_ids": ["ev-1", "ev-2"]}')
+    v3 = parse_juror_verdict(raw_list, juror_name="j")
+    assert len(v3.evidence_ids) == 2

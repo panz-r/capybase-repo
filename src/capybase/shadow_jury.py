@@ -236,6 +236,11 @@ def parse_juror_verdict(raw_response: str, juror_name: str) -> JurorVerdict | No
     if verdict not in VERDICTS:
         return None  # garbled schema == missing verdict: abstain
     ev_ids = data.get("evidence_ids", [])
+    # RR20-41: JSON null parses to None — a juror serializing absent
+    # citations as null coerced to the PHANTOM id "None" (str(None)),
+    # failing every citation lookup downstream. Null IS absence.
+    if ev_ids is None:
+        ev_ids = []
     if not isinstance(ev_ids, list):
         ev_ids = [str(ev_ids)]
     witness = data.get("witness")
