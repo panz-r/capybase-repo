@@ -466,3 +466,40 @@ def test_the_complete_considered_invoked_sequence():
         ("mechanism_considered", "list_union",
          ALREADY_ATTEMPTED_SAME_STATE),
     ]
+
+
+def test_rr19_22_state_key_separates_hunks_of_one_file():
+    """RR19-22 REJECTED (observation-false on the suppression claim):
+    the report reads sides_digest (whole-file side texts, equal for every
+    hunk of a multi-conflict file) as the suppression key — but the
+    ALREADY_ATTEMPTED_SAME_STATE registry keys on routing_state_key, a
+    composite whose unit_id component discriminates hunks
+    ('parser.c:1:0' vs 'parser.c:1:1'): equal whole-file digests make ONE
+    component equal, never the key. Hunk 2's mechanisms cannot be
+    suppressed by hunk 1's attempt. This pin freezes the moat: two
+    units, identical path/sides/residuals/obligations/failures, different
+    unit_id -> different state key -> different attempt fingerprints."""
+    from capybase.mechanism_attempt import (
+        attempt_fingerprint, routing_state_key, sides_digest)
+    shared = dict(step=1, path="parser.c",
+                  sides_digest="a" * 12,
+                  residual_set_digest="r", obligations_digest="o",
+                  failures_digest="f")
+    k1 = routing_state_key(unit_id="parser.c:1:0", **shared)
+    k2 = routing_state_key(unit_id="parser.c:1:1", **shared)
+    assert k1 != k2, "hunks of one file must never share a state key"
+    assert attempt_fingerprint(k1, "heuristic") != \
+        attempt_fingerprint(k2, "heuristic")
+    # the digest itself is inert telemetry in this composite: the same
+    # unit's key is stable, and only its OWN inputs change it
+    assert routing_state_key(unit_id="parser.c:1:0", **shared) == k1
+    # (sanity: the shape read is the live one — sides enter via .text)
+    assert len(sides_digest(_unit_for_digest())) >= 3
+
+
+def _unit_for_digest():
+    from types import SimpleNamespace
+    return SimpleNamespace(
+        base=SimpleNamespace(text="b"),
+        current=SimpleNamespace(text="c"),
+        replayed=SimpleNamespace(text="r"))
