@@ -300,3 +300,38 @@ def test_probe_ref_validation():
     assert counterexample_id_for(named, BehaviorClass.REPLAY_ONLY,
                                  "None", "ValueError",
                                  ("bo-x",)).startswith("cx-")
+
+
+def test_rr20_71_question_mark_key_is_the_two_sided_join_contract():
+    """RR20-71 DISPOSITIONED (witness freeze; no source change): the
+    adapter's diagnostic key deliberately leaves diag.path None —
+    entities are BARE SYMBOLS at the only producer (differ.py:
+    involved_entities=(spec.focus,) where focus is surface.entity,
+    e.g. 'parse' — never 'src/auth.py::verify_token'), so the report's
+    split('::')[0] path extraction would stuff a symbol into
+    Diagnostic.path, violating the type's documented contract (the
+    NORMALIZED repo-relative path) and mis-keying unclassified
+    families (causal_validation keys them by path). The '?' leg is
+    computed IDENTICALLY on both sides of the join (diagnostic_key
+    here, repair_graph.build_repair_graph's own D{i}:... convention),
+    and the D{index} + symbol legs disambiguate — cross-file
+    counterexamples never collapse into one bucket (live-probed).
+    File association rides to_cluster(files=...), not diag.path."""
+    from capybase.counterexample import counterexample_from, ProbeRef
+    probe, cls, obl = _srtc()
+    cx_a = counterexample_from(cls, obl, probe=probe,
+                               involved_entities=("verify_token",))
+    probe_b = ProbeRef(command=("pytest", "pkg/net/x"), probe_id="p2",
+                       cwd_rel="pkg/net")
+    cx_b = counterexample_from(cls, obl, probe=probe_b,
+                               involved_entities=("dial",))
+    d1, d2 = cx_a.to_diagnostic(), cx_b.to_diagnostic()
+    assert d1.path is None and d2.path is None
+    k1, k2 = cx_a.diagnostic_key(0), cx_b.diagnostic_key(1)
+    assert k1 == "D0:?:verify_token"
+    assert k2 == "D1:?:dial"
+    assert k1 != k2                      # never one bucket
+    # the graph side computes the same keys from the projections
+    graph_side = [f"D{i}:{(d.path or '?')}:{(d.symbol or '')[:40]}"
+                  for i, d in enumerate((d1, d2))]
+    assert graph_side == [k1, k2]
