@@ -262,3 +262,35 @@ def test_rr_f09_best_for_scopes_to_the_symbol():
     assert g.best_for("Baz") is None    # no cross-symbol invention
     assert g.best_for("Foo2") is foo_h  # the OBJECT symbol counts too
     assert g.best_for(None) is foo_h    # None = the global pick
+
+
+def test_rr19_48_competing_branches_carry_their_own_resolution():
+    """RR19-48 REJECTED — the branch is the ALTERNATIVE, not the whole
+    theory: the docstring's composition semantics ('Everything
+    non-competing joins the SHARED base hypothesis') and its consumer
+    (synthesize derives operations PER CLAIM — no rule reads a sibling
+    claim's facts as context) make the isolated branch correct: a
+    competing hypothesis is the theory OF THE CONTRADICTION's one
+    resolution, and synthesize_from_graph scopes per-symbol (RR-F-09).
+    The blueprint's base+cvs duplication would inflate every branch
+    into a full-repo theory — every base claim's operations inside
+    every branch's strategy — and duplicate each base claim N+1 times
+    through the graph (statuses, dedup, ranking all downstream). The
+    report's signature-context scenario names a consumer that does not
+    exist. This witness freezes the isolation side explicitly (the
+    base side is already pinned above)."""
+    claims = [
+        _cv("Foo::bar", "MOVED_TO", "Baz::bar", VERDICT_SUPPORTED),
+        _cv("Foo::bar", "MOVED_TO", "Wrap::bar", VERDICT_SUPPORTED),
+        _cv("Other::m", "DELETED", "Other::m", VERDICT_SUPPORTED),
+    ]
+    g = HypothesisGraph()
+    g.split_competing(claims)
+    by_label = {h.label: h for h in g.hypotheses}
+    baz = by_label["competing:Foo::bar:Baz::bar"]
+    wrap = by_label["competing:Foo::bar:Wrap::bar"]
+    # each branch carries EXACTLY its own resolution — no base cargo
+    assert [c.claim.obj.symbol for c in baz.claims] == ["Baz::bar"]
+    assert [c.claim.obj.symbol for c in wrap.claims] == ["Wrap::bar"]
+    assert "Other::m" not in [
+        c.claim.subject.symbol for c in baz.claims + wrap.claims]
