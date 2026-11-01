@@ -129,8 +129,15 @@ def live_lock(repo: str | Path) -> dict | None:
         # window reads as dead (a fresh lock still holds — a run that
         # JUST started on a no-proc system owns the repo).
         created = record.get("created_at")
-        if isinstance(created, (int, float)) and \
-                time.time() - created > _STALE_NO_PROC_LOCK_SECONDS:
+        # RR23-04: an UNPROVABLE timestamp (missing, truncated,
+        # non-numeric — legacy or foreign tooling) cannot bound the
+        # refusal either: the old check silently SKIPPED on a bad
+        # created_at and the lock read alive FOREVER (a recycled pid
+        # certifying a dead run — the permanent CI deadlock). The
+        # honest verdict for an unprovable lock is DEAD.
+        if not isinstance(created, (int, float)):
+            return None
+        if time.time() - created > _STALE_NO_PROC_LOCK_SECONDS:
             return None
     if record.get("repo") != str(Path(repo).resolve()):
         return None  # the lock belongs to a different directory (a copy)
@@ -165,29 +172,39 @@ def _acquire_lock_file(repo: str | Path) -> bool:
             "created_at": time.time(),
             "repo": str(Path(repo).resolve()),
         })
-        tmp = p.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
-        try:
-            tmp.write_text(data, encoding="utf-8")
-            for _ in range(2):
-                try:
-                    os.link(tmp, p)
-                    return True
-                except FileExistsError:
-                    if live_lock(repo) is not None:
-                        return False  # a live run won the race
-                    try:
-                        p.unlink()    # stale — evict, retry once
-                    except OSError:
-                        return False
-            return False
-        finally:
+        # RR23-03: O_CREAT|O_EXCL create-or-fail replaces the tmp+
+        # os.link protocol — link is unsupported on NFS/FAT32/9p/
+        # virtiofs container mounts (ENOTSUP/EPERM), and that error
+        # escaped to the outer best-effort `return True`: the lock
+        # was GRANTED with no lock file on disk, and two concurrent
+        # runs both held the "exclusive" guard. O_EXCL is the
+        # POSIX-atomic create-everywhere form. The blueprint's
+        # write+replace fallback REJECTED — replace() overwrites,
+        # reintroducing the RR20-11 TOCTOU clobber; a create that
+        # fails for a NON-existence reason DECLINES the run instead.
+        for _ in range(2):
             try:
-                tmp.unlink()
+                fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                             0o644)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(data)
+                return True
+            except FileExistsError:
+                if live_lock(repo) is not None:
+                    return False  # a live run won the race
+                try:
+                    p.unlink()    # stale — evict, retry once
+                except OSError:
+                    return False
             except OSError:
-                pass
+                return False  # creation refused (mount/permission) —
+                #               # never claim a lock that is not on disk
+        return False
     except OSError:
         # the best-effort contract: a lock directory that cannot
         # exist cannot exclude anyone — proceed (write_lock parity).
+        # (This arm now covers only the PREPARE steps above — mkdir,
+        # the payload build — never the atomic create itself.)
         return True
 
 

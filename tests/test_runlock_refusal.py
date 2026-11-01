@@ -121,11 +121,15 @@ def test_rr18_45_stale_no_proc_lock_reads_dead(tmp_path):
     rec["created_at"] = time.time()
     lock_path(tmp_path).write_text(json.dumps(rec))
     assert live_lock(tmp_path) is not None      # fresh → holds
-    # a legacy lock without created_at keeps today's behavior
-    # (the bare pid test — no regression for pre-existing locks)
+    # a legacy lock without created_at — pin leg EVOLVED by RR23-04:
+    # this shape pinned the bare pid test as "no regression", but an
+    # unprovable timestamp cannot bound the refusal, and a recycled
+    # pid then certified a DEAD run forever (the permanent CI
+    # deadlock — the report's exact finding). The honest verdict for
+    # an unprovable lock is DEAD.
     del rec["created_at"]
     lock_path(tmp_path).write_text(json.dumps(rec))
-    assert live_lock(tmp_path) is not None
+    assert live_lock(tmp_path) is None
 
 
 def test_rr20_11_acquisition_is_atomic_under_the_race(tmp_path):
@@ -188,3 +192,52 @@ def test_rr20_11_stale_lock_is_evicted_and_taken(tmp_path):
         data = json.loads(p.read_text(encoding="utf-8"))
         assert data["pid"] == os.getpid()   # OUR lock replaced the stale
     assert not p.exists()                    # outermost exit cleared
+
+
+def test_rr23_03_refused_create_never_grants_the_lock(tmp_path):
+    """RR23-03 (CRITICAL; fails pre-fix — the ENOTSUP link escaped to
+    the best-effort `return True`, granting the lock with NO file on
+    disk, both concurrent runs holding the 'exclusive' guard): the
+    tmp+os.link protocol assumed link support; NFS/FAT32/9p/virtiofs
+    container mounts refuse it. O_CREAT|O_EXCL is the create-or-fail
+    primitive everywhere, and a create refused for a NON-existence
+    reason (EPERM/ENOTSUP/EROFS) DECLINES — never claims a lock that
+    is not on disk. The blueprint's write+replace fallback was
+    REJECTED: replace() overwrites, the RR20-11 TOCTOU clobber."""
+    import errno
+    import os
+    from unittest.mock import patch
+
+    import capybase.runlock as RL
+    real_open = os.open
+
+    def refusing_open(path, flags, *a, **k):
+        if flags & os.O_EXCL:
+            raise OSError(errno.EPERM, "Operation not permitted")
+        return real_open(path, flags, *a, **k)
+
+    with patch.object(os, "open", refusing_open):
+        assert RL._acquire_lock_file(tmp_path) is False
+    # normal acquisition creates the file; a live second entrant loses
+    assert RL._acquire_lock_file(tmp_path) is True
+    assert RL.lock_path(tmp_path).exists()
+    assert RL._acquire_lock_file(tmp_path) is False  # same-pid = live
+
+
+def test_rr23_04_unprovable_timestamp_reads_dead(tmp_path):
+    """RR23-04 (fails pre-fix — the corrupt lock read LIVE forever):
+    on no-/proc systems the staleness window is the only bound on a
+    recycled pid, and a missing/non-numeric created_at silently
+    SKIPPED the bound — an unprovable lock certified alive, deadlocking
+    every future run until a human deleted run.lock (the report's CI
+    scenario). An unprovable timestamp now reads DEAD."""
+    import json
+    import os
+
+    from capybase.runlock import live_lock, lock_path
+    (tmp_path / ".rebase-agent").mkdir(parents=True)
+    for bad in (None, "yesterday", 123, {"t": 1}):
+        rec = {"pid": os.getpid(), "start_time": None,
+               "created_at": bad, "repo": str(tmp_path.resolve())}
+        lock_path(tmp_path).write_text(json.dumps(rec))
+        assert live_lock(tmp_path) is None, bad
