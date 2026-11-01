@@ -325,3 +325,34 @@ def test_rr18_23_builtin_and_prose_tokens_never_stale():
     text = ("# NOTE: returns None; raises TimeoutError on hangup; "
             "uses MAX_RETRIES")
     assert _comment_identifiers(text) == {"MAX_RETRIES"}
+
+
+def test_rr19_40_char_offset_contract_and_numpy_untyped_params():
+    """RR19-40, two legs: (1) the report read the parameter's NAME
+    ('comment_byte_offset') and proposed byte-slicing the str — but the
+    ONE live caller (comment_verifiers' DOC_SIGNATURE_MISMATCH site)
+    passes enumerate_comment_spans' entry.start, a CHARACTER offset, so
+    the pre-fix char-in/char-sliced pair was CONSISTENT and the byte
+    conversion would have BROKEN it on multibyte files (probe: with byte
+    slicing, the live caller's char offset loses the enclosing function;
+    with char slicing it resolves {alpha, beta} through three
+    multibyte comment lines). THE NAME WAS THE DEFECT: the parameter and
+    docstring now say CHARACTER offsets. (2) the numpydoc TYPE is
+    optional — 'target :' alone is a documented param; the COLON stays
+    required (a bare word in a Parameters section is ambiguous between
+    a param name and a description fragment — the parser's no-false-
+    positives law)."""
+    from capybase.adapters.docstring_parser import (
+        parse_docstring_params, signature_params_for_enclosing)
+    src = ('# héllo wörld — ünïcödé\n' * 3
+           + 'def f(alpha, beta):\n    "doc"\n    return 1\n')
+    off = src.index("def f")  # the live caller's unit: CHARACTER offset
+    assert signature_params_for_enclosing(src, "python", off) == {
+        "alpha", "beta"}
+    doc = ("Do things.\n\nParameters\n----------\ntarget :\n"
+           "    Target system handle.\ncount : int\n    How many.\n")
+    info = parse_docstring_params(doc, "python")
+    assert info.params == {"target", "count"}, info.params
+    # the no-false-positives control: a bare description word is not a param
+    doc2 = ("T.\n\nParameters\n----------\nx : int\n    see\n")
+    assert parse_docstring_params(doc2, "python").params == {"x"}

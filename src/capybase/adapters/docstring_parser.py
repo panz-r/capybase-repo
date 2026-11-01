@@ -108,27 +108,33 @@ _EXCLUDED_PARAMS = frozenset({"self", "cls"})
 
 
 def signature_params_for_enclosing(
-    text: str, lang: str | None, comment_byte_offset: int,
+    text: str, lang: str | None, comment_offset: int,
 ) -> set[str]:
-    """The params of the function whose body contains ``comment_byte_offset``.
+    """The params of the function whose body contains ``comment_offset``.
 
-    Used by the DOC_SIGNATURE_MISMATCH verifier: given a docstring/comment at a
-    byte offset, find its enclosing function and return that function's param
-    names (excluding ``self``/``cls``). Returns an empty set when the offset
-    isn't inside a function or the language is unsupported.
+    Used by the DOC_SIGNATURE_MISMATCH verifier: given a docstring/comment
+    at a CHARACTER offset (enumerate_comment_spans yields character
+    indices over the str — RR19-40 corrected the parameter's name and
+    docstring, which both claimed BYTE offsets: the one live caller
+    passes entry.start, a character offset, and slicing a str by a byte
+    count over-reads past multibyte content — the name was the defect,
+    not the slicing), find its enclosing function and return that
+    function's param names (excluding ``self``/``cls``). Returns an
+    empty set when the offset isn't inside a function or the language
+    is unsupported.
     """
     if lang not in ("python", "py"):
         return set()
     try:
         import ast
-    except ImportError:  # pragma: no cover
+    except ImportError:  # pragma: no cover — ast is stdlib
         return set()
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return set()
 
-    comment_line = text[:comment_byte_offset].count("\n") + 1  # 1-based
+    comment_line = text[:max(0, comment_offset)].count("\n") + 1  # 1-based
 
     def _find(node) -> set[str] | None:
         # Walk depth-first; return the innermost function containing the line.
@@ -183,7 +189,11 @@ _GOOGLE_PARAM_RE = re.compile(r"^\s+(\*{0,2}\w+)\s*(?:\([^)]*\))?\s*:")
 
 #: A documented param name in NumPy-style (``name : type``). The leading
 #: whitespace is optional — NumPy params can be at the section's base indent.
-_NUMPY_PARAM_RE = re.compile(r"^\s*(\*{0,2}\w+)\s*:\s*\S")
+#: RR19-40: the TYPE is optional per the numpydoc spec — ``name :`` alone
+#: is a documented param. The COLON stays required: within a Parameters
+#: section a bare single word is ambiguous between a param name and a
+#: description fragment, and the parser's law is no false positives.
+_NUMPY_PARAM_RE = re.compile(r"^\s*(\*{0,2}\w+)\s*:\s*(?:\S.*)?$")
 
 
 def parse_docstring_params(
