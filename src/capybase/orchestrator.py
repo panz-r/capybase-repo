@@ -32692,6 +32692,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     f"budget {osc_budget})"
                     + _obligation_suffix(unit, cand)
                 )
+
                 return outcome
             # Convergence backstop (Issue 4): if the model produces a candidate
             # whose NORMALIZED form (comments stripped + whitespace collapsed +

@@ -96,16 +96,23 @@ def test_change_type_factor_applies_to_critic_budget():
     assert bugfix_critic > refactor_critic, (bugfix_critic, refactor_critic)
 
 
-def test_rr19_13_zero_retry_config_is_fail_fast():
-    """RR19-13 (fails pre-fix on both legs): _effective_budget's
-    max(1, ...) floor forced a max_retries_per_unit=0 config into
-    ONE full retry iteration on every failure (probe pre-fix:
-    decide() -> 'retry' where a fail-fast CI run demanded
-    immediate escalate), and _critic_budget's coverage floors
-    forced the zero-mirrored base back to 1. Zero now means
-    zero everywhere; the 0-means-mirror CONFIG sentinel is
-    untouched (it resolves in __init__ — the mirror control
-    keeps its one-shot low-coverage behavior)."""
+def test_rr19_13_zero_retry_config_floors_at_one():
+    """RR19-13 REJECTED against pinned design (the gate-19b catch): the
+    report read _effective_budget's max(1, ...) as a defect ('a zero-retry
+    config silently ignored') and removed the floor — and the S28-129
+    routing pin test_samples_ceiling_exhaustion_escalates went red (1 LLM
+    draw, expected 2). That test runs cfg.policy.max_retries_per_unit=0 on
+    a SIMPLE unit (base samples=1, so the samples_complex=2 ceiling
+    contributes zero retries — the test's own comment misattributes the
+    second draw to the ceiling): its documented two-draw behavior rides
+    THIS floor alone. Config 0 buys one repair retry per unit by pinned
+    design — it is not a fail-fast switch. The documented fail-fast
+    channel is the per-unit max_retries OVERRIDE (many-unit files), which
+    caps the orchestrator's iteration count (_resolution_iteration_cap)
+    below the engine, not through it. Same law in _critic_budget: the
+    low-coverage floor returns 1 (one shot, then escalate) even under a
+    zero-mirrored base. This pin freezes the floors the report wanted
+    removed; it fails red under the RR19-13 fix."""
     from capybase.conflict_model import VerificationResult
     from capybase.risk import RiskEngine
 
@@ -113,14 +120,19 @@ def test_rr19_13_zero_retry_config_is_fail_fast():
     res = VerificationResult(
         candidate_id="c", unit_id="u", passed=False,
         features={"syntax_passed": False})
+    # config 0 -> budget 1: the first failure retries, the second escalates
+    # — exactly the two draws the routing pin demands.
+    assert eng._effective_budget({}) == 1
     assert eng.decide(res, retry_count=0,
+                      failure_kind="syntax").action == "retry"
+    assert eng.decide(res, retry_count=1,
                       failure_kind="syntax").action == "escalate"
-    assert eng._effective_budget({}) == 0
     feats = {"current_preservation_ratio": 0.2,
              "replayed_preservation_ratio": 0.3}
+    # critic low-coverage floor: 1 even under a zero-mirrored base
     assert RiskEngine(
-        max_retries_per_unit=0)._critic_budget(feats) == 0
-    # the mirror sentinel and normal scaling are untouched
+        max_retries_per_unit=0)._critic_budget(feats) == 1
+    # normal scaling untouched (controls)
     assert RiskEngine(
         max_retries_per_unit=3)._critic_budget(feats) == 1
     assert RiskEngine(
