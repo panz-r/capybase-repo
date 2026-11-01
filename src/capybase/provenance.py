@@ -103,6 +103,8 @@ ResolutionProvenance = Literal[
     "micro_patch_repair",
     "llm_whole_file_region",
     "manual",
+    "patch_map_transport",
+    "replay_planner",
 ]
 
 #: All valid provenance values, in display order. Used by metrics (#9) to emit a
@@ -164,6 +166,8 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "micro_patch_repair",
     "llm_whole_file_region",
     "manual",
+    "patch_map_transport",
+    "replay_planner",
 )
 
 #: Sentinel for candidates serialized before provenance existed. Consumers must
@@ -236,6 +240,8 @@ PROVENANCE_LABELS: dict[str, str] = {
         "LLM whole-file region round (S31F-2: repair-against-base, "
         "region answer spliced back into the full file)"),
     "manual": "manual (human)",
+    "patch_map_transport": "patch-map transport (mechanical)",
+    "replay_planner": "replay planner (mechanical)",
     LEGACY_PROVENANCE: "(legacy)",
 }
 
