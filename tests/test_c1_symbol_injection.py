@@ -209,3 +209,36 @@ def test_missing_symbols_rust_not_found_rides_the_shared_source():
     # the language gate unchanged (a rust shape never parses as C)
     assert parse_missing_symbols(
         "cannot find value `x` in this scope", "c") == []
+
+
+def test_rr21_57_semicolon_law_is_the_rust_c_contract():
+    """RR21-57 DISPOSITIONED UNREACHABLE (freeze pin, green both
+    sides): the semicolon guard is the consistency law between
+    inject_symbol_declaration and every live caller's DISCOVERY —
+    find_symbol_declaration_lines (rust use/mod, C prototypes,
+    typedefs, forward decls — all ';'-terminated, its docstring's
+    'v1 scope') and the orchestrator's inline scans require ';' before
+    a line is ever offered. Python import repair never flows through
+    this helper: cluster_repair M3 carries its own python branch (the
+    COMPLETE import line doctrine) splicing via import_insert_at
+    directly. The report's victim call — inject_symbol_declaration(
+    ..., 'from dataclasses import dataclass', 'python') — exists in no
+    caller. The blueprint was REJECTED: gating on an explicit
+    semicolon-language allowlist makes language=None (a live fallback
+    at the orchestrator call sites) accept ANY non-empty line, trading
+    a dead guard for a weakened one."""
+    # the rust/C contract holds (controls, green both sides)
+    buf = "#include <stdio.h>\n\nint main(void) { return f(); }\n"
+    out = inject_symbol_declaration(buf, "int f(void);", "c")
+    assert out is not None and "int f(void);" in out
+    # a semicolon-less line is not this helper's currency — for ANY
+    # language, including the report's python shape (frozen behavior)
+    assert inject_symbol_declaration(
+        buf, "from dataclasses import dataclass", "python") is None
+    assert inject_symbol_declaration(buf, "import json", "python") is None
+    assert inject_symbol_declaration(buf, 'require "json"', "ruby") is None
+    # python import repair's real path: cluster_repair M3's own branch
+    # (smoke — the complete-import-line doctrine, not this helper)
+    from capybase.families import import_insert_at
+    lines = "import os\n\nx = json.dumps({})\n".splitlines()
+    assert import_insert_at(lines) == 1
