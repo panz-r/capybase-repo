@@ -212,3 +212,21 @@ def test_rr16_17_tier_a_demands_d0_d1_determinism():
     assert fabric_tier(fab2, ["u1"], CAND) == ("A", AUTO_APPLY)
     agrees2, disc2 = shadow_parity(policy2, fab2, ["u1"], CAND)
     assert agrees2 and disc2 == []
+
+
+def test_rr19_75_unparseable_candidate_ref_raises_named_valueerror():
+    """RR19-75 (fails pre-fix): unit_claim_key coerced inline and
+    dereferenced .text — an unparseable ref (a raw sha, None) crashed
+    with a bare AttributeError while the SAME module's adapt_acceptance
+    validates the identical coerce with a named ValueError. The
+    blueprint's tolerant wrap (fabricating candidate:unknown) was
+    declined: a fabricated key matches nothing on the fabric and the
+    parity gate would report discrepancies born from a typo'd ref."""
+    import pytest
+    from capybase.acceptance_fabric_adapter import unit_claim_key
+    assert unit_claim_key("u1", "candidate:c1") == (
+        "ACCEPTABLE", "unit:u1", "candidate:c1")
+    with pytest.raises(ValueError, match="parseable ref"):
+        unit_claim_key("u1", "f0a1b2c3")
+    with pytest.raises(ValueError, match="parseable ref"):
+        unit_claim_key("u1", None)

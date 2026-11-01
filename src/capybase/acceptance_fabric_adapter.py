@@ -60,8 +60,19 @@ TIER_C = "C"
 
 def unit_claim_key(unit_id: str, candidate_ref) \
         -> tuple[str, str, str]:
-    return ("ACCEPTABLE", f"unit:{unit_id}",
-            EntityRef.coerce(candidate_ref).text)
+    # RR19-75: the module's own intake contract (adapt_acceptance
+    # validates the same coerce three lines into its body) — the inline
+    # coerce dereferenced .text and crashed with a bare AttributeError
+    # on an unparseable ref. The blueprint's tolerant wrap (fabricating
+    # candidate:unknown) was declined: a fabricated key matches nothing
+    # on the fabric and the parity gate would report discrepancies born
+    # from a typo'd ref — loud and named, per the house law.
+    ref = EntityRef.coerce(candidate_ref)
+    if ref is None:
+        raise ValueError(
+            f"candidate_ref must be a parseable ref, "
+            f"got {candidate_ref!r}")
+    return ("ACCEPTABLE", f"unit:{unit_id}", ref.text)
 
 
 def _relevant_outcomes(outcomes):
