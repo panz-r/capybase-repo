@@ -503,3 +503,45 @@ def test_rr13_14_chained_assignments_need_full_target_match():
     assert C("a = 1\n", "a = 2\n", "a = 3\n", "python") is not None
     assert C("a = b = 1\n", "a = b = 2\n", "a = b = 3\n",
              "python") is not None
+
+
+def test_rr19_33_family_a_same_operator_augassign_resolves():
+    """RR19-33, leg 3 adopted (legs 1+2 REJECTED — documented conservative
+    design: the Phase 5.2 comment names the string-semicolon/multiline
+    false-decline class verbatim and its safety net ('the union/disjoint
+    rules catch those cases anyway'); a smarter separator scan would trade
+    safe abstention for licensing risk on a regex heuristic). The Python
+    family already licenses augassign value resolution (pinned: 'a += 1 /
+    a += 2 / a += 3 -> augassign'), with operator mismatch declining —
+    Family A now mirrors it: the compound operator rides the signature."""
+    r = classify_value_resolution(
+        "count += 1", "count += 2", "count += 3", "rust")
+    assert r is not None and r.kind == "assignment" and r.target == "count"
+    r = classify_value_resolution(
+        "self.total += 1", "self.total += 2", "self.total += 5", "rust")
+    assert r is not None and r.target == "self.total"
+    # operator mismatch declines (the Python family's pinned rule)
+    assert classify_value_resolution(
+        "count += 1", "count += 2", "count -= 3", "c") is None
+    # the controls hold: plain assignment, == rejection, multi-statement
+    assert classify_value_resolution(
+        "x = 1", "x = 2", "x = 3", "rust").kind == "assignment"
+    assert classify_value_resolution(
+        "status == 1", "status == 2", "status == 3", "rust") is None
+    assert classify_value_resolution(
+        "x = 1; y = 2", "x = 1", "x = 1", "rust") is None
+
+
+def test_rr19_33_string_semicolon_and_multiline_stay_conservative():
+    """RR19-33 legs 1+2 REJECTED — freezing the documented decline: the
+    Phase 5.2 tightening's own comment accepts these false-declines
+    ('conservative — a ; inside a string/bracket would false-decline, but
+    the union/disjoint rules catch those cases anyway'); a string-aware
+    separator scan inside a regex heuristic would license one-sided
+    adoption on any parser bug. The declines route to other resolution
+    paths — abstention, never a dropped conflict."""
+    assert classify_value_resolution(
+        'let d = ";";', 'let d = ",";', 'let d = ":";', "rust") is None
+    assert classify_value_resolution(
+        "x = foo()\n    .bar()\n    .baz();", "x = 1;", "x = 2;", "rust") \
+        is None

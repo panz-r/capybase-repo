@@ -327,7 +327,12 @@ _A_ASSIGN_RE = re.compile(
     # handling it means touching the target group itself)
     r"(?P<target>[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*)"  # name or obj.field
     r"(?P<type_annot>\s*:\s*[^=]+)?"  # RR-N-52: named — post-target
-    r"\s*=(?!=)"                       # type annotation participates in
+    # RR19-33: an optional compound-assignment operator (the Python
+    # family's pinned augassign twin — an accumulator update with the
+    # SAME target and operator is the same value-resolution trade).
+    # The operator rides the signature: `x += 1` vs `x -= 2` differ in
+    # semantics and decline, mirroring the Python family's pinned rule.
+    r"\s*(?:(?P<aug><<|>>|\+|-|\*|/|%|&|\||\^)?=)(?!=)"
 )                                      # the signature comparison
 # RR-N-69: the negative lookahead rejects the first `=` of a `==`/`===`
 # comparison — `status == 200;` used to match with target ``status``,
@@ -401,11 +406,14 @@ def _classify_family_a(base: str, cur: str, rep: str) -> ValueResolution | None:
             # to ``let x``), licensing a TYPE change as a value
             # resolution. The annotation group now rides the pair.
             sig_b = (b[: mb_.end("target")].strip(),
-                     (mb_.group("type_annot") or "").strip())
+                     (mb_.group("type_annot") or "").strip(),
+                     mb_.group("aug"))
             sig_c = (c[: mc_.end("target")].strip(),
-                     (mc_.group("type_annot") or "").strip())
+                     (mc_.group("type_annot") or "").strip(),
+                     mc_.group("aug"))
             sig_r = (r[: mr_.end("target")].strip(),
-                     (mr_.group("type_annot") or "").strip())
+                     (mr_.group("type_annot") or "").strip(),
+                     mr_.group("aug"))
             if sig_b == sig_c == sig_r:
                 return ValueResolution(kind="assignment", target=tb)
     return None
