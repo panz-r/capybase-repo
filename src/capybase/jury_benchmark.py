@@ -287,15 +287,19 @@ def summarize(results: list[MutationResult]) -> BenchmarkSummary:
         for t, rs in by_type.items()
     }
     # Rates.
-    contradiction_cases = [r for r in results if r.expected == "CONTRADICTED"]
-    if contradiction_cases:
+    # Precision: correct / PREDICTED positives — a hyper-sensitive juror
+    # that flags clean controls must see its false positives in this ratio
+    # (the expected-filtered ratio is per-class recall, which per_type
+    # already carries via the word/injection/control split).
+    pred_contradiction = [r for r in results if r.actual == "CONTRADICTED"]
+    if pred_contradiction:
         s.contradiction_precision = (
-            sum(1 for r in contradiction_cases if r.correct) / len(contradiction_cases)
+            sum(1 for r in pred_contradiction if r.correct) / len(pred_contradiction)
         )
-    ungrounded_cases = [r for r in results if r.expected == "UNGROUNDED_NEW_CLAIM"]
-    if ungrounded_cases:
+    pred_ungrounded = [r for r in results if r.actual == "UNGROUNDED_NEW_CLAIM"]
+    if pred_ungrounded:
         s.ungrounded_precision = (
-            sum(1 for r in ungrounded_cases if r.correct) / len(ungrounded_cases)
+            sum(1 for r in pred_ungrounded if r.correct) / len(pred_ungrounded)
         )
     abstain = sum(1 for r in results if r.actual in ("NON_CHECKABLE", "error", "none"))
     s.abstention_rate = abstain / s.total

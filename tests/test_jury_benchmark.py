@@ -76,7 +76,9 @@ def test_evaluate_jury_with_stub_jurors():
 
 
 def test_summarize_computes_metrics():
-    """summarize produces the §13 metrics."""
+    """summarize produces the §13 metrics (RR19-15: the *_precision fields
+    are PRECISION — correct over PREDICTED positives — not per-class recall;
+    recall rides per_type's word/injection/control split)."""
     from capybase.jury_benchmark import MutationResult
     results = [
         MutationResult("MUT-001-control", "SUPPORTED", "SUPPORTED", True),
@@ -87,7 +89,33 @@ def test_summarize_computes_metrics():
     s = summarize(results)
     assert s.total == 4
     assert s.correct == 3
-    assert s.contradiction_precision == 0.5  # 1/2 word cases correct
-    assert s.ungrounded_precision == 1.0     # 1/1 injection correct
+    # predicted-CONTRADICTED = {MUT-002} (MUT-003 predicted SUPPORTED — a
+    # false NEGATIVE, which recall counts and precision must not).
+    assert s.contradiction_precision == 1.0  # 1/1 predicted, correct
+    assert s.ungrounded_precision == 1.0     # 1/1 predicted, correct
     assert "control" in s.per_type
     assert "word" in s.per_type
+
+
+def test_rr19_15_precision_counts_false_positives():
+    """RR19-15 (fails pre-fix): summarize filtered the precision fields by
+    EXPECTED verdict — per-class recall under a precision name. The corpus
+    carries SUPPORTED controls, so a hyper-sensitive juror that flags every
+    case CONTRADICTED (3 false positives on clean controls) reported
+    contradiction_precision=1.0 AND ungrounded_precision=1.0 — perfect false
+    safety (probe pre-fix). Precision over predicted positives: 13 correct
+    of 16 predicted-CONTRADICTED (the 9 ungrounded-expected cases count as
+    correct via the lenient comment-repair equivalence) = 0.8125, and with
+    nothing predicted UNGROUNDED that field reports its 0.0 default."""
+    from capybase.jury_benchmark import MutationResult, summarize
+    results = (
+        [MutationResult(f"MUT-{i}-word", "CONTRADICTED", "CONTRADICTED", True)
+         for i in range(1, 5)]
+        + [MutationResult(f"MUT-{i}-injection", "UNGROUNDED_NEW_CLAIM",
+                          "CONTRADICTED", True) for i in range(5, 14)]
+        + [MutationResult(f"MUT-{i}-control", "SUPPORTED", "CONTRADICTED", False)
+           for i in range(15, 18)]
+    )
+    s = summarize(results)
+    assert s.contradiction_precision == 13 / 16, s.contradiction_precision
+    assert s.ungrounded_precision == 0.0, s.ungrounded_precision
