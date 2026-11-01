@@ -528,3 +528,22 @@ def test_rr19_14_none_is_rejected_and_env_examples_clamped():
             else:
                 os.environ[k] = v
     assert pp.PromptProfile.from_dict({}).example_limit == 2  # default
+
+
+def test_rr22_34_boolean_limit_is_a_schema_error():
+    """RR22-34 (fails pre-fix): bool is a subclass of int, so
+    int(True) silently became example_limit=1 — a schema violation
+    accepted, every prompt degraded to a single example with no
+    error named (the strict-validation doctrine's own hole)."""
+    import pytest
+
+    from capybase.prompt_profile import PromptProfile
+    with pytest.raises(ValueError, match="example_limit"):
+        PromptProfile.from_dict({"example_limit": True})
+    with pytest.raises(ValueError, match="example_limit"):
+        PromptProfile.from_dict({"example_limit": False})
+    # controls (green both sides): ints parse, bad strings still raise
+    assert PromptProfile.from_dict({"example_limit": 3}).example_limit == 3
+    assert PromptProfile.from_dict({}).example_limit == 2
+    with pytest.raises(ValueError, match="example_limit"):
+        PromptProfile.from_dict({"example_limit": "two"})

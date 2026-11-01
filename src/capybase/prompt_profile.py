@@ -329,7 +329,14 @@ class PromptProfile:
                     f"{raw!r} — valid: {valid}") from None
 
         try:
-            example_limit = int(d.get("example_limit", 2))
+            raw_limit = d.get("example_limit", 2)
+            # RR22-34: bool IS an int in Python — int(True) silently
+            # became 1 (a schema violation accepted, every prompt
+            # degraded to a single example with no error named).
+            if isinstance(raw_limit, bool):
+                raise ValueError(
+                    "booleans are not valid integer limits")
+            example_limit = int(raw_limit)
         except (TypeError, ValueError):
             raise ValueError(
                 f"prompt profile axis 'example_limit' has invalid value "
