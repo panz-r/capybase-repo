@@ -357,10 +357,17 @@ def admission_over_trajectory(counterexample, touched_files,
                       or path_part == "Makefile")
         if name_part is not None and texts:
             # a sym region with text evidence: the FINER signal —
-            # the symbol's name word-matched in the touched texts
+            # the symbol's name word-matched in the touched texts.
+            # RR22-39: scoped to the entity's OWN file (through its
+            # rename identities) — the old every-file search let a
+            # comment in an unrelated touched file ('# calls
+            # verify_token') maintain a constraint whose symbol was
+            # deleted from its own source, admitting the dead end.
             pat = _re.compile(rf"\b{_re.escape(name_part)}\b")
-            maintains[entity] = any(
-                pat.search(t) for t in texts.values())
+            target_texts = [texts[p] for p in _identities(path_part)
+                            if p in texts]
+            maintains[entity] = bool(target_texts) and any(
+                pat.search(t) for t in target_texts)
         elif looks_path:
             # the rename-chain walk over the BARE path (renames map
             # bare paths — a prefixed key never matched a link)

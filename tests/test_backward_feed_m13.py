@@ -508,3 +508,44 @@ def test_rr19_47_a_clearing_stage_is_a_loud_dead_end_not_restored(tmp_path):
     assert not out[0].locally_valid
     assert out[0].realization == ""
     assert "dead end" in (out[0].note or "")
+
+
+def test_rr22_39_symbol_text_evidence_is_scoped_to_its_own_file():
+    """RR22-39 (fails pre-fix — admitted): the sym-region text search
+    ran over EVERY touched file's content, so a comment in an
+    unrelated touched file ('# calls verify_token') maintained a
+    constraint whose symbol was deleted from its own source — the
+    dead-end candidate admitted and the series looped. The name
+    search is scoped to the entity's own file (through its rename
+    identities); no text for the file fails closed."""
+    from capybase.backward_feed import (
+        ADMITTED,
+        ELIMINATED,
+        admission_over_trajectory,
+    )
+    from capybase.series_counterexample import SeriesCounterexample
+
+    def cx(symbols):
+        return SeriesCounterexample(
+            originating_commit="abcd1234", failure_family="esc",
+            witness="w", implicated_regions=["src/auth.py"],
+            implicated_symbols=symbols).finalize()
+
+    c = cx(["sym:src/auth.py::verify_token"])
+    texts = {
+        "src/auth.py": "def login():\n    pass\n",
+        "tests/test_mock.py": "# calls init_session and verify_token\n",
+    }
+    a = admission_over_trajectory(c, set(texts), texts=texts)
+    assert a.decision == ELIMINATED
+    # control: the symbol present in its OWN file -> admitted
+    texts2 = {"src/auth.py": "def verify_token():\n    pass\n",
+              "tests/test_mock.py": "# nothing"}
+    a2 = admission_over_trajectory(cx(
+        ["sym:src/auth.py::verify_token"]), set(texts2), texts=texts2)
+    assert a2.decision == ADMITTED
+    # no text for the own file at all -> fail closed (eliminated)
+    a3 = admission_over_trajectory(cx(
+        ["sym:src/auth.py::verify_token"]),
+        {"tests/x.py"}, texts={"tests/x.py": "verify_token usage\n"})
+    assert a3.decision == ELIMINATED
