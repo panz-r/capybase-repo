@@ -771,3 +771,50 @@ def test_rr14_28_scoped_visibility_preserved_verbatim():
     r = propose_import_union(cand, [ob])
     assert r.status == "APPLIED"
     assert "pub(super) use crate::model::{Config, NewType};" in r.text
+
+
+def test_rr20_75_leading_root_colon_paths_parse():
+    """RR20-75 (fails pre-fix): a leading `::` is Rust's
+    root/uniform-path marker (use ::std::sync::Arc; — macro-generated
+    and root-disambiguated code), but _path_segments split it into an
+    EMPTY first segment and declined — the whole import block went
+    unparseable and a 100% deterministic merge fell NOT_APPLICABLE
+    (probe pre-fix through the real propose_import_union: a
+    root-colon candidate OR a root-colon obligation both declined
+    while the plain-path control APPLIED). Exactly two leading colons
+    are the marker and are stripped; single/triple colons stay
+    malformed and decline."""
+    from capybase.import_union import (
+        _path_segments, parse_use_leaves, propose_import_union,
+        STATUS_APPLIED,
+    )
+    from capybase.change_accounting import BranchObligation, classify_channel
+
+    assert _path_segments("::std::collections::HashMap") == \
+        ["std", "collections", "HashMap"]
+    assert _path_segments("::serde") == ["serde"]
+    # malformed colon shapes still decline (conservative)
+    assert _path_segments(":std") is None
+    assert _path_segments(":::std") is None
+    assert _path_segments("std::") is None
+    leaves = parse_use_leaves("use ::std::sync::Mutex;")
+    assert leaves and leaves[0].path == ("std", "sync", "Mutex")
+    group = parse_use_leaves("use ::serde::{Deserialize, Serialize};")
+    assert group and [l.binding for l in group] == ["Deserialize",
+                                                    "Serialize"]
+
+    def ob(line):
+        return BranchObligation(
+            line=line, channel=classify_channel(line), status="MISSING",
+            side="replayed", operation="added", exclusive=False)
+
+    # both legs through the real entry: root-colon candidate block,
+    # and plain candidate with a root-colon obligation
+    r1 = propose_import_union(
+        "use ::std::sync::Arc;\n", [ob("use ::std::sync::Mutex;")])
+    assert r1.status == STATUS_APPLIED
+    assert "Mutex" in r1.text
+    r2 = propose_import_union(
+        "use std::sync::Arc;\n", [ob("use ::std::sync::Mutex;")])
+    assert r2.status == STATUS_APPLIED
+    assert "Mutex" in r2.text

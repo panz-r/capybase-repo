@@ -355,10 +355,16 @@ def _path_segments(s: str) -> list[str] | None:
     Returns None if any segment is empty or contains invalid characters
     (conservative — a malformed path means we don't understand the tree).
     ``self`` and ``crate``/``$crate`` are allowed as segments.
+    RR20-75: a leading ``::`` is Rust's root/uniform-path marker
+    (``use ::std::sync::Arc;``) — legal syntax, not a malformed empty
+    segment; exactly two colons are stripped, a single or triple colon
+    stays malformed and declines.
     """
     s = s.strip()
     if not s:
         return None
+    if s.startswith("::"):
+        s = s[2:]
     segs = re.split(r"::", s)
     out: list[str] = []
     for seg in segs:
