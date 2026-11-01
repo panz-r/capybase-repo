@@ -182,3 +182,46 @@ def test_splice_level_pp_form():
     # assert no crash + no wrong insertion)
     assert out2 is None or _preprocessor_imbalance_line(
         splice_resolution(original, marker_span, out2[0])) is None
+
+
+def test_rr21_56_comments_and_escaped_closers_do_not_phantom_open():
+    """RR21-56 (victim legs fail pre-fix): the old substring-parity
+    scan saw triple delimiters inside # comments (a phantom opener on
+    a VALID file — the ladder then appended a stray closer and shipped
+    a SyntaxError) and saw the closer inside an escaped delimiter
+    (backslash before the closer's first quote in a docstring body —
+    open/closed desynced for the rest of the file). The character walk
+    honors comments, single-line strings, and escapes."""
+    # victim 1: triple delimiter inside a comment on a valid file
+    v1 = (
+        "# Best practice: use " + _DQ + " to open docstrings\n"
+        "def hello():\n"
+        '    return "world"\n'
+    )
+    assert _py_string_imbalance(v1) is None
+    assert _try_close_unterminated_string(v1) is None
+    # victim 1b: delimiter in a comment AFTER a string holding a '#'
+    v1b = (
+        "s = 'a # b'  # see docs (never " + _DQ + " here)\n"
+        "x = 1\n"
+    )
+    assert _py_string_imbalance(v1b) is None
+    # victim 2: escaped closer in a docstring body (the real shape —
+    # backslash before the closer's first quote; the report's literal
+    # backslash-before-EACH-quote example carries no plain substring
+    # and never desynced even pre-fix)
+    esc = "r'\\" + _DQ + "'"  # r'\"""' — the closer's first quote escaped
+    v2 = (
+        _DQ + "Format parser options.\n"
+        "Example: pattern = " + esc + "\n"
+        + _DQ + "\n"
+    )
+    assert _py_string_imbalance(v2) is None
+    assert _try_close_unterminated_string(v2) is None
+    # controls (green both sides): a '#' inside a string does not mask
+    # a REAL opener later on its own line
+    assert _py_string_imbalance(
+        'x = "#"\ny = ' + _DQ + "abc\n") == (2, _DQ)
+    # close-then-reopen on one line keeps its parity (still open)
+    assert _py_string_imbalance(
+        "x = " + _DQ + "a" + _DQ + " + " + _DQ + "b\n") == (1, _DQ)

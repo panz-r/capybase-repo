@@ -6003,8 +6003,11 @@ def _py_duplicate_definitions(source: str) -> list[tuple[str, str, list[int]]] |
     than once within the SAME scope (module, class body, or function body).
     ``ClassDef``/``FunctionDef``/``AsyncFunctionDef`` collide on their kind;
     bare-name assignments (``X = ...``, ``X: T = ...``) collide as ``variable``
-    so a duplicated ``FEATURE_FLAGS = {...}`` is caught (the abstract parser's
-    enumerate_entities misses these). A function shadowed by a same-named class is NOT a collision
+    at module and class level only — so a duplicated
+    ``FEATURE_FLAGS = {...}`` is caught (the abstract parser's
+    enumerate_entities misses these) while reassignment inside a function
+    body (``args = parse(); args = enrich(args)``) stays legal, being
+    idiomatic Python rather than a splice artifact. A function shadowed by a same-named class is NOT a collision
     (different kind) — that's a legitimate (if odd) redefinition.
 
     Returns ``None`` on SyntaxError/ValueError so the caller can record
@@ -6033,12 +6036,18 @@ def _py_duplicate_definitions(source: str) -> list[tuple[str, str, list[int]]] |
             # rare for top-level config; skip rather than over-match.
         return out
 
-    def _scan_scope(body: list[ast.stmt]):
+    def _scan_scope(body: list[ast.stmt],
+                    is_function_scope: bool = False):
         seen: dict[tuple[str, str], list[int]] = {}
         for stmt in body:
             kind = _PY_DEF_KIND.get(type(stmt))
             name = getattr(stmt, "name", None)
             if kind and name:
+                # RR21-55: each def opens its OWN scope — a class body
+                # (even one nested in a function) tracks its variables
+                # again; a function body does not (local reassignment
+                # is idiomatic, not a splice artifact).
+                inner = kind == "function"
                 # RR15-43: accessor and overload decorators make
                 # same-named defs LEGAL — @x.setter/@x.deleter carry the
                 # getter's name by design, and @overload stubs repeat
@@ -6051,14 +6060,20 @@ def _py_duplicate_definitions(source: str) -> list[tuple[str, str, list[int]]] |
                 ]
                 if any(dec in ("setter", "deleter", "overload")
                        for dec in decs):
-                    _scan_scope(getattr(stmt, "body", []))
+                    _scan_scope(getattr(stmt, "body", []),
+                                is_function_scope=inner)
                     continue
                 seen.setdefault((kind, name), []).append(stmt.lineno)
                 # Recurse into the def's own body (methods, nested classes).
-                _scan_scope(getattr(stmt, "body", []))
+                _scan_scope(getattr(stmt, "body", []),
+                            is_function_scope=inner)
                 continue
-            # Bare assignment: record as "variable" in THIS scope.
-            if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            # Bare assignment: record as "variable" in THIS scope —
+            # module and class bodies only. Function-body reassignment
+            # (RR21-55: ``args = parse(); args = enrich(args)``) is
+            # standard Python, not a duplicate definition.
+            if not is_function_scope and \
+                    isinstance(stmt, (ast.Assign, ast.AnnAssign)):
                 for nm in _names_assigned(stmt):
                     seen.setdefault(("variable", nm), []).append(stmt.lineno)
             # Function/class bodies are only entered via the def branches above;
@@ -10297,6 +10312,55 @@ def find_misplaced_declaration(
 _PY_TRIPLE_DELIMS = ('"""', "'''")
 
 
+def _py_advance_triple_state(line: str, state: str | None) -> str | None:
+    """Walk one line's characters from ``state``, return the exit state.
+
+    RR21-56: the scan that fed the repair ladder was substring parity
+    (``state in line``, ``count % 2``), which (a) saw triple delimiters
+    inside ``#`` comments — a phantom opener on a VALID file that the
+    ladder then "repaired" by appending a stray closer — and (b) saw
+    the closer inside an escaped delimiter (a backslash before the
+    closer's first quote, in a docstring body), desyncing open/closed
+    for the rest of the file. A character walk honors comments,
+    single-line strings, and backslash escapes — the tokenizer's own
+    rules, one line deep.
+    """
+    j, n = 0, len(line)
+    while j < n:
+        if state is not None:
+            if line.startswith(state, j):
+                state = None
+                j += 3
+            elif line[j] == "\\":
+                j += 2
+            else:
+                j += 1
+            continue
+        ch = line[j]
+        if ch == "#":
+            break  # comment: the rest of the line is invisible
+        if ch in "\"'":
+            if line.startswith(ch * 3, j):
+                state = ch * 3
+                j += 3
+                continue
+            # single-line string: skip to its unescaped closer (an
+            # unterminated one ends at EOL — single-line strings are
+            # not tracked, per the scanner's law)
+            k = j + 1
+            while k < n:
+                if line[k] == "\\":
+                    k += 2
+                elif line[k] == ch:
+                    break
+                else:
+                    k += 1
+            j = k + 1 if k < n else n
+            continue
+        j += 1
+    return state
+
+
 def _py_string_imbalance(
     text: str,
 ) -> tuple[int, str] | None:
@@ -10304,30 +10368,22 @@ def _py_string_imbalance(
 
     A line scanner that tracks triple-quote delimiter state for both
     flavors (double-quote-triple and single-quote-triple, i.e. the
-    elements of ``_PY_TRIPLE_DELIMS``; the first-occurring flavor on a
-    line opens). Returns
-    ``(opener_line_1based, delimiter)`` when the scan ends still inside a
-    string — the string-literal analogue of ``_brace_imbalance_line``.
-    Single-quoted strings are single-line by construction when they
-    balance and are not tracked.
+    elements of ``_PY_TRIPLE_DELIMS``). Each line is walked
+    character-wise (``_py_advance_triple_state``): ``#`` comments are
+    invisible, single-line strings are skipped over, backslash escapes
+    are honored, and a close-then-reopen on one line keeps its parity.
+    Returns ``(opener_line_1based, delimiter)`` when the scan ends
+    still inside a string — the string-literal analogue of
+    ``_brace_imbalance_line``. Single-quoted strings are single-line
+    by construction when they balance and are not tracked.
     """
     state = None  # None or the open delimiter
     opener_line = 0
     for i, line in enumerate(text.splitlines(), start=1):
-        if state is None:
-            idx0, delim = -1, None
-            for d in _PY_TRIPLE_DELIMS:
-                j = line.find(d)
-                if j != -1 and (idx0 == -1 or j < idx0):
-                    idx0, delim = j, d
-            if delim is None:
-                continue
-            # parity of the first-occurring flavor on its line decides
-            if line.count(delim) % 2 == 1:
-                state, opener_line = delim, i
-        else:
-            if state in line:
-                state = None
+        prev = state
+        state = _py_advance_triple_state(line, state)
+        if prev is None and state is not None:
+            opener_line = i
     if state is None:
         return None
     return opener_line, state

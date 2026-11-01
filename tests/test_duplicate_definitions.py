@@ -88,3 +88,51 @@ def test_rr20_61_python_duplicates_without_braces_flag():
     csrc = ("int foo(int);\n"
             "int foo(int x) { return x; }\n")
     assert duplicate_definitions(csrc, "c") == []
+
+
+def test_rr21_55_function_body_reassignment_is_legal():
+    """RR21-55 (fails pre-fix): _scan_scope recursed into function
+    bodies with variable tracking ON, so ``args = parse(); args =
+    enrich(args)`` — idiomatic Python at the top of every parser —
+    surfaced as ("variable", "args", [3, 4]) and the verification
+    gate rejected perfectly valid resolutions. Local reassignment is
+    not a splice artifact; module/class-level duplication (the
+    duplicated FEATURE_FLAGS the variable leg exists for) still
+    flags, and duplicate DEFS inside a function body still flag."""
+    # the victim: reassignment at function top level — legal now
+    victim = (
+        "def parse_args(argv):\n"
+        "    parser = argparse.ArgumentParser()\n"
+        "    args = parser.parse_args(argv)\n"
+        "    args = enrich_with_config(args)\n"
+        "    return args\n"
+    )
+    assert _py_duplicate_definitions(victim) == []
+    # controls (green both sides): module- and class-level duplicates
+    assert _py_duplicate_definitions(
+        "FEATURE_FLAGS = {'a': 1}\nFEATURE_FLAGS = {'b': 2}\n"
+    ) == [("variable", "FEATURE_FLAGS", [1, 2])]
+    assert _py_duplicate_definitions(
+        "class C:\n    X = 1\n    X = 2\n"
+    ) == [("variable", "X", [2, 3])]
+    # duplicate nested defs inside a function body still flag
+    inner = (
+        "def outer():\n"
+        "    def helper():\n"
+        "        pass\n"
+        "    def helper():\n"
+        "        pass\n"
+        "    return helper\n"
+    )
+    assert _py_duplicate_definitions(inner) == \
+        [("function", "helper", [2, 4])]
+    # a class nested INSIDE a function tracks its variables again
+    nested = (
+        "def outer():\n"
+        "    class Reg:\n"
+        "        X = 1\n"
+        "        X = 2\n"
+        "    return Reg\n"
+    )
+    assert _py_duplicate_definitions(nested) == \
+        [("variable", "X", [3, 4])]
