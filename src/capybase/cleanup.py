@@ -151,7 +151,25 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
     leave behind. The MAIN worktree (the repo root itself) is never
     included.
     """
-    main = Path(repo).resolve()
+    repo = Path(repo).resolve()
+    # RR20-08: in a LINKED worktree ``.git`` is a FILE ("gitdir:
+    # <main>/.git/worktrees/<name>"), not a directory — repo/.git/
+    # worktrees does not exist there and the admin scan (and the
+    # main-worktree identity both signals lean on) silently saw
+    # nothing. Resolve the COMMON git dir: three parents up from the
+    # gitdir pointer lands on the main repo root. The INVOKING
+    # worktree keeps main's old immunity — cleanup never removes the
+    # tree it is running from.
+    main = repo
+    git_entry = repo / ".git"
+    if git_entry.is_file():
+        try:
+            content = git_entry.read_text(encoding="utf-8").strip()
+            if content.startswith("gitdir:"):
+                gd = Path(content.split(":", 1)[1].strip())
+                main = gd.parent.parent.parent
+        except OSError:
+            pass
     owned: set[str] = set()
 
     def _is_owned(wt_path: str, branch: str, admin_name: str) -> bool:
@@ -181,7 +199,7 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
 
     def _flush(cur: dict[str, str]) -> None:
         wt = cur.get("worktree", "")
-        if not wt or Path(wt).resolve() == main:
+        if not wt or Path(wt).resolve() in (main, repo):
             return
         if _is_owned(wt, cur.get("branch", ""), Path(wt).name):
             owned.add(str(Path(wt).resolve()))
@@ -197,7 +215,7 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
 
     # Signal 2: admin entries (survive branch deletion and reboots; the
     # gitdir file names the worktree path even when list shows nothing).
-    admins_dir = repo / ".git" / "worktrees"
+    admins_dir = main / ".git" / "worktrees"
     if admins_dir.is_dir():
         for admin in admins_dir.iterdir():
             if not admin.is_dir():
