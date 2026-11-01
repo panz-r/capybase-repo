@@ -66,6 +66,14 @@ _MACHINE_COMMENT_PATTERNS = [
     re.compile(r"^\s*#\s*pragma\b", re.IGNORECASE),
     re.compile(r"^\s*//\s*noinspection\b", re.IGNORECASE),
     re.compile(r"^\s*#\s*type:\s*ignore", re.IGNORECASE),  # mypy: # type: ignore
+    # RR20-28: the PYTHON suppression family - noqa (flake8/ruff),
+    # pylint directives, and black's fmt control ride the same
+    # machine tier as mypy/pragma/rustfmt: masking or deferring them
+    # strips live suppression and the post-resolution lint run fails
+    # on errors the original code suppressed (F401, BLE001...).
+    re.compile(r"^\s*#\s*(?:noqa|pylint:\s*[\w=,\- ]+|flake8:\s*noqa)\b",
+               re.IGNORECASE),
+    re.compile(r"^\s*#\s*fmt:\s*(?:off|on|skip)\b", re.IGNORECASE),
     re.compile(r"^\s*//\s*fmt:\s*(?:off|on)", re.IGNORECASE),  # rustfmt control
     re.compile(r"^\s*//\s*clippy:\s*", re.IGNORECASE),
 ]

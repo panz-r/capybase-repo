@@ -218,3 +218,24 @@ def test_rr19_26_block_directives_and_block_doc_doctests():
     assert classify_comment(block_doc, "rs").value == "doctest"
     assert classify_comment(
         "/// ```\nassert_eq!(f(), 1);\n```", "rs").value == "doctest"
+
+
+def test_rr20_28_python_suppressions_are_machine_comments():
+    """RR20-28 (fails pre-fix: DEFERRED — masked/stripped in the code
+    pass, and the post-resolution lint run fails on errors the
+    original code suppressed): noqa (flake8/ruff), pylint directives,
+    and black's fmt control ride the MACHINE tier with mypy/pragma/
+    rustfmt. Ordinary prose and lookalike words stay DEFERRED."""
+    from capybase.adapters.comment_classifier import (
+        CommentClass, classify_comment)
+    for c in ("# noqa: F401", "# noqa", "# pylint: disable=broad-except",
+              "# pylint: disable=too-many-arguments,invalid-name",
+              "# fmt: off", "# fmt: on", "# fmt: skip",
+              "# noqa: BLE001  # pylint: disable=broad-except"):
+        assert classify_comment(c, "python") is CommentClass.MACHINE, c
+    for c in ("# just a comment", "# noquadrant", "# formatting notes"):
+        assert classify_comment(c, "python") is CommentClass.DEFERRED, c
+    # the pre-existing tiers unchanged (controls)
+    assert classify_comment("# type: ignore", "python") \
+        is CommentClass.MACHINE
+    assert classify_comment("// fmt: off", "rust") is CommentClass.MACHINE
