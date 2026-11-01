@@ -162,3 +162,21 @@ def test_the_retry_against_a_mutated_candidate_is_a_new_pass():
     assert fab.claim_state(key, current={
         CAND.text: candidate_fingerprint(texts_v1)}) == \
         ClaimState.REFUTED            # and so does the stale one
+
+
+def test_rr19_69_malformed_candidate_ref_raises_valueerror():
+    """RR19-69 (fails pre-fix): plan_claim_keys coerced the candidate ref
+    inline and dereferenced .text — an unparseable ref (None from coerce)
+    crashed with a bare AttributeError while the sibling adapter
+    (adapt_repair_plan) validates the same coerce with a named
+    ValueError; both faces of the module now speak the same contract."""
+    import pytest
+    from types import SimpleNamespace as NS
+    from capybase.repair_fabric_adapter import plan_claim_keys
+    plan = NS(plan_id="p1")
+    keys = plan_claim_keys(plan, "candidate:c1")
+    assert len(keys) == 3 and all(k[2] == "candidate:c1" for k in keys)
+    with pytest.raises(ValueError, match="parseable ref"):
+        plan_claim_keys(plan, "not-a-ref")
+    with pytest.raises(ValueError, match="parseable ref"):
+        plan_claim_keys(plan, "")

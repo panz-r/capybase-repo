@@ -48,7 +48,15 @@ PLAN_PREDICATES = ("APPLICABLE", "OBLIGATION_PRESERVING", "IN_SCOPE")
 def plan_claim_keys(plan, candidate_ref) \
         -> list[tuple[str, str, str]]:
     ref = EntityRef("repair_plan", plan.plan_id)
-    return [(p, ref.text, EntityRef.coerce(candidate_ref).text)
+    # RR19-69: the sibling adapter validates its coerce (a ValueError
+    # with the ref named); the helper crashed with a bare AttributeError
+    # on .text — the same contract on both faces of the module.
+    cand = EntityRef.coerce(candidate_ref)
+    if cand is None:
+        raise ValueError(
+            f"candidate_ref must be a parseable ref, "
+            f"got {candidate_ref!r}")
+    return [(p, ref.text, cand.text)
             for p in PLAN_PREDICATES]
 
 
