@@ -52,8 +52,17 @@ def configure_logging(
     """
     log = logging.getLogger(LOGGER_NAME)
     # Remove handlers from a prior configure call (idempotent / test-safe).
+    # RR21-21: removeHandler detaches but does NOT close — the old
+    # RotatingFileHandler kept its descriptor on capybase.log open
+    # (a second handler then failed rollover's rename on Windows, and
+    # long-running processes leaked one fd per reconfigure). Closing
+    # is best-effort per the module's never-break doctrine.
     for h in list(log.handlers):
         log.removeHandler(h)
+        try:
+            h.close()
+        except Exception:  # noqa: BLE001 — logging must never break a rebase
+            pass
 
     formatter = logging.Formatter(_FORMAT)
 

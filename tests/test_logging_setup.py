@@ -26,3 +26,28 @@ def test_rr19_80_file_handler_is_utf8_regardless_of_locale(tmp_path):
     handlers[0].flush()
     text = (tmp_path / "logs" / "capybase.log").read_text(encoding="utf-8")
     assert "Fix résumé parsing — §3" in text
+
+
+def test_rr21_21_reconfigure_closes_prior_handlers(tmp_path):
+    """RR21-21 (fails pre-fix): removeHandler detaches but does NOT
+    close — configure_logging's idempotent reconfiguration left the
+    prior RotatingFileHandler's descriptor on capybase.log open
+    (probed pre-fix: closed=False after a second call; a second
+    handler then breaks rollover's rename on Windows and long-run
+    daemons leak one fd per reconfigure). The old handler now
+    closes, best-effort, on removal."""
+    from capybase.logging_setup import configure_logging
+    log1 = configure_logging(data_dir=tmp_path)
+    streams = [h.stream for h in log1.handlers
+               if hasattr(h, "stream")]
+    assert streams
+    log1.info("before reconfigure")
+    log2 = configure_logging(data_dir=tmp_path)
+    assert all(s.closed for s in streams)
+    # the new configuration still writes
+    log2.info("after reconfigure")
+    # and a THIRD reconfigure is equally clean (the second call's
+    # handlers close in turn)
+    streams2 = [h.stream for h in log2.handlers if hasattr(h, "stream")]
+    configure_logging(data_dir=tmp_path)
+    assert all(s.closed for s in streams2)
