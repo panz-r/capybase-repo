@@ -144,12 +144,22 @@ class MetamorphicRelation:
                 f"metamorphic source {self.source!r} is outside "
                 f"the conservative vocabulary {SOURCES}")
         if not self.relation_id:
+            # RR19-10: the outer frame uses \x1f against the inner
+            # \x00 — the old all-NUL join collapsed to one flat
+            # sequence, and shifting args between primary and
+            # followup preserved it (('cmd1','arg1')/('cmd2','arg2')
+            # == ('cmd1','arg1','cmd2')/('arg2',) — the report's
+            # exact mr-991571ce8f58b623); and cwd_rel was omitted
+            # entirely, colliding same-command relations in
+            # different directories.
             object.__setattr__(
                 self, "relation_id",
                 "mr-" + hashlib.sha256(
-                    "\x00".join(("\x00".join(primary),
-                                 "\x00".join(followup),
-                                 self.family.value))
+                    "\x1f".join((
+                        "\x00".join(primary),
+                        "\x00".join(followup),
+                        self.family.value,
+                        self.cwd_rel))
                     .encode("utf-8")).hexdigest()[:16])
 
     def to_dict(self) -> dict:

@@ -289,3 +289,31 @@ def test_optional_default_preserves_old_calls(rename_repo):
         evaluate_relation(pr["git"], relation,
                           versions={BehaviorVersion.SOURCE:
                                         pr["t"]})
+
+
+def test_rr19_10_relation_identity_is_framed_and_cwd_scoped():
+    """RR19-10 (fails pre-fix on both legs): the content-derived
+    relation_id joined primary/followup/family with the SAME NUL
+    delimiter inside and out — the flat sequence survived any
+    boundary shift (('cmd1','arg1')/('cmd2','arg2') collided with
+    ('cmd1','arg1','cmd2')/('arg2',) at the report's exact
+    mr-991571ce8f58b623), and cwd_rel was omitted entirely
+    (same command in tests/unit and tests/integration -> one id,
+    probe results overwriting each other)."""
+    from capybase.metamorphic import MetamorphicRelation
+    a = MetamorphicRelation(primary=("cmd1", "arg1"),
+                            followup=("cmd2", "arg2"))
+    b = MetamorphicRelation(primary=("cmd1", "arg1", "cmd2"),
+                            followup=("arg2",))
+    assert a.relation_id != b.relation_id
+    c = MetamorphicRelation(primary=("pytest",),
+                            followup=("pytest", "-k", "x"),
+                            cwd_rel="tests/unit")
+    d = MetamorphicRelation(primary=("pytest",),
+                            followup=("pytest", "-k", "x"),
+                            cwd_rel="tests/integration")
+    assert c.relation_id != d.relation_id
+    # identical content in the same cwd keeps its id (dedup law)
+    assert MetamorphicRelation(
+        primary=("pytest",), followup=("pytest", "-k", "x"),
+        cwd_rel="tests/unit").relation_id == c.relation_id
