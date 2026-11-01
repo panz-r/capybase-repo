@@ -94,3 +94,35 @@ def test_change_type_factor_applies_to_critic_budget():
                       "current_preservation_ratio": 0.95, "replayed_preservation_ratio": 0.95}
     refactor_critic = max(1, int(r._critic_budget(refactor_feats) * r._change_type_budget_factor(refactor_feats)))
     assert bugfix_critic > refactor_critic, (bugfix_critic, refactor_critic)
+
+
+def test_rr19_13_zero_retry_config_is_fail_fast():
+    """RR19-13 (fails pre-fix on both legs): _effective_budget's
+    max(1, ...) floor forced a max_retries_per_unit=0 config into
+    ONE full retry iteration on every failure (probe pre-fix:
+    decide() -> 'retry' where a fail-fast CI run demanded
+    immediate escalate), and _critic_budget's coverage floors
+    forced the zero-mirrored base back to 1. Zero now means
+    zero everywhere; the 0-means-mirror CONFIG sentinel is
+    untouched (it resolves in __init__ — the mirror control
+    keeps its one-shot low-coverage behavior)."""
+    from capybase.conflict_model import VerificationResult
+    from capybase.risk import RiskEngine
+
+    eng = RiskEngine(max_retries_per_unit=0)
+    res = VerificationResult(
+        candidate_id="c", unit_id="u", passed=False,
+        features={"syntax_passed": False})
+    assert eng.decide(res, retry_count=0,
+                      failure_kind="syntax").action == "escalate"
+    assert eng._effective_budget({}) == 0
+    feats = {"current_preservation_ratio": 0.2,
+             "replayed_preservation_ratio": 0.3}
+    assert RiskEngine(
+        max_retries_per_unit=0)._critic_budget(feats) == 0
+    # the mirror sentinel and normal scaling are untouched
+    assert RiskEngine(
+        max_retries_per_unit=3)._critic_budget(feats) == 1
+    assert RiskEngine(
+        max_retries_per_unit=2
+    )._effective_budget({"commit_change_type": "bugfix"}) == 3

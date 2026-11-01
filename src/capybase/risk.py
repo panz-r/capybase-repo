@@ -73,12 +73,18 @@ class RiskEngine:
         ratios = [r for r in (cur, rep) if isinstance(r, (int, float))]
         if not ratios:
             return base
+        if base <= 0:
+            # RR19-13: a fail-fast main budget mirrors to base 0 —
+            # the coverage floors below used to force it back to 1.
+            # (The 0-means-mirror config sentinel resolved in
+            # __init__; a 0 HERE means the mirrored main is 0.)
+            return 0
         cov = min(ratios)
         if cov >= 0.9:
             return base
         if cov >= 0.5:
             return max(1, (base + 1) // 2)  # ceil(base/2)
-        return 1
+        return min(1, base)
 
     def _change_type_budget_factor(self, feats: dict) -> float:
         """Scale the retry budget by the replayed commit's semantic ROLE.
@@ -116,6 +122,11 @@ class RiskEngine:
         bugfix can't unboundedly extend the loop. The cap protects latency while
         still giving correctness-critical fixes meaningful extra room.
         """
+        if self.max_retries_per_unit <= 0:
+            # RR19-13: the max(1, ...) floor made a fail-fast
+            # zero-retry config meaningless — the engine forced one
+            # full retry iteration on every failure.
+            return 0
         factor = self._change_type_budget_factor(feats)
         scaled = self.max_retries_per_unit * factor
         return max(1, min(int(scaled), self.max_retries_per_unit * 2))
