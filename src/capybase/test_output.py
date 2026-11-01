@@ -173,6 +173,16 @@ def parse_pytest(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
     combined = f"{stdout}\n{stderr}"
     diags: list[str] = []
 
+    # RR23-01: parse_cargo carries its own lock check; parse_pytest
+    # never did — a direct caller (analyzer, probe, eval script) read
+    # transient contention as a permanent collection error.
+    if _PYTEST_LOCK_RE.search(combined):
+        return TestVerdict(
+            kind="lock_contention", tool="pytest",
+            diagnostics=["test collection hit a lock/port-in-use "
+                         "(transient; retry)"],
+        )
+
     if returncode == 5:
         return TestVerdict(
             kind="no_tests", tool="pytest",
@@ -270,9 +280,16 @@ def classify_test_output(
     # class the TestRunner just stopped creating, but also any external
     # holder) failed the NEXT attempt permanently instead of engaging the
     # retry loop as transient lock contention.
-    if "pytest" in command and _PYTEST_LOCK_RE.search(combined):
+    # RR23-01: the lock regex is CONTENT-based and tool-agnostic —
+    # the old "pytest" in command literal missed py.test dispatch,
+    # custom wrapper scripts invoking pytest internally, and any
+    # unknown runner hitting the same transient-resource phrasing
+    # (the regex is already the narrowed s27-76 form, so no prose
+    # false-positives). Matched content -> transient contention,
+    # whatever the command line.
+    if _PYTEST_LOCK_RE.search(combined):
         return TestVerdict(
-            kind="lock_contention", tool="pytest",
+            kind="lock_contention", tool=_tool_of(command) or "pytest",
             diagnostics=["test collection hit a lock/port-in-use "
                          "(transient; retry)"],
         )

@@ -222,3 +222,37 @@ def test_parse_passing_node_ids_unknown_tool_is_empty():
 def test_parse_passing_node_ids_empty_stdout():
     assert parse_passing_node_ids("", "pytest") == set()
 
+
+
+def test_rr23_01_lock_contention_is_tool_agnostic():
+    """RR23-01 (fails pre-fix on all three bypass modes): the pytest
+    lock check lived only in the dispatcher behind a literal
+    'pytest' in command gate — py.test dispatch (recognized by
+    _tool_of but not by the literal), custom wrapper scripts invoking
+    pytest internally, and direct parse_pytest callers all read
+    transient lock/port contention as permanent compile_error (or
+    rc-based unknown), sending the orchestrator to the repair ladder
+    instead of the retry loop. The content-based regex now wins at
+    both the dispatcher (any command) and parse_pytest itself (the
+    parse_cargo shape)."""
+    from capybase.test_output import classify_test_output, parse_pytest
+    out = "=== test session starts ===\n"
+    err = "INTERNALERROR> OSError: [Errno 98] Address already in use\n"
+    assert classify_test_output(
+        "py.test -v tests/", out, err, returncode=1).kind == "lock_contention"
+    assert classify_test_output(
+        "./scripts/run-unit-tests.sh", out, err,
+        returncode=1).kind == "lock_contention"
+    assert parse_pytest(out, err, returncode=1).kind == "lock_contention"
+    assert classify_test_output(
+        "pytest -q", "", "ERROR: database is locked\n",
+        returncode=1).kind == "lock_contention"
+    # controls (green both sides): cargo's own lock phrasing routes
+    # through cargo, and ordinary failure prose stays a real verdict
+    assert classify_test_output(
+        "cargo test", "",
+        "Blocking waiting for file lock on the cache directory\n",
+        returncode=1).kind == "lock_contention"
+    assert classify_test_output(
+        "pytest -q", "1 failed", "E   AssertionError\n",
+        returncode=1).kind != "lock_contention"
