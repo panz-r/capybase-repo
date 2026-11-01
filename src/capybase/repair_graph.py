@@ -179,7 +179,13 @@ def _resolve_include(target: str, files: set[str]) -> str | None:
     import os
 
     stem = os.path.basename(target.replace("::", "/"))
-    for f in files:
+    # RR20-80: same-stem files in different dirs (src/utils.py vs
+    # tests/utils.py) made this fallback hash-seed dependent — the
+    # raw set iteration decided which file an import linked to, and
+    # the graph topology diverged across runs (probed: PYTHONHASHSEED
+    # 0 vs 1 resolved the same target to two different files). The
+    # lexicographically-first match is now the deterministic winner.
+    for f in sorted(files):
         if os.path.basename(f).rsplit(".", 1)[0] == stem.rsplit(".", 1)[0]:
             if f.endswith((".h", ".hpp")) or stem in f:
                 return f

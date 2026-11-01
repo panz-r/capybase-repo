@@ -268,3 +268,32 @@ def test_rr16_59_lazy_tier2_jit_expands_on_the_read_path():
     assert g2._tier2_pending is not None
     assert g2.files_including("core.h", expand=False) == set()
     assert g2._tier2_pending is not None      # still lazy, still free
+
+
+def test_rr20_80_include_resolution_is_seed_independent():
+    """RR20-80 (a determinism freeze — the pre-fix flake is
+    PROCESS-seeded, not fixture-seeded): the basename fallback
+    iterated the raw file SET, so with same-stem files in different
+    dirs the linked file depended on PYTHONHASHSEED — probed live
+    across subprocesses pre-fix: seed 0 resolved 'metrics' to
+    src/api/metrics.py, seed 1 to src/telemetry/metrics.py, the
+    include-tier graph topology diverging across identical runs.
+    The lexicographically-first match is now the deterministic
+    winner at every seed."""
+    from capybase.repair_graph import _resolve_include
+    files = {
+        "src/telemetry/metrics.py", "src/api/metrics.py", "main.py",
+        "src/utils.py", "tests/utils.py", "lib/core/runner.rs",
+        "include/util.h",
+    }
+    # the deterministic winner: the lexicographically-first same-stem
+    # match (api < telemetry), stable however the set is built
+    assert _resolve_include("metrics", files) == "src/api/metrics.py"
+    rebuilt = set(reversed(sorted(files)))
+    assert _resolve_include("metrics", rebuilt) == "src/api/metrics.py"
+    singleton_probe = {f for f in files if f.endswith("metrics.py")}
+    assert _resolve_include("metrics", singleton_probe) == \
+        "src/api/metrics.py"
+    # the header preference leg and the decline leg are unchanged
+    assert _resolve_include("util", {"a/util.h", "b/util.h"}) == "a/util.h"
+    assert _resolve_include("nowhere", files) is None
