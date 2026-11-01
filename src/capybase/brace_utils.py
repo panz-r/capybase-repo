@@ -72,15 +72,23 @@ def edit_preserves_balance(
     the masked whole-file check (or the site's refusal)."""
     rem_chunks = [removed] if isinstance(removed, str) else list(removed)
     add_chunks = [added] if isinstance(added, str) else list(added)
-    rem_all = "".join(rem_chunks)
-    add_all = "".join(add_chunks)
+    # RR22-35: neutrality and per-chunk balance read MASKED chunks —
+    # braces inside string literals (fmt("open {")) forced the fast
+    # path off and the language=None fallback masked Family B only,
+    # so a rust // comment's stray brace rejected a valid edit.
+    rem_masked = [_mask_strings_and_comments(ch, language)
+                  for ch in rem_chunks]
+    add_masked = [_mask_strings_and_comments(ch, language)
+                  for ch in add_chunks]
+    rem_all = "".join(rem_masked)
+    add_all = "".join(add_masked)
     neutral = all(
         rem_all.count(o) - rem_all.count(c)
         == add_all.count(o) - add_all.count(c)
         for o, c in ("()", "[]", "{}"))
     if (neutral
-            and all(brackets_balanced(ch) for ch in rem_chunks)
-            and all(brackets_balanced(ch) for ch in add_chunks)):
+            and all(brackets_balanced(ch) for ch in rem_masked)
+            and all(brackets_balanced(ch) for ch in add_masked)):
         return True
     return brackets_balanced_masked(edited_text, language)
 

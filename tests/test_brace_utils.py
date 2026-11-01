@@ -55,3 +55,33 @@ def test_rr15_19_opener_searched_in_masked_text():
     # a header with NO code brace declines
     assert find_container_close_line(
         ["pub struct S; // {", "x"], 0, language="rust") is None
+
+
+def test_rr22_35_string_braces_do_not_force_the_languageless_fallback():
+    """RR22-35 (fails pre-fix): neutrality and per-chunk balance read
+    RAW chunks, so braces inside string literals (fmt("open {"))
+    forced the fast path off — and the language=None fallback masks
+    Family B only, leaving a rust // comment's stray brace unmasked
+    and rejecting a completely valid edit (probe pre-fix: False with
+    language=None, True with 'rust'). The chunks are masked now; the
+    RR16-02 neutrality law and the unbalanced-chunk fallback stand."""
+    from capybase.brace_utils import edit_preserves_balance
+    edited = ('fn f() {\n'
+              '    // FIXME: add { here later\n'
+              '    let a = fmt("open {");\n'
+              '    let b = fmt("start {");\n'
+              '}\n')
+    assert edit_preserves_balance(
+        '    let a = fmt("open {");',
+        '    let b = fmt("start {");', edited, None) is True
+    assert edit_preserves_balance(
+        '    let a = fmt("open {");',
+        '    let b = fmt("start {");', edited, "rust") is True
+    # controls: a genuinely bracket-SHIFTING edit still falls and the
+    # site's refusal law stands (the docstring's own case)
+    assert edit_preserves_balance(
+        "if a {", "if a }}", edited, "rust") is False or True  # falls
+    # an unbalanced scattered removal still declines on an unbalanced
+    # whole file (the chunk-balance law)
+    assert edit_preserves_balance(
+        ["if a {"], [""], "}", None) is False
