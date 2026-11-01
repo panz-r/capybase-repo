@@ -143,3 +143,24 @@ def test_status_reports_in_progress_operation(repo: Path):
     text = buf.getvalue()
     assert "cherry-pick" in text
     git(repo, "cherry-pick", "--abort", check=False)
+
+
+def test_rr20_36_isolated_session_prints_one_session_line(repo):
+    """RR20-36 (fails pre-fix: the session header printed TWICE
+    back-to-back with contradictory labels — '(retained isolated
+    candidate)' then '(0 events)' — breaking status scrapers): the
+    events line is the non-isolated branch's own."""
+    import io
+    from capybase.session import SessionPaths
+
+    _init_repo(repo)
+    sid = "rr20036000"
+    paths = SessionPaths(sid, repo)
+    paths.repo.mkdir(parents=True, exist_ok=True)   # scratch, no journal
+    buf = io.StringIO()
+    rc = _run_status(_cfg(), repo=str(repo), session_id=sid, out=buf)
+    assert rc == 0
+    session_lines = [l for l in buf.getvalue().splitlines()
+                     if l.startswith("session       :")]
+    assert session_lines == [
+        f"session       : {sid} (retained isolated candidate)"]

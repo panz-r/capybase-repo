@@ -1176,14 +1176,21 @@ def _run_status(
         if isolated:
             # The session-ODB shape: a retained isolated candidate (the
             # scratch repo — the journal lived in the discarded worktree).
+            events = []   # no journal to read below; the facts block skips
             lines.append(
                 f"session       : {sid} (retained isolated candidate)")
             lines.append(f"  scratch     : {paths.repo}")
             lines.append("  inspect     : git -C "
                          f".rebase-agent/sessions/{sid}/repo log --all")
             lines.append("  promote with `capybase promote`; clean removes it")
-        events = [] if isolated else Journal(paths).read_events()
-        lines.append(f"session       : {sid} ({len(events)} events)")
+        else:
+            # RR20-36: the events line is the NON-isolated branch's own —
+            # the old unconditional append printed the session header
+            # twice back-to-back with contradictory labels ('retained
+            # isolated candidate' then '(0 events)'), breaking the
+            # status scrapers.
+            events = Journal(paths).read_events()
+            lines.append(f"session       : {sid} ({len(events)} events)")
         if events:
             # Pull key facts from the journal events.
             target = ""
