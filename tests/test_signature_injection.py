@@ -369,3 +369,34 @@ def test_rr16_05_gaps_are_attributed_to_their_own_file():
     assert extract_signature_gaps(
         ["error: 'X' was not declared in this scope"], "src/parser.cpp") == \
         [("X", None)]
+
+
+def test_rr21_06_suffix_named_translation_units_do_not_pollute():
+    """RR21-06 (fails pre-fix): the target filter used an UNANCHORED
+    suffix compare — 'src/audio_engine.cpp'.endswith('engine.cpp')
+    is True — so diagnostics from every similarly-suffixed
+    translation unit (audio_engine, mock_engine, string_util vs
+    util) were attributed to the file under repair, and the repair
+    loop injected FOREIGN declarations into it (live-probed
+    pre-fix: gaps for src/engine.cpp carried sample_rate@42 and
+    stub@7 from OTHER files). Basename equality decides now."""
+    from capybase.signature_repair import extract_signature_gaps
+    msgs = [
+        "src/engine.cpp:10:5: error: 'widget' was not declared in this scope",
+        "src/audio_engine.cpp:42:15: error: 'sample_rate' was not declared in this scope",
+        "tests/mock_engine.cpp:7:3: error: 'stub' was not declared in this scope",
+    ]
+    assert extract_signature_gaps(msgs, target_path="src/engine.cpp") == \
+        [("widget", 10)]
+    # the exact basename in another directory still matches (the
+    # RR16-05 design: repo-relative or ../../-prefixed diagnostics)
+    assert extract_signature_gaps(
+        ["../build/engine.cpp:3:1: error: 'w' was not declared "
+         "in this scope"],
+        target_path="src/engine.cpp") == [("w", 3)]
+    # no-location messages still pass through; empty target unfiltered
+    assert extract_signature_gaps(
+        ["error: 'orphan' was not declared in this scope"],
+        target_path="src/engine.cpp") == [("orphan", None)]
+    assert extract_signature_gaps(msgs, target_path="") is not None
+    assert len(extract_signature_gaps(msgs, target_path="")) == 3

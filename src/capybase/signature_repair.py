@@ -96,13 +96,22 @@ def extract_signature_gaps(
     """
     out: list[tuple[str, int | None]] = []
     seen: set[tuple[str, int | None]] = set()
-    _want_base = target_path.split("/")[-1] if target_path else ""
+    # RR21-06: BASENAME equality, not an unanchored suffix —
+    # "audio_engine.cpp".endswith("engine.cpp") is True, so the old
+    # check attributed every similarly-SUFFIXED translation unit's
+    # diagnostics to the file under repair (mock_engine,
+    # string_util-vs-util, sub_parser-vs-parser), and the repair
+    # loop then injected FOREIGN declarations into the target.
+    _want_base = target_path.replace("\\", "/").split("/")[-1] \
+        if target_path else ""
     for msg in messages or []:
         m_loc = _LOCATION_RE.search(msg or "")
         loc_path = m_loc.group(1) if m_loc else ""
         line = int(m_loc.group(2)) if m_loc else None
-        if _want_base and loc_path and not loc_path.endswith(_want_base):
-            continue
+        if _want_base and loc_path:
+            loc_base = loc_path.replace("\\", "/").split("/")[-1]
+            if loc_base != _want_base:
+                continue
         for pat in (_NOT_DECLARED_RE, _NO_MEMBER_RE):
             for m in pat.finditer(msg or ""):
                 key = (m.group(1), line)
