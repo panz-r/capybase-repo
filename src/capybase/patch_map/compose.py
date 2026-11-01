@@ -90,7 +90,13 @@ def _conflict(u: tuple[int, int], v: tuple[int, int]) -> bool:
         return ua == va           # two insertions, same boundary
     if u_empty:
         ua, ub, va, vb = va, vb, ua, ub   # normalize: v is the empty one
-    if v_empty:
+    # RR22-43-adjacent hygiene (RR22-44): v_empty was read BEFORE the
+    # swap — post-swap it names the WRONG operand. For the reachable
+    # encoding (empty spans are (a, a-1), the RR-N-25 convention) the
+    # fallthrough formula is algebraically IDENTICAL to this branch
+    # (va-1 < ua <=> va <= ua), so no reachable verdict changes; the
+    # recomputed guard restores commutativity for any other encoding.
+    if vb < va:
         # insertion at boundary va sits between P[va-1] and P[va]:
         # strictly inside [ua..ub] iff ua < va <= ub
         return ua < va <= ub

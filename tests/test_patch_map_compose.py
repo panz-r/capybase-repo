@@ -250,3 +250,30 @@ def test_rr19_03_block_deletion_plus_head_insertion_composes():
         ["@cached", "def old():", "    body", "tail();"])
     assert out.verdict is ComposeVerdict.COMPOSED
     assert out.lines == ("@cached", "tail();")
+
+
+def test_rr22_44_conflict_is_commutative_for_every_encoding():
+    """RR22-44 (CALIBRATED: the asymmetric shape is UNREACHABLE — the
+    Span convention encodes empty ranges as (start, start-1), the
+    RR-N-25 law, and for vb == va-1 the stale-flag fallthrough is
+    ALGEBRAICALLY IDENTICAL to the guarded branch (va-1 < ua <=>
+    va <= ua), so no reachable verdict changed; the one-token fix
+    recomputes emptiness post-swap, killing the stale-variable bug
+    and restoring commutativity for ANY encoding)."""
+    from capybase.patch_map.compose import _conflict
+    # the report's asymmetric shape (fails pre-fix: False vs True)
+    assert _conflict((1, -1), (0, 2)) is True
+    assert _conflict((0, 2), (1, -1)) is True
+    # reachable encodings: byte-identical verdicts, both orders
+    for u, v, want in [
+            ((1, 0), (0, 2), True),      # insertion inside block
+            ((3, 2), (2, 5), True),
+            ((1, 0), (2, 5), False),     # insertion past block
+            ((0, 2), (2, 5), True),      # blocks sharing a line
+            ((0, 2), (4, 6), False),     # disjoint blocks
+    ]:
+        assert _conflict(u, v) is want, (u, v)
+        assert _conflict(v, u) is want, (u, v)
+    # two insertions: same boundary conflicts, different boundaries do not
+    assert _conflict((1, 0), (1, 0)) is True
+    assert _conflict((1, 0), (2, 1)) is False
