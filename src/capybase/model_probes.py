@@ -168,8 +168,21 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
         raise ValueError(
             f"the model response must be text, got "
             f"{type(text).__name__}")
+    # RR19-56: envelope tolerance, not content tolerance — the house
+    # posture for model responses (repair_task's robust scan, the
+    # parsers' fenced-block machinery) strips the ``` wrapper before
+    # STRICT parsing. The atomicity law is untouched: the whole payload
+    # must still be one JSON array; the fence is wrapper, not content.
+    raw_text = text.strip()
+    if raw_text.startswith("```"):
+        fence_lines = raw_text.splitlines()
+        if fence_lines:
+            fence_lines = fence_lines[1:]
+        if fence_lines and fence_lines[-1].lstrip().startswith("```"):
+            fence_lines = fence_lines[:-1]
+        raw_text = "\n".join(fence_lines).strip()
     try:
-        parsed = json.loads(text)
+        parsed = json.loads(raw_text)
     except ValueError as exc:
         raise ValueError(
             f"the model response is not strict JSON: "

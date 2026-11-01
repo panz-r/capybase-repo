@@ -264,3 +264,29 @@ def test_the_wrap_predicates_two_layers():
     assert embeds_wrap_control(UNTRUSTED_END)
     assert not embeds_wrap_control("")
     assert not embeds_wrap_control("plain code // comment")
+
+
+def test_rr19_56_fenced_envelope_parses_extra_fields_still_reject():
+    """RR19-56 — leg 1 ADOPTED (envelope tolerance, the house posture:
+    repair_task's robust scan and the parsers' fenced-block machinery
+    both strip the ``` wrapper before strict parsing; the atomicity law
+    is untouched — the whole payload must still be ONE JSON array);
+    leg 2 REJECTED (the documented law is explicit: 'the shape is value
+    + optional rationale, NOTHING ELSE' and 'ANY malformed entry
+    rejects the WHOLE response (atomicity — a partially-trusted parse
+    is a lie)' — ignoring unknown metadata keys is exactly that
+    partially-trusted parse; an unknown key could carry semantic
+    payload the probe silently drops)."""
+    import pytest as _pytest
+    from capybase.model_probes import parse_proposals
+    surf = type("S", (), {"path": "f.py"})()
+    fenced = '```json\n[{"value": 42, "rationale": "edge"}]\n```'
+    props, summary = parse_proposals(fenced, surface=surf)
+    assert summary["accepted"] == 1 and props[0].value == 42
+    # the atomicity law holds on the CONTENT: an extra field still
+    # rejects the whole response
+    with _pytest.raises(ValueError, match="unexpected field 'id'"):
+        parse_proposals('[{"value": 1, "id": "x"}]', surface=surf)
+    # and unfenced strict JSON is unchanged
+    props2, _ = parse_proposals('[{"value": 7}]', surface=surf)
+    assert props2[0].value == 7
