@@ -415,6 +415,15 @@ def audit_cross_commit_dependencies(
         # old name) is a genuine ``stale_reference`` break. Requires the final
         # tree text; without it, fall through to the conservative report.
         if edge.body_fingerprint and edge.body_fingerprint in final_by_body:
+            survivor_name = final_by_body[edge.body_fingerprint]
+            if survivor_name == edge.symbol:
+                # RR19-44: the body survives under the SAME name — a
+                # file relocation, not a rename. The name still resolves
+                # everywhere (the path-qualified branch skipped the
+                # by-name check above precisely because the definer's
+                # home module was expected to hold it), so every
+                # reference to it is valid — never stale.
+                continue
             if final_tree_text is not None:
                 old_name_still_referenced = edge.symbol in referenced_names
                 if not old_name_still_referenced:

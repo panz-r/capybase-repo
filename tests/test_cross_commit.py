@@ -697,3 +697,30 @@ def test_rr17_10_unrelated_same_name_module_never_masks_deletion():
     from capybase.cross_commit import DependencyEdge
     legacy = [DependencyEdge(symbol="render", definer="c0", user="c1")]
     assert audit_cross_commit_dependencies(legacy, final) == []
+
+
+def test_rr19_44_same_name_relocation_is_not_a_stale_reference():
+    """RR19-44 (fails pre-fix): a function MOVED to another file with
+    its name and body unchanged hit the rename branch — home module
+    dead (the path-qualified branch skips the by-name check), body
+    survives, and the name is still referenced (the callers call the
+    LIVING function in its new home) — so every clean relocation
+    reported a spurious stale_reference break. The stale semantics
+    belong to RENAMES alone: the body surviving under the SAME name
+    means the name still resolves; the reference is valid."""
+    a = build_commit_symbols({"a.py": "def foo():\n    return 1\n"})
+    b = build_commit_symbols({"b.py": "def main():\n    return foo()\n"})
+    edges = build_dependency_graph({"A": a, "B": b}, ["A", "B"])
+    assert edges and edges[0].definer_paths  # the path-qualified branch
+    # foo relocated to util.py, name and body unchanged; callers live
+    final = {
+        "b.py": structural.enumerate_entities(
+            "def main():\n    return foo()\n", "python"),
+        "util.py": structural.enumerate_entities(
+            "def foo():\n    return 1\n", "python"),
+    }
+    tree = {
+        "b.py": "def main():\n    return foo()\n",
+        "util.py": "def foo():\n    return 1\n",
+    }
+    assert audit_cross_commit_dependencies(edges, final, final_tree_text=tree) == []
