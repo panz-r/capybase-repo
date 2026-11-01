@@ -341,3 +341,35 @@ def test_rr14_29_export_macros_never_become_class_names():
     fns = extract_skeleton(code).functions
     assert fns == ["LegacyParser::parse()", "QueryEngine::execute()",
                    "StatusCode::code()", "Widget::draw()", "LEGACY::old()"]
+
+
+def test_rr19_46_inline_class_methods_enter_the_skeleton():
+    """RR19-46 (fails pre-fix): '{' wiped the member buffer BEFORE
+    classification, and _classify_member only ever ran on ';' — but an
+    inline method definition's signature buffer ends at its BODY'S '{'
+    and no ';' follows its closing '}', so EVERY inline C++ class
+    method vanished from the skeleton (header-only libraries reported
+    zero member functions). The buffered signature is now classified at
+    the body's opening brace; no-paren buffers (fields, nested types)
+    fall through _classify_member's own guard, and out-of-line ';'
+    declarations are unchanged."""
+    from capybase.adapters.cpp_skeleton import extract_skeleton
+    src = (
+        "class MetricCollector {\n"
+        "public:\n"
+        "    int count() const { return count_; }\n"
+        "    void reset() { count_ = 0; }\n"
+        "    bool is_valid() const;\n"      # out-of-line decl
+        "    int count_ = 0;\n"             # a field (control)
+        "};\n"
+        "int standalone() { return 0; }\n"
+    )
+    skel = extract_skeleton(src)
+    fns = [f for f in skel.functions]
+    assert any("count(" in f for f in fns), fns
+    assert any("reset(" in f for f in fns), fns
+    assert any("is_valid(" in f for f in fns), fns   # unchanged path
+    assert any("standalone" in f for f in fns), fns
+    # the field never enters
+    assert not any("count_" == f.split("(")[0].split(" ")[-1].strip()
+                   for f in fns if "(" in f), fns

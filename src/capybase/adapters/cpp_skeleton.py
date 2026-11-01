@@ -132,6 +132,15 @@ def _extract_class_members(
 
         if tok.kind == "punct":
             if tok.text == "{":
+                if brace_depth == 0 and paren_depth == 0 and buf:
+                    # RR19-46: an inline method definition opens its
+                    # body right after the buffered signature — classify
+                    # BEFORE the wipe (the body's '}' used to leave buf
+                    # empty and ';' never follows, so every inline
+                    # method vanished from the skeleton). No-paren
+                    # buffers (fields, nested types) fall through
+                    # _classify_member's own guard, unchanged.
+                    _classify_member(buf, tokens, class_name, functions)
                 brace_depth += 1
                 buf = []
                 i += 1
