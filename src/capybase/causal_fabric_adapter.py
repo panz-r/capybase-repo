@@ -9,7 +9,9 @@ THE EVIDENCE SHAPE (the EF4 discipline held by construction): the
 delta is the deterministic multiset comparison of the candidate gate
 run against the pristine-baseline run (same validator, same
 command, same toolchain — the baseline_cache_key components). The
-adapter emits ONE record per (pass, fingerprint) — class PROOF (the
+adapter emits ONE record per (pass, fingerprint, RELATION) — the
+classifier's RR-N-41 decomposition legitimately emits several
+relations for one fingerprint, each its own record (RR19-61) — class PROOF (the
 house treats this derivation as authoritative; it gates the repair
 arc), independence_group = the delta pass (derived from the two
 runs, whose identities ride raw_details — the reader can never
@@ -70,10 +72,13 @@ def delta_claim_key(relation: Relation, fingerprint,
 def asserted_deltas(delta_report):
     """The delta entries the classifier actually ASSERTS: a known
     relation with a nonzero side. Multiplicity rides the record's
-    details — one claim per DISTINCT fingerprint (the multiset
-    doctrine: three occurrences of one defect are one claim, counts
-    honest)."""
+    details — one claim per DISTINCT (fingerprint, relation) pair (the
+    multiset doctrine: three occurrences of one defect are one claim,
+    counts honest; RR19-61 corrected the pairing — the classifier's
+    RR-N-41 decomposition legitimately emits SEVERAL relations for one
+    fingerprint, each its own claim and record)."""
     out = []
+    seen: set = set()
     for d in getattr(delta_report, "deltas", []) or []:
         if d.relation is Relation.UNKNOWN_RELATION:
             continue
@@ -81,6 +86,10 @@ def asserted_deltas(delta_report):
             continue
         if not (d.candidate_count or d.baseline_count):
             continue
+        key = (d.relation, d.fingerprint.line_free_key)
+        if key in seen:
+            continue  # an exact (relation, fp) repeat asserts nothing new
+        seen.add(key)
         out.append(d)
     return out
 
@@ -138,7 +147,14 @@ def adapt_delta_report(delta_report, *, validator: str, command: str,
                            {base_ref.text: baseline_tree_oid}}
             scope = (base_ref,)
         fab.observe(EvidenceRecord(
-            id=f"delta:{pass_id}:{dref.stable_id}",
+            # RR19-61: the relation rides the id — the classifier's
+            # DESIGNED decomposition emits MULTIPLE relations for one
+            # fingerprint (RR-N-41: ESCALATED + NEW on the same fp), and
+            # the (pass, fp) id collided: observe's setdefault dropped
+            # the second record while still attaching the FIRST's
+            # payload to the second claim (probe: the NEW claim's record
+            # asserted ESCALATED with the wrong counts).
+            id=f"delta:{pass_id}:{d.relation.value}:{dref.stable_id}",
             producer="causal-validation/classify_delta",
             producer_version="p25",
             subjects=(dref,),

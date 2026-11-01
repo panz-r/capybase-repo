@@ -202,3 +202,45 @@ def test_the_next_steps_gate_is_a_new_pass():
         recorder=lambda et, p: more.append((et, p)))
     fab2 = Fabric.from_events(events + more)
     assert len(fab2.records) == 2    # first-wins, correctly
+
+
+def test_rr19_61_one_fingerprint_many_relations_distinct_records():
+    """RR19-61 (fails pre-fix): the classifier's DESIGNED decomposition
+    emits MULTIPLE relations for one fingerprint (RR-N-41: a
+    same-severity addition is NEW, never also ESCALATED — ESCALATED +
+    NEW legitimately coexist on one fp), but the evidence record id was
+    (pass, fingerprint) — observe's setdefault DROPPED the second
+    record while still attaching the FIRST's payload to the second
+    claim (probe pre-fix: the NEW claim's record asserted ESCALATED
+    with candidate 2x/baseline 4x — contradictory evidence for every
+    audit/replay consumer). The relation rides the id now; the exact
+    (relation, fp) repeat dedup in asserted_deltas asserts nothing new
+    (first wins — matching observe's own first-wins)."""
+    from types import SimpleNamespace as NS
+    from capybase.causal_validation import Relation
+    from capybase.causal_fabric_adapter import (
+        adapt_delta_report, asserted_deltas, delta_claim_key)
+    from capybase.evidence_fabric import EntityRef
+    fp = NS(line_free_key="macro_F1")
+    d1 = NS(relation=Relation.ESCALATED, fingerprint=fp,
+            candidate_count=2, baseline_count=4)
+    d2 = NS(relation=Relation.NEW, fingerprint=fp,
+            candidate_count=1, baseline_count=0)
+    rep = NS(deltas=[d1, d2])
+    assert len(asserted_deltas(rep)) == 2
+    # an exact (relation, fp) repeat is not a new assertion
+    rep2 = NS(deltas=[d1, NS(relation=Relation.ESCALATED,
+                             fingerprint=fp,
+                             candidate_count=2, baseline_count=4)])
+    assert len(asserted_deltas(rep2)) == 1
+    cand = EntityRef("candidate", "c1")
+    fab = adapt_delta_report(rep, validator="ccs", command="cargo check",
+                             candidate_ref=cand,
+                             baseline_tree_oid="abc")
+    for rel, cc, bc in ((Relation.ESCALATED, 2, 4), (Relation.NEW, 1, 0)):
+        key = delta_claim_key(rel, fp, cand)
+        recs = fab.evidence_for(key)
+        assert len(recs) == 1, (rel, recs)
+        assert recs[0].raw_details["relation"] == rel.value
+        assert recs[0].raw_details["candidate_count"] == cc
+        assert recs[0].raw_details["baseline_count"] == bc
