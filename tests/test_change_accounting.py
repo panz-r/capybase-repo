@@ -789,3 +789,32 @@ def test_rr21_39_bare_extern_fn_is_an_item_definition():
     assert _is_item_definition("let x = 1;") is False
     assert _is_item_definition("extern {") is False
     assert _is_item_definition("extern crate serde;") is False
+
+
+def test_rr22_03_scoped_visibility_never_collapses_onto_pub():
+    """RR22-03 (fails pre-fix, all shapes live-confirmed): _ANCHOR_RE's
+    modifier head was (?:pub\\s+)? — 'pub(' failed it, the optional
+    keyword group skipped, and the identifier captured the word 'pub'
+    ITSELF, so every pub(crate)/pub(super)/pub(in ..) item in a Rust
+    file shared ONE exclusive family (fn vs struct mutually exclusive,
+    obligations silently dropped). _IMPORT_RE carried the same head:
+    pub(crate) use anchored 'pub' instead of its import path."""
+    from capybase.change_accounting import _anchor_of
+    cases = [
+        ("pub(crate) fn handle() {", "handle"),
+        ("pub(crate) struct Buffer {", "Buffer"),
+        ("pub(super) enum Mode {", "Mode"),
+        ("pub(in crate::net) const CAP: usize = 4;", "CAP"),
+        ("pub(crate) static mut N: u32 = 0;", "N"),
+        ("pub(crate) use crate::x;", "import:crate::x"),
+        ("pub use crate::y;", "import:crate::y"),
+        # the malformed-qualifier guard: a bare pub is never an anchor
+        ("pub", ""),
+    ]
+    for line, want in cases:
+        got = _anchor_of(line)
+        assert got == want, f"{line!r}: got {got!r}, want {want!r}"
+    # THE harm discriminator: two pub(crate) items of different kinds
+    # are NOT the same family (pre-fix both anchored 'pub')
+    assert _anchor_of("pub(crate) fn render() {}") != \
+        _anchor_of("pub(crate) struct Buffer {")

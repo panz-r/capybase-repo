@@ -214,7 +214,8 @@ _DECL_KEYWORDS = frozenset({
 })
 
 _ANCHOR_RE = re.compile(
-    r"^\s*(?:pub\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+)?"  # modifiers
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?"  # RR22-03: pub + scoped visibility
+    r"(?:async\s+)?(?:unsafe\s+)?(?:extern\s+)?"                 # modifiers
     r"(?:fn\s+|def\s+|class\s+|struct\s+|enum\s+|impl\s+|"       # keyword (optional)
     r"let\s+(?:mut\s+)?|const\s+|static\s+(?:mut\s+)?"          # RR-N-49: decls
     r"|var\s+|val\s+)?"                                         # (static mut too)
@@ -225,7 +226,8 @@ _ANCHOR_RE = re.compile(
 #: (``crate::a`` vs ``crate::b`` are DIFFERENT additions, not exclusive), not
 #: just the ``use`` keyword (which would make every import look exclusive).
 _IMPORT_RE = re.compile(
-    r"^\s*(?:pub\s+)?(?:use\s+|import\s+|from\s+|#include\s+)"  # import keyword
+    r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?"  # RR22-03: pub(crate) use too
+    r"(?:use\s+|import\s+|from\s+|#include\s+)"                 # import keyword
     r"(.+?)"                                                     # the path
     r"\s*(?:;|::\{|\s+as\s|$)"                                   # terminator
 )
@@ -255,6 +257,10 @@ def _anchor_of(line: str) -> str:
     if not m:
         return ""
     ident = m.group(1)
+    if ident == "pub":
+        # RR22-03: a malformed qualifier leaking as the anchor — every
+        # pub-scoped item must NOT collapse onto one exclusive family
+        return ""
     if ident in _CONTROL_FLOW_KEYWORDS or ident in _DECL_KEYWORDS:
         return ""
     # C/C++ typed declarators: skip type tokens to the declared name
