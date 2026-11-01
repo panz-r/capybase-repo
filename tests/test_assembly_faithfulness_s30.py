@@ -776,3 +776,25 @@ def test_whole_side_prompt_carries_the_composed_failure_basis():
         "f.c", "c", base, sides,
         side_failures={"replayed": ["duplicate method `load`"]})
     assert "merge UNDER ADJUDICATION" not in p2
+
+
+def test_rr20_65_suffix_only_placement_keeps_its_suffix():
+    """RR20-65 (fails pre-fix: the prefix-None early return dropped
+    placement['suffix'] entirely — a suffix-only refinement (common
+    ground stripped from the END alone) lost its lines from the
+    assembled file): an empty prefix with a suffix embeds the
+    suffix; both-flanks and neither-flank shapes unchanged."""
+    from capybase.conflict_model import reembed_in_placement
+
+    assert reembed_in_placement(
+        "    res = calc();",
+        {"prefix": None, "suffix": ["}", "return res;"]}) == \
+        "    res = calc();\n}\nreturn res;"
+    assert reembed_in_placement(
+        "x", {"suffix": ["}"]}) == "x\n}"
+    # both flanks / neither flank controls
+    assert reembed_in_placement(
+        "x", {"prefix": ["hdr:"], "suffix": ["}"]}) == "hdr:\nx\n}"
+    assert reembed_in_placement("x", None) == "x"
+    assert reembed_in_placement("x", {}) == "x"
+    assert reembed_in_placement("x", {"prefix": [], "suffix": []}) == "x"

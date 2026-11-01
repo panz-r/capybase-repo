@@ -509,15 +509,24 @@ def reembed_in_placement(text: str, placement: "dict | None") -> str:
     empty element is dropped after the split (NOT splitlines — its
     wider boundary class splits \\x0c/\\x0b/\\u2028 inside string
     literals; and NOT rstrip — a genuinely blank final line above the
-    frame must survive). A falsy or prefix-less placement means
-    nothing was stripped — the text is width-safe and returns raw.
+    frame must survive). A placement with
+    no common ground on EITHER flank (no prefix, no suffix) returns
+    the text raw; an empty prefix with a suffix embeds the suffix
+    (RR20-65 — suffix-only refinement is a real frame shape).
     """
     if not isinstance(placement, dict) or not placement:
         return text
-    prefix = placement.get("prefix")
-    if prefix is None:
+    # RR20-65: an EMPTY prefix is not "nothing was stripped" — the
+    # refinement may have stripped common ground from the SUFFIX
+    # only, and the old prefix-None early return dropped those lines
+    # from the file entirely (the producer always writes the key,
+    # but the placement is a hand/journal-reachable seam). Only a
+    # placement with NO common ground on either flank returns raw.
+    prefix = placement.get("prefix") or []
+    suffix = placement.get("suffix") or []
+    if not prefix and not suffix:
         return text
     core = text.split("\n")
     if core and core[-1] == "":
         core.pop()
-    return "\n".join(list(prefix) + core + list(placement.get("suffix") or []))
+    return "\n".join(list(prefix) + core + list(suffix))
