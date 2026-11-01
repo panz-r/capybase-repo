@@ -250,3 +250,48 @@ def test_rr17_25_the_vacuous_floor_admits_an_unknown_alternative():
         reopened, [("cand", None)])
     assert attached == ["cand"] and refused == []   # pre-fix: refused
     assert store.get(bare.key()).alternatives == ["cand"]
+
+
+def test_rr21_12_duplicate_tree_oids_refuse_attachment():
+    """RR21-12 (fails pre-fix): attach_alternatives had no tree-OID
+    dedup — an alternative realizing the ACCEPTED tree (different
+    prompt, identical merge output) attached anyway, and in-batch
+    duplicates both attached (probe pre-fix: all four attached) —
+    speculative exploration then re-ran the identical build and
+    test per duplicate, wasting evaluation budget on guaranteed
+    no-ops. The accepted tree and every attached OID now refuse
+    duplicates with an explicit reason; oid-less alternatives (the
+    RR17-25 plain-string fixtures) attach as before."""
+    from capybase.choice_points import ChoicePointStore, SeriesAlternative
+    store = ChoicePointStore()
+    p = store.expand_implicit(
+        "CD", "p", "tree-accepted", acceptance_tier="VALID",
+        acceptance_floor=0.8)
+    reopened = store.reopen_implicit(p)
+    same = SeriesAlternative("gen-same", "tree-accepted",
+                             acceptance_tier="VALID")
+    dup_a = SeriesAlternative("gen-a", "tree-dup",
+                              acceptance_tier="VALID")
+    dup_b = SeriesAlternative("gen-b", "tree-dup",
+                              acceptance_tier="VALID")
+    fresh = SeriesAlternative("gen-fresh", "tree-fresh",
+                              acceptance_tier="VALID")
+    attached, refused = store.attach_alternatives(reopened, [
+        (same, 0.95), (dup_a, 0.95), (dup_b, 0.95), (fresh, 0.95)])
+    assert [a.candidate_identity for a in attached] == \
+        ["gen-a", "gen-fresh"]
+    assert [a.candidate_identity for a, _ in refused] == \
+        ["gen-same", "gen-b"]
+    assert all("duplicate candidate tree OID" in r for _, r in refused)
+    # the store's point carries exactly the attached pair
+    assert [a.candidate_identity
+            for a in store.get(p.key()).alternatives] == \
+        ["gen-a", "gen-fresh"]
+    # oid-less alternatives (RR17-25's plain strings) still attach
+    store2 = ChoicePointStore()
+    p2 = store2.expand_implicit("CE", "p2", "t", acceptance_tier="D0",
+                                acceptance_floor=None)
+    reopened2 = store2.reopen_implicit(p2)
+    attached2, refused2 = store2.attach_alternatives(
+        reopened2, [("cand", None), ("cand2", None)])
+    assert attached2 == ["cand", "cand2"] and refused2 == []

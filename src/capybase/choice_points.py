@@ -245,6 +245,14 @@ class ChoicePointStore:
             raise ValueError("the point is not in this store")
         attached: list = []
         refused: list = []
+        # RR21-12: tree-OID identity dedup — an alternative that
+        # realizes the ACCEPTED tree (different prompt, same merge
+        # output) or one already attached/in-batch is a redundant
+        # permutation: exploring it re-runs the identical build and
+        # test. Oid-less alternatives (getattr None — the RR17-25
+        # vacuous-law fixtures attach plain strings) cannot be
+        # tree-deduped and attach as before.
+        existing_oids = {point.accepted_tree_oid}
         for alt, floor in generated:
             if floor is None and point.acceptance_floor is not None:
                 refused.append((alt, "unknown floor — cannot claim "
@@ -256,6 +264,15 @@ class ChoicePointStore:
                           f"realization's "
                           f"{point.acceptance_floor}"))
                 continue
+            oid = getattr(alt, "candidate_tree_oid", None)
+            if oid is not None and oid in existing_oids:
+                refused.append(
+                    (alt, "duplicate candidate tree OID — matches "
+                          "the accepted realization or an existing "
+                          "alternative"))
+                continue
+            if oid is not None:
+                existing_oids.add(oid)
             attached.append(alt)
         point.alternatives.extend(attached)
         return attached, refused
