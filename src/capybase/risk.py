@@ -309,7 +309,12 @@ class RiskEngine:
             for n in warning_names
         )
         # Copying one side verbatim is a warning; treat as retryable then escalate.
-        if "preservation_heuristic" in warning_names and retry_count < budget:
+        # RR21-11: the combined budget, like every sibling content-loss
+        # gate below — the orchestrator's text-based retry routing can
+        # bucket this retry under critic_retry_count, and the bare
+        # retry_count check stayed 0 < budget forever (the loop the
+        # _total_retries law exists to prevent).
+        if "preservation_heuristic" in warning_names and _total_retries < budget:
             return RiskDecision(
                 action="retry",
                 reasons=soft or ["copied one side verbatim"],

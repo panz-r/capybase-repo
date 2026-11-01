@@ -468,3 +468,35 @@ def test_rr_f26_unsafe_exclusive_still_retries():
             validator="both_sides_represented", message="dropped")],
     )
     assert eng.decide(res, retry_count=0).action == "retry"
+
+
+def test_rr21_11_preservation_gate_uses_the_combined_budget():
+    """RR21-11 (fails pre-fix): the preservation_heuristic gate was
+    the ONE content-loss leg still checking bare retry_count while
+    its five siblings (both_sides_represented, intent_coverage,
+    unattributed_code, referenced_symbol_dropped, future_obligation)
+    check _total_retries — and the orchestrator's text-based retry
+    routing buckets retries by reason text, so a preservation retry
+    whose soft text misses the content-loss terms increments
+    critic_retry_count, retry_count stays 0, and the gate read
+    0 < budget forever (probed pre-fix at critic=5/budget=2:
+    preservation -> retry while both siblings -> escalate)."""
+    eng = RiskEngine(max_retries_per_unit=2)
+    res = _result(
+        True, {"copied_one_side": True},
+        warnings=[VerificationWarning(
+            validator="preservation_heuristic", message="copied")])
+    # retries routed to the critic bucket, past the budget: NOT a
+    # retry — the exhausted fallthrough accepts-with-warning (the
+    # copied_one_side semantics the suite freezes at retry_count=99)
+    assert eng.decide(res, retry_count=0,
+                      critic_retry_count=5).action == "accept"
+    # the budget still buys retries when the total is under it
+    assert eng.decide(res, retry_count=1,
+                      critic_retry_count=0).action == "retry"
+    assert eng.decide(res, retry_count=0,
+                      critic_retry_count=1).action == "retry"
+    # the exhausted fallthrough still accepts-with-warning (the
+    # copied_one_side semantics the suite freezes)
+    assert eng.decide(res, retry_count=99,
+                      critic_retry_count=0).action == "accept"
