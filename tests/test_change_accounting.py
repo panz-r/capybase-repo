@@ -730,3 +730,37 @@ def test_rr20_27_docstring_spans_are_comment_channel_whole():
     missing3 = [o for o in derive_missing_obligations(base3, base3, rep3, base3)
                 if o.status == "MISSING"]
     assert [o.line for o in missing3] == ["y = compute(z)"]
+
+
+def test_rr20_57_derive_obligations_are_never_exclusive():
+    """RR20-57 DISPOSITIONED OBSERVATION-FALSE (freeze): the report
+    claims the derive refinement's unscoped res scan let an unrelated
+    struct's #[derive(Debug, Clone)] clear struct Packet's exclusive
+    reading (shared Debug). Probed: derive lines anchor to '' at the
+    anchor gate (_anchor_of on '#[derive(...)]' and even combined
+    '#[derive(...)] pub struct X {' shapes returns ''), so
+    `exclusive` is False BEFORE the refinement ever runs — BOTH
+    derive-refinement blocks (genuine-merge and single-branch) sit
+    behind `exclusive and ...` / the anchor-gated `exclusive = True`
+    and are unreachable for derive lines. A dropped derive is an
+    ADDITIVE obligation by construction (the anchor gate's own law),
+    never a cross-struct-rescued exclusive. This freezes the
+    reachability so a future anchor change that makes derives
+    exclusive MUST bring the owner scoping with it."""
+    from capybase.change_accounting import (
+        _anchor_of, derive_missing_obligations)
+
+    assert _anchor_of("#[derive(Debug, Serialize)]") == ""
+    assert _anchor_of("#[derive(Debug)] pub struct Packet {") == ""
+    # the observable contract: a dropped derive is additive (never
+    # exclusive), across structs
+    base = "struct Session { a: u32 }\nstruct Packet { b: u32 }\n"
+    cur = base
+    rep_side = "#[derive(Debug, Serialize)]\nstruct Packet { b: u32 }\n"
+    cand = ("#[derive(Debug, Clone)]\nstruct Session { a: u32 }\n"
+            "#[derive(Default)]\nstruct Packet { b: u32 }\n")
+    missing = [o for o in derive_missing_obligations(
+        base, cur, rep_side, cand) if o.status == "MISSING"]
+    packet = [o for o in missing
+              if o.line.strip() == "#[derive(Debug, Serialize)]"]
+    assert packet and all(not o.exclusive for o in packet)
