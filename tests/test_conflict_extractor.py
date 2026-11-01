@@ -619,3 +619,49 @@ def test_rr21_45_short_fragments_do_not_steal_blocks():
     units2 = [mk("u2", "void foo() {\n    return 0;\n}\n// tail line here")]
     res2 = _match_blocks_to_units(blocks2, units2, "base_foo")
     assert res2 is not None and res2[0].base == "base_foo"
+
+
+def test_rr21_51_preprocessor_arms_are_brace_neutral():
+    """RR21-51 (fails pre-fix): raw brace counting credited BOTH arms
+    of an #if/#else against the shared tail — one unbalanced pair
+    skewed depth +1 forever and the oversized side minted NO split
+    points past the conditional (probe pre-fix on a 70-line side:
+    points stopped at the #ifdef). CALIBRATION: the blueprint's own
+    fix (directive lines neutral) is INEFFECTIVE for its worked
+    example — the braces sit on the arms' CODE lines ('if (h) {'),
+    not the '#' lines; the ARMS are handled now (directive lines
+    neutral + the first arm counts, the #else arm brace-neutral)."""
+    from capybase.conflict_extractor import _statement_split_points_side
+    body = ["int big() {"]
+    body += [f"    int a{i} = {i};" for i in range(1, 30)]
+    body += ["#ifdef _WIN32",
+             "    if (h != INVALID_HANDLE_VALUE) {",
+             "        CloseHandle(h);",
+             "#else",
+             "    if (fd >= 0) {",
+             "        close(fd);",
+             "#endif",
+             "    }"]
+    body += [f"    int b{i} = {i};" for i in range(30, 60)]
+    body += ["    return 0;", "}"]
+    pts = _statement_split_points_side(
+        "\n".join(body), language="c", max_lines=20, min_splits=3)
+    # statements BEYOND the conditional split again (pre-fix: none)
+    assert any(p > 37 for p in pts)
+    # and the count matches a preprocessor-free control
+    ctrl = ["int big() {"]
+    ctrl += [f"    int a{i} = {i};" for i in range(1, 60)]
+    ctrl += ["    return 0;", "}"]
+    pts2 = _statement_split_points_side(
+        "\n".join(ctrl), language="c", max_lines=20, min_splits=3)
+    assert len(pts) == len(pts2) == 59
+    # a #define carrying a brace on the directive line is neutral too
+    body3 = ["int f() {",
+             "#define BEGIN {",
+             "    int x = 1;",
+             "    int y = 2;",
+             "    return x;",
+             "}"]
+    pts3 = _statement_split_points_side(
+        "\n".join(body3 * 8), language="c", max_lines=20, min_splits=3)
+    assert pts3                            # splits found, no drift

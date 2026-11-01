@@ -1518,7 +1518,41 @@ def _statement_split_points_side(
     # one beginning mid-body (statements end at 0).
     depths: list[int] = []
     d = 0
+    # RR21-51: preprocessor conditionals are brace-NEUTRAL for depth
+    # — the two arms of #if/#else are ALTERNATIVES (one compiles),
+    # but raw counting credits both arms' braces against the shared
+    # tail, permanently skewing depth (+1 per unbalanced pair) and
+    # minting no split points for the rest of the side (probe: a
+    # 70-line side with one #ifdef pair segmented only up to the
+    # directive). The BLUEPRINT'S OWN FIX (directive lines neutral)
+    # is INEFFECTIVE for its worked example — the braces sit on the
+    # arms' CODE lines ('if (h) {'), not the '#' lines; the arms
+    # themselves must be handled. Law: directive lines are neutral,
+    # and only the FIRST arm of a conditional counts (the skipped
+    # #else/#elif arm is brace-neutral too) — first-arm-wins is an
+    # approximation, but strictly better than crediting both arms.
+    import re as _re_pp
+    _PP_IF = _re_pp.compile(r"#\s*(?:if|ifdef|ifndef)\b")
+    _PP_ELSE = _re_pp.compile(r"#\s*(?:el(?:se|if))\b")
+    _PP_ENDIF = _re_pp.compile(r"#\s*endif\b")
+    pp_skip = 0          # >0: inside a skipped alternative arm
     for ln in mlines:
+        s = ln.strip()
+        if s.startswith("#"):
+            if _PP_IF.match(s):
+                if pp_skip:
+                    pp_skip += 1        # nested conditional in a dead arm
+            elif _PP_ELSE.match(s):
+                if pp_skip == 0:
+                    pp_skip = 1         # the live arm ended; skip the rest
+            elif _PP_ENDIF.match(s):
+                if pp_skip:
+                    pp_skip -= 1
+            depths.append(d)            # directive lines: neutral
+            continue
+        if pp_skip:
+            depths.append(d)            # dead arm: brace-neutral
+            continue
         d += ln.count("{") - ln.count("}")
         depths.append(d)
     non_blank = [i for i, ln in enumerate(lines) if ln.strip()]
