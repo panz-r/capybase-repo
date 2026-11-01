@@ -51,3 +51,52 @@ def test_rr20_21_unterminated_block_refused_as_error():
     ok = ("<<<<<<< ours\nx\n||||||| b\ny\n=======\nz\n>>>>>>> t\n")
     (blk,) = _parse_diff3(ok)
     assert (blk.ours, blk.base, blk.theirs) == ("x", "y", "z")
+
+
+def test_rr22_33_merge_file_runs_under_plumbing_env(monkeypatch):
+    """RR22-33 CALIBRATED hygiene pin (the env-wiring assert fails
+    pre-fix; the behavior asserts are green both sides, honestly
+    labeled): git merge-file is repo-independent — the live probe
+    with ambient GIT_DIR=.git and cwd=/tmp still merged normally
+    (rc 1, a regular conflict), so the report's 'fatal: not a git
+    repository' did not reproduce. The fix is the HOUSE LAW: this
+    was the codebase's sole git invocation without plumbing_env()
+    (GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_OBJECT_DIRECTORY/
+    GIT_PREFIX scrubbed) — now it runs like every other."""
+    import os
+    import subprocess as sp
+
+    import capybase.adapters.git_diff3 as g3
+    from capybase.lookahead import plumbing_env
+
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        captured["cmd"] = cmd
+
+        class _P:
+            returncode = 1
+            stdout = b"<<<<<<<\nX\n=======\nY\n>>>>>>>\n"
+            stderr = b""
+        return _P()
+
+    monkeypatch.setattr(sp, "run", fake_run)
+    os.environ["GIT_DIR"] = ".git"   # ambient hook environment
+    try:
+        g3.merge_file_diff3("a\nb\nc\n", "a\nX\nc\n", "a\nY\nc\n")
+    finally:
+        del os.environ["GIT_DIR"]
+    # the invocation carries the scrubbed plumbing environment
+    assert "env" in captured
+    assert captured["env"] == plumbing_env()
+    assert "GIT_DIR" not in captured["env"]
+    # behavior control (green both sides): a real merge under an
+    # ambient GIT_DIR still produces the diff3 block
+    os.environ["GIT_DIR"] = ".git"
+    try:
+        blocks = g3.merge_file_diff3(
+            "a\nb\nc\n", "a\nX\nc\n", "a\nY\nc\n")
+    finally:
+        del os.environ["GIT_DIR"]
+    assert blocks and blocks[0].ours == "X"

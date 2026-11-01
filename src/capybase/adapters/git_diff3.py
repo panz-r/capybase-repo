@@ -28,6 +28,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from capybase.lookahead import plumbing_env
+
 # The four xdiff backends git accepts for ``diff.algorithm``. Histogram is the
 # recommended default; the others are selectable fallbacks for
 # pathological cases or minimal-edit-script diagnostics. Validated before use so
@@ -116,6 +118,15 @@ def merge_file_diff3(
                 ],
                 capture_output=True,
                 timeout=30,
+                # RR22-33: the house law — every git invocation in this
+                # codebase runs under plumbing_env() (GIT_DIR and
+                # friends scrubbed); this was the sole exception.
+                # CALIBRATED: merge-file is repo-independent and
+                # tolerated ambient GIT_DIR=.git at cwd=/tmp in the
+                # live probe (rc 1, a normal conflict) — the report's
+                # 'fatal: not a git repository' did not reproduce;
+                # this is env hygiene, not a reachable-crash fix.
+                env=plumbing_env(),
             )
             # RR17-46: text=True strict-decodes git's stdout — the
             # echoed non-UTF-8 file bytes crash subprocess.run with
