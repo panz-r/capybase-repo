@@ -1443,3 +1443,43 @@ def test_rr_f24_ladder_uses_compile_commands_and_guards_semicolon_rung():
     region = src[src.rindex("if not syntax_ok:", lad, semi):semi]
     assert "if not syntax_ok:" in region, (
         "the member-end rung must be guarded like every sibling rung")
+
+
+def test_rr19_51_review_deep_include_unity_translates_lines(tmp_path):
+    """The RR19-51 review catch: the unity route's verdict line was
+    TU-ABSOLUTE — the candidate is inlined at the include line's
+    position, so a deep-include TU (include below line 1) reported its
+    own candidate errors far outside the buffer's region and the unit
+    gate DEFERRED on the candidate's own semantics (probe: include at
+    TU line 5, candidate error on buffer line 2 -> err_line 6). The
+    line now translates by the include's TU position; line-1 TUs
+    (every existing fixture) are unchanged, and TU-preamble/tail errors
+    land outside the buffer after translation and defer — correct."""
+    import subprocess as _sp
+    from pathlib import Path as _P
+    from capybase.verification import _real_semantics_check
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def _git(*a):
+        _sp.run(["git", "-C", str(repo), *a], check=True,
+                capture_output=True)
+    _git("init", "-q", "-b", "main")
+    (repo / "build").mkdir()
+    (repo / "build" / "unity.cpp").write_text(
+        "// l1\n// l2\n// l3\n// l4\n"
+        + '#include "../src/x.cpp"\n'
+        + "int tail() { return 0; }\n")
+    (repo / "src").mkdir()
+    (repo / "src" / "x.cpp").write_text("int ok_func();\n")
+    (repo / "answer.h").write_text("struct Answer { int a; };\n")
+    (repo / "build" / "compile_commands.json").write_text(
+        '[{"directory": "%s", "command":'
+        ' "g++ -fsyntax-only -I%s build/unity.cpp",'
+        ' "file": "build/unity.cpp"}]' % (repo, repo))
+    _git("add", ".")
+    _git("commit", "-qm", "base")
+    spliced = '#include "answer.h"\nAnswer f() { Answer a; return a.nope; }\n'
+    out = _real_semantics_check(str(repo), "src/x.cpp", spliced, "cpp")
+    assert out is not None and out[1] is True
+    # the candidate's error is on BUFFER line 2 — translated, not TU-6
+    assert out[3] == 2, out[3]

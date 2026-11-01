@@ -7133,6 +7133,22 @@ def _real_semantics_check(
         # error) — not the candidate's; record the not-failed verdict.
         _CC_REAL_CACHE[key] = (False, "", None)
         return ("unity", False, "", None)
+    # RR19-51 review catch: the verdict's line is TU-ABSOLUTE — the
+    # candidate was inlined AT the include line's position, so buffer
+    # line k carries TU line include_ln + k - 1. The region comparison
+    # downstream is in BUFFER coordinates; untranslated, every deep-
+    # include unity TU (the include below line 1) read its own
+    # candidate errors as out-of-region and deferred them (probe:
+    # include at TU line 5, candidate error on buffer line 2 ->
+    # err_line 6). A TU-preamble/tail error lands outside the buffer
+    # after translation and defers — correct (it is not the
+    # candidate's). Line-1 TUs are unchanged (offset 0).
+    include_ln = tu_text.count("\n", 0, tu_text.index(include_line)) + 1 \
+        if include_line in tu_text else 1
+    failed, message, own_line = verdict
+    if own_line is not None:
+        own_line = own_line - include_ln + 1
+    verdict = (failed, message, own_line)
     _CC_REAL_CACHE[key] = verdict
     return ("unity", verdict[0], verdict[1], verdict[2])
 
