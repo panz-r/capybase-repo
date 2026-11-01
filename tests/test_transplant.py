@@ -785,3 +785,46 @@ def test_rr20_44_rust_raw_strings_do_not_counterfeit_terminators():
     line3 = r'let p = r"C:\path\q"; let u = 2;'
     d3, t3, b3, saw3, _sc3 = _scan_line(line3, 0, None, False, "rust")
     assert saw3 is True
+
+
+def test_rr22_02_mock_assert_family_is_protected():
+    """RR22-02 (fails pre-fix): the unittest.mock verification family
+    is snake_case — the leading underscore after ``self.assert``
+    matched neither the uppercase rule (camelCase unittest) nor the
+    call paren, so ``self.assert_called_once()`` was deletable
+    infrastructure: a transplant that swapped it for ``pass`` passed
+    verification and laundered the regression into a vacuous pass."""
+    src = (
+        "def test_process(self):\n"
+        "    service = Mock()\n"
+        "    process(service)\n"
+        "    self.assert_called_once()\n"
+        "    self.assert_not_called()\n"
+        "    self.assert_has_calls([call(1)])\n"
+        "    self.assertion_helper()\n"
+        "    return 0\n"
+    )
+    regions = protected_regions(src, language="python")
+    spans = [(r.start, r.end) for r in regions]
+    assert (4, 4) in spans  # assert_called_once
+    assert (5, 5) in spans  # assert_not_called
+    assert (6, 6) in spans  # assert_has_calls
+    # the whole family through the shape predicate, both receivers
+    from capybase.transplant import _python_assert_shape
+    for stmt in (
+            "self.assert_called()", "self.assert_called_once()",
+            "self.assert_called_with(1)",
+            "self.assert_called_once_with(1)",
+            "self.assert_any_call(1)", "self.assert_has_calls([])",
+            "self.assert_not_called()", "cls.assert_called_once()"):
+        assert _python_assert_shape(stmt), stmt
+    # controls (green both sides): the helper stays editable
+    assert not _python_assert_shape("self.assertion_helper()")
+    assert not _python_assert_shape("self.assert_x()")
+    # the deletion of a mock assertion declines
+    plan = _plan("tests/test_x.py", "tests/test_x.py", [
+        TransplantEdit(line=4, new_text="    pass"),
+    ])
+    reasons = verify_transplant(plan, src)
+    assert len(reasons) == 1
+    assert "protected assertion region" in reasons[0]

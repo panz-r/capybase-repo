@@ -106,13 +106,22 @@ def _python_assert_shape(s: str) -> bool:
     it with ``pass`` is the vacuous pass), and pytest.raises. The
     receiver shapes require a following uppercase method letter or
     the call paren, so ``self.assertion_helper`` and
-    ``self.failure_mode`` stay editable infrastructure."""
+    ``self.failure_mode`` stay editable infrastructure — EXCEPT the
+    snake_case ``unittest.mock`` verification family (RR22-02:
+    ``self.assert_called_once()`` et al. carry a leading underscore
+    that neither rule matched, leaving mock verification deletable
+    and laundering regressions into vacuous passes); the enumerated
+    prefixes keep a helper named ``self.assert_x`` editable unless
+    it IS the mock family."""
     if _word_start(s, "assert"):
         return True
     for recv in ("self.assert", "cls.assert"):
         if s.startswith(recv):
             rest = s[len(recv):]
-            if rest and (rest[0].isupper() or rest[0] == "("):
+            if rest and (rest[0].isupper() or rest[0] == "("
+                         or rest.startswith(("_called", "_not_called",
+                                             "_has_calls", "_any_call",
+                                             "_count"))):
                 return True
     for fail in ("self.fail", "cls.fail", "pytest.fail"):
         if _word_start(s, fail):
