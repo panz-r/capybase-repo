@@ -84,6 +84,13 @@ class SeriesCounterexample:
 
     def finalize(self) -> "SeriesCounterexample":
         """Stamp the content-addressed id and the allowed claim."""
+        # RR22-48: canonical order IN PLACE — the id sorted its preimage
+        # (one line below) but the STORED lists kept arrival order, so
+        # view_for's projections (MODEL_CONTEXT/REPAIR) and the
+        # fabric's defensive copies carried set-iteration order:
+        # identical runs, different prompts (KV-cache misses).
+        self.implicated_regions = sorted(self.implicated_regions)
+        self.implicated_symbols = sorted(self.implicated_symbols)
         material = "|".join((
             self.originating_commit, self.failure_family,
             self.witness,
@@ -174,8 +181,8 @@ class CounterexampleFabric:
             dependency_path=[
                 (l, e, [ev] if isinstance(ev, str) else list(ev))
                 for l, e, ev in ce.dependency_path],
-            implicated_regions=list(ce.implicated_regions),
-            implicated_symbols=list(ce.implicated_symbols),
+            implicated_regions=sorted(ce.implicated_regions),
+            implicated_symbols=sorted(ce.implicated_symbols),
             fingerprints=dict(ce.fingerprints),
             counterexample_id=ce.counterexample_id,
             statement=ce.statement)
@@ -227,9 +234,9 @@ class CounterexampleFabric:
             view["fingerprints"] = dict(counterexample.fingerprints)
             return view
         view["witness"] = counterexample.witness[:bound]
-        view["implicated_regions"] = list(
-            counterexample.implicated_regions)
-        view["implicated_symbols"] = list(
+        view["implicated_regions"] = sorted(
+            counterexample.implicated_regions)   # RR22-48 canonical
+        view["implicated_symbols"] = sorted(
             counterexample.implicated_symbols)
         if purpose == MODEL_CONTEXT:
             view["truncated"] = len(counterexample.witness) > bound

@@ -96,3 +96,29 @@ def test_rr16_35_record_is_idempotent_on_the_finalized_instance():
         counterexample_id="deadbeef0000ffff")
     with pytest.raises(ValueError, match="GENERATED"):
         fab.record(spoof)
+
+
+def test_rr22_48_implicated_lists_are_canonical_everywhere():
+    """RR22-48 (fails pre-fix at the stored-order assert): finalize
+    sorted the ID's hash preimage but left the STORED lists in
+    arrival order — set-iteration order under hash randomization —
+    so identical runs produced different view_for projections
+    (MODEL_CONTEXT/REPAIR), breaking prompt-prefix KV-cache reuse
+    and journal reproducibility while the id claimed canonicality.
+    The lists are now canonicalized in place at finalize, and the
+    record copy + view projections sort defensively."""
+    from capybase.series_counterexample import SeriesCounterexample
+    a = SeriesCounterexample(
+        originating_commit="abcd", failure_family="esc", witness="w",
+        implicated_regions=["src/b.py", "src/a.py"],
+        implicated_symbols=["sym_b", "sym_a"]).finalize()
+    b = SeriesCounterexample(
+        originating_commit="abcd", failure_family="esc", witness="w",
+        implicated_regions=["src/a.py", "src/b.py"],
+        implicated_symbols=["sym_a", "sym_b"]).finalize()
+    assert a.implicated_regions == ["src/a.py", "src/b.py"]
+    assert a.implicated_symbols == ["sym_a", "sym_b"]
+    # both arrival orders agree on EVERYTHING — id and stored lists
+    assert a.counterexample_id == b.counterexample_id
+    assert a.implicated_regions == b.implicated_regions
+    assert a.implicated_symbols == b.implicated_symbols
