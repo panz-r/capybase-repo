@@ -395,13 +395,26 @@ def _args_transform(a0: str, a1: str) -> "tuple[str, str] | None":
     rewritten hole (both sides' args changed) and an EMPTY a0
     (guard() -> guard(cfg) — the identical-pair shape slice 1
     already owns) are out of vocabulary: ABSTENTION, never a
-    guess."""
-    if a0 == a1:
+    guess. RR19-31: the comma is matched on the STRIPPED args —
+    inner-padded call styles ('foo( arg )' -> 'foo( arg, extra )')
+    attach the comma to the arg, and the literal 'a0 + ", "' probe
+    never fired; a whitespace-only reformat is the identical
+    transform (the hole's content is what the family keys on).
+    The extracted tail is stripped so padded and plain sites of
+    one style-consistent file join the SAME family."""
+    s0, s1 = a0.strip(), a1.strip()
+    if not s0:
+        return None  # the empty hole stays out of vocabulary
+    if s0 == s1:
         return "identical", ""
-    if a1.startswith(a0 + ", "):
-        return "append", a1[len(a0) + 2:]
-    if a1.endswith(", " + a0):
-        return "prepend", a1[:-(len(a0) + 2)]
+    # append: s1 is s0, a comma, then a constant tail
+    if s1.startswith(s0) and s1[len(s0):].lstrip().startswith(","):
+        return "append", s1[len(s0):].lstrip()[1:].strip()
+    # prepend: s1 is a constant head, a comma, then s0
+    if s1.endswith(s0):
+        prefix = s1[:-len(s0)].rstrip()
+        if prefix.endswith(","):
+            return "prepend", prefix[:-1].strip()
     return None
 
 

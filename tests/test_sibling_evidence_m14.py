@@ -677,3 +677,30 @@ def test_rr17_63_string_parens_never_move_call_depth():
     # the arg-level laws ride
     assert _one_expression('"(", x') is True
     assert split_args('x, "a,b", y') == ['x', ' "a,b"', ' y']
+
+
+def test_rr19_31_padded_call_styles_join_the_plain_families():
+    """RR19-31 (fails pre-fix): the append/prepend probes matched the
+    literal 'a0 + \", \"' — inner-padded call styles ('foo( arg )' ->
+    'foo( arg, extra )', C/JS houses) attach the comma to the arg, so
+    every padded site returned None and a style-consistent file could
+    never reach min_repeats (probe pre-fix: (' token ', ' token, ctx ')
+    -> None). The comma now matches on the stripped args; the extracted
+    tail is stripped so padded and plain sites of one file join the
+    SAME family. The no-guess laws hold: an empty hole stays out of
+    vocabulary, a rewritten hole still abstains, a whitespace-only
+    reformat is the identical transform."""
+    from capybase.sibling_evidence import _args_transform as t
+    # the victim shapes, both directions
+    assert t(" token ", " token, ctx ") == ("append", "ctx")
+    assert t(" token ", " ctx, token ") == ("prepend", "ctx")
+    # padded and plain sites produce the SAME family key
+    assert t("token", "token, ctx") == t(" token ", " token, ctx ")
+    # multi-token tails unchanged (the pinned 'cfg, opt' class)
+    assert t("run", "run, cfg, opt") == ("append", "cfg, opt")
+    assert t(" token ", " token, cfg, opt ") == ("append", "cfg, opt")
+    # a whitespace-only reformat is identical, not a transform
+    assert t(" token ", "token") == ("identical", "")
+    # the no-guess laws: empty hole and rewritten hole abstain
+    assert t("", "cfg") is None
+    assert t("token, a", "tok, a") is None
