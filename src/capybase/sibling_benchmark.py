@@ -100,7 +100,8 @@ def harvest_case(case) -> "tuple[BenchmarkCensus, list]":
         return census, []
     census.cases_with_sites = 1
     corr = correlate_sites(report, case.current,
-                           case.expected_resolved)
+                           case.expected_resolved,
+                           s0_whole=case.base)  # RR22-22 drift guard
     census.outcomes = dict(corr.outcomes)
     census.rows = len(corr.examples)
     rows = []

@@ -704,3 +704,59 @@ def test_rr19_31_padded_call_styles_join_the_plain_families():
     # the no-guess laws: empty hole and rewritten hole abstain
     assert t("", "cfg") is None
     assert t("token, a", "tok, a") is None
+
+
+def _report_with_sites(sites):
+    from capybase.sibling_evidence import SiblingSiteReport
+    return SiblingSiteReport(path="x", sites=tuple(sites))
+
+
+def test_rr22_22_occurrence_count_drift_declines():
+    """RR22-22 (fails pre-fix — the false credit): the ordinal
+    indexed TEXTUAL occurrences, so when the target deleted an
+    earlier occurrence every later ordinal silently shifted onto a
+    DIFFERENT site's edit (ordinal 1 credited with ordinal 2's
+    change — a manufactured FourWayExample), and the last ordinal
+    fell off as site_absent. correlate_sites now threads the SOURCE
+    text (the production caller has it: the benchmark's case.base);
+    a target count diverging from the source count PROVES the
+    mapping shifted, and the honest outcome is the named
+    SITE_DRIFT decline — never the blueprint's proportional-ratio
+    interpolation, which would manufacture the same false example
+    smoothly. Direct correlate_site callers without the source text
+    keep the historical behavior."""
+    from capybase.sibling_evidence import (
+        SITE_DRIFT, correlate_site, correlate_sites,
+    )
+    s0 = ("def a():\n    upd('latency')\n\n"
+          "def b():\n    upd('latency')\n\n"
+          "def c():\n    upd('latency')\n")
+    # the target DELETED the first occurrence (function a rewrote)
+    t0 = ("def a():\n    other()\n\n"
+          "def b():\n    upd('latency')\n\n"
+          "def c():\n    upd('latency')\n")
+    # the replay edited the LAST occurrence
+    t1 = t0.replace("def c():\n    upd('latency')",
+                    "def c():\n    upd('latency_ms')")
+    report = _report_with_sites([
+        _site("    upd('latency')\n", "    upd('latency_ms')\n",
+              repeats=2, ordinal=0),
+    ])
+    # with the source text threaded: count 3 vs target 2 -> drift
+    corr = correlate_sites(report, t0, t1, s0_whole=s0)
+    assert corr.outcomes == {SITE_DRIFT: 2}
+    assert corr.examples == []
+    # without the source text: the historical behavior (control)
+    corr_hist = correlate_sites(report, t0, t1)
+    assert SITE_DRIFT not in corr_hist.outcomes
+    # and the direct call carries the same guard when given the count
+    site = _site("    upd('latency')\n", "    upd('latency_ms')\n",
+                 repeats=2, ordinal=1)
+    assert correlate_site(site, t0, t1, _s0_count=3) == \
+        (SITE_DRIFT, None)
+    # equal counts proceed (control: no deletion)
+    corr_ok = correlate_sites(report, t0.replace(
+        "def a():\n    other()", "def a():\n    upd('latency')"),
+        t1.replace("def a():\n    other()",
+                   "def a():\n    upd('latency')"), s0_whole=s0)
+    assert SITE_DRIFT not in corr_ok.outcomes
