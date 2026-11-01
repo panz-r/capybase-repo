@@ -479,3 +479,74 @@ def test_rr17_22_spans_are_one_based_no_negative_wrap():
     mc = MagicMock()
     mc.mapping_kind = "exact"
     assert is_supported(mc, g2).kind is EligibilityKind.UNSUPPORTED
+
+
+def test_rr20_13_asymmetric_quoted_header_keeps_both_paths():
+    """RR20-13 (fails pre-fix: (None, None)): git quotes exactly the
+    side that needs it — a rename from an unquoted path onto a spaced
+    one emits `diff --git a/normal.bin "b/spaced file.bin"`. The
+    delimiter is ` "b/`, invisible to the plain " b/" probe, so the
+    header-only BINARY group (no ---/+++ to override) lost both
+    paths. The other three quoting shapes already worked (RR17-18's
+    both-quoted; _strip_prefix's quoted branch for quoted-old)."""
+    from capybase.patch_map.parser import parse_patch
+    raw = ('diff --git a/normal.bin "b/spaced file.bin"\n'
+           'Binary files a and b differ\n')
+    (g,) = parse_patch(raw)
+    assert g.old_path == "normal.bin"
+    assert g.new_path == "spaced file.bin"
+    # escaped quotes inside the quoted new side survive at today's bar
+    raw2 = ('diff --git a/x.bin "b/y \\"z\\".bin"\n'
+            'Binary files a and b differ\n')
+    (g2,) = parse_patch(raw2)
+    assert g2.old_path == "x.bin"
+    assert g2.new_path == 'y \\"z\\".bin'
+    # the three pre-existing shapes are unchanged (controls)
+    (g3,) = parse_patch(
+        'diff --git "a/s p.bin" b/n.bin\nBinary files differ\n')
+    assert (g3.old_path, g3.new_path) == ("s p.bin", "n.bin")
+    (g4,) = parse_patch(
+        'diff --git "a/x.bin" "b/y.bin"\nBinary files differ\n')
+    assert (g4.old_path, g4.new_path) == ("x.bin", "y.bin")
+    (g5,) = parse_patch(
+        'diff --git a/x.bin b/y.bin\nBinary files differ\n')
+    assert (g5.old_path, g5.new_path) == ("x.bin", "y.bin")
+
+
+def test_rr20_14_start_zero_span_slices_the_head_not_the_wrap():
+    """RR20-14, calibrated (the report's false-APPLY framing corrected
+    by the probe): for a pure INSERT the preimage is empty BY
+    DEFINITION — [] == [] -> APPLY is the DESIGNED empty-slot law
+    (identical to a legit Span(1, 0) head insertion, and materialize
+    clamps the same way), so the negative wrap produced the SAME
+    verdict there. The wrap's real bite is the REPLACEMENT shape:
+    start-0 with end >= 1 sliced lines[-1:hi], which on a multi-line
+    file is [] (a false BLOCKED — the head region never compared) and
+    on a one-line file accidentally the right line. The clamp the
+    module's comment always promised makes the head compare honestly
+    both ways; pipeline-unreachable today (EXACT/TWO_SIDED spans
+    start >= 1; the SUPPORT gate excludes one-sided anchors)."""
+    from capybase.patch_map.eligibility import (
+        EligibilityKind, classify_eligibility)
+    from capybase.patch_map.types import (
+        ChangeOp, HunkChange, MappingKind, MappedChange, Span)
+
+    def _mc(tgt):
+        return MappedChange(
+            change_id="x:r:1", source_path="x",
+            source_span=Span(1, 1), target_path="x", target_span=tgt,
+            operation=ChangeOp.REPLACE, anchors=(),
+            mapping_kind=MappingKind.EXACT, reject_reason=None)
+
+    hc = HunkChange(op=ChangeOp.REPLACE, source_span=Span(1, 1),
+                    target_span=Span(1, 1),
+                    deleted_lines=("old head",),
+                    inserted_lines=("new head",))
+    # pre-fix: lines[-1:1] == [] on the 2-line file -> BLOCKED
+    e = classify_eligibility(_mc(Span(0, 1)), hc,
+                             ["old head", "second"])
+    assert e.kind is EligibilityKind.APPLY
+    # and a genuinely diverged head still declines
+    e2 = classify_eligibility(_mc(Span(0, 1)), hc,
+                              ["other head", "second"])
+    assert e2.kind is EligibilityKind.BLOCKED

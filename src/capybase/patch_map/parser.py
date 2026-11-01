@@ -132,6 +132,16 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
                 _a, _b = body.split('" "', 1)
                 body = (_a.strip('"') + " "
                         + _b.strip('"'))
+            elif ' "b/' in body:
+                # RR20-13: UNQUOTED old + QUOTED new (a rename onto a
+                # spaced path — git quotes exactly the side that needs
+                # it). The delimiter is ` "b/`, which the plain " b/"
+                # probe below never matches, so this header-only
+                # binary group lost BOTH paths (None/None). Rewrite
+                # the delimiter and drop the closing quote; the old
+                # side is unquoted, so it cannot itself contain the
+                # spaced delimiter.
+                body = body.replace(' "b/', " b/", 1).rstrip('"')
             if " b/" in body:
                 old_p, new_p = body.split(" b/", 1)
                 group["old_path"] = _strip_prefix(
