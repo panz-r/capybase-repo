@@ -142,6 +142,11 @@ class RepairExperience:
 
     @classmethod
     def from_dict(cls, d: dict) -> "RepairExperience | None":
+        # RR22-38: a valid-JSON non-dict line (42, "corrupt", [1,2])
+        # reached d.get() and raised AttributeError straight through
+        # the narrow guard — the tolerant reader's forbidden outcome.
+        if not isinstance(d, dict):
+            return None
         try:
             problem = d.get("problem") or {}
             plan = d.get("plan") or {}
@@ -168,7 +173,7 @@ class RepairExperience:
                 schema_version=int(d.get("schema_version")
                                    or SCHEMA_VERSION),
                 obligations=tuple(plan.get("evidence_obligations") or ()))
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, AttributeError):
             return None
 
 
@@ -189,8 +194,15 @@ class ExperienceStore:
         if not self.path.exists():
             return []
         out: list[RepairExperience] = []
-        for line in self.path.read_text(encoding="utf-8",
-                                        errors="replace").splitlines():
+        # RR22-38: the read is raced (exists() then read_text() — a
+        # concurrent rotation/sweep unlinks between them; the RR18-54
+        # law every tolerant reader in this codebase carries).
+        try:
+            content = self.path.read_text(encoding="utf-8",
+                                          errors="replace")
+        except OSError:
+            return []
+        for line in content.splitlines():
             line = line.strip()
             if not line:
                 continue

@@ -285,3 +285,39 @@ def test_repair_authority_survives_a_store_failure(tmp_path, monkeypatch):
     assert "causal_repair_experience_failed" in events  # the store's
     # failure is observable (S29-297) AND did not eat the authority
     assert events["repair_authority"]["operations"][0]["evidence"]
+
+
+def test_rr22_38_non_dict_lines_skip_and_the_read_never_raises(tmp_path,
+                                                               monkeypatch):
+    """RR22-38 (fails pre-fix — the WHOLE load crashed): a valid-JSON
+    NON-DICT line (42, "corrupt", [1,2]) reached d.get() and raised
+    AttributeError straight through the narrow (KeyError, TypeError,
+    ValueError) guard — one stray debug line killed the cross-session
+    knowledge base; and read_text sat outside any OSError guard (the
+    exists()-then-read rotation race)."""
+    import json
+
+    from capybase.experience import (
+        PROVENANCES, ExperienceStore, RepairExperience,
+    )
+    good = RepairExperience(
+        provenance=PROVENANCES[0], problem_keys=("k",), problem_evidence=("e",),
+        plan_id="p1", plan_origin="o", mechanisms=("m",),
+        files=("f",), rewrites=(("a", "b"),), rounds=1)
+    p = tmp_path / "experience.jsonl"
+    p.write_text("\n".join([
+        json.dumps(good.to_dict()),
+        "42",
+        '"corrupt"',
+        "[1, 2]",
+        "true",
+        "not json",
+    ]) + "\n")
+    out = ExperienceStore(p).load()
+    assert len(out) == 1
+    assert out[0].plan_id == "p1"
+    # the rotation race: the file vanishes between exists() and read
+    def gone(*a, **k):
+        raise FileNotFoundError("rotated")
+    monkeypatch.setattr("pathlib.Path.read_text", gone)
+    assert ExperienceStore(p).load() == []
