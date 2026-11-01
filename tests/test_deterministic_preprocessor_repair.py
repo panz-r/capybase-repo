@@ -461,3 +461,45 @@ def test_rr15_41_balanced_else_does_not_discard_the_multipass_repair():
     d5: list = []
     _try_balance_preprocessor_once(nested, d5)
     assert "else_without_if" not in d5
+
+
+def test_rr21_58_elifdef_else_arm_and_continuation_rstrip():
+    """RR21-58 (victim legs fail pre-fix; the balancer leg calibrated):
+    with only (else|elif)\\b, C23/C++23 #elifdef/#elifndef were
+    INVISIBLE to the PDA — a dropped #if before an #elifdef was
+    misread as an extra #endif two lines late (the report's claimed
+    destructive #endif-strip is blocked today by the balancer's own
+    truncated_slice decline, live-probed — by luck of its shape
+    classifier, not by law), and a BARE #elifdef passed the structural
+    gate as valid. The continuation rstrip (trailing blanks / CRLF's
+    \\r after the backslash) is adopted as hygiene — live probes found
+    no natural victim (unspliced macro continuations are directive-
+    inert), so those asserts are green both sides, honestly labeled."""
+    # victim 1 (pre-fix: 2, the #endif line — wrong defect, wrong line):
+    # the elifdef itself is the artifact
+    dropped_if = "#elifdef BAR\n    int x = 2;\n#endif\n"
+    assert _preprocessor_imbalance_line(dropped_if) == 0
+    # victim 2 (pre-fix: None — a broken file passed the structural
+    # gate): bare #elifndef with no #if anywhere
+    assert _preprocessor_imbalance_line("#elifndef X\n    int y;\n") == 0
+    # controls (green both sides): balanced modern conditionals
+    assert _preprocessor_imbalance_line(
+        "#if defined(FOO)\n    int x;\n#elifdef BAR\n    int x2;\n"
+        "#elifndef BAZ\n    int x3;\n#else\n    int x4;\n#endif\n"
+    ) is None
+    assert _preprocessor_imbalance_line("#ifdef A\nint a;\n#endif\n") is None
+    # plain #else without #if keeps its diagnosis
+    assert _preprocessor_imbalance_line("#else\nint b;\n") == 0
+    # hygiene (green both sides): continuation backslashes with trailing
+    # blanks and CRLF \r splice; balanced files stay balanced
+    assert _preprocessor_imbalance_line(
+        "#define M(x) \\\\ \n    init_env(x)\n#ifdef A\nint a;\n#endif\n"
+    ) is None
+    assert _preprocessor_imbalance_line(
+        "#define M(x) \\\\\r\n    init_env(x)\r\n#ifdef A\r\nint a;\r\n"
+        "#endif\r\n") is None
+    # the balancer's decline on the dropped-if shape is frozen (the
+    # calibration: today's corruption block is truncated_slice)
+    declines: list = []
+    assert _try_balance_preprocessor(dropped_if, declines) is None
+    assert declines and declines[-1] == "truncated_slice"

@@ -2359,9 +2359,12 @@ def _strip_strings_comments(text: str, language: str | None = None) -> list[str]
     return _mask_strings_and_comments(text, language).split("\n")
 
 
-# Preprocessor directive patterns for C/C++.
+# Preprocessor directive patterns for C/C++ — C23/C++23's #elifdef/
+# #elifndef ride the else arm (RR21-58: with only (else|elif)\b they
+# were INVISIBLE, so a dropped #if before an #elifdef was misread as
+# an extra #endif two lines late, and a bare #elifdef passed as valid).
 _PP_OPEN_RE = re.compile(r"^\s*#\s*(if|ifdef|ifndef)\b")
-_PP_ELSE_RE = re.compile(r"^\s*#\s*(else|elif)\b")
+_PP_ELSE_RE = re.compile(r"^\s*#\s*(else|elif(?:def|ndef)?)\b")
 _PP_CLOSE_RE = re.compile(r"^\s*#\s*endif\b")
 
 
@@ -2372,7 +2375,8 @@ def _preprocessor_imbalance_line(text: str) -> int | None:
     ``#ifdef``, ``#ifndef`` push; ``#endif`` pops. Returns the line of the
     FIRST ``#endif`` that makes the stack go negative (extra close), or the
     LAST line if the stack ends non-empty (unclosed ``#if``). ``#else`` /
-    ``#elif`` without a matching ``#if`` is also an error.
+    ``#elif`` (and C23/C++23 ``#elifdef``/``#elifndef``) without a
+    matching ``#if`` is also an error.
 
     Strings/comments are masked first (so a ``#if`` inside a string literal
     doesn't count). Recognizes ``#`` only at the first non-whitespace position
@@ -2399,8 +2403,12 @@ def _preprocessor_imbalance_line(text: str) -> int | None:
         else:
             pending_line = line_no
             pending = line
-        if pending.endswith("\\"):
-            pending = pending[:-1]
+        # RR21-58: a continuation backslash may carry trailing blanks
+        # or a CRLF's \r — the raw endswith("\\") missed both, breaking
+        # the splice on every Windows-line-ending file.
+        stripped = pending.rstrip(" \t\r")
+        if stripped.endswith("\\"):
+            pending = stripped[:-1]
             continue
         logical_lines.append((pending_line, pending))
         pending = ""
