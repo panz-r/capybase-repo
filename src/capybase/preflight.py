@@ -211,7 +211,15 @@ def _check_not_self_rebase(git: "GitBackend", target: str) -> PreflightCheck:
             name="not-self-rebase", ok=True, blocking=True,
             detail="target/HEAD unresolvable (see earlier checks)",
         )
-    if target == (git.current_branch() or "") or target == "HEAD":
+    # RR21-21's neighborhood, RR21-20: the raw-string equality missed
+    # gitrevisions(7)'s aliases — '@' is HEAD, and refs/heads/<branch>
+    # is the branch's fully-qualified name; both sailed past the
+    # guard and a self-rebase began (probe: '@' and
+    # 'refs/heads/main' passed while HEAD/main were blocked).
+    cur = git.current_branch() or ""
+    self_targets = {"HEAD", "@"} if not cur else {
+        "HEAD", "@", cur, f"refs/heads/{cur}"}
+    if target in self_targets:
         return PreflightCheck(
             name="not-self-rebase", ok=False, blocking=True,
             detail=f"target {target!r} is the current branch; rebasing onto itself is a no-op",

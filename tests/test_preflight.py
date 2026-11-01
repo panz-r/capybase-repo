@@ -315,3 +315,38 @@ def test_rr20_38_autostash_refuses_untracked_files(repo: Path):
     # and without --autostash any dirt still blocks (control)
     r3 = _check_clean_worktree(gb, autostash=False)
     assert not r3.ok
+
+
+def test_rr21_20_ref_aliases_cannot_bypass_the_self_rebase_guard(tmp_path):
+    """RR21-20 (fails pre-fix): the self-rebase guard compared raw
+    strings against the short branch name and 'HEAD' — gitrevisions
+    (7)'s '@' (HEAD's universal alias) and the fully-qualified
+    'refs/heads/<branch>' spelling both sailed past (probed pre-fix
+    on a real repo: '@' and 'refs/heads/main' ok=True while HEAD and
+    main were blocked) and a branch began rebasing onto itself. The
+    guard now names every self-spelling."""
+    import subprocess as sp
+    from capybase.git_backend import GitBackend
+    from capybase.preflight import _check_not_self_rebase
+    repo = tmp_path / "r"
+    repo.mkdir()
+    def g(*a):
+        return sp.run(["git", "-C", str(repo), *a],
+                      capture_output=True, text=True)
+    g("init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("x\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c1")
+    git = GitBackend(repo)
+    for t in ("@", "HEAD", "refs/heads/main", "main"):
+        c = _check_not_self_rebase(git, t)
+        assert c.ok is False and c.blocking is True, (t, c.detail)
+    # a genuinely different target still passes
+    g("checkout", "-q", "-b", "feat")
+    (repo / "a.txt").write_text("y\n")
+    g("commit", "-qam", "c2")
+    ok = _check_not_self_rebase(git, "main")
+    assert ok.ok is True
+    # and its fully-qualified spelling too
+    ok2 = _check_not_self_rebase(git, "refs/heads/main")
+    assert ok2.ok is True
