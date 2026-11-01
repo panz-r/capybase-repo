@@ -280,3 +280,22 @@ def test_rr15_12_duplicate_probe_ids_dedup_not_crash(o17_repo):
                               versions=o17_repo["versions"])
     ids = [r.probe_id for r in report.records]
     assert sorted(ids) == ["dup-1", "dup-2"]
+
+
+def test_rr19_12_top_k_buys_distinct_probes(o17_repo):
+    """RR19-12 leg 1 (fails pre-fix): the stream was sliced to
+    top_k BEFORE dedup — duplicates inside the first top_k of the
+    ranked stream ate the budget's slots ([A,A,B,B,C,C,D,D] with
+    top_k=8 ran FOUR probes while distinct candidates waited
+    behind them). Dedup first, cap after: top_k buys top_k
+    DISTINCT runs."""
+    specs = [_spec("dup", "const.py"), _spec("dup", "const.py"),
+             _spec("p1", "probe.py"), _spec("p2", "const.py"),
+             _spec("p3", "const.py")]
+    report = differential_run(
+        o17_repo["git"], iter(specs), versions=o17_repo["versions"],
+        top_k=4)
+    ids = [r.probe_id for r in report.records]
+    assert len(ids) == 4 and len(set(ids)) == 4
+    assert ids[0] == "dup"          # the duplicate runs ONCE
+    assert {"p1", "p2", "p3"} <= set(ids)

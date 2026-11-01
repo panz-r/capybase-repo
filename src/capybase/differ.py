@@ -284,21 +284,20 @@ def differential_run(git, probes, *, versions: dict,
             raise ValueError(
                 f"a differential run needs all four version "
                 f"anchors; missing {anchor.value}")
-    stream = list(probes)[:max(0, top_k)]
-    # one id, one probe run: duplicate probe ids would emit duplicate
-    # audit rows and duplicate artifacts under one name (the live
-    # probe's find: two candidates with the SAME counterexample id
-    # rode one report). RR15-12: the stream is DEDUPED first-wins —
-    # the integrity law stands (the probe runs once) without the old
-    # unhandled ValueError aborting the whole run when a generator
-    # (test discovery, parameter sweeps) emits repeated ids.
+    # RR19-12: dedup FIRST, cap AFTER — the old slice-then-dedup
+    # starved the budget whenever duplicates sat inside the first
+    # top_k of the ranked stream (8 slots carrying [A,A,B,B,...]
+    # ran 4 probes while distinct candidates waited behind them).
     seen_ids: set = set()
     deduped = []
-    for spec in stream:
+    for spec in probes:
         if spec.probe_id not in seen_ids:
             seen_ids.add(spec.probe_id)
             deduped.append(spec)
+            if len(deduped) >= max(0, top_k):
+                break
     stream = deduped
+
     records: list = []
     candidates: list = []
     for spec in stream:
@@ -334,8 +333,12 @@ def differential_run(git, probes, *, versions: dict,
             classification=verdict.classification
             .classification.value,
             candidate_id=candidate_id,
-            kinds=dict(verdict.classification
-                       .witness["result_kinds"]),
+            # RR19-12: the field's own type is dict | None —
+            # the live classifier always fills it, but a
+            # deserialized or future-constructed classification
+            # may carry None; kinds is telemetry, never a crash.
+            kinds=dict((verdict.classification.witness or {})
+                       .get("result_kinds", {})),
             exc={v.value: (o.raw_observation.exception_class
                            or "")
                  for v, o in observations.items()}))
