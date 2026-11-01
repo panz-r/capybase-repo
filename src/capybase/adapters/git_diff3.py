@@ -219,6 +219,7 @@ def _parse_diff3(merged: str) -> list[Diff3Block]:
             theirs_buf: list[str] = []
             i += 1
             section = "ours"
+            closed = False
             while i < len(lines):
                 l = lines[i]
                 _mk = is_marker_line(l)
@@ -228,6 +229,7 @@ def _parse_diff3(merged: str) -> list[Diff3Block]:
                     section = "theirs"
                 elif _mk == ">>>>>>>":
                     i += 1
+                    closed = True
                     break
                 else:
                     if section == "ours":
@@ -237,6 +239,18 @@ def _parse_diff3(merged: str) -> list[Diff3Block]:
                     elif section == "theirs":
                         theirs_buf.append(l)
                 i += 1
+            if not closed:
+                # RR20-21: an unterminated block is TRUNCATED OUTPUT
+                # (pipe limits, signal death mid-write) — the loop
+                # above ate the file's remaining suffix into theirs.
+                # Refuse with the module's ERROR signal (None — the
+                # callers' fall-back-to-raw-sides convention), never
+                # []: an empty block list is the CLEAN-MERGE verdict
+                # in every caller's contract, and a truncated merge
+                # reading as conflict-free would skip resolution
+                # entirely (the exact false-clean the returncode
+                # guard already fights above).
+                return None
             blocks.append(
                 Diff3Block(
                     ours="\n".join(ours_buf),
