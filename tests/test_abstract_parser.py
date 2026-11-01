@@ -5408,3 +5408,48 @@ def test_rr19_28_one_sided_rename_and_anonymous_import_labels():
     out2 = _render_import_surface(type("D", (), {"aligned": [anon]})())
     assert "<import>" not in out2, out2
     assert "unnamed import" in out2, out2
+
+
+def test_rr22_28_c_cpp_go_export_surfaces():
+    """RR22-28 (fails pre-fix — 100% omission): the export test knew
+    only pub/export/public keywords, but Go has no visibility keyword
+    (exports are CAPITALIZED identifiers) and C/C++ top-level
+    functions carry external linkage unless static — both surfaces
+    read empty, blinding export-preservation checks. Language-gated:
+    a keywordless rust fn stays private (the pinned law)."""
+    c = ap.parse_family_a(
+        "int compute_checksum(const char *d) { return 0; }\n"
+        "static int helper(void) { return 1; }\n", "c")
+    assert "compute_checksum" in c.exports
+    assert "helper" not in c.exports
+    go = ap.parse_family_a(
+        "func ProcessTransaction(ctx Context) error { return nil }\n"
+        "func internalHelper() {}\n", "go")
+    assert "ProcessTransaction" in go.exports
+    assert "internalHelper" not in go.exports
+    # controls (green both sides): rust keyword discipline unchanged
+    rs = ap.parse_family_a(
+        "pub fn main() {}\nfn helper() {}\n", "rust")
+    assert rs.exports == ["main"]
+
+
+def test_rr22_29_root_pathed_use_imports_survive():
+    """RR22-29 (fails pre-fix): the rust use regex required a letter
+    first — root-pathed imports (use ::std::sync::Arc, the 2018+
+    disambiguation idiom) fell to the '<import>' sentinel and were
+    FILTERED OUT of FileIR.imports entirely (import union blind to
+    them, duplicate insertions). The optional leading :: captures
+    them; the tail class is unchanged (the brace form keeps its
+    historical 'crate::' capture)."""
+    from capybase.adapters.abstract_parser import _extract_a_import_name
+    assert _extract_a_import_name("use ::std::sync::Mutex;") == \
+        "::std::sync::Mutex"
+    assert _extract_a_import_name("pub use ::alloc::vec::Vec;") == \
+        "::alloc::vec::Vec"
+    ir = ap.parse_family_a(
+        "use ::std::sync::Mutex;\nfn f() {}\n", "rust")
+    assert "::std::sync::Mutex" in ir.imports
+    # controls (green both sides): ordinary and brace forms unchanged
+    assert _extract_a_import_name("use std::sync::Mutex;") == \
+        "std::sync::Mutex"
+    assert _extract_a_import_name("use crate::{a, b};") == "crate::"

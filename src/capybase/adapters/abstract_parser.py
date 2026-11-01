@@ -717,7 +717,9 @@ def _extract_imports_exports_b(source: str, units: list[StructuralUnit]) -> tupl
     return imports, exports
 
 
-def _extract_imports_exports_a(source: str, units: list[StructuralUnit]) -> tuple[list[str], list[str]]:
+def _extract_imports_exports_a(source: str, units: list[StructuralUnit],
+                               language: str | None = None,
+                               ) -> tuple[list[str], list[str]]:
     """Collect the import and export surfaces for a Family-A file.
 
     Imports: names from ``use``/``import``/``require``/``#include`` MODULE_STMT
@@ -742,6 +744,19 @@ def _extract_imports_exports_a(source: str, units: list[StructuralUnit]) -> tupl
                 for kw in toks
             )
             if not is_public and "module.exports" in first_line:
+                is_public = True
+            # RR22-28: the languages with no visibility keyword —
+            # Go exports by CAPITALIZATION, and C/C++ top-level
+            # functions carry external linkage unless static. The old
+            # keyword-only test omitted 100% of both surfaces.
+            # Language-gated: a keywordless rust fn stays private.
+            _lang = (language or "").lower()
+            if not is_public and _lang == "go" and u.name \
+                    and u.name[0].isupper():
+                is_public = True
+            if not is_public and _lang in ("c", "cpp") \
+                    and u.kind == KIND_FUNCTION and not any(
+                        kw in toks for kw in ("static", "inline")):
                 is_public = True
             if is_public or u.kind == KIND_CLASS:
                 exports.append(u.name)
@@ -2373,7 +2388,8 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
     _emit_a_expression_body_units(source, units, language, _line_index)
 
     confidence = _assess_confidence(source, units)
-    imports, exports = _extract_imports_exports_a(source, units)
+    imports, exports = _extract_imports_exports_a(source, units,
+                                               language)
     # The rust parser-quality fix (the LANGS-extension revisit condition): a
     # rust ``let`` is ONLY a local variable — struct fields never carry the
     # keyword, so a ``let``-shaped field unit is never a legitimate item
@@ -3768,7 +3784,13 @@ def _extract_a_import_name(line: str) -> str:
     s = line.strip()
     # Strip an optional ``pub`` / ``pub(crate)`` / ``pub(super)`` re-export prefix.
     s = re.sub(r"^pub(?:\([^)]*\))?\s+", "", s)
-    m = re.match(r"use\s+([A-Za-z_][\w:]*)", s)
+    # RR22-29: an optional LEADING :: — root-pathed imports
+    # (use ::std::sync::Arc) are idiomatic 2018+ disambiguation and
+    # the old first-char class dropped them to the '<import>'
+    # sentinel (filtered out of FileIR.imports entirely). The tail
+    # class is unchanged (the brace form's trailing 'crate::' capture
+    # keeps its historical shape).
+    m = re.match(r"use\s+((?:::)?[A-Za-z_][\w:]*)", s)
     if m:
         return m.group(1)
     # JS/TS: `import { foo, bar } from './mod'` → the module path.
