@@ -967,8 +967,18 @@ def classify_line(line: str) -> SymbolSeed | None:
         eq = m_assign.start() if m_assign else -1
         for name in reversed(m):
             if eq >= 0:
-                hit = s.find(name)
-                if 0 <= hit < eq:
+                # RR21-36: the old index-0 s.find(name) shadowed the
+                # RHS read two ways — a substring inside an LHS
+                # identifier (total_count shadowed stats.count's
+                # 'count') and a same-name LHS write target
+                # (cfg.enabled = sanitize(cfg.enabled) found the LHS
+                # hit first and dropped BOTH). A member READ is an
+                # occurrence strictly AFTER the '=' (a .name / ->name
+                # on the RHS); only a name with no RHS occurrence is
+                # the written member.
+                rhs_m = re.search(
+                    rf"(?:\.|->)\s*{re.escape(name)}\b", s[eq + 1:])
+                if not rhs_m:
                     continue  # the member being WRITTEN, not read
             seed = ok(name, ROLE_MEMBER_ACCESS, head=False)
             if seed:

@@ -426,3 +426,37 @@ def test_rr17_14_comparisons_are_not_assignment_writes():
         assert s.syntactic_role == "member_access"
     # the LHS write keeps declining (the filter's purpose)
     assert classify_line("params.can_be_null = True") is None
+
+
+def test_rr21_36_rhs_member_reads_survive_lhs_shadowing():
+    """RR21-36 (fails pre-fix, both legs): the member-access LHS
+    exclusion located names with an index-0 s.find(name) — (1) a
+    substring inside an LHS identifier shadowed the RHS read
+    ('total_count' contained stats.count's 'count') and (2) a
+    same-name LHS write target shadowed the RHS occurrence
+    ('cfg.enabled = sanitize(cfg.enabled)': the LHS hit dropped BOTH
+    seeds) — every in-place field update and prefixed-variable
+    assignment lost its member seed, blinding hypothesis generation
+    (probed pre-fix: all three shapes None). A READ is an occurrence
+    strictly after the '=' now; only a name with NO RHS occurrence
+    is the written member."""
+    from capybase.investigation import classify_line
+    # leg 1: substring shadowing
+    s1 = classify_line("total_count = stats.count")
+    assert s1 is not None and s1.spelling == "count"
+    assert s1.receiver == "stats"
+    # leg 2: same-name in-place update
+    s2 = classify_line("cfg.enabled = sanitize(cfg.enabled)")
+    assert s2 is not None and s2.spelling == "enabled"
+    s3 = classify_line(
+        "options.timeout = get_timeout(options.timeout)")
+    assert s3 is not None and s3.spelling == "timeout"
+    # controls: the LHS write stays excluded; plain reads and the
+    # RR17-14 comparison leg unchanged
+    assert classify_line("params.can_be_null = True") is None
+    s4 = classify_line("x = obj.field")
+    assert s4 is not None and s4.spelling == "field"
+    s5 = classify_line("if obj.flag == True:")
+    assert s5 is not None and s5.spelling == "flag"
+    s6 = classify_line("a->ptr = b->other")
+    assert s6 is not None and s6.spelling == "other"
