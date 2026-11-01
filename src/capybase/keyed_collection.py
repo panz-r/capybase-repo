@@ -243,9 +243,10 @@ def merge_keyed_collection(
         # sequential inserts AFTER prior inserts at the same point,
         # batch descending-order inserts BEFORE them), so the
         # transaction is the RECORD, not the re-application.
+        after_hash = text_hash(running_text)
         tx = EditTransaction(
             source_hash=before_hash, edits=tuple(edits),
-            mechanism_id=mechanism_id)
+            mechanism_id=mechanism_id, output_hash=after_hash)
         edited_text = running_text
 
         # Local structural validity.
@@ -256,7 +257,6 @@ def merge_keyed_collection(
                 certificate={**base_cert,
                              "reason": "local validity check failed"})
 
-        after_hash = text_hash(edited_text)
         return PrimitiveResult(
             PrimitiveStatus.APPLIED, OutcomeKind.PROPOSED,
             candidate=edited_text,

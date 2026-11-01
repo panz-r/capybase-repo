@@ -78,3 +78,34 @@ def test_primitive_result_shapes():
         status=PrimitiveStatus.NOT_APPLICABLE,
         outcome=OutcomeKind.NOT_APPLICABLE)
     assert not declined.applied
+
+
+def test_rr19_36_rule6_already_edited_text_is_a_noop():
+    """RR19-36 (fails pre-fix): the class docstring's rule 6 promised
+    'Idempotency: applying to the ALREADY-EDITED text is a no-op
+    (detected by the output hash matching)' — but apply() only compared
+    the SOURCE hash, so a re-apply in verification/replay raised
+    'source hash mismatch', reading a valid edit as a failed mutation.
+    CALIBRATED for the frozen dataclass: the blueprint's lazy
+    self.output_hash mutation would raise FrozenInstanceError — the
+    hash is EAGER, passed at the construction seam (keyed_collection
+    computes it from its authoritative sequential output), and None
+    keeps today's behavior for hand-built transactions."""
+    from capybase.deterministic_model import (
+        EditTransaction, SourceSpan, TextEdit)
+    e = TextEdit(span=SourceSpan(0, 0), replacement="x = 1\n", reason="ins")
+    tx = EditTransaction(
+        source_hash=text_hash("a = 0\n"), edits=(e,), mechanism_id="m",
+        output_hash=text_hash("x = 1\na = 0\n"))
+    # the pre-edit source applies normally
+    out, applied = tx.apply("a = 0\n")
+    assert out == "x = 1\na = 0\n" and len(applied) == 1
+    # rule 6: the already-edited text is a NO-OP, not an error
+    out2, applied2 = tx.apply("x = 1\na = 0\n")
+    assert out2 == "x = 1\na = 0\n" and applied2 == []
+    # back-compat: without an output_hash, today's mismatch stands
+    import pytest
+    tx2 = EditTransaction(
+        source_hash=text_hash("a = 0\n"), edits=(e,), mechanism_id="m")
+    with pytest.raises(ValueError, match="source hash mismatch"):
+        tx2.apply("x = 1\na = 0\n")

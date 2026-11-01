@@ -73,6 +73,12 @@ class EditTransaction:
     edits: tuple[TextEdit, ...]
     mechanism_id: str
     mechanism_version: str = "1"
+    #: RR19-36 — rule 6's no-op detector: the hash of the post-edit
+    #: text. Eager by necessity (the class is frozen; apply() cannot
+    #: cache it back) — the construction seam passes the hash of the
+    #: authoritative output it already produced. None keeps today's
+    #: behavior for hand-built transactions.
+    output_hash: str | None = None
 
     def apply(self, source: str) -> tuple[str, list[TextEdit]]:
         """Apply the edits; returns (new_text, applied_edits).
@@ -81,6 +87,12 @@ class EditTransaction:
         overlap, source-hash mismatch) — the caller catches and returns
         the original text unchanged (transactional semantics).
         """
+        if self.output_hash is not None \
+                and text_hash(source) == self.output_hash:
+            # Rule 6: the ALREADY-EDITED text is a no-op, not a
+            # "moved under us" error (a re-apply in verification or
+            # replay must not read as a failed mutation).
+            return source, []
         if text_hash(source) != self.source_hash:
             raise ValueError(
                 f"source hash mismatch: expected {self.source_hash}, "
