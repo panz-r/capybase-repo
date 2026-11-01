@@ -573,3 +573,27 @@ def test_the_cli_dispatch(tmp_path, capsys):
     rc2 = main(["policy-replay", str(tmp_path)])
     assert rc2 == 0
     assert "snapshot trained" in capsys.readouterr().out
+
+
+def test_rr20_55_disagreement_rows_carry_their_v0_choice(tmp_path):
+    """RR20-55 (fails pre-fix: v0_by_join was keyed by the v0 event's
+    legacy_choice and looked up by the v1 event's running_choice —
+    any row where the names differ read v0_choice=None, exactly the
+    DISAGREEMENT rows this table exists to explain): the join is
+    (session, state_key) — both fields name the same fact (what the
+    seam ran)."""
+    # the disagreement fixture's own shape (running docs_union, the
+    # replay picks list_union) PLUS a v0 shadow for the same state
+    # whose legacy_choice NAME differs from the v1 row's
+    # running_choice — the exact join-bug shape.
+    _session(
+        tmp_path / "s1" / "journal.jsonl", "sess-1", [
+            _v0_row("st-b", "legacy_docs_union", "docs_union", False),
+            _v1_row("st-b", "docs_union",
+                    ["docs_union", "list_union"], "list_union", False),
+        ])
+    rep = replay_policy([tmp_path / "s1"], snapshot=_base_snap())
+    dis = rep.get("disagreements", [])
+    assert dis, "fixture must produce a disagreement row"
+    for d in dis:
+        assert d["v0_choice"] == "docs_union", d   # pre-fix: None

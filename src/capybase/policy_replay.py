@@ -332,9 +332,14 @@ def replay_policy(roots, *, snapshot=None,
                                 r["seq"] or 0))
     v0_by_join: dict = {}
     for r in v0_rows:
+        # RR20-55: the join is (session, state) — the v0 event's
+        # legacy_choice and the v1 event's running_choice NAME THE
+        # SAME FACT (what the seam ran for that state); keying the
+        # map by one and looking up by the other made every row
+        # where the names differ read v0_choice=None — exactly the
+        # disagreement rows this table exists to explain.
         v0_by_join.setdefault(
-            (r["session_id"], r["state_key"],
-             r["legacy_choice"]), r["v0_choice"])
+            (r["session_id"], r["state_key"]), r["v0_choice"])
 
     def _median(mech: "str | None"):
         if not mech:
@@ -395,8 +400,7 @@ def replay_policy(roots, *, snapshot=None,
             "replay_v1_choice": alt,
             "recorded_v1_choice": r["recorded_v1_choice"],
             "v0_choice": v0_by_join.get(
-                (r["session_id"], r["state_key"],
-                 r["running_choice"])),
+                (r["session_id"], r["state_key"])),
             "outcome_known": known,
             "actual_outcome": actual_outcome,
             "shadow_outcome": shadow,
