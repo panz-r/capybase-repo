@@ -114,6 +114,14 @@ def _probe_typed_plan(client, model) -> bool:
 
 _EXACT_SNIPPET = "def f(h):\n    return host\n"
 
+#: RR19-57: the probe's own instruction — "copy ONE line of the
+#: snippet VERBATIM" — defines the pass bar: a COMPLETE line. The old
+#: substring containment let "" / " " / "\n" / any fragment pass (a
+#: model that quoted nothing scored 1.0 and routed real repairs to
+#: replace_region), and a missing old_text key raised TypeError.
+_VALID_LINES = {line.strip() for line in _EXACT_SNIPPET.splitlines()
+                if line.strip()}
+
 
 def _probe_exact_span(client, model) -> bool:
     d = _parse_json(_complete(
@@ -122,9 +130,11 @@ def _probe_exact_span(client, model) -> bool:
         '{"kind": "REPLACE_REGION", "old_text": "<copy ONE line of '
         'the snippet VERBATIM>", "new_text": "    return h"}\n'
         f"```\n{_EXACT_SNIPPET}```"))
-    return d is not None and \
-        d.get("kind") == "REPLACE_REGION" and \
-        d.get("old_text") in _EXACT_SNIPPET
+    if d is None or d.get("kind") != "REPLACE_REGION":
+        return False
+    quoted = d.get("old_text")
+    return isinstance(quoted, str) and \
+        quoted.strip() in _VALID_LINES
 
 
 def _probe_multi_edit(client, model) -> bool:

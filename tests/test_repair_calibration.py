@@ -444,3 +444,42 @@ def test_the_injection_is_strict_not_coercing():
         '"multi_edit_atomic": 1}')
     assert honest is not None
     assert honest.candidate_selection == 1
+
+
+def test_rr19_57_exact_span_demands_a_complete_line():
+    """RR19-57 (fails pre-fix): the probe's own instruction — 'copy ONE
+    line of the snippet VERBATIM' — defines the pass bar, but the check
+    was substring containment: '' / ' ' / '\\n' / 'f' / 'return' all
+    PASSED (a model that quoted nothing scored exact_span 1.0 and
+    routing sent real repairs to replace_region, where empty old_texts
+    corrupt source), and a MISSING old_text key raised TypeError (None
+    in str). A complete verbatim line (stripped, for trailing-whitespace
+    variance) is now required."""
+    from capybase.repair_calibration import _probe_exact_span
+
+    class _C:
+        def __init__(self, payload):
+            self._p = payload
+        def complete(self, *a, **k):
+            class _R:
+                text = self._p
+                raw = {}
+            return _R()
+
+    def _probe(old_text):
+        payload = ('{"kind": "REPLACE_REGION", "old_text": '
+                   + (f'"{old_text}"' if old_text is not None else 'null')
+                   + ', "new_text": "    return h"}')
+        return _probe_exact_span(_C(payload), "m")
+
+    # the pass bar: a complete verbatim line (indent variance tolerated)
+    assert _probe("def f(h):") is True
+    assert _probe("    return host") is True
+    # the substring class that used to pass
+    assert _probe("") is False
+    assert _probe(" ") is False
+    assert _probe("\\n") is False
+    assert _probe("f") is False
+    assert _probe("return") is False
+    # the missing/null key (TypeError pre-fix)
+    assert _probe(None) is False
