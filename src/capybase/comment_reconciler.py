@@ -608,11 +608,25 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
     def _strip_line_prefixes(text: str, prefixes: tuple) -> str:
         out = []
         for ln in text.split("\n"):
-            ln = ln.strip()
+            # RR20-17: only the leading comment delimiter (and its one
+            # separator space) is formatting; the CONTENT's own
+            # indentation is content — docstring code examples, nested
+            # markdown lists, ASCII diagrams. The old unconditional
+            # ln.strip() flattened every continuation line's relative
+            # indent to column zero (a rustdoc doctest's code block
+            # deformed on reformat). A line carrying NO prefix is the
+            # model's verbatim continuation — kept as written.
+            stripped_l = ln.lstrip()
+            matched_prefix = False
             for p in prefixes:
-                while ln.startswith(p):
-                    ln = ln[len(p):].lstrip()
-            out.append(ln)
+                if stripped_l.startswith(p):
+                    content = stripped_l[len(p):]
+                    out.append(content[1:]
+                               if content.startswith(" ") else content)
+                    matched_prefix = True
+                    break
+            if not matched_prefix:
+                out.append(ln)
         return "\n".join(out)
 
     def _strip_enclosing(text: str, open_d: str, close_d: str) -> str:

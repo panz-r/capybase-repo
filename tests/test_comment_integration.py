@@ -789,3 +789,25 @@ def test_flight_recorder_trace_captures_verifier_results_on_failure():
     data = json.loads(verifier_results[0]["content"])
     assert isinstance(data, list)
     assert any("STALE_IDENTIFIER" in r.get("kind", "") for r in data)
+
+
+def test_rr20_17_multiline_comment_indentation_preserved():
+    """RR20-17 (fails pre-fix: every continuation line flattened to
+    column zero — '///     assert_eq' re-rendered as '/// assert_eq'):
+    the reconciler strips the model's comment DELIMITER, not the
+    content's own indentation — a rustdoc example's indented code
+    lines survive with their relative indent, and a no-prefix
+    continuation line is kept verbatim."""
+    from capybase.comment_reconciler import _format_comment
+
+    out = _format_comment(
+        "/// Example:\n///\n///     assert_eq!(f(2, 2), 4);",
+        "/// Example:", "rust")
+    assert out.startswith("/// Example:\n")
+    assert "///     assert_eq!(f(2, 2), 4);" in out  # the 4-space indent
+    # a no-prefix continuation line keeps its shape verbatim
+    out2 = _format_comment(
+        "// head\n    continued indented", "// head", "rust")
+    assert "    continued indented" in out2
+    # single-line // unchanged shape
+    assert _format_comment("// new text", "// old", "rust") == "// new text"
