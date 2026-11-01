@@ -230,11 +230,25 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
 
         # -- structural: apply + re-check (never trust the plan) --
         texts = {}
+        # RR20-50: the file's trailing-newline convention round-trips
+        # explicitly — split("\n") on a POSIX "\n"-terminated blob
+        # left a PHANTOM trailing "" that inflated _n_lines by one
+        # (out-of-bounds end-of-file ops validated) and appended a
+        # spurious blank line on tail edits (simulated tree hashes
+        # mismatching the oracle's). The blueprint's bare
+        # splitlines()+ "\n" would instead corrupt NOEOL blobs by
+        # adding a newline they never had.
+        eol = {}
         for f in touched:
             rb = scratch_git._run(
                 ["show", f":{f}"], what="simulate: read a file")
             if rb.ok:
-                texts[f] = rb.stdout.split("\n")
+                ends_nl = rb.stdout.endswith("\n")
+                eol[f] = ends_nl
+                lines = rb.stdout.split("\n")
+                if ends_nl:
+                    lines.pop()          # the phantom after the final \n
+                texts[f] = lines
         new_texts, structural = _apply_operations(
             texts, plan.operations)
         if structural:
@@ -258,7 +272,10 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
                         path.unlink()
                 else:
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text("\n".join(lines), encoding="utf-8")
+                    body = "\n".join(lines)
+                    if eol.get(f, True):
+                        body += "\n"
+                    path.write_text(body, encoding="utf-8")
             add = scratch_git._run(
                 ["add", "-A"], what="simulate: stage the edits")
             wt = scratch_git._run(

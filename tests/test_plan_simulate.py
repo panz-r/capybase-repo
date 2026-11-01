@@ -349,3 +349,58 @@ def test_rr18_36_structural_failure_still_journals_every_stage(sim_repo):
         assert report.stage(stage) is not None, stage
     assert not report.ok
     assert not any("never runs" in r for r in report.reasons)
+
+
+def test_rr20_50_phantom_line_does_not_host_operations(sim_repo):
+    """RR20-50 (fails pre-fix: split-n left a PHANTOM trailing empty
+    string, _n_lines read n+1 for an n-line file, and an operation at
+    line n+1 'fit' — replacing the phantom with content silently
+    STRIPPED the file's trailing newline (a noeol corruption) instead
+    of being rejected as out of bounds; the blueprint's
+    splitlines-plus-newline rewrite was REJECTED for corrupting
+    genuine NOEOL blobs - the fix round-trips the convention
+    explicitly instead)."""
+    from capybase.plan_simulate import simulate_plan
+
+    sim = sim_repo
+    plan, _ = _plan(sim, content=("    return 99",),
+                    span=(999, 999))
+    # (999,999) is the API's shape for end-of-file; rebuild at n+1:
+    import subprocess as _sp
+    target = _sp.run(
+        ["git", "-C", str(sim["repo"]), "show", "HEAD:net.py"],
+        capture_output=True, text=True, check=True).stdout
+    n_lines = len(target.splitlines())
+    plan2, _ = _plan(sim, content=("    return 99",),
+                     span=(n_lines + 1, n_lines + 1))   # the phantom line
+    report = simulate_plan(plan2, sim["git"])
+    # out of bounds: the file has n_lines lines, not n+1
+    assert report.stage("structural").outcome == "fail"
+    assert any("does not fit" in r for r in report.reasons)
+    # control: the LEGAL last-line replace stays clean and the
+    # trailing-newline convention round-trips (tree == git's own)
+    import os
+    plan3, _ = _plan(sim, content=("    return 99",),
+                     span=(n_lines, n_lines))
+    report3 = simulate_plan(plan3, sim["git"])
+    assert report3.ok, report3.reasons
+    intended = target.splitlines()
+    intended[-1] = "    return 99"
+    NL = chr(10)
+    body = NL.join(intended) + NL
+    env = dict(os.environ,
+               GIT_INDEX_FILE=str(sim["repo"] / ".git" / "rr20-50-idx"))
+    _sp.run(["git", "-C", str(sim["repo"]), "read-tree", sim["tree"]],
+            env=env, check=True, capture_output=True)
+    blob = _sp.run(
+        ["git", "-C", str(sim["repo"]), "hash-object", "-w", "--stdin"],
+        input=body, text=True, capture_output=True,
+        check=True).stdout.strip()
+    _sp.run(["git", "-C", str(sim["repo"]), "update-index", "--add",
+             "--cacheinfo", f"100644,{blob},net.py"],
+            env=env, check=True, capture_output=True)
+    ref = _sp.run(["git", "-C", str(sim["repo"]), "write-tree"],
+                  env=env, capture_output=True, text=True,
+                  check=True).stdout.strip()
+    os.remove(str(sim["repo"] / ".git" / "rr20-50-idx"))
+    assert report3.tree_oid == ref
