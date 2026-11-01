@@ -1462,3 +1462,27 @@ def test_rr_f24_confirm_choice_survives_foreign_client(tmp_path):
            evolved_symbol="moved", chosen_by="x"),
         context_lines=[])
     assert verdict == "SUPPORTED"
+
+
+def test_rr23_06_receiver_survives_later_shadow_tokens():
+    """RR23-06 (fails pre-fix — both victims' receiver died to ""):
+    the receiver was anchored via s.rfind(name), a raw reverse
+    SUBSTRING search — a later token carrying the member name as a
+    prefix (default_timeout_ms, active_status) or any later mention
+    owned the cut, s[:cut] ended mid-word, the chain regex found
+    nothing, and the receiver silently became "" (type-directed
+    search expansion blinded, the report's NONE_MATCH scenario).
+    The receiver now anchors to the actual ACCESS OPERATOR preceding
+    the name."""
+    from capybase.investigation import classify_line
+    for line, want in [
+            ("is_ready = session.active and active_status", "session"),
+            ("if (connection.timeout_ms < default_timeout_ms) {",
+             "connection"),
+            ("x = transformer.options.heap_based_parser",
+             "transformer.options"),
+            ("cfg.enabled = sanitize(cfg.enabled)", "cfg"),
+    ]:
+        seed = classify_line(line)
+        assert seed is not None, line
+        assert seed.receiver == want, (line, seed.receiver)

@@ -986,13 +986,21 @@ def classify_line(line: str) -> SymbolSeed | None:
                 # immediately before the final separator
                 # (transformer.options.heap_based_parser ->
                 # "transformer.options"), never the surrounding text
-                _cut = s.rfind(name)
-                _mrecv = re.search(
-                    r"[A-Za-z_]\w*(?:\s*(?:\.|->)\s*[A-Za-z_]\w*)*"
-                    r"\s*(?:\.|->)\s*$", s[:_cut])
-                _recv = (_mrecv.group(0).strip().rstrip(".-)>")
-                        if _mrecv else "")
-                seed.receiver = _recv if _recv and len(_recv) < 60 else ""
+                # RR23-06: anchor to the actual ACCESS OPERATOR
+                # preceding the name — rfind(name) matched the LAST
+                # raw substring (the prefix of default_timeout_ms, a
+                # comment mention, a later argument), and s[:cut] then
+                # ended mid-word: the receiver chain regex found
+                # nothing and the receiver silently died to "".
+                _m_acc = list(re.finditer(
+                    rf"([A-Za-z_]\w*(?:\s*(?:\.|->)\s*[A-Za-z_]\w*)*)"
+                    rf"\s*(?:\.|->)\s*{re.escape(name)}\b", s))
+                if _m_acc:
+                    _recv = _m_acc[-1].group(1).strip()
+                    seed.receiver = (_recv
+                                     if _recv and len(_recv) < 60 else "")
+                else:
+                    seed.receiver = ""
                 return seed
     # 6) a bare call (weak): def-shaped even with the `;` — `foo(a);`
     if not _RX_EXPR_LEAD.match(s):
