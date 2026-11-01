@@ -56,9 +56,15 @@ class BenchmarkRow:
     row_id: str = ""
 
     def finalize(self) -> "BenchmarkRow":
+        # RR19-30: length-prefixed framing — the plain pipe join let a pipe
+        # inside one field migrate the field boundary (s0="a|b",s1="c" vs
+        # s0="a",s1="b|c" hashed identically; Rust closure bodies carry
+        # pipes routinely), erasing a distinct observation as a "duplicate".
+        fields = (self.case_id, self.path, self.s0, self.s1,
+                  self.t0, self.t1)
         self.row_id = hashlib.sha256(
-            "|".join((self.case_id, self.path, self.s0, self.s1,
-                      self.t0, self.t1)).encode()).hexdigest()[:16]
+            "\x1f".join(f"{len(f)}:{f}" for f in fields)
+            .encode()).hexdigest()[:16]
         return self
 
 

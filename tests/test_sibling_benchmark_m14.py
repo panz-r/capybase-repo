@@ -185,3 +185,30 @@ def test_the_mechanical_floor_never_upgrades():
     assert rep.sites and rep.sites[0].repeats >= 3
     assert rep.independent == 1
     assert support_tier(rep.independent) == TIER_REUSE_ONLY
+
+
+def test_rr19_30_row_id_framing_is_injective_over_pipes():
+    """RR19-30 (fails pre-fix; the report's OWN examples were miscomputed —
+    its two cited rows hash differently — but the CLASS is real, live-probed):
+    the plain pipe join let a pipe inside a field migrate the field boundary,
+    s0='a|b',s1='c' vs s0='a',s1='b|c' hashing IDENTICALLY — and Rust closure
+    bodies ('iter.map(|x| ...)') carry pipes routinely, so a distinct
+    observation could be erased as a harvest 'duplicate'. Length-prefixed
+    framing (the RR19-02 house shape). The width stays 16 hex chars (64
+    bits; birthday bound ~2^32 rows — the truncation leg declined)."""
+    from capybase.sibling_benchmark import BenchmarkRow
+    a = BenchmarkRow(case_id="c", path="p", s0="a|b", s1="c",
+                     t0="d", t1="e", correspondence=()).finalize()
+    b = BenchmarkRow(case_id="c", path="p", s0="a", s1="b|c",
+                     t0="d", t1="e", correspondence=()).finalize()
+    assert a.row_id != b.row_id, (a.row_id, b.row_id)
+    # pipes everywhere in every field still injective vs shifted splits
+    c = BenchmarkRow(case_id="c", path="p", s0="a", s1="b",
+                     t0="d|e", t1="", correspondence=()).finalize()
+    d = BenchmarkRow(case_id="c", path="p", s0="a", s1="b",
+                     t0="d", t1="e|", correspondence=()).finalize()
+    assert c.row_id != d.row_id
+    # identical rows keep one identity (the dedup's purpose, unchanged)
+    e = BenchmarkRow(case_id="c", path="p", s0="a|b", s1="c",
+                     t0="d", t1="e", correspondence=()).finalize()
+    assert e.row_id == a.row_id
