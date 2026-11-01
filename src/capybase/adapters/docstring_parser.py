@@ -337,12 +337,27 @@ def _consume_numpy_body(header: str, body: list[str], info: DocstringInfo) -> No
         if any(ln.strip() for ln in body):
             info.returns = True
     elif "raise" in h or "except" in h:
-        # Each entry is an exception name at col 0 (within the section), possibly
-        # followed by an indented description. Only non-indented alpha-first lines.
+        # Each entry is an exception name at the section's BASE
+        # indent, followed by deeper-indented descriptions. RR21-44:
+        # the old absolute col-0 gate ('ln.startswith(" ")') skipped
+        # EVERY line of an indented method docstring — raises stayed
+        # empty for every class method (RR17-47 freed the HEADER
+        # detection; this consumer never caught up). The baseline is
+        # the section body's minimal indent; only DEEPER lines are
+        # continuation descriptions.
+        base_indent: int | None = None
+        for ln in body:
+            if ln.strip():
+                indent = len(ln) - len(ln.lstrip(" "))
+                if base_indent is None or indent < base_indent:
+                    base_indent = indent
         for ln in body:
             stripped = ln.strip()
-            if not stripped or ln.startswith(" "):
-                continue  # blank or indented (description) — skip
+            if not stripped:
+                continue
+            indent = len(ln) - len(ln.lstrip(" "))
+            if base_indent is not None and indent > base_indent:
+                continue  # deeper than the entry head (description)
             first = stripped.split(":")[0].split("(")[0].strip()
             if first and first[0].isalpha():
                 info.raises.add(first)

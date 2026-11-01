@@ -311,3 +311,36 @@ def test_rr20_29_tab_indented_google_sections_parse():
     dedent = 'API.\n\n    Args:\n        q: text.\n\nReturns:\n    list.\n'
     d = parse_docstring_params(dedent, "python")
     assert set(d.params) == {"q"}     # dedent ended the section
+
+
+def test_rr21_44_indented_method_raises_parse():
+    """RR21-44 (fails pre-fix): the numpy Raises consumer gated
+    entries at ABSOLUTE column 0 ('ln.startswith(" ")' skips) — a
+    method docstring is indented with its class, so EVERY line was
+    skipped and info.raises stayed empty for every class method
+    (probe pre-fix: {'ValueError', 'RuntimeError'} section parsed to
+    set() while the same section at col-0 worked) — RR17-47 freed
+    the HEADER detection for indented docstrings; this consumer
+    never caught up. The baseline is the section body's MINIMAL
+    indent; only deeper lines are continuation descriptions."""
+    from capybase.adapters.docstring_parser import parse_docstring_params
+    doc = (
+        "\n"
+        "    Connect to server.\n"
+        "\n"
+        "    Raises\n"
+        "    ------\n"
+        "    ValueError\n"
+        "        When invalid address.\n"
+        "    RuntimeError\n"
+        "        When connection closed.\n")
+    info = parse_docstring_params(doc, lang="python")
+    assert info.raises == {"ValueError", "RuntimeError"}
+    # the col-0 shape (always worked) unchanged
+    doc0 = ("Connect.\n\nRaises\n------\nValueError\n    When bad.\n")
+    assert parse_docstring_params(doc0, lang="python").raises == \
+        {"ValueError"}
+    # the description continuation still never becomes an entry
+    doc2 = ("Run.\n\nRaises\n------\nOSError\n    When io fails.\n")
+    assert parse_docstring_params(doc2, lang="python").raises == \
+        {"OSError"}
