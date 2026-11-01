@@ -114,6 +114,9 @@ _C_TYPE_KEYWORDS = frozenset({
 _C_CONTROL_KEYWORDS = frozenset({
     "if", "else", "for", "while", "do", "switch", "case", "default",
     "break", "continue", "return", "goto", "sizeof", "typeof",
+    # RR21-42's neighbor, RR21-43: compiler attribute specifiers —
+    # not functions, whatever follows the parens is the declaration
+    "__attribute__", "__attribute", "__declspec",
 })
 
 
@@ -457,8 +460,12 @@ def _classify_buffer(
         if tok.kind == "punct" and tok.text == "(":
             if p_depth == 0 and j > 0 and buf_tokens[j - 1].kind == "ident":
                 name_tok = buf_tokens[j - 1]
-                # Reject control keywords (if, while, for, switch, sizeof...).
+                # Reject control keywords (if, while, for, switch,
+                # sizeof...) and attribute specifiers — RR21-43: the
+                # paren group must COUNT toward depth so the
+                # attribute's contents never rescan at depth 0.
                 if name_tok.text in _C_CONTROL_KEYWORDS:
+                    p_depth += 1
                     continue
                 # Reject if it's just a type keyword followed by ( (cast).
                 if name_tok.text in _C_TYPE_KEYWORDS:

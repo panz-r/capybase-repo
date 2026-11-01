@@ -461,3 +461,29 @@ def test_rr17_48_structs_and_functions_get_the_budget_first():
     sk2 = extract_skeleton(
         "int a(void);\nint a(int);\n")
     assert sk2.render(max_tokens=400).count("a(") == 1
+
+
+def test_rr21_43_attribute_specifiers_never_become_functions():
+    """RR21-43 (fails pre-fix): __attribute__ / __declspec are not
+    keywords to the C scanner, so their parenthesized specifiers
+    were recorded as FUNCTIONS and the 'return after first match'
+    law dropped the REAL declaration that follows (probe pre-fix:
+    'int __attribute__((noinline)) calculate_hash(const char *str);'
+    yielded ['__attribute__((noinline))'] — calculate_hash erased).
+    The specifiers join the control keywords and their paren groups
+    count toward depth (the contents never rescan at depth 0)."""
+    from capybase.adapters.c_skeleton import extract_skeleton
+    out = extract_skeleton(
+        "int __attribute__((noinline)) calculate_hash(const char *str);\n")
+    assert list(out.functions) == ["calculate_hash(const char * str)"]
+    out2 = extract_skeleton(
+        'int __attribute__((visibility("default"))) export_func(void);\n')
+    assert list(out2.functions) == ["export_func(void)"]
+    out3 = extract_skeleton(
+        "__declspec(dllexport) int lib_init(void);\n")
+    assert list(out3.functions) == ["lib_init(void)"]
+    # controls: the plain prototype and the control-keyword body
+    assert list(extract_skeleton(
+        "int plain_func(int a);\n").functions) == ["plain_func(int a)"]
+    assert list(extract_skeleton(
+        "void run(void) { if (x) return; }\n").functions) == ["run(void)"]
