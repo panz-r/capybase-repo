@@ -710,3 +710,41 @@ def test_rr18_33_promoted_state_never_shadows_unpromoted(tmp_path):
     (s2 / "session_state.json").write_text(json.dumps(
         {"outcome": "failure"}))
     assert _latest_candidate_state(tmp_path) is None
+
+
+def test_rr19_78_session_repo_tree_is_self_building(tmp_path):
+    """RR19-78 REJECTED (observation-false, and the fix would break a
+    live sentinel): the session ODB's only writer (_create_session_odb)
+    builds its own tree from nothing — scratch.parent.mkdir(parents=True)
+    then 'git init' (which creates the repo dir), then the alternates
+    write under .git/objects/info with its OWN parent mkdir — nothing
+    writes SessionPaths.repo directly, so mkdirs omitting it never
+    crashes. AND the one-line fix has a real victim: cli.py's
+    'isolated = not paths.journal.exists() and paths.repo.is_dir()'
+    uses the directory's EXISTENCE as the sentinel for a session that
+    actually has a scratch repo — eagerly creating it in mkdirs would
+    flip the sentinel for every fresh session. This witness freezes the
+    self-building contract (no pre-created dirs needed)."""
+    import subprocess as _sp
+    from pathlib import Path as P
+    from capybase.candidate_ref import _create_session_odb
+    from capybase.git_backend import GitBackend
+    repo = tmp_path / "main"
+    repo.mkdir()
+    _sp.run(["git", "-C", str(repo), "init", "-q", "-b", "main"],
+            check=True, capture_output=True)
+    (repo / "f.txt").write_text("x\n")
+    _sp.run(["git", "-C", str(repo), "add", "."], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "commit", "-qm", "c"],
+            check=True, capture_output=True)
+    oid = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                  capture_output=True, text=True).stdout.strip()
+    g = GitBackend(repo)
+    # no pre-created session dirs anywhere
+    scratch_git, scratch = _create_session_odb(g, "s_probe", oid, oid)
+    assert (P(scratch) / ".git" / "objects" / "info" / "alternates"
+            ).is_file()
+    _sp.run(["git", "-C", str(repo), "for-each-ref",
+             "--format=%(refname)", "refs/rebase-agent/anchors/s_probe"],
+            capture_output=True, text=True)
