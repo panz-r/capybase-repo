@@ -279,3 +279,23 @@ def test_rf20_reject_rate_mirror():
     assert s.accept_rate + s.reject_rate <= 1.0
     z = MechanismStats(provenance="p")
     assert z.reject_rate == 0.0
+
+
+def test_rr20_30_rejection_ledger_rides_the_table():
+    """RR20-30 (fails pre-fix: neither `rejected` nor `reject_rate`
+    appeared in render_table): RR15-05 added the rejection ledger to
+    the data model as 'the mirror display' — the table now carries
+    both columns, separating direct validator rejections (the
+    repair-loop cost) from escalations inside one accept rate."""
+    from capybase.metrics import MechanismStats, MetricsReport
+    st = MechanismStats(provenance="plain_llm",
+                        accepted=50, rejected=40, escalated=10)
+    # total is a derived property (accepted+rejected+escalated = 100)
+    rep = MetricsReport(by_mechanism={"plain_llm": st})
+    table = rep.render_table()
+    assert "rej" in table and "rej%" in table          # the columns
+    line = next(l for l in table.splitlines()
+                if l.startswith("  LLM"))   # plain_llm's human label
+    # accept 50, rej 40, esc 10, rate 50%, rej% 40% — aligned fields
+    assert " 50 " in line and " 40 " in line and " 10 " in line
+    assert "50%" in line and "40%" in line

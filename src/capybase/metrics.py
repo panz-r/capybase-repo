@@ -87,9 +87,15 @@ class MetricsReport:
         between plain_llm and history_augmented_llm rows.
         """
         lines = ["Per-mechanism quality metrics:"]
+        # RR20-30: the rejection ledger rides the display — RR15-05
+        # added `rejected`/`reject_rate` to the data model ("the mirror
+        # display") but the table never carried the columns: a 50%
+        # accept rate was indistinguishable between escalations and
+        # direct validator rejections (the repair-loop cost).
         header = (
-            f"  {'mechanism':<24} {'accept':>7} {'esc':>4} {'man':>4} "
-            f"{'reuse':>6} {'probe_f':>8} {'test_f':>7} {'rate':>6}"
+            f"  {'mechanism':<24} {'accept':>7} {'rej':>5} {'esc':>4} "
+            f"{'man':>4} {'reuse':>6} {'probe_f':>8} {'test_f':>7} "
+            f"{'rate':>6} {'rej%':>6}"
         )
         lines.append(header)
         lines.append("  " + "-" * (len(header) - 2))
@@ -101,9 +107,11 @@ class MetricsReport:
             any_row = True
             lines.append(
                 f"  {provenance_label(prov):<24} {stats.accepted:>7} "
-                f"{stats.escalated:>4} {stats.manual_corrections:>4} "
+                f"{stats.rejected:>5} {stats.escalated:>4} "
+                f"{stats.manual_corrections:>4} "
                 f"{stats.reuse_hits:>6} {stats.later_probe_failures:>8} "
-                f"{stats.later_test_failures:>7} {stats.accept_rate:>5.0%}"
+                f"{stats.later_test_failures:>7} {stats.accept_rate:>5.0%} "
+                f"{stats.reject_rate:>5.0%}"
             )
         if self.legacy_count:
             lines.append(f"  {'(legacy/unknown)':<24} {self.legacy_count:>7}")
