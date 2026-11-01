@@ -2377,18 +2377,36 @@ def _extract_signatures(text: str) -> list[str]:
     n = len(lines)
     for i, line in enumerate(lines):
         # Test attributes span two lines: ``#[test]\n    fn NAME``.
-        if re.match(r"#\[\s*(test|tokio::test)\s*\]", line.strip()) and i + 1 < n:
-            m = re.search(r"fn\s+(\w+)", lines[i + 1])
-            if m and m.group(1) not in seen:
-                seen.add(m.group(1))
-                out.append(f"test: {m.group(1)}")
-                continue
-        # Plain definitions.
+        # RR20-04: attribute STACKS sit between the test attribute and
+        # the fn (#[should_panic], #[ignore], #[cfg(...)] — idiomatic
+        # Rust), and the fn itself may carry async/const/unsafe: walk
+        # past every contiguous #[...] line, then take the fn. The old
+        # immediate-next-line probe dropped the test label AND the
+        # plain-pattern loop missed the qualified fn — the test
+        # vanished from the signature set entirely.
+        if re.match(r"#\[\s*(test|tokio::test)\s*\]", line.strip()):
+            j = i + 1
+            while j < n and lines[j].strip().startswith("#["):
+                j += 1
+            if j < n:
+                m = re.search(r"fn\s+(\w+)", lines[j])
+                if m and m.group(1) not in seen:
+                    seen.add(m.group(1))
+                    out.append(f"test: {m.group(1)}")
+                    continue
+        # Plain definitions. RR20-04: the qualifier grammar —
+        # pub / pub(crate) / pub(super) visibility and the
+        # async / const / unsafe fn qualifiers (any order, any count)
+        # precede the item keyword; the old grammar tolerated bare
+        # `pub` only, and every modern Rust form extracted NOTHING
+        # (async fn, const fn, unsafe fn, pub(crate) struct/trait...).
+        _vis = r"(?:pub(?:\s*\([^)]*\))?\s+)?"
+        _quals = r"(?:async\s+|const\s+|unsafe\s+)*"
         for pat, label in (
-            (r"^\s*(?:pub\s+)?fn\s+(\w+)", "fn"),
-            (r"^\s*(?:pub\s+)?struct\s+(\w+)", "struct"),
-            (r"^\s*(?:pub\s+)?enum\s+(\w+)", "enum"),
-            (r"^\s*(?:pub\s+)?trait\s+(\w+)", "trait"),
+            (rf"^\s*{_vis}{_quals}fn\s+(\w+)", "fn"),
+            (rf"^\s*{_vis}struct\s+(\w+)", "struct"),
+            (rf"^\s*{_vis}enum\s+(\w+)", "enum"),
+            (rf"^\s*{_vis}trait\s+(\w+)", "trait"),
             (r"^\s*(?:async\s+)?def\s+(\w+)", "def"),
             (r"^\s*class\s+(\w+)", "class"),
         ):
