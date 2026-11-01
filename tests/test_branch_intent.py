@@ -359,3 +359,42 @@ def test_rr20_02_three_commit_interleave_resolves_to_tip():
     assert "fresh" in f.added
     assert "fresh" not in f.removed
     assert "- fresh: added" in f.render()
+
+
+def test_rr20_51_space_paths_split_at_the_true_separator():
+    """RR20-51 (fails pre-fix: an unquoted path containing " b/"
+    split at the IN-PATH's own " b/" — 'a/app b/c.py b/app b/c.py'
+    read old='app', new='c.py b/app b/c.py'): the unquoted leg is
+    greedy to the LAST " b/" (the separator between the two path
+    copies); quoted forms, plain paths, and dev/null deletions
+    unchanged; a mixed quoted/unquoted shape falls to the
+    whole-patch fallback (advisory, no crash)."""
+    from capybase.branch_intent import _split_patch_by_file
+
+    c = _commit("c1", "touch spaced", ["app b/config.py"], 1)
+    hdr = "diff --git a/app b/config.py b/app b/config.py\n"
+    body = hdr + "--- a/app b/config.py\n+++ b/app b/config.py\n@@ -1 +1 @@\n-x\n+y\n"
+    out = list(_split_patch_by_file(body.encode(), c))
+    assert [p for p, _ in out] == ["app b/config.py"]
+    assert b"-x" in out[0][1]              # the section body rides
+
+    # quoted control
+    c2 = _commit("c2", "q", ["my file.py"], 1)
+    q = ('diff --git "a/my file.py" "b/my file.py"\n'
+         "--- a/my file.py\n+++ b/my file.py\n@@ -1 +1 @@\n-x\n+y\n")
+    out2 = list(_split_patch_by_file(q.encode(), c2))
+    assert [p for p, _ in out2] == ["my file.py"]
+
+    # plain + deletion controls
+    c3 = _commit("c3", "p", ["x.py"], 1)
+    plain = "diff --git a/x.py b/x.py\n@@ -1 +1 @@\n-x\n+y\n"
+    assert [p for p, _ in _split_patch_by_file(plain.encode(), c3)] == ["x.py"]
+    c4 = _commit("c4", "d", ["gone.py"], 1)
+    dele = "diff --git a/gone.py b/dev/null\n@@ -1 +0,0 @@\n-x\n"
+    assert [p for p, _ in _split_patch_by_file(dele.encode(), c4)] == ["gone.py"]
+
+    # mixed shape: falls to the whole-patch fallback, no crash
+    c5 = _commit("c5", "m", ["z.py"], 1)
+    mixed = 'diff --git a/z.py "b/z.py"\n@@ -1 +1 @@\n-x\n+y\n'
+    out5 = list(_split_patch_by_file(mixed.encode(), c5))
+    assert [p for p, _ in out5] == ["z.py"]

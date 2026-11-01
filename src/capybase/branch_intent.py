@@ -257,8 +257,20 @@ def _split_patch_by_file(patch: bytes, commit: "ReplayCommit"):
     # segment. The optional quotes tolerate both forms (the captured
     # path may carry git's ESCAPED specials — unescaping is beyond a
     # header regex; boundary recognition is exact).
+    # RR20-51: the quoted and unquoted forms are DISTINCT
+    # alternatives — the old optional-quotes-with-non-greedy split
+    # an unquoted path containing " b/" at the IN-path's own " b/"
+    # ('a/app b/c.py b/app b/c.py' read old='app', new='c.py b/...');
+    # the unquoted leg is GREEDY to the LAST " b/" (the true
+    # separator between the two identical path copies). Mixed
+    # quoted/unquoted shapes no longer match and fall to the
+    # whole-patch fallback (advisory attribution, the RR-N-57
+    # posture).
     header_re = re.compile(
-        r'^diff --git "?a/(.+?)"? "?b/(.+?)"?$', re.MULTILINE)
+        r'^diff --git (?:"a/(?P<qa>.+?)" "b/(?P<qb>.+?)"'
+        r'|a/(?P<ua>.+) b/(?P=ua)'
+        r'|a/(?P<ra>.+) b/(?P<rb>.+))$',
+        re.MULTILINE)
     matches = list(header_re.finditer(text))
     if not matches:
         # No headers: attribute the whole patch to each touched file.
@@ -274,7 +286,7 @@ def _split_patch_by_file(patch: bytes, commit: "ReplayCommit"):
         # (the pre-delete path) is the file's name; the old unconditional
         # group(2) collapsed every deletion in the branch into one bogus
         # "dev/null" bucket.
-        fpath = m.group(2)
+        fpath = (m.group("qb") or m.group("rb") or m.group("ua"))
         if fpath in ("dev/null", "/dev/null"):
-            fpath = m.group(1)
+            fpath = (m.group("qa") or m.group("ra") or m.group("ua"))
         yield fpath, section
