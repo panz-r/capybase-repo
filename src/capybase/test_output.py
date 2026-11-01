@@ -216,6 +216,17 @@ def parse_pytest(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
                     + (f", {errors} error(s)" if errors else ""),
         )
 
+    # RR20-39: rc 2/3/4/5 (interrupted, internal error, usage error,
+    # no tests collected) NEVER certify a pass — the old `passed > 0`
+    # disjunction read a run interrupted after 3 green tests as
+    # kind="passed" and promoted an unverified candidate.
+    if returncode != 0:
+        return TestVerdict(
+            kind="unknown", tool="pytest", diagnostics=diags,
+            summary=f"pytest: run incomplete/aborted (rc={returncode}); "
+                    f"{passed} test(s) had passed when it stopped",
+        )
+
     if passed > 0 or returncode == 0:
         return TestVerdict(
             kind="passed", tool="pytest",
