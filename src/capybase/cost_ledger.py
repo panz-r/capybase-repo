@@ -245,7 +245,24 @@ class BudgetedClient:
             messages, model=model, temperature=temperature,
             max_tokens=max_tokens, json_mode=json_mode, n=n)
         wall = int((time.monotonic() - started) * 1000)
-        self._charge(list(resps), wall, len(resps))
+        # RR20-43: complete_many is ONE request with n samples — the
+        # old len(resps) charged model_calls N-fold (a 5-sample
+        # consensus call read as 5 calls), exhausting max_model_calls
+        # at a fifth of the true request count. The token side
+        # already dedupes by raw identity (RR16-50); the call side
+        # now counts distinct raws with the same law (a rawless
+        # response is its own call).
+        resps = list(resps)
+        _seen: set[int] = set()
+        _calls = 0
+        for r in resps:
+            raw = getattr(r, "raw", None)
+            if raw is not None:
+                if id(raw) in _seen:
+                    continue
+                _seen.add(id(raw))
+            _calls += 1
+        self._charge(resps, wall, _calls)
         return resps
 
     def __getattr__(self, name):

@@ -325,7 +325,10 @@ def test_rr16_50_many_samples_charge_once_per_request():
         [], model="m", temperature=0.0, max_tokens=10,
         json_mode=False, n=5)
     assert ledger.records[0].tokens == 5000   # pre-fix: 25000
-    assert ledger.records[0].model_calls == 5
+    # RR20-43 EVOLVED: 5 samples over ONE shared raw are ONE request —
+    # the call count follows the same raw-identity law as the tokens
+    # (the old len(resps)=5 was the N-fold inflation 43 fixes).
+    assert ledger.records[0].model_calls == 1
 
     # distinct raws = distinct requests: each charged its own usage
     r1, r2 = {"u": 1}, {"u": 2}
@@ -462,3 +465,35 @@ def test_rr18_52_unlabeled_sessions_count_individually(tmp_path):
     assert rep2["overall"]["sessions"] == 4
     assert "explicit-s" in rep2["sessions"]
     assert "session_04" not in rep2["sessions"]
+
+
+def test_rr20_43_many_samples_charge_one_call():
+    """RR20-43 (fails pre-fix: model_calls charged len(resps)=N for
+    ONE n-sample request — a 5-sample consensus call read as 5 calls
+    and max_model_calls exhausted at a fifth of the true count): the
+    call count follows the same raw-identity law the token side has
+    carried since RR16-50 — one shared raw is one request."""
+    from capybase.cost_ledger import BudgetedClient, CostLedger
+
+    class J:
+        def emit(self, *a, **k):
+            pass
+
+    ledger = CostLedger(J())
+    inner = type("Inner", (), {})()
+
+    class R:
+        def __init__(self):
+            self.raw = object()          # ONE shared payload
+            self.usage_prompt_tokens = 10
+            self.usage_completion_tokens = 5
+
+    shared = R()
+    inner.complete_many = staticmethod(
+        lambda *a, **kw: [shared] * 5)   # 5 samples, 1 request
+    bc = BudgetedClient(inner, ledger)
+    bc.complete_many(messages=[], model="m", temperature=0.0,
+                     max_tokens=10, json_mode=False, n=5)
+    rec = ledger.records[-1]
+    assert rec.model_calls == 1          # pre-fix: 5
+    assert rec.tokens == 15              # tokens already deduped
