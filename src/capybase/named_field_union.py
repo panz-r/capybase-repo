@@ -267,15 +267,34 @@ def _field_codec():
             # preceding field line, the replacement re-emits it WITH
             # the comma plus the new field.
             if close_line > header_idx + 1:
+                # RR21-15: the line before the brace may be a
+                # trailing COMMENT, attribute, or blank — the comma
+                # belongs on the preceding FIELD, so scan backward
+                # past non-field lines to find it; the skipped lines
+                # ride verbatim between the comma'd field and the
+                # new one.
                 prev = close_line - 1
-                prev_text = cand_lines[prev].strip()
-                if (prev_text and not prev_text.endswith(",")
-                        and not prev_text.endswith("{")
-                        and "\n" in cand_lines[prev]):
-                    body = cand_lines[prev].rstrip("\r\n")
-                    start = pos - len(cand_lines[prev])
-                    return (start, pos,
-                            body + ",\n" + field_text + "\n")
+                while prev > header_idx:
+                    pt = cand_lines[prev].strip()
+                    if (not pt or pt.startswith("//")
+                            or pt.startswith("/*") or pt.startswith("*")
+                            or pt.startswith("#[")):
+                        prev -= 1
+                        continue
+                    break
+                if prev > header_idx:
+                    prev_text = cand_lines[prev].strip()
+                    if (prev_text and not prev_text.endswith(",")
+                            and not prev_text.endswith("{")
+                            and "\n" in cand_lines[prev]):
+                        body = cand_lines[prev].rstrip("\r\n")
+                        trailing = "".join(
+                            cand_lines[prev + 1:close_line])
+                        start = min(sum(len(l) for l in cand_lines[:prev]),
+                                    len(text))
+                        return (start, pos,
+                                body + ",\n" + trailing
+                                + field_text + "\n")
             return (pos, pos, field_text + "\n")
 
         def local_validity(self, text):

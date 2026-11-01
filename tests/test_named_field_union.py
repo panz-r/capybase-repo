@@ -391,3 +391,52 @@ def test_rr20_74_where_clause_bounds_are_not_tuple_parens():
         resolved, [ob], other_side_text=other)
     assert r.status == STATUS_APPLIED
     assert "pub timeout: Duration," in r.text
+
+
+def test_rr21_15_comma_lands_on_the_field_not_the_comment():
+    """RR21-15 (fails pre-fix): the missing-trailing-comma splice
+    assumed the line before the closing brace was the preceding
+    FIELD — a trailing comment/attribute/blank there received the
+    comma ('// end of basic options,' — probe pre-fix) while the
+    real field stayed uncomma'd: a guaranteed syntax error. The
+    comma now rides the preceding FIELD, found by scanning backward
+    past non-field lines, which re-emit verbatim between."""
+    ob = BranchObligation(
+        line="    retries: u32,", status="MISSING",
+        channel=classify_channel("    retries: u32,"),
+        side="replayed", operation="added", exclusive=False)
+    other = "struct Config {\n    timeout_ms: u64,\n    retries: u32,\n}\n"
+    # the victim: trailing comment
+    cand = ("struct Config {\n"
+            "    timeout_ms: u64\n"
+            "    // end of basic options\n"
+            "}\n")
+    r = propose_named_field_union(cand, [ob], other_side_text=other)
+    assert r.status == STATUS_APPLIED
+    assert r.text == ("struct Config {\n"
+                      "    timeout_ms: u64,\n"
+                      "    // end of basic options\n"
+                      "    retries: u32,\n"
+                      "}\n")
+    # attribute before the brace rides the same law
+    cand2 = ("struct Config {\n"
+             "    timeout_ms: u64\n"
+             "    #[serde(skip)]\n"
+             "}\n")
+    r2 = propose_named_field_union(cand2, [ob], other_side_text=other)
+    assert r2.text == ("struct Config {\n"
+                       "    timeout_ms: u64,\n"
+                       "    #[serde(skip)]\n"
+                       "    retries: u32,\n"
+                       "}\n")
+    # controls: the plain RR16-21 shape and an already-comma'd field
+    r3 = propose_named_field_union(
+        "struct Config {\n    timeout_ms: u64\n}\n", [ob],
+        other_side_text=other)
+    assert r3.text == ("struct Config {\n    timeout_ms: u64,\n"
+                       "    retries: u32,\n}\n")
+    r4 = propose_named_field_union(
+        "struct Config {\n    timeout_ms: u64,\n    // note\n}\n",
+        [ob], other_side_text=other)
+    assert r4.text == ("struct Config {\n    timeout_ms: u64,\n"
+                       "    // note\n    retries: u32,\n}\n")
