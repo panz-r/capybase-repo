@@ -116,6 +116,24 @@ def _objects_dir(source_repo: str) -> str:
     objects = os.path.join(src, ".git", "objects")
     if os.path.isdir(objects):
         return objects
+    # RR21-02: a LINKED worktree's .git is a pointer FILE, not a
+    # directory — ask git where the objects live. rev-parse
+    # --git-path resolves through the commondir to the MAIN
+    # repository's object store (the per-worktree dir has no
+    # objects), which is exactly what the alternates registration
+    # needs: the scratch reads the source's object FILES.
+    git_file = os.path.join(src, ".git")
+    if os.path.isfile(git_file):
+        r = subprocess.run(
+            ["git", "-C", src, "rev-parse", "--git-path", "objects"],
+            capture_output=True, text=True, check=False,
+            env=plumbing_env())
+        if r.returncode == 0 and r.stdout.strip():
+            p = r.stdout.strip()
+            p_abs = p if os.path.isabs(p) else \
+                os.path.normpath(os.path.join(src, p))
+            if os.path.isdir(p_abs):
+                return p_abs
     objects = os.path.join(src, "objects")  # a bare source
     if os.path.isdir(objects):
         return objects
@@ -141,7 +159,30 @@ class _Scratch:
         try:
             self._hooks = os.path.join(self.path, "hooks-disabled")
             os.makedirs(self._hooks)   # empty: hooks can never run
-            r = self.git("init", "-q", budget=budget)
+            # RR21-03: a SHA-256 source needs a SHA-256 scratch — the
+            # default init is sha1, and the alternates link then
+            # feeds 64-char oids to a reader that rejects them
+            # ('Not a valid object name', live-probed). The source's
+            # format is probed read-only (rev-parse under
+            # plumbing_env — the same source-side identity probe
+            # RR21-02 established for layout); the flag rides ONLY on
+            # sha256 (git < 2.29 lacks --object-format entirely, and
+            # sha1 is the default everywhere — passing it needlessly
+            # would break every old-git scratch init).
+            init_args: tuple = ("init", "-q")
+            try:
+                r_fmt = subprocess.run(
+                    ["git", "-C", str(source_repo), "rev-parse",
+                     "--show-object-format"],
+                    capture_output=True, text=True, check=False,
+                    env=plumbing_env())
+                if (r_fmt.returncode == 0
+                        and r_fmt.stdout.strip() == "sha256"):
+                    init_args = ("init", "-q",
+                                 "--object-format=sha256")
+            except OSError:
+                pass
+            r = self.git(*init_args, budget=budget)
             if r.returncode != 0:
                 raise OSError(
                     f"git init failed in the scratch: {r.stderr!r}")

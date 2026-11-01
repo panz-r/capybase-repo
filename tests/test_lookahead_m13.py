@@ -339,3 +339,102 @@ def test_rr18_03_user_and_system_git_config_never_leaks(tmp_path):
     assert e["GIT_CONFIG_GLOBAL"] == os.devnull
     assert e["GIT_CONFIG_NOSYSTEM"] == "1"
     assert e["GIT_ATTR_NOSYSTEM"] == "1"
+
+
+def test_rr21_02_objects_dir_resolves_linked_worktrees(tmp_path):
+    """RR21-02 (fails pre-fix): a LINKED worktree's .git is a pointer
+    FILE ('gitdir: <main>/.git/worktrees/<name>'), not a directory —
+    _objects_dir checked only <src>/.git/objects and <src>/objects,
+    so every linked-worktree source raised 'carries no git objects
+    directory' (live-probed on a real `git worktree add`) and
+    lookahead simulation was unusable there. rev-parse --git-path
+    objects resolves through the commondir to the MAIN object store
+    (what the scratch's alternates registration actually needs)."""
+    import subprocess as sp
+    from capybase.lookahead import _objects_dir
+    main = tmp_path / "main"
+    main.mkdir()
+    def g(*a, cwd=main):
+        return sp.run(["git", *a], cwd=cwd, capture_output=True,
+                      text=True)
+    g("init", "-q", "-b", "main")
+    (main / "f.txt").write_text("a\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c1")
+    r = g("worktree", "add", str(tmp_path / "wt"), "-b", "feat")
+    assert r.returncode == 0, r.stderr
+    # .git in the linked worktree is a POINTER FILE
+    assert (tmp_path / "wt" / ".git").is_file()
+    objects = _objects_dir(str(tmp_path / "wt"))
+    # resolved to the MAIN repository's object store
+    assert objects == str(main / ".git" / "objects")
+    # controls: the ordinary and bare layouts still resolve
+    assert _objects_dir(str(main)) == str(main / ".git" / "objects")
+    bare = tmp_path / "bare.git"
+    g("clone", "-q", "--bare", str(main), str(bare))
+    assert _objects_dir(str(bare)) == str(bare / "objects")
+    # and a directory with no git at all still raises
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    import pytest as _pytest
+    with _pytest.raises(ValueError, match="no git objects"):
+        _objects_dir(str(empty))
+
+
+def test_rr21_03_scratch_matches_sha256_sources(tmp_path):
+    """RR21-03 (fails pre-fix): the scratch repo initialized with a
+    BARE `git init -q` — always SHA-1 — so a SHA-256 source's
+    alternates link fed 64-char ods to a sha1 reader and read-tree
+    died with 'Not a valid object name' (live-probed pre-fix on a
+    real --object-format=sha256 repo); lookahead was unusable on
+    SHA-256 repositories. The scratch now inherits the source's
+    object format (rev-parse --show-object-format), with the flag
+    riding ONLY on sha256 (git < 2.29 lacks --object-format, and
+    sha1 is the default everywhere)."""
+    import subprocess as sp
+    import shutil as _sh
+    from capybase.lookahead import _Scratch
+    # skip honestly when the host git cannot do sha256 at all
+    probe = sp.run(["git", "init", "-q", "--object-format=sha256",
+                    str(tmp_path / "probe")],
+                   capture_output=True, text=True)
+    if probe.returncode != 0:
+        import pytest as _pytest
+        _pytest.skip(f"host git lacks sha256: {probe.stderr[:60]}")
+    src = tmp_path / "src"
+    src.mkdir()
+    def g(*a):
+        return sp.run(["git", *a], cwd=src, capture_output=True,
+                      text=True)
+    g("init", "-q", "-b", "main", "--object-format=sha256")
+    (src / "f.txt").write_text("a\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-qm", "c1")
+    tree = sp.run(["git", "-C", str(src), "rev-parse", "HEAD^{tree}"],
+                  capture_output=True, text=True).stdout.strip()
+    assert len(tree) == 64                     # a sha256 oid
+    s = _Scratch(str(src))
+    try:
+        r = s.git("read-tree", tree)
+        assert r.returncode == 0, r.stderr
+        # the scratch really is sha256
+        fmt = sp.run(["git", "-C", s.path, "rev-parse",
+                      "--show-object-format"],
+                     capture_output=True, text=True)
+        assert fmt.stdout.strip() == "sha256"
+    finally:
+        _sh.rmtree(s.path, ignore_errors=True)
+    # control: a sha1 source still creates a sha1 scratch (no flag)
+    src2 = tmp_path / "src2"
+    src2.mkdir()
+    sp.run(["git", "init", "-q", "-b", "main", str(src2)],
+           capture_output=True)
+    s2 = _Scratch(str(src2))
+    try:
+        fmt2 = sp.run(["git", "-C", s2.path, "rev-parse",
+                       "--show-object-format"],
+                      capture_output=True, text=True)
+        assert fmt2.stdout.strip() == "sha1"
+    finally:
+        _sh.rmtree(s2.path, ignore_errors=True)
