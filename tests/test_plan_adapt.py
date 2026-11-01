@@ -212,3 +212,28 @@ def test_rr16_29_review_operator_prefix_extensions_are_not_the_symbol():
     # word-tailed symbols keep the plain boundary
     assert _rewrite_symbol(
         "foo=1 and foo = 2", "foo", "qux") == ("qux=1 and qux = 2", 2)
+
+
+def test_rr21_09_replacement_symbols_are_literal_not_templates():
+    """RR21-09 (fails pre-fix): _rewrite_symbol passed the new
+    symbol as a STRING replacement — a re TEMPLATE — and the pattern
+    has ZERO groups, so a replacement carrying a backslash crashed
+    plan adaptation outright (live probe pre-fix:
+    re.error 'invalid group reference 1' for a r'\\1_suffix'
+    symbol) or silently rewrote to control characters (\\t/\\n in a
+    Windows path). The callable replacement bypasses template
+    parsing: every new symbol is LITERAL."""
+    from capybase.plan_adapt import _rewrite_symbol
+    # the crash victim: a group-reference-shaped symbol
+    assert _rewrite_symbol(
+        "call PATTERN_OLD now", "PATTERN_OLD", r"\1_suffix") == \
+        ("call \\1_suffix now", 1)
+    # the silent-corruption victim: backslash escapes stay literal
+    assert _rewrite_symbol(
+        "path here", "here", "C:\\test\\node") == \
+        ("path C:\\test\\node", 1)
+    assert _rewrite_symbol("use X;", "X", r"\g<1>\n\t") == \
+        ("use \\g<1>\\n\\t;", 1)
+    # control: the plain symbol rewrite is unchanged
+    assert _rewrite_symbol("foo() + foobar", "foo", "bar") == \
+        ("bar() + foobar", 1)

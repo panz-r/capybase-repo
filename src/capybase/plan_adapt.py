@@ -59,7 +59,13 @@ def _rewrite_symbol(text: str, old: str, new: str) -> tuple[str, int]:
     tail = (r"(?![\w=<>+|&/%!-])" if old[-1:] and not old[-1].isalnum()
             and old[-1] != "_" else r"(?!\w)")
     pattern = re.compile(rf"(?<!\w){re.escape(old)}{tail}")
-    return pattern.subn(new, text)
+    # RR21-09: a STRING replacement is a re TEMPLATE — backslashes
+    # in the new symbol parse as group references (\1, \g<1>) or
+    # escapes (\t, \n), and the pattern has ZERO groups, so a
+    # replacement carrying a backslash crashed plan adaptation with
+    # 'invalid group reference' (or silently rewrote to a tab). A
+    # callable bypasses template parsing: the new symbol is LITERAL.
+    return pattern.subn(lambda _m: new, text)
 
 
 def adapt_operation(operation: ReplayOperation,
