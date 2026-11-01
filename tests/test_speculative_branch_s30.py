@@ -266,3 +266,36 @@ def test_the_fork_works_from_a_mid_rebase_repo(tmp_path):
     assert "<<<<<<<" in (repo / "a.txt").read_text()
     assert _git(repo, "rev-parse", "--verify",
                 "REBASE_HEAD").returncode == 0   # still stopped
+
+
+def test_rr20_69_kept_ref_reports_not_deleted(tmp_path):
+    """RR20-69 (fails pre-fix): the keep_ref shape plants a dummy
+    successful CompletedProcess, and the report computed ref_deleted
+    from its returncode — so the ADOPTION-CANDIDATE teardown claimed
+    {'ref_deleted': True, 'ref_kept': True} while the bookmark
+    SURVIVED on disk (live-probed). A reader trusting ref_deleted
+    would assume the ref already pruned and abort/redo the adoption
+    against a bookmark it believes gone. The kept shape now reports
+    ref_deleted False; the deleted shape's exact-dict pins above are
+    the controls (unchanged)."""
+    repo = _repo(tmp_path)
+    seen = []
+    j = BridgedSpeculationJournal("sess", seen.append)
+    b = open_speculative_branch(repo, j, _origin(repo),
+                                tmp_path / "spec")
+    report = close_speculative_branch(
+        repo, j, b,
+        counter_evidence="the focal conflict vanished under the "
+                         "alternative — the adoption-candidate shape",
+        keep_ref=True)
+    assert report == {"worktree_removed": True,
+                      "ref_deleted": False, "ref_kept": True}
+    # the bookmark survives on disk: the payload and the repo agree
+    assert _ref_exists(repo, b.ref)
+    # and the delete shape still reports the deletion
+    b2 = open_speculative_branch(repo, j, _origin(repo),
+                                 tmp_path / "spec2")
+    r2 = close_speculative_branch(repo, j, b2)
+    assert r2 == {"worktree_removed": True,
+                  "ref_deleted": True, "ref_kept": False}
+    assert not _ref_exists(repo, b2.ref)

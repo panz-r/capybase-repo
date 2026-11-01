@@ -166,5 +166,9 @@ def close_speculative_branch(repo, spec_journal, branch, *,
         except OSError:
             pass
     return {"worktree_removed": not Path(branch.worktree).exists(),
-            "ref_deleted": ref_rm.returncode == 0,
+            # RR20-69: the dummy success in the keep_ref shape must not
+            # ALSO claim a deletion — the bookmark survives on disk, and
+            # a reader trusting ref_deleted would prune the adoption
+            # candidate's ref out from under the adoption seat.
+            "ref_deleted": (not keep_ref) and ref_rm.returncode == 0,
             "ref_kept": keep_ref}
