@@ -417,3 +417,39 @@ def test_rr15_23_later_escalation_is_a_rescue():
                       lambda p: (2, False, 1.0))["rescued"] is False
     assert run_paired(object(), lambda p: (None, True, 3.0),
                       lambda p: (None, True, 1.0))["rescued"] is False
+
+
+def test_rr19_04_deduped_alternatives_report_what_happened(tmp_path):
+    """RR19-04 (fails pre-fix): every candidate dedup-skipped by
+    the search history still exited with 'every branch failed' —
+    a pass that RAN NOTHING reported executed-and-refuted branches
+    (metrics.backtracks_attempted == 0 contradicting the reason).
+    The reason now names the actual terminal class; the
+    genuinely-all-failed verdict keeps its exact wording."""
+    from capybase.search_history import SeriesSearchHistory
+
+    plan, shas = _series(tmp_path, touch_a=(0, 5))
+    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
+    alts = [("a1", "t1", 0.9), ("a2", "t2", 0.9)]
+    ran = []
+    hist = SeriesSearchHistory()
+    # pre-seed the history: every alternative already evaluated
+    first = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: alts,
+        branch_runner=lambda *a: ran.append(1) or _branch(DEAD_END),
+        history=hist)
+    assert "exact original" in first.reason      # control: real fails
+    r = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: alts,
+        branch_runner=lambda *a: ran.append(1) or _branch(DEAD_END),
+        history=hist)
+    assert r.metrics.backtracks_attempted == 0
+    assert "previously evaluated" in r.reason
+    assert "failed" not in r.reason
+    # the empty-alts class names itself too
+    r2 = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [])
+    assert "no candidate alternatives" in r2.reason

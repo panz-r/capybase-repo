@@ -197,10 +197,22 @@ def run_backtracking_session(
         m.speculative_branches_failed_before_original_point += 1
         # NO recursion: the loop continues to the next ALTERNATIVE
         # only — select_origin already ran, once, structurally
+    # RR19-04: the reason names WHAT HAPPENED — reaching here with
+    # zero attempts means every alternative was dedup-skipped (any
+    # executed alternative either increments or returns early:
+    # PASSED, or the budget-exhausted exit), and 'every branch
+    # failed' for a pass that RAN NOTHING falsifies the audit.
+    if not alts:
+        reason = "no candidate alternatives generated for origin"
+    elif m.backtracks_attempted == 0:
+        reason = ("all candidate alternatives previously evaluated "
+                  "in search history")
+    else:
+        reason = ("every branch failed — the exact original "
+                  "escalation + the audit")
     return SessionReport(
         outcome=ORIGINAL_ESCALATION,
-        reason="every branch failed — the exact original "
-               "escalation + the audit",
+        reason=reason,
         metrics=m, selected_origin=origin)
 
 
