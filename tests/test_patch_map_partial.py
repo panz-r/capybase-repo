@@ -1145,3 +1145,47 @@ def test_rr22_41_multi_file_ledgers_verify_through_path_scoping(tmp_path):
         some_path = next(iter(by_path))
         assert verify_accounting(
             results[some_path], tt[some_path], ledger) is False
+
+
+def test_rr24_53_target_tree_peeled_to_a_tree_oid(tmp_path):
+    """RR24-53 (fails pre-fix): both facades peeled the SOURCE
+    side (~1^{tree}, RR16-38) but recorded the target VERBATIM —
+    the production callers pass head_oid() (a COMMIT), so the
+    JSON audit carried a commit oid under target_tree and every
+    source_tree == target_tree parity check could never fire.
+    ^{tree} peels commits; an already-tree oid passes through."""
+    import subprocess
+    from capybase.git_backend import GitBackend
+    from capybase.patch_map.mapper import (rescue_bundle,
+                                           shadow_report_for_commit)
+
+    r = tmp_path / "repo"
+    r.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", *a], cwd=r, capture_output=True,
+                       check=True)
+
+    g("init", "-q", "-b", "main")
+    (r / "a.txt").write_text("one\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-qm", "base")
+    (r / "b.txt").write_text("two\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-qm", "feat")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=r,
+                          capture_output=True, text=True).stdout.strip()
+    tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=r,
+                          capture_output=True, text=True).stdout.strip()
+    git = GitBackend(str(r))
+
+    rep = shadow_report_for_commit(git, head, head)
+    assert rep["target_tree"] == tree          # the COMMIT peeled
+    assert rep["target_tree"] != head
+    assert rescue_bundle(git, head, head) is not None
+
+    # an already-tree oid passes through unchanged
+    rep2 = shadow_report_for_commit(git, head, tree)
+    assert rep2["target_tree"] == tree

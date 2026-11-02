@@ -164,8 +164,20 @@ def shadow_report_for_commit(
     # roots; the old hard None aborted the whole report.
     source_tree = (parent.stdout.strip() if parent.ok
                    else git.empty_tree_oid())
+    # RR24-53: peel the target the same way — the production
+    # callers pass head_oid() (a COMMIT); unpeeled, the report
+    # recorded a commit oid under target_tree and every
+    # source_tree == target_tree parity check could never fire
+    # (the sibling disease RR16-38 fixed for the source side).
+    # ^{tree} of an already-tree oid is itself — trees pass
+    # through unchanged.
+    tres = git._run(
+        ["rev-parse", "--verify", f"{target_tree}^{{tree}}"],
+        what="shadow target tree")
+    resolved_target = (tres.stdout.strip() if tres.ok
+                       else target_tree)
     report = map_versions(
-        git, source_tree, target_tree,
+        git, source_tree, resolved_target,
         [(g.old_path, g.new_path) for g in groups])
     by_source = {fm.source_path: fm for fm in report.file_mappings}
     mapped = []
@@ -235,10 +247,19 @@ def rescue_bundle(
     # commit of a repository or orphaned branch.
     source_tree = (parent.stdout.strip() if parent.ok
                    else git.empty_tree_oid())
+    # RR24-53: the shadow sibling's peel — both recorded trees are
+    # TREE oids or the parity checks and the JSON audit contract
+    # lie about the object kind.
+    tres = git._run(
+        ["rev-parse", "--verify", f"{target_tree}^{{tree}}"],
+        what="rescue target tree")
+    resolved_target = (tres.stdout.strip() if tres.ok
+                       else target_tree)
     report = map_versions(
-        git, source_tree, target_tree,
+        git, source_tree, resolved_target,
         [(g.old_path, g.new_path) for g in groups])
-    enriched = map_patch(groups, report, git, source_tree, target_tree)
+    enriched = map_patch(groups, report, git, source_tree,
+                         resolved_target)
     mapped_by_path: dict[str, list] = {}
     for mc in enriched.mapped_changes:
         mapped_by_path.setdefault(mc.source_path, []).append(mc)
