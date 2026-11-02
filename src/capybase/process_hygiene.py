@@ -48,6 +48,15 @@ def kill_stale_build_processes() -> int:
         return 0
     me = os.getpid()
     my_parent = os.getppid()
+    # RR26-07: uptime reads ONCE — re-opening /proc/uptime per
+    # matching PID inside the 5s deadline loop burned fds and
+    # could expire the sweep before the stale compilers were
+    # reached
+    try:
+        system_uptime_s = float(
+            open("/proc/uptime").read().split()[0])
+    except (OSError, ValueError):
+        system_uptime_s = 0.0
     for pid_dir in pid_dirs:
         if not pid_dir.isdigit():
             continue
@@ -99,10 +108,16 @@ def kill_stale_build_processes() -> int:
         # -f` on a build log has the marker in argv and must not be killed.
         # (A deleted-cwd orphan is killed at any age: it is burning CPU with
         # no worktree to return to.)
+        # RR26-07: BUILD-TOOL OWNERSHIP for EVERY kill path — the
+        # deleted-cwd branch skipped all verification and SIGKILLed
+        # whatever sat in a removed capy-rw worktree (a shell, an
+        # editor agent, a test runner whose cwd outlived its
+        # directory); this sweep's charter is compiler/ccache
+        # processes, and argv0 says which those are
+        argv0 = tokens[0].rsplit("/", 1)[-1] if tokens else ""
+        if argv0 not in _BUILD_TOOLS:
+            continue
         if not cwd_hit:
-            argv0 = tokens[0].rsplit("/", 1)[-1] if tokens else ""
-            if argv0 not in _BUILD_TOOLS:
-                continue
             try:
                 with open(f"/proc/{pid_dir}/stat") as f:
                     stat = f.read()
@@ -130,8 +145,8 @@ def kill_stale_build_processes() -> int:
                     if pcomm not in ("systemd", "init"):
                         continue
                 start_ticks = int(stat[stat.rindex(")") + 2:].split()[19])
-                uptime_s = float(open("/proc/uptime").read().split()[0])
-                age_s = uptime_s - start_ticks / os.sysconf("SC_CLK_TCK")
+                age_s = (system_uptime_s
+                         - start_ticks / os.sysconf("SC_CLK_TCK"))
                 if age_s > 12 * 3600:
                     continue
             except (OSError, ValueError, IndexError):

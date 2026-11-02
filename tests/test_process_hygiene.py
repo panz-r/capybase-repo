@@ -151,3 +151,59 @@ def test_rr16_32_orphaned_marker_processes_still_reaped():
     for t in alive:
         assert not os.path.exists(f"/proc/{t}"), (
             f"orphan {t} (canonical reaper parent) was not reaped")
+
+
+def test_rr26_07_deleted_cwd_spares_non_build_tools():
+    """RR26-07 (the report's trace: a process whose cwd was a
+    deleted /tmp/capy-rw-* worktree hit the SIGKILL branch with NO
+    verification — no argv0 build-tool check, no ppid, no age; a
+    shell, editor agent, or test runner whose directory outlived
+    its worktree was killed outright). BUILD-TOOL OWNERSHIP now
+    gates every kill path: a bash in a deleted worktree is SPARED,
+    a gcc-argv0 process in the same shape is reaped. (And uptime
+    reads once per sweep, not per PID.)"""
+    import os
+    import shutil
+    import subprocess
+    import time
+
+    from capybase.process_hygiene import kill_stale_build_processes
+
+    root = "/tmp/capy-rw-rr26-07-pin"
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root, exist_ok=True)
+    try:
+        # a SHELL in the (soon deleted) worktree — the victim class
+        shell = subprocess.Popen(
+            ["bash", "-c",
+             f"cd {root} && sleep 300"],
+            stderr=subprocess.DEVNULL)
+        # a gcc-argv0 process in the same shape — the charter class
+        gcc = subprocess.Popen(
+            ["bash", "-c",
+             f"cd {root} && exec -a gcc tail -f /dev/null"],
+            stderr=subprocess.DEVNULL)
+        time.sleep(0.4)          # let both enter the directory
+        shutil.rmtree(root)      # the worktree vanishes under them
+        time.sleep(0.3)
+
+        kill_stale_build_processes()
+
+        shell_alive = shell.poll() is None
+        gcc_alive = gcc.poll() is None
+        for p in (shell, gcc):
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        # the shell (not a build tool) SURVIVES the sweep
+        assert shell_alive, "the sweep killed a non-build-tool shell"
+        # the gcc-argv0 orphan in the deleted worktree is reaped
+        assert not gcc_alive, "the deleted-cwd build tool survived"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+        for p in (shell, gcc):
+            try:
+                p.kill()
+                p.wait()
+            except Exception:
+                pass
