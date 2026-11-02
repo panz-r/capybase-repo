@@ -364,3 +364,33 @@ def test_rr19_09_self_comparisons_are_cache_hits_not_budget_burn():
     o.verify({"a": 0})
     assert (o.calls, o.cache_hits) == (1, 1)
     assert _simplifications(0) == (0, 1)   # the documented ladder
+
+
+def test_rr24_50_the_empty_list_is_the_first_candidate():
+    """RR24-50 (fails pre-fix): _ddmin's len >= 2 loop floor plus
+    the < 2 early return meant a list reducible to NOTHING stuck
+    at one survivor (the failure independent of the contents) —
+    rebuild([]) was never tested, and _minimize_value then shrank
+    the survivor's scalar, polluting the witness with a spurious
+    [""] (probe pre-fix: {'flags': ['']})."""
+    from capybase.minimize import minimize_input
+
+    # victim: the failure only needs the key present
+    res, rep = minimize_input(
+        {"flags": ["--verbose", "--flag"]},
+        lambda x: "flags" in x)
+    assert res == {"flags": []}
+    assert rep.final_recheck_passed
+
+    # control: contents essential — the empty probe is tried and
+    # declined, the chunk walk still removes the droppable item
+    calls = []
+
+    def oracle(x):
+        calls.append(dict(x))
+        return "--verbose" in x.get("flags", [])
+
+    res2, rep2 = minimize_input(
+        {"flags": ["--verbose", "--flag"]}, oracle)
+    assert res2 == {"flags": ["--verbose"]}
+    assert {"flags": []} in calls          # honestly tried, declined

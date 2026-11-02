@@ -153,6 +153,15 @@ def _ddmin(items: list, rebuild, oracle: _Oracle) -> list:
     size again (n-1); on failure, split finer; stop at item
     granularity."""
     current = list(items)
+    # RR24-50: the empty list is the CHEAPEST first candidate —
+    # the loop's len >= 2 floor and the < 2 early return together
+    # made a list reducible to nothing STUCK at one survivor (the
+    # failure independent of the contents), and _minimize_value
+    # then shrank the survivor's scalar, polluting the witness
+    # with a spurious [""] / [0].
+    if len(current) >= 1 and not oracle.exhausted \
+            and oracle.verify(rebuild([])):
+        return []
     if len(current) < 2:
         return current
     n = 2
