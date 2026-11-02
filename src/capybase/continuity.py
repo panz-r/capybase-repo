@@ -83,13 +83,22 @@ def downstream_continuity(dmap=None, lookahead=None,
     a = ContinuityAssessment()
     if dmap is None:
         return a
+    # RR25-31: materialized ONCE — two passes over a generator
+    # lookahead exhausted it at clean_shas and conflict_shas read
+    # EMPTY, so every conflicting toucher fell through to the weak
+    # survival fallback and read PRESERVED (the exact inversion of
+    # 'a conflict always outranks both')
+    materialized = list(lookahead or [])
     clean_shas = {
-        e.commit for e in (lookahead or [])
-        if e.classification in (CLEAN, ALREADY_SATISFIED)}
+        e.commit for e in materialized
+        if e.commit   # an unattributed "" sha matches nothing
+        and e.classification in (CLEAN, ALREADY_SATISFIED)}
     conflict_shas = {
-        e.commit for e in (lookahead or [])
-        if e.classification == CONFLICT}
-    for region in dmap.regions:
+        e.commit for e in materialized
+        if e.commit and e.classification == CONFLICT}
+    # RR25-31: duplicate region entries inflated preserved/broken
+    # and with them the rung value — regions dedupe, first-wins
+    for region in dict.fromkeys(dmap.regions):
         sensitivity = dmap.sensitivity(region)
         if sensitivity == _SENSITIVITY_UNKNOWN:
             # an extraction-UNKNOWN later commit could have touched
@@ -105,7 +114,8 @@ def downstream_continuity(dmap=None, lookahead=None,
             continue   # no demonstrable dependency — not this
                        # preference's business
         touchers = {t.later_sha
-                    for t in dmap.touches.get(region, [])}
+                    for t in dmap.touches.get(region, [])
+                    if t.later_sha}   # "" touches nothing
         if touchers & conflict_shas:
             a.broken.append(region)
             a.notes[region] = (

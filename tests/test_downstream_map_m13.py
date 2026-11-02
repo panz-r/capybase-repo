@@ -309,3 +309,59 @@ def test_rr24_47_post_rename_edits_touch_the_canonical_region():
     dm3 = build_downstream_map(
         SeriesPlan(commits=[a0, a1], dependencies={}), 0)
     assert [t.later_sha for t in dm3.touches["file:x.py"]] == ["a1"]
+
+
+def test_rr25_31_generator_lookahead_and_region_dedupe():
+    """RR25-31 (the report's law: two passes over a GENERATOR
+    lookahead exhausted it at clean_shas, conflict_shas read
+    EMPTY, and a conflicting toucher fell through to the weak
+    survival fallback — classified preserved (rung +1) where the
+    module's law says 'a conflict always outranks both' (rung
+    -1)); an empty '' sha in either set matched any '' toucher;
+    and duplicate dmap.regions entries double-counted the rung.
+    The lookahead materializes ONCE, '' shas and '' touchers
+    match nothing, and regions dedupe."""
+    from types import SimpleNamespace
+
+    from capybase.continuity import (
+        CONFLICT, ContinuityAssessment, downstream_continuity)
+    from capybase.lookahead import CLEAN
+
+    def _ev(commit, cls):
+        return SimpleNamespace(commit=commit, classification=cls)
+
+    def _touch(sha):
+        return SimpleNamespace(later_sha=sha)
+
+    dmap = SimpleNamespace(
+        regions=["r1", "r1"],           # duplicate entry
+        sensitivity=lambda r: "SENSITIVE",
+        touches={"r1": [_touch("cafe")],
+                 # an empty-sha toucher matches nothing
+                 })
+
+    # the GENERATOR: the conflict must outrank the survival flag
+    gen = (e for e in [_ev("cafe", CONFLICT)])
+    a = downstream_continuity(
+        dmap, lookahead=gen, survived={"r1": True})
+    assert a.broken == ["r1"]           # once, not twice
+    assert a.preserved == []
+    assert a.rung_value() == -1
+
+    # the clean path: toucher proven clean
+    gen2 = (e for e in [_ev("cafe", CLEAN)])
+    a2 = downstream_continuity(dmap, lookahead=gen2)
+    assert a2.preserved == ["r1"]
+    assert a2.rung_value() == 1
+
+    # '' shas never match: an unattributed conflict/clean evidence
+    # and an empty-sha toucher read unknown
+    dmap2 = SimpleNamespace(
+        regions=["r2"],
+        sensitivity=lambda r: "SENSITIVE",
+        touches={"r2": [_touch(""), _touch("dead")]})
+    a3 = downstream_continuity(
+        dmap2,
+        lookahead=[_ev("", CONFLICT), _ev("", CLEAN)])
+    assert a3.unknown == ["r2"]
+    assert a3.rung_value() == 0
