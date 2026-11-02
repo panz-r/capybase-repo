@@ -308,6 +308,36 @@ def propose_docs_union(
                 if m:
                     _anchor_rst = _RST_LEVELS.get(m.group(0)[0], 6)
                     break
+            # RR23-30: the anchor IS ONE LINE — the loop above can
+            # only fire when the anchor string is itself an
+            # underline (an empty section anchored on its own
+            # adornment). For a TITLE anchor the adornment lives on
+            # the NEXT line: out[i2+1]. Without this check every
+            # title anchor fell to the backwards scan, which binds
+            # the PRECEDING section's underline — the wrong level,
+            # and a deeper-than-preceding anchor then spilled its
+            # block past sibling sections at its own level (probe
+            # pre-fix: the block landed after the following
+            # sibling section, entries divorced from their
+            # section). In RST an underline directly below a text
+            # line adorns THAT line (sections are blank-line
+            # separated), so i2+1 is the anchor's own underline.
+            # The blueprint's i2-1 (over-and-under) leg is REJECTED:
+            # a lone preceding underline belongs to the PREVIOUS
+            # title (exactly the mis-bind this fixes), and a true
+            # over-and-under carries its under line at i2+1 anyway.
+            if (_anchor_rst is None and i2 >= 0
+                    and i2 + 1 < len(out)):
+                m = _RST_UNDERLINE.match(out[i2 + 1])
+                if m:
+                    _anchor_rst = _RST_LEVELS.get(
+                        m.group(0)[0], 6)
+                    # the anchor's own adornment is its FURNITURE,
+                    # not a boundary: the walk must start PAST it
+                    # (k = i2+1 would break on the anchor's own
+                    # underline and splice between the title and
+                    # its adornment)
+                    k = i2 + 2
             if _anchor_rst is None and i2 >= 0:
                 # a plain-text anchor inside a section: the ENCLOSING
                 # section's underline (the nearest one above the

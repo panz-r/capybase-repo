@@ -267,3 +267,49 @@ def test_rr20_45_rst_subheadings_are_transparent():
     rep2 = head + "Fixed\n~~~~\n* rep fix\n\n1.9.0\n-----\n* historical\n"
     out2 = P("CHANGELOG.rst", base2, cur2, rep2).text
     assert out2.index("* rep fix") < out2.index("1.9.0"), out2
+
+
+def test_rr23_30_a_title_anchor_binds_its_own_underline():
+    """RR23-30 (fails pre-fix): the anchor is ONE normalized line,
+    so the 'is the anchor itself an underline' loop can never fire
+    for a TITLE anchor — and the fallback backwards scan binds the
+    PRECEDING section's underline (the wrong level). A title anchor
+    DEEPER than the section above it then spilled its block past
+    sibling sections at its own level (probe pre-fix: the replayed
+    entries landed AFTER the following sibling section, divorced
+    from their section — the at-or-above stop never fired because
+    the mis-bound level was shallower). The anchor's own underline
+    sits at out[i2+1]: binding it gives the true level, and the
+    walk starts PAST it (the anchor's adornment is furniture, not a
+    boundary). The plain-text-anchor backwards scan (the ENCLOSING
+    section law, RR20-45) is unchanged."""
+    base = ("Overview\n========\nintro.\n\n"
+            "Alpha\n-----\n\n"
+            "Beta\n-----\n")
+    cur = ("Overview\n========\nintro.\n\n"
+           "Alpha\n-----\n* b (cur)\n\n"
+           "Cur Sibling\n-----\n* n\n\n"
+           "Beta\n-----\n")
+    rep = ("Overview\n========\nintro.\n\n"
+           "Alpha\n-----\n* c (rep)\n\n"
+           "Rep Sibling\n-----\n* r\n\n"
+           "Beta\n-----\n")
+    res = propose_docs_union("CHANGELOG.rst", base, cur, rep)
+    assert res.text is not None, res.reason
+    # the replayed entry lands INSIDE Alpha's section — after cur's
+    # entry, BEFORE the following sibling (pre-fix: after it)
+    c = res.text.find("* c (rep)")
+    s = res.text.find("Cur Sibling")
+    a = res.text.find("Alpha")
+    assert a < c < s                    # pre-fix: c > s (the spill)
+    # the anchor's own underline stayed GLUED to its title (the
+    # walk never splices between a title and its adornment)
+    assert "Alpha\n-----\n" in res.text
+    # the enclosing-section fallback is unchanged: a PLAIN-TEXT
+    # anchor (no underline below it) still binds the section above
+    base2 = ("Overview\n========\nintro.\n\nend\n")
+    cur2 = ("Overview\n========\nintro.\nplain anchor line\n* b\n\nend\n")
+    rep2 = ("Overview\n========\nintro.\nplain anchor line\n* c\n\nend\n")
+    res2 = propose_docs_union("CHANGELOG.rst", base2, cur2, rep2)
+    assert res2.text is not None, res2.reason
+    assert res2.text.find("* c") < res2.text.find("end")
