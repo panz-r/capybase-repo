@@ -95,8 +95,7 @@ def _merge_cluster(base: RepairCluster, add: RepairCluster) -> None:
                       if w not in f.why)
         snippet = f.snippet
         add_snip = add_snippets.get(f.path)
-        if (add_snip and add_snip != snippet
-                and add_snip not in snippet):
+        if add_snip and add_snip != snippet:
             # both clusters carry context for this file: the model
             # sees BOTH diagnostic neighborhoods (each bounded; the
             # context budget below re-sums the join). RR20-66: the
@@ -104,7 +103,15 @@ def _merge_cluster(base: RepairCluster, add: RepairCluster) -> None:
             # already joined into the composite re-concatenated it
             # (X\n...\nY\n...\nY), duplicating whole functions into
             # the prompt and inflating the context budget.
-            snippet = f"{snippet}\n...\n{add_snip}"
+            # RR24-36: the containment was ASYMMETRIC — the wide
+            # snippet arriving second (base narrow, add the whole
+            # enclosing function) duplicated the narrow lines inside
+            # the join; the SUPERSET subsumes, both neighborhoods
+            # stay visible through it.
+            if snippet in add_snip:
+                snippet = add_snip
+            elif add_snip not in snippet:
+                snippet = f"{snippet}\n...\n{add_snip}"
         ordered.append(ClusterFile(path=f.path, why=f.why + extra,
                                    snippet=snippet))
     base.files = tuple(ordered)

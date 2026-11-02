@@ -410,3 +410,50 @@ def test_rr20_66_duplicate_snippets_do_not_accumulate():
     assert f.snippet.count("class DatabaseManager") == 1
     assert problems[0].cluster.context_chars == \
         sum(len(x.snippet) for x in problems[0].cluster.files)
+
+
+def test_rr24_36_superset_snippet_subsumes_not_duplicating():
+    """RR24-36 (fails pre-fix): the snippet containment was
+    ASYMMETRIC — add_snip in snippet was checked but snippet in
+    add_snip was not, so a NARROW base snippet joined under an
+    ellipsis with the WIDE snippet that already contained it,
+    duplicating the inner lines into the prompt. The superset now
+    subsumes; both whys still ride. (Report's own PoC strings were
+    NOT nested — 4-space narrow vs 8-space wide indentation — so
+    its assertion failed even against its own fix; the pin uses
+    genuinely nested text.)"""
+    from capybase.coalesce import ClusterFile, RepairCluster, _merge_cluster
+
+    narrow = "        val = compute_item(x)\n        yield val"
+    wide = ("def process(items):\n    for x in items:\n"
+            "        val = compute_item(x)\n        yield val\n"
+            "    return True")
+    assert narrow in wide   # the pin's precondition: genuine nesting
+
+    def mk(snip, why):
+        return RepairCluster(
+            diagnostic=why, context_chars=len(snip), capped=False,
+            files=(ClusterFile(path="src/worker.py", why=(why,),
+                               snippet=snip),),
+            edits=(), obligations=(), residuals=(), symbols=())
+
+    # victim: narrow base, wide add — subsumed, not duplicated
+    c1, c2 = mk(narrow, "syntax error"), mk(wide, "type error")
+    _merge_cluster(c1, c2)
+    assert c1.files[0].snippet == wide
+    assert c1.files[0].why == ("syntax error", "type error")
+
+    # the already-guarded direction: wide base, narrow add stays wide
+    c3, c4 = mk(wide, "type error"), mk(narrow, "syntax error")
+    _merge_cluster(c3, c4)
+    assert c3.files[0].snippet == wide
+
+    # RR16-60: distinct neighborhoods still join under an ellipsis
+    c5, c6 = mk("alpha\nbeta", "w1"), mk("gamma\ndelta", "w2")
+    _merge_cluster(c5, c6)
+    assert c5.files[0].snippet == "alpha\nbeta\n...\ngamma\ndelta"
+
+    # RR20-66: a third cluster's snippet inside the composite
+    # re-joins nothing
+    _merge_cluster(c5, mk("alpha", "w3"))
+    assert c5.files[0].snippet == "alpha\nbeta\n...\ngamma\ndelta"
