@@ -52,6 +52,10 @@ class RepairProfile:
             "template_fill": self.strict_json >= floor,
             "typed_plan": self.typed_plan >= floor,
             "replace_region": self.exact_span >= floor,
+            # RR25-18: the FIFTH probed subtask was unrouted —
+            # probed, scored, serialized, and consulted by
+            # nothing
+            "multi_edit_atomic": self.multi_edit_atomic >= floor,
             "freeform": True,
         }
 
@@ -133,8 +137,15 @@ def _probe_exact_span(client, model) -> bool:
     if d is None or d.get("kind") != "REPLACE_REGION":
         return False
     quoted = d.get("old_text")
-    return isinstance(quoted, str) and \
-        quoted.strip() in _VALID_LINES
+    # RR25-18: the probe is QUOTE-AND-REPLACE — RR19-57 tightened
+    # the quote side and never checked the replacement: a response
+    # omitting new_text (or answering "") passed and routed real
+    # repairs to a rung whose every edit is a no-op
+    new_text = d.get("new_text")
+    return (isinstance(quoted, str)
+            and quoted.strip() in _VALID_LINES
+            and isinstance(new_text, str)
+            and bool(new_text.strip()))
 
 
 def _probe_multi_edit(client, model) -> bool:
@@ -149,11 +160,33 @@ def _probe_multi_edit(client, model) -> bool:
     ops = d.get("operations") if d else None
     if not isinstance(ops, list) or len(ops) != 2:
         return False
-    files = {o.get("file") for o in ops
-             if isinstance(o, dict)}
-    return files == {"a.py", "b.py"} and all(
-        isinstance(o, dict) and o.get("kind") == "REPLACE_REGION"
-        for o in ops)
+    # RR25-18: content-blind no more — the prompt names the exact
+    # before/after per file, and a model that echoes the '...'
+    # placeholders, swaps the files' contents, or omits the texts
+    # entirely scored 1.0 and routed real multi-file repairs to a
+    # rung where every edit fails preimage verification
+    _EXPECTED = {
+        "a.py": ("alpha = 1", "alpha = 10"),
+        "b.py": ("beta = 2", "beta = 20"),
+    }
+    files = set()
+    for o in ops:
+        if not isinstance(o, dict):
+            return False
+        if o.get("kind") != "REPLACE_REGION":
+            return False
+        f = o.get("file")
+        if f not in _EXPECTED:
+            return False
+        old_t, new_t = o.get("old_text"), o.get("new_text")
+        want_old, want_new = _EXPECTED[f]
+        if not (isinstance(old_t, str) and isinstance(new_t, str)):
+            return False
+        if (old_t.strip() != want_old
+                or new_t.strip() != want_new):
+            return False
+        files.add(f)
+    return files == {"a.py", "b.py"}
 
 
 def probe_repair_profile(client, model, *, trials: int = 1) \
@@ -168,16 +201,23 @@ def probe_repair_profile(client, model, *, trials: int = 1) \
         ("exact_span", _probe_exact_span),
         ("multi_edit_atomic", _probe_multi_edit),
     )
+    # RR25-18: trials=0 used to clamp UP to 1 — five live LLM
+    # completions for a caller that asked to probe nothing; and a
+    # bool is an int subclass (trials=True == one trial, silently)
+    if isinstance(trials, bool) or not isinstance(trials, int) \
+            or trials < 1:
+        raise ValueError(
+            f"trials must be a positive integer, got {trials!r}")
     scores: dict[str, float] = {}
     for name, probe in probes:
         passed = 0
-        for _ in range(max(1, trials)):
+        for _ in range(trials):
             try:
                 if probe(client, model):
                     passed += 1
             except Exception:  # noqa: BLE001 — never propagate
                 pass
-        scores[name] = passed / max(1, trials)
+        scores[name] = passed / trials
     return RepairProfile(**scores)
 
 

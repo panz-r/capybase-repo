@@ -483,3 +483,75 @@ def test_rr19_57_exact_span_demands_a_complete_line():
     assert _probe("return") is False
     # the missing/null key (TypeError pre-fix)
     assert _probe(None) is False
+
+
+def test_rr25_18_content_aware_probes_and_trials_intake():
+    """RR25-18 (probes verbatim: a response carrying only
+    kind/file — no old_text, no new_text — scored multi_edit
+    1.0; exact_span passed with no new_text at all; trials=0
+    clamped UP to 1 and burned five live completions; routing()
+    never referenced the fifth probed subtask). The probes verify
+    the CONTENT the prompt names (per-file before/after), the
+    replacement text must exist, trials validates its intake,
+    and multi_edit_atomic is routed."""
+    import pytest
+
+    from capybase.repair_calibration import (
+        _probe_exact_span, _probe_multi_edit, probe_repair_profile)
+
+    class Echo:
+        def __init__(self, text_fn):
+            self.calls = 0
+            self._fn = text_fn
+        def complete(self, **kw):
+            self.calls += 1
+            class R: pass
+            r = R()
+            r.text = self._fn(kw["messages"][0]["content"])
+            return r
+
+    blind = Echo(lambda c:
+        '{"operations": [{"kind": "REPLACE_REGION", "file": "a.py"},'
+        ' {"kind": "REPLACE_REGION", "file": "b.py"}]}'
+        if "operations" in c else
+        '{"kind": "REPLACE_REGION", "old_text": "def f(h):"}')
+    assert _probe_multi_edit(blind, "m") is False
+    assert _probe_exact_span(blind, "m") is False
+    # placeholder echo refused
+    ph = Echo(lambda c:
+        '{"operations": [{"kind": "REPLACE_REGION", "file": "a.py",'
+        ' "old_text": "...", "new_text": "..."},'
+        ' {"kind": "REPLACE_REGION", "file": "b.py",'
+        ' "old_text": "...", "new_text": "..."}]}' if "operations" in c
+        else '{"kind": "REPLACE_REGION", "old_text": "def f(h):",'
+             ' "new_text": ""}')
+    assert _probe_multi_edit(ph, "m") is False
+    assert _probe_exact_span(ph, "m") is False
+    # swapped file contents refused
+    sw = Echo(lambda c:
+        '{"operations": [{"kind": "REPLACE_REGION", "file": "a.py",'
+        ' "old_text": "beta = 2", "new_text": "beta = 20"},'
+        ' {"kind": "REPLACE_REGION", "file": "b.py",'
+        ' "old_text": "alpha = 1", "new_text": "alpha = 10"}]}')
+    assert _probe_multi_edit(sw, "m") is False
+    # the honest answer passes
+    ok = Echo(lambda c:
+        '{"operations": [{"kind": "REPLACE_REGION", "file": "a.py",'
+        ' "old_text": "alpha = 1", "new_text": "alpha = 10"},'
+        ' {"kind": "REPLACE_REGION", "file": "b.py",'
+        ' "old_text": "beta = 2", "new_text": "beta = 20"}]}'
+        if "operations" in c else
+        '{"kind": "REPLACE_REGION", "old_text": "def f(h):",'
+        ' "new_text": "    return h"}')
+    assert _probe_multi_edit(ok, "m") is True
+    assert _probe_exact_span(ok, "m") is True
+    # trials intake: zero/bool refuse instead of burning calls
+    for bad in (0, -1, True, False, 2.0):
+        with pytest.raises(ValueError, match="positive integer"):
+            probe_repair_profile(Echo(lambda c: "{}"), "m",
+                                 trials=bad)
+    # the fifth subtask is routed
+    prof = probe_repair_profile(ok, "m")
+    assert prof.multi_edit_atomic == 1.0
+    assert "multi_edit_atomic" in prof.routing()
+    assert prof.routing()["multi_edit_atomic"] is True
