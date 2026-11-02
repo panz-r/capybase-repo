@@ -772,18 +772,20 @@ def test_rr20_44_rust_raw_strings_do_not_counterfeit_terminators():
 
     # a raw-string assertion terminates exactly at its own ';'
     line = 'assert_eq!(output, r#"{"status": "ok", "count": 1}"#);'
-    depth, in_triple, in_block, saw_term, saw_comment = _scan_line(
-        line, 0, None, False, "rust")
+    depth, in_triple, in_block, saw_term, saw_comment, _rh = \
+        _scan_line(line, 0, None, False, "rust")
     assert saw_term is True      # the assertion's own terminator
 
     # a hash-counted closer: r##"..."## with a bare '"#' inside
     line2 = 'let s = r##"a "# b"##; let t = 1;'
-    d2, t2, b2, saw2, _sc2 = _scan_line(line2, 0, None, False, "rust")
+    d2, t2, b2, saw2, _sc2, _rh2 = _scan_line(
+        line2, 0, None, False, "rust")
     assert saw2 is True          # terminated at the SECOND ';' only
 
     # plain raw string (no hashes) with an escaped-looking backslash
     line3 = r'let p = r"C:\path\q"; let u = 2;'
-    d3, t3, b3, saw3, _sc3 = _scan_line(line3, 0, None, False, "rust")
+    d3, t3, b3, saw3, _sc3, _rh3 = _scan_line(
+        line3, 0, None, False, "rust")
     assert saw3 is True
 
 
@@ -828,3 +830,36 @@ def test_rr22_02_mock_assert_family_is_protected():
     reasons = verify_transplant(plan, src)
     assert len(reasons) == 1
     assert "protected assertion region" in reasons[0]
+
+
+def test_rr24_27_multiline_raw_strings_carry_across_lines():
+    """RR24-27 (fails pre-fix): _scan_line discarded the raw-string
+    state at end of line — a multi-line r#"..."# payload's interior
+    ('{', ';', quotes — JSON/SQL/GraphQL test fixtures, the common
+    Rust test shape) scanned as LIVE code: the interior ';' fired a
+    terminator, the logical spans split mid-string (probe pre-fix:
+    [(1,2),(3,3),(4,4)] for a 3-line raw-string statement), and the
+    assertion after it lost its protected span. The hash count now
+    carries across lines (in_raw_hashes, the 6th scanner state) —
+    the interior is string until the quote+hash closer on a LATER
+    line. The python model and the single-line raw law (RR20-44)
+    ride unchanged."""
+    from capybase.transplant import _logical_spans, _scan_line
+
+    rust = ['let payload = r#"', '    "status": 0;', '}"#;',
+            'assert_eq!(parse(payload), Ok(()));']
+    assert _logical_spans(rust, "rust") == [(1, 3), (4, 4)]
+    # pre-fix: [(1, 2), (3, 3), (4, 4)] — the interior ';' split it
+    # multi-hash closers carry too (a bare '"#' inside stays interior)
+    rust2 = ['let s = r##"a;{', 'b"#;', 'c"##;', 'assert!(true);']
+    assert _logical_spans(rust2, "rust") == [(1, 3), (4, 4)]
+    # the closer's hash count must MATCH: 1-hash closer inside a
+    # 2-hash raw string does not close it
+    r = _scan_line('b"#;', 0, None, False, "rust", 2)
+    assert r[5] == 2 and r[3] is False   # still inside, no terminator
+    # single-line raw law (RR20-44) unchanged
+    assert _logical_spans(
+        ['let t = r#"x;"#;', 'assert!(true);'], "rust") == \
+        [(1, 1), (2, 2)]
+    # the scanner's 6th element rides None outside raw strings
+    assert _scan_line('let x = 1;', 0, None, False, "rust")[5] is None

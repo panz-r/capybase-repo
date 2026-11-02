@@ -171,7 +171,7 @@ def _is_assertion_statement(stripped: str, language: str) -> bool:
 
 
 def _scan_line(line: str, depth: int, in_triple, in_block: bool,
-               language: str):
+               language: str, in_raw_hashes: "int | None" = None):
     """Carry scanner state across one physical line and report
     whether the logical line TERMINATES here. String- and
     comment-aware so a bracket in a comment or literal cannot
@@ -188,23 +188,48 @@ def _scan_line(line: str, depth: int, in_triple, in_block: bool,
     rust's ``,`` for match arms) hit at statement depth 0; braces
     never count into the depth, so blocks open and close as pure
     terminators. Returns (depth, in_triple, in_block,
-    saw_terminator, saw_comment)."""
+    saw_terminator, saw_comment, in_raw_hashes) — RR24-27: the RAW
+    string's hash count now carries across lines, so a multi-line
+    r#"..."# payload's interior ('{', ';', quotes) can never scan
+    as live code."""
     k = 0
     n = len(line)
     saw_terminator = False
     saw_comment = False
     while k < n:
+        if in_raw_hashes is not None:
+            # RR24-27: inside a raw string opened on an EARLIER line
+            # — scan for the closer (quote + the same hash count);
+            # not found means the whole line is string interior.
+            m = k
+            while m < n:
+                if line[m] == "\"":
+                    h = 0
+                    while (m + h + 1 < n
+                           and line[m + h + 1] == "#"
+                           and h < in_raw_hashes):
+                        h += 1
+                    if h == in_raw_hashes:
+                        k = m + 1 + in_raw_hashes
+                        in_raw_hashes = None
+                        break
+                m += 1
+            else:
+                k = n    # no closer: the rest (all of it) is string
+            continue
         if in_triple is not None:
             idx = line.find(in_triple, k)
             if idx == -1:
-                return depth, in_triple, in_block, saw_terminator, saw_comment
+                return (depth, in_triple, in_block, saw_terminator,
+                        saw_comment, in_raw_hashes)
             k = idx + 3
             in_triple = None
             continue
         if in_block:
             idx = line.find("*/", k)
             if idx == -1:
-                return depth, in_triple, in_block, saw_terminator, saw_comment
+                return (depth, in_triple, in_block, saw_terminator,
+                        saw_comment, in_raw_hashes)
             k = idx + 2
             in_block = False
             continue
@@ -249,7 +274,10 @@ def _scan_line(line: str, depth: int, in_triple, in_block: bool,
                             break
                     m += 1
                 else:
-                    k = n    # unterminated raw string: rest is string
+                    # unterminated on THIS line: the raw string
+                    # continues onto later lines — carry the hashes
+                    k = n
+                    in_raw_hashes = hashes
                 continue
         if ch in "\"'":
             if language == "rust" and ch == "'":
@@ -292,7 +320,8 @@ def _scan_line(line: str, depth: int, in_triple, in_block: bool,
         elif ch == "}" and language == "python":
             depth = max(0, depth - 1)
         k += 1
-    return depth, in_triple, in_block, saw_terminator, saw_comment
+    return (depth, in_triple, in_block, saw_terminator,
+            saw_comment, in_raw_hashes)
 
 
 def _logical_spans(lines: list, language: str) -> list:
@@ -311,14 +340,17 @@ def _logical_spans(lines: list, language: str) -> list:
     depth = 0
     in_triple = None
     in_block = False
+    in_raw_hashes = None      # RR24-27: multi-line raw strings
     while i < n:
         j = i
         while j < n:
             line = lines[j]
             stripped = line.strip()
             was_in_block = in_block
-            depth, in_triple, in_block, term, saw_comment = _scan_line(
-                line, depth, in_triple, in_block, language)
+            (depth, in_triple, in_block, term, saw_comment,
+             in_raw_hashes) = _scan_line(
+                line, depth, in_triple, in_block, language,
+                in_raw_hashes)
             if language == "python":
                 # a full-line comment between statements ends its
                 # span (a ``# ... \`` before an assertion must not
