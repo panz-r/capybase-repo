@@ -382,7 +382,15 @@ def _blank_strings_and_comments_scan(
         if st.in_str is not None:
             # Backslash escapes (NON-raw strings only).
             if ch == "\\":
-                if st.in_str == '"' and st.hash_count > 0:
+                # RR23-25: C++ raw strings (R"(...)") carry
+                # hash_count == 0 — the raw-ness test must include
+                # in_cpp_raw, else a trailing backslash ate the
+                # following newline and the line mask desynced by
+                # one line per escaped newline (probe pre-fix:
+                # [False, True, False, False] for a 3-line raw
+                # string). Same law _in_spanning already holds.
+                if st.in_str == '"' and (st.hash_count > 0
+                                         or st.in_cpp_raw):
                     # Raw strings treat backslash literally.
                     out.append(string_char if blank_strings else ch)
                     i += 1
@@ -860,7 +868,26 @@ def _walk_string_comment_states(
         # Inside a string — skip (don't detect comments).
         if st.in_str is not None:
             if ch == "\\":
-                if st.in_str == '"' and st.hash_count > 0:
+                # RR23-25: same law as the blanking scan — a C++
+                # raw string's backslash is literal (skipping the
+                # next char swallowed escaped newlines and the
+                # newline handler never fired, desyncing every
+                # line-counting consumer of this walk).
+                if st.in_str == '"' and (st.hash_count > 0
+                                         or st.in_cpp_raw):
+                    i += 1
+                    continue
+                if i + 1 < n and text[i + 1] == "\n":
+                    # RR23-25 twin: an escaped NEWLINE is a line
+                    # continuation — the walk must still FIRE the
+                    # newline handler (advance past the backslash
+                    # only), else the line boundary the mask keys
+                    # on never happens and every later line's
+                    # inside/outside verdict desyncs (probe
+                    # pre-fix: "a\<lf>b" masked [False, False,
+                    # False] where line 1 starts INSIDE the
+                    # string). The blanking scan's RR9-43 already
+                    # keeps this newline; the walk now agrees.
                     i += 1
                     continue
                 i += 2

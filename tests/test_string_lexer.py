@@ -645,3 +645,46 @@ def test_rr21_26_nested_string_braces_do_not_end_interpolation():
         'y = "plain string } here"\n', lang="python",
         preserve_fstring_interpolation=True)
     assert "}" not in plain
+
+
+def test_rr23_25_cpp_raw_and_spanning_backslash_newlines_mask_true():
+    """RR23-25 (fails pre-fix): both backslash branches keyed raw-ness
+    on hash_count alone — a C++ raw string R"(...)" carries hash_count
+    == 0, so a trailing backslash inside it fell into the ESCAPE leg,
+    the following newline was consumed (the newline handler never
+    fired), and the line mask desynced by one line per escaped
+    newline (probe pre-fix: a 3-line C++ raw string masked
+    [False, True, False, False] — the closer line read as OUTSIDE).
+    in_cpp_raw now joins the raw-ness test in BOTH walks (the law
+    _in_spanning already held). THE TWIN (same disease, the walk's
+    own docstring contract 'on_newline fires at each \\n'): an
+    escaped newline inside a SPANNING string (template literal)
+    also swallowed its line boundary — the spanning line hid from
+    the mask (probe pre-fix: `a\\<lf>b` masked [False, False,
+    False]); the walk now advances past the backslash alone so the
+    newline fires. Single-line strings with escaped newlines stay
+    False per the mask's documented contract (they never span)."""
+    from capybase.adapters.string_lexer import multiline_string_line_mask
+    # the victim: C++ raw string, line 1 ends with a backslash
+    cpp_raw = 'auto p = R"(line 1\\\nline 2\nline 3)";\nint x;'
+    assert multiline_string_line_mask(cpp_raw, lang="cpp") == \
+        [False, True, True, False]        # pre-fix: [F, T, F, F]
+    # the twin: template literal with an escaped newline
+    tpl = 't = `a\\\nb`\nx = 1'
+    assert multiline_string_line_mask(tpl, lang="js") == \
+        [False, True, False]              # pre-fix: [F, F, F]
+    # controls: single-line strings never span (the contract), the
+    # escaped newline included; rust raws and triple-quotes unchanged
+    py = 's = "a\\\nb"\nx = 1'
+    assert multiline_string_line_mask(py, lang="python") == \
+        [False, False, False]
+    rust = 'let s = r#"a\\b\nc"#;\nx = 1'
+    assert multiline_string_line_mask(rust, lang="rust") == \
+        [False, True, False]
+    triple = 'x = """\nline\n"""\ny = 1'
+    assert multiline_string_line_mask(triple, lang="python") == \
+        [False, True, True, False]
+    # an escaped QUOTE (no newline involved) still consumes both chars
+    esc = 's = "a\\"b"\nx = 1'
+    assert multiline_string_line_mask(esc, lang="python") == \
+        [False, False]
