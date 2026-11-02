@@ -45,9 +45,41 @@ class SimilarityProbe:
     related: str
     unrelated: str
 
+    def __post_init__(self) -> None:
+        # RR26-14: a probe's whole job is to separate two distributions —
+        # an empty text embeds the client's error/degenerate vector and a
+        # tautological triple (query == unrelated, related == unrelated)
+        # collapses the KS distance those distributions are measured by,
+        # dragging min_similarity toward a floor that admits anything (or
+        # declares calibration failed). Refuse at construction: the corpus
+        # is hand-authored, so a violation is an authoring bug, not data.
+        for field_name in ("label", "language", "query", "related",
+                           "unrelated"):
+            val = getattr(self, field_name)
+            if not isinstance(val, str) or not val.strip():
+                raise ValueError(
+                    f"SimilarityProbe.{field_name} must be a non-empty "
+                    f"string")
+        if self.query == self.unrelated:
+            raise ValueError(
+                "a similarity probe cannot measure itself against its "
+                "own query as the unrelated side")
+        if self.related == self.unrelated:
+            raise ValueError(
+                "a similarity probe cannot present the same text as both "
+                "the related and the unrelated side")
+
 
 def _py(base: str, current: str, replayed: str) -> str:
-    """Build a conflict-signature query (the retriever's real format)."""
+    """Build a conflict-signature query (the retriever's real format).
+
+    RR26-14: the single-space join is the RUNTIME format, byte-for-byte —
+    the retriever's ``_signature`` and the context builder's query both
+    ``" ".join`` base/current/replayed (multiline code included). The
+    newline-stripping this looks like is what production conflicts embed
+    against, so the corpus MUST mirror it: a prettier join here would
+    calibrate the floor on a distribution nothing at runtime produces.
+    """
     return " ".join([base, current, replayed])
 
 
