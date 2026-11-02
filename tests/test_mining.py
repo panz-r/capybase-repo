@@ -319,3 +319,81 @@ def test_rr22_23_sigil_literals_cannot_shadow_placeholders():
         ("1 2;", "3 4;"),
         ("5 6;", "7 8;"),
     ]) is None
+
+
+def test_rr25_10_registry_entry_rails_and_anchor_strip():
+    """RR25-10 (probes verbatim: from_dict accepted support True
+    -> 1, consistency 'nan', guard ['not_a_dict'] silently
+    DROPPED to (); the whitespace-only-anchor entry
+    '$v0 $v1' -> '$v0 ' COMPILED into an executable wildcard;
+    from_dict(42) crashed AttributeError out of load's tolerant
+    loop; variables sorted lexicographically v10 < v2). The
+    registry's rails: a corrupt line is skipped never crashed, a
+    corrupted guard item refuses the WHOLE entry (the guard is
+    the rule's safety rail — filtering it away quietly would let
+    a guarded rule execute without its guard), bool/negative/
+    NaN/out-of-range scalars refuse, whitespace is not a literal
+    anchor, and the rotation race on read_text returns the empty
+    registry."""
+    import json as _json
+
+    from capybase.mining import RegistryEntry, RuleRegistry, entry_pattern
+
+    def _d(**over):
+        base = {"rule_id": "r1", "mechanism": "m",
+                "pattern_old": "old($v0)", "pattern_new": "new($v0)",
+                "support": 3, "consistency": 0.9, "guard": []}
+        base.update(over)
+        return base
+
+    # non-dict JSON lines are data, not crashes
+    assert RegistryEntry.from_dict(42) is None
+    assert RegistryEntry.from_dict(["a"]) is None
+    # the guard refuses whole-entry on a corrupted item
+    assert RegistryEntry.from_dict(_d(guard=["not_a_dict"])) is None
+    assert RegistryEntry.from_dict(
+        _d(guard=[{"witness": "w"}])).guard == ({"witness": "w"},)
+    # bool / negative / NaN / out-of-range scalars refuse
+    assert RegistryEntry.from_dict(_d(support=True)) is None
+    assert RegistryEntry.from_dict(_d(consistency=True)) is None
+    assert RegistryEntry.from_dict(_d(support=0)) is None
+    assert RegistryEntry.from_dict(_d(consistency="nan")) is None
+    assert RegistryEntry.from_dict(_d(consistency=1.5)) is None
+    assert RegistryEntry.from_dict(_d(consistency=-0.1)) is None
+    good = RegistryEntry.from_dict(_d())
+    assert good is not None and good.support == 3
+
+    # whitespace-only separators are not literal anchors
+    bad_entry = RegistryEntry.from_dict(_d(
+        pattern_old="$v0 $v1", pattern_new="$v0 ",
+        support=True, consistency="nan"))  # already refused above
+    assert bad_entry is None
+    hand = RegistryEntry.from_dict(_d(pattern_old="$v0 $v1",
+                                      pattern_new="$v0 x"))
+    pat, why = entry_pattern(hand)
+    assert pat is None and "literal anchor" in why
+    # a real anchor still compiles, variables in NUMERIC order
+    ok = RegistryEntry.from_dict(_d(
+        pattern_old="lit $v2 $v10 $v1",
+        pattern_new="lit $v2 $v10 $v1 x"))
+    pat2, why2 = entry_pattern(ok)
+    assert pat2 is not None, why2
+    assert pat2.variables == ("v1", "v2", "v10")
+
+    # load(): non-dict line skipped, rotation race -> empty list
+    import pathlib
+    lines = [_json.dumps(_d()), "42", '"corrupt"',
+             _json.dumps(_d(guard=["x"])), _json.dumps(_d(support=1))]
+    p = tmp_path = __import__("pathlib").Path(
+        __import__("tempfile").mkdtemp()) / "repair_rules.jsonl"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    reg = RuleRegistry(p)
+    assert len(reg.load()) == 1
+    def gone(*a, **k):
+        raise FileNotFoundError("rotated")
+    orig = pathlib.Path.read_text
+    pathlib.Path.read_text = gone
+    try:
+        assert RuleRegistry(p).load() == []
+    finally:
+        pathlib.Path.read_text = orig

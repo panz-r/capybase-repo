@@ -20,6 +20,7 @@ remaining_stages)."""
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -257,18 +258,42 @@ class RegistryEntry:
 
     @classmethod
     def from_dict(cls, d: dict) -> "RegistryEntry | None":
+        # RR25-10: a valid-JSON non-dict line (42, "x", [..]) is
+        # corrupt DATA, not a crash — d.get would AttributeError
+        # out of RuleRegistry.load's tolerant loop.
+        if not isinstance(d, dict):
+            return None
         try:
             guard_raw = d.get("guard", [])
-            if not isinstance(guard_raw, list):
+            # RR25-10: a corrupted guard item REFUSES the entry,
+            # never silently drops out of it — the guard is the
+            # rule's safety rail (SA20's counterexample-witness
+            # checks); filtering it away quietly would let a
+            # guarded rule execute without its guard.
+            if not isinstance(guard_raw, list) or any(
+                    not isinstance(g, dict) for g in guard_raw):
                 return None
-            guard = tuple(dict(g) for g in guard_raw
-                          if isinstance(g, dict))
+            guard = tuple(dict(g) for g in guard_raw)
+            # RR25-10: bool is an int subclass (support True -> 1,
+            # one witness laundered as real) and NaN escapes every
+            # range comparison — reject both by name, then bound
+            # the values (support is a count >= 1; consistency is
+            # a share in [0, 1]).
+            raw_sup = d["support"]
+            raw_con = d["consistency"]
+            if isinstance(raw_sup, bool) or isinstance(raw_con, bool):
+                return None
+            support = int(raw_sup)
+            consistency = float(raw_con)
+            if (support < 1 or not math.isfinite(consistency)
+                    or not 0.0 <= consistency <= 1.0):
+                return None
             return cls(
                 pattern_old=str(d["pattern_old"]),
                 pattern_new=str(d["pattern_new"]),
                 mechanism=str(d["mechanism"]),
-                support=int(d["support"]),
-                consistency=float(d["consistency"]),
+                support=support,
+                consistency=consistency,
                 promoted_at=str(d.get("promoted_at") or ""),
                 promoted_by=str(d.get("promoted_by")
                                 or "deterministic-pipeline"),
@@ -325,8 +350,16 @@ class RuleRegistry:
         if not self.path.exists():
             return []
         parsed: list[RegistryEntry] = []
-        for line in self.path.read_text(
-                encoding="utf-8", errors="replace").splitlines():
+        try:
+            text = self.path.read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            # RR25-10: the rotation race — the file vanished
+            # between exists() and read_text; an empty registry is
+            # the honest read of a file that is no longer there
+            # (the experience store's RR22-38 precedent)
+            return []
+        for line in text.splitlines():
             line = line.strip()
             if not line:
                 continue
@@ -374,7 +407,13 @@ def entry_pattern(entry):
         if bad:
             return None, (f"variable ${bad[0]} outside the mining "
                           "$vN grammar")
-        if not any(part for part in _REGISTRY_VAR_RE.split(side)):
+        # RR25-10: a whitespace-only separator is not a literal
+        # anchor — split("$v0 $v1") yields ["", " ", ""] and the
+        # bare truthiness of " " passed the rail, compiling an
+        # unanchored wildcard rewrite; the anchor must carry
+        # non-whitespace text.
+        if not any(part.strip()
+                   for part in _REGISTRY_VAR_RE.split(side)):
             return None, "no literal anchor on one side"
     olds = set(_REGISTRY_VAR_RE.findall(po))
     news = set(_REGISTRY_VAR_RE.findall(pn))
@@ -385,7 +424,9 @@ def entry_pattern(entry):
                       "determine")
     return TransformationPattern(
         kind="REGISTRY", old=po, new=pn, symbol="",
-        variables=tuple(sorted(v[1:] for v in olds)),
+        # RR25-10: numeric order — lexicographic put v10 before v2
+        variables=tuple(sorted((v[1:] for v in olds),
+                               key=lambda s: int(s[1:]))),
         source=(f"promoted registry rule {po!r} -> {pn!r} "
                 f"(mechanism {entry.mechanism}, support "
                 f"{entry.support}, consistency "
