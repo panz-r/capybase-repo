@@ -346,3 +346,41 @@ def test_rr19_19_len_agrees_with_iteration_on_corrupt_lines(store):
         fh.write("{not valid json\n")  # the tolerated pathology
     assert len(list(store)) == 2
     assert len(store) == 2
+
+
+def test_rr24_02_non_dict_and_non_finite_lines_never_kill_iteration():
+    """RR24-02 (fails pre-fix): the tolerant-reader barrier caught
+    only (JSONDecodeError, KeyError, ValueError) — a line of VALID
+    JSON that is not a dict ([1,2,3], a bare string, 123, null)
+    reached Experience.from_dict and raised TypeError OUTSIDE the
+    barrier (probe pre-fix: 'list indices must be integers...'),
+    and a numeric field of 1e400 parsed to inf where int(inf)
+    raised OverflowError (ArithmeticError, not ValueError; probe
+    pre-fix: 'cannot convert float infinity to integer') — either
+    killed the whole corpus iteration and every few-shot retrieval
+    after the bad line. A non-dict line skips; the barrier carries
+    TypeError/OverflowError/AttributeError; the VALID records
+    around the garbage survive. The blueprint's from_dict clamps
+    were REJECTED as redundant — from_dict stays strict, the store
+    layer's skip IS the tolerance (a record whose telemetry is inf
+    is corrupt, same class as any other skipped line)."""
+    import tempfile
+    from pathlib import Path
+
+    from capybase.memory.store import ExperienceStore
+    good = ('{"example": {"summary": "s", "base": "b",'
+            ' "current": "c", "replayed": "r", "resolved": "d"},'
+            ' "outcome": "accepted"}')
+    p = Path(tempfile.mkdtemp()) / "mem.jsonl"
+    p.write_text("\n".join([
+        "[1, 2, 3]",            # valid JSON, not a record (TypeError)
+        '"a bare string"',      # same
+        "123",                  # same
+        "null",                 # same
+        good,                   # VALID — must survive
+        '{"retry_count": 1e500, "example": {"summary": "s"}}',
+        good.replace('"accepted"', '"accepted2"'),
+    ]) + "\n", encoding="utf-8")
+    rows = list(ExperienceStore(p))          # pre-fix: raises on line 1
+    assert [r.outcome for r in rows] == ["accepted", "accepted2"]
+    assert len(ExperienceStore(p)) == 2      # the RR19-19 len/iter law

@@ -148,8 +148,21 @@ class ExperienceStore:
                 if not line:
                     continue
                 try:
-                    yield Experience.from_dict(json.loads(line))
-                except (json.JSONDecodeError, KeyError, ValueError):
+                    payload = json.loads(line)
+                    # RR24-02: a line can be VALID JSON and still not
+                    # be a record — a log aggregator's array, a bare
+                    # string/number/null — and from_dict's d[...] /
+                    # d.get raised TypeError OUTSIDE the barrier (a
+                    # single such line killed every retrieval); and
+                    # 1e400 parses straight to inf, where int(inf)
+                    # raises OverflowError (ArithmeticError, not
+                    # ValueError). A non-dict skips; the barrier now
+                    # carries the shapes a hostile corpus reaches.
+                    if not isinstance(payload, dict):
+                        continue
+                    yield Experience.from_dict(payload)
+                except (json.JSONDecodeError, KeyError, ValueError,
+                        TypeError, OverflowError, AttributeError):
                     continue  # skip corrupt lines
 
     def __len__(self) -> int:
