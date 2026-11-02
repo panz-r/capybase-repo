@@ -66,7 +66,10 @@ def test_a_siteless_case_counts_honestly():
     census, rows = harvest_case(case)
     assert census.cases_without_sites == 1
     assert rows == []
-    assert census.outcomes == {}
+    # RR25-21 evolution: the abstention is an OUTCOME (the
+    # oversized leg always recorded one) — this case's texts
+    # differ, so the siteless read is the abstained bucket
+    assert census.outcomes == {"abstained": 1}
 
 
 def test_the_corpus_harvest_stamps_the_manifest():
@@ -212,3 +215,73 @@ def test_rr19_30_row_id_framing_is_injective_over_pipes():
     e = BenchmarkRow(case_id="c", path="p", s0="a|b", s1="c",
                      t0="d", t1="e", correspondence=()).finalize()
     assert e.row_id == a.row_id
+
+
+def test_rr25_21_limit_intake_outcomes_and_family_gate():
+    """RR25-21 (probes verbatim: harvest_corpus([case], limit=0)
+    read 'if limit' FALSY and harvested the WHOLE corpus (1 case
+    at a zero limit); a generator stream crashed TypeError on the
+    slice; and the siteless abstention left outcomes {} so the
+    manifest undercounted every no-change/abstained case — the
+    oversized leg always recorded {'oversized': 1}). The NEG_
+    COINCIDENTAL gate also grew family-blind eyes: a before/after
+    forming a generalized CALL family (>= 3 sites, varying
+    arguments) passed the repeated-pair tier check while M14-2's
+    family miner generalizes exactly that shape — 'never a
+    schema' now means never a family either. Leg 2b (t0/t1
+    blindness on NEG_POISONED) REJECTED as already-fail-safe: the
+    stash check refuses any fixture whose s0/s1 pair is not
+    unsealable, so a marker parked in t0/t1 with a clean pair
+    reads the gate's refusal, not a false pass."""
+    import itertools
+    from types import SimpleNamespace
+
+    import pytest
+
+    from capybase.sibling_benchmark import (
+        NEG_COINCIDENTAL, NegativeFixture, check_negative_fixture,
+        harvest_corpus)
+
+    def case(cid="c"):
+        return SimpleNamespace(
+            id=cid, path="m.py", base="x = 1\n",
+            replayed="x = 2\n", current="x = 1\n",
+            expected_resolved="x = 2\n")
+
+    assert harvest_corpus([case()], limit=0)["manifest"]["cases"] == 0
+    assert harvest_corpus(
+        (case(f"c{i}") for i in range(3)),
+        limit=1)["manifest"]["cases"] == 1
+    for bad in (-1, True, 1.5):
+        with pytest.raises(ValueError,
+                           match="non-negative integer"):
+            harvest_corpus([], limit=bad)
+    # the abstention is an outcome (siteless, differing texts)
+    m = harvest_corpus([case()], limit=None)["manifest"]
+    assert m["outcomes"].get("abstained") == 1
+
+    # a coincidental shape that ALSO forms a call family refuses
+    # one identical pair repeated 3x as SEPARATE hunks (a single
+    # site — the tier stays reuse_only) beside a varying-argument
+    # call family (old(i) -> new(i), three sites): the repeated-
+    # pair gate alone PASSED this shape; the family miner
+    # generalizes it (common context between the hunks keeps the
+    # diff from merging them — probed: sites=[(3, reuse_only)],
+    # families=[independent 3])
+    family_fixture = NegativeFixture(
+        fixture_id="neg-coinc-family",
+        negative_class=NEG_COINCIDENTAL,
+        before="".join(
+            f"ctx{i}()\nold_call({i})\nmid{i}()\npair_a()\n"
+            for i in range(3)),
+        after="".join(
+            f"ctx{i}()\nnew_call({i})\nmid{i}()\npair_b()\n"
+            for i in range(3)))
+    ok, why = check_negative_fixture(family_fixture)
+    assert not ok and "call family" in why
+    # the existing brace-sweep fixture stays clean (no calls)
+    from capybase.sibling_benchmark import all_negative_fixtures
+    for fix in all_negative_fixtures():
+        if fix.negative_class == NEG_COINCIDENTAL:
+            got, reason = check_negative_fixture(fix)
+            assert got, (fix.fixture_id, reason)

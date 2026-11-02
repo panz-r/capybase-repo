@@ -23,15 +23,18 @@ corpus is the source of truth).
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 from dataclasses import dataclass, field
 
 from capybase.backward_feed import sibling_evidence_block
 from capybase.sibling_evidence import (
     CORRELATED,
+    LADDER_GENERALIZED,
     MAX_LINES,
     TIER_REUSE_ONLY,
     correlate_sites,
+    mine_call_families,
     mine_repeated_sites,
     support_tier,
 )
@@ -97,6 +100,14 @@ def harvest_case(case) -> "tuple[BenchmarkCensus, list]":
                                  case.replayed)
     if report.ambiguous or not report.sites:
         census.cases_without_sites = 1
+        # RR25-21: the abstention is an OUTCOME — the oversized
+        # leg recorded {"oversized": 1} while this leg left
+        # outcomes {} and the manifest silently undercounted every
+        # no-change/abstained case in the corpus
+        census.outcomes = {
+            ("no_change"
+             if "no change" in (report.note or "")
+             else "abstained"): 1}
         return census, []
     census.cases_with_sites = 1
     corr = correlate_sites(report, case.current,
@@ -120,7 +131,20 @@ def harvest_corpus(cases, limit: "int | None" = None) -> dict:
     evaluation truth)."""
     total = BenchmarkCensus()
     rows: list = []
-    for case in cases[:limit] if limit else cases:
+    # RR25-21: limit=0 read FALSY ('if limit') and harvested the
+    # WHOLE corpus; and a generator stream crashed on the slice.
+    # islice over any iterable, 0 meaning ZERO, and the intake
+    # validated (bool is an int subclass).
+    if limit is not None:
+        if (isinstance(limit, bool)
+                or not isinstance(limit, int) or limit < 0):
+            raise ValueError(
+                "limit must be a non-negative integer, got "
+                f"{limit!r}")
+        it = itertools.islice(cases, limit)
+    else:
+        it = cases
+    for case in it:
         c, r = harvest_case(case)
         total.cases += c.cases
         total.cases_with_sites += c.cases_with_sites
@@ -234,6 +258,17 @@ def check_negative_fixture(fix: NegativeFixture) -> "tuple[bool, str]":
         if support_tier(rep.independent) != TIER_REUSE_ONLY:
             return False, ("the mechanical floor must stay at "
                            "reuse_only — never a schema")
+        # RR25-21: family-blind no more — the repeated-pair tier
+        # is ONE floor; a before/after that also forms a
+        # generalized CALL family (>= LADDER_GENERALIZED sites
+        # with varying arguments) would pass this gate while
+        # M14-2's family miner generalizes it — the fixture must
+        # refuse BOTH schemas
+        if mine_call_families(fix.fixture_id, fix.before,
+                              fix.after):
+            return False, ("the fixture forms a generalized call "
+                           "family — never a schema means never "
+                           "a family either")
         return True, "mechanical floor: one identity, no schema"
     if fix.negative_class == NEG_POISONED:
         stash = {"sites": [{"path": "neg.py", "s0": fix.s0,
