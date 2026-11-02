@@ -135,7 +135,10 @@ class StrictnessPolicy:
             # implementations exist). Safe: the compiler and all hard validators
             # already passed; this only relaxes the model-opinion floor.
             det_conf = _deterministic_confidence(unit, candidate, validation)
-            if det_conf >= 0.8:
+            # RR25-02: binary64 tolerance — 0.3+0.3+0.1+0.1 is
+            # 0.7999999999999999 and the floor rejected candidates
+            # while PRINTING (det=0.80) in its own refusal reason.
+            if det_conf >= 0.8 - 1e-9:
                 return True, ""  # accept despite low self-reported confidence
             label = "unattended" if self.unattended else "ci"
             return False, f"{label} mode: confidence {conf:.2f} < floor {self.min_confidence:.2f} (det={det_conf:.2f})"
@@ -162,6 +165,12 @@ class StrictnessPolicy:
             return f"introduced {feats['introduced_diagnostics']} new diagnostic(s)"
         if feats.get("model_needs_human"):
             return "model self-reported needs_human"
+        # RR25-02: the CANDIDATE-side flag is the same signal — the
+        # feature key only fires when the verifier carried it; a
+        # needs_human candidate with a missing feature sailed every
+        # block and the deterministic override accepted it.
+        if getattr(candidate, "needs_human", False):
+            return "candidate flagged needs_human"
         if self.unattended and band in self.escalate_bands:
             return f"unattended mode: {band} conflict needs a human"
         return ""
@@ -205,9 +214,17 @@ def _deterministic_confidence(
     resolved_lines = len((candidate.resolved_text or "").splitlines())
     cur_lines = len((unit.current.text or "").splitlines())
     rep_lines = len((unit.replayed.text or "").splitlines())
-    expected = max(cur_lines, rep_lines, 1)
-    if expected > 0 and abs(resolved_lines - expected) / expected <= 0.2:
-        score += 0.2
+    # RR25-02: a BOTH-SIDES deletion (cur == rep == 0) whose
+    # resolution is exactly empty is a PERFECT line-count match —
+    # the max(..., 1) clamp graded abs(0-1)/1 = 1.0 and denied the
+    # credit to the exact deletion.
+    if cur_lines == 0 and rep_lines == 0:
+        if resolved_lines == 0:
+            score += 0.2
+    else:
+        expected = max(cur_lines, rep_lines)
+        if expected > 0 and abs(resolved_lines - expected) / expected <= 0.2:
+            score += 0.2
     # 4. No preservation/both-sides warnings
     warning_validators = {w.validator for w in validation.warnings}
     if not warning_validators & {"preservation_heuristic", "both_sides_represented"}:

@@ -290,3 +290,56 @@ def test_rr22_46_none_sides_cannot_reach_the_scorer():
     v = VerificationResult(candidate_id="c", unit_id="u", passed=True)
     score = _deterministic_confidence(u, c, v)
     assert score > 0.0
+
+
+def test_rr25_02_needs_human_blocks_and_exact_deletion_earns_credit():
+    """RR25-02 (fails pre-fix on both legs): (1) _block_reason
+    checked only the feature key — a needs_human CANDIDATE sailed
+    every block and the deterministic override (0.9 >= 0.8)
+    auto-accepted it in unattended at self-reported 0.10; (2) the
+    line-count signal's max(..., 1) clamp graded a both-sides
+    exact deletion as abs(0-1)/1 = 1.0 (credit denied), and
+    binary64 summed the remaining signals to 0.7999999999999999 —
+    the floor rejected the candidate while printing (det=0.80) in
+    its own refusal reason."""
+    from types import SimpleNamespace
+    from capybase.conflict_model import CandidateResolution, VerificationResult
+    from capybase.policy_strictness import StrictnessPolicy
+
+    pol = StrictnessPolicy("unattended")
+    val = VerificationResult(
+        candidate_id="c", unit_id="u", passed=True,
+        features={"current_preservation_ratio": 1.0,
+                  "replayed_preservation_ratio": 1.0})
+    unit = SimpleNamespace(
+        base=SimpleNamespace(text="x = 0\n"),
+        current=SimpleNamespace(text="x = 1\n"),
+        replayed=SimpleNamespace(text="x = 1\n"))
+
+    # leg 1: the candidate-side flag blocks
+    cand = CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m",
+        prompt_version="v", resolved_text="x = 1\n",
+        self_reported_confidence=0.10, needs_human=True,
+        provenance="plain_llm")
+    ok, why = pol.should_accept(unit, cand, val)
+    assert ok is False and "needs_human" in why
+
+    # leg 2: the exact both-sides deletion accepts via the
+    # deterministic override (pre-fix: rejected, det printed 0.80)
+    unit_del = SimpleNamespace(
+        base=SimpleNamespace(text="x\n"),
+        current=SimpleNamespace(text=""),
+        replayed=SimpleNamespace(text=""))
+    cand2 = CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m",
+        prompt_version="v", resolved_text="",
+        self_reported_confidence=0.1, provenance="plain_llm")
+    assert pol.should_accept(unit_del, cand2, val) == (True, "")
+
+    # control: an honest low-confidence candidate still overrides
+    assert pol.should_accept(unit, CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m",
+        prompt_version="v", resolved_text="x = 1\n",
+        self_reported_confidence=0.1, provenance="plain_llm"),
+        val) == (True, "")
