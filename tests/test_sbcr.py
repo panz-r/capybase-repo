@@ -676,3 +676,55 @@ def test_rr18_30_stagnation_counts_restarts_not_neighbors(monkeypatch):
         rng=__import__("random").Random(7), max_time=10.0,
         stagnation_limit=3)
     assert out[1] > 0.0  # terminates, returns honest fitness
+
+
+def test_rr24_11_a_truncated_stream_is_never_a_clean_merge():
+    """RR24-11 (fails pre-fix): a truncated diff3 stream parses to
+    None, but merge_file_diff3_with_skeleton returned (None, text)
+    — the SBCR consumer's `if result is None` guard missed the
+    2-tuple, `not blocks` on the None read CLEAN, and the CORRUPT
+    skeleton (unclosed <<<<<<< / ||||||| markers) shipped as a
+    1.0-fitness clean merge into the working tree, bypassing the
+    model phases with invalid syntax committed as resolved code.
+    The seam now returns None-for-failure and the consumer treats
+    a None blocks list as a decline, never a verdict."""
+    import subprocess as _sp
+    from unittest.mock import patch
+
+    from capybase.adapters import git_diff3
+    from capybase.sbcr import _refined_block_search
+
+    truncated = ("<<<<<<< ours\nfoo\n||||||| base\nbar\n").encode(
+        "utf-8", "surrogateescape")
+
+    class _Proc:
+        returncode = 1            # conflicts, from git's own contract
+        stdout = truncated
+        stderr = b""
+
+    # leg 1, the seam: a truncated stream declines to None
+    with patch.object(_sp, "run", return_value=_Proc()):
+        r = git_diff3.merge_file_diff3_with_skeleton(
+            "base\n", "ours\n", "theirs\n")
+    assert r is None                     # pre-fix: (None, truncated)
+
+    # leg 2, the consumer: an unparseable stream smuggled as a
+    # (None, text) tuple declines, never a 1.0 clean merge
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    unit = ConflictUnit(
+        session_id="s", step_index=0, unit_id="u1", path="f.txt",
+        original_worktree_text="x\n",
+        base=ConflictSide(label="BASE", text="base\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                            text="ours\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                            text="theirs\n"),
+    )
+    with patch.object(
+            git_diff3, "merge_file_diff3_with_skeleton",
+            return_value=(None, truncated.decode(
+                "utf-8", "surrogateescape"))):
+        out = _refined_block_search(
+            unit, floor=0.0, max_iterations=1, stagnation_limit=1,
+            max_time=1.0, seed=0)
+    assert out is None                   # pre-fix: (corrupt, 1.0)

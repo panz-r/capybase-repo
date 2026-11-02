@@ -482,6 +482,12 @@ def _refined_block_search(
     if result is None:
         return None
     blocks, skeleton = result
+    # RR24-11: defense at the consumer too — `not blocks` must mean
+    # a parsed EMPTY conflict list (the clean-merge-at-git's-own-
+    # alignment verdict), never an unparseable stream smuggled in
+    # as a None first element.
+    if blocks is None:
+        return None
     rng = random.Random(seed)
     if not blocks:
         # The sides merge cleanly at git's own alignment — the union IS

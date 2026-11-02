@@ -198,7 +198,16 @@ def merge_file_diff3_with_skeleton(
                 "utf-8", "surrogateescape")
             if proc.returncode < 0 or proc.returncode > 127:
                 return None
-            return _parse_diff3(stdout_text), stdout_text
+            # RR24-11: a truncated stream parses to None — the
+            # contract is None-for-failure, never (None, text): the
+            # SBCR consumer's `if result is None` guard missed the
+            # 2-tuple, `not blocks` on the None read CLEAN, and the
+            # CORRUPT skeleton (unclosed markers) shipped as a 1.0
+            # -fitness clean merge into the working tree.
+            parsed = _parse_diff3(stdout_text)
+            if parsed is None:
+                return None
+            return parsed, stdout_text
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
             UnicodeError):
         return None
