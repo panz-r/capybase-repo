@@ -480,3 +480,52 @@ def test_rr24_01_trailing_newline_asymmetry_is_not_structure():
                        _normalize("a\n\nb")) == (1, 0, 0)
     # cosmetic control
     assert _normalize("a  b\n  \nc") == "a b\n\nc"
+
+
+def test_rr24_54_the_snapshot_learns_the_reuse_match(repo, tmp_path):
+    """RR24-54 (fails pre-fix): _history_snapshot_for builds and
+    freezes the snapshot BEFORE reuse runs, and _try_exact_reuse
+    never updated it — the audit ledger's
+    history_decision_snapshot carried exact_reuse_matched: False
+    for every successful reuse, contradicting the sibling
+    exact_reuse_attempted event and reading a 0% reuse rate. The
+    match now records on the cached snapshot (re-emitted), and a
+    FIRST build after the match folds it in."""
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+
+    cfg = Config()
+    orch = Orchestrator(cfg, repo=str(repo), out=lambda *_a, **_k: None)
+    base, cur, rep = ("def load():\n    return 1",
+                      "def load():\n    return 2",
+                      "def load():\n    return 3")
+    resolved = "def load():\n    return 2\n"
+    store = ExperienceStore(tmp_path / "mem.jsonl")
+    store.append(_exp(base, cur, rep, resolved))
+    orch.memory_store = store
+    unit = _unit(base, cur, rep)
+    unit.structural_metadata["enclosing_node_type"] = "function_definition"
+
+    # order 1: the snapshot freezes first (the real pipeline order)
+    snap = orch._history_snapshot_for(unit)
+    assert snap.to_journal_payload()["exact_reuse_matched"] is False
+    outcome = orch._try_exact_reuse(unit)
+    assert outcome is not None and outcome.accepted is not None
+    updated = orch._history_snapshots[unit.unit_id]
+    payload = updated.to_journal_payload()
+    assert payload["exact_reuse_matched"] is True
+    assert payload["reuse_match_reason"] == "cfg.py:u1"
+    # the journal carries the corrected record (last event wins)
+    events = [e for e in orch.journal.read_events()
+              if e.event_type == "history_decision_snapshot"]
+    assert events[-1].payload["exact_reuse_matched"] is True
+
+    # order 2 (defensive): reuse ran before ANY snapshot build —
+    # the first build folds the recorded match in
+    orch2 = Orchestrator(cfg, repo=str(repo), out=lambda *_a, **_k: None)
+    orch2.memory_store = store
+    unit2 = _unit(base, cur, rep)
+    unit2.structural_metadata["enclosing_node_type"] = "function_definition"
+    assert orch2._try_exact_reuse(unit2) is not None
+    fresh = orch2._history_snapshot_for(unit2)
+    assert fresh.to_journal_payload()["exact_reuse_matched"] is True

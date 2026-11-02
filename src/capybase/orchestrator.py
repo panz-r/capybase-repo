@@ -7743,6 +7743,11 @@ class Orchestrator:
         # for_conflict (~4×) / obligation-patch-loop (~2×) / features (2×) queries
         # to 1× each. Cleared per step in _resolve_step.
         self._history_snapshots: dict[str, "object"] = {}
+        # RR24-54: exact-reuse matches, keyed like the snapshots —
+        # the snapshot is built BEFORE reuse runs and must learn
+        # the match after the fact (or at build time when reuse
+        # ran first).
+        self._exact_reuse_matches: dict[str, "object"] = {}
         self._history_context_cache: dict[str, "object"] = {}
         self._future_obligations_cache: dict[str, "object"] = {}
         # Branch final-intent summary (#9 step 6): a compact structural summary
@@ -9116,6 +9121,23 @@ class Orchestrator:
                 decision="skip", reason=reason,
             )
             return None
+        # RR24-54: the snapshot froze BEFORE reuse ran — record
+        # the MATCH on it (and re-emit) so the audit ledger's
+        # exact_reuse_matched stops contradicting
+        # exact_reuse_attempted; a later build folds the match in.
+        _snap_key = getattr(unit, "unit_id", None) or id(unit)
+        self._exact_reuse_matches[_snap_key] = reuse
+        _snap = self._history_snapshots.get(_snap_key)
+        if _snap is not None:
+            from dataclasses import replace as _dc_replace
+            self._history_snapshots[_snap_key] = _dc_replace(
+                _snap, exact_reuse=reuse,
+                reuse_match_reason=reuse.source_summary)
+            self.journal.emit(
+                "history_decision_snapshot",
+                self._history_snapshots[_snap_key].to_journal_payload(),
+                step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id)
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:exact_reuse",
             unit_id=unit.unit_id,
@@ -12829,6 +12851,14 @@ class Orchestrator:
                 future_obligations=obls,
                 branch_intent_excerpt=intent,
             )
+            # RR24-54: reuse may have run before this first build —
+            # fold the recorded match in so the freeze is honest.
+            _match = self._exact_reuse_matches.get(key)
+            if _match is not None:
+                from dataclasses import replace as _dc_replace
+                snapshot = _dc_replace(
+                    snapshot, exact_reuse=_match,
+                    reuse_match_reason=_match.source_summary)
             # Journal the per-unit snapshot (the exit-criterion record).
             self.journal.emit(
                 "history_decision_snapshot", snapshot.to_journal_payload(),
@@ -12919,6 +12949,7 @@ class Orchestrator:
         current one), so we reset between steps.
         """
         self._history_snapshots.clear()
+        self._exact_reuse_matches.clear()
         self._history_context_cache.clear()
         self._future_obligations_cache.clear()
 
