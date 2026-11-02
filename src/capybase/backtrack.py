@@ -72,6 +72,13 @@ def eligible_suffix(plan, escalation_position: int, barriers=()
     NEAREST-FIRST (escalation-1, escalation-2, ...): consumers
     computing replay distance should use positions, not list
     order."""
+    # RR26-28: the position is an INDEX — a bool is an int in Python
+    # and True silently read as position 1
+    if (isinstance(escalation_position, bool)
+            or not isinstance(escalation_position, int)):
+        raise TypeError(
+            f"replay position must be an integer index, got "
+            f"{escalation_position!r}")
     if not 0 <= escalation_position < len(plan.commits):
         raise ValueError(
             f"replay position {escalation_position} outside the "
@@ -107,6 +114,15 @@ def select_origin(plan, records, escalation_position: int,
                   choice_points=(), barriers=()) -> OriginSelection:
     """Walk, filter, rank — and name the probe disposition."""
     pos = {c.sha: i for i, c in enumerate(plan.commits)}
+    # RR26-28: both iterables materialize ONCE — the barriers feed
+    # eligible_suffix AND the barrier_pos walk below (a generator
+    # exhausted by the first read left barrier_pos None and refusals
+    # misattributed "outside the eligible suffix" where the honest
+    # reason names the barrier); the choice_points feed alt_items AND
+    # the cost term of the ranking key (an exhausted stream read as
+    # cost 0 for EVERY candidate, nullifying the criterion).
+    barriers = tuple(barriers)
+    choice_points = tuple(choice_points)
     suffix, stopped_by = eligible_suffix(
         plan, escalation_position, barriers)
     eligible = set(suffix)
