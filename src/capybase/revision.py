@@ -125,9 +125,19 @@ def revise(graph: HypothesisGraph,
     res = RevisionResult(revised=revised)
     implicated = set(counterexample.implicated_identities)
 
+    # RR24-46: hypotheses SHARE claim verdict objects — the same
+    # identity revisited through a second hypothesis re-mutated the
+    # already-CONTRADICTED verdict (a false CONTRADICTED ->
+    # CONTRADICTED change record), double-queued the successor
+    # re-entry, and double-froze unimplicated claims. Each identity
+    # revises exactly once.
+    seen_identities: set[tuple] = set()
     for h in revised.hypotheses:
         for cv in h.claims:
             ident = cv.identity
+            if ident in seen_identities:
+                continue
+            seen_identities.add(ident)
             if ident not in implicated:
                 if cv.verdict == VERDICT_SUPPORTED:
                     res.frozen.append(ident)

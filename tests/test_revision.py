@@ -83,3 +83,55 @@ def test_rr21_30_leading_qualified_occurrences_name_the_bare_symbol():
     assert names("error about bar here", "bar") is True
     assert names("foobar gone", "foo") is False
     assert names("error in bar::Baz here", "bar") is False
+
+
+def test_rr24_46_shared_claims_revise_exactly_once():
+    """RR24-46 (fails pre-fix): hypotheses SHARE claim verdict
+    objects — the same identity revisited through a second
+    hypothesis re-mutated the already-CONTRADICTED verdict (a
+    false CONTRADICTED -> CONTRADICTED change record),
+    double-queued the successor re-entry, and double-froze
+    unimplicated claims."""
+    from capybase.decisions import ComponentClaim, SourceAnchor
+    from capybase.hypothesis import (ClaimVerdict, EvolutionHypothesis,
+                                     HypothesisGraph)
+    from capybase.revision import revise, Counterexample
+
+    sub = SourceAnchor("a.py", "s1", 1)
+    obj = SourceAnchor("b.py", "o1", 1)
+    cv = ClaimVerdict(ComponentClaim(sub, "renamed_to", obj), "SUPPORTED")
+    graph = HypothesisGraph([EvolutionHypothesis([cv]),
+                             EvolutionHypothesis([cv])])
+    cx = Counterexample(attempt_no=1, strategy_kind="rename",
+                        failure_signals=["error: cannot find o1"],
+                        implicated_identities=[cv.identity])
+    res = revise(graph, cx)
+    assert len(res.changes) == 1
+    assert res.changes[0]["before"] == "SUPPORTED"  # no false transition
+    assert len(res.successor_reentry) == 1
+
+    # the frozen leg: a shared UNIMPLICATED claim freezes once
+    cv2 = ClaimVerdict(
+        ComponentClaim(SourceAnchor("c.py", "s2", 1), "aliases",
+                       SourceAnchor("d.py", "o2", 1)), "SUPPORTED")
+    graph2 = HypothesisGraph([EvolutionHypothesis([cv2]),
+                              EvolutionHypothesis([cv2])])
+    cx2 = Counterexample(attempt_no=1, strategy_kind="rename",
+                         failure_signals=["x"],
+                         implicated_identities=["other"])
+    res2 = revise(graph2, cx2)
+    assert res2.frozen == [("c.py", "s2", "aliases", "d.py", "o2")]
+
+    # distinct implicated claims across hypotheses still each revise
+    c1 = ClaimVerdict(ComponentClaim(SourceAnchor("a.py", "s1", 1),
+                                     "renamed_to", obj), "SUPPORTED")
+    c2 = ClaimVerdict(ComponentClaim(SourceAnchor("e.py", "s3", 1),
+                                     "renamed_to", obj), "SUPPORTED")
+    graph3 = HypothesisGraph([EvolutionHypothesis([c1]),
+                              EvolutionHypothesis([c2])])
+    cx3 = Counterexample(attempt_no=1, strategy_kind="rename",
+                         failure_signals=["error: cannot find o1"],
+                         implicated_identities=[c1.identity, c2.identity])
+    res3 = revise(graph3, cx3)
+    assert len(res3.changes) == 2
+    assert len(res3.successor_reentry) == 2
