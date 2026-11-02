@@ -117,7 +117,15 @@ def classify_proposal(proposed: "str | None", *,
     """The proposal-level outcome vocabulary."""
     if proposed is None:
         return DECLINED
-    if _eq(proposed, base_text):
+    # RR25-03: a proposal that is BYTE-EXACT the accepted text is a
+    # solve even when _eq would also call it base-equal — the single-
+    # newline tolerance exists to forgive SPLICE-COORDINATE artifacts,
+    # not to erase a genuine one-newline resolution act (accepted
+    # "x\n" vs base "x"): the byte-exact-accept check gates the
+    # tolerance, which may then fire only on proposals the acceptance
+    # did NOT choose (the revert class below).
+    if proposed == base_text or (accepted_text != proposed
+                                 and _eq(proposed, base_text)):
         # NO_CHANGE outranks WOULD_HAVE_SOLVED: on a conflict the human
         # resolved by REVERTING to base (accepted == base), a proposal of
         # base matches the accepted text only because doing nothing

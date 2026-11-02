@@ -732,3 +732,76 @@ def test_rr19_20_session_cap_branch_orders_like_ranked_info():
     order = [r["mechanism"] for r in ranked_info]
     assert order == ["m_poor", "m_well"]
     assert [n["mechanism"] for n in not_shadowed] == order
+
+
+def test_rr25_03_newline_resolution_act_is_a_solve_not_no_change():
+    """RR25-03 leg 2: _eq strips ONE trailing newline, so a proposal
+    that was BYTE-EXACT the accepted resolution was base-equal first
+    whenever the resolution act WAS the newline (accepted "x\\n" vs
+    base "x") — the byte-perfect solve labeled no_change (and
+    shadow_rows stamped it normalized_newline). The byte-exact-accept
+    check now gates the tolerance. Both directions pinned: a
+    resolution that ADDS the newline and one that REMOVES it; the
+    revert class (accepted == base) still refuses credit — the
+    docstring's law survives, tolerance or not."""
+    from capybase.counterfactual import (
+        NO_CHANGE, WOULD_HAVE_SOLVED, classify_proposal)
+    # the victims: byte-exact the accepted text, one newline from base
+    assert classify_proposal(
+        "x\n", accepted_text="x\n", base_text="x") == WOULD_HAVE_SOLVED
+    assert classify_proposal(
+        "x", accepted_text="x", base_text="x\n") == WOULD_HAVE_SOLVED
+    # the revert law: accepted == base — a base proposal (exact or
+    # newline-tolerant) harvests nothing
+    assert classify_proposal(
+        "base", accepted_text="base", base_text="base") == NO_CHANGE
+    assert classify_proposal(
+        "base\n", accepted_text="base", base_text="base") == NO_CHANGE
+    # the tolerance still fires on proposals the acceptance REJECTED
+    assert classify_proposal(
+        "x", accepted_text="y", base_text="x\n") == NO_CHANGE
+
+
+def test_rr25_03_unit_texts_mirrors_the_runtime_union_extraction():
+    """RR25-03 leg 1 REJECTED (freeze): the report called the
+    (refined base, whole-block sides) triple a coordinate bug, but it
+    is the RUNTIME unions' own law mirrored — _try_docs_union feeds
+    propose_docs_union the _union_hunk_base (whose FIRST precedence is
+    diff3_refined["base"], the RR-N-36 hunk-scoped base) with the
+    whole-marker-block side texts; the shadow exists to answer what
+    the RUNTIME mechanism would have done, so it must see the runtime
+    triple. Disproof of the report's mislabel claim, end-to-end: a
+    refined changelog unit whose acceptance IS the union's output
+    classifies would_have_solved — while the blueprint's whole-FILE
+    base (unit.base.text) declines 'side removes existing entries',
+    the exact RR-N-36 disease the runtime base law exists to prevent;
+    feeding the shadow that triple would report DECLINED for units the
+    live mechanism solves. Pinning the mirror and both facts."""
+    import types
+    from capybase.counterfactual import unit_texts, shadow_rows
+    from capybase.docs_union import propose_docs_union
+    region = {"base": "v1\n----\n\n- fixed bug\n"}
+    unit = types.SimpleNamespace(
+        path="docs/CHANGELOG.rst",
+        base=types.SimpleNamespace(
+            text="proj readme intro\nv1\n----\n\n- fixed bug\ntrailer\n"),
+        current=types.SimpleNamespace(
+            text="v1\n----\n\n- fixed bug\n- cur adds one\n"),
+        replayed=types.SimpleNamespace(
+            text="v1\n----\n\n- fixed bug\n- rep adds two\n"),
+        structural_metadata={"diff3_refined": region})
+    base, cur, rep = unit_texts(unit)
+    # the mirror: refined base, whole-block sides (the runtime triple)
+    assert base == region["base"]
+    assert cur == unit.current.text and rep == unit.replayed.text
+    # end-to-end: the union over the runtime triple IS the acceptance
+    r = propose_docs_union(unit.path, base, cur, rep)
+    assert r.text == ("v1\n----\n\n- fixed bug\n- cur adds one\n"
+                      "- rep adds two\n")
+    rows = shadow_rows(unit, via="plain_llm", accepted_text=r.text,
+                       alternatives=["docs_union"])
+    assert rows[0]["proposal_outcome"] == "would_have_solved"
+    # the rejected blueprint: whole-file base declines (RR-N-36 disease)
+    r_bp = propose_docs_union(unit.path, unit.base.text, cur, rep)
+    assert r_bp.text is None
+    assert "side removes existing entries" in r_bp.reason
