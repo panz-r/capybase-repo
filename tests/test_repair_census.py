@@ -255,3 +255,69 @@ def test_rr16_62_generator_paths_do_not_census_to_zero(tmp_path):
     assert census([str(tmp_path)])["headline"]["events"] == 1
     assert census(str(tmp_path))["headline"]["events"] == 1
     assert census(tmp_path)["headline"]["events"] == 1
+
+
+def test_rr25_19_bounded_rate_and_tolerant_payloads(tmp_path):
+    """RR25-19 (probes verbatim: a journal with succeeded events
+    but only ONE round session read repair_success_rate 3.0
+    (rendered '300.0%') — succeeded_sessions never entered the
+    denominator; a succeeded event without 'rounds' recorded the
+    literal key 'None' in the histogram; render sorted rounds
+    lexicographically ('10' before '2'); and a payload with
+    roots='invalid' CRASHED the whole census with ValueError —
+    the module's own contract says 'a corrupt line skips'). The
+    denominator is the UNION of round and succeeded sessions, the
+    histogram falls back to '?', the sort is numeric-first, and
+    every payload cast is tolerant (_safe_int + shape guards)."""
+    import json
+
+    from capybase.repair_census import census, render
+
+    j = tmp_path / "journal.jsonl"
+    j.write_text("\n".join(json.dumps(e) for e in [
+        {"session_id": "s1", "event_type": "causal_repair_round",
+         "payload": {"origin": "deterministic"}},
+        {"session_id": "s1", "event_type": "causal_repair_succeeded",
+         "payload": {"rounds": 2}},
+        {"session_id": "s2", "event_type": "causal_repair_succeeded",
+         "payload": {"rounds": 10}},
+        {"session_id": "s3", "event_type": "causal_repair_succeeded",
+         "payload": {}},
+    ]) + "\n")
+    rep = census(j)
+    h = rep["headline"]
+    assert h["sessions_with_repairs"] == 3   # the union
+    assert h["repair_success_rate"] == 1.0   # bounded at last
+    hist = rep["funnel"]["outcomes"]["rounds_histogram"]
+    assert hist == {"2": 1, "10": 1, "?": 1}
+    line = next(ln for ln in render(rep).splitlines()
+                if "rounds at success" in ln)
+    # numeric ascending, the '?' bucket after the numbers
+    assert line.index("'2'") < line.index("'10'") < line.index("'?'")
+
+    # corrupt payloads skip, never crash the census
+    j2 = tmp_path / "j2.jsonl"
+    j2.write_text("\n".join([
+        json.dumps({"session_id": "s1",
+                    "event_type": "regressions_detected",
+                    "payload": {"roots": "invalid"}}),
+        json.dumps({"session_id": "s2",
+                    "event_type": "causal_repair_round",
+                    "payload": {"applications": 5}}),
+        json.dumps({"session_id": "s3",
+                    "event_type": "repair_authority",
+                    "payload": {"operations": ["x", 7]}}),
+        json.dumps({"session_id": "s4",
+                    "event_type": "registry_rule_stage",
+                    "payload": {"hypotheses": [1, 2]}}),
+        json.dumps({"session_id": "s5",
+                    "event_type": "root_lineage",
+                    "payload": {"eliminated": True}}),
+        "bare string",
+    ]) + "\n")
+    rep2 = census(j2)   # never raises
+    assert rep2["funnel"]["regressions_detected"]["roots"] == 0
+    assert rep2["funnel"]["rounds"]["applications"] == 0
+    assert rep2["funnel"]["authority_mechanisms"] == {}
+    assert rep2["funnel"]["registry"]["hypotheses"] == 0
+    assert rep2["funnel"]["lineage"]["eliminated"] == 0

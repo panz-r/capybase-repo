@@ -63,6 +63,20 @@ def _inc(table: dict, key, amount: int = 1) -> None:
     table[str(key)] = table.get(str(key), 0) + amount
 
 
+
+
+def _safe_int(val, default: int = 0) -> int:
+    """RR25-19: a corrupt payload field skips, never crashes —
+    the module's own tolerance contract ('a corrupt line
+    skips'). _safe_int(p.get(...)) raised ValueError/TypeError on
+    non-numeric garbage."""
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
 def census(paths: Iterable[Path | str]) -> dict:
     """The full repair census over the journals — the funnel, the
     mechanism histograms, the registry loop, and the headline
@@ -113,32 +127,39 @@ def census(paths: Iterable[Path | str]) -> dict:
         events += 1
         if session_id:
             sessions.add(session_id)
+        if not isinstance(p, dict):
+            continue
         if et == "regressions_detected":
             funnel["regressions_detected"]["events"] += 1
             funnel["regressions_detected"]["roots"] += \
-                int(p.get("roots") or 0)
+                _safe_int(p.get("roots"))
         elif et == "diagnostic_families":
             funnel["diagnostic_families"]["events"] += 1
             funnel["diagnostic_families"]["families"] += \
-                int(p.get("count") or 0)
+                _safe_int(p.get("count"))
         elif et == "repair_clusters":
             c = funnel["repair_clusters"]
             c["events"] += 1
-            c["roots"] += int(p.get("roots") or 0)
-            c["files"] += int(p.get("files") or 0)
-            c["edits"] += int(p.get("edits") or 0)
-            c["symbols"] += int(p.get("symbols") or 0)
+            c["roots"] += _safe_int(p.get("roots"))
+            c["files"] += _safe_int(p.get("files"))
+            c["edits"] += _safe_int(p.get("edits"))
+            c["symbols"] += _safe_int(p.get("symbols"))
             if p.get("coalesced"):
                 c["coalesced"] += 1
         elif et == "causal_repair_round":
             r = funnel["rounds"]
             r["events"] += 1
             _inc(r["by_origin"], p.get("origin") or "?")
-            r["applications"] += len(p.get("applications") or [])
+            _apps = p.get("applications")
+            r["applications"] += (
+                len(_apps) if isinstance(_apps, list) else 0)
             if session_id:
                 rounds_sessions.add(session_id)
         elif et == "repair_authority":
-            for op in p.get("operations") or []:
+            _ops = p.get("operations")
+            for op in (_ops if isinstance(_ops, list) else []):
+                if not isinstance(op, dict):
+                    continue
                 _inc(funnel["authority_mechanisms"],
                      op.get("mechanism") or "?")
                 # the registry repair rides the RULE's mechanism (the
@@ -173,7 +194,7 @@ def census(paths: Iterable[Path | str]) -> dict:
         elif et == "causal_repair_succeeded":
             funnel["outcomes"]["succeeded"] += 1
             _inc(funnel["outcomes"]["rounds_histogram"],
-                 p.get("rounds"))
+                 p.get("rounds") or "?")
             if session_id:
                 succeeded_sessions.add(session_id)
         elif et == "causal_repair_third_round":
@@ -181,16 +202,16 @@ def census(paths: Iterable[Path | str]) -> dict:
                 funnel["outcomes"]["third_round_granted"] += 1
         elif et == "root_lineage":
             ln = funnel["lineage"]
-            ln["eliminated"] += int(p.get("eliminated") or 0)
-            ln["unmasked"] += int(p.get("unmasked") or 0)
-            ln["persistent"] += int(p.get("persistent") or 0)
+            ln["eliminated"] += _safe_int(p.get("eliminated"))
+            ln["unmasked"] += _safe_int(p.get("unmasked"))
+            ln["persistent"] += _safe_int(p.get("persistent"))
             ln["unrelated_new"] += \
-                int(p.get("unrelated_introduced") or 0)
+                _safe_int(p.get("unrelated_introduced"))
         elif et == "obligations_accounting":
             funnel["obligations"]["preserved"] += \
-                int(p.get("preserved") or 0)
+                _safe_int(p.get("preserved"))
             funnel["obligations"]["regressed"] += \
-                int(p.get("regressed") or 0)
+                _safe_int(p.get("regressed"))
         elif et == "causal_repair_experience":
             funnel["experience"]["recorded"] += 1
         elif et == "causal_repair_experience_failed":
@@ -198,17 +219,17 @@ def census(paths: Iterable[Path | str]) -> dict:
         elif et == "repair_registry_load":
             reg = funnel["registry"]
             reg["loads"] += 1
-            reg["entries_last"] = int(p.get("entries") or 0)
+            reg["entries_last"] = _safe_int(p.get("entries"))
             if p.get("error"):
                 reg["load_errors"] += 1
         elif et == "registry_rule_stage":
             funnel["registry"]["stages"] += 1
             funnel["registry"]["hypotheses"] += \
-                int(p.get("hypotheses") or 0)
+                _safe_int(p.get("hypotheses"))
         elif et == "registry_rule_applied":
             reg = funnel["registry"]
             reg["applied"] += 1
-            reg["sites"] += int(p.get("sites") or 0)
+            reg["sites"] += _safe_int(p.get("sites"))
             _inc(reg["applied_by_mechanism"],
                  p.get("mechanism") or "?")
         elif et == "repair_rules_promoted":
@@ -217,11 +238,11 @@ def census(paths: Iterable[Path | str]) -> dict:
                 reg["promotion_errors"] += 1
                 continue
             reg["promotions"] += 1
-            reg["records_mined"] += int(p.get("records") or 0)
-            reg["candidates"] += int(p.get("candidates") or 0)
-            reg["promoted"] += int(p.get("promoted") or 0)
+            reg["records_mined"] += _safe_int(p.get("records"))
+            reg["candidates"] += _safe_int(p.get("candidates"))
+            reg["promoted"] += _safe_int(p.get("promoted"))
             reg["promotions_declined"] += \
-                int(p.get("declined") or 0)
+                _safe_int(p.get("declined"))
         elif et == "causal_repair_model_rung":
             _inc(funnel["model"]["rungs"],
                  f"{p.get('rung')}:{p.get('name') or '?'}")
@@ -231,11 +252,16 @@ def census(paths: Iterable[Path | str]) -> dict:
             funnel["model"]["fillins"] += 1
         elif et == "causal_repair_model_error":
             funnel["model"]["errors"] += 1
-            pc = int(p.get("prompt_chars") or 0)
+            pc = _safe_int(p.get("prompt_chars"))
             funnel["model"]["prompt_chars_max"] = max(
                 funnel["model"]["prompt_chars_max"], pc)
 
-    with_repairs = len(rounds_sessions)
+    # RR25-19: the denominator is every session with ANY repair
+    # event — a partial journal (or an authority repair) that
+    # emits succeeded without a recorded round made succeeded
+    # EXCEED the denominator and the rate read 300.0%
+    all_repair_sessions = rounds_sessions | succeeded_sessions
+    with_repairs = len(all_repair_sessions)
     succeeded = len(succeeded_sessions)
     reg = funnel["registry"]
     headline = {
@@ -332,7 +358,9 @@ def render(report: dict) -> str:
         _row("third round granted", o["third_round_granted"]),
         _row("rounds at success", dict(sorted(
             o["rounds_histogram"].items(),
-            key=lambda kv: str(kv[0])))),
+            key=lambda kv: (
+                (0, int(kv[0]), "") if str(kv[0]).isdigit()
+                else (1, 0, str(kv[0])))))),
         _row("lineage elim/unmask/persist/unrel",
              f"{f['lineage']['eliminated']}/"
              f"{f['lineage']['unmasked']}/"
