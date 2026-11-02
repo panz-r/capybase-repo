@@ -460,7 +460,18 @@ def rehearse_rebase(
             if report.steps:
                 report.steps[-1].escalated = True
                 report.steps[-1].detail = result.reason
-        report.head_after = git.head_oid()  # real repo HEAD — must be unchanged
+        # RR24-62: head_after is the SIMULATED evolution — the
+        # worktree's final HEAD — because summary()'s arrow
+        # (before -> after) and its no-change/would-advance verdict
+        # read exactly that; pinning it to the real repo's HEAD
+        # made both permanently degenerate (a1 -> a1, "no change"
+        # after five replayed commits). The real repo's immobility
+        # is the worktree teardown's guarantee (the finally below),
+        # not this field's job.
+        try:
+            report.head_after = orch.git.head_oid()
+        except Exception:  # noqa: BLE001 - advisory telemetry
+            report.head_after = git.head_oid()
         return report
     finally:
         # 7. ALWAYS discard: the throwaway branch and the in-run backups are

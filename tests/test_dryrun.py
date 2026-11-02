@@ -261,3 +261,29 @@ def test_rr18_58_step_zero_is_a_real_step(tmp_path):
     _summarize_journal(j, rep)
     assert [(s.step, s.files, s.accepted) for s in rep.steps] == [
         (0, ["a.py"], True), (1, ["b.py"], False)]
+
+
+def test_rr24_62_head_after_is_the_simulated_evolution(
+        py_repo_clean_rebase):
+    """RR24-62 (fails pre-fix): report.head_after was pinned to the
+    REAL repo's HEAD (== head_before by the teardown's guarantee),
+    so summary()'s evolution arrow rendered a tautology (a1 -> a1)
+    and the no-change/would-advance verdict could NEVER say
+    'would advance' — five replayed commits still read 'no
+    change'. head_after is the WORKTREE's final HEAD; the real
+    repo's immobility is the teardown's invariant (the pointers
+    test above), not this field's job."""
+    repo = py_repo_clean_rebase
+    main_before = _branch_oid(repo, "main")
+    head_before = _branch_oid(repo, "HEAD")
+    engine = ResolutionEngine(_config(repo).model,
+                              client=FailingClient())
+    report = rehearse_rebase(_config(repo), repo, "main",
+                             resolution_engine=engine)
+    assert report.would_succeed, report.summary()
+    assert report.head_before == head_before
+    # a multi-step clean replay ADVANCES the simulated head
+    assert report.head_after != report.head_before
+    assert "would advance" in report.summary()
+    # the real repo never moved (the invariant, unchanged)
+    assert _branch_oid(repo, "main") == main_before
