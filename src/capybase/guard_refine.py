@@ -150,7 +150,13 @@ def refine_guard(rule: CandidateRule,
             "refinement")
     callee = _callee(rule.pattern_old)
     entities = set(counterexample.involved_entities)
-    if callee and entities and callee not in entities:
+    # RR24-69: the linkage demands POSITIVE entity proof — an
+    # ANONYMOUS witness (involved_entities == ()) slipped the
+    # falsy guard and was stamped onto the rule's callee
+    # (entity laundering of exactly the kind the discipline
+    # exists to prevent: a generic timeout counterexample
+    # constraining a specific API's rule).
+    if callee and (not entities or callee not in entities):
         raise ValueError(
             f"the counterexample "
             f"{counterexample.counterexample_id} does not "

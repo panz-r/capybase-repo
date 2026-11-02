@@ -232,3 +232,27 @@ def test_rr17_35_generic_calls_extract_the_callee():
     ok = refine_guard(rule, _cx("cx-gen", ("convert",)),
                       condition="when generic")
     assert ok is rule or ok.guard
+
+
+def test_rr24_69_anonymous_witnesses_never_refine_a_rule():
+    """RR24-69 (fails pre-fix): the linkage guard read
+    `callee and entities and callee not in entities` — an
+    ANONYMOUS witness (involved_entities == (), the generic-probe
+    shape differ.py emits for an empty focus) made `entities`
+    falsy, the whole condition False, and the unrelated witness
+    was stamped onto the rule's callee (entity laundering of
+    exactly the kind design §19 exists to prevent). Positive
+    entity proof is required."""
+    rule = _rule()
+    # the anonymous witness: no entities at all
+    with pytest.raises(ValueError, match="does not"):
+        refine_guard(rule, _cx("ce_anon", ()),
+                     condition="default=False")
+    # an explicitly-unrelated witness (the old guard's law)
+    with pytest.raises(ValueError, match="does not"):
+        refine_guard(rule, _cx("ce_other", ("serialize",)),
+                     condition="default=False")
+    # the LINKED witness still refines
+    refined = refine_guard(
+        rule, _cx("ce_ok", ("parse",)), condition="default=False")
+    assert refined.guard[-1]["entity"] == "parse"
