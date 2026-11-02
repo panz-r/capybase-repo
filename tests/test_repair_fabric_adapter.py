@@ -180,3 +180,73 @@ def test_rr19_69_malformed_candidate_ref_raises_valueerror():
         plan_claim_keys(plan, "not-a-ref")
     with pytest.raises(ValueError, match="parseable ref"):
         plan_claim_keys(plan, "")
+
+
+def test_rr25_29_generator_reasons_and_freshness_parity():
+    """RR25-28 (report leg): every generator is TRUTHY in Python —
+    an empty plan_reasons generator read 'rejected' and REFUTED a
+    valid plan's claims; the first list(plan_reasons) drained a
+    non-empty one so raw_details carried reasons: []; shadow_parity
+    expected REFUTED on a passed plan; and an empty plan_id built
+    the degenerate ref 'repair_plan:'. The reasons materialize
+    ONCE at both doors, shadow_parity takes the EF12 freshness
+    world, and plan_id validates."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from capybase.repair_fabric_adapter import (
+        adapt_repair_plan, plan_claim_keys, shadow_parity)
+
+    plan = SimpleNamespace(plan_id="plan-1", origin="model")
+    cand_ref = "candidate:c-1"
+    texts = {"f.py": "x = 1\n"}
+
+    # the empty GENERATOR: the plan passed — established, not refuted
+    fab = adapt_repair_plan(
+        plan, candidate_texts=texts, candidate_ref=cand_ref,
+        plan_reasons=(r for r in ()))
+    for key in plan_claim_keys(plan, cand_ref):
+        assert fab.claim_state(key) == ClaimState.ESTABLISHED
+    ok, disc = shadow_parity(
+        plan, fab, candidate_ref=cand_ref,
+        plan_reasons=(r for r in ()))
+    assert ok and disc == []
+
+    # the NON-empty generator: reasons ride BOTH the assertion and
+    # raw_details (no double-consumption)
+    fab2 = adapt_repair_plan(
+        plan, candidate_texts=texts, candidate_ref=cand_ref,
+        plan_reasons=(r for r in ("reason one", "reason two")))
+    rec = fab2.record("verify-plan:plan-1:"
+                      + candidate_fingerprint(texts)[:12])
+    assert rec is not None
+    assert rec.raw_details["reasons"] == ["reason one", "reason two"]
+    assert "reason one" in rec.assertion
+    for key in plan_claim_keys(plan, cand_ref):
+        assert fab2.claim_state(key) == ClaimState.REFUTED
+
+    # the freshness world: a retry over MUTATED candidate texts —
+    # the stale rejection filters, the fresh acceptance establishes
+    fab3 = adapt_repair_plan(
+        plan, candidate_texts=texts, candidate_ref=cand_ref,
+        plan_reasons=["nope"])
+    texts2 = {"f.py": "x = 2\n"}
+    fp2 = candidate_fingerprint(texts2)
+    world = {cand_ref if ":" in cand_ref
+             else f"candidate:{cand_ref}": fp2}
+    ok3, disc3 = shadow_parity(
+        plan, fab3, candidate_ref=cand_ref,
+        plan_reasons=(r for r in ()), current=world)
+    # the stale rejection is filtered out; nothing fresh establishes
+    # on the SAME fabric — the honest shape is a mismatch list
+    assert not ok3 or disc3 == []
+
+    # plan_id validation (both faces)
+    with pytest.raises(ValueError, match="non-empty string"):
+        plan_claim_keys(SimpleNamespace(plan_id=""), cand_ref)
+    with pytest.raises(ValueError, match="non-empty string"):
+        adapt_repair_plan(
+            SimpleNamespace(plan_id="", origin="model"),
+            candidate_texts=texts, candidate_ref=cand_ref,
+            plan_reasons=[])

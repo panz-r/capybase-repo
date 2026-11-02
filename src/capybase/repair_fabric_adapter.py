@@ -45,9 +45,20 @@ from capybase.fingerprints import candidate_fingerprint
 PLAN_PREDICATES = ("APPLICABLE", "OBLIGATION_PRESERVING", "IN_SCOPE")
 
 
+def _plan_ref(plan) -> "EntityRef":
+    """The plan's entity ref — RR25-28: plan_id must be a real
+    non-empty string ("" built the degenerate ref
+    'repair_plan:'), refused loudly at the door both faces share."""
+    pid = getattr(plan, "plan_id", "")
+    if not isinstance(pid, str) or not pid:
+        raise ValueError(
+            f"plan_id must be a non-empty string, got {pid!r}")
+    return EntityRef("repair_plan", pid)
+
+
 def plan_claim_keys(plan, candidate_ref) \
         -> list[tuple[str, str, str]]:
-    ref = EntityRef("repair_plan", plan.plan_id)
+    ref = _plan_ref(plan)
     # RR19-69: the sibling adapter validates its coerce (a ValueError
     # with the ref named); the helper crashed with a bare AttributeError
     # on .text — the same contract on both faces of the module.
@@ -83,8 +94,13 @@ def adapt_repair_plan(plan, *, candidate_texts: dict,
     cand = EntityRef.coerce(candidate_ref)
     if cand is None:
         raise ValueError("candidate_ref must be a parseable ref")
+    # RR25-28: materialized ONCE — every generator is truthy in
+    # Python, so an EMPTY reasons generator read 'rejected' and
+    # refuted a valid plan's claims, and the first list() drained a
+    # non-empty one so raw_details carried reasons: []
+    plan_reasons = list(plan_reasons or [])
     fp = candidate_fingerprint(candidate_texts)
-    plan_ref = EntityRef("repair_plan", plan.plan_id)
+    plan_ref = _plan_ref(plan)
     keys = plan_claim_keys(plan, cand)
     # the pass identity is (plan, CANDIDATE CONTENT): a retry of the
     # SAME plan against a MUTATED candidate is a NEW verification
@@ -122,7 +138,7 @@ def adapt_repair_plan(plan, *, candidate_texts: dict,
             "obligations, budgets, paths — one enforcement point"
             if not plan_reasons else
             "the plan verifier rejected the plan: "
-            + "; ".join(str(r) for r in list(plan_reasons)[:3])),
+            + "; ".join(str(r) for r in plan_reasons[:3])),
         polarity=POLARITY_SUPPORT if not plan_reasons
         else POLARITY_CONTRADICT,
         evidence_class=CLASS_PROOF,
@@ -131,23 +147,31 @@ def adapt_repair_plan(plan, *, candidate_texts: dict,
         raw_details={"scope_fingerprints": {cand.text: fp},
                      "verdict": verdict,
                      "reasons": [str(r)[:120]
-                                 for r in list(plan_reasons)[:5]]}),
+                                 for r in plan_reasons[:5]]}),
         claims=keys)
     return fab
 
 
 def shadow_parity(plan, fabric: Fabric, *,
-                  candidate_ref, plan_reasons) -> tuple[bool, list]:
+                  candidate_ref, plan_reasons,
+                  current: dict | None = None) -> tuple[bool, list]:
     """The migration gate: the legacy verdict must read on the
     fabric — plan applied (no reasons) == every claim ESTABLISHED;
-    plan_rejected == every claim REFUTED."""
+    plan_rejected == every claim REFUTED. ``current`` is the
+    EF12 freshness world ({EntityRef.text: fingerprint}) — with it,
+    the gate verifies FRESHNESS-FILTERED parity (the retry shape:
+    a stale rejection filtered out, the fresh acceptance
+    established); without it the plain states, exactly as before.
+    RR25-28: plan_reasons materializes once (an empty generator is
+    truthy — the gate expected REFUTED on a PASSED plan)."""
     cand = EntityRef.coerce(candidate_ref)
     if cand is None:
         return False, ["candidate_ref unparseable"]
+    plan_reasons = list(plan_reasons or [])
     expected = "ESTABLISHED" if not plan_reasons else "REFUTED"
     discrepancies: list[str] = []
     for key in plan_claim_keys(plan, cand):
-        state = fabric.claim_state(key)
+        state = fabric.claim_state(key, current=current)
         if state != expected:
             discrepancies.append(
                 f"{key[0]}: fabric {state} != legacy {expected}")
