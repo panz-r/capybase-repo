@@ -285,3 +285,62 @@ def test_rr21_50_scaffold_uses_the_canonical_marker_spans():
         ["pre", "post"]
     assert conflict_scaffold_lines("Title\n=====\nbody\n") == \
         ["Title", "=====", "body"]
+
+
+def test_rr26_19_substantive_base_appends_are_modifications_and_nan_blinds_no_more():
+    """RR26-19 (fails pre-fix on both legs): (A) classify_side returned
+    "added" for ANY deleted==0/added>0 shape — a 1-line append onto a
+    100-line base read as a pure addition, direction said both_add
+    ("no shared base in this block") while the block WAS 100 lines of
+    shared base, and the resolver routed a two-sided append on
+    substantive code to the INSERTION UNION rule. The blueprint's hard
+    nb_base==0 rule was CALIBRATED: it would have demoted the house's
+    own sbcr canonical (a 1-line import base, both sides appending one
+    import) to both_modify and rerouted it away from the union rule —
+    "added" now requires a NEAR-EMPTY base (≤2 nonblank lines, the
+    docstring's own "empty/near-empty"); anything more keeps its base
+    identity and an append is a modification. (B) a NaN/inf
+    min_coverage failed every cov >= threshold comparison in IEEE-754
+    — detect_resurrection returned [] and resurrection went BLIND with
+    no error named; a non-finite threshold now reads as "no configured
+    opinion" (the documented 0.85 default carries) and finite values
+    clamp to the ratio's domain."""
+    from capybase.merge_intent import detect_resurrection
+
+    # Leg A: the report's victim — a 100-line base appended on both
+    # sides is a BOTH_MODIFY (pre-fix: both_add, "no shared base")
+    base = "\n".join(f"line_{i}" for i in range(100))
+    d = direction(base, base + "\nline_new_1", base + "\nline_new_2")
+    assert d.kind == "both_modify"
+    assert classify_side(base, base + "\nline_new_1") == "modified"
+
+    # the near-empty boundary: ≤2 nonblank base lines stay additions
+    # (the sbcr canonical's shape), 3+ become modifications
+    assert classify_side("import os\n", "import os\nimport sys\n") \
+        == "added"
+    assert classify_side("a\nb", "a\nb\nc") == "added"
+    assert classify_side("a\nb\nc", "a\nb\nc\nd") == "modified"
+    # empty-base additions unchanged (control)
+    assert classify_side("", "def new():\n    pass\n") == "added"
+    # the house canonical still routes both_add
+    assert direction("import os\n", "import os\nimport sys\n",
+                     "import os\nimport json\n").kind == "both_add"
+
+    # Leg B: a NaN threshold no longer blinds the detector (pre-fix:
+    # [] on a full resurrection), inf reads the same "no configured
+    # opinion" (the default carries), and out-of-domain finite values
+    # clamp to [0, 1] — pinned on a PARTIAL resurrection (cov 0.75):
+    # 2.5 clamps to 1.0 and fires nothing, -1.0 clamps to 0.0 and
+    # finds, 0.5 (in-domain) finds
+    text = "a\nb\nc\nd"
+    assert len(detect_resurrection(text, "", text,
+                                   min_coverage=float("nan"))) == 1
+    assert len(detect_resurrection(text, "", text,
+                                   min_coverage=float("inf"))) == 1
+    partial = "a\nb\nc\nother"
+    assert len(detect_resurrection(text, "", partial,
+                                   min_coverage=2.5)) == 0
+    assert len(detect_resurrection(text, "", partial,
+                                   min_coverage=0.5)) == 1
+    assert len(detect_resurrection(text, "", partial,
+                                   min_coverage=-1.0)) == 1

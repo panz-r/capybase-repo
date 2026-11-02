@@ -30,6 +30,7 @@ uses histogram diff (:mod:`capybase.diff`, no new dependencies), the same approa
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -155,9 +156,17 @@ def classify_side(base: str, side: str) -> SideKind:
             deleted += i2 - i1
             added += j2 - j1
 
-    # Pure addition: base was empty/tiny and side grew; no meaningful deletion.
+    # Addition on a near-empty base (the docstring's "empty/near-empty"):
+    # a couple of nonblank lines at most — stray residue, not block
+    # identity. RR26-18 calibrated: the OLD unconditional "added" called
+    # a 1-line append onto a 100-line base an ADDITION, so direction
+    # said both_add ("no shared base in this block") and the resolver
+    # routed a two-sided append on substantive code to the INSERTION
+    # UNION rule — the house's own sbcr canonical (a 1-line import base,
+    # both sides appending one import) stays an addition; a real base
+    # keeps its identity and the append is a modification.
     if deleted == 0 and added > 0:
-        return "added"
+        return "added" if nb_base <= 2 else "modified"
     # Pure deletion: nothing new added; only base content removed.
     if added == 0 and deleted > 0:
         return "deleted"
@@ -303,13 +312,22 @@ def detect_resurrection(
     when ``ours`` deleted nothing or none of the deletions came back — i.e. the
     common, safe case. Pure function; no git, no I/O.
     """
+    # RR26-19: a non-finite threshold (NaN from telemetry math, inf from
+    # a miscomputed config) fails EVERY `cov >= threshold` comparison in
+    # IEEE-754 — the detector returned [] and resurrection went blind
+    # with no error named. A non-finite value reads as "no configured
+    # opinion": the documented default carries; finite values clamp to
+    # the ratio's domain.
+    cov_threshold = (min_coverage if math.isfinite(min_coverage)
+                     else 0.85)
+    cov_threshold = max(0.0, min(1.0, cov_threshold))
     result_lines = result.splitlines()
     findings: list[ResurrectedBlock] = []
     for start, end, lines in _removed_regions(base, ours):
         if _nonblank(lines) < min_block_lines:
             continue
         cov = _coverage_against(lines, result_lines)
-        if cov >= min_coverage:
+        if cov >= cov_threshold:
             findings.append(
                 ResurrectedBlock(
                     text="\n".join(lines),
