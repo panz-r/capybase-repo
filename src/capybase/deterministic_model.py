@@ -87,6 +87,14 @@ class EditTransaction:
         overlap, source-hash mismatch) — the caller catches and returns
         the original text unchanged (transactional semantics).
         """
+        # RR26-24: a None source hash-equals the EMPTY text
+        # (text_hash(None) == text_hash("")), so an empty-source
+        # transaction passed the hash check and crashed at len(source).
+        # The type door runs FIRST — before the rule-6 no-op check,
+        # which would otherwise return the None unedited.
+        if not isinstance(source, str):
+            raise ValueError(
+                f"source must be a str, got {type(source).__name__}")
         if self.output_hash is not None \
                 and text_hash(source) == self.output_hash:
             # Rule 6: the ALREADY-EDITED text is a no-op, not a
@@ -106,7 +114,19 @@ class EditTransaction:
                     f"edit span out of bounds: [{e.span.start}, {e.span.end}) "
                     f"on text of length {len(source)}")
         # Check for overlaps.
-        sorted_edits = sorted(self.edits, key=lambda e: -e.span.start)
+        # RR26-24: TOTAL order — same-start spans sort by end too, and
+        # the stable sort's submission order no longer decides which
+        # edit plays `earlier`. The old start-only key let (B then A)
+        # through at the same offset: an insertion [k,k) submitted
+        # after a replacement [k,e) sorted as the SMALLER end first,
+        # read as earlier, and its k > k end-check passed — both edits
+        # applied, the insertion splicing INSIDE the replaced region,
+        # while the reverse submission order refused. Same-start spans
+        # now always contend (condition 1 catches end>k; the new
+        # different-end clause catches the zero-length-at-k earlier;
+        # RR20-25 catches the coincident insertion pair).
+        sorted_edits = sorted(
+            self.edits, key=lambda e: (-e.span.start, -e.span.end))
         for i in range(len(sorted_edits) - 1):
             # RR20-25: the strict < let two COINCIDENT zero-length
             # insertions ([k,k) + [k,k)) through — k < k is False —
@@ -116,6 +136,8 @@ class EditTransaction:
             # identically zero-length (the ambiguous insertion pair).
             earlier, later = sorted_edits[i + 1], sorted_edits[i]
             if (earlier.span.end > later.span.start
+                    or (earlier.span.start == later.span.start
+                        and earlier.span.end != later.span.end)
                     or (earlier.span.start == later.span.start
                         and earlier.span.end == later.span.end
                         and earlier.span.start == earlier.span.end)):
