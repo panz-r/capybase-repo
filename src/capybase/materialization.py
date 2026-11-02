@@ -226,6 +226,17 @@ def verify_anchor(source_repo, merge_sha: str,
             "the anchor is not a merge commit with both parents — "
             "no two-sided ancestry to materialize")
         return check
+    # RR25-14: an octopus merge (>2 parents) resolves ^1 and ^2
+    # fine — but the case's triple is a TWO-parent merge's
+    # semantics; a 3-way merge-base over extra parents is not the
+    # case's conflict
+    p3 = _git(source_repo, "rev-parse", "--verify",
+              f"{merge}^3^{{commit}}")
+    if p3.returncode == 0:
+        check.reason = (
+            "the anchor is an octopus merge (more than two "
+            "parents) — only two-parent merges materialize")
+        return check
     parents = (p1.stdout.strip(), p2.stdout.strip())
     # THE DATA-DRIVEN SIDE ASSIGNMENT (by the case texts, as bytes)
     cur_b = _case_bytes(current_text)
@@ -325,8 +336,19 @@ def materialize_series_context(source_repo, merge_sha: str,
     # builder starts clean (SA18's destructive-materialize law; the
     # S30-79 live probe caught the pollution: a post-build refusal
     # left a topic-initialized mid-rebase repo that broke the
-    # flattened fallback's `checkout main`).
-    if os.path.exists(target_repo) and os.listdir(target_repo):
+    # flattened fallback's `checkout main`). RR25-14: "exactly as
+    # found" includes the target DIRECTORY itself — callers
+    # routinely pre-create it (TemporaryDirectory, tmp_path), and
+    # the cleanup used to rmtree it out from under them; a FILE at
+    # the target path is a refusal (listdir used to crash on it).
+    preexisted_dir = os.path.isdir(target_repo)
+    if os.path.exists(target_repo) and not preexisted_dir:
+        return MaterializationResult(
+            mode=LEGACY_FLATTENED,
+            reason=("the target exists and is not a directory — "
+                    "refusing to build over a file"),
+            anchor=check)
+    if preexisted_dir and os.listdir(target_repo):
         return MaterializationResult(
             mode=LEGACY_FLATTENED,
             reason=("the target directory is not empty — refusing "
@@ -335,7 +357,21 @@ def materialize_series_context(source_repo, merge_sha: str,
     result = None
     try:
         os.makedirs(target_repo, exist_ok=True)
-        _git(target_repo, "init", "-q", "-b", "topic")
+        # RR25-14: the target repo speaks the SOURCE's object
+        # format (lookahead._Scratch's law) — a hardcoded SHA-1
+        # init against a SHA-256 source made every update-ref fail
+        # SILENTLY (64-char OIDs into a 40-char repo) and the
+        # rebase then declined with a misleading reason
+        fmt = _git(source_repo, "rev-parse",
+                   "--show-object-format").stdout.strip()
+        init_cmd = ["init", "-q", "-b", "topic"]
+        if fmt == "sha256":
+            init_cmd.insert(1, "--object-format=sha256")
+        r_init = _git(target_repo, *init_cmd)
+        if r_init.returncode != 0:
+            raise RuntimeError(
+                f"git init failed in the target: "
+                f"{r_init.stderr.strip()[:120]}")
         objects = _git(source_repo, "rev-parse", "--git-path",
                        "objects").stdout.strip()
         info = os.path.join(str(target_repo), ".git", "objects",
@@ -345,12 +381,23 @@ def materialize_series_context(source_repo, merge_sha: str,
             os.path.join(str(source_repo), objects))
         with open(os.path.join(info, "alternates"), "w") as fh:
             fh.write(src_objects + "\n")
-        # local refs naming the REAL commits (objects borrowed)
+        # local refs naming the REAL commits (objects borrowed);
+        # RR25-14: the exit codes CHECKED — a failed update-ref or
+        # checkout is infrastructure failure, named loudly, never
+        # a silently-wrong fallback reason further downstream
         for ref, sha in (("refs/heads/upstream",
                           check.upstream_sha),
                          ("refs/heads/topic", check.topic_sha)):
-            _git(target_repo, "update-ref", ref, sha)
-        _git(target_repo, "checkout", "-q", "topic")
+            r_ref = _git(target_repo, "update-ref", ref, sha)
+            if r_ref.returncode != 0:
+                raise RuntimeError(
+                    f"update-ref {ref} failed: "
+                    f"{r_ref.stderr.strip()[:120]}")
+        r_co = _git(target_repo, "checkout", "-q", "topic")
+        if r_co.returncode != 0:
+            raise RuntimeError(
+                f"checkout topic failed: "
+                f"{r_co.stderr.strip()[:120]}")
         r = _git(target_repo, "rebase", "upstream")
         if r.returncode == 0:
             result = MaterializationResult(
@@ -423,7 +470,24 @@ def materialize_series_context(source_repo, merge_sha: str,
             series_length=check.topic_series_length)
         return result
     finally:
-        # leave-no-trace on every non-success path (and on a crash)
+        # leave-no-trace on every non-success path (and on a crash).
+        # RR25-14: a PRE-EXISTING target directory is the caller's
+        # — clear what we built inside it and hand it back EMPTY,
+        # exactly as found; only a directory WE created is removed
         if ((result is None or result.mode != SERIES_CONTEXT)
                 and os.path.exists(target_repo)):
-            shutil.rmtree(target_repo, ignore_errors=True)
+            if preexisted_dir:
+                for child in os.listdir(target_repo):
+                    child_path = os.path.join(str(target_repo),
+                                              child)
+                    if os.path.isdir(child_path) \
+                            and not os.path.islink(child_path):
+                        shutil.rmtree(child_path,
+                                      ignore_errors=True)
+                    else:
+                        try:
+                            os.unlink(child_path)
+                        except OSError:
+                            pass
+            else:
+                shutil.rmtree(target_repo, ignore_errors=True)

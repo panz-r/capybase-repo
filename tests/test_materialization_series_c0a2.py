@@ -11,6 +11,7 @@ REASONED at every gate, never silent."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -599,3 +600,140 @@ def test_rr17_38_quoted_and_non_ascii_paths_still_materialize(tmp_path):
         # matched, so the materializer read the conflict as absent
         assert result.mode == SERIES_CONTEXT, \
             (conflict_path, result.reason)
+
+
+def test_rr25_14_sha256_preserves_target_and_octopus(tmp_path):
+    """RR25-14 (probe verbatim: a SHA-256 source materialized as
+    LEGACY_FLATTENED with the MISLEADING 'the rebase failed
+    without a conflict state' — the hardcoded SHA-1 init made
+    every update-ref fail SILENTLY (64-char OIDs into a 40-char
+    repo, exit codes unchecked) — and the finally block RMTREED
+    the caller's pre-existing EMPTY target directory (tgt.exists
+    False); a FILE at the target crashed NotADirectoryError).
+    The target repo now speaks the source's object format
+    (lookahead._Scratch's law), the plumbing exit codes are
+    checked loudly, a pre-existing target directory is handed
+    back EMPTY exactly as found, and an octopus anchor is
+    refused by name."""
+    src = Path(tempfile.mkdtemp(prefix="rr25-14-",
+                                dir=str(tmp_path)))
+    _git(src, "init", "-q", "--object-format=sha256", "-b", "main")
+
+    def commit(msg, text):
+        (src / "f.py").write_text(text)
+        _git(src, "add", "-A")
+        _git(src, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("base", "base\n")
+    _git(src, "checkout", "-q", "-b", "topic")
+    commit("topic", "topic\n")
+    _git(src, "checkout", "-q", "main")
+    commit("upstream", "upstream\n")
+    _git(src, "-c", "user.email=t@t", "-c", "user.name=t",
+         "merge", "--no-commit", "-s", "ours", "topic")
+    (src / "f.py").write_text("resolved\n")
+    _git(src, "add", "-A")
+    _git(src, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge")
+    merge_sha = _git(src, "rev-parse", "HEAD").stdout.strip()
+
+    # SHA-256 materializes through the real ancestry now
+    tgt = tmp_path / "target_preexisting_empty"
+    tgt.mkdir()
+    res = materialize_series_context(
+        src, merge_sha, tgt, conflict_path="f.py",
+        current_text="upstream\n", replayed_text="topic\n")
+    assert res.mode == SERIES_CONTEXT, res.reason
+
+    # a DECLINE on a pre-existing empty target hands the
+    # directory back EMPTY (exactly as found), not deleted
+    tgt2 = tmp_path / "target_decline"
+    tgt2.mkdir()
+    src2 = Path(tempfile.mkdtemp(prefix="rr25-14b-",
+                                 dir=str(tmp_path)))
+    _git(src2, "init", "-q", "-b", "main")
+    (src2 / "f.py").write_text("base\n")
+    _git(src2, "add", "-A")
+    _git(src2, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "base")
+    _git(src2, "checkout", "-q", "-b", "topic")
+    (src2 / "g.py").write_text("new\n")     # no conflict at f.py
+    _git(src2, "add", "-A")
+    _git(src2, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "topic")
+    _git(src2, "checkout", "-q", "main")
+    _git(src2, "-c", "user.email=t@t", "-c", "user.name=t",
+         "merge", "--no-edit", "topic")
+    merge2 = _git(src2, "rev-parse", "HEAD").stdout.strip()
+    res2 = materialize_series_context(
+        src2, merge2, tgt2, conflict_path="f.py",
+        current_text="base\n", replayed_text="base\n")
+    # the merge has no anchored-path difference... build one that
+    # DOES anchor but rebases clean (topic touched another file)
+    _git(src2, "checkout", "-q", "-b", "topic2", "topic~1")
+    (src2 / "h.py").write_text("h\n")
+    _git(src2, "add", "-A")
+    _git(src2, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "topic2")
+    _git(src2, "checkout", "-q", "main")
+    (src2 / "f.py").write_text("mainv\n")
+    _git(src2, "add", "-A")
+    _git(src2, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "upstream2")
+    _git(src2, "-c", "user.email=t@t", "-c", "user.name=t",
+         "merge", "--no-edit", "topic2")
+    merge3 = _git(src2, "rev-parse", "HEAD").stdout.strip()
+    res3 = materialize_series_context(
+        src2, merge3, tgt2, conflict_path="f.py",
+        current_text="mainv\n", replayed_text="base\n")
+    assert res3.mode == LEGACY_FLATTENED
+    assert "did not conflict" in res3.reason
+    assert tgt2.exists() and os.listdir(tgt2) == []
+
+    # a FILE at the target path is a reasoned refusal, not a crash
+    f = tmp_path / "target_file"
+    f.write_text("x")
+    res4 = materialize_series_context(
+        src, merge_sha, f, conflict_path="f.py",
+        current_text="upstream\n", replayed_text="topic\n")
+    assert res4.mode == LEGACY_FLATTENED
+    assert "not a directory" in res4.reason
+
+    # an octopus anchor is refused by name
+    src3 = Path(tempfile.mkdtemp(prefix="rr25-14c-",
+                                 dir=str(tmp_path)))
+    _git(src3, "init", "-q", "-b", "main")
+    (src3 / "f.py").write_text("base\n")
+    _git(src3, "add", "-A")
+    _git(src3, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "base")
+    _git(src3, "checkout", "-q", "-b", "b1")
+    (src3 / "f.py").write_text("one\n")
+    _git(src3, "add", "-A")
+    _git(src3, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "b1")
+    _git(src3, "checkout", "-q", "main")
+    # main must not be an ancestor of b1, or the octopus
+    # fast-forwards through it and collapses to two parents
+    (src3 / "h.py").write_text("m\n")
+    _git(src3, "add", "-A")
+    _git(src3, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "main2")
+    # b2 branches from BASE — a parent main2 already contains
+    # would be redundant and the octopus would collapse to two
+    _git(src3, "checkout", "-q", "-b", "b2", "main~1")
+    (src3 / "g.py").write_text("two\n")
+    _git(src3, "add", "-A")
+    _git(src3, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "b2")
+    _git(src3, "checkout", "-q", "main")
+    oct = _git(src3, "-c", "user.email=t@t",
+               "-c", "user.name=t", "merge", "--no-edit",
+               "b1", "b2", check=False)
+    oct_sha = _git(src3, "rev-parse", "HEAD").stdout.strip()
+    assert oct.returncode == 0    # a real octopus merge
+    check = verify_anchor(
+        src3, oct_sha, case_path="f.py",
+        current_text="one\n", replayed_text="two\n")
+    assert not check.usable
+    assert "octopus" in check.reason
