@@ -126,6 +126,7 @@ def forecast_future_conflicts(dmap=None, lookahead=None,
                 or dmap.accumulation == _EXTRACTION_UNKNOWN):
             return FutureConflictForecast(
                 label=UNKNOWN, basis="LOOKAHEAD",
+                horizon=f"{len(labels)} commit(s), M13-5 bound",
                 unknown_reasons=[
                     "extraction gaps behind the lookahead horizon"])
         # ...and a demonstrable touch from BEYOND the horizon is not
@@ -144,6 +145,7 @@ def forecast_future_conflicts(dmap=None, lookahead=None,
                 return FutureConflictForecast(
                     label=MEDIUM, basis="LOOKAHEAD",
                     sensitive_regions=len(beyond),
+                    horizon=f"{len(labels)} commit(s), M13-5 bound",
                     unknown_reasons=[
                         # RR17-33: the test is existential (ANY touch
                         # beyond the horizon) — a region touched both

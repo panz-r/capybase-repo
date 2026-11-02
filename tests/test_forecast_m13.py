@@ -263,3 +263,45 @@ def test_rr17_33_a_region_touched_within_and_beyond_reads_at_or_beyond(tmp_path)
     assert f.label == MEDIUM
     assert any("at or beyond" in r for r in f.unknown_reasons)
     assert not any("only beyond" in r for r in f.unknown_reasons)
+
+
+def test_rr24_18_every_lookahead_verdict_carries_its_horizon(tmp_path):
+    """RR24-18 (fails pre-fix): the MEDIUM beyond-horizon leg (and
+    its twin, the UNKNOWN extraction-gap leg the report missed)
+    returned basis='LOOKAHEAD' with horizon defaulting to '' — only
+    the LOW leg recorded the bound, so any non-LOW lookahead verdict
+    read as uncalibrated to horizon-inspecting consumers (scheduler
+    advisories, telemetry). Every LOOKAHEAD verdict now carries the
+    same 'N commit(s), M13-5 bound' string."""
+    repo, base, shas = _repo_with(tmp_path, "rr24-18-", [
+        ("C1 add foo", {"a.py": "def foo():\n    return 1\n"}),
+        ("C2 unrelated", {"b.txt": "hello\n"}),
+    ])
+    plan = build_series_plan(repo, base, "HEAD")
+    # the UNKNOWN leg: extraction gaps behind the horizon
+    dmap = build_downstream_map(plan, 0)
+    dmap.unknown_later = [shas[1]]
+    f = forecast_future_conflicts(
+        dmap=dmap, lookahead=[_ev("CLEAN"), _ev("CLEAN")], remaining=5)
+    assert f.label == UNKNOWN and f.basis == "LOOKAHEAD"
+    assert f.horizon == "2 commit(s), M13-5 bound"   # pre-fix: ''
+
+    # the MEDIUM leg: a sensitive region touched beyond the horizon
+    dmap2 = build_downstream_map(plan, 0)
+    dmap2.regions = ["r1"]
+    dmap2.touches = {"r1": [_Touch(shas[1])]}
+    dmap2.sensitivity = lambda r: "SENSITIVE"
+    f2 = forecast_future_conflicts(
+        dmap=dmap2, lookahead=[_ev("CLEAN")], remaining=5)
+    assert f2.label == MEDIUM and f2.basis == "LOOKAHEAD"
+    assert f2.horizon == "1 commit(s), M13-5 bound"  # pre-fix: ''
+
+    # control: the LOW leg's horizon rides unchanged
+    f3 = forecast_future_conflicts(
+        lookahead=[_ev("CLEAN"), _ev("CLEAN")], remaining=2)
+    assert f3.horizon == "2 commit(s), M13-5 bound"
+
+
+class _Touch:
+    def __init__(self, sha):
+        self.later_sha = sha
