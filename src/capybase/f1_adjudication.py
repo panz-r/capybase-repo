@@ -13,6 +13,7 @@ not CURRENT vs REPLAYED between two compiling candidates).
 from __future__ import annotations
 
 import json
+import math
 import re
 
 
@@ -56,8 +57,13 @@ def f1_tier2_prompt(
         if current_hunk:
             hunks.append("\n".join(current_hunk))
         # Take hunks until we hit the char limit
+        # RR25-24: the header rides the TRUNCATED form too — the
+        # hunk collector starts at the first @@, so truncation
+        # silently stripped '--- CURRENT/+++ REPLAYED' and the
+        # model never learned which sign names which side
+        header = "--- CURRENT\n+++ REPLAYED\n"
         result = []
-        total = 0
+        total = len(header)
         for hunk in hunks:
             if total + len(hunk) > max_chars:
                 # RR17-07: a first hunk ALONE over the budget still
@@ -73,8 +79,8 @@ def f1_tier2_prompt(
                         + "\n... [hunk truncated]")
                 break
             result.append(hunk)
-            total += len(hunk)
-        diff_text = "\n".join(result)
+            total += len(hunk) + 1
+        diff_text = header + "\n".join(result)
         if len(hunks) > len(result):
             diff_text += f"\n... ({len(hunks) - len(result)} more hunks)"
 
@@ -130,7 +136,13 @@ def _changed_regions(base_text: str, side_text: str, label: str,
             if current_hunk:
                 hunks.append("\n".join(current_hunk))
             current_hunk = [line]
-        elif current_hunk and not line.startswith(("---", "+++")):
+        elif current_hunk:
+            # RR25-24: the file headers only exist BEFORE the
+            # first @@ (excluded by the falsy current_hunk) — the
+            # old '---'/'+++' startswith filter sat INSIDE the
+            # hunk and silently deleted changed code: a removed
+            # source line starting '--' (--x, --flag, -- comment,
+            # a YAML '---') diffs to '---x' and vanished
             current_hunk.append(line)
     if current_hunk:
         hunks.append("\n".join(current_hunk))
@@ -153,6 +165,53 @@ _F1_CHOICE_NEG = re.compile(
     r"\b(?:neither|not|rather\s+than|instead\s+of)\b")
 
 
+def _resolve_f1_ballot(parsed: dict)         -> "tuple[str, float, str] | None":
+    """One decoded ballot dict -> (choice, conf, reason), or None
+    when its decision does not resolve (a schema echo, a null, a
+    vocabulary the model decorated beyond recognition)."""
+    choice = str(parsed.get("decision", "")).strip().lower()
+    if choice not in ("current", "replayed", "weave"):
+        # RR22-08: models decorate the vocabulary ("choice:
+        # current", "current side", "merge both") and the
+        # exact-match check threw the adjudication away. Every
+        # vocabulary keyword is a candidate — EXCEPT negated
+        # within its own clause ("not current", "neither current
+        # nor replayed"): a mangled parse may only ABSTAIN, never
+        # authorize the side the model rejected (the RR21-63
+        # confidence law's parser cousin). RR25-24: negation is
+        # judged per CLAUSE (back to the previous comma/semi) —
+        # the first-match-only form read "not current, choose
+        # replayed" as negated-current and ABSTAINED instead of
+        # taking the plain "replayed" in the next clause
+        for m in _F1_CHOICE_KW.finditer(choice):
+            clause = choice[:m.start()]
+            cut = max(clause.rfind(","), clause.rfind(";"))
+            window = clause[cut + 1:] if cut >= 0 else clause
+            if _F1_CHOICE_NEG.search(window):
+                continue
+            kw = m.group(1)
+            choice = "weave" if kw == "both" else kw
+            break
+    # RR14-13: qualitative labels ("high") and formatting noise
+    # (" ", "0,95") must not abort the parse — the DECISION and
+    # REASON are valid; an unmeasurable confidence reads as
+    # neutral 0.0 (the callers gate on it, never authorize on it).
+    try:
+        conf = float(parsed.get("confidence", 0.0) or 0.0)
+    except (ValueError, TypeError):
+        conf = 0.0
+    # RR25-24: NaN escapes every threshold comparison downstream
+    # (the RR25-02 law's parser cousin) and 95.0 is a percentage —
+    # non-finite reads neutral, the rest clamps into [0, 1]
+    if not math.isfinite(conf):
+        conf = 0.0
+    conf = min(1.0, max(0.0, conf))
+    reason = str(parsed.get("reason", ""))[:200]
+    if choice in ("current", "replayed", "weave"):
+        return (choice, conf, reason)
+    return None
+
+
 def parse_f1_tier2_response(raw: str) -> tuple[str, float, str] | None:
     """Parse the adjudication response. Returns (choice, conf, reason) or None.
 
@@ -161,9 +220,11 @@ def parse_f1_tier2_response(raw: str) -> tuple[str, float, str] | None:
     the match to the inner brace pair, parsed ``{}``, and the valid
     adjudication declined as unparseable. raw_decode at each ``{``
     carries the JSON grammar (string-aware, nesting-aware); the first
-    decoded dict carrying a ``decision`` wins."""
+    decoded dict whose decision RESOLVES wins. RR25-24: a schema echo
+    (``{"decision": null}`` / ``""``) before the real ballot no longer
+    ends the scan — the old first-dict-with-the-key break returned
+    None and threw the model's actual answer away."""
     text = (raw or "").strip()
-    parsed = None
     decoder = json.JSONDecoder()
     for i, ch in enumerate(text):
         if ch != "{":
@@ -172,35 +233,9 @@ def parse_f1_tier2_response(raw: str) -> tuple[str, float, str] | None:
             d, _ = decoder.raw_decode(text, i)
         except json.JSONDecodeError:
             continue
-        if isinstance(d, dict) and "decision" in d:
-            parsed = d
-            break
-    if parsed is None:
-        return None
-    choice = str(parsed.get("decision", "")).strip().lower()
-    # RR22-08: models decorate the vocabulary ("choice: current",
-    # "current side", "merge both") and the exact-match check threw
-    # the adjudication away. The first vocabulary keyword carries the
-    # decision — EXCEPT when negated before it ("not current",
-    # "neither current nor replayed"): a mangled parse may only
-    # ABSTAIN, never authorize the side the model rejected (the
-    # RR21-63 confidence law's parser cousin).
-    if choice not in ("current", "replayed", "weave"):
-        m = _F1_CHOICE_KW.search(choice)
-        if m is not None and _F1_CHOICE_NEG.search(choice[:m.start()]):
-            m = None
-        if m is not None:
-            kw = m.group(1)
-            choice = "weave" if kw == "both" else kw
-    # RR14-13: qualitative labels ("high") and formatting noise (" ",
-    # "0,95") must not abort the parse — the DECISION and REASON are
-    # valid; an unmeasurable confidence reads as neutral 0.0 (the
-    # callers gate on it, never authorize on it).
-    try:
-        conf = float(parsed.get("confidence", 0.0) or 0.0)
-    except (ValueError, TypeError):
-        conf = 0.0
-    reason = str(parsed.get("reason", ""))[:200]
-    if choice in ("current", "replayed", "weave"):
-        return (choice, conf, reason)
+        if not (isinstance(d, dict) and "decision" in d):
+            continue
+        resolved = _resolve_f1_ballot(d)
+        if resolved is not None:
+            return resolved
     return None
