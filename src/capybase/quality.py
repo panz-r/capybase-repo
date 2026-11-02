@@ -21,6 +21,7 @@ gives a stable, non-noisy ordering for the A/B comparisons in
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -117,7 +118,11 @@ def _proxy_from_features(features: dict[str, Any] | None) -> float:
     if features.get("copied_one_side"):
         score -= 1.0
     new_err = features.get("lsp_new_error_count")
-    if isinstance(new_err, (int, float)) and new_err > 0:
+    # RR25-32: bool is an int subclass (True subtracted 1.0) and a
+    # non-finite value is garbage, not a signal
+    if (isinstance(new_err, (int, float))
+            and not isinstance(new_err, bool)
+            and math.isfinite(new_err) and new_err > 0):
         score -= float(new_err)
     return score
 
@@ -191,13 +196,27 @@ def compare_scores(a: SettingScore, b: SettingScore) -> int:
     """Lexicographic ordering: correctness (more is better) → proxy (higher
     better) → latency (lower better). Returns negative if a < b, 0 if equal,
     positive if a > b — standard comparator semantics for ``sorted``/``max``."""
+    # RR25-32: NaN poisons comparator branches — nan != x is True,
+    # so a NaN proxy entered the branch, both comparisons read
+    # False, and the comparator returned 0, SHORT-CIRCUITING the
+    # latency tie-break and tying the garbage with the clean
+    # score. Non-finite normalizes to the WORST end (proxy -inf,
+    # latency +inf) — garbage never wins, never ties.
+    pa = a.proxy_sum if math.isfinite(a.proxy_sum) \
+        else float("-inf")
+    pb = b.proxy_sum if math.isfinite(b.proxy_sum) \
+        else float("-inf")
+    la = a.mean_latency_ms if math.isfinite(a.mean_latency_ms) \
+        else float("inf")
+    lb = b.mean_latency_ms if math.isfinite(b.mean_latency_ms) \
+        else float("inf")
     if a.n_correct != b.n_correct:
         return (a.n_correct > b.n_correct) - (a.n_correct < b.n_correct)
-    if a.proxy_sum != b.proxy_sum:
-        return (a.proxy_sum > b.proxy_sum) - (a.proxy_sum < b.proxy_sum)
+    if pa != pb:
+        return (pa > pb) - (pa < pb)
     # Lower latency wins.
-    if a.mean_latency_ms != b.mean_latency_ms:
-        return (a.mean_latency_ms < b.mean_latency_ms) - (a.mean_latency_ms > b.mean_latency_ms)
+    if la != lb:
+        return (la < lb) - (la > lb)
     return 0
 
 
@@ -311,7 +330,13 @@ def evaluate_setting_replicated(
         if rep_correct == n_reps:
             pass_all_k_count += 1
         mean_lat = sum(rep_latencies) / len(rep_latencies) if rep_latencies else 0.0
-        all_latencies.append(mean_lat)
+        # RR25-32: an ALL-FAIL conflict contributes NO latency
+        # sample (the RR17-23 law's replicated twin) — the
+        # unconditional append diluted the mean with 0.0ms and made
+        # a setting that TIMES OUT on a conflict look TWICE AS FAST
+        # as one that resolves it
+        if rep_latencies:
+            all_latencies.append(mean_lat)
         per.append(ConflictScore(
             conflict.title, majority_correct, rep_proxy / n_reps, mean_lat,
             f"{rep_detail} [{rep_correct}/{n_reps} reps correct]",

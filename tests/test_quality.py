@@ -376,3 +376,74 @@ def test_rr17_23_all_fail_and_all_succeed_controls():
         corpus=[(_conflict("resolved"), None)], n_reps=3)
     assert s2.mean_latency_ms == 300.0
     assert s2.pass_all_k == 1.0
+
+
+def test_rr25_32_latency_dilution_nan_and_bool():
+    """RR25-32 (probe verbatim: a 2-conflict corpus where conflict
+    2 times out on every rep diluted mean_latency_ms to 50.0 while
+    the single-pass form read 100.0 — the all-fail conflict's
+    unconditional 0.0ms append made the failing setting look TWICE
+    AS FAST; lsp_new_error_count=True subtracted 1.0; and a NaN
+    proxy_sum tied a clean 2.0 (nan != 2.0 entered the branch,
+    both comparisons read False, comparator returned 0) —
+    short-circuiting the latency tie-break). The all-fail
+    conflict contributes NO latency sample, bool/non-finite error
+    counts refuse, and NaN normalizes to the WORST end."""
+    from capybase.config import ModelConfig
+    from capybase.conflict_model import CandidateResolution
+    from capybase.conflict_model import ContextBundle
+    from capybase.quality import (
+        SettingScore, _proxy_from_features, compare_scores,
+        evaluate_setting_replicated)
+    from capybase.calibration_corpus import CalibrationConflict
+
+    def _conf(title):
+        from capybase.conflict_model import ConflictSide, ConflictUnit
+        unit = ConflictUnit(
+            session_id="s", step_index=0, path="p.py",
+            unit_id=title,
+            base=ConflictSide(label="BASE", text="b"),
+            current=ConflictSide(
+                label="CURRENT_UPSTREAM_SIDE", text="c"),
+            replayed=ConflictSide(
+                label="REPLAYED_COMMIT_SIDE", text="r"),
+            original_worktree_text="b")
+        return CalibrationConflict(title, unit, "b")
+
+    c1, c2 = _conf("c1"), _conf("c2")
+    ctx = ContextBundle(primary_text="b")
+
+    def resolve_one(conf, context, cfg):
+        if conf.title == "c2":
+            raise RuntimeError("timeout")
+        cand = CandidateResolution(
+            candidate_id="cand", unit_id=conf.unit.unit_id,
+            model_name="m", prompt_version="v1",
+            resolved_text="b")
+        return cand, None, 100.0
+
+    sc = evaluate_setting_replicated(
+        resolve_one, ModelConfig(), n_reps=2,
+        corpus=[(c1, ctx), (c2, ctx)])
+    assert sc.mean_latency_ms == 100.0   # not 50.0
+
+    assert _proxy_from_features(
+        {"lsp_new_error_count": True}) == 0.0
+    assert _proxy_from_features(
+        {"lsp_new_error_count": float("nan")}) == 0.0
+    assert _proxy_from_features(
+        {"lsp_new_error_count": 2}) == -2.0   # honest counts count
+
+    s_nan = SettingScore(n_correct=1, proxy_sum=float("nan"),
+                         mean_latency_ms=500.0)
+    s_good = SettingScore(n_correct=1, proxy_sum=2.0,
+                          mean_latency_ms=100.0)
+    assert compare_scores(s_nan, s_good) < 0   # garbage loses
+    # a NaN latency is the WORST latency, not a tie
+    s_lnan = SettingScore(n_correct=1, proxy_sum=2.0,
+                          mean_latency_ms=float("nan"))
+    s_lgood = SettingScore(n_correct=1, proxy_sum=2.0,
+                           mean_latency_ms=100.0)
+    assert compare_scores(s_lnan, s_lgood) < 0
+    assert compare_scores(s_lgood, s_lnan) > 0
+    assert compare_scores(s_good, s_good) == 0
