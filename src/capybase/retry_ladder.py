@@ -60,13 +60,18 @@ def retry_profile_variant(base_profile: PromptProfile, attempt: int) -> PromptPr
     # only 3 of them, so every attempt past 3 used to repeat
     # attempt 3's presentation byte-for-byte (the exact 'retry
     # buys nothing' condition this module exists to remove, reborn
-    # one floor up). The cycle walks the remaining corners
-    # (so+ol, so+ip, ol+ip, so+ol+ip, base) then wraps; no two
-    # consecutive attempts share a presentation, and every corner
-    # is visited before any repeats.
-    _CORNER_ORDER = (1, 2, 4, 3, 5, 6, 7, 0)  # masks: so, ol, ip,
-    #                                          # then the combos
-    mask = _CORNER_ORDER[(attempt - 1) % 8]
+    # one floor up). RR23-35: the cycle is the SEVEN non-base
+    # corners (so, ol, ip, then the combos) then wraps — base's
+    # corner was already consumed by attempt 0 itself, so the old
+    # 8-slot cycle re-presented the EXACT failed base at attempt 8,
+    # the one retry that buys nothing BY CONSTRUCTION; wrapping
+    # after seven repeats a VARIANT corner (a fresh sample at a
+    # different presentation), never the unrotated base. No two
+    # consecutive attempts share a presentation, and all seven
+    # variants are visited before any repeats.
+    _CORNER_ORDER = (1, 2, 4, 3, 5, 6, 7)  # masks: so, ol, ip,
+    #                                       # then the combos
+    mask = _CORNER_ORDER[(attempt - 1) % len(_CORNER_ORDER)]
     prof = base_profile
     if mask & 1:
         prof = retry_profile_variant(prof, 1)

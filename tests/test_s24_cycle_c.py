@@ -235,12 +235,51 @@ def test_rr17_58_attempts_beyond_three_walk_the_full_palette():
         assert key != prev, f"attempt {attempt} repeated attempt {attempt - 1}"
         prev = key
         seen.append(key)
-    # all 8 corners distinct (the full palette)
-    assert len(set(seen)) == 8, seen
+    # RR23-35 EVOLVED: the cycle is the SEVEN non-base corners —
+    # base's corner was consumed by attempt 0 itself, and the old
+    # 8-slot cycle re-presented the exact FAILED base at attempt 8
+    # (the one retry that buys nothing by construction); the wrap
+    # now repeats a VARIANT corner, never the unrotated base.
+    assert len(set(seen)) == 7, seen
     # the first three single-axis flips ride unchanged
     assert seen[0] != (base.side_ordering, base.output_layout,
                        base.instruction_position)
-    assert seen[7] == (base.side_ordering, base.output_layout,
-                       base.instruction_position)   # attempt 8: base
-    # the cycle wraps: attempt 9 == attempt 1
-    assert retry_profile_variant(base, 9) == retry_profile_variant(base, 1)
+    base_key = (base.side_ordering, base.output_layout,
+                base.instruction_position)
+    assert base_key not in seen          # attempt 8 is a VARIANT now
+    # the cycle wraps at 7: attempt 8 == attempt 1
+    assert retry_profile_variant(base, 8) == retry_profile_variant(base, 1)
+
+
+def test_rr23_35_no_retry_ever_represents_the_failed_base():
+    """RR23-35 (fails pre-fix): the RR17-58 corner cycle carried
+    base's own mask as its 8th slot — attempt 8 re-presented the
+    EXACT profile that failed at attempt 0, byte-identical, the
+    one retry that buys nothing BY CONSTRUCTION (probe pre-fix:
+    attempt 8 == base on all three axes; a burned invocation with
+    zero divergence information). The cycle is now the SEVEN
+    non-base corners with a 7-slot wrap: every retry attempt >= 1
+    carries at least one rotated axis, attempts 1-7 visit all
+    seven distinct corners, and no two consecutive attempts share
+    a presentation across two full wraps."""
+    from capybase.retry_ladder import retry_profile_variant
+    base = active_profile()
+    base_key = (base.side_ordering, base.output_layout,
+                base.instruction_position)
+
+    def key(a):
+        p = retry_profile_variant(base, a)
+        return (p.side_ordering, p.output_layout,
+                p.instruction_position)
+
+    # every retry rotates at least one axis (pre-fix: attempt 8
+    # returned base_key)
+    for a in range(1, 15):
+        assert key(a) != base_key, a
+    # attempts 1-7: the seven distinct corners
+    assert len({key(a) for a in range(1, 8)}) == 7
+    # no two consecutive share a presentation, across two wraps
+    for a in range(1, 15):
+        assert key(a) != key(a + 1), a
+    # the wrap period is 7 (pre-fix: 8, landing on base)
+    assert key(8) == key(1) and key(15) == key(1)
