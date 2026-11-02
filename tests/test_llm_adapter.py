@@ -413,3 +413,84 @@ def test_rr_f14_complete_many_has_the_400_fallback(monkeypatch):
     assert len(calls) == 2
     assert "response_format" not in calls[1], (
         "the retry drops the rejected response_format")
+
+
+def test_rr25_25_token_nlls_usage_open_fence():
+    """RR25-25 (probes verbatim: a bool logprob read as -1.0 and a
+    -inf logprob poisoned the mean with inf; a draft closed fence
+    followed by an OPEN second fence early-terminated the stream
+    and returned {'resolved_text': 'draft'}). The token NLLs ride
+    the stream (never per-chunk means — a 1-token chunk at 10.0
+    beside a 9-token zero chunk read 5.0, not the true 1.0), bool
+    and non-finite logprobs refuse, streaming usage is captured,
+    a non-dict body is a named transport failure, and an unclosed
+    trailing fence never terminates."""
+    from capybase.adapters.llm_openai import (
+        LLMResponse, OpenAICompatibleClient, _extract_token_nlls,
+        _has_complete_answer, _mean_token_entropy_from_logprobs,
+        _try_parse_complete)
+
+    assert _mean_token_entropy_from_logprobs(
+        [{"logprob": True}]) is None
+    assert _mean_token_entropy_from_logprobs(
+        [{"logprob": float("-inf")}]) is None
+    assert _extract_token_nlls(
+        [{"logprob": -0.5}, {"logprob": "nan"},
+         {"logprob": False}, {"logprob": -1.5}]) == [0.5, 1.5]
+
+    partial = ('Here is a draft:\n```json\n'
+               '{"resolved_text": "draft"}\n```\n'
+               'Now the real answer:\n```json\n'
+               '{"resolved_text": "real_part')
+    assert _try_parse_complete(partial) == ({}, [])
+    assert _has_complete_answer(partial) is False
+    closed = ('Draft:\n```json\n{"resolved_text": "draft"}\n```\n'
+              'Real:\n```json\n{"resolved_text": "real"}\n```\n')
+    got, _ = _try_parse_complete(closed)
+    assert got == {"resolved_text": "real"}
+
+    # the streaming reader: token-weighted entropy + usage capture
+    import json as _json
+    from types import SimpleNamespace
+    from capybase.config import ModelConfig
+
+    class FakeResp:
+        headers = {"Content-Type": "text/event-stream"}
+        def __iter__(self):
+            body = "\n".join(
+                "data: " + _json.dumps(chunk) for chunk in [
+                    {"choices": [{"delta": {"content": "a"}}],
+                     "choices_": None},
+                    {"choices": [{"delta": {"content": "b",
+                                            "logprobs": {"content": [
+                                                {"logprob": -10.0}]}}}]},
+                    {"choices": [{"delta": {"content": "c",
+                                            "logprobs": {"content": [
+                                                {"logprob": 0.0}] * 9}}}]},
+                    {"choices": [], "usage": {"prompt_tokens": 7,
+                                              "completion_tokens": 3}},
+                ]) + "\ndata: [DONE]\n"
+            return iter([ln.encode() + b"\n"
+                         for ln in body.splitlines()])
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+
+    client = OpenAICompatibleClient.__new__(OpenAICompatibleClient)
+    client.config = SimpleNamespace(
+        capture_token_entropy=True,
+        request_timeout_seconds=5,
+        generation_timeout_seconds=30)
+    import urllib.request
+    orig_urlopen = urllib.request.urlopen
+    urllib.request.urlopen = lambda *a, **k: FakeResp()
+    try:
+        resp = client._read_stream(None, "http://x")
+    finally:
+        urllib.request.urlopen = orig_urlopen
+    assert resp.usage_prompt_tokens == 7
+    assert resp.usage_completion_tokens == 3
+    # 10 tokens: one at 10.0, nine at 0.0 -> mean 1.0 (the old
+    # average-of-chunk-means read 5.0)
+    assert abs(resp.mean_token_entropy - 1.0) < 1e-9

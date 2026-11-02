@@ -10,6 +10,7 @@ into the orchestrator, so a flaky model degrades to escalation, not a crash.
 from __future__ import annotations
 
 import json
+import math
 import logging
 import random
 import socket
@@ -415,8 +416,15 @@ class OpenAICompatibleClient:
                 f"LLM request failed: socket read timed out after "
                 f"{self.config.generation_timeout_seconds}s"
             ) from exc
-        if isinstance(raw, dict):
-            raw["_latency_ms"] = (_time_lm.monotonic() - _t0) * 1000.0
+        # RR25-25: a non-dict body (an error array, a scalar) is a
+        # named transport failure — the old isinstance guard merely
+        # SKIPPED the stamp and then crashed AttributeError at
+        # raw.get
+        if not isinstance(raw, dict):
+            raise RuntimeError(
+                "unexpected LLM response shape: "
+                f"{type(raw).__name__}")
+        raw["_latency_ms"] = (_time_lm.monotonic() - _t0) * 1000.0
         usage = raw.get("usage") or {}
         choices = raw.get("choices") or []
         out: list[LLMResponse] = []
@@ -477,6 +485,8 @@ class OpenAICompatibleClient:
                 raw_meta: dict[str, Any] = {}
                 early_stop = False
                 token_nlls: list[float] = []
+                prompt_tokens: int | None = None
+                completion_tokens: int | None = None
                 for line in resp:
                     if time.monotonic() > deadline:
                         raise RuntimeError(
@@ -499,17 +509,36 @@ class OpenAICompatibleClient:
                         if "content" in delta and delta["content"]:
                             content_parts.append(delta["content"])
                         # Streaming per-token logprobs: delta.logprobs.content[].
+                        # RR25-25: the TOKEN nlls ride, never the
+                        # per-chunk means — a server batching
+                        # multiple tokens per SSE chunk made the
+                        # final average an average-of-averages (a
+                        # 1-token chunk at 10.0 beside a 9-token
+                        # chunk of zeros read 5.0, not 1.0)
                         if self.config.capture_token_entropy:
                             dlp = delta.get("logprobs")
                             if isinstance(dlp, dict):
-                                mte = _mean_token_entropy_from_logprobs(
-                                    dlp.get("content") or []
-                                )
-                                if mte is not None:
-                                    token_nlls.append(mte)
+                                token_nlls.extend(
+                                    _extract_token_nlls(
+                                        dlp.get("content") or []))
                         if choices[0].get("finish_reason"):
                             finish_reason = choices[0]["finish_reason"]
                     raw_meta = chunk
+                    # RR25-25: streaming usage rides too — servers
+                    # emit a final usage block (stream_options
+                    # include_usage, or unconditionally); dropping
+                    # it blinded cost/token accounting in streaming
+                    # mode
+                    _u = chunk.get("usage")
+                    if isinstance(_u, dict):
+                        _pt = _u.get("prompt_tokens")
+                        _ct = _u.get("completion_tokens")
+                        if isinstance(_pt, int) \
+                                and not isinstance(_pt, bool):
+                            prompt_tokens = _pt
+                        if isinstance(_ct, int) \
+                                and not isinstance(_ct, bool):
+                            completion_tokens = _ct
                     # Early termination: as soon as a complete fenced JSON
                     # answer is present, stop reading. Closing the response
                     # context manager aborts the underlying connection.
@@ -539,6 +568,8 @@ class OpenAICompatibleClient:
         return LLMResponse(
             text=text, raw=raw_meta, mean_token_entropy=mean_token_entropy,
             finish_reason=finish_reason,
+            usage_prompt_tokens=prompt_tokens,
+            usage_completion_tokens=completion_tokens,
             latency_ms=_latency_ms(raw_meta),
         )
 
@@ -558,6 +589,28 @@ def _maybe_request_logprobs(body: dict[str, Any], config: ModelConfig) -> None:
         body["top_logprobs"] = 1
 
 
+def _extract_token_nlls(entries: list[Any]) -> list[float]:
+    """The per-token NLLs of a logprob-entry list, garbage
+    filtered. RR25-25: booleans refuse by name (bool is an int
+    subclass — True read as -1.0) and non-finite values refuse
+    (a '-inf' logprob poisoned the mean with inf, 'nan' with
+    nan — both escape every threshold comparison downstream)."""
+    nlls: list[float] = []
+    for ent in entries:
+        if not isinstance(ent, dict):
+            continue
+        lp = ent.get("logprob")
+        if lp is None or isinstance(lp, bool):
+            continue
+        try:
+            val = -float(lp)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(val):
+            nlls.append(val)
+    return nlls
+
+
 def _mean_token_entropy_from_logprobs(entries: list[Any]) -> float | None:
     """Reduce a sequence of per-token logprob entries to mean NLL.
 
@@ -568,17 +621,7 @@ def _mean_token_entropy_from_logprobs(entries: list[Any]) -> float | None:
     Returns the mean of ``-logprob`` over all entries, or ``None`` when the
     list is empty / malformed (e.g. the server didn't actually emit logprobs).
     """
-    nlls: list[float] = []
-    for ent in entries:
-        if not isinstance(ent, dict):
-            continue
-        lp = ent.get("logprob")
-        if lp is None:
-            continue
-        try:
-            nlls.append(-float(lp))
-        except (TypeError, ValueError):
-            continue
+    nlls = _extract_token_nlls(entries)
     if not nlls:
         return None
     return sum(nlls) / len(nlls)
@@ -643,6 +686,18 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
         pass
     # Fall back to the fenced/scan extraction (strict only, no repair).
     from capybase.adapters.parsers import _extract_fenced, _find_balanced_objects
+
+    # RR25-25: an UNCLOSED trailing fence means the model is STILL
+    # WRITING — the last closed fence may be a superseded draft it
+    # is about to replace (draft answer, then "now the real
+    # answer" in a fresh fence); terminating on the closed one
+    # truncated the real answer and returned the draft
+    _open = False
+    for _line in text.split("\n"):
+        if _line.strip().startswith("```"):
+            _open = not _open
+    if _open:
+        return {}, []
 
     fenced = _extract_fenced(text)
     if fenced is not None:
