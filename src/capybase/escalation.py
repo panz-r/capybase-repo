@@ -7,6 +7,8 @@ command to resume. This makes the MVP useful even when it cannot auto-resolve.
 
 from __future__ import annotations
 
+import math
+import re
 from pathlib import Path
 
 from capybase.conflict_model import CandidateResolution, ConflictUnit, VerificationResult
@@ -109,24 +111,18 @@ def _write_review_bundle_impl(
             lines.append(f"- language: {unit.language}")
         lines.append("")
         lines.append("### BASE (common ancestor)")
-        lines.append("```")
-        lines.append(unit.base.text)
-        lines.append("```")
+        _append_fenced(lines, unit.base.text)
         lines.append(_annotated_side_header(unit, "CURRENT_UPSTREAM_SIDE", "current"))
-        lines.append("```")
-        lines.append(unit.current.text)
-        lines.append("```")
+        _append_fenced(lines, unit.current.text)
         lines.append(_annotated_side_header(unit, "REPLAYED_COMMIT_SIDE", "replayed"))
-        lines.append("```")
-        lines.append(unit.replayed.text)
-        lines.append("```")
+        _append_fenced(lines, unit.replayed.text)
         lines.append("")
         # Side analysis: one line stating the conflict shape (e.g. "modify/delete:
         # CURRENT_UPSTREAM_SIDE DELETED this block"). Computed at extraction via
         # merge_intent.direction and stashed on structural_metadata. This is the
         # disambiguation that prevents a deliberate deletion from being read as an
         # addition. Omitted when no classification was recorded.
-        md = unit.structural_metadata.get("merge_direction") or {}
+        md = _metadata_dict(unit, "merge_direction")
         summary = md.get("summary")
         if summary:
             lines.append(f"> **side analysis:** {summary}")
@@ -143,11 +139,14 @@ def _write_review_bundle_impl(
             lines.append(f"- via: {provenance_label(provenance)}")
         lines.append(f"- self-reported confidence: {candidate.self_reported_confidence}")
         lines.append(f"- needs_human: {candidate.needs_human}")
-        lines.append("```")
-        lines.append(candidate.resolved_text)
-        lines.append("```")
+        _append_fenced(lines, candidate.resolved_text)
         if candidate.explanation:
-            lines.append(f"\n> {candidate.explanation}")
+            # RR25-33: EVERY line rides the blockquote — the old
+            # form prefixed only the first, and line 2+ escaped
+            lines.append("")
+            lines.extend(
+                f"> {ln}".rstrip()
+                for ln in str(candidate.explanation).splitlines())
         lines.append("")
 
     # Side-by-side top-K comparison: when consensus produced multiple clusters,
@@ -160,9 +159,11 @@ def _write_review_bundle_impl(
             ent = consensus.get("entropy")
             agr = consensus.get("agreement_score")
             if ent is not None:
-                lines.append(f"- consensus entropy: {ent:.2f}")
+                lines.append("- consensus entropy: "
+                             + _fmt_num(ent, ".2f"))
             if agr is not None:
-                lines.append(f"- agreement score: {agr:.2f}")
+                lines.append("- agreement score: "
+                             + _fmt_num(agr, ".2f"))
             lines.append("")
         for i, alt in enumerate(alternates, 1):
             lines.append(f"### variation {i}")
@@ -170,9 +171,7 @@ def _write_review_bundle_impl(
             lines.append(f"- needs_human: {alt.needs_human}")
             if alt.explanation:
                 lines.append(f"- explanation: {alt.explanation}")
-            lines.append("```")
-            lines.append(alt.resolved_text)
-            lines.append("```")
+            _append_fenced(lines, alt.resolved_text)
             lines.append("")
 
     if validation is not None:
@@ -186,9 +185,7 @@ def _write_review_bundle_impl(
 
     if test_output:
         lines.append("## test output")
-        lines.append("```")
-        lines.append(test_output)
-        lines.append("```")
+        _append_fenced(lines, test_output)
         lines.append("")
 
     if resurrections:
@@ -207,15 +204,14 @@ def _write_review_bundle_impl(
             )
             for blk in finding.blocks[:3]:
                 cov = getattr(blk, "coverage", 0.0)
-                lines.append(f"- block ({cov:.0%} coverage):")
-                lines.append("```")
+                lines.append("- block ("
+                             + _fmt_num(cov, ".0%")
+                             + " coverage):")
                 shown = blk.text.split("\n")
                 if len(shown) > 20:
-                    lines.extend(shown[:20])
-                    lines.append(f"... ({len(shown) - 20} more lines)")
-                else:
-                    lines.extend(shown)
-                lines.append("```")
+                    shown = shown[:20] + [
+                        f"... ({len(shown) - 20} more lines)"]
+                _append_fenced(lines, "\n".join(shown))
         lines.append("")
 
     if advisories:
@@ -261,6 +257,41 @@ _SIDE_LABEL = {
 }
 
 
+def _append_fenced(lines: list, text) -> None:
+    """RR25-33: the fence OUTGROWS any backtick run inside the
+    content — a Markdown/Rust-doc/Python-docstring conflict with
+    embedded ``` prematurely closed the hardcoded fence and broke
+    the bundle's rendering."""
+    t = text if isinstance(text, str) else ""
+    max_ticks = max(
+        (len(m.group(0)) for m in re.finditer(r"`+", t)),
+        default=0)
+    fence = "`" * max(3, max_ticks + 1)
+    lines.append(fence)
+    lines.append(t)
+    lines.append(fence)
+
+
+def _fmt_num(val, spec: str) -> str:
+    """RR25-33: format numeric fields defensively — a string or
+    non-finite value renders as itself, never a ValueError that
+    silently aborts the whole bundle (the :.2f / :.0% crash
+    class)."""
+    if (isinstance(val, (int, float))
+            and not isinstance(val, bool)
+            and math.isfinite(val)):
+        return format(val, spec)
+    return str(val)
+
+
+def _metadata_dict(unit: ConflictUnit, key: str) -> dict:
+    """RR25-33: structural_metadata values are DATA — provenance
+    or merge_direction as a plain string (a real wire shape)
+    crashed .get and the exception swallowed the whole bundle."""
+    v = unit.structural_metadata.get(key)
+    return v if isinstance(v, dict) else {}
+
+
 def _annotated_side_header(unit: ConflictUnit, display_label: str, side_key: str) -> str:
     """Render ``### <label> — <classification> (<N lines>; <provenance>)``.
 
@@ -268,7 +299,7 @@ def _annotated_side_header(unit: ConflictUnit, display_label: str, side_key: str
     ``["provenance"]`` (``"current"`` or ``"replayed"``). Falls back to the bare
     header when no classification is recorded, so older units still render fine.
     """
-    md = unit.structural_metadata.get("merge_direction") or {}
+    md = _metadata_dict(unit, "merge_direction")
     kind = md.get(side_key)
     annotation = _SIDE_LABEL.get(kind, "")
     parts = [display_label]
@@ -281,7 +312,8 @@ def _annotated_side_header(unit: ConflictUnit, display_label: str, side_key: str
     text = getattr(_side(unit, side_key), "text", "") or ""
     n = len(text.splitlines())
     parts.append(f"({n} lines)")
-    prov = (unit.structural_metadata.get("provenance") or {}).get(side_key) or {}
+    prov = _metadata_dict(unit, "provenance").get(side_key)
+    prov = prov if isinstance(prov, dict) else {}
     subject = prov.get("subject")
     if subject:
         parts.append(f"introduced by `{subject}`")
