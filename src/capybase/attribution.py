@@ -84,6 +84,11 @@ def backtracking_eligible(disposition: str,
     """The gate BEFORE any attribution effort: (eligible, reason).
     The interaction gate: no interaction evidence -> no
     backtracking effort, for every eligible row."""
+    # RR26-27: the table's rows are UPPER constants by convention —
+    # the disposition normalizes ONCE (strip + upper) so a
+    # telemetry-cased variant reads its RULE, not 'unrecognized', and
+    # the budget special-case below sees the normalized token too
+    disposition = str(disposition).strip().upper()
     rule = _ELIGIBILITY.get(disposition)
     if rule is None:
         return False, (f"unrecognized disposition {disposition!r} "
@@ -125,7 +130,9 @@ def _backward_path(plan, from_sha: str, to_sha: str, kinds):
     path, cur = [], to_sha
     while prev[cur] is not None:
         later, edge = prev[cur]
-        path.append((later, cur, list(edge.evidence)))
+        # RR26-27: a lightweight/inferred edge may carry evidence=None
+        # — list(None) crashed the whole attribution pass
+        path.append((later, cur, list(edge.evidence or ())))
         cur = later
     return list(reversed(path))
 
@@ -171,8 +178,11 @@ def attribute_escalation(point, plan=None, escalation_item: str = "",
         choice_point_key=point.key(), replay_item=point.replay_item,
         escalation_item=escalation_item)
     extra = list(extra_evidence or [])
-    if counterfactual is not None and \
-            counterfactual not in _COUNTERFACTUALS:
+    # RR26-27: the closed vocabulary normalizes (strip + lower) —
+    # casing is not a typo; a genuine typo still refuses below
+    cf = (str(counterfactual).strip().lower()
+          if counterfactual is not None else None)
+    if cf is not None and cf not in _COUNTERFACTUALS:
         # closed vocabulary, CHECKED not fallen through: a typo'd or
         # future outcome token must never silently read as not-run
         raise ValueError(
@@ -180,7 +190,7 @@ def attribute_escalation(point, plan=None, escalation_item: str = "",
             f"{counterfactual!r} (closed set: {_COUNTERFACTUALS})")
     # the counterfactual outranks everything (upgrade-only by
     # counterfactual; unchanged is the strongest negative evidence)
-    if counterfactual == CHANGED:
+    if cf == CHANGED:
         rec.level = PROVEN_INTERACTION
         rec.counterfactual = counterfactual
         rec.evidence = extra + [
@@ -189,7 +199,7 @@ def attribute_escalation(point, plan=None, escalation_item: str = "",
             "to an ALTERNATIVE SERIES PATH, never sole causation "
             "(the learner never trains on 'caused')"]
         return rec
-    if counterfactual == UNCHANGED:
+    if cf == UNCHANGED:
         rec.level = NO_KNOWN
         rec.counterfactual = counterfactual
         rec.evidence = extra + [
@@ -213,13 +223,20 @@ def attribute_escalation(point, plan=None, escalation_item: str = "",
                           point.replay_item, {DEPENDENT})
     if path is not None:
         rec.level = PLAUSIBLE_INTERACTION
+        # RR26-27: the render guards the EMPTY path before path[0] —
+        # the old ternary considered it one clause too late (path[0]
+        # had already indexed). Unreachable through THIS function today
+        # (the item-equality arm returns earlier), but the public
+        # backward_dependency_path(plan, x, x) yields [] and this
+        # render must honor its own defensive clause.
+        chain = ([path[0][0][:8]] + [p[1][:8] for p in path]
+                 if path else [])
         rec.evidence = extra + [
             # RR16-09: the path's terminal node (each edge's EARLIER
             # commit — the choice point being attributed) was dropped:
             # joining only the first element printed "C2" for the
             # single-edge path C2 -> C1.
-            f"dependency path {' -> '.join(
-                [path[0][0][:8]] + [p[1][:8] for p in path])}"
+            f"dependency path {' -> '.join(chain)}"
             + ("" if not path else
                f" (first edge evidence: "
                f"{'; '.join(path[0][2])})")]

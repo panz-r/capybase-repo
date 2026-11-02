@@ -580,3 +580,52 @@ def test_rr24_08_structured_fingerprints_hash_stably():
     # a None position is a broken caller — loud, never a phantom key
     with __import__("pytest").raises(TypeError):
         branch_key("s", "f", None, "")
+
+
+def test_rr26_27_none_evidence_rides_and_vocabularies_normalize():
+    """RR26-27 (fails pre-fix on the None-evidence and both vocabulary
+    legs): (A) a lightweight/inferred dependency edge may carry
+    evidence=None — list(None) crashed the whole attribution pass with
+    TypeError; the None edge now rides as an empty evidence tuple. The
+    render also guards the EMPTY path before path[0] (unreachable
+    through attribute_escalation itself — the item-equality arm
+    returns earlier — but the public backward_dependency_path(plan, x,
+    x) yields [] and the old ternary considered emptiness one clause
+    too late). (B) the closed vocabularies normalize: the eligibility
+    table's rows are UPPER constants (a telemetry-cased
+    'resolution_exhausted' read 'unrecognized' and failed closed), and
+    a counterfactual's casing is not a typo — 'CHANGED'/' changed '
+    parse; a GENUINE typo still refuses (the check stands)."""
+    from types import SimpleNamespace as NS
+    from capybase.attribution import (
+        NO_KNOWN, PLAUSIBLE_INTERACTION, PROVEN_INTERACTION,
+        attribute_escalation, backtracking_eligible,
+    )
+
+    class Edge:
+        kind = "DEPENDENT"
+        evidence = None
+
+    plan = NS(commits=[NS(sha="b")], dependencies={("a", "b"): Edge()})
+    point = NS(replay_item="b", key=lambda: ("b",))
+
+    # Leg A: the None-evidence edge attributes instead of crashing
+    # (pre-fix: TypeError 'NoneType' object is not iterable)
+    rec = attribute_escalation(point, plan=plan, escalation_item="a")
+    assert rec.level == PLAUSIBLE_INTERACTION
+    assert "dependency path a -> b" in rec.evidence[-1]
+
+    # Leg B: casing is not a typo — both vocabularies normalize
+    assert backtracking_eligible("resolution_exhausted", True) == \
+        (True, "eligible")
+    assert backtracking_eligible(" budget ", True)[1].startswith(
+        "a hard budget failure")
+    assert attribute_escalation(
+        point, counterfactual="CHANGED").level == PROVEN_INTERACTION
+    assert attribute_escalation(
+        point, counterfactual=" Unchanged ").level == NO_KNOWN
+    # the checks still stand: genuine typos refuse, unknowns fail closed
+    import pytest
+    with pytest.raises(ValueError, match="unrecognized counterfactual"):
+        attribute_escalation(point, counterfactual="chnged")
+    assert backtracking_eligible("klingon", True)[0] is False
