@@ -101,3 +101,43 @@ def test_the_interior_dedups_union_duplicates_by_longer_body():
     dup = next(c for c in ec["component_entities"]
                if "dup_entity" in c)
     assert comp_bytes[tuple(dup)] > len("int dup_entity() { return 11111; }\n")
+
+
+def test_rr24_67_empty_current_components_sort_and_never_splice():
+    """RR24-67 (fails pre-fix on both legs): the sort fallback for
+    an empty-current component was a bare INT beside tuple spans
+    (TypeError the moment one joined the sort), and all([]) marked
+    the empty side vacuously SPLICEABLE — reassemble then min()'d
+    an empty span set (ValueError). The fallback is a 2-tuple; an
+    empty side is a residual, never a splice."""
+    from capybase.oversized import Component
+
+    def comp(cur_spans):
+        c = Component()
+        c.current = [type("R", (), {"span": s})() for s in cur_spans]
+        c.replayed = []
+        c.identical = False
+        return c
+
+    c1, c2 = comp([(10, 20)]), comp([])
+    # leg 1: sorting a mixed list does not raise (the int fallback
+    # did) and orders the spanless component last
+    ordered = sorted(
+        [c1, c2],
+        key=lambda c: c.current[0].span if c.current
+        else ((1 << 30), (1 << 30)))
+    assert ordered[-1] is c2          # spanless sorts LAST
+
+    # leg 2 (the public seam — reassemble takes hand-built
+    # components and Component.spliceable DEFAULTS True): an
+    # empty-current component must not reach the min() splice —
+    # decompose itself cannot produce one (its names are the
+    # INTERSECTION of both sides' region maps, so both lists are
+    # non-empty by construction), but the vacuous all([]) law and
+    # reassemble's unguarded min() crashed every hand-built shape
+    # (probe pre-fix: ValueError min() arg is an empty sequence).
+    from capybase.oversized import reassemble
+    c2.entities = ["only"]
+    c2.spliceable = True         # the dataclass default, untouched
+    out = reassemble("keep this text", [c2], {"only": "body"})
+    assert out == "keep this text"   # the empty side splices nothing

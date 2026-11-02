@@ -160,7 +160,11 @@ def decompose_unit(current_text: str, replayed_text: str,
         # (the no-changed-region-disappears law) — such a component is
         # residual, never spliced.
         regs = sorted(c.current, key=lambda r: r.span)
-        c.spliceable = all(
+        # RR24-67: an EMPTY current side is not vacuously
+        # spliceable — all([]) is True, reassemble then min()'d an
+        # empty span set and crashed; an empty-side component is a
+        # residual, never a splice.
+        c.spliceable = bool(regs) and all(
             regs[i].span[1] <= regs[i + 1].span[0]
             for i in range(len(regs) - 1))
         if c.spliceable and len(regs) >= 2:
@@ -172,7 +176,11 @@ def decompose_unit(current_text: str, replayed_text: str,
                     break
         out.append(c)
     # deterministic order: by first current-side span
-    out.sort(key=lambda c: c.current[0].span if c.current else (1 << 30))
+    # RR24-67: the fallback must be the SAME SHAPE as the key —
+    # an int beside tuple spans raised TypeError the moment any
+    # empty-current component joined the sort.
+    out.sort(key=lambda c: c.current[0].span if c.current
+             else ((1 << 30), (1 << 30)))
     return out
 
 
@@ -216,6 +224,14 @@ def reassemble(current_text: str, components: list[Component],
     edits: list[tuple[int, int, str]] = []
     for c in components:
         if c.identical or not c.spliceable:
+            continue
+        # RR24-67: the seam's own guard — decompose cannot BUILD an
+        # empty-current component (its names are the intersection
+        # of both sides' region maps), but reassemble is public and
+        # hand-built components reach the min() below; an empty
+        # side has no span to splice (the residual law, not a
+        # crash).
+        if not c.current:
             continue
         key = ",".join(c.entities)
         body = merged_bodies.get(key)
