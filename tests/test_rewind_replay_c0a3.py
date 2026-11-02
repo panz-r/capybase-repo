@@ -336,10 +336,14 @@ def test_rerere_contamination_and_the_override(tmp_path):
 
 
 def test_the_todo_signature_counts_sha_bearing_entries(tmp_path):
-    """An EDIT stop (interactive vocabulary): the remaining todo's
-    picks after the edit point are part of the fingerprint —
-    matched by the second token's sha shape, not a command
-    whitelist (the parser stays current with git's vocabulary)."""
+    """The remaining todo's picks after the stop point are part of
+    the fingerprint — matched by the second token's sha shape, not
+    a command whitelist (the parser stays current with git's
+    vocabulary). RR25-15 evolution: the fixture used an EDIT stop
+    (zero unmerged entries) as its harness, but capture's contract
+    is None for anything not stopped IN CONFLICT — the stop is now
+    a real conflict at t1 with t2/t3 remaining in the todo (the
+    same parser fact, through the contract-compliant stop)."""
     repo = Path(tempfile.mkdtemp(prefix="c0a3-todo-",
                                  dir=str(tmp_path)))
     _git(repo, "init", "-q", "-b", "main")
@@ -350,28 +354,27 @@ def test_the_todo_signature_counts_sha_bearing_entries(tmp_path):
         _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
              "commit", "-qm", msg)
     commit("a.py", "one\n", "c1")
-    _git(repo, "checkout", "-q", "-b", "upstream")
-    commit("a.py", "ONE\n", "u1")
     _git(repo, "checkout", "-q", "-b", "topic")
-    commit("b.py", "x\n", "t1")
-    commit("a.py", "two\n", "t2")
-    import os as _os
-    env = dict(_os.environ)
-    env["GIT_SEQUENCE_EDITOR"] = "sed -i '1s/^pick/edit/'"
+    commit("a.py", "two\n", "t1")
+    commit("b.py", "x\n", "t2")
+    commit("c.py", "y\n", "t3")
+    _git(repo, "checkout", "-q", "-b", "upstream", "main")
+    commit("a.py", "ONE\n", "u1")
+    _git(repo, "checkout", "-q", "topic")
     r = subprocess.run(
-        ["git", "-C", str(repo), "rebase", "-i", "upstream"],
-        capture_output=True, text=True, check=False, env=env)
-    # an EDIT stop reads rc=0 (unlike a conflict stop) — the stop
-    # is asserted by the STATE, not the return code
+        ["git", "-C", str(repo), "rebase", "upstream"],
+        capture_output=True, text=True, check=False)
+    assert r.returncode != 0           # stopped at t1's conflict
     state = capture_stopped_state(repo)
     assert state is not None
-    assert state is not None
-    # the LAST series commit remains in the todo after the edit
-    # stop at the first — counted by its sha shape
+    assert state.stages                # a real conflict stop
+    # the remaining series commits ride in the todo after the
+    # stop at t1 — counted by their sha shape
     mb = _git(repo, "merge-base", "upstream", "topic").stdout.strip()
-    t2 = _git(repo, "rev-list", "--reverse",
-              mb + "..topic").stdout.split()[-1]
-    assert t2 in state.todo_picks
+    series = _git(repo, "rev-list", "--reverse",
+                  mb + "..topic").stdout.split()
+    assert series[-1] in state.todo_picks
+    assert series[1] in state.todo_picks
 
 
 def test_rr21_07_stage_verification_matches_on_sha256_repos(tmp_path):
@@ -484,3 +487,90 @@ def test_rr21_08_rebase_merge_dir_resolves_linked_worktrees(tmp_path):
     assert st is not None and len(st.stages) == 3
     rt = rewind_round_trip(wt)
     assert rt.ok is True
+
+
+def test_rr25_15_todo_comments_empty_stages_onto_refusal(tmp_path):
+    """RR25-15 (probes verbatim: a '# deadbeef1234 commented out
+    pick' line rode into todo_picks as an ACTIVE pick — a stop
+    with comments then 'differed' from its own replay; an empty
+    onto file aborted the caller's stopped rebase and rebased the
+    branch onto itself ('HEAD'), the vacuous 'resolved cleanly';
+    hash_blob('surrogate:\\udcff') crashed UnicodeEncodeError —
+    text=True strict-encodes input, and surrogateescaped bytes
+    are exactly what the -z/ls-files parses produce). Leg 2b
+    (the ''-hash guard in check_expected_stages) REJECTED as
+    fail-closed already: ls-files blobs are never '', so a failed
+    hash lands the role in mismatched — the safe direction."""
+    from capybase.rewind_replay import (
+        _git, capture_stopped_state, hash_blob, rewind_round_trip)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    def g(*a):
+        return _git(repo, *a)
+    g("init", "-q", "-b", "main")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-qm", "base", "--allow-empty")
+    (repo / "a.py").write_text("base\n")
+    g("add", "a.py")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-qm", "base")
+    g("checkout", "-q", "-b", "topic")
+    (repo / "a.py").write_text("topic\n")
+    g("commit", "-qam", "topic")
+    g("checkout", "-q", "main")
+    (repo / "a.py").write_text("main\n")
+    g("commit", "-qam", "main")
+    g("checkout", "-q", "topic")
+    g("rebase", "main")
+    # the comment line is not a pick; the real remaining pick is
+    (repo / ".git" / "rebase-merge" / "git-rebase-todo").write_text(
+        "# deadbeef1234 commented out pick\n")
+    st = capture_stopped_state(repo)
+    assert st is not None
+    assert st.todo_picks == ()
+    # a genuine remaining pick still records (the shape check)
+    tip = _git(repo, "rev-parse", "topic").stdout.strip()
+    (repo / ".git" / "rebase-merge" / "git-rebase-todo").write_text(
+        f"# note\npick {tip} the topic commit\n")
+    st2 = capture_stopped_state(repo)
+    assert st2.todo_picks == (tip,)
+
+    # an unresolvable onto refuses BEFORE the abort — the stopped
+    # state is still there to inspect
+    (repo / ".git" / "rebase-merge" / "onto").write_text("")
+    rt = rewind_round_trip(repo)
+    assert not rt.ok
+    assert "refusing to rewind" in rt.reason
+    still = capture_stopped_state(repo)
+    assert still is not None          # the abort never ran
+
+    # surrogateescaped bytes hash without crashing, and the hash
+    # matches the same bytes re-encoded
+    text = "surrogate:\udcff\n"
+    h = hash_blob(text, repo=repo)
+    assert h and h == hash_blob(
+        text.encode("utf-8", "surrogateescape").decode(
+            "utf-8", "surrogateescape"), repo=repo)
+
+    # a stop with ZERO unmerged entries is not a conflict stop:
+    # REBASE_HEAD resolves, a rebase-merge dir exists, the todo
+    # carries a pick — but the index has no conflict (the shape
+    # of an edit/break/exec pause), so capture reads None
+    import subprocess
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    _git(clean, "init", "-q", "-b", "main")
+    (clean / "z.py").write_text("z\n")
+    _git(clean, "add", "-A")
+    _git(clean, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "z")
+    ztip = _git(clean, "rev-parse", "HEAD").stdout.strip()
+    rm2 = clean / ".git" / "rebase-merge"
+    rm2.mkdir(parents=True, exist_ok=True)
+    (rm2 / "git-rebase-todo").write_text("pick deadbeef1234 x\n")
+    subprocess.run(
+        ["git", "-C", str(clean), "update-ref", "REBASE_HEAD",
+         ztip],
+        capture_output=True, check=True)
+    assert capture_stopped_state(clean) is None

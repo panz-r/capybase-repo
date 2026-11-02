@@ -113,11 +113,18 @@ def hash_blob(text: str, repo=None) -> str:
     if repo is not None:
         cmd.extend(["-C", str(repo)])
     cmd.extend(["hash-object", "--stdin"])
+    # RR25-15: encode with surrogateescape and speak BYTES to git —
+    # text=True strict-encodes the input and a surrogateescaped
+    # byte (a non-UTF-8 path or blob lifted through os.listdir /
+    # a -z parse) crashed UnicodeEncodeError; the hash is over
+    # BYTES anyway, and git answers in hex
+    raw = text.encode("utf-8", "surrogateescape")
     r = subprocess.run(
         cmd,
-        input=text, capture_output=True, text=True,
+        input=raw, capture_output=True, check=False,
         env=plumbing_env())
-    return r.stdout.strip() if r.returncode == 0 else ""
+    return (r.stdout.decode("utf-8", "replace").strip()
+            if r.returncode == 0 else "")
 
 
 @dataclass(frozen=True)
@@ -190,6 +197,12 @@ def capture_stopped_state(repo) -> "StoppedState | None":
             raw_path.decode("utf-8", "surrogateescape"),
             int(parts[2]), parts[0].decode(),
             parts[1].decode()))
+    # RR25-15: a stop with ZERO unmerged entries is not a conflict
+    # stop — an interactive rebase paused at edit/break/exec has
+    # REBASE_HEAD and a rebase-merge dir but no conflict; the
+    # contract says None for anything not stopped IN CONFLICT
+    if not stages:
+        return None
     gm = _git(repo, "rev-parse", "--git-path", "rebase-merge")
     if gm.returncode != 0 or not gm.stdout.strip():
         return None
@@ -204,6 +217,13 @@ def capture_stopped_state(repo) -> "StoppedState | None":
     except OSError:
         return None
     for ln in todo.splitlines():
+        # RR25-15: git writes COMMENT lines into the todo (a
+        # dropped `# pick ...`, the trailing help block) — a
+        # comment's second token is hex-shaped and used to ride
+        # into todo_picks as an active pick, so a stop with
+        # comments "differed" from its own replay
+        if ln.lstrip().startswith("#"):
+            continue
         tok = ln.strip().split()
         # every sha-bearing todo entry (pick/reword/edit/squash/
         # fixup/drop — matched by the SECOND token's shape, not a
@@ -256,8 +276,15 @@ def rewind_round_trip(repo) -> RoundTripResult:
             _rebase_merge_dir(repo, gm.stdout), "onto")
         if os.path.exists(onto_path):
             onto = open(onto_path, encoding="utf-8").read().strip()
+    # RR25-15: an unresolvable onto REFUSES BEFORE THE ABORT — the
+    # old fallback rebased onto "HEAD", a vacuous self-rebase that
+    # reported "resolved cleanly" AFTER destroying the caller's
+    # stopped state for nothing
     if not onto:
-        onto = "HEAD"
+        return RoundTripResult(
+            before=before,
+            reason=("the onto target could not be resolved — "
+                    "refusing to rewind without a replay target"))
     if _git(repo, "rebase", "--abort").returncode != 0:
         return RoundTripResult(
             before=before,
