@@ -644,3 +644,46 @@ def test_rr21_19_binary_patch_payloads_drain_not_crash():
         "index 111..222 100644\n"
         "Binary files a/img.png and b/img.png differ\n")
     assert reachable[0].binary is True
+
+
+def test_rr26_23_streamed_inputs_materialize_and_bool_budgets_refuse():
+    """RR26-23 (Leg A adopted — fails pre-fix; Leg B REJECTED
+    OBSERVATION-FALSE, frozen here): (A1) map_lines read its inputs
+    with len() — a lazily-streamed iterable crashed before round 0;
+    the inputs materialize once at the door now. (A2) max_d=True IS an
+    int in Python (isinstance says yes) and silently budgeted the walk
+    at 1 — every normal pair raised DiffBudgetExceeded with the
+    nonsense message '1 of max_d=True'; a bool/negative/non-int now
+    refuses with its own ValueError. (B) the tolerant refill's `and`
+    gap bound REJECTED: a ONE-SIDED gap (lines inserted on one side,
+    none on the other) has no possible correspondence by construction —
+    the mapping is injective and cannot cross the exact anchors, and
+    map_lines over an empty-vs-anything range returns [] (probed), so
+    skipping the empty refill is a provably-equivalent optimization,
+    not an omission; TWO-SIDED gaps refill normally."""
+    import pytest
+    from capybase.patch_map.lcs import (
+        DiffBudgetExceeded, map_lines, map_lines_tolerant,
+    )
+
+    # Leg A1: the streamed input maps (pre-fix: TypeError at len())
+    gen = (line for line in ["a", "b"])
+    assert map_lines(gen, ["a", "b"]) == [(0, 0), (1, 1)]
+    # Leg A2: the bool and negative budgets refuse at the door
+    # (pre-fix: DiffBudgetExceeded "1 of max_d=True")
+    with pytest.raises(ValueError, match="non-negative int"):
+        map_lines(["a", "b", "c"], ["x", "y", "z"], max_d=True)
+    with pytest.raises(ValueError, match="non-negative int"):
+        map_lines(["a"], ["a"], max_d=-3)
+    # a normal diff still maps (control)
+    assert map_lines(["a", "b", "c"], ["a", "x", "c"]) == [(0, 0), (2, 2)]
+
+    # Leg B freeze: the one-sided gap carries no correspondence — the
+    # empty-side refill is [] by construction, so the skip changes
+    # nothing; the two-sided gap refills through whitespace
+    assert map_lines([], ["  b1", "  b2"], key=str.strip) == []
+    a, b = ["a", "c"], ["a", "  b1", "  b2", "c"]
+    assert map_lines_tolerant(a, b) == [(0, 0, "exact"), (1, 3, "exact")]
+    a2, b2 = ["a", "x", "c"], ["a", "  x", "c"]
+    assert map_lines_tolerant(a2, b2) == [
+        (0, 0, "exact"), (1, 1, "ws"), (2, 2, "exact")]

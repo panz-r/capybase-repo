@@ -39,6 +39,19 @@ def map_lines(
     whitespace-tolerant refill passes ``str.strip`` so reindentation
     matches while the returned indices still point at the ORIGINAL
     lines."""
+    # RR26-23: the mapper reads its inputs twice (len + the compare
+    # walk) and indexes into the snapshots — a lazily-streamed
+    # iterable crashed at len(); materialize once at the door. And
+    # max_d must be a real non-negative int: True IS an int in Python
+    # (isinstance says yes) and silently budgeted the walk at 1 —
+    # every normal pair raised DiffBudgetExceeded with the nonsense
+    # message "1 of max_d=True".
+    if (isinstance(max_d, bool) or not isinstance(max_d, int)
+            or max_d < 0):
+        raise ValueError(
+            f"max_d must be a non-negative int, got {max_d!r}")
+    a_lines = list(a_lines)
+    b_lines = list(b_lines)
     n, m = len(a_lines), len(b_lines)
     if key is not None:
         a_cmp = [key(line) for line in a_lines]
