@@ -242,3 +242,31 @@ def test_rr22_24_crlf_lines_never_yield_phantom_cr_fragments():
     assert project_separators("no seps here\r\n", "c") == \
         "no seps here\r\n"
     assert project_separators("plain text", "python") == "plain text"
+
+
+def test_rr24_38_interior_blank_lines_survive_projection():
+    """RR24-38 (fails pre-fix): _split_line's unconditional
+    empty-filter (RR19-07's no-phantom-lines law) also ate GENUINE
+    blank source lines — a file with an interior blank projected
+    IDENTICALLY to the same file without it, erasing the alignment
+    difference the projection exists to show diff3. The caller
+    re-emits blanks; adjacent-separator intermediates stay
+    filtered."""
+    from capybase.adapters.separator_projection import project_separators
+
+    with_blank = "fn foo() {\n    let a = 1;\n\n    let b = 2;\n}\n"
+    without = "fn foo() {\n    let a = 1;\n    let b = 2;\n}\n"
+    p_with = project_separators(with_blank, "rust")
+    p_without = project_separators(without, "rust")
+    assert "\n\n" in p_with          # the blank survives
+    assert p_with != p_without       # the sides stay distinguishable
+    assert p_with == (
+        "fn foo\n(\n)\n \n{\n    let a = 1\n;\n\n    let b = 2\n;\n}\n")
+
+    # RR19-07 trailing-newline shapes are intact
+    assert project_separators("a;\n", "rust") == "a\n;\n"
+    assert project_separators("a\n\n", "rust") == "a\n\n"
+    assert project_separators("a;", "rust") == "a\n;"
+    # adjacent separators still produce no phantom intermediates
+    from capybase.adapters.separator_projection import _split_line
+    assert _split_line("()") == ["(", ")"]

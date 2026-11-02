@@ -95,7 +95,18 @@ def project_separators(text: str, language: str | None) -> str:
         clean_line = line.rstrip("\r")
         mline = (masked_lines[idx].rstrip("\r")
                  if idx < len(masked_lines) else clean_line)
-        out_lines.extend(_split_line(clean_line, mline))
+        # RR24-38: a GENUINE blank line is a content line —
+        # _split_line's unconditional empty-filter (RR19-07: no
+        # phantom lines around bare separators) ate it, so a file
+        # with an interior blank projected IDENTICALLY to the same
+        # file without it — the alignment difference diff3 was
+        # about to see, erased before it could. The caller
+        # re-emits the blank; adjacent-separator intermediates
+        # stay filtered (that law is untouched).
+        if not clean_line:
+            out_lines.append("")
+        else:
+            out_lines.extend(_split_line(clean_line, mline))
     # RR19-07: a POSIX trailing newline survives every OTHER path of
     # this function (the no-op returns, the no-separator return) but
     # was STRIPPED here — the empty final split fragment filtered to
