@@ -75,7 +75,8 @@ class TestProvenance(Enum):
 #: The L0 semantic-assurance probe needs EXECUTABILITY, not shape:
 #: use :func:`is_executable_test_script`.
 def _is_test_path(path: str) -> bool:
-    name = PurePosixPath(path).name
+    p = PurePosixPath(path)
+    name = p.name
     # RR14-22: the polyglot _test suffix family — Go's convention
     # (_test.go, in-package beside the source, never under tests/)
     # left every Go repo with ZERO discovered tests.
@@ -89,7 +90,15 @@ def _is_test_path(path: str) -> bool:
             name.endswith(ext)
             for ext in _TEST_SUFFIXES + _TEST_DOT_SUFFIXES):
         return True
-    return "tests/" in path or path.startswith("tests/")
+    # RR23-32: exact DIRECTORY components, not substrings —
+    # '"tests/" in path' matched speedtests/, apitests/ and any
+    # parent with the substring (a repair touching those read as a
+    # test edit), and the canonical singular test/ convention
+    # (test/unit/runner.py — Python/Ruby/C/C++/Go repos alike)
+    # matched NOTHING: zero tests discovered for those repos. A
+    # directory component exactly 'test' or 'tests' is the law.
+    parts = set(p.parts[:-1])
+    return bool(parts & {"tests", "test"})
 
 
 def is_executable_test_script(path: str) -> bool:

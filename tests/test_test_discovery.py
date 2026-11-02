@@ -470,3 +470,32 @@ def test_rr21_25_candidate_leg_reads_verbatim_paths(tmp_path):
                           target_oid="HEAD", candidate_oid="deadbeef")
     assert inv2.candidate_presence and all(
         v is False for v in inv2.candidate_presence.values())
+
+
+def test_rr23_32_directory_matching_is_exact_components():
+    """RR23-32 (fails pre-fix): _is_test_path matched '"tests/" in
+    path' as a BARE SUBSTRING — tools/speedtests/setup.py read as a
+    test path (its repair then cleared the test-edit veto) — and
+    the canonical singular test/ convention matched NOTHING
+    (test/unit/runner.py → False: zero tests discovered for repos
+    following it). The directory test is now EXACT path components:
+    a 'test' or 'tests' directory anywhere in the path, nothing
+    substring-shaped."""
+    from capybase.test_discovery import _is_test_path
+    # the singular convention now discovers (pre-fix: all False)
+    for p in ("test/unit/runner.py", "test/helpers.py",
+              "test/integration/suite.rb", "test/foo.go"):
+        assert _is_test_path(p) is True, p
+    # substring directories are NOT test dirs (pre-fix: True)
+    for p in ("tools/speedtests/setup.py", "speedtests/bench.py",
+              "apitests/helper.py", "fixtures/stress_tests_data/"
+              "payload.py", "src/entest/x.py"):
+        assert _is_test_path(p) is False, p
+    # controls: the plural convention, nested, name-shaped, and
+    # non-test paths unchanged
+    for p in ("tests/test_a.py", "src/tests/x.py", "a_test.go",
+              "test_x.py", "foo.spec.ts"):
+        assert _is_test_path(p) is True, p
+    for p in ("src/main.py", "conftest.py", "testing/run.py",
+              "test"):
+        assert _is_test_path(p) is False, p
