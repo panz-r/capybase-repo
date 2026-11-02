@@ -818,3 +818,42 @@ def test_rr22_03_scoped_visibility_never_collapses_onto_pub():
     # are NOT the same family (pre-fix both anchored 'pub')
     assert _anchor_of("pub(crate) fn render() {}") != \
         _anchor_of("pub(crate) struct Buffer {")
+
+
+def test_rr22_03_followup_traits_anchor_on_their_name():
+    """RR22-03's registered observation, CLOSED (fails pre-fix):
+    'trait' was absent from the keyword grammar — an unscoped
+    'trait Seal {' matched no keyword, the identifier group
+    captured the word 'trait' ITSELF, and every trait in a Rust
+    file (scoped or not) collapsed onto ONE exclusive family
+    (probe pre-fix: 'trait Seal {' and 'pub trait Store {' BOTH
+    anchored 'trait') — a dropped-trait obligation silently
+    swallowed by any surviving trait in the merge, the same
+    false-exclusivity family disease RR22-03 killed for
+    fn/struct/enum/const. Traits now anchor on their NAME; a bare
+    'trait' token never anchors (the _DECL_KEYWORDS backstop)."""
+    from capybase.change_accounting import _anchor_of
+    cases = [
+        ("trait Seal {", "Seal"),
+        ("pub trait Store {", "Store"),
+        ("pub(crate) trait Handler {", "Handler"),
+        # the backstop: a bare/odd trait token is never an anchor
+        ("trait", ""),
+        ("trait;", ""),
+    ]
+    for line, want in cases:
+        got = _anchor_of(line)
+        assert got == want, f"{line!r}: got {got!r}, want {want!r}"
+    # THE harm discriminator: two traits are DIFFERENT families
+    # (pre-fix both anchored 'trait' — one exclusive family for
+    # every trait in the file)
+    assert _anchor_of("trait Seal {") != _anchor_of("trait Store {")
+    # and a trait is not the family of an impl of it (pre-fix:
+    # 'trait' vs 'Seal' — accidentally distinct; now Seal vs Seal,
+    # which is CORRECT: an impl anchors on the trait it implements,
+    # the existing impl law unchanged)
+    assert _anchor_of("impl Seal for S {") == "Seal"
+    # the RR22-03 matrix rides unchanged (controls)
+    assert _anchor_of("pub(crate) fn render() {}") == "render"
+    assert _anchor_of("pub(crate) struct Buffer {") == "Buffer"
+    assert _anchor_of("pub") == ""

@@ -211,12 +211,14 @@ _ANCHOR_TYPE_TOKENS = frozenset({
 _DECL_KEYWORDS = frozenset({
     "let", "mut", "const", "static", "var", "val",
     "fn", "def", "class", "struct", "enum", "impl",
+    "trait",   # RR22-03 observation, closed: traits anchor on their NAME
 })
 
 _ANCHOR_RE = re.compile(
     r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?"  # RR22-03: pub + scoped visibility
     r"(?:async\s+)?(?:unsafe\s+)?(?:extern\s+)?"                 # modifiers
     r"(?:fn\s+|def\s+|class\s+|struct\s+|enum\s+|impl\s+|"       # keyword (optional)
+    r"trait\s+|"   # RR22-03 observation, closed: the trait's NAME anchors
     r"let\s+(?:mut\s+)?|const\s+|static\s+(?:mut\s+)?"          # RR-N-49: decls
     r"|var\s+|val\s+)?"                                         # (static mut too)
     r"([A-Za-z_]\w*)"                                           # the identifier
