@@ -321,3 +321,40 @@ def test_rr17_09_one_dependency_one_obligation_and_keys_need_configs():
         patches={"c2": cfg})
     got2 = [(o.kind, o.symbol or o.key) for o in obls2.obligations]
     assert got2 == [("key_edit", "max_retries")]
+
+
+def test_rr24_17_nested_group_imports_yield_every_leaf():
+    """RR24-17 (fails pre-fix; the report's PoC ALSO fed an
+    unrealistic '+use' prefix that no production caller passes —
+    _patch_added_text strips the + before this sees it — and its
+    blueprint was INEFFECTIVE for its own victim: the depth-aware
+    split alone still yields the item 'atomic::{AtomicBool,
+    Ordering}' whose tail 'AtomicBool, Ordering' is not a symbol;
+    the leaves need recursive descent, not just top-level
+    splitting): the old flat comma split mangled nested groups
+    ('atomic::{AtomicBool' / 'Ordering}') and lost every nested
+    leaf — survival obligations for AtomicBool and Ordering never
+    recorded, candidates that dropped them passed acceptance, and
+    later commits failed E0432. Top-level splitting + recursive
+    leaf descent now yields every leaf (nested 2- and 3-level,
+    flat, single, and alias shapes)."""
+    from capybase.future_obligations import _imports_from_added
+    defined = {"AtomicBool", "Ordering", "Arc"}
+    # the victim: the nested group loses nothing
+    got = _imports_from_added(
+        "use std::sync::{atomic::{AtomicBool, Ordering}, Arc};\n",
+        defined)
+    assert got == {"AtomicBool", "Ordering", "Arc"}   # pre: {Arc}
+    # flat / single / alias controls unchanged
+    assert _imports_from_added(
+        "use std::sync::{Arc, Ordering};\n", defined) == \
+        {"Arc", "Ordering"}
+    assert _imports_from_added(
+        "use std::sync::Arc;\n", defined) == {"Arc"}
+    assert _imports_from_added(
+        "use std::sync::{Arc as A, atomic::Ordering};\n",
+        defined) == {"Arc", "Ordering"}
+    # three levels deep
+    assert _imports_from_added(
+        "use crate::{m::{n::{Deep}, mid}, Top};\n",
+        {"Deep", "mid", "Top"}) == {"Deep", "mid", "Top"}

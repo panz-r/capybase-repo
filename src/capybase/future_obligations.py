@@ -243,6 +243,50 @@ def _rs_use_statements(text: str):
             depth = 0
 
 
+def _split_group_items(inner: str) -> list[str]:
+    """Split a use-group body on TOP-LEVEL commas only (RR24-17) —
+    a nested subgroup's commas are structure, not separators, so
+    the old flat split mangled 'atomic::{AtomicBool, Ordering}' into
+    'atomic::{AtomicBool' / 'Ordering}'."""
+    items: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    for ch in inner:
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append("".join(cur).strip())
+            cur = []
+            continue
+        cur.append(ch)
+    if cur and "".join(cur).strip():
+        items.append("".join(cur).strip())
+    return items
+
+
+def _use_leaf_names(item: str) -> set[str]:
+    """Every LEAF name a use-group item references (RR24-17) — a
+    nested item descends into its subgroup ('atomic::{AtomicBool,
+    Ordering}' yields AtomicBool and Ordering; the 'atomic::' head
+    is a path prefix, not a leaf), a plain item yields its
+    alias-stripped path-final segment."""
+    names: set[str] = set()
+    item = item.strip()
+    if "{" in item:
+        _head, _sep, rest = item.partition("{")
+        inner = rest.rsplit("}", 1)[0]
+        for sub in _split_group_items(inner):
+            names |= _use_leaf_names(sub)
+        return names
+    tail = item.split(" as ")[0].strip()
+    tail = tail.split("::")[-1].strip()
+    if tail:
+        names.add(tail)
+    return names
+
+
 def _imports_from_added(added: str, defined: set[str]) -> set[str]:
     """Names from ``defined`` that a future commit IMPORTS."""
     if not defined or not added:
@@ -269,10 +313,10 @@ def _imports_from_added(added: str, defined: set[str]) -> set[str]:
             body = rsm.group(1).strip()
             if "{" in body and "}" in body:
                 inner = body[body.find("{") + 1: body.rfind("}")]
-                for item in inner.split(","):
-                    item_sym = item.strip().split(" as ")[0].strip()
-                    if item_sym in defined:
-                        imported.add(item_sym)
+                for item in _split_group_items(inner):
+                    for leaf in _use_leaf_names(item):
+                        if leaf in defined:
+                            imported.add(leaf)
             else:
                 tail = body.split("::")[-1].strip().split(" as ")[0].strip()
                 if tail in defined:
