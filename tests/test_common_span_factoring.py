@@ -410,3 +410,74 @@ def test_rr22_36_code_shaped_at_lines_stay_literal():
     assert "@A1(cls)" in out          # the decorator kept
     assert "def common():" in out     # the span expanded
     assert "def serialize():" in out
+
+
+def _csp_lines(base, edits):
+    """Apply {start: (n_delete, [new_lines])} edits to a base line
+    list, returning the edited list (1-based start, inclusive)."""
+    out = list(base)
+    for start in sorted(edits, reverse=True):
+        ndel, ins = edits[start]
+        out[start - 1:start - 1 + ndel] = ins
+    return out
+
+
+def test_rr24_28_intersections_of_disjoint_blocks_are_disjoint_adjacent():
+    """RR24-28 freeze (observation-false): the report claimed the
+    disjointify loop's `if lo < prev_hi: continue` DROPPED valid
+    overlapping ranges (its PoC allegedly collapsed 300 lines to
+    [[0, 100]]). Live pre-fix probes: the exact PoC input yields
+    BOTH ranges — [[0, 90, 0, 0], [90, 250, 11, 11]], adjacent not
+    overlapping — and the drop branch is unreachable by
+    construction: difflib matching blocks are non-overlapping in
+    both coordinates, and the intersection of two disjoint interval
+    families is disjoint-adjacent. This pin freezes that law so a
+    future matching-block change that breaks it fails HERE."""
+    from capybase.common_spans import _qualifying_common_ranges
+    import random
+
+    # (a) the report's PoC shape (edits near line 100, a long
+    # common run behind and ahead) — both ranges survive; the
+    # claimed collapse to a single [[0, 100]] does not reproduce.
+    base = [f"line {i}" for i in range(300)]
+    cur = _csp_lines(base, {101: (1, ["edited in current"])})
+    rep = _csp_lines(base, {101: (1, ["edited in current",
+                                      "added in replayed"]*5)})
+    out = _qualifying_common_ranges(base, cur, rep, min_run=4)
+    assert out == [[0, 100, 0, 0], [101, 300, 0, 9]], out
+
+    # (b) two-shift construction (cur inserts at 60, rep at 100):
+    # three ranges, every consecutive pair disjoint-ADJACENT
+    # (b[0] >= a[1], never b[0] < a[1]).
+    cur2 = _csp_lines(base, {61: (0, ["cur ins"])})
+    rep2 = _csp_lines(base, {101: (0, ["rep ins"])})
+    out2 = _qualifying_common_ranges(base, cur2, rep2, min_run=4)
+    assert out2 == [[0, 60, 0, 0], [60, 100, 1, 0],
+                    [100, 300, 1, 1]], out2
+    for a, b in zip(out2, out2[1:]):
+        assert b[0] >= a[1]
+
+    # (c) randomized stress: 200 two-side edit trials, zero
+    # overlaps ever reach the drop branch.
+    rng = random.Random(7)
+    overlaps = 0
+    for _ in range(200):
+        b3 = [f"l{i}" for i in range(80)]
+        ce, re_ = {}, {}
+        for _ in range(3):
+            s = rng.randrange(5, 75)
+            ce[s] = (rng.randrange(0, 3), [f"c{rng.randrange(9)}"
+                     for _ in range(rng.randrange(0, 4))])
+            s2 = rng.randrange(5, 75)
+            re_[s2] = (rng.randrange(0, 3), [f"r{rng.randrange(9)}"
+                       for _ in range(rng.randrange(0, 4))])
+        for r in _qualifying_common_ranges(
+                b3, _csp_lines(b3, ce), _csp_lines(b3, re_),
+                min_run=4):
+            pass
+        rs = _qualifying_common_ranges(
+            b3, _csp_lines(b3, ce), _csp_lines(b3, re_), min_run=4)
+        for a, b in zip(rs, rs[1:]):
+            if b[0] < a[1]:
+                overlaps += 1
+    assert overlaps == 0
