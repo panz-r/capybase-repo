@@ -122,6 +122,26 @@ def _validate_snapshot(snapshot) -> None:
 
     for name, entry in mech.items():
         _check(entry, f"mechanism {name!r}")
+        # RR24-78: the CONTEXT tier's entries are numeric fields the
+        # context-aware rank reads — a NaN context solve_rate does
+        # not crash rank, it LIES (the module's own lesson); the
+        # validation stops at the mechanism level today.
+        ctxs = entry.get("contexts")
+        if isinstance(ctxs, dict):
+            for cname, centry in ctxs.items():
+                if not isinstance(centry, dict):
+                    raise ValueError(
+                        f"snapshot mechanism {name!r} context "
+                        f"{cname!r} must be an object")
+                # the context tier carries solve_rate (+ counts);
+                # rank reads ONLY the rate from it — validate that
+                # one field finitely (the module's NaN lesson).
+                sr = centry.get("solve_rate")
+                if not _is_finite_num(sr):
+                    raise ValueError(
+                        f"snapshot mechanism {name!r} context "
+                        f"{cname!r} solve_rate must be a real "
+                        f"finite number, got {sr!r}")
     _check(glob, "global")
 
 
@@ -226,7 +246,7 @@ def replay_policy(roots, *, snapshot=None,
     snapshot is validated and used verbatim. Returns the
     report dict (canonical render via ``render_report``)."""
     from capybase.mechanism_attempt import attempt_fingerprint
-    from capybase.policy_v1 import rank, train_snapshot
+    from capybase.policy_v1 import _context_bucket, rank, train_snapshot
 
     cost_weight = _validate_cost_weight(cost_weight)
     events, unreadable = _scan_events(roots)
@@ -298,6 +318,13 @@ def replay_policy(roots, *, snapshot=None,
                 "eligible": ([str(m) for m in eligible]
                              if isinstance(eligible, list)
                              else []),
+                # RR24-78: the shadow event journals the unit's PATH
+                # at the event level — the replay re-derives the SAME
+                # context bucket the online rank used (context-blind
+                # ranking diverged from the recorded v1_choice on
+                # every context-differentiated snapshot).
+                "context": _context_bucket(
+                    {"path": ev.get("path") or p.get("path") or ""}),
             })
         elif et == ATTEMPT_EVENT:
             key = (sid, str(p.get("fingerprint") or ""))
@@ -362,6 +389,7 @@ def replay_policy(roots, *, snapshot=None,
     matches_recorded = 0
     for r in v1_rows:
         order = rank(list(r["eligible"]), snapshot,
+                     context=r.get("context") or None,
                      cost_weight=cost_weight) \
             if r["eligible"] else []
         replay_choice = order[0] if order else None

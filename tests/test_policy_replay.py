@@ -597,3 +597,56 @@ def test_rr20_55_disagreement_rows_carry_their_v0_choice(tmp_path):
     assert dis, "fixture must produce a disagreement row"
     for d in dis:
         assert d["v0_choice"] == "docs_union", d   # pre-fix: None
+
+
+def test_rr24_78_bucket_uses_the_filename_and_replay_ranks_in_context(tmp_path):
+    """RR24-78 (fails pre-fix on both legs): (1) _context_bucket
+    rsplit the WHOLE path — a dot in a DIRECTORY name made
+    '.github/workflows/Makefile' bucket as
+    'github/workflows/Makefile' (per-path fragmentation of
+    extensionless files); (2) the replay called rank WITHOUT the
+    context while the online shadow ranked WITH it — replaying the
+    exact same snapshot at the same cost diverged from the
+    recorded v1_choice on every context-differentiated snapshot,
+    inflating flips with phantom switches; and the snapshot
+    validation stopped at the mechanism level, letting a NaN
+    context rate lie inside rank."""
+    import json
+    from capybase.policy_v1 import _context_bucket, rank
+    from capybase.policy_replay import V1_EVENT, replay_policy
+
+    # leg 1: the bucket reads the FILENAME's extension only
+    assert _context_bucket({"path": ".github/workflows/Makefile"}) == "none"
+    assert _context_bucket({"path": "v1.2/Dockerfile"}) == "none"
+    assert _context_bucket({"path": "src/app.py"}) == "py"
+
+    # leg 2: replay reproduces the recorded context-tier choice
+    snapshot = {
+        "schema": "capybase.policy_v1.v1",
+        "mechanisms": {
+            "m_global": {"observations": 10, "solve_rate": 0.8,
+                         "p90_wall_ms": 100.0,
+                         "contexts": {"py": {"observations": 10,
+                                             "solve_rate": 0.2}}},
+            "m_py": {"observations": 10, "solve_rate": 0.6,
+                     "p90_wall_ms": 100.0,
+                     "contexts": {"py": {"observations": 10,
+                                         "solve_rate": 0.95}}},
+        },
+        "global": {"observations": 20, "solve_rate": 0.5,
+                   "p90_wall_ms": 100.0},
+    }
+    online = rank(["m_global", "m_py"], snapshot, context="py")[0]
+    assert online == "m_py"          # the context tier flips the order
+    j = tmp_path / "journal.jsonl"
+    j.write_text(json.dumps({
+        "event_type": V1_EVENT, "session_id": "s", "seq": 1,
+        "path": "src/app.py",
+        "payload": {"state_key": "k", "running_choice": "m_global",
+                    "v1_choice": online, "agree": False,
+                    "eligible": ["m_global", "m_py"]}}) + "\n")
+    rep = replay_policy([tmp_path], snapshot=snapshot)
+    # the replay's choice MATCHES the recorded v1 choice (pre-fix,
+    # the context-blind rank picked m_global — matches_recorded 0)
+    assert rep["v1"]["matches_recorded"] == 1
+    assert rep["v1"]["replay_disagree"] == 1      # vs the RUNNING v0

@@ -29386,8 +29386,9 @@ attach_brief_advisory(prompt, _brief, _window)
         # file-suffix bucket, the same key learn() trained its
         # per-context rates by (the hierarchical backoff finally
         # acts at decision time, not just at training time).
-        _ctx = (str(getattr(unit, "path", "") or "").rsplit(".", 1)[-1]
-                if "." in str(getattr(unit, "path", "") or "") else "none")
+        _path_s = str(getattr(unit, "path", "") or "")
+        _ctx = (_path_s.rsplit("/", 1)[-1].rsplit(".", 1)[-1]
+                if "." in _path_s.rsplit("/", 1)[-1] else "none")
         order = rank(eligible, snap, context=_ctx)
         if not order:
             return None
@@ -29698,9 +29699,9 @@ attach_brief_advisory(prompt, _brief, _window)
             eligible = self._v1_eligible_mechanisms()
             # RR20-32: the counterfactual ranks under the SAME
             # context tier the dispatch now uses (apples to apples).
-            _ctx = (str(getattr(unit, "path", "") or "").rsplit(".", 1)[-1]
-                    if "." in str(getattr(unit, "path", "") or "")
-                    else "none")
+            _path_s = str(getattr(unit, "path", "") or "")
+            _ctx = (_path_s.rsplit("/", 1)[-1].rsplit(".", 1)[-1]
+                    if "." in _path_s.rsplit("/", 1)[-1] else "none")
             order = rank(eligible, snap, context=_ctx)
             v1_choice = order[0] if order else None
             entry = (snap["mechanisms"].get(v1_choice)

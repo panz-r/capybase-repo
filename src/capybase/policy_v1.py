@@ -44,7 +44,13 @@ def _context_bucket(row: dict) -> str:
     mechanism (the row's own features; no post-attempt
     fields)."""
     path = str(row.get("path") or "")
-    suffix = path.rsplit(".", 1)[-1] if "." in path else ""
+    # RR24-78: the extension lives in the FILENAME's last segment —
+    # the whole-path rsplit read a dot in a DIRECTORY name
+    # ('.github/workflows/Makefile' -> 'github/workflows/Makefile',
+    # 'v1.2/Dockerfile' -> '2/Dockerfile'), fragmenting extensionless
+    # files across per-path buckets.
+    name = path.rsplit("/", 1)[-1]
+    suffix = name.rsplit(".", 1)[-1] if "." in name else ""
     return suffix or "none"
 
 
