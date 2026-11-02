@@ -234,10 +234,23 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
                                    + r2.stderr.strip()[:120]])
         touched = sorted({op.file for op in plan.operations})
         texts = {}
+        # RR24-51: plan_simulate's RR20-50 law, ported — the oracle
+        # was the lone reader still splitting raw: the phantom
+        # trailing "" inflated the oracle's _n_lines by one against
+        # the simulate's (span acceptance disagreeing between the
+        # two), and the join-back stripped POSIX trailing newlines
+        # (write-tree hashing a NOEOL blob against git's — false
+        # MISMATCH verdicts with zero content difference).
+        eol = {}
         for f in touched:
             rb = _run("show", f":{f}")
             if rb.ok:
-                texts[f] = rb.stdout.split("\n")
+                ends_nl = rb.stdout.endswith("\n")
+                eol[f] = ends_nl
+                lines = rb.stdout.split("\n")
+                if ends_nl:
+                    lines.pop()       # the phantom after the final \n
+                texts[f] = lines
         new_texts, structural = _apply_operations(
             texts, plan.operations)
         if structural:
@@ -256,7 +269,10 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
                     path.unlink()
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("\n".join(lines), encoding="utf-8")
+                body = "\n".join(lines)
+                if eol.get(f, True):
+                    body += "\n"
+                path.write_text(body, encoding="utf-8")
         add = _run("add", "-A")
         wt = _run("write-tree")
         if not (add.ok and wt.ok):

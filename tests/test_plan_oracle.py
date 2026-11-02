@@ -312,12 +312,18 @@ def test_rr18_40_whole_file_deletion_is_not_an_empty_blob(repo,
     tree = _oid(repo, "rev-parse", "HEAD^{tree}")
     ob = PatchObligation(
         obligation_id="O1", path="f.py", operation="DELETE",
-        source_span=(1, 6), target_span=(1, 6),
+        # RR24-51: the span is (1, 5) — the file's honest line
+        # count. The pin's original (1, 6) was authored against the
+        # oracle's PHANTOM trailing "" (split("\n") of a POSIX
+        # blob), which RR24-51 removed: the oracle now reads the
+        # same 5 lines plan_simulate always read (RR20-50's law),
+        # and a 6-line span on a 5-line file honestly declines.
+        source_span=(1, 5), target_span=(1, 5),
         preimage=tuple(BASE_TEXT.splitlines()), postimage=(),
         state=ObligationState.TRANSPORTED, replacement=())
     plan = build_replay_plan(
         [ob], source_commit=source, target_tree=tree,
-        transport_ops={"O1": {"file": "f.py", "span": (1, 6),
+        transport_ops={"O1": {"file": "f.py", "span": (1, 5),
                               "content": ()}})
     result = run_differential_oracle(
         plan, git_backend, source_oid=source, target_oid=target,
@@ -325,3 +331,71 @@ def test_rr18_40_whole_file_deletion_is_not_an_empty_blob(repo,
     assert result.verdict is OracleVerdict.CORRECT
     assert result.git_tree == result.plan_tree
     assert _teardown_complete({"repo": repo})
+
+
+def test_rr24_51_phantom_eof_line_no_longer_corrupts_the_tree(repo,
+                                                              git_backend):
+    """RR24-51 (fails pre-fix at the reason): the oracle was the
+    lone reader still splitting raw — a POSIX blob's phantom
+    trailing "" inflated its line count past plan_simulate's
+    (RR20-50), so a span authored in the PHANTOM coordinate system
+    (end = 6 on a 5-line file) applied and CONSUMED the phantom:
+    the join-back wrote a NOEOL blob against git's POSIX tree — a
+    FALSE 'tree differs' mismatch with zero content difference.
+    Post-fix the phantom is gone; the invalid span honestly
+    declines with the structural reason (the same law simulate
+    already followed), and an honest last-line span round-trips
+    the trailing newline to tree parity."""
+    from capybase.plan_oracle import run_differential_oracle
+    from capybase.replay_plan import build_replay_plan
+
+    MOD = BASE_TEXT.replace("return 2", "return 20")
+    (repo / "f.py").write_text(BASE_TEXT)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text(MOD)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "edit the last line")
+    source = _oid(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    (repo / "g.py").write_text("G = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "target work")
+    target = _oid(repo, "rev-parse", "HEAD")
+    tree = _oid(repo, "rev-parse", "HEAD^{tree}")
+
+    def _ob(span):
+        return PatchObligation(
+            obligation_id="O1", path="f.py", operation="MODIFY",
+            source_span=span, target_span=span,
+            preimage=("    return 2",),
+            postimage=("    return 20",),
+            state=ObligationState.RESOLVED_RESIDUAL,
+            replacement=("    return 20",))
+
+    # the phantom-coordinate span honestly declines (pre-fix it
+    # APPLIED, consumed the phantom, and wrote a NOEOL blob — the
+    # false 'tree differs: f.py')
+    bad = build_replay_plan(
+        [_ob((5, 6))], source_commit=source, target_tree=tree,
+        transport_ops={"O1": {"file": "f.py", "span": (5, 6),
+                              "content": ("    return 20",)}})
+    res_bad = run_differential_oracle(
+        bad, git_backend, source_oid=source, target_oid=target,
+        case="phantom-span")
+    assert res_bad.verdict is OracleVerdict.MISMATCH
+    assert any("does not fit" in m for m in res_bad.mismatch)
+    assert not any("tree differs" in m for m in res_bad.mismatch)
+
+    # the honest last-line span round-trips the trailing newline:
+    # plan tree == git's cherry-pick tree, verdict CORRECT
+    good = build_replay_plan(
+        [_ob((5, 5))], source_commit=source, target_tree=tree,
+        transport_ops={"O1": {"file": "f.py", "span": (5, 5),
+                              "content": ("    return 20",)}})
+    res_good = run_differential_oracle(
+        good, git_backend, source_oid=source, target_oid=target,
+        case="honest-span")
+    assert res_good.verdict is OracleVerdict.CORRECT
+    assert res_good.git_tree == res_good.plan_tree
