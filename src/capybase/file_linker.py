@@ -32,7 +32,6 @@ from __future__ import annotations
 from capybase.import_union import (
     parse_use_leaves,
     _render_group_member,
-    _leaf_identity,
     _parse_visibility_and_attrs,
 )
 from capybase.langs import is_c_family
@@ -138,13 +137,24 @@ def deduplicate_imports(
             for leaf in leaves:
                 # Include visibility in the dedup key so `use X` and `pub use X`
                 # are treated as distinct (they have different scoping semantics).
-                identity = (_leaf_identity(leaf)[0], _leaf_identity(leaf)[1], vis)
-                path_key = ("path", vis, leaf.path)
-                if identity in seen_paths or path_key in seen_paths:
+                # RR24-37: the key is the FULL declaration identity
+                # (path + binding + vis) — _leaf_identity is a
+                # COLLISION detector (binding-name only, path-blind
+                # by design for its conflict-detection job), and
+                # keying dedup on it silently DELETED distinct
+                # imports that share a binding name
+                # (crate::foo::Item after crate::bar::Item); the
+                # separate path-only leg had the inverse disease,
+                # dropping `use a::X as Y;` after `use a::X;` (same
+                # path, DISTINCT binding). A duplicate is same path
+                # AND same binding AND same vis — anything less is
+                # the compiler's collision to report, never the
+                # linker's to delete.
+                identity = ("leaf", leaf.path, leaf.binding, vis)
+                if identity in seen_paths:
                     continue  # duplicate — skip
                 fresh.append(leaf)
                 seen_paths.add(identity)
-                seen_paths.add(path_key)
             line_leaves[idx] = fresh
 
         # Second pass: edit lines based on remaining fresh leaves.

@@ -391,3 +391,47 @@ def test_rr21_38_mixed_depth_and_self_groups_rebuild():
     # a leaf NOT under the root declines (never a lying rebuild)
     fresh5 = [NS(path=["tokio", "sync"], alias=None, kind="name")]
     assert _rebuild_import_line("use std::{io};\n", fresh5) is None
+
+
+def test_rr24_37_dedup_key_is_the_full_declaration_not_the_binding():
+    """RR24-37 (fails pre-fix): dedup keyed on _leaf_identity — a
+    COLLISION detector (binding-name only, path-blind by design) —
+    silently deleted distinct imports sharing a binding name
+    (crate::bar::Item after crate::foo::Item); the separate
+    path-only leg had the inverse disease, dropping `use a::X as
+    Y;` after `use a::X;` (same path, DISTINCT binding). A
+    duplicate is same path AND same binding AND same vis."""
+    from capybase.file_linker import deduplicate_imports
+
+    # victim 1: distinct paths, same short binding — both live
+    r, c = deduplicate_imports(
+        "use crate::foo::Item;\nuse crate::bar::Item;\n", "rust")
+    assert c == 0
+    assert "crate::foo::Item" in r and "crate::bar::Item" in r
+
+    # victim 2: same path, aliased binding — both live
+    r2, c2 = deduplicate_imports(
+        "use a::X;\nuse a::X as Y;\n", "rust")
+    assert c2 == 0
+    assert "use a::X as Y;" in r2
+
+    # true duplicates still collapse
+    r3, c3 = deduplicate_imports(
+        "use std::io::Result;\nuse std::io::Result;\n", "rust")
+    assert c3 == 1 and r3 == "use std::io::Result;\n"
+
+    # glob duplicates still collapse
+    r4, c4 = deduplicate_imports(
+        "use a::*;\nuse a::*;\n", "rust")
+    assert c4 == 1 and r4 == "use a::*;\n"
+
+    # visibility stays part of the identity
+    r5, c5 = deduplicate_imports(
+        "use std::io::Result;\npub use std::io::Result;\n", "rust")
+    assert c5 == 0 and "pub use" in r5
+
+    # group partial: the duplicate leaf dies, the fresh one lives
+    r6, c6 = deduplicate_imports(
+        "use std::io::{Result, Write};\nuse std::io::Result;\n", "rust")
+    assert c6 == 1
+    assert "Write" in r6 and r6.count("Result") == 1
