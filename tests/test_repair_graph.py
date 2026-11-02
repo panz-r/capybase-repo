@@ -297,3 +297,46 @@ def test_rr20_80_include_resolution_is_seed_independent():
     # the header preference leg and the decline leg are unchanged
     assert _resolve_include("util", {"a/util.h", "b/util.h"}) == "a/util.h"
     assert _resolve_include("nowhere", files) is None
+
+
+def test_rr24_80_deletion_spans_and_compile_unit_linkage():
+    """RR24-80 (fails pre-fix on both legs): (1) a pure deletion's
+    candidate span was (j1+1, j1+1) — the UNTOUCHED following
+    line's 1-based number — and the overlap test drew a false
+    modified_by edge onto whatever entity happened to live there
+    (deleting dead() marked untouched bar()); (2) Tier-2
+    compiles_in edges were decorative — the walks route through
+    _included_by/_includes, which the builder never updated, so a
+    supplied compile_units map changed no query. The deletion span
+    is the house empty-slot (j1+1, j1); the compile-unit edges now
+    feed the walk indexes."""
+    from capybase.repair_graph import build_repair_graph, edits_from_diffs
+
+    # leg 1: the pure-deletion span and the false modified_by
+    edits = edits_from_diffs(
+        {"a.c": "int dead(void);\nint bar(void) { return 0; }\n"},
+        {"a.c": "int bar(void) { return 0; }\n"})
+    assert [(e.file, e.span) for e in edits] == [("a.c", (1, 0))]
+    rg = build_repair_graph(
+        candidate_texts={"a.h": "int foo(void);\n",
+                         "a.c": "int bar(void) { return 0; }\n"},
+        edits=edits, compile_units={"a.h": "a.c"})
+    mod = [(str(e.src.key), str(e.dst.key)) for e in rg.edges
+           if getattr(e, "kind", "") == "modified_by"]
+    assert mod == []                       # bar untouched by dead's death
+
+    # a deletion INSIDE an entity still attributes to it
+    edits2 = edits_from_diffs(
+        {"a.c": "int f(void) {\n    int x = 1;\n    int y = 2;\n"
+                "    return x;\n}\n"},
+        {"a.c": "int f(void) {\n    int x = 1;\n    return x;\n}\n"})
+    rg2 = build_repair_graph(
+        candidate_texts={
+            "a.c": "int f(void) {\n    int x = 1;\n    return x;\n}\n"},
+        edits=edits2)
+    mod2 = [(str(e.src.key), str(e.dst.key)) for e in rg2.edges
+            if getattr(e, "kind", "") == "modified_by"]
+    assert mod2 == [("a.c:3-2", "f")]
+
+    # leg 2: the compile-unit map feeds the include walks
+    assert rg.files_including("a.h", expand=False) == {"a.c"}

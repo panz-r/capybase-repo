@@ -209,7 +209,13 @@ def edits_from_diffs(target_texts: dict[str, str],
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":
                 continue
-            span = (j1 + 1, max(j1 + 1, j2))  # 1-based inclusive in C
+            # RR24-80: a PURE DELETION's candidate-side span is the
+            # EMPTY slot (j1+1, j1) — the house insertion-slot
+            # convention — not (j1+1, j1+1), which names the
+            # UNTOUCHED following line and drew false modified_by
+            # edges onto the entity that happens to live there.
+            span = ((j1 + 1, j1) if j1 == j2 and tag == "delete"
+                    else (j1 + 1, max(j1 + 1, j2)))
             out.append(CandidateEdit(
                 id=f"{path}:{span[0]}-{span[1]}", file=path, span=span,
                 before="\n".join(t[i1:i2]), after="\n".join(c[j1:j2]),
@@ -356,6 +362,12 @@ class RepairGraph:
                 self.nodes[(NODE_FILE, tu)],
                 provenance="tier2: compile_commands unit",
                 tier=TIER_INCLUDES)
+            # RR24-80: the walk's indexes — the edge alone was
+            # decorative (files_including and attribution route
+            # through _included_by, never through the edge list),
+            # so a supplied compile_units map changed NOTHING.
+            self._included_by.setdefault(header, set()).add(tu)
+            self._includes.setdefault(tu, set()).add(header)
 
     def ensure_include_tier(self) -> None:
         """P65: expand to Tier 2 on demand — a no-op once expanded
