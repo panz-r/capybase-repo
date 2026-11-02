@@ -649,3 +649,45 @@ def test_rr22_14_15_masked_depth_and_normalized_headers():
              other_diff) is None or \
         F(cand, "    pub fn render(&self) -> String {",
           other_diff) != (2, "    ")
+
+
+def test_rr24_15_eof_destinations_scan_the_whole_file():
+    """RR24-15 (fails pre-fix): an EOF destination's backward scan
+    broke on the LAST container anywhere in the file — an impl at
+    line 30 of 80 set container_start=30, the scoped check covered
+    only 30..80, and the `container_start == 0` file-level guard
+    never fired — so everything ABOVE that container went unchecked
+    and a same-named TOP-LEVEL item earlier in the file duplicated
+    at EOF (probe pre-fix: format_id above an impl permitted a
+    second format_id — E0428 at build). EOF insertions now scan the
+    ENTIRE file; container destinations keep the RR15-34 scoped
+    law. OBSERVATION: a top-level item sharing a name with an impl
+    METHOD (legal Rust, different scopes) declines too — the
+    pre-existing false-positive class of the EOF path, unchanged by
+    this fix (declined pre-fix as well); a depth-aware top-level-
+    only scan is the refinement."""
+    from capybase.keyed_item_union import _item_codec
+    codec = _item_codec()
+    text = ("pub fn format_id(id: u64) -> String "
+            '{ format!("id:{}", id) }\n'
+            "\n"
+            "pub struct Config;\n"
+            "impl Config {\n"
+            "    pub fn new() -> Self { Config }\n"
+            "}\n")
+    dup = ('pub fn format_id(id: u64) -> String '
+           '{ format!("ID:{}", id) }')
+    assert codec.try_edit(text, dup, text + dup + "\n") is None
+    # a genuinely-new top-level item still applies at EOF
+    fresh = "pub fn helper2(x: u8) -> u8 { x + 1 }"
+    r = codec.try_edit(text, fresh, text + fresh + "\n")
+    assert r is not None                       # pre-fix control
+    # the container destination's scoped law rides unchanged: a
+    # same-named item in the DESTINATION container still declines
+    text2 = ("pub struct S;\n"
+             "impl S {\n"
+             "    fn a(&self) {}\n"
+             "}\n")
+    item2 = "fn a() {}"
+    assert codec.try_edit(text2, item2,
+                          text2 + item2 + "\n") is None
