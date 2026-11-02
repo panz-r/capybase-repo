@@ -302,3 +302,30 @@ def test_side_candidates_drop_empty_sides():
     # both-sides-present file still yields both
     both = dict(_whole_file_side_candidates([_sc_unit("a", "b")]))
     assert set(both) == {"current", "replayed"}
+
+
+def test_rr26_19_residual_append_keeper_falls_to_insertion_within_deletion():
+    """RR26-19's gate-caught residual (fails pre-residual-fix): once a
+    substantive-base APPEND classified "modified" (RR26-19's own law —
+    a 9-line import base is not near-empty), the delete_side
+    relaxation swallowed the flask-0006 shape — a keeper whose entire
+    diff vs base is ONE INSERTED line inside the deleting side's span.
+    The relaxation now requires the keeper to have DROPPED a base line
+    (a rewrite — protobuf-0053's 1-line rename collateral to a
+    23-line cleanup); a pure-append keeper declines here so the finer
+    ladder rung (insertion_within_deletion: keep the deletion AND
+    rescue the self-contained insertion) decides."""
+    base = "\n".join([
+        "import os", "import sys", "import typing", "import json",
+        "import logging", "import functools", "import collections",
+        "", "def app():", "    return 1", ""])
+    deleter = "import json\n\ndef app():\n    return 1\n"   # 6 lines gone
+    append_keeper = base.replace(
+        "import json\n", "import json\nimport urllib.parse\n")
+    # the pure-append keeper (dropped ZERO base lines) declines the
+    # relaxation — the insertion survives the deletion downstream
+    assert _accept_deletion(base, deleter, append_keeper) is None
+    # the rewrite keeper (a 1-line replace — the protobuf-0053 shape)
+    # still supersedes the substantial deletion
+    rewrite_keeper = base.replace("    return 1\n", "    return 11\n")
+    assert _accept_deletion(base, deleter, rewrite_keeper) == deleter

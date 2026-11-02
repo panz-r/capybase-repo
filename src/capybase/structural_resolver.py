@@ -810,8 +810,22 @@ def _accept_deletion(base: str, current: str, replayed: str) -> str | None:
             in line_matcher(_base_l, _keep_l).get_opcodes()
             if tag != "equal"
         )
+        # RR26-19 residual: the relaxation is for a keeper that
+        # REWROTE something (a replace — protobuf-0053's 1-line
+        # _WIN32→_MSC_VER rename collateral to a 23-line cleanup).
+        # A keeper that only APPENDED (dropped zero base lines) is
+        # the insertion_within_deletion shape — the finer ladder rung
+        # that keeps the deletion AND rescues the self-contained
+        # insertion (flask-0006); this coarse rule must not swallow
+        # it now that substantive-base appends classify "modified".
+        _n_dropped = sum(
+            i2 - i1
+            for tag, i1, i2, j1, j2
+            in line_matcher(_base_l, _keep_l).get_opcodes()
+            if tag in ("delete", "replace"))
         _n_deleted = len(_base_l) - len(deleter.splitlines())
-        if _n_changed <= 2 and _n_deleted >= 5:
+        if (_n_changed <= 2 and _n_deleted >= 5
+                and _n_dropped > 0):
             return deleter
     return None
 
