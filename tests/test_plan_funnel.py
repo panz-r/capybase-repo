@@ -388,3 +388,28 @@ def test_rr18_46_construction_decline_obligations_are_residual(tmp_path):
     assert stats.discharge_rate == 0.0       # nothing was discharged
 
 
+
+
+def test_rr24_61_unsupported_states_tally_as_residual(tmp_path):
+    """RR24-61 (fails pre-fix; the report's API was stale — the
+    live funnel folds journal state dicts, the same disease at the
+    live site): UNSUPPORTED obligations counted toward the
+    extracted total but toward NO bucket, so an all-unsupported
+    commit read residual 0 and residual_reduction 1.0 — a PERFECT
+    reduction for a commit whose planning was abandoned (the
+    operation kinds have no mechanism). UNSUPPORTED is terminal
+    still-needs-work: it tallies as residual."""
+    d = tmp_path / "session"
+    _write_journal(d / "journal.jsonl", [
+        ("step_started", {"step": 1}),
+        ("replay_plan_rescued", {
+            "commit": "c1", "plan_id": "replay-u",
+            "states": {"unsupported": 5},
+            "paths": ["f.py"]}),
+        ("step_continued", {}),
+    ])
+    stats = aggregate_roots([tmp_path])
+    assert stats.obligations_extracted == 5
+    assert stats.residual == 5
+    red = stats.residual_reduction
+    assert red is not None and red < 0.05, red

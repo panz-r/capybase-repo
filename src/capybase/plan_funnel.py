@@ -389,6 +389,13 @@ def _fold_states_no_commit(payload: dict,
     stats.transported += int(states.get("direct_transport") or 0)
     stats.transformed += int(states.get("transformed") or 0)
     stats.residual += int(states.get("residual") or 0)
+    # RR24-61: UNSUPPORTED is a terminal still-needs-work state
+    # (the operation kind has NO mechanism — the obligation was
+    # abandoned, not resolved); uncounted, an all-unsupported
+    # commit contributed its obligations to the extracted total
+    # but nothing to any bucket, and residual_reduction read 1.0
+    # — a PERFECT reduction for a commit planning abandoned.
+    stats.residual += int(states.get("unsupported") or 0)
     stats._resolved += int(states.get("resolved") or 0)
     stats._obsolete += int(states.get("obsolete_with_proof") or 0)
     # (model_planned stays 0 by design: MODEL_PROPOSAL is a plan
