@@ -547,3 +547,52 @@ def test_rr22_34_boolean_limit_is_a_schema_error():
     assert PromptProfile.from_dict({}).example_limit == 2
     with pytest.raises(ValueError, match="example_limit"):
         PromptProfile.from_dict({"example_limit": "two"})
+
+
+def test_rr26_15_enum_members_deserialize_and_invariants_live_on_the_dataclass():
+    """RR26-15 (fails pre-fix on BOTH legs): (A) from_dict's _enum ran
+    EnumCls(str(raw)) on every payload, and str() of an Enum member is
+    'Class.MEMBER' — a dict already carrying the right member (a
+    programmatic dict, not a decoded file) crashed the STRICT parse
+    instead of accepting it. (B) from_dict validated its axes but the
+    two OTHER construction paths (direct ctor, with_variant) bypassed
+    everything: PromptProfile(example_limit=-10) and
+    with_variant(output_layout='not_an_enum') injected a negative
+    slice and a non-enum into every prompt build. The invariants now
+    live on the dataclass itself — all three doors enforce them."""
+    import pytest
+    from capybase.prompt_profile import (
+        ConflictSummaryMode, OutlineMode, OutputLayout, PromptProfile,
+    )
+
+    # Leg A: the right member rides verbatim (pre-fix: ValueError naming
+    # 'OutputLayout.MARKDOWN_CODE' as an invalid value)
+    p = PromptProfile.from_dict(
+        {"output_layout": OutputLayout.MARKDOWN_CODE,
+         "outline": OutlineMode.NONE})
+    assert p.output_layout is OutputLayout.MARKDOWN_CODE
+    assert p.outline is OutlineMode.NONE
+    # the collision guard: a WRONG-class member still refuses — 'none'
+    # is both OutlineMode.NONE and ConflictSummaryMode.NONE, so the
+    # .value-coercion shape would smuggle it (the report's blueprint
+    # would have; the adopted fix does not)
+    with pytest.raises(ValueError, match="conflict_summary_mode"):
+        PromptProfile.from_dict(
+            {"conflict_summary_mode": OutlineMode.NONE})
+    # decoded-string payloads and the file round-trip unchanged
+    assert PromptProfile.from_dict(
+        {"output_layout": "markdown_code"}).output_layout \
+        is OutputLayout.MARKDOWN_CODE
+    assert PromptProfile.from_dict(p.to_dict()) == p
+
+    # Leg B: all three construction doors refuse the degenerates
+    for bad in ({"example_limit": -5}, {"example_limit": True},
+                {"output_layout": "not_an_enum"}):
+        with pytest.raises(ValueError):
+            PromptProfile(**bad)
+        with pytest.raises(ValueError):
+            PromptProfile().with_variant(**bad)
+    # the lawful variant still rides (the DOE harness's shape)
+    ok = PromptProfile().with_variant(
+        example_limit=1, output_layout=OutputLayout.MARKDOWN_CODE)
+    assert ok.example_limit == 1 and ok.tag() == "#md+ex1"

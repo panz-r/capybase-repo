@@ -206,6 +206,39 @@ class PromptProfile:
     parse_repair_mode: ParseRepairMode = ParseRepairMode.AUTO_REPAIR
     retry_schedule: RetrySchedule = RetrySchedule.STANDARD
 
+    def __post_init__(self) -> None:
+        # RR26-15: from_dict validated but the two OTHER construction
+        # paths bypassed it — a direct PromptProfile(example_limit=-10)
+        # or with_variant(output_layout='not_an_enum') injected a
+        # negative slice and a non-enum into every prompt build. The
+        # invariants now live on the dataclass itself, so all three
+        # paths enforce them (from_dict keeps its STRICT, axis-naming
+        # messages for dict payloads — this is the last-line door).
+        if (isinstance(self.example_limit, bool)
+                or not isinstance(self.example_limit, int)
+                or self.example_limit < 0):
+            raise ValueError(
+                f"PromptProfile.example_limit must be a non-negative "
+                f"int, got {self.example_limit!r}")
+        for name, val, cls in (
+            ("output_layout", self.output_layout, OutputLayout),
+            ("history_framing", self.history_framing, HistoryFraming),
+            ("instruction_position", self.instruction_position,
+             InstructionPosition),
+            ("outline", self.outline, OutlineMode),
+            ("rule_emphasis", self.rule_emphasis, RuleEmphasis),
+            ("conflict_summary_mode", self.conflict_summary_mode,
+             ConflictSummaryMode),
+            ("side_ordering", self.side_ordering, SideOrdering),
+            ("parse_repair_mode", self.parse_repair_mode,
+             ParseRepairMode),
+            ("retry_schedule", self.retry_schedule, RetrySchedule),
+        ):
+            if not isinstance(val, cls):
+                raise ValueError(
+                    f"PromptProfile.{name} must be a {cls.__name__} "
+                    f"member, got {val!r}")
+
     # NOTE: this is a FROZEN dataclass. Direct field assignment raises
     # FrozenInstanceError with no hint about the alternative. ALWAYS use
     # with_variant() for creating modified copies — it validates field
@@ -320,6 +353,16 @@ class PromptProfile:
 
         def _enum(EnumCls, key, default):
             raw = d.get(key, default.value)
+            # RR26-15: a payload already carrying the right Enum member
+            # (a programmatic dict, not a decoded file) used to crash —
+            # str(member) is 'Class.MEMBER', not the value. Accept the
+            # member verbatim. A member of the WRONG class still takes
+            # the str() path and refuses: coercing through its .value
+            # would smuggle across classes where values collide
+            # ('none' is both OutlineMode.NONE and
+            # ConflictSummaryMode.NONE).
+            if isinstance(raw, EnumCls):
+                return raw
             try:
                 return EnumCls(str(raw))
             except ValueError:
