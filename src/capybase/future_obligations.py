@@ -140,8 +140,47 @@ _RS_USE_RE = re.compile(
 _RS_USE_START_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?use\s")
 
 
+def _imported_leaf_names(text: str) -> set[str]:
+    """Every name the text IMPORTS — python import/from-import leaves
+    and rust ``use`` leaves, via the module's ONE leaf law
+    (:func:`_use_leaf_names`, pre-alias — the same extraction the
+    generator side uses, so obligation names and candidate names can
+    never disagree). Python aliases resolve to their LOCAL name (the
+    name a later line can reference); ``*`` is not a name. RR24-31:
+    an import provides a symbol as surely as a definition does.
+    """
+    names: set[str] = set()
+    for line in text.split("\n"):
+        pym = _PY_IMPORT_RE.match(line)
+        if not pym:
+            continue
+        if pym.group(1):  # from x import a, b as c
+            for n in re.split(r"[,\s]+", pym.group(1)):
+                n = n.strip()
+                if " as " in n:
+                    n = n.split(" as ")[-1].strip()
+                n = n.split(".")[-1]
+                if n and n != "*":
+                    names.add(n)
+        elif pym.group(2):  # import x.y [as z] — the local name wins
+            names.add(pym.group(3) or pym.group(2).split(".")[-1])
+    # RR20-05: rust use statements may span lines; join first.
+    for stmt in _rs_use_statements(text):
+        rsm = _RS_USE_RE.match(stmt)
+        if not rsm:
+            continue
+        body = rsm.group(1).strip()
+        if "{" in body and "}" in body:
+            inner = body[body.find("{") + 1: body.rfind("}")]
+            for item in _split_group_items(inner):
+                names |= _use_leaf_names(item)
+        else:
+            names |= _use_leaf_names(body)
+    return names
+
+
 def _defined_symbols(resolved_text: str) -> set[str]:
-    """Callable/type names the resolution DEFINES (functions/classes/structs/etc.).
+    """Names the resolution PROVIDES (defines OR imports).
 
     Uses the shared signature extractor so Python and Rust definitions are both
     caught with the codebase's existing patterns. Deliberately EXCLUDES plain
@@ -149,13 +188,20 @@ def _defined_symbols(resolved_text: str) -> set[str]:
     "depends on surviving" — a future commit reassigning ``strict_mode`` is a key
     edit (advisory), not a survival obligation. Only callables/types qualify,
     because deleting/renaming a function a later commit calls is a hard break.
+    RR24-31: imported leaves are folded in on BOTH faces — the
+    generator mints obligations for names the text makes available,
+    and the checker's ``dropped`` test passes a candidate that keeps
+    the name via import while its definition moved elsewhere (a
+    candidate that adds ``use crate::other::HashMap;`` after the
+    symbol moved files did NOT drop HashMap, but the old
+    definitions-only read flagged it — a false Tier-A regression).
     """
     try:
         from capybase.resolution_engine import _extract_signatures
 
         sigs = _extract_signatures(resolved_text)
     except Exception:  # noqa: BLE001 - defensive
-        return set()
+        sigs = []
     out: set[str] = set()
     for s in sigs:
         # Signatures look like "fn: name", "def: name", "test: name", etc.
@@ -163,6 +209,10 @@ def _defined_symbols(resolved_text: str) -> set[str]:
         name = parts[1].strip() if len(parts) == 2 else s.strip()
         if name:
             out.add(name)
+    try:
+        out |= _imported_leaf_names(resolved_text)
+    except Exception:  # noqa: BLE001 - defensive
+        pass
     return out
 
 

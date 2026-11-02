@@ -358,3 +358,41 @@ def test_rr24_17_nested_group_imports_yield_every_leaf():
     assert _imports_from_added(
         "use crate::{m::{n::{Deep}, mid}, Top};\n",
         {"Deep", "mid", "Top"}) == {"Deep", "mid", "Top"}
+
+
+def test_rr24_31_imported_names_count_as_kept():
+    """RR24-31 (fails pre-fix): _defined_symbols extracted only
+    fn/def/class/struct signatures — a candidate that keeps a
+    required symbol available via IMPORT (the definition moved
+    elsewhere, or the symbol is external) flagged a FALSE drop and
+    was downgraded from Tier-A. An import provides the name as
+    surely as a definition does."""
+    from capybase.future_obligations import (
+        FutureObligation, FutureObligations, obligations_satisfied,
+        _defined_symbols)
+
+    def chk(text, sym):
+        ob = FutureObligation(kind="import", symbol=sym,
+                              commit_subject="s", required=True)
+        return obligations_satisfied(
+            FutureObligations(obligations=[ob]), text)
+
+    # victims (all false-flagged pre-fix)
+    assert chk("use std::collections::HashMap;\n"
+               "pub fn process() {\n    let mut m = HashMap::new();\n}\n",
+               "HashMap") == (True, [])
+    assert chk("from bar import baz\n\ndef f():\n    return baz\n",
+               "baz") == (True, [])
+    assert chk("import foo\n\ndef f():\n    return foo\n",
+               "foo") == (True, [])
+    assert chk("use std::collections::hash_map::{RandomState, Entry};\n"
+               "fn q() { }", "Entry") == (True, [])
+    assert chk("use std::io::Result as IoResult;\nfn q() { }",
+               "Result") == (True, [])
+    # honest decline: the symbol is REALLY gone (no def, no import)
+    assert chk("pub fn other() { }\n", "HashMap") == (False, ["HashMap"])
+    # the fold: _defined_symbols carries imported leaves
+    assert "HashMap" in _defined_symbols(
+        "use std::collections::HashMap;\nfn q() { }\n")
+    # python star import is not a name
+    assert "*" not in _defined_symbols("from m import *\n")
