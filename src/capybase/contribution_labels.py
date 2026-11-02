@@ -99,17 +99,30 @@ def label_attempts(attempts: list[dict], acceptances: list[dict],
     payloads (M10-13) — a solved-and-final attempt whose unit
     shows a whitelisted alternative WOULD_HAVE_SOLVED is
     REDUNDANT (equivalent-sufficient), not unique."""
-    if final_result == "escalated":
-        # the no-guess law: the counterfactual is unknowable
+    if final_result in ("escalated", "unknown"):
+        # the no-guess law: the counterfactual is unknowable — for an
+        # escalated session by design, for a TORN one (crashed before
+        # completion) because the session's own outcome was never
+        # established; either way the attempts are unknown, never
+        # laundered into a claim (RR26-20: the fold guarded this at
+        # its own call site, the function's door now enforces it too)
         return [{**a, "contribution": UNKNOWN}
                 for a in attempts]
     final_via: dict[str, str] = {}
     for acc in acceptances:          # in journal order — the
         # LAST acceptance per unit wins (supersession)
-        key = str(acc.get("unit_id") or acc.get("path") or "")
         via = str(acc.get("via") or "")
-        if key and via:
-            final_via[key] = via
+        # RR26-20: index under EVERY identity the acceptance carries —
+        # unit_id AND path. The old single `unit_id or path` key
+        # desynced against an attempt keyed the other way (acceptance
+        # path-only, attempt uid-carrying) and a genuine solve labeled
+        # no_effect — the learner's effectiveness scores read the miss.
+        if not via:
+            continue
+        for k in (str(acc.get("unit_id") or ""),
+                  str(acc.get("path") or "")):
+            if k:
+                final_via[k] = via
     # per unit: did a whitelisted alternative provably cover
     # an acceptance? Only events whose via names the unit's
     # FINAL contributor count (a superseded acceptance's
@@ -135,11 +148,17 @@ def label_attempts(attempts: list[dict], acceptances: list[dict],
             for alt in cf.get("alternatives") or [])
     labeled = []
     for a in attempts:
-        unit_key = str(a.get("unit_id") or a.get("path") or "")
+        # RR26-20: resolve through EVERY identity the attempt carries
+        # (uid first, path second) — the mirror of the acceptance-side
+        # indexing above
+        uid = str(a.get("unit_id") or "")
+        pth = str(a.get("path") or "")
+        m_via = final_via.get(uid, "") or final_via.get(pth, "") or ""
+        cov_flag = covered.get(uid) or covered.get(pth)
         if a.get("outcome") == "solved" and _via_matches(
-                final_via.get(unit_key, ""), a.get("mechanism")):
+                m_via, a.get("mechanism")):
             labeled.append({**a, "contribution": (
-                REDUNDANT if covered.get(unit_key)
+                REDUNDANT if cov_flag
                 else UNIQUE)})
         else:
             # a decline produced nothing used; a solve whose

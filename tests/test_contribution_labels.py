@@ -286,3 +286,55 @@ def test_rr19_21_torn_journal_never_launders():
         assert out["sessions"] == 1
         assert out["rows"], "the torn journal still reports its rows"
         assert all(r["contribution"] == UNKNOWN for r in out["rows"]), out
+
+
+def test_rr26_20_torn_sessions_stay_unknown_and_cross_key_solves_resolve():
+    """RR26-20 (fails pre-fix on both legs): (A) label_attempts laundered
+    a TORN session's solved attempts into unique_contribution — the
+    fold guarded `unknown` at its own call site, but the function's
+    door only checked `escalated`, so any direct caller (or a future
+    fold refactor) violated the no-guess law the module is named for:
+    a session that never established completion has an unknowable
+    counterfactual. (B) acceptances and attempts keyed themselves
+    `unit_id OR path` (first non-empty) — an acceptance carrying only
+    path against an attempt carrying unit_id+path desynced the join
+    and a GENUINE solve labeled no_effect, silently depressing the
+    learner's effectiveness scores. Both sides now index under EVERY
+    identity they carry and resolve uid-first-path-second."""
+    from capybase.contribution_labels import (
+        NO_EFFECT, UNKNOWN, UNIQUE, label_attempts,
+    )
+
+    att = [{"outcome": "solved", "mechanism": "structural_resolve",
+            "unit_id": "u1"}]
+    acc = [{"via": "structural", "unit_id": "u1"}]
+
+    # Leg A: the torn session is unknown at the function's own door
+    # (pre-fix: unique_contribution — the laundered claim)
+    assert label_attempts(att, acc, "unknown")[0]["contribution"] \
+        == UNKNOWN
+    # escalated unchanged (control, green both sides)
+    assert label_attempts(att, acc, "escalated")[0]["contribution"] \
+        == UNKNOWN
+
+    # Leg B: the cross-key join resolves (pre-fix: no_effect)
+    att_b = [{"outcome": "solved", "mechanism": "structural_resolve",
+              "unit_id": "u1", "path": "a.py"}]
+    acc_b = [{"via": "structural", "path": "a.py"}]
+    assert label_attempts(att_b, acc_b, "completed")[0][
+        "contribution"] == UNIQUE
+    # the mirror: path-carrying attempt against an acceptance carrying
+    # both (the shared key is the path). An attempt with ONLY path
+    # against an acceptance with ONLY unit_id shares no join key at
+    # all — that pair stays no_effect, honestly unresolvable
+    acc_c = [{"via": "structural", "unit_id": "u1", "path": "a.py"}]
+    att_c = [{"outcome": "solved", "mechanism": "structural_resolve",
+              "path": "a.py"}]
+    assert label_attempts(att_c, acc_c, "completed")[0][
+        "contribution"] == UNIQUE
+    # supersession survives the dual indexing: the LAST acceptance per
+    # unit still wins (control)
+    acc2 = [{"via": "structural", "unit_id": "u1"},
+            {"via": "combination_search", "unit_id": "u1"}]
+    assert label_attempts(att, acc2, "completed")[0]["contribution"] \
+        == NO_EFFECT
