@@ -1189,3 +1189,67 @@ def test_rr24_53_target_tree_peeled_to_a_tree_oid(tmp_path):
     # an already-tree oid passes through unchanged
     rep2 = shadow_report_for_commit(git, head, tree)
     assert rep2["target_tree"] == tree
+
+
+def test_rr25_11_span_bounds_and_satisfied_pre_state():
+    """RR25-11 (probes verbatim: OOB target_span=(99,100) on a
+    2-line file verified True — Python slicing clamps
+    t_lines[0:98] silently, both the writer's walk and the
+    verifier reproduce the SAME clamped arithmetic and the
+    corruption certifies itself; a SATISFIED obligation whose
+    postimage was NEVER in T ('old' at the span) verified True
+    against a final that applied it — the verifier spliced the
+    replacement in like a TRANSPORT instead of asserting T
+    already held it). Bounds law: non-empty 1 <= a <= b <= len;
+    empty insertion b == a-1, a <= len+1. The genuine-SATISFIED
+    control (T already held the postimage) must stay True."""
+    from capybase.patch_map.partial import (
+        ObligationState, PatchObligation, verify_accounting)
+
+    def ob(oid, span, state, rep=("y",)):
+        return PatchObligation(
+            obligation_id=oid, path="a.py", operation="replace",
+            source_span=(1, 1), target_span=span,
+            preimage=("x",), postimage=tuple(rep),
+            state=state, replacement=tuple(rep))
+
+    # the OOB victim: span past EOF no longer certifies
+    assert verify_accounting(
+        "1\n2\ny\n", "1\n2\n",
+        [ob("o1", (99, 100), ObligationState.TRANSPORTED)]) is False
+    assert verify_accounting(
+        "1\n2\ny\n", "1\n2\n",
+        [ob("o1", (0, 1), ObligationState.TRANSPORTED)]) is False
+    assert verify_accounting(
+        "1\n2\ny\n", "1\n2\n",
+        [ob("o1", (1, 99), ObligationState.TRANSPORTED)]) is False
+    # empty spans: legal insertion slots pass bounds (behavior
+    # unchanged), corrupt shapes refuse
+    assert verify_accounting(
+        "1\ny\n2\n", "1\n2\n",
+        [ob("o1", (2, 1), ObligationState.TRANSPORTED)]) is True
+    assert verify_accounting(
+        "1\n2\ny\n", "1\n2\n",
+        [ob("o1", (3, 2), ObligationState.TRANSPORTED)]) is True
+    assert verify_accounting(
+        "1\n2\ny\n", "1\n2\n",
+        [ob("o1", (4, 3), ObligationState.TRANSPORTED)]) is False
+    assert verify_accounting(
+        "1\n2\ny\n", "1\n2\n",
+        [ob("o1", (3, 1), ObligationState.TRANSPORTED)]) is False
+
+    # the SATISFIED victim: T never held the postimage -> False
+    ob_sat = PatchObligation(
+        obligation_id="o2", path="a.py", operation="replace",
+        source_span=(1, 1), target_span=(1, 1),
+        preimage=("old",), postimage=("new",),
+        state=ObligationState.SATISFIED, replacement=("new",))
+    assert verify_accounting(
+        "new\n2\n", "old\n2\n", [ob_sat]) is False
+    # the genuine control: T already held it -> True (unchanged)
+    assert verify_accounting(
+        "new\n2\n", "new\n2\n", [ob_sat]) is True
+    # in-range TRANSPORTED spans still verify (the ordinary path)
+    assert verify_accounting(
+        "y\n2\n", "x\n2\n",
+        [ob("o3", (1, 1), ObligationState.TRANSPORTED)]) is True

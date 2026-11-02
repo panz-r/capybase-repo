@@ -124,9 +124,23 @@ def construct_partial(
         if "\r" in text:
             return None  # CRLF: v0 refuses (the materializer's rule)
         t_lines = text.splitlines()
+        # RR25-11: a span outside the file is corrupt, not EOF-
+        # clamped — Python slicing silently clamps t_lines[0:98] on
+        # a 2-line file, both the walk and _verify reproduce the
+        # same clamped arithmetic, and the corruption certifies
+        # itself. Non-empty: 1 <= a <= b <= len(t). Empty (an
+        # insertion slot): b == a - 1 with 1 <= a <= len(t) + 1.
+        n_t = len(t_lines)
         # collision checks: interval overlap OR duplicate empty spans
         seen_spans: set[tuple[int, int]] = set()
         for a1, b1, _r1, _c1 in edits:
+            if a1 < 1:
+                return None
+            if b1 < a1:
+                if b1 != a1 - 1 or a1 > n_t + 1:
+                    return None
+            elif b1 > n_t:
+                return None
             if (a1, b1) in seen_spans:
                 return None
             seen_spans.add((a1, b1))
@@ -352,6 +366,30 @@ def verify_accounting(
     if "\r" in t_text:
         return False
     t_lines = t_text.splitlines()
+    # RR25-11: span bounds against the real file (see the twin law
+    # in construct_partial) and the SATISFIED pre-state — a
+    # SATISFIED obligation's claim is that T ALREADY held its
+    # replacement at the span ("already in T, preserved"); the
+    # rebuild used to SPLICE the replacement in like a TRANSPORT,
+    # so a T that never contained the postimage verified True
+    # against a final text that merely applied it — a false
+    # SATISFIED_BY claim certified onto the fabric. With the
+    # pre-state checked, the splice is a verified no-op.
+    n_t = len(t_lines)
+    for o in obligations:
+        a, b = o.target_span
+        if a < 1:
+            return False
+        if b < a:
+            if b != a - 1 or a > n_t + 1:
+                return False
+        elif b > n_t:
+            return False
+        if o.state == ObligationState.SATISFIED:
+            lo = a - 1
+            hi = max(lo, b)
+            if tuple(t_lines[lo:hi]) != tuple(o.replacement):
+                return False
     edits = [(o.target_span[0], o.target_span[1], o.replacement)
              for o in obligations]
     seen: set[tuple[int, int]] = set()
