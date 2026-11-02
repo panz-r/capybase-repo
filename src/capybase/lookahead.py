@@ -82,6 +82,14 @@ class Budget:
     unit."""
 
     def __init__(self, total: int):
+        # RR25-16: bool is an int subclass — Budget(True) was a
+        # one-step budget, and a negative total armed an
+        # always-exhausted trap; both refuse by name
+        if (isinstance(total, bool) or not isinstance(total, int)
+                or total < 0):
+            raise ValueError(
+                "Budget total must be a non-negative integer, "
+                f"got {total!r}")
         self.total = total
         self.spent = 0
 
@@ -316,7 +324,33 @@ class LookaheadProvider:
                     classification=BUDGET_EXHAUSTED,
                     steps_spent=budget.spent)]
             for sha in shas:
+                # RR25-16: the whole body rides the inner try — a
+                # BudgetExhausted on the apply steps used to escape
+                # to the OUTER handler and emit an UNATTRIBUTED
+                # record (commit=""), breaking the horizon census
                 try:
+                    # RR25-16: sha must BE a commit with a first
+                    # parent — a TREE oid slipped through to
+                    # diff-tree, whose single-argument form prints
+                    # NOTHING (rc 0), and read as CLEAN "empty
+                    # patch"; a ROOT commit's --root whole-tree
+                    # creation patch reverse-checked clean and read
+                    # ALREADY_SATISFIED. One probe refuses both:
+                    # {sha}^1^{commit} resolves only for a
+                    # non-root commit object.
+                    pc = scratch.git(
+                        "rev-parse", "-q", "--verify",
+                        f"{sha}^1^{{commit}}", budget=budget)
+                    if pc.returncode != 0:
+                        evidence.append(LookaheadEvidence(
+                            commit=sha,
+                            classification=AMBIGUOUS,
+                            steps_spent=budget.spent,
+                            detail="not a replayable non-root "
+                                   "commit (a tree oid, a root or "
+                                   "boundary commit, or a missing "
+                                   "object)"))
+                        break
                     # a merge commit is inexpressible as a replay
                     # patch (diff-tree prints nothing for merges) —
                     # fail closed BEFORE it can read as an empty
@@ -332,76 +366,79 @@ class LookaheadProvider:
                             detail="merge-shaped commit: the dry "
                                    "replay cannot express a merge"))
                         break
+                    # --root is gone: every survivor has a parent,
+                    # and a root's whole-tree patch must never
+                    # reach the reverse check
                     d = scratch.git(
-                        "diff-tree", "-p", "--binary", "--root",
+                        "diff-tree", "-p", "--binary",
                         "--no-commit-id", sha, budget=budget)
+                    if d.returncode != 0:
+                        evidence.append(LookaheadEvidence(
+                            commit=sha,
+                            classification=AMBIGUOUS,
+                            steps_spent=budget.spent,
+                            detail=f"diff-tree: {_text(d.stderr).strip()}"))
+                        break
+                    patch = d.stdout          # BYTES (binary patches)
+                    if not patch.strip():
+                        evidence.append(LookaheadEvidence(
+                            commit=sha,
+                            classification=CLEAN,
+                            steps_spent=budget.spent,
+                            detail="empty patch"))
+                        continue
+                    fwd = scratch.git("apply", "--check", "-",
+                                      budget=budget, input_bytes=patch)
+                    if fwd.returncode == 0:
+                        # advance the scratch for any further commit: the
+                        # REAL apply (still throwaway, still plumbing)
+                        adv = scratch.git("apply", "-", budget=budget,
+                                          input_bytes=patch)
+                        if adv.returncode != 0:
+                            evidence.append(LookaheadEvidence(
+                            commit=sha,
+                                classification=AMBIGUOUS,
+                                steps_spent=budget.spent,
+                                detail=f"apply-after-check: "
+                                       f"{_text(adv.stderr).strip()}"))
+                            break
+                        evidence.append(LookaheadEvidence(
+                            commit=sha,
+                            classification=CLEAN,
+                            steps_spent=budget.spent))
+                        continue
+                    rev = scratch.git("apply", "--check", "--reverse", "-",
+                                      budget=budget, input_bytes=patch)
+                    if rev.returncode == 0:
+                        # already contained: the tree stands as-is (the
+                        # patch is NOT reverse-applied — recognized, not
+                        # rewritten)
+                        evidence.append(LookaheadEvidence(
+                            commit=sha,
+                            classification=ALREADY_SATISFIED,
+                            steps_spent=budget.spent))
+                        continue
+                    both = fwd.stderr + rev.stderr
+                    if b"unrecognized input" in both or \
+                            b"corrupt patch" in both:
+                        evidence.append(LookaheadEvidence(
+                            commit=sha,
+                            classification=AMBIGUOUS,
+                            steps_spent=budget.spent,
+                            detail=_text(fwd.stderr).strip()))
+                        break
+                    evidence.append(LookaheadEvidence(
+                            commit=sha,
+                        classification=CONFLICT,
+                        steps_spent=budget.spent,
+                        detail=_text(fwd.stderr).strip()))
+                    break
                 except BudgetExhausted:
                     evidence.append(LookaheadEvidence(
                         commit=sha,
                         classification=BUDGET_EXHAUSTED,
                         steps_spent=budget.spent))
                     break
-                if d.returncode != 0:
-                    evidence.append(LookaheadEvidence(
-                        commit=sha,
-                        classification=AMBIGUOUS,
-                        steps_spent=budget.spent,
-                        detail=f"diff-tree: {_text(d.stderr).strip()}"))
-                    break
-                patch = d.stdout          # BYTES (binary patches)
-                if not patch.strip():
-                    evidence.append(LookaheadEvidence(
-                        commit=sha,
-                        classification=CLEAN,
-                        steps_spent=budget.spent,
-                        detail="empty patch"))
-                    continue
-                fwd = scratch.git("apply", "--check", "-",
-                                  budget=budget, input_bytes=patch)
-                if fwd.returncode == 0:
-                    # advance the scratch for any further commit: the
-                    # REAL apply (still throwaway, still plumbing)
-                    adv = scratch.git("apply", "-", budget=budget,
-                                      input_bytes=patch)
-                    if adv.returncode != 0:
-                        evidence.append(LookaheadEvidence(
-                        commit=sha,
-                            classification=AMBIGUOUS,
-                            steps_spent=budget.spent,
-                            detail=f"apply-after-check: "
-                                   f"{_text(adv.stderr).strip()}"))
-                        break
-                    evidence.append(LookaheadEvidence(
-                        commit=sha,
-                        classification=CLEAN,
-                        steps_spent=budget.spent))
-                    continue
-                rev = scratch.git("apply", "--check", "--reverse", "-",
-                                  budget=budget, input_bytes=patch)
-                if rev.returncode == 0:
-                    # already contained: the tree stands as-is (the
-                    # patch is NOT reverse-applied — recognized, not
-                    # rewritten)
-                    evidence.append(LookaheadEvidence(
-                        commit=sha,
-                        classification=ALREADY_SATISFIED,
-                        steps_spent=budget.spent))
-                    continue
-                both = fwd.stderr + rev.stderr
-                if b"unrecognized input" in both or \
-                        b"corrupt patch" in both:
-                    evidence.append(LookaheadEvidence(
-                        commit=sha,
-                        classification=AMBIGUOUS,
-                        steps_spent=budget.spent,
-                        detail=_text(fwd.stderr).strip()))
-                    break
-                evidence.append(LookaheadEvidence(
-                        commit=sha,
-                    classification=CONFLICT,
-                    steps_spent=budget.spent,
-                    detail=_text(fwd.stderr).strip()))
-                break
             return evidence
         except BudgetExhausted:
             evidence.append(LookaheadEvidence(

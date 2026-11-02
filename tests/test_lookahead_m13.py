@@ -438,3 +438,58 @@ def test_rr21_03_scratch_matches_sha256_sources(tmp_path):
         assert fmt2.stdout.strip() == "sha1"
     finally:
         _sh.rmtree(s2.path, ignore_errors=True)
+
+
+def test_rr25_16_non_commit_refusals_and_attribution(tmp_path):
+    """RR25-16 (probes verbatim: a TREE oid fed as the simulated
+    commit classified CLEAN with detail 'empty patch' — diff-tree
+    with a single tree argument has no parent and prints nothing
+    at rc 0; a ROOT commit's --root whole-tree creation patch
+    reverse-checked clean and classified ALREADY_SATISFIED; a
+    Budget(5) exhaustion during the apply steps escaped the inner
+    try and emitted an UNATTRIBUTED record (commit=''); and
+    Budget(True) — bool is an int subclass — armed a one-step
+    budget). One probe ({sha}^1^{commit}) refuses the tree oid
+    AND the root/boundary commit by name; --root left diff-tree
+    (every survivor has a parent); the whole loop body rides the
+    inner try so every BUDGET_EXHAUSTED names its commit."""
+    from capybase.lookahead import AMBIGUOUS, BUDGET_EXHAUSTED, \
+        Budget, CLEAN, LookaheadProvider
+
+    repo = tmp_path / "la"
+    repo.mkdir()
+    from capybase.rewind_replay import _git
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "a.py").write_text("line1\n")
+    _git(repo, "add", "a.py")
+    _git(repo, "commit", "-q", "-m", "root")
+    root_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    tree_oid = _git(repo, "rev-parse",
+                    "HEAD^{tree}").stdout.strip()
+    (repo / "a.py").write_text("line1\nline2\n")
+    _git(repo, "commit", "-q", "-am", "c2")
+    c2_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    prov = LookaheadProvider(repo)
+    # the tree oid refuses as not-a-commit
+    e_tree = prov.simulate_next(tree_oid, tree_oid)
+    assert e_tree.classification == AMBIGUOUS
+    assert "not a replayable non-root commit" in e_tree.detail
+    # the root commit refuses the same way (no --root patch to
+    # reverse-check into ALREADY_SATISFIED)
+    e_root = prov.simulate_next(tree_oid, root_sha)
+    assert e_root.classification == AMBIGUOUS
+    assert "non-root" in e_root.detail
+    # an exhaustion during the APPLY steps still names its commit
+    e_bud = prov.simulate_next(tree_oid, c2_sha, budget=Budget(5))
+    assert e_bud.classification == BUDGET_EXHAUSTED
+    assert e_bud.commit == c2_sha
+    # the ordinary replay is unchanged (CLEAN on the root tree)
+    assert prov.simulate_next(tree_oid, c2_sha).classification \
+        == CLEAN
+    # the budget intake law
+    import pytest
+    with pytest.raises(ValueError, match="non-negative"):
+        Budget(True)
+    with pytest.raises(ValueError, match="non-negative"):
+        Budget(-1)
+    assert Budget(0).total == 0
