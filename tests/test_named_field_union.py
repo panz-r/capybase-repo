@@ -472,3 +472,88 @@ def test_rr22_18_struct_field_splice_keeps_the_files_eol():
                     "    pub timeout: u64,\n"
                     "    pub retries: u32,\n"
                     "}\n")
+
+
+def test_rr23_29_commented_out_struct_headers_do_not_hijack_the_bind():
+    """RR23-29 (fails pre-fix): the struct-header hunt in the
+    candidate ran on the PLAIN text — a commented-out copy of the
+    struct (a legacy definition kept as a /* ... */ block or a //
+    line) bound header_idx to the DEAD header, and the
+    scope-qualified collision check then conflated the comment's
+    fields with the live struct's: a commented field matching the
+    obligation name falsely ABORTED the whole insertion (probe
+    pre-fix: None — the obligation dropped, the exact "no safe
+    insertion" lie). The hunt now runs on the MASKED text (whole
+    text at once — per-line masking cannot track a block comment's
+    interior), the attr scan reads masked lines (a "repr" mention
+    in a comment is not an attribute), and REAL same-name fields
+    still decline honestly."""
+    from capybase.named_field_union import _field_codec
+    codec = _field_codec()
+    ctx = ("struct Config {\n"
+           "    active: bool,\n"
+           "    new_field: String,\n"
+           "}\n")
+    # the victim: a block-commented legacy copy carries the SAME
+    # field name as the obligation — the live struct wants it
+    cand = ("/*\n"
+            "struct Config {\n"
+            "    new_field: i32,\n"
+            "}\n"
+            "*/\n"
+            "\n"
+            "struct Config {\n"
+            "    active: bool,\n"
+            "}\n")
+    r = codec.try_edit(cand, "    new_field: String,", ctx)
+    assert r is not None                     # pre-fix: None (false abort)
+    lo, hi, repl = r
+    out = cand[:lo] + repl + cand[hi:]
+    assert out == ("/*\n"
+                   "struct Config {\n"
+                   "    new_field: i32,\n"
+                   "}\n"
+                   "*/\n"
+                   "\n"
+                   "struct Config {\n"
+                   "    active: bool,\n"
+                   "    new_field: String,\n"
+                   "}\n")
+    # the header INSIDE the comment (opener on its own line) — the
+    # interior line carries no comment marker, so only whole-text
+    # masking catches it
+    cand_interior = ("/*\n"
+                     "struct Config {\n"
+                     "    other: i32,\n"
+                     "}\n"
+                     "*/\n"
+                     "struct Config {\n"
+                     "    active: bool,\n"
+                     "}\n")
+    r2 = codec.try_edit(cand_interior, "    new_field: String,", ctx)
+    assert r2 is not None
+    lo2, hi2, repl2 = r2
+    out2 = cand_interior[:lo2] + repl2 + cand_interior[hi2:]
+    assert "other: i32" in out2 and out2.count("new_field: String") == 1
+    assert out2.index("active: bool") < out2.index("new_field: String")
+    # the line-comment hijack shape
+    cand_line = ("// struct Config { new_field: i32 }\n"
+                 "struct Config {\n"
+                 "    active: bool,\n"
+                 "}\n")
+    r3 = codec.try_edit(cand_line, "    new_field: String,", ctx)
+    assert r3 is not None
+    lo3, hi3, repl3 = r3
+    out3 = cand_line[:lo3] + repl3 + cand_line[hi3:]
+    assert out3 == ("// struct Config { new_field: i32 }\n"
+                    "struct Config {\n"
+                    "    active: bool,\n"
+                    "    new_field: String,\n"
+                    "}\n")
+    # controls: plain insertion unchanged; a REAL same-name field
+    # in the live struct still declines (the honest collision)
+    plain = "struct Config {\n    active: bool,\n}\n"
+    r4 = codec.try_edit(plain, "    new_field: String,", ctx)
+    assert r4 is not None
+    real = "struct Config {\n    active: bool,\n    new_field: i32,\n}\n"
+    assert codec.try_edit(real, "    new_field: String,", ctx) is None

@@ -211,17 +211,33 @@ def _field_codec():
             # let a prefix-named struct claim the field (ContextManager
             # before Context stole Context's dropped fields).
             cand_lines_plain = text.splitlines()
+            # RR23-29: the header hunt runs on the MASKED text — a
+            # commented-out struct header (/* struct Config { ... */
+            # or //) used to bind header_idx to the DEAD copy: the
+            # scope-qualified collision check then conflated fields
+            # inside the comment with the live struct's, and a
+            # commented field matching the obligation name falsely
+            # aborted the whole insertion (probe pre-fix: None —
+            # the obligation dropped). The mask is computed over
+            # the WHOLE text once (per-line masking cannot track a
+            # multi-line block comment's interior) and the lexer
+            # preserves line structure, so the masked lines align
+            # 1:1 with the plain ones.
+            cand_masked = _mask_strings_and_comments(
+                text, language="rust").splitlines()
             header_idx = None
-            for i, cl in enumerate(cand_lines_plain):
+            for i, cl in enumerate(cand_masked):
                 m = _STRUCT_HEADER_RE.match(cl.strip())
                 if m and m.group(2) == struct_name:
                     header_idx = i
                     break
             if header_idx is None:
                 return None
-            # repr/serialization attrs → order-sensitive risk flag.
+            # repr/serialization attrs → order-sensitive risk flag
+            # (masked: a "repr" mention inside a comment is not an
+            # attribute).
             for k in range(max(0, header_idx - 5), header_idx):
-                if _ORDER_SENSITIVE_ATTR_RE.search(cand_lines_plain[k]):
+                if _ORDER_SENSITIVE_ATTR_RE.search(cand_masked[k]):
                     self.risk_flags.append("order_sensitive_attribute")
                     break
             close_line = find_container_close_line(
