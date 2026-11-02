@@ -295,3 +295,50 @@ def test_rr21_12_duplicate_tree_oids_refuse_attachment():
     attached2, refused2 = store2.attach_alternatives(
         reopened2, [("cand", None), ("cand2", None)])
     assert attached2 == ["cand", "cand2"] and refused2 == []
+
+
+def test_rr23_12_dedup_survives_the_batch_boundary():
+    """RR23-12 (fails pre-fix): the RR21-12 tree-OID dedup seeded
+    its existing-set from the ACCEPTED tree only — a SECOND
+    generation rung on the same reopened point re-entered with an
+    empty alternative memory, admitting a tree already attached by
+    rung 1 (probe pre-fix: point.alternatives == ['tree_x',
+    'tree_x'] with zero refusals). The seed must read the point's
+    already-attached alternatives: "already attached" is per-point
+    state, not per-batch."""
+    from capybase.choice_points import SeriesAlternative
+    store = ChoicePointStore()
+    p = store.expand_implicit("CF", "p", "tree-accepted",
+                              acceptance_tier="VALID",
+                              acceptance_floor=None)
+    reopened = store.reopen_implicit(p)
+    # rung 1 attaches tree_x
+    a1, f1 = store.attach_alternatives(reopened, [
+        (SeriesAlternative("gen-1", "tree_x",
+                           acceptance_tier="VALID"), 0.9)])
+    assert [a.candidate_identity for a in a1] == ["gen-1"] \
+        and f1 == []
+    # rung 2 re-synthesizes the SAME tree under a new identity —
+    # refused as the redundant permutation it is (pre-fix: attached,
+    # the identical build/test booked twice)
+    a2, f2 = store.attach_alternatives(reopened, [
+        (SeriesAlternative("gen-2", "tree_x",
+                           acceptance_tier="VALID"), 0.9)])
+    assert a2 == []
+    assert [a.candidate_identity for a, _ in f2] == ["gen-2"]
+    assert "duplicate candidate tree OID" in f2[0][1]
+    # a genuinely fresh tree in rung 2 still attaches (the seed is a
+    # dedup guard, not a closure of the point)
+    a3, f3 = store.attach_alternatives(reopened, [
+        (SeriesAlternative("gen-3", "tree_new",
+                           acceptance_tier="VALID"), 0.9)])
+    assert [a.candidate_identity for a in a3] == ["gen-3"] \
+        and f3 == []
+    assert [a.candidate_identity
+            for a in store.get(p.key()).alternatives] == \
+        ["gen-1", "gen-3"]
+    # oid-less alternatives (plain strings) across batches: still
+    # beyond tree-dedup, attaching as before — the seed's None
+    # filter keeps the RR17-25 law untouched
+    a4, f4 = store.attach_alternatives(reopened, [("cand", None)])
+    assert a4 == ["cand"] and f4 == []

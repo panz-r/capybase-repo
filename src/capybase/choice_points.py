@@ -252,7 +252,17 @@ class ChoicePointStore:
         # test. Oid-less alternatives (getattr None — the RR17-25
         # vacuous-law fixtures attach plain strings) cannot be
         # tree-deduped and attach as before.
-        existing_oids = {point.accepted_tree_oid}
+        # RR23-12: "already attached" is per-POINT state, not
+        # per-batch — a second generation rung on the same reopened
+        # point must see rung 1's trees (the seed below reads the
+        # alternatives the point already carries, so the dedup
+        # survives the batch boundary instead of resetting).
+        existing_oids = {point.accepted_tree_oid} | {
+            oid for oid in (
+                getattr(a, "candidate_tree_oid", None)
+                for a in point.alternatives)
+            if oid is not None
+        }
         for alt, floor in generated:
             if floor is None and point.acceptance_floor is not None:
                 refused.append((alt, "unknown floor — cannot claim "
