@@ -63,19 +63,24 @@ def _changed_files(clone: Path, a: str, b: str) -> list[str]:
             if l and not l.endswith(_DOCS_EXTS)]
 
 
-def _entities(clone: Path, oid: str, path: str, lang: str) -> dict[str, tuple]:
+def _entities(clone: Path, oid: str, path: str, lang: str) -> dict[str, list]:
+    """One file's entities, name -> LIST (RR25-01: same-named
+    definitions across files are NAMESAKES, not overwrite victims —
+    the old single-slot dict.update merge silently kept only the
+    alphabetically-last file's entity per name)."""
     t = show_text(clone, oid, path)
     if t is None:
         return {}
     ir = _abstract_parse(t, lang)
-    out = {}
+    out: dict[str, list] = {}
     for u in (ir.units if ir else []):
         name = getattr(u, "name", None)
         fp = getattr(u, "fingerprint", None)
         if not name or not fp:
             continue
-        out[name] = (path, name, getattr(u, "kind", ""), fp,
-                     (getattr(u, "body", "") or "").split("\n")[0].strip())
+        out.setdefault(name, []).append(
+            (path, name, getattr(u, "kind", ""), fp,
+             (getattr(u, "body", "") or "").split("\n")[0].strip()))
     return out
 
 
@@ -89,8 +94,9 @@ def show_text(clone: Path, oid: str, path: str) -> str | None:
 
 def _by_fingerprint(ents: dict) -> dict[str, list]:
     by: dict[str, list] = {}
-    for name, ent in ents.items():
-        by.setdefault(ent[3], []).append(ent)
+    for name, lst in ents.items():
+        for ent in lst:
+            by.setdefault(ent[3], []).append(ent)
     return by
 
 
@@ -110,14 +116,19 @@ def build_correspondence(
     changed |= set(_changed_files(clone, base_oid, source_oid))
     records: list[Correspondence] = []
 
-    # Collect per-file entity sets for the three revisions.
-    base_e: dict[str, dict] = {}
-    tgt_e: dict[str, dict] = {}
-    src_e: dict[str, dict] = {}
+    # Collect per-file entity sets for the three revisions —
+    # namesake lists EXTEND across files (RR25-01: dict.update kept
+    # only the last file's entity per bare name).
+    base_e: dict[str, list] = {}
+    tgt_e: dict[str, list] = {}
+    src_e: dict[str, list] = {}
     for path in sorted(changed):
-        base_e.update(_entities(clone, base_oid, path, lang))
-        tgt_e.update(_entities(clone, target_oid, path, lang))
-        src_e.update(_entities(clone, source_oid, path, lang))
+        for key, lst in _entities(clone, base_oid, path, lang).items():
+            base_e.setdefault(key, []).extend(lst)
+        for key, lst in _entities(clone, target_oid, path, lang).items():
+            tgt_e.setdefault(key, []).extend(lst)
+        for key, lst in _entities(clone, source_oid, path, lang).items():
+            src_e.setdefault(key, []).extend(lst)
 
     fp_t = _by_fingerprint(tgt_e)
     fp_s = _by_fingerprint(src_e)
@@ -126,40 +137,81 @@ def build_correspondence(
         records.append(_classify(name, base_e.get(name),
                                  tgt_e.get(name), src_e.get(name),
                                  fp_t, fp_s))
-    return records
+    # RR25-01: a rename's NEW name also walks this loop and emitted
+    # a phantom second ADDED record for the very entity another
+    # record just paired as RENAMED — drop the consumed twins (the
+    # pairing record owns them).
+    consumed_t = {(r.current.path, r.current.name, r.current.fingerprint)
+                  for r in records
+                  if r.base is not None and r.current is not None
+                  and r.current.name != r.base.name}
+    consumed_s = {(r.replayed.path, r.replayed.name, r.replayed.fingerprint)
+                  for r in records
+                  if r.base is not None and r.replayed is not None
+                  and r.replayed.name != r.base.name}
+    return [
+        r for r in records
+        if not (r.base is None and r.relation == "ADDED" and (
+            (r.current is not None and (
+                r.current.path, r.current.name,
+                r.current.fingerprint) in consumed_t)
+            or (r.replayed is not None and (
+                r.replayed.path, r.replayed.name,
+                r.replayed.fingerprint) in consumed_s)))
+    ]
 
 
-def _classify(name: str, b, t, s, fp_t, fp_s) -> Correspondence:
+def _classify(name: str, b_l, t_l, s_l, fp_t, fp_s) -> Correspondence:
+    ambiguity: list[str] = []
+
+    def pick(lst, side, base):
+        """RR25-01: a namesake set resolves path-aligned first (the
+        base's own file is the continuation); leftovers are flagged,
+        never silently dropped."""
+        if not lst:
+            return None
+        if len(lst) > 1:
+            ambiguity.append(f"{side}: {len(lst)} namesakes")
+            if base is not None:
+                for ent in lst:
+                    if ent[0] == base[0]:
+                        return ent
+        return lst[0]
+
+    b = pick(b_l, "base", None)
+    t = pick(t_l, "target", b)
+    s = pick(s_l, "source", b)
+
     def ref(x):
         return NodeRef(path=x[0], name=x[1], kind=x[2], fingerprint=x[3],
                        signature=x[4]) if x else None
     nb, nt, ns = ref(b), ref(t), ref(s)
-    ambiguity: list[str] = []
 
     if b is None:
         # Not in base: an addition on one or both sides.
-        if nt and ns:
-            return Correspondence(nb, nt, ns, "ADDED", tuple(ambiguity))
         return Correspondence(nb, nt, ns, "ADDED", tuple(ambiguity))
-    if nt is None and ns is None:
-        return Correspondence(nb, None, None, "DELETED", tuple(ambiguity))
 
     # Pair missing-side entities by fingerprint (moved/renamed): the def
-    # exists under a different name or in a different file.
+    # exists under a different name or in a different file. RR25-01:
+    # BEFORE any DELETED verdict — a dual-side rename must reach the
+    # pairing (the old code returned DELETED here and never consulted
+    # the fingerprints), and the paired NodeRef carries the candidate's
+    # FULL identity (kind and signature were stripped to '').
     if nt is None and fp_t:
-        cand = fp_t.get(b[3], [])
-        cand = [(p, n) for (p, n, k, f, sig) in cand if n != name]
+        cand = [ent for ent in fp_t.get(b[3], []) if ent[1] != name]
         if len(cand) == 1:
-            nt = NodeRef(cand[0][0], cand[0][1], "", b[3], "")
+            nt = ref(cand[0])
         elif len(cand) > 1:
             ambiguity.append(f"target: {len(cand)} fingerprint matches")
     if ns is None and fp_s:
-        cand = fp_s.get(b[3], [])
-        cand = [(p, n) for (p, n, k, f, sig) in cand if n != name]
+        cand = [ent for ent in fp_s.get(b[3], []) if ent[1] != name]
         if len(cand) == 1:
-            ns = NodeRef(cand[0][0], cand[0][1], "", b[3], "")
+            ns = ref(cand[0])
         elif len(cand) > 1:
             ambiguity.append(f"source: {len(cand)} fingerprint matches")
+    if nt is None and ns is None:
+        return Correspondence(nb, None, None, "DELETED",
+                              tuple(ambiguity))
 
     def relation(side_ref, side_fp, label):
         if side_ref is None:
@@ -188,6 +240,12 @@ def _classify(name: str, b, t, s, fp_t, fp_s) -> Correspondence:
         relation_final = rt or "UNCHANGED"
     else:
         relation_final = f"MIXED({rt}|{rs})"
+    # RR25-01: the documented AMBIGUOUS relation — ambiguity was
+    # collected into the tuple and NEVER consulted (dead taxonomy);
+    # a namesake or multi-match record surfaces as AMBIGUOUS, notes
+    # riding the ambiguity field.
+    if ambiguity:
+        relation_final = "AMBIGUOUS"
     return Correspondence(nb, nt, ns, relation_final, tuple(ambiguity))
 
 
