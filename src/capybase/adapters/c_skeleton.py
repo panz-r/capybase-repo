@@ -414,10 +414,16 @@ def _classify_buffer(
             if fp_name not in typedefs:
                 typedefs.append(fp_name)
             return
-        # Simple typedef: last identifier before the terminator is the alias.
-        name = idents[-1].text if idents[-1].text not in _C_TYPE_KEYWORDS else None
-        if name:
-            typedefs.append(name)
+        # Simple typedef: last identifier before the terminator is the
+        # alias. RR24-79: with terminator == "{" (typedef struct Foo {)
+        # the buffer's last identifier is the struct TAG, not the
+        # alias — the pending-typedef handler appends the real alias
+        # after '}' closes; appending here polluted typedefs with the
+        # tag ('Foo' beside the alias 'Bar').
+        if terminator != "{":
+            name = idents[-1].text if idents[-1].text not in _C_TYPE_KEYWORDS else None
+            if name:
+                typedefs.append(name)
         # Also record the struct/union/enum tag if present (typedef struct
         # Foo { ... } Foo; — both the tag 'Foo' and the alias 'Foo' are
         # useful for the model's context). Don't suppress on tag == name:
@@ -438,6 +444,24 @@ def _classify_buffer(
             next_ident = idents[j + 1].text
             if next_ident not in _C_TYPE_KEYWORDS and next_ident not in _C_CONTROL_KEYWORDS:
                 if terminator == "{":
+                    # RR24-79: an '=' in the buffer means the '{' opens
+                    # a designated INITIALIZER (struct ops my_ops = {…})
+                    # — the variable is a GLOBAL (its name is the last
+                    # ident BEFORE the '='), never a struct definition.
+                    assign_idx = next(
+                        (j2 for j2, tk in enumerate(buf_tokens)
+                         if tk.kind == "punct" and tk.text == "="),
+                        None)
+                    if assign_idx is not None:
+                        for tk in reversed(buf_tokens[:assign_idx]):
+                            if (tk.kind == "ident"
+                                    and tk.text not in _C_TYPE_KEYWORDS
+                                    and tk.text not in _C_CONTROL_KEYWORDS
+                                    and tk.text not in ("struct", "union",
+                                                       "enum")):
+                                globals_.append(tk.text)
+                                return
+                        return
                     # struct Foo { ... } — definition with body.
                     if next_ident not in structs:
                         structs.append(next_ident)
@@ -455,9 +479,18 @@ def _classify_buffer(
     # Find a function pattern: identifier followed by ( at depth 0 in the buffer.
     # Walk the buffer tracking paren depth.
     p_depth = 0
+    seen_assign = False
     for j in range(len(buf_tokens)):
         tok = buf_tokens[j]
+        if tok.kind == "punct" and tok.text == "=" and p_depth == 0:
+            # RR24-79: everything after '=' is an INITIALIZER — a '('
+            # there is a call in the initializer (int g = f(42);),
+            # not a declarator's parameter list.
+            seen_assign = True
         if tok.kind == "punct" and tok.text == "(":
+            if seen_assign:
+                p_depth += 1
+                continue
             if p_depth == 0 and j > 0 and buf_tokens[j - 1].kind == "ident":
                 name_tok = buf_tokens[j - 1]
                 # Reject control keywords (if, while, for, switch,
@@ -487,7 +520,18 @@ def _classify_buffer(
 
     # Not a function — check for global variable.
     # The last identifier (before ; or =) that's not a type keyword.
-    for t in reversed(idents):
+    # RR24-79: with an initializer, the DECLARED name is the last
+    # ident BEFORE the '=' (int g_val = init_val(42); names g_val,
+    # never the initializer's callee).
+    cand = idents
+    if seen_assign:
+        assign_idx2 = next(
+            (j2 for j2, tk in enumerate(buf_tokens)
+             if tk.kind == "punct" and tk.text == "="), None)
+        if assign_idx2 is not None:
+            cand = [tk for tk in buf_tokens[:assign_idx2]
+                    if tk.kind == "ident"]
+    for t in reversed(cand):
         if t.text not in _C_TYPE_KEYWORDS and t.text not in _C_CONTROL_KEYWORDS:
             globals_.append(t.text)
             return

@@ -487,3 +487,29 @@ def test_rr21_43_attribute_specifiers_never_become_functions():
         "int plain_func(int a);\n").functions) == ["plain_func(int a)"]
     assert list(extract_skeleton(
         "void run(void) { if (x) return; }\n").functions) == ["run(void)"]
+
+
+def test_rr24_79_initializer_and_typedef_struct_classification():
+    """RR24-79 (fails pre-fix on all three legs): (1) a typedef
+    struct's '{' terminator made the simple-alias extraction append
+    the struct TAG to typedefs ('Foo' beside the alias 'Bar'); (2)
+    a struct-typed global with a brace initializer
+    (struct ops my_ops = {…}) recorded 'ops' as a struct DEFINITION
+    and dropped the variable; (3) a global initialized by a call
+    (int g_val = init_val(42);) recorded the CALLEE as a function
+    and dropped the variable. An '=' before the terminator means
+    initializer: the declared name (last ident before '=') is the
+    global; the tag belongs to structs only."""
+    from capybase.adapters.c_skeleton import extract_skeleton
+
+    sk = extract_skeleton(
+        "typedef struct Foo { int a; } Bar;\n"
+        "static const struct ops my_ops = { .a = 1 };\n"
+        "int g_val = init_val(42);\n"
+        "struct real { int b; };\n"
+        "int plain_fn(int x) { return x; }\n")
+    assert sk.typedefs == ["Bar"]            # the tag no longer pollutes
+    assert sk.structs == ["Foo", "real"]     # 'ops' is not a definition
+    assert "my_ops" in sk.globals and "g_val" in sk.globals
+    assert "init_val" not in sk.functions
+    assert sk.functions == ["plain_fn(int x)"]
