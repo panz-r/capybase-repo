@@ -294,9 +294,15 @@ def propose_block_insertion(
         # formatting channel) vanished leaving an unbalanced block,
         # and DUPLICATE lines (repeated '}' / break; / statements,
         # deduped by seen_norm in change accounting) collapsed to one.
+        # RR24-42: the block takes the CANDIDATE's line-ending
+        # convention — other_lines split without endings, the bare
+        # "\n" pad injected mixed endings into a CRLF file (4 CRLF
+        # lines + 2 bare LF lines from one transplant; safecrlf
+        # rejects the staged file).
+        nl = "\r\n" if "\r\n" in resolved_text else "\n"
         block_lines = other_lines[block_start:block_end + 1]
         block_with_endings = "".join(
-            (line if line.endswith("\n") else line + "\n")
+            (line if line.endswith(nl) else line + nl)
             for line in block_lines
         )
 
@@ -304,10 +310,11 @@ def propose_block_insertion(
         # last line bare (splitlines keepends) — splicing the block
         # after it FUSED the tokens ('let c = 3;let z = 9;') and the
         # round-trip presence check declined a purely mechanical
-        # insertion. The head's last line gains its newline first.
+        # insertion. The head's last line gains its newline first
+        # (RR24-42: in the candidate's own convention).
         head = list(candidate_lines_list[:insert_after_idx + 1])
         if head and not head[-1].endswith("\n"):
-            head[-1] = head[-1] + "\n"
+            head[-1] = head[-1] + nl
         edited_lines = (
             head
             + [block_with_endings]

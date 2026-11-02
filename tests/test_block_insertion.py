@@ -496,3 +496,50 @@ def test_rr22_13_lookalike_lines_do_not_split_the_real_block():
     ]
     r = _find_block_in_other(tg, [_normalize(l) for l in blk])
     assert r is not None and r != (None, None)
+
+
+def test_rr24_42_transplanted_block_takes_the_candidates_convention():
+    """RR24-42 (fails pre-fix): other_lines split WITHOUT endings,
+    the join padded every block line with bare "\\n" — a transplant
+    into a CRLF candidate shipped 4 CRLF lines + 2 bare LF lines
+    (mixed endings, safecrlf rejection). The block and the RR16-14
+    head pad both speak the candidate's convention."""
+    from collections import namedtuple
+    from capybase.block_insertion import propose_block_insertion
+
+    Obligation = namedtuple("Obligation",
+                            ["operation", "status", "exclusive", "line"])
+    obs = [Obligation("added", "MISSING", False, "    let b = 2;"),
+           Obligation("added", "MISSING", False, "    let c = 3;")]
+
+    # victim: CRLF candidate — every line CRLF after the transplant
+    res = propose_block_insertion(
+        "fn foo() {\r\n    let a = 1;\r\n    let z = 9;\r\n}\r\n",
+        obs, base_text="fn foo() {\r\n    let a = 1;\r\n    let z = 9;\r\n}\r\n",
+        other_side_text=("fn foo() {\r\n    let a = 1;\r\n    let b = 2;\r\n"
+                         "    let c = 3;\r\n    let z = 9;\r\n}\r\n"),
+        language="rust")
+    assert res.status == "APPLIED"
+    lines = res.text.splitlines(keepends=True)
+    assert all(l.endswith("\r\n") for l in lines)
+
+    # LF control: byte-identical to today's render
+    res2 = propose_block_insertion(
+        "fn foo() {\n    let a = 1;\n    let z = 9;\n}\n",
+        obs, base_text="fn foo() {\n    let a = 1;\n    let z = 9;\n}\n",
+        other_side_text=("fn foo() {\n    let a = 1;\n    let b = 2;\n"
+                         "    let c = 3;\n    let z = 9;\n}\n"),
+        language="rust")
+    assert res2.text == ("fn foo() {\n    let a = 1;\n    let b = 2;\n"
+                         "    let c = 3;\n    let z = 9;\n}\n")
+
+    # RR16-14's bare-last-line candidate still splices (LF shape)
+    res3 = propose_block_insertion(
+        "fn foo() {\n    let a = 1;\n    let z = 9;\n}",
+        obs, base_text="fn foo() {\n    let a = 1;\n    let z = 9;\n}\n",
+        other_side_text=("fn foo() {\n    let a = 1;\n    let b = 2;\n"
+                         "    let c = 3;\n    let z = 9;\n}\n"),
+        language="rust")
+    assert res3.status == "APPLIED"
+    assert res3.text == ("fn foo() {\n    let a = 1;\n    let b = 2;\n"
+                         "    let c = 3;\n    let z = 9;\n}")
