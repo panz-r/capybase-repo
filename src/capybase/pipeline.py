@@ -23,6 +23,8 @@ for the inline cascade (S28-85's recorded architecture debt).
 """
 from __future__ import annotations
 
+import math
+
 import enum
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
@@ -190,6 +192,12 @@ class MechanismResult:
 # Pipeline executor: the generic engine
 # ---------------------------------------------------------------------------
 
+#: RR25-34: the journal event's authoritative telemetry slots —
+#: a mechanism's metadata never overwrites these; a colliding key
+#: renders under mechanism_<key> instead.
+_RESERVED_KEYS = frozenset(
+    {"stage", "mechanism", "status", "action"})
+
 class Pipeline:
     """Generic stage-execution engine.
 
@@ -218,12 +226,20 @@ class Pipeline:
         }
         self.journal = journal
 
+
     def register(self, mechanism: Mechanism) -> None:
         """Register a mechanism for its declared stage(s)."""
         stages = mechanism.stage
         if isinstance(stages, Stage):
             stages = [stages]
         for s in stages:
+            # RR25-34: an accidental double registration ran the
+            # mechanism TWICE per stage — the name is the identity
+            if any(m.name == mechanism.name
+                   for m in self._mechanisms[s]):
+                raise ValueError(
+                    f"mechanism {mechanism.name!r} is already "
+                    f"registered for stage {s.value}")
             self._mechanisms[s].append(mechanism)
 
     def execute(
@@ -252,12 +268,29 @@ class Pipeline:
             return None
 
         if result is not None:
+            # RR25-34: the RESERVED telemetry keys are the
+            # pipeline's own — a mechanism's metadata unpacked
+            # AFTER them overwrote stage/mechanism/status/action
+            # and an engaged takeover journaled as 'declined'; and
+            # metadata=None crashed .items() outside the try (the
+            # mechanism's error isolation broken by its RESULT)
+            meta = result.metadata if isinstance(
+                result.metadata, dict) else {}
+            fields_out: dict[str, Any] = {}
+            for k, v in meta.items():
+                if not isinstance(v, (str, int, float, bool)):
+                    continue
+                if isinstance(v, float) and not math.isfinite(v):
+                    continue
+                # a colliding key renders under its own namespace,
+                # never over the authoritative slot
+                out_key = (f"mechanism_{k}"
+                           if k in _RESERVED_KEYS else k)
+                fields_out[out_key] = v
+            payload = {"action": result.action, **fields_out}
             self._journal(
-                stage, mech.name, "engaged", {
-                    "action": result.action,
-                    **({k: v for k, v in result.metadata.items()
-                        if isinstance(v, (str, int, float, bool))}),
-                }, context=context)
+                stage, mech.name, "engaged", payload,
+                context=context)
         else:
             self._journal(stage, mech.name, "declined", {},
                           context=context)
@@ -283,11 +316,17 @@ class Pipeline:
                 fields["step_index"] = context.step_index
                 if context.path:
                     fields["path"] = context.path
+            # RR25-34: the reserved keys win LAST — payload keys
+            # colliding with the authoritative telemetry render
+            # under their own namespace instead of overwriting
+            body = {f"mechanism_{k}": v
+                    for k, v in payload.items()
+                    if k in _RESERVED_KEYS}
+            body.update(payload)
+            body.update({"stage": stage.value,
+                         "mechanism": name, "status": status})
             self.journal.emit(
-                "pipeline_mechanism",
-                {"stage": stage.value, "mechanism": name,
-                 "status": status, **payload},
-                **fields,
+                "pipeline_mechanism", body, **fields,
             )
         except Exception:  # noqa: BLE001 — journaling is best-effort
             pass
