@@ -105,15 +105,18 @@ def test_renamed_to_two_objects_splits_competing():
     g = HypothesisGraph()
     g.split_competing(claims)
     labels = sorted(h.label for h in g.hypotheses)
-    assert labels == ["base", "competing:Foo::bar:Baz::bar",
-                      "competing:Foo::bar:Wrapper::bar"]
+    # RR24-71: competing labels carry the file-qualified object
+    # (path:symbol) — same-symbol-different-file competitions
+    # label distinctly instead of colliding.
+    assert labels == ["base", "competing:Foo::bar:src/b.cpp:Baz::bar",
+                      "competing:Foo::bar:src/b.cpp:Wrapper::bar"]
     by_label = {h.label: h for h in g.hypotheses}
     # base carries ONLY the non-competing claim
     assert [c.claim.subject.symbol for c in by_label["base"].claims] == [
         "Other::m"]
     # each competing hypothesis is internally consistent (CONFIRMED)
-    assert by_label["competing:Foo::bar:Baz::bar"].status == STATUS_CONFIRMED
-    assert by_label["competing:Foo::bar:Wrapper::bar"].status == (
+    assert by_label["competing:Foo::bar:src/b.cpp:Baz::bar"].status == STATUS_CONFIRMED
+    assert by_label["competing:Foo::bar:src/b.cpp:Wrapper::bar"].status == (
         STATUS_CONFIRMED)
 
 
@@ -287,8 +290,8 @@ def test_rr19_48_competing_branches_carry_their_own_resolution():
     g = HypothesisGraph()
     g.split_competing(claims)
     by_label = {h.label: h for h in g.hypotheses}
-    baz = by_label["competing:Foo::bar:Baz::bar"]
-    wrap = by_label["competing:Foo::bar:Wrap::bar"]
+    baz = by_label["competing:Foo::bar:src/b.cpp:Baz::bar"]
+    wrap = by_label["competing:Foo::bar:src/b.cpp:Wrap::bar"]
     # each branch carries EXACTLY its own resolution — no base cargo
     assert [c.claim.obj.symbol for c in baz.claims] == ["Baz::bar"]
     assert [c.claim.obj.symbol for c in wrap.claims] == ["Wrap::bar"]
