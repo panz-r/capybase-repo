@@ -243,9 +243,17 @@ def _read_window_from_props(model_cfg: ModelConfig) -> int:
     if base.endswith("/v1"):
         base = base[:-3]
     url = base + "/props"
+    # RR23-08: the /v1/models probe carries the Authorization header;
+    # this fallback never did — a llama-server behind --api-key (or an
+    # authenticating proxy) answered 401, the best-effort catch read
+    # it as 0, and the calibration profile permanently shipped
+    # context_window=0 (unbounded prompts into a small-window server).
+    _headers = {"Accept": "application/json"}
+    if getattr(model_cfg, "api_key", ""):
+        _headers["Authorization"] = f"Bearer {model_cfg.api_key}"
     req = urllib.request.Request(
         url,
-        headers={"Accept": "application/json"},
+        headers=_headers,
         method="GET",
     )
     try:

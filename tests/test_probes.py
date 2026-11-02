@@ -1283,3 +1283,51 @@ def test_rr17_56_transport_errors_are_named_in_the_failure_detail():
         _Gibberish(), ModelConfig())
     assert "errors" not in result2.detail
     assert "no rung produced" in result2.detail
+
+
+def test_rr23_08_props_fallback_carries_authorization():
+    """RR23-08 (fails pre-fix): /v1/models carried the Authorization
+    header but the /props fallback never did — a llama-server behind
+    --api-key (or an authenticating proxy) answered 401, the
+    best-effort catch read it as 0, and the calibration profile
+    permanently shipped context_window=0 (unbounded prompts into a
+    small-window server). An authorizing /props now receives the
+    bearer token; a keyless config sends no header."""
+    import urllib.error
+    from unittest.mock import patch
+
+    models_body = b'{"data":[{"id":"vibethink"}]}'
+    props_body = (b'{"default_generation_settings":'
+                  b'{"params":{"n_ctx":8192}}}')
+    seen = {}
+
+    def demanding_opener(req, timeout=None):
+        auth = req.headers.get("Authorization")
+        if "/props" in req.full_url:
+            seen["props_auth"] = auth
+            if auth != "Bearer secret123":
+                raise urllib.error.HTTPError(
+                    req.full_url, 401, "Unauthorized", hdrs=None, fp=None)
+            return _models_resp(props_body)
+        seen["models_auth"] = auth
+        return _models_resp(models_body)
+
+    with patch("urllib.request.urlopen", side_effect=demanding_opener):
+        r, window = probe_context_window(
+            _cfg(api_key="secret123"))
+    assert r.ok and window == 8192
+    assert seen["props_auth"] == "Bearer secret123"
+    assert seen["models_auth"] == "Bearer secret123"
+    # a keyless config sends no Authorization header on either leg
+    seen.clear()
+
+    def plain_opener(req, timeout=None):
+        if "/props" in req.full_url:
+            seen["props_auth"] = req.headers.get("Authorization")
+            return _models_resp(props_body)
+        return _models_resp(models_body)
+
+    with patch("urllib.request.urlopen", side_effect=plain_opener):
+        r2, w2 = probe_context_window(ModelConfig(model="m", api_key=""))
+    assert r2.ok and w2 == 8192
+    assert seen["props_auth"] is None
