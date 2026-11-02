@@ -1892,11 +1892,17 @@ def main(argv: list[str] | None = None) -> int:
         _resolved = resolve_provider(
             provider=getattr(args, "provider", None))
         config, _knobs, _report = apply_to_config(config, _resolved)
-        print(
-            f"calibration: {_report['profile_model']} @ "
-            f"{_report['profile_path']} — sections "
-            f"{','.join(_report['sections'])}, prompt "
-            f"{_report['prompt_layout']}", file=sys.stderr)
+        # RR23-10: quiet is a CONTRACT (porcelain hooks capture stderr
+        # and treat any byte as failure) — the calibration banner is
+        # informational, so it only prints when the user did not ask
+        # for quiet. Errors below stay unconditional: quiet mutes
+        # chatter, never the failure paths.
+        if not getattr(args, "quiet", False):
+            print(
+                f"calibration: {_report['profile_model']} @ "
+                f"{_report['profile_path']} — sections "
+                f"{','.join(_report['sections'])}, prompt "
+                f"{_report['prompt_layout']}", file=sys.stderr)
     except ProviderError as exc:
         print(
             f"capybase: error: {exc}\n"

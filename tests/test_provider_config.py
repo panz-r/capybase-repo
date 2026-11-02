@@ -336,3 +336,128 @@ def test_rr21_28_shell_exports_the_env_mappings_not_empty_keys(
     # the populated key still exports (sk-local placeholder or real)
     assert any(l.startswith("export CAPYBASE_API_KEY=")
                and not l.endswith("=''") for l in out.splitlines())
+
+
+def test_rr23_10_quiet_mutes_the_calibration_banner(
+        tmp_path: Path, monkeypatch, capsys, real_profile_loader) -> None:
+    """RR23-10 (fails pre-fix): -q/--quiet is a CONTRACT — porcelain
+    hooks capture stderr and treat any byte on it as failure, so the
+    INFORMATIONAL calibration banner (the provider application report)
+    must not print under quiet. Without -q the banner still prints
+    (the audit trail is the point of the line); error paths are
+    unaffected either way."""
+    import subprocess
+
+    from capybase.cli import main
+
+    prof = ModelProfile(model="chat", max_tokens=1234, json_mode=True,
+                        generation_timeout_seconds=99,
+                        avg_latency_ms=100.0,
+                        probed_at="2026-06-26T00:00:00+00:00",
+                        capybase_version="0.1.0", notes=["t"])
+    prof.save(tmp_path / "model_profile.e2b.json")
+    prov = tmp_path / "acme.json"
+    prov.write_text(json.dumps({
+        "profile": str(tmp_path / "model_profile.e2b.json"),
+        "llm": {"base_url": "http://server-a.example:8086/v1",
+                "model": "chat"}}))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def _git(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True)
+
+    _git("init", "-q")
+    _git("config", "user.email", "t@t")
+    _git("config", "user.name", "t")
+    (repo / "a.txt").write_text("a\n")
+    _git("add", "-A")
+    _git("commit", "-q", "-m", "init")
+    for k, v in _no_env().items():
+        monkeypatch.setenv(k, v)
+
+    argv = ["--config", str(tmp_path), "--repo", str(repo),
+            "--provider", str(prov), "inspect"]
+    rc = main(["-q", *argv])
+    assert rc == 1  # clean refusal (no rebase in progress), not a crash
+    assert "calibration:" not in capsys.readouterr().err  # pre-fix: banner
+    # control: without -q the banner is the audit trail and stays audible
+    rc2 = main([*argv])
+    assert rc2 == 1
+    assert "calibration:" in capsys.readouterr().err
+
+
+def test_rr23_11_retry_schedule_overwrite_carries_its_own_provenance() -> None:
+    """RR23-11 (fails pre-fix): prompt.retry_schedule LIGHT/AGGRESSIVE
+    overwrites policy.max_retries_per_unit AFTER the safety section —
+    the overwritten value must wear the SCHEDULE's source, not the
+    safety section's (the report's audit lie: the profile's safety
+    section says 2, the schedule enforces 1, and `config explain`
+    blamed the safety section for the 1) and not silence (no source
+    recorded at all — read as the config default)."""
+    from capybase.calibration_profile import (
+        ModelProfile, PromptProfileSection, SafetyProfile,
+    )
+    from capybase.prompt_profile import PromptProfile, RetrySchedule
+    from capybase.provider_config import (
+        ProviderConfig, ResolvedProvider,
+    )
+
+    def _resolved(schedule, safety=None):
+        kw = dict(
+            model="chat", max_tokens=1234, json_mode=True,
+            generation_timeout_seconds=99, avg_latency_ms=100.0,
+            probed_at="2026-06-26T00:00:00+00:00",
+            capybase_version="0.1.0",
+            prompt=PromptProfileSection(
+                profile=PromptProfile(retry_schedule=schedule)))
+        if safety is not None:
+            kw["safety"] = safety
+        return ResolvedProvider(
+            provider=ProviderConfig(
+                base_url="http://s.example/v1", model="chat",
+                profile="p"),
+            profile=ModelProfile(**kw),
+            profile_path=Path("/tmp/model_profile.p.json"))
+
+    # the report's exact shape: a NON-default safety section setting 2,
+    # then LIGHT enforcing 1 — provenance must name the schedule
+    # (pre-fix: the stale safety-section source survived the overwrite)
+    cfg = Config()
+    cfg, _knobs, _report = apply_to_config(cfg, _resolved(
+        RetrySchedule.LIGHT,
+        SafetyProfile(max_retries_per_unit=2,
+                      max_recovery_retries_per_unit=5)))
+    assert cfg.policy.max_retries_per_unit == 1
+    src = cfg.value_sources["policy.max_retries_per_unit"]
+    assert "prompt.retry_schedule" in src and "light" in src
+    # the sibling knobs the schedule did NOT touch keep the safety
+    # section's provenance (the calibration-profile source)
+    rec_src = cfg.value_sources["policy.max_recovery_retries_per_unit"]
+    assert "prompt.retry_schedule" not in rec_src
+    assert rec_src.startswith("calibration profile")
+
+    # AGGRESSIVE with NO safety section: the schedule is the sole
+    # writer — its source must exist (pre-fix: the key was absent,
+    # so explain read the schedule's 3 as the config default)
+    cfg2 = Config()
+    cfg2, _knobs2, _report2 = apply_to_config(
+        cfg2, _resolved(RetrySchedule.AGGRESSIVE))
+    assert cfg2.policy.max_retries_per_unit == 3
+    assert "prompt.retry_schedule" in cfg2.value_sources[
+        "policy.max_retries_per_unit"] and \
+        "aggressive" in cfg2.value_sources[
+        "policy.max_retries_per_unit"]
+
+    # control: STANDARD never touches the value or its provenance —
+    # the safety section's word stands
+    cfg3 = Config()
+    cfg3, _knobs3, _report3 = apply_to_config(cfg3, _resolved(
+        RetrySchedule.STANDARD,
+        SafetyProfile(max_retries_per_unit=4)))
+    assert cfg3.policy.max_retries_per_unit == 4
+    assert cfg3.value_sources[
+        "policy.max_retries_per_unit"].startswith("calibration profile")
+    assert "prompt.retry_schedule" not in cfg3.value_sources[
+        "policy.max_retries_per_unit"]

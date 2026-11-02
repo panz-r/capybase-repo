@@ -501,6 +501,16 @@ def apply_to_config(
             RetrySchedule.LIGHT: 1,
             RetrySchedule.AGGRESSIVE: 3,
         }[_rs]
+        # RR23-11: the overwrite must carry its OWN provenance — the
+        # safety section (or no one) recorded this key a moment
+        # earlier, and a value from prompt.retry_schedule wearing the
+        # safety section's source (or the config default's silence)
+        # is exactly the misleading audit `config explain` exists to
+        # prevent: the profile says 2, the schedule enforces 1, and
+        # explain would blame the safety section for the 1.
+        cfg.record_source(
+            "policy.max_retries_per_unit",
+            f"prompt.retry_schedule ({_rs.value}) @ {_profile_src}")
         overridden = list(overridden) + ["prompt.retry_schedule"]
     report = {
         "profile_path": str(getattr(resolved, "profile_path", "") or ""),
