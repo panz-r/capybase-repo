@@ -108,7 +108,7 @@ def _extract_code_blocks(
     # Locate the function start (a line containing the func name + def/fn keyword).
     start_idx = None
     for i, ln in enumerate(lines):
-        if func_name in ln and re.search(r"\b(?:def|fn|function|fun|func)\b", ln):
+        if _is_def_line(ln, func_name):
             start_idx = i
             break
     if start_idx is None:
@@ -142,9 +142,22 @@ def _extract_signature(
     if not func_name:
         return ""
     for ln in frozen_code.split("\n"):
-        if func_name in ln and re.search(r"\b(?:def|fn|function|fun|func)\b", ln):
+        if _is_def_line(ln, func_name):
             return ln.strip()
     return ""
+
+
+def _is_def_line(ln: str, func_name: str) -> bool:
+    """RR24-81: the definition-line test — the name as a WHOLE WORD
+    (the raw substring matched get inside get_config and extracted
+    the WRONG function), and either a def-style keyword or the
+    brace-language shape `name (` (the keyword-only test returned
+    nothing for 100% of C/C++/Java definitions)."""
+    if not re.search(rf"\b{re.escape(func_name)}\b", ln):
+        return False
+    if re.search(r"\b(?:def|fn|function|fun|func)\b", ln):
+        return True
+    return re.search(rf"\b{re.escape(func_name)}\s*\(", ln) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -298,13 +311,34 @@ def validate_evidence_packet(
         elif ev.kind == "source_comment":
             # Provenance must match a ledger entry for this lineage + version.
             # Parse the version from the SRC id: "SRC:target:C42" → "target".
+            # RR24-81: the FULL id shape is validated (a short id
+            # bypassed the check entirely) — the id's OWN lineage
+            # must be the claim's, and the text must be the LEDGER's
+            # byte-for-byte (a mutated or fabricated comment passed
+            # while the (lineage, version) pair merely existed).
             parts = ev.id.split(":", 2)
-            if len(parts) >= 2:
-                version = parts[1]
-                if (packet.claim.lineage_id, version) not in ledger_versions:
+            if len(parts) != 3 or parts[0] != "SRC":
+                errors.append(
+                    f"source_comment evidence id {ev.id!r} is not the "
+                    f"'SRC:version:lineage' shape")
+            else:
+                version, lid = parts[1], parts[2]
+                if lid != packet.claim.lineage_id:
                     errors.append(
-                        f"source_comment evidence {ev.id} provenance '{version}' "
-                        f"not in ledger for lineage {packet.claim.lineage_id}"
+                        f"source_comment evidence {ev.id} lineage {lid!r} "
+                        f"is not the claim's {packet.claim.lineage_id!r}")
+                key = (packet.claim.lineage_id, version)
+                if key not in ledger_versions:
+                    errors.append(
+                        f"source_comment evidence {ev.id} provenance "
+                        f"'{version}' not in ledger for lineage "
+                        f"{packet.claim.lineage_id}"
+                    )
+                elif ev.text != ledger_versions[key]:
+                    errors.append(
+                        f"source_comment evidence {ev.id} text does not "
+                        f"match the ledger entry for "
+                        f"({packet.claim.lineage_id}, {version})"
                     )
     # The candidate comment must not be cited as support for itself.
     claim_text_norm = " ".join(packet.claim.text.lower().split())

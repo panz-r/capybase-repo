@@ -248,3 +248,56 @@ def test_rr17_54_a_bare_anchor_names_itself_in_the_ids():
     packet2 = build_evidence_packet(
         claim, "fn compute() { 1 }\n", led2, lang="rust")
     assert "SIG:compute" in [e.id for e in packet2.evidence]
+
+
+def test_rr24_81_word_bounded_def_matching_and_full_src_validation():
+    """RR24-81 (fails pre-fix on all legs): (1) the raw substring
+    name test matched 'get' inside 'def get_config():' and
+    extracted the WRONG function's signature/body; (2) the
+    def/fn-keyword-only test returned nothing for every C/C++/Java
+    definition (brace languages have no keyword); (3) SRC evidence
+    validation never checked the id's OWN lineage, never compared
+    the TEXT against the ledger, and short ids bypassed the check
+    entirely — a fabricated comment passed while the
+    (lineage, version) pair merely existed."""
+    from capybase.jury_evidence import (
+        EvidenceItem, EvidencePacket, _extract_signature,
+        validate_evidence_packet)
+    from capybase.comment_claims import Claim
+
+    py = "def get_config():\n    return 1\n\ndef get():\n    return 2\n"
+    assert _extract_signature(py, "function:get", "python") == "def get():"
+    c = "int lookup(const char *k) {\n    return 0;\n}\n"
+    assert _extract_signature(c, "function:lookup", "c") == \
+        "int lookup(const char *k) {"
+
+    # the validation legs
+    claim = Claim(claim_id="LC1.1", lineage_id="LC1", text="# a",
+                  origin="inherited_exact", kind="invariant")
+    ledger = [LedgerEntry(lineage_id="LC1", version="base", text="# a",
+                          cls=CommentClass.DEFERRED, start=0, end=3,
+                          anchor_symbol="function:f", line=1)]
+
+    def pkt(item):
+        return EvidencePacket(claim=claim, evidence=[item])
+
+    # a FOREIGN lineage in the id is caught
+    errs = validate_evidence_packet(
+        pkt(EvidenceItem(id="SRC:base:OTHER", kind="source_comment",
+                         text="# a", provenance="base")), "", ledger)
+    assert any("lineage" in e for e in errs)
+    # a MUTATED text is caught
+    errs2 = validate_evidence_packet(
+        pkt(EvidenceItem(id="SRC:base:LC1", kind="source_comment",
+                         text="# TAMPERED", provenance="base")), "", ledger)
+    assert any("does not match the ledger" in e for e in errs2)
+    # a malformed short id is caught (pre-fix bypass)
+    errs3 = validate_evidence_packet(
+        pkt(EvidenceItem(id="SRC", kind="source_comment",
+                         text="# a", provenance="base")), "", ledger)
+    assert any("shape" in e for e in errs3)
+    # the honest packet passes
+    errs4 = validate_evidence_packet(
+        pkt(EvidenceItem(id="SRC:base:LC1", kind="source_comment",
+                         text="# a", provenance="base")), "", ledger)
+    assert errs4 == []
