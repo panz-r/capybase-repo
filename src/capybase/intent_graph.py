@@ -119,6 +119,12 @@ def build_intent_graph(graph, obligations=(), relations=()) \
         # hunks linked only its first edit; the walk never reached
         # the others' symbols, and reachability queries from the
         # obligation stopped at edit #1).
+        # RR24-30: unmapped/file-level obligations legally carry
+        # target_span=None (the classifier's UNMAPPED leg) — the
+        # bare subscript crashed the whole graph build on the first
+        # such obligation.
+        span = (f"{o.target_span[0]}-{o.target_span[1]}"
+                if o.target_span else "unmapped")
         for edit_node in edit_nodes:
             out.append(IntentEdge(
                 kind=EDGE_OBLIGATION_AFFECTS,
@@ -128,7 +134,7 @@ def build_intent_graph(graph, obligations=(), relations=()) \
                 tier=1,
                 evidence=(f"obligation {o.obligation_id} accounts "
                           f"{o.operation} at {o.path} "
-                          f"{o.target_span[0]}-{o.target_span[1]} "
+                          f"{span} "
                           f"as {o.state.value}",)))
         for edit_node in edit_nodes:
             for ref in _edit_symbol_refs(graph, edit_node):
@@ -187,7 +193,15 @@ def derive_candidate_transforms(intent_edges, obligations=()) \
         post = getattr(o, "postimage", ()) or \
             getattr(o, "replacement", ()) or ()
         pre = getattr(o, "preimage", ()) or ()
-        content = "\n".join((*post, *pre))
+        # RR24-30: pre is the HISTORICAL (pre-repair) side — content
+        # the candidate REPLACES, never lands. Joining it under post
+        # let an already-adapted obligation (postimage=new_fn,
+        # preimage=old_fn) still match its old form in pre and emit
+        # a phantom adaptation for code that no longer exists.
+        # post is the replayed channel; pre stands in only when the
+        # replayed side is silent (RR14-14's insertion blindness fix
+        # relied on postimage, which still holds).
+        content = "\n".join(post) if post else "\n".join(pre)
         # the WORD-BOUNDARY doctrine (the S29-273 lesson): 'compute'
         # inside 'compute_fast' is not a use of the old form.
         # RR17-01: the ground check is PER SYMBOL — the old global

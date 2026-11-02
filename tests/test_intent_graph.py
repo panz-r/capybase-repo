@@ -399,3 +399,78 @@ def test_rr19_43_operator_symbols_ground_and_duplicates_collapse():
     # the doctrine holds: no match with identifier chars at either edge
     assert derive_candidate_transforms(
         edges, [mk(("    my_operator[](z)\n    w.operator[]_fast(y)",))]) == []
+
+
+def test_rr24_30_leg1_unmapped_target_span_does_not_crash_the_build():
+    """RR24-30 leg 1 (fails pre-fix): unmapped/file-level obligations
+    legally carry target_span=None (patch_map/types declares
+    `target_span: Span | None`; the classifier's UNMAPPED leg emits
+    exactly that) — the evidence f-string's bare o.target_span[0]
+    raised TypeError and killed the WHOLE graph build."""
+    from types import SimpleNamespace
+    from enum import Enum
+    from capybase.intent_graph import build_intent_graph
+    from capybase.repair_graph import (RepairGraph, EDGE_OBLIGATION_AFFECTS,
+                                       NODE_OBLIGATION, NODE_EDIT)
+
+    class St(Enum):
+        TRANSPORTED = "transported"
+
+    g = RepairGraph()
+    ob = g.add_node(NODE_OBLIGATION, "OB1")
+    ed = g.add_node(NODE_EDIT, "ED1")
+    g.add_edge(EDGE_OBLIGATION_AFFECTS, ob, ed)
+    o = SimpleNamespace(obligation_id="OB1", operation="insert",
+                        path="foo.rs", target_span=None, state=St.TRANSPORTED)
+    edges = build_intent_graph(g, obligations=[o])
+    ev = [e.evidence[0] for e in edges if e.evidence]
+    assert ev == ["obligation OB1 accounts insert at foo.rs unmapped "
+                  "as transported"], ev
+
+
+def test_rr24_30_leg2_preimage_no_longer_pollutes_the_match():
+    """RR24-30 leg 2 (fails pre-fix): preimage is the HISTORICAL
+    (pre-repair) side — content the candidate replaces, never
+    lands. Joining it under postimage let an already-adapted
+    obligation (postimage=new_fn, preimage=old_fn) still match its
+    old form in pre and emit a PHANTOM adaptation for code that no
+    longer exists. post is the replayed channel; pre stands in only
+    when the replayed side is silent (RR14-14's shapes hold)."""
+    from capybase.intent_graph import (
+        IntentEdge, derive_candidate_transforms,
+        EDGE_EVOLVED_TO, EDGE_OBLIGATION_AFFECTS, EDGE_MODIFIED_BY)
+    from capybase.patch_map.partial import PatchObligation, ObligationState
+
+    edges = [
+        IntentEdge(EDGE_OBLIGATION_AFFECTS, "obligation:ob2",
+                   "change:c1", tier=1),
+        IntentEdge(EDGE_MODIFIED_BY, "change:c1", "symbol:old_fn", tier=1),
+        IntentEdge(EDGE_EVOLVED_TO, "symbol:old_fn", "symbol:new_fn",
+                   tier=1, evidence=("ledger:1",)),
+    ]
+
+    def mk(oid, pre, post):
+        return PatchObligation(
+            obligation_id=oid, path="src/a.py", operation="REPLACE",
+            source_span=(1, 1), target_span=(1, 2), preimage=pre,
+            postimage=post, state=ObligationState.TRANSPORTED)
+
+    # victim: post ALREADY adapted; pre carries the historical call
+    got = derive_candidate_transforms(
+        edges, [mk("ob2", ("old_fn(x);",), ("new_fn(x);",))])
+    assert got == []
+    # control: the replayed side itself uses the old form — emits
+    got2 = derive_candidate_transforms(
+        edges, [mk("ob2", ("other(x);",), ("old_fn(x);",))])
+    assert [(t.old_symbol, t.new_symbol) for t in got2] == \
+        [("old_fn", "new_fn")]
+    # RR14-14's insertion shape: pre empty, post carries the call
+    got3 = derive_candidate_transforms(
+        edges, [mk("ob2", (), ("old_fn(x);",))])
+    assert [(t.old_symbol, t.new_symbol) for t in got3] == \
+        [("old_fn", "new_fn")]
+    # fallback: the replayed side is SILENT — pre still stands in
+    got4 = derive_candidate_transforms(
+        edges, [mk("ob2", ("old_fn(x);",), ())])
+    assert [(t.old_symbol, t.new_symbol) for t in got4] == \
+        [("old_fn", "new_fn")]
