@@ -28,7 +28,11 @@ class StorageClassRelocationMechanism:
     """
 
     def __init__(self, *, tried_sigs: set[str] | None = None):
-        self._tried = tried_sigs if tried_sigs is not None else set()
+        # RR26-03: COPIED — a caller's set is the caller's; the
+        # mechanism's no-repeat guard must never mutate (or alias)
+        # external state
+        self._tried = set(tried_sigs) if tried_sigs is not None \
+            else set()
         self.enabled = True
 
     @property
@@ -62,13 +66,24 @@ class StorageClassRelocationMechanism:
         # the diagnostic must not re-engage the SAME declaration
         # forever.
         decl_sig = mis[1].strip()
-        if decl_sig in self._tried:
+        # RR26-03: scoped by FILE — the same header declaration
+        # misplaced in two files of one rebase series (the common
+        # macro shape) left the second file unrepaired: file A's
+        # signature aborted file B's attempt at the door
+        tried_key = f"{ctx.path}:{decl_sig}"
+        if tried_key in self._tried:
             return None
-        self._tried.add(decl_sig)
-        lines = spliced.split("\n")
+        self._tried.add(tried_key)
+        # RR26-03: the source's newline convention survives the
+        # splice (split/join on \n silently stripped every \r from
+        # CRLF files), and the pop is bounds-checked
+        nl = "\r\n" if "\r\n" in spliced else "\n"
+        lines = spliced.split(nl)
+        if not 0 <= mis[0] < len(lines):
+            return None
         decl = lines.pop(mis[0])
         relocated = inject_symbol_declaration(
-            "\n".join(lines), decl, ctx.language)
+            nl.join(lines), decl, ctx.language)
         if relocated is None:
             return None
         # RR19-68: RepairContext carries path/language/step_index —
@@ -87,7 +102,11 @@ class StorageClassRelocationMechanism:
             model_name="deterministic",
             resolved_text=relocated,
             prompt_version="deterministic_storage_class_relocation",
-            provenance="deterministic_symbol_injection",
+            # RR26-03: the mechanism's OWN tag — langs.py carries a
+            # dedicated safety calibration for it; the hardcoded
+            # symbol-injection stamp misattributed every relocation
+            # to C1 prototype injection in telemetry and acceptance
+            provenance="deterministic_storage_class_relocation",
             self_reported_confidence=0.0,
             explanation=(
                 f"storage-class relocation: moved misplaced declaration "

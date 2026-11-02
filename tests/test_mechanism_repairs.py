@@ -72,7 +72,11 @@ def test_produces_whole_file_candidate():
     # helpers complete; the contract is the provenance + shape on success.
     if result is not None:
         cand = result.metadata["candidate"]
-        assert cand.provenance == "deterministic_symbol_injection"
+        # RR26-03 evolution: the mechanism's OWN tag (langs.py
+        # carries a dedicated safety calibration for it); the old
+        # symbol-injection stamp misattributed relocations to C1
+        assert cand.provenance == \
+            "deterministic_storage_class_relocation"
         assert cand.prompt_version == "deterministic_storage_class_relocation"
         wf = result.metadata["unit"]
         assert wf.unit_kind == "whole_file"
@@ -111,3 +115,67 @@ def test_rr19_68_context_shape_and_no_repeat_guard(tmp_path):
     assert out.metadata["unit"] is None  # no unit on the context
     # the no-repeat guard: the same diagnostic does not re-engage
     assert m.engage(ctx) is None
+
+
+def test_rr26_03_provenance_scope_crlf_and_copy():
+    """RR26-03 (probe shape: every relocation stamped
+    provenance='deterministic_symbol_injection' — the dedicated
+    deterministic_storage_class_relocation tag with its own safety
+    calibration sat unused while C1-injection metrics absorbed the
+    class; and the same declaration signature in a SECOND file
+    aborted at the no-repeat door — file A's repair suppressed
+    file B's, leaving B broken). The tried key scopes by
+    (path, signature), the caller's set is COPIED, the source's
+    newline convention survives the splice, and the pop is
+    bounds-checked."""
+    from capybase.mechanism_repairs import (
+        StorageClassRelocationMechanism)
+
+    buf = ("int foo() {\nstatic int bar();\nreturn 1;\n}\n")
+    fail = [_Fail("t.c:2:1: error: invalid storage class "
+                  "for function 'bar'")]
+
+    def _ctx(path, b=buf):
+        c = RepairContext(path=path, language="c", step_index=1,
+                          spliced_buffer=b, failures=fail)
+        c.unit = _Unit()
+        return c
+
+    m = StorageClassRelocationMechanism()
+    r1 = m.engage(_ctx("a.c"))
+    assert r1.metadata["candidate"].provenance == \
+        "deterministic_storage_class_relocation"
+    # the SAME signature in a different file still repairs
+    r2 = m.engage(_ctx("b.c"))
+    assert r2 is not None
+    # the same file's signature declines (the no-repeat guard,
+    # now file-scoped)
+    assert m.engage(_ctx("a.c")) is None
+
+    # CRLF sources keep their newlines through the mechanism's
+    # splice — the buffer HANDED to inject_symbol_declaration
+    # carries the convention (the injector's own re-emit is its
+    # module's behavior, not this mechanism's)
+    import capybase.mechanism_repairs as _mr
+    seen: list = []
+    import capybase.verification as _vf
+    real_inject = _vf.inject_symbol_declaration
+    _vf.inject_symbol_declaration = \
+        lambda text, decl, lang: (
+            seen.append(text),
+            real_inject(text.replace("\r\n", "\n"), decl, lang))[1]
+    try:
+        crlf = ("int foo() {\r\nstatic int bar();\r\n"
+                "return 1;\r\n}\r\n")
+        r4 = StorageClassRelocationMechanism().engage(
+            _ctx("c.c", crlf))
+        assert r4 is not None
+        assert "\r\n" in seen[0]
+    finally:
+        _vf.inject_symbol_declaration = real_inject
+
+    # the caller's set is copied, never aliased
+    ext: set = set()
+    m5 = StorageClassRelocationMechanism(tried_sigs=ext)
+    m5.engage(_ctx("a.c"))
+    assert ext == set()
