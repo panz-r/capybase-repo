@@ -68,10 +68,16 @@ def propose_deletion_application(
     # certificate carries the REAL before-state — the old empty-string
     # placeholder broke the certificate's own audit contract (a hash
     # field that sometimes isn't a hash) whenever an internal error
-    # fired mid-edit.
-    before_hash = hashlib.sha256(
-        (resolved_text or "").encode("utf-8")
-    ).hexdigest()[:16]
+    # fired mid-edit. The computation itself stays guarded: a non-str
+    # resolved_text would raise OUTSIDE every handler and escape the
+    # never-raises contract (the review's catch — the body's own
+    # splitlines then declines through the main try as BLOCKED).
+    try:
+        before_hash = hashlib.sha256(
+            (resolved_text or "").encode("utf-8")
+        ).hexdigest()[:16]
+    except Exception:  # noqa: BLE001 — unhashable input: placeholder
+        before_hash = ""
     try:
         # --- Filter to DROPPED_DELETION obligations only. ---
         to_delete: list[str] = []

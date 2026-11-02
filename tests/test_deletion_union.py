@@ -471,3 +471,10 @@ def test_rr26_21_malformed_lines_skip_partial_stays_applied_rollback_hash_is_rea
     assert rp.text == "keep_line"
     assert rp.certificate["remaining_obligations"] == 1
     assert rp.certificate["closed_obligations"] == ["present_line"]
+
+    # review residual (fails pre-residual-fix): a NON-STR resolved_text
+    # escaped run() uncaught — the hoisted before_hash sat outside every
+    # handler (AttributeError 'int' object has no attribute 'encode'),
+    # violating the never-raises contract; it declines as BLOCKED now
+    r_ns = propose_deletion_application(123, [ob1])
+    assert r_ns.status == "BLOCKED"

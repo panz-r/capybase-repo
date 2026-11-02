@@ -43,14 +43,17 @@ class TestRunner:
         # TimeoutExpired handler, and 0/negative timed out every VALID
         # run at once (probe: `echo hello` read as timed_out=True).
         # A degenerate value reads as "no configured opinion": the
-        # documented default carries.
+        # documented default carries. The value rides WITHOUT an
+        # int() cast — communicate accepts floats, and the cast
+        # truncated a sub-second timeout (0.5s) to 0, the immediate
+        # false-timeout this fix exists to prevent (review's catch).
         if (isinstance(timeout_seconds, bool)
                 or not isinstance(timeout_seconds, (int, float))
                 or not math.isfinite(timeout_seconds)
                 or timeout_seconds <= 0):
             self.timeout = 300
         else:
-            self.timeout = int(timeout_seconds)
+            self.timeout = timeout_seconds
 
     def run(self, command: str, *, cwd: str | None = None) -> TestRunResult:
         # RR26-26: the module's own contract is that NO launcher

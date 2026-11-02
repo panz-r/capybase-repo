@@ -262,8 +262,10 @@ def compare_with_history(git, probes, *, versions: dict,
     """Run the SAME probe stream twice against the same S/R/T
     anchors — once with the candidate as C, once with the
     historical resolution as C — and judge the pair per probe.
-    Raises on missing anchors and on a candidate/historical
-    collision (comparing a tree to itself teaches nothing)."""
+    Raises on missing anchors, on a candidate/historical collision
+    (comparing a tree to itself teaches nothing), and on degenerate
+    top_k/timeout configuration (RR26-33 — loud at the door, never a
+    crashed differential run downstream)."""
     # RR26-33: a JSON round-trip hands back STRING keys
     # ({'source': oid, ...}) — the anchor check read them as missing
     # though the caller supplied everything. Tolerant coercion: a

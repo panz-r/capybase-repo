@@ -244,6 +244,14 @@ def test_rr26_26_unparseable_commands_decline_and_degenerate_timeouts_clamp():
     # a genuine timeout still fires (the contract the clamp protects)
     slow = TestRunner(_Git(), timeout_seconds=1).run("sleep 5")
     assert slow.timed_out is True and slow.passed is False
+    # review residual (fails pre-residual-fix): a SUB-SECOND float
+    # timeout must NOT truncate to 0 (int(0.5) == 0 — the immediate
+    # false-timeout this fix exists to prevent); it rides as-is and a
+    # fast command completes under it
+    sub = TestRunner(_Git(), timeout_seconds=0.5)
+    assert sub.timeout == 0.5
+    ok_sub = sub.run("echo subsecond")
+    assert ok_sub.passed is True and ok_sub.timed_out is False
     # the empty-command arm is untouched (control)
     empty = TestRunner(_Git()).run("")
     assert empty.verdict.kind == "unknown"

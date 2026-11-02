@@ -412,7 +412,9 @@ def clean_capybase_state(
             gd = Path(rel) if Path(rel).is_absolute() else repo / rel
             if gd.is_dir():
                 git_dir = gd
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
+        # a hung or missing git falls back to repo/.git (today's
+        # behavior) — resolution is best-effort, never fatal here
         pass
     report.git_size_before = _dir_size(git_dir)
 

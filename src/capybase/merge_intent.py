@@ -158,7 +158,7 @@ def classify_side(base: str, side: str) -> SideKind:
 
     # Addition on a near-empty base (the docstring's "empty/near-empty"):
     # a couple of nonblank lines at most — stray residue, not block
-    # identity. RR26-18 calibrated: the OLD unconditional "added" called
+    # identity. RR26-19 calibrated: the OLD unconditional "added" called
     # a 1-line append onto a 100-line base an ADDITION, so direction
     # said both_add ("no shared base in this block") and the resolver
     # routed a two-sided append on substantive code to the INSERTION
