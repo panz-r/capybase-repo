@@ -109,6 +109,11 @@ def propose_list_union(
     base_lines = base.splitlines()
     cur_lines = current.splitlines()
     rep_lines = replayed.splitlines()
+    # RR24-41: splitlines strips BOTH endings — the join must give
+    # the sides' convention back, or one added author rewrites every
+    # CRLF line of the file to LF (whole-file churn, safecrlf
+    # rejections). Either side speaking CRLF sets the convention.
+    nl = "\r\n" if ("\r\n" in current or "\r\n" in replayed) else "\n"
 
     base_set = {_norm(l) for l in base_lines if _norm(l)}
     cur_set = {_norm(l) for l in cur_lines if _norm(l)}
@@ -187,8 +192,8 @@ def propose_list_union(
         # replayed's entries carried one (the RR14-20/RR16-11 pins
         # keep their byte-exact no-newline renders for inputs where
         # neither side asked for one).
-        "\n".join(union) + ("\n" if (current.endswith("\n")
-                                     or replayed.endswith("\n")) else ""),
+        nl.join(union) + (nl if (current.endswith("\n")
+                                 or replayed.endswith("\n")) else ""),
         None,
         current_entries=len(cur_set),
         replayed_entries=len(rep_adds),

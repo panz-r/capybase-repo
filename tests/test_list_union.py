@@ -208,3 +208,28 @@ def test_rr22_06_sections_sort_per_run_and_newline_follows_either_side():
     cur3 = "Authors:\nAlice\nZach\n\nContributors:\nBob\n"
     r3 = propose_list_union("AUTHORS", cur3, cur3, cur3 + "Charlie\n")
     assert r3.text.endswith("Charlie\n")
+
+
+def test_rr24_41_crlf_convention_survives_the_union():
+    """RR24-41 (fails pre-fix): splitlines strips BOTH endings and
+    the join hardcoded bare "\\n" — one added author rewrote every
+    CRLF line of the file to LF (whole-file churn, safecrlf
+    rejections). Either side speaking CRLF sets the convention."""
+    from capybase.list_union import propose_list_union
+
+    res = propose_list_union(
+        "AUTHORS", "Alice\r\nCharlie\r\n",
+        "Alice\r\nCharlie\r\nDavid\r\n", "Alice\r\nBob\r\nCharlie\r\n")
+    assert res.text == "Alice\r\nBob\r\nCharlie\r\nDavid\r\n"
+
+    # LF inputs byte-identical to today's renders
+    res2 = propose_list_union(
+        "AUTHORS", "Alice\nCharlie\n",
+        "Alice\nCharlie\nDavid\n", "Alice\nBob\nCharlie\n")
+    assert res2.text == "Alice\nBob\nCharlie\nDavid\n"
+
+    # neither side asks for a trailing newline (RR14-20/RR16-11)
+    res3 = propose_list_union(
+        "AUTHORS", "Alice\nCharlie",
+        "Alice\nCharlie\nDavid", "Alice\nBob\nCharlie")
+    assert res3.text == "Alice\nBob\nCharlie\nDavid"
