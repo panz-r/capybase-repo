@@ -256,3 +256,41 @@ def test_no_tree_anchor_means_no_lineage_strength(tmp_path):
     names = {f.name for f in pre_candidate_features(
         plan, dmap, 0, lineage=store, tree_oid="")}
     assert "lineage_strength" not in names
+
+
+def test_rr23_33_the_post_candidate_vocabulary_is_fixed():
+    """RR23-33 (fails pre-fix): post_candidate_features dropped
+    next_commit_clean_under_candidate entirely when lookahead was
+    empty/None (the series tail, or lookahead disabled) — terminal
+    commits emitted a 2-feature vector where intermediate emit 3,
+    and any batched consumer (the offline learner, the routing
+    table) met a ragged column set. The feature space is FIXED per
+    phase: the tail emits the NO_LATER_COMMIT sentinel — the
+    topic_dependency series-end law (known absence, not unknown;
+    None already means UNDECIDABLE via the AMBIGUOUS/BUDGET leg)."""
+    from types import SimpleNamespace as NS
+
+    from unittest.mock import MagicMock
+
+    from capybase.routing_features import NO_LATER_COMMIT
+
+    cont = MagicMock()
+    cont.rung_value.return_value = 5
+    cont.unknown = []
+    # the victim: empty and None lookahead both emit the feature
+    for la in ([], None):
+        feats = {f.name: f for f in post_candidate_features(
+            cont, lookahead=la)}
+        assert "next_commit_clean_under_candidate" in feats  # pre: absent
+        assert feats["next_commit_clean_under_candidate"].value \
+            is NO_LATER_COMMIT
+        assert feats["next_commit_clean_under_candidate"].provenance \
+            == "series_plan:series_end"
+    # controls: the three lookahead verdicts are unchanged
+    for cls, want in (("CLEAN", True), ("ALREADY_SATISFIED", True),
+                      ("CONFLICT", False), ("AMBIGUOUS", None)):
+        feats = {f.name: f for f in post_candidate_features(
+            cont, lookahead=[NS(classification=cls,
+                                commit="a1b2c3d4")])}
+        v = feats["next_commit_clean_under_candidate"].value
+        assert v is want, (cls, v)

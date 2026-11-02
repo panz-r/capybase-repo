@@ -194,6 +194,20 @@ def post_candidate_features(
             phase=POST_CANDIDATE,
             provenance=(f"lookahead:{first}@"
                         f"{lookahead[0].commit[:8]}")))
+    else:
+        # RR23-33: the feature space is FIXED per phase — dropping
+        # it at the series tail made terminal commits emit 2
+        # post-candidate features where intermediate emit 3, and
+        # any batched consumer (the offline learner, the routing
+        # table) met a ragged column set. Known absence carries the
+        # NO_LATER_COMMIT sentinel (the topic_dependency series-end
+        # law: known absence, not unknown — None already means
+        # UNDECIDABLE via the AMBIGUOUS/BUDGET leg above).
+        features.append(RoutingFeature(
+            name="next_commit_clean_under_candidate",
+            value=NO_LATER_COMMIT,
+            phase=POST_CANDIDATE,
+            provenance="series_plan:series_end"))
     return features
 
 
