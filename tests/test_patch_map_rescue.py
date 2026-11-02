@@ -581,3 +581,74 @@ def test_planner_landing_reverts_too(tmp_path, monkeypatch):
     rev = next(e for e in events
                if e.get("event_type") == "replay_plan_landing_reverted")
     assert gather and rev.get("seq") < gather[0]
+
+
+def test_rr23_07_unmerged_snapshot_replays_under_z(tmp_path):
+    """RR23-07 (fails pre-fix — live-confirmed on a real conflict: a
+    path with a LITERAL NEWLINE round-tripped False): the stage
+    records are CAPTURED by ls-files -z (raw, un-C-quoted paths — the
+    only form in which a newline-bearing filename survives intact),
+    but the replay joined them with newlines into a non-z
+    update-index — the stream split mid-path and git rejected it.
+    (The report's quotes-alone scenario does NOT reproduce on git
+    2.53 — its index-info reader accepts paths not LEADING with a
+    quote; the newline split is the structural defect.) Protocol
+    parity now: -z capture, -z NUL-terminated replay."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def g(*a):
+        return subprocess.run(["git", "-C", str(repo), *a],
+                              capture_output=True, text=True)
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "t@t")
+    g("config", "user.name", "t")
+    f = repo / "docs" / "weird\nname.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("base\n")
+    g("add", ".")
+    g("commit", "-qm", "base")
+    g("checkout", "-q", "-b", "feat")
+    f.write_text("feature\n")
+    g("add", ".")
+    g("commit", "-qm", "feat")
+    g("checkout", "-q", "main")
+    f.write_text("main\n")
+    g("add", ".")
+    g("commit", "-qm", "main")
+    assert g("merge", "feat").returncode == 1
+    from capybase.git_backend import GitBackend
+    gb = GitBackend(repo)
+    snap = gb.snapshot_unmerged()
+    assert snap is not None and len(snap) == 1
+    assert gb.restore_unmerged(snap) is True
+    out = gb._run_ok(["ls-files", "-u", "-z"])
+    stages = [x for x in out.split("\0") if x.strip()]
+    assert len(stages) == 3
+    # a quoted (no newline) path also round-trips (control)
+    repo2 = tmp_path / "repo2"
+    repo2.mkdir()
+
+    def g2(*a):
+        return subprocess.run(["git", "-C", str(repo2), *a],
+                              capture_output=True, text=True)
+    g2("init", "-q", "-b", "main")
+    g2("config", "user.email", "t@t")
+    g2("config", "user.name", "t")
+    f2 = repo2 / 'test "quoted" file.md'
+    f2.write_text("base\n")
+    g2("add", ".")
+    g2("commit", "-qm", "base")
+    g2("checkout", "-q", "-b", "feat")
+    f2.write_text("feature\n")
+    g2("add", ".")
+    g2("commit", "-qm", "feat")
+    g2("checkout", "-q", "main")
+    f2.write_text("main\n")
+    g2("add", ".")
+    g2("commit", "-qm", "main")
+    assert g2("merge", "feat").returncode == 1
+    gb2 = GitBackend(repo2)
+    assert gb2.restore_unmerged(gb2.snapshot_unmerged()) is True

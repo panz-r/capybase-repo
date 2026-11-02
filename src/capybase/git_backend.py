@@ -714,12 +714,19 @@ class GitBackend:
             for path in snap:
                 self._run_ok(["update-index", "--force-remove", path],
                              what="update-index --force-remove")
-            payload = "\n".join(
+            # RR23-07: protocol parity — the records were CAPTURED with
+            # ls-files -z (raw, un-C-quoted paths; a literal newline in
+            # a filename survives only in that form), so the replay
+            # must be -z too: newline-joining split a newline-bearing
+            # path across two records and update-index rejected the
+            # stream (probe pre-fix: restore_unmerged -> False), and
+            # the raw unquoted form is only unambiguous under -z.
+            payload = "\0".join(
                 rec for _wt, recs in snap.values() for rec in recs)
             self._run_ok(
-                ["update-index", "--index-info"],
+                ["update-index", "-z", "--index-info"],
                 what="update-index --index-info",
-                input_bytes=payload.encode() + b"\n")
+                input_bytes=payload.encode() + b"\0")
             want: dict[str, dict[int, str]] = {}
             for path, (_wt, recs) in snap.items():
                 for rec in recs:
