@@ -350,3 +350,18 @@ def test_rr21_20_ref_aliases_cannot_bypass_the_self_rebase_guard(tmp_path):
     # and its fully-qualified spelling too
     ok2 = _check_not_self_rebase(git, "refs/heads/main")
     assert ok2.ok is True
+
+
+def test_rr24_59_null_model_never_raises_from_the_handler():
+    """RR24-59 (fails pre-fix): the ping's except body formatted
+    config.model.base_url while the caught exception came FROM a
+    null model — the handler itself raised AttributeError and the
+    'a ping reports, never raises' contract died inside its own
+    error string."""
+    from types import SimpleNamespace
+    from capybase.preflight import _check_llm_ping
+
+    r = _check_llm_ping(SimpleNamespace(model=None))
+    assert r.ok is False
+    assert r.blocking is True
+    assert "no model configured" in r.detail

@@ -266,13 +266,23 @@ def _check_llm_ping(config: "Config") -> PreflightCheck:
     from capybase.adapters.llm_openai import OpenAICompatibleClient
     from capybase.probes import probe_reachability
 
+    # RR24-59: the handler's own error string crashed on a null
+    # model (config.model.base_url with model=None) — the 'a ping
+    # reports, never raises' contract broken by its except body.
+    if config.model is None:
+        return PreflightCheck(
+            name="llm-reachable", ok=False, blocking=True,
+            detail="no model configured — LLM ping skipped "
+                   "(offline/deterministic configuration)",
+        )
     try:
         client = OpenAICompatibleClient(config.model)
         result = probe_reachability(client, config.model)
     except Exception as exc:  # noqa: BLE001 - a ping reports, never raises
+        url = getattr(config.model, "base_url", "unknown")
         return PreflightCheck(
             name="llm-reachable", ok=False, blocking=True,
-            detail=f"LLM endpoint {config.model.base_url} unreachable: {exc}",
+            detail=f"LLM endpoint {url} unreachable: {exc}",
         )
     if result.ok:
         return PreflightCheck(
