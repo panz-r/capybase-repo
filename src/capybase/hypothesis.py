@@ -158,7 +158,12 @@ def _contradicts(a: ClaimVerdict, b: ClaimVerdict) -> bool:
         return False
     ka, kb = _claim_key(a.claim), _claim_key(b.claim)
     if ka == kb:
-        return a.claim.obj.symbol != b.claim.obj.symbol
+        # RR24-71: object identity is (file, symbol) — 'helper' in
+        # io.cpp and 'helper' in net.cpp are DIFFERENT objects
+        # (incompatible architectural choices), and the symbol-only
+        # comparison let both ride one hypothesis.
+        return (a.claim.obj.repo_path, a.claim.obj.symbol) != \
+               (b.claim.obj.repo_path, b.claim.obj.symbol)
     # DELETED(subject) vs <migration>(subject, *): deletion contradicts
     # migration when the subjects match and one predicate is DELETED.
     subja = (a.claim.subject.repo_path, a.claim.subject.symbol)
@@ -275,8 +280,13 @@ class HypothesisGraph:
         by_key: dict[tuple, dict[str, list[int]]] = {}
         for i, cv in enumerate(live):
             k = _claim_key(cv.claim)
+            # RR24-71: the object KEY is file-qualified — the same
+            # target symbol in two files is a competition; the bare
+            # symbol collapsed them into the base hypothesis.
+            obj_key = (f"{cv.claim.obj.repo_path}:"
+                       f"{cv.claim.obj.symbol}")
             by_key.setdefault(k, {}).setdefault(
-                cv.claim.obj.symbol, []).append(i)
+                obj_key, []).append(i)
         for k, by_obj in by_key.items():
             if len(by_obj) > 1:
                 for obj_symbol, idxs in sorted(by_obj.items()):
