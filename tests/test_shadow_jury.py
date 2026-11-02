@@ -205,6 +205,16 @@ def test_chair_inherited_contract_contradicted_code_reopen():
     # matrix's code_reopen downgrades to a comment counterexample.
     p_split = JurorVerdict(claim_id="C1", verdict="SUPPORTED", juror="provenance")
     packet = build_evidence_packet(claim, "fn f() {\n    retry()\n}\n", [], lang="rust")
+    # RR24-64: the quorum counts only citations IN THE PACKET —
+    # the jury saw these two items, so the jurors' citations are
+    # grounded (the old prefix-only tally accepted any CODE:*
+    # string, hallucinated coordinates included).
+    from capybase.jury_evidence import EvidenceItem
+    packet.evidence.extend([
+        EvidenceItem(id="CODE:f:L1-3", kind="code",
+                     text="fn f() { retry() }", anchor_hash="h1"),
+        EvidenceItem(id="TEST:t1", kind="test", text="t", result="failed"),
+    ])
     d_split = chair.route(claim, c, p_split, packet)
     assert d_split.route == "comment_counterexample"
     assert d_split.evidence_quorum_met is False
@@ -530,3 +540,43 @@ def test_rr20_41_null_evidence_ids_parse_to_absence():
                 '"evidence_ids": ["ev-1", "ev-2"]}')
     v3 = parse_juror_verdict(raw_list, juror_name="j")
     assert len(v3.evidence_ids) == 2
+
+
+def test_rr24_64_quorum_counts_only_packet_grounded_citations():
+    """RR24-64 (fails pre-fix): the executable-evidence bar tested
+    only the CODE:/TEST: PREFIX — a hallucinated citation
+    (coordinates that exist nowhere in the packet the jurors saw)
+    satisfied it and code_reopen fired on pure invention. The
+    citation must be IN the packet."""
+    from capybase.jury_evidence import EvidenceItem
+    from capybase.shadow_jury import (
+        Claim, DeterministicChair, JurorVerdict)
+
+    chair = DeterministicChair(shadow_mode=False)
+    claim = Claim(claim_id="C1", lineage_id="LC1",
+                  text="MUST not retry auth",
+                  origin="inherited_exact", kind="invariant")
+    c_hall = JurorVerdict(
+        claim_id="C1", verdict="CONTRADICTED", subtype="WRONG_POLARITY",
+        evidence_ids=["CODE:hallucinated_probe_xyz"],
+        juror="contradiction")
+    p = JurorVerdict(claim_id="C1", verdict="CONTRADICTED",
+                     evidence_ids=["CODE:f:L1-3"], juror="provenance")
+    packet = build_evidence_packet(
+        claim, "fn f() {\n    retry()\n}\n", [], lang="rust")
+    packet.evidence.append(
+        EvidenceItem(id="CODE:f:L1-3", kind="code", text="t",
+                     anchor_hash="h"))
+
+    # hallucinated citation: quorum NOT met, code_reopen downgrades
+    d = chair.route(claim, c_hall, p, packet)
+    assert d.route != "code_reopen"
+    assert d.evidence_quorum_met is False
+
+    # the grounded citation still reopens (control)
+    c_real = JurorVerdict(
+        claim_id="C1", verdict="CONTRADICTED", subtype="WRONG_POLARITY",
+        evidence_ids=["CODE:f:L1-3"], juror="contradiction")
+    d2 = chair.route(claim, c_real, p, packet)
+    assert d2.route == "code_reopen"
+    assert d2.evidence_quorum_met is True

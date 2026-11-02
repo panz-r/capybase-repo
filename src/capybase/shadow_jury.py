@@ -422,7 +422,10 @@ class DeterministicChair:
         # Evidence quorum for code_reopen (design §6): require ≥2 independent
         # contradiction judgments citing valid executable evidence. In shadow
         # mode we record whether the quorum WOULD be met.
-        quorum = self._evidence_quorum(contradiction_verdict, provenance_verdict)
+        quorum = self._evidence_quorum(
+            contradiction_verdict, provenance_verdict,
+            {item.id for item in packet.evidence}
+            if packet is not None else None)
 
         # Enforce the two hard invariants even in shadow mode (so recorded
         # decisions respect them).
@@ -528,7 +531,9 @@ class DeterministicChair:
         return "accept"
 
     def _evidence_quorum(
-        self, c_verdict: JurorVerdict | None, p_verdict: JurorVerdict | None,
+        self, c_verdict: JurorVerdict | None,
+        p_verdict: JurorVerdict | None,
+        valid_evidence_ids: "set[str] | None" = None,
     ) -> bool:
         """Design §6: code_reopen requires ≥2 independent contradiction
         judgments citing valid executable evidence.
@@ -542,9 +547,17 @@ class DeterministicChair:
             return False
         if c_verdict.verdict != "CONTRADICTED":
             return False
-        # Must cite at least one executable evidence (CODE:* or TEST:*).
+        # Must cite at least one executable evidence (CODE:* or
+        # TEST:*). RR24-64: the citation must be IN THE PACKET —
+        # the prefix test alone let a hallucinated CODE:<anything>
+        # (coordinates that exist nowhere in the frozen buffer)
+        # satisfy the executable-evidence bar and reopen code on
+        # pure invention; membership in the packet's evidence ids
+        # is the ground truth the jurors were shown.
         has_executable = any(
-            eid.startswith("CODE:") or eid.startswith("TEST:")
+            (eid.startswith("CODE:") or eid.startswith("TEST:"))
+            and (valid_evidence_ids is None
+                 or eid in valid_evidence_ids)
             for eid in c_verdict.evidence_ids
         )
         if not has_executable:
