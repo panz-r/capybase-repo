@@ -79,78 +79,83 @@ def explain_session(path, *, current: dict | None = None) -> str:
                f"records: {len(fab.records)}   "
                f"decisions: {len(decisions)}")
     if not fab.claims:
+        # RR23-13: a claimless journal is not a decisionless one —
+        # preflight aborts and structural gates decide BEFORE any
+        # fabric claim exists (the header above already tallies
+        # them). The note stands in for the claims section; the
+        # decisions below still render.
         out.append("  (no fabric claims in this journal)")
-        return "\n".join(out)
-    for claim in fab.claims:
-        key = claim.key
-        state = fab.claim_state(key, current=current)
-        out.append("")
-        out.append(f"claim: {claim.text} — {state}")
-        support = fab.evidence_for(key)
-        for polarity, label in ((None, "witnesses"),
-                                (POLARITY_CONTRADICT,
-                                 "contradictions")):
-            if polarity is None:
-                groups = fab.witnesses(key)
-                recs = [r for r in support
-                        if r.polarity != POLARITY_CONTRADICT]
-            else:
-                groups = fab.witnesses(
-                    key, polarity=POLARITY_CONTRADICT)
-                recs = [r for r in support
-                        if r.polarity == POLARITY_CONTRADICT]
-            if not groups and not recs:
-                continue
-            by_group: dict[str, list] = {}
-            for r in recs:
-                by_group.setdefault(r.independence_group
-                                    or "(unattributed)",
-                                    []).append(r)
-            out.append(f"  {label} ({len(groups)}):")
-            for g in sorted(by_group):
-                for r in by_group[g]:
-                    cls = f", {r.evidence_class}" \
-                        if polarity is None else \
-                        f", {r.evidence_class} CONTRADICT"
-                    out.append(f"    {r.producer}{cls}")
+    else:
+        for claim in fab.claims:
+            key = claim.key
+            state = fab.claim_state(key, current=current)
+            out.append("")
+            out.append(f"claim: {claim.text} — {state}")
+            support = fab.evidence_for(key)
+            for polarity, label in ((None, "witnesses"),
+                                    (POLARITY_CONTRADICT,
+                                     "contradictions")):
+                if polarity is None:
+                    groups = fab.witnesses(key)
+                    recs = [r for r in support
+                            if r.polarity != POLARITY_CONTRADICT]
+                else:
+                    groups = fab.witnesses(
+                        key, polarity=POLARITY_CONTRADICT)
+                    recs = [r for r in support
+                            if r.polarity == POLARITY_CONTRADICT]
+                if not groups and not recs:
+                    continue
+                by_group: dict[str, list] = {}
+                for r in recs:
+                    by_group.setdefault(r.independence_group
+                                        or "(unattributed)",
+                                        []).append(r)
+                out.append(f"  {label} ({len(groups)}):")
+                for g in sorted(by_group):
+                    for r in by_group[g]:
+                        cls = f", {r.evidence_class}" \
+                            if polarity is None else \
+                            f", {r.evidence_class} CONTRADICT"
+                        out.append(f"    {r.producer}{cls}")
+                        out.append(f"      {r.assertion[:110]}")
+            model = [r for r in support
+                     if r.evidence_class == CLASS_MODEL_PROPOSAL]
+            if model:
+                beside = [
+                    r for r in support
+                    if r.evidence_class != CLASS_MODEL_PROPOSAL
+                    and r.polarity != POLARITY_CONTRADICT]
+                out.append(f"  model involvement ({len(model)}): "
+                           "proposals, never authority")
+                for r in model:
+                    ctx = r.raw_details.get("task_family") or ""
+                    out.append(f"    {r.producer}"
+                               + (f" [{ctx}]" if ctx else ""))
                     out.append(f"      {r.assertion[:110]}")
-        model = [r for r in support
-                 if r.evidence_class == CLASS_MODEL_PROPOSAL]
-        if model:
-            beside = [
-                r for r in support
-                if r.evidence_class != CLASS_MODEL_PROPOSAL
-                and r.polarity != POLARITY_CONTRADICT]
-            out.append(f"  model involvement ({len(model)}): "
-                       "proposals, never authority")
-            for r in model:
-                ctx = r.raw_details.get("task_family") or ""
-                out.append(f"    {r.producer}"
-                           + (f" [{ctx}]" if ctx else ""))
-                out.append(f"      {r.assertion[:110]}")
-            if not beside:
-                out.append(
-                    "    nothing deterministic established this "
-                    "claim (a proposal, not a fact)")
-            elif state == "ESTABLISHED":
-                out.append(
-                    "    established despite them by: "
-                    + ", ".join(sorted(
-                        r.producer for r in beside)))
-            else:
-                # deterministic records exist but did NOT establish
-                # (weaker classes / the floor) — never overstate
-                out.append(
-                    "    deterministic context beside them "
-                    "(not establishing): "
-                    + ", ".join(sorted(
-                        r.producer for r in beside)))
-        if current is not None:
-            stale = [r.id for r in support
-                     if freshness(r, current) == "STALE"]
-            if stale:
-                out.append(f"  stale under the supplied world: "
-                           f"{len(stale)} record(s)")
+                if not beside:
+                    out.append(
+                        "    nothing deterministic established this "
+                        "claim (a proposal, not a fact)")
+                elif state == "ESTABLISHED":
+                    out.append(
+                        "    established despite them by: "
+                        + ", ".join(sorted(
+                            r.producer for r in beside)))
+                else:
+                    # deterministic records exist but did NOT establish
+                    # (weaker classes / the floor) — never overstate
+                    out.append(
+                        "    deterministic context beside them "
+                        "(not establishing): "
+                        + ", ".join(sorted(
+                            r.producer for r in beside)))
+            if current is not None:
+                stale = [r.id for r in support
+                         if freshness(r, current) == "STALE"]
+                if stale:
+                    out.append(f"  stale under the supplied world: "
+                               f"{len(stale)} record(s)")
     for dec in decisions:
         out.append("")
         out.append(f"decision: {dec.policy_name}/v{dec.policy_version}"

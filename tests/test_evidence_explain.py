@@ -144,3 +144,55 @@ def test_never_overstates_an_unestablished_claim(tmp_path):
         in text
     assert "established despite them" not in text
     assert "evolution/mine" in text
+
+
+def test_rr23_13_claimless_journals_still_explain_their_decisions(tmp_path):
+    """RR23-13 (fails pre-fix): explain_session early-returned on
+    `not fab.claims` — a preflight abort or structural gate decides
+    BEFORE any fabric claim exists, so the journal's decision
+    records (already tallied in the header as `decisions: N`) were
+    silently swallowed: the operator saw 'decisions: 1' with no
+    decision line, the exact forensic blind spot for a REJECT one
+    needs to read. The no-claims note stays; the decisions section
+    renders after it."""
+    events = [(  # a decision with NO fabric events around it
+        "decision_made", {
+            "policy_name": "candidate_acceptance",
+            "policy_version": 1,
+            "rule_path": "policy/strict_lint.yaml",
+            "result": "REJECT",
+            "input_claims": [],
+            "evidence_ids": ["ev_001"],
+            "rationale": "preflight abort",
+        })]
+    path = tmp_path / "journal.jsonl"
+    path.write_text("\n".join(json.dumps({
+        "seq": i + 1, "timestamp": "2026-10-07T00:00:00",
+        "session_id": "s", "event_type": et, "payload": p})
+        for i, (et, p) in enumerate(events)) + "\n",
+        encoding="utf-8")
+    text = explain_session(path)
+    assert "claims: 0" in text and "decisions: 1" in text
+    assert "(no fabric claims in this journal)" in text
+    # the victim leg — the decision itself must render
+    # (pre-fix: absent, swallowed by the early return)
+    assert "decision: candidate_acceptance/v1 REJECT " \
+        "(policy/strict_lint.yaml)" in text
+    assert "claims: 0   evidence: 1" in text
+    # the empty journal keeps its terse shape (no fabricated
+    # sections, no crash)
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    text2 = explain_session(empty)
+    assert "(no fabric claims in this journal)" in text2
+    assert "decision:" not in text2
+
+
+def test_rr23_13_claims_and_decisions_render_together(tmp_path):
+    """The claims path is unchanged by the else-guard: a journal
+    with BOTH fabric claims and a decision renders both sections
+    (control for the re-indent)."""
+    path = _journal(tmp_path)
+    text = explain_session(path)
+    assert text.count("claim: ") >= 1
+    assert "decision: " in text
