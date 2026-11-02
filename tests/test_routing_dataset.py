@@ -174,3 +174,66 @@ def test_rr18_59_envelope_session_id_not_state_machine(tmp_path):
                     "fingerprint": "z"}}) + "\n")
     rep2 = fold_routing_dataset([tmp_path])
     assert any(r["session_id"] == "sess_dirid" for r in rep2["rows"])
+
+
+def test_rr23_34_seqless_attempts_are_rows_not_one_row():
+    """RR23-34 (fails pre-fix): rows deduped by (sid, seq) — a
+    journal whose events carry NO seq (worker pods, truncated
+    journals) keyed every attempt as (sid, None): the first row
+    landed and every later one silently VANISHED (probe pre-fix:
+    3 seq-less attempts → 1 row, and even DISTINCT step_index
+    values collapsed — the corpus biased toward session-initial
+    attempts). Layered fallback: an int seq is the identity; else
+    step_index (both copies of a journal carry the same step, so
+    the copies-dedup survives); else a per-fold row counter. The
+    blueprint's id(ev) fallback was rejected — it never dedups
+    (every object distinct), breaking the copies-dedup for the
+    step-less shape. Leg 1 (the unguarded read_text) was already
+    fixed by RR23-14's read_journal_text."""
+    import tempfile
+    from pathlib import Path
+
+    from capybase.routing_dataset import fold_routing_dataset
+
+    tmp = Path(tempfile.mkdtemp(prefix="rr23-34-"))
+    (tmp / "journal.jsonl").write_text(
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "payload": {"mechanism": "m1"}}\n'
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "payload": {"mechanism": "m2"}}\n'
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "payload": {"mechanism": "m3"}}\n')
+    res = fold_routing_dataset([tmp])
+    assert len(res["rows"]) == 3              # pre-fix: 1
+    assert res["sessions"] == 1
+
+    # step_index as the fallback key: distinct steps = distinct rows
+    tmp2 = Path(tempfile.mkdtemp(prefix="rr23-34b-"))
+    (tmp2 / "journal.jsonl").write_text(
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "step_index": 0, "payload": {"mechanism": "m1"}}\n'
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "step_index": 1, "payload": {"mechanism": "m2"}}\n')
+    assert len(fold_routing_dataset([tmp2])["rows"]) == 2  # pre: 1
+
+    # the copies-dedup SURVIVES the fallback: the same step-keyed
+    # journal copied under two session dirs is ONE row
+    tmp3 = Path(tempfile.mkdtemp(prefix="rr23-34c-"))
+    for d in ("a", "b"):
+        (tmp3 / d).mkdir()
+        (tmp3 / d / "journal.jsonl").write_text(
+            '{"event_type": "mechanism_attempt", "session_id": '
+            '"s1", "step_index": 0, "payload": {"mechanism": '
+            '"m1"}}\n')
+    assert len(fold_routing_dataset([tmp3])["rows"]) == 1
+
+    # control: seq-bearing journals dedup exactly as before
+    tmp4 = Path(tempfile.mkdtemp(prefix="rr23-34d-"))
+    (tmp4 / "journal.jsonl").write_text(
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "seq": 1, "payload": {"mechanism": "m1"}}\n'
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "seq": 2, "payload": {"mechanism": "m2"}}\n'
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "seq": 2, "payload": {"mechanism": "m2"}}\n')
+    assert len(fold_routing_dataset([tmp4])["rows"]) == 2

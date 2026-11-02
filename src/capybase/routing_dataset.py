@@ -75,6 +75,7 @@ def fold_routing_dataset(roots) -> dict:
     unreadable = 0
     seen_dirs: set = set()
     seen_keys: set = set()
+    _anon = 0      # RR23-34: the unkeyable-row counter
     for root in roots:
         root = Path(root)
         if (root / "journal.jsonl").is_file():
@@ -124,7 +125,29 @@ def fold_routing_dataset(roots) -> dict:
                     unreadable += 1
                     continue
                 seq = ev.get("seq")
-                key = (sid, seq)
+                # RR23-34: a missing/non-int seq must not collapse
+                # every attempt of the session into (sid, None) —
+                # the first row landed and every later one silently
+                # VANISHED (probe pre-fix: 3 seq-less attempts → 1
+                # row, biasing the corpus toward session-initial
+                # attempts). Layered fallback: a real int seq is the
+                # identity; else step_index (both copies of a
+                # journal carry the same step, so the copies-dedup
+                # survives); else a per-fold row counter (each
+                # unkeyable attempt is its own row — kept, the
+                # module's own tolerance trajectory for worker-pod
+                # and truncated journals, vs the strict seq-gate
+                # policy_replay holds for its RANK-feeding rows).
+                if isinstance(seq, int) and not isinstance(seq, bool):
+                    key = (sid, seq)
+                else:
+                    step = ev.get("step_index")
+                    if isinstance(step, int) \
+                            and not isinstance(step, bool):
+                        key = (sid, "step", step)
+                    else:
+                        _anon += 1
+                        key = (sid, "row", _anon)
                 if key in seen_keys:
                     continue      # the journal-copies dedup
                 seen_keys.add(key)
@@ -161,8 +184,7 @@ def fold_routing_dataset(roots) -> dict:
     rows.sort(key=lambda r: (r["session_id"],
                              r["seq"] or 0))
     return {"rows": rows, "unreadable": unreadable,
-            "sessions": len({sid for sid, _ in
-                             seen_keys})}
+            "sessions": len({k[0] for k in seen_keys})}
 
 
 def render_jsonl(report: dict) -> str:
