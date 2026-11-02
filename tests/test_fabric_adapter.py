@@ -184,3 +184,46 @@ def test_the_fabric_acts_are_absent_under_the_kill_switch():
         step=1)
     Orchestrator._try_partial_transport(stub, None)
     assert events == []
+
+
+# --- RR25-04 -----------------------------------------------------------
+
+def test_rr25_04_tolerant_claim_key_and_generator_ledgers():
+    """RR25-04 legs 1+2: obligation_claim_key crashed on the STRING
+    ref form its own siblings accept (AttributeError 'str' has no
+    attribute 'text' — probed verbatim), and adapt_partial_ledger
+    walked ``ledger`` THREE times unmaterialized, so a generator
+    ledger was exhausted by the declare pass and every claim sat at
+    zero evidence — the probe's parity read 'fabric UNKNOWN !=
+    legacy ESTABLISHED', a pure adapter artifact. The key now takes
+    the tolerant intake; the ledger is materialized once. Controls:
+    the EntityRef form gives the identical key, an unparseable ref
+    raises ValueError (loud writes), and shadow_parity — which walks
+    its ledger exactly ONCE — was already generator-safe (freeze:
+    the report's materialize-in-parity blueprint is dead code there).
+    Leg 2b REJECTED: the docstring's 'ONE record' reading loses to
+    the pinned shape one test up — the correlation law rides the
+    independence GROUP (witnesses() dedups by group), 'one per
+    claim, all one group' has no behavioral victim."""
+    fab = adapt_partial_ledger(
+        (o for o in _ledger()), stopped_oid=STOP, candidate_ref=CAND)
+    for o in _ledger():
+        # the string form of the key helper — the leg-1 victim
+        assert obligation_claim_key(o, "candidate:sess-1:step2") == \
+            obligation_claim_key(o, CAND)
+        assert fab.claim_state(
+            obligation_claim_key(o, CAND)) == ClaimState.ESTABLISHED
+    agrees, discrepancies = shadow_parity(
+        _ledger(), fab, candidate_ref=CAND)
+    assert agrees and discrepancies == []
+    with __import__("pytest").raises(ValueError):
+        obligation_claim_key(_ledger()[0], "not-a-ref")
+    # a generator ledger through the SINGLE-pass parity walk (freeze)
+    gen = (o for o in _ledger())
+    agrees_g, disc_g = shadow_parity(gen, fab, candidate_ref=CAND)
+    assert agrees_g and disc_g == []
+    # the correlation law is unchanged by the materialization
+    for o in _ledger():
+        assert fab.witnesses(
+            obligation_claim_key(o, CAND)) == (
+            f"ledger:{STOP}", f"verify:{STOP}")

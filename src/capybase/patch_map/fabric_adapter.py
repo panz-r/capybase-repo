@@ -45,11 +45,16 @@ PREDICATE_FOR_STATE = {
 def obligation_claim_key(obligation, candidate_ref) \
         -> tuple[str, str, str]:
     """The claim key for one obligation's terminal state under a
-    candidate."""
+    candidate. ``candidate_ref`` takes the tolerant intake every
+    adapter stands on (an EntityRef or its key text — the same
+    forms adapt_partial_ledger accepts)."""
+    cand = EntityRef.coerce(candidate_ref)
+    if cand is None:
+        raise ValueError("candidate_ref must be a parseable ref")
     predicate = PREDICATE_FOR_STATE[obligation.state]
     return (predicate,
             f"patch_obligation:{obligation.obligation_id}",
-            candidate_ref.text)
+            cand.text)
 
 
 def adapt_partial_ledger(ledger, *, stopped_oid: str,
@@ -80,6 +85,13 @@ def adapt_partial_ledger(ledger, *, stopped_oid: str,
     cand = EntityRef.coerce(candidate_ref)
     if cand is None:
         raise ValueError("candidate_ref must be a parseable ref")
+    # ONE materialization for the three passes below (declare,
+    # ledger evidence, verify proof): a single-pass iterator handed
+    # in by a caller would be exhausted by the declare loop and
+    # every claim would sit at zero evidence — UNKNOWN — while the
+    # parity gate reads the legacy ledger and reports a divergence
+    # that is pure adapter artifact.
+    ledger = tuple(ledger)
     stop_ref = EntityRef("commit", stopped_oid)
     fab = Fabric(recorder=recorder)
     for o in ledger:
