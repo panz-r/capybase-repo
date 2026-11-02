@@ -36,6 +36,7 @@ the consumer's side of the contract):
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from capybase.forecast import HIGH, LOW, MEDIUM, UNKNOWN
@@ -75,7 +76,12 @@ def scheduler_advisory(forecast_label: str, sibling_tier: str,
     vocabularies read as their conservative defaults (UNKNOWN
     reserve; no front-load) — loudly documented, never a crash
     and never a silent LOW."""
-    label = forecast_label if forecast_label in (
+    # RR26-04: the label NORMALIZES before the closed-vocabulary
+    # check — a lowercase 'medium' or a padded ' LOW ' fell to
+    # UNKNOWN and triggered the conservative optional reserve and
+    # prefetch instead of the intended path
+    norm_label = str(forecast_label or "").strip().upper()
+    label = norm_label if norm_label in (
         LOW, MEDIUM, HIGH, UNKNOWN) else UNKNOWN
     # RR18-62's sibling guard, RR18-63: `remaining` arrives from
     # loosely-typed recovery payloads (metadata.get('remaining') on
@@ -84,8 +90,14 @@ def scheduler_advisory(forecast_label: str, sibling_tier: str,
     # Normalize to 0 (the structural empty; the caller who cares
     # computes the real count).
     if not isinstance(remaining, (int, float)) \
-            or isinstance(remaining, bool) or remaining is None:
+            or isinstance(remaining, bool) or remaining is None \
+            or not math.isfinite(remaining):
+        # RR26-04: NaN joins the guard — every IEEE-754 comparison
+        # against it reads False, so 'nan <= 0' skipped the
+        # structural empty and the advisory reserved optional
+        # budget + prefetch for an UNDEFINED workload
         remaining = 0
+    remaining = int(remaining)   # RR26-04: floats coerce (3.5 -> 3)
     tier = sibling_tier or ""
     reserve = RESERVE_NONE
     prefetch = False
