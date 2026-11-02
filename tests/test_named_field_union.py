@@ -557,3 +557,62 @@ def test_rr23_29_commented_out_struct_headers_do_not_hijack_the_bind():
     assert r4 is not None
     real = "struct Config {\n    active: bool,\n    new_field: i32,\n}\n"
     assert codec.try_edit(real, "    new_field: String,", ctx) is None
+
+
+def test_review_pass_formfed_comments_stay_index_aligned():
+    """REVIEW PASS, RR23-29's followup (fails pre-review-fix): the
+    header hunt moved to the MASKED text, but all three line lists
+    still used str.splitlines() — which also breaks on \\x0b/\\x0c/
+    \\x85/\\u2028, characters the MASKER BLANKS inside comments. A
+    comment "lined" by form feeds desynced the masked indices from
+    the plain ones: the live header's masked index named the
+    COMMENTED header's plain line, and the false decline RR23-29
+    fixed came BACK (probe pre-review-fix: None) — or worse, after
+    a partial fix, the splice landed INSIDE the comment (the
+    keepends offset list was a third, equally desynced split). All
+    three lists now split on "\\n" only (the masker preserves every
+    \\n, so alignment is by construction)."""
+    from capybase.named_field_union import _field_codec
+    codec = _field_codec()
+    ctx = ("struct Config {\n"
+           "    active: bool,\n"
+           "    new_field: String,\n"
+           "}\n")
+    # the whole legacy block "lined" by form feeds inside one comment
+    cand = ("/*\x0cstruct Config {\x0c    new_field: i32,\x0c}\x0c*/\n"
+            "struct Config {\n"
+            "    active: bool,\n"
+            "}\n")
+    r = codec.try_edit(cand, "    new_field: String,", ctx)
+    assert r is not None                    # pre-review-fix: None
+    lo, hi, repl = r
+    out = cand[:lo] + repl + cand[hi:]
+    # the field lands in the LIVE struct (never inside the comment)
+    assert out == ("/*\x0cstruct Config {\x0c    new_field: i32,\x0c}"
+                   "\x0c*/\n"
+                   "struct Config {\n"
+                   "    active: bool,\n"
+                   "    new_field: String,\n"
+                   "}\n")
+    # the comma-path splice is offset-exact under the same shapes
+    cand2 = ("/*\x0cold {\x0c*/\n"
+             "struct Config {\n"
+             "    active: bool\n"        # no trailing comma
+             "}\n")
+    r2 = codec.try_edit(cand2, "    new_field: String,", ctx)
+    assert r2 is not None
+    lo2, hi2, repl2 = r2
+    out2 = cand2[:lo2] + repl2 + cand2[hi2:]
+    assert out2 == ("/*\x0cold {\x0c*/\n"
+                    "struct Config {\n"
+                    "    active: bool,\n"
+                    "    new_field: String,\n"
+                    "}\n")
+    # CRLF files (RR22-18's law) ride the same list untouched
+    text3 = "pub struct Config {\r\n    pub a: u64\r\n}\r\n"
+    ctx3 = ("pub struct Config {\r\n    pub a: u64\r\n"
+            "    pub b: u32\r\n}\r\n")
+    s3, e3, r3 = codec.try_edit(text3, "    pub b: u32,", ctx3)
+    out3 = text3[:s3] + r3 + text3[e3:]
+    assert out3 == ("pub struct Config {\r\n    pub a: u64,\r\n"
+                    "    pub b: u32,\r\n}\r\n")

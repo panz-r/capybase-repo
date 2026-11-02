@@ -181,12 +181,31 @@ def merge_labeled(dataset_rows: list,
     (session_id, seq) — the learner's true input. Rows without
     a label join unlabeled (the learner degrades to the
     prior; never a crash)."""
-    by_key = {(str(r.get("session_id")),
-               r.get("seq")): r for r in labeled_rows}
+    # REVIEW PASS (RR23-34 followup): the join key is LAYERED —
+    # an int seq is the identity; else step_index (the same layer
+    # the routing fold's row keys use for seq-less journals); a row
+    # with NEITHER joins unlabeled (the docstring's own degrade-to-
+    # prior law). The old flat (sid, seq) key collided every
+    # seq-less row of a session at (sid, None) — after RR23-34
+    # KEPT those rows, each one joined the session's LAST label.
+    def _join_key(r):
+        seq = r.get("seq")
+        if isinstance(seq, int) and not isinstance(seq, bool):
+            return (str(r.get("session_id")), "seq", seq)
+        step = r.get("step")
+        if isinstance(step, int) and not isinstance(step, bool):
+            return (str(r.get("session_id")), "step", step)
+        return None
+
+    by_key = {}
+    for r in labeled_rows:
+        k = _join_key(r)
+        if k is not None:
+            by_key[k] = r
     merged = []
     for r in dataset_rows:
-        lab = by_key.get((str(r.get("session_id")),
-                          r.get("seq")))
+        k = _join_key(r)
+        lab = by_key.get(k) if k is not None else None
         row = dict(r)
         if lab is not None:
             row["contribution"] = lab.get("contribution")

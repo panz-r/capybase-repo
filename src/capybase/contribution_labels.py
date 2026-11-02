@@ -197,6 +197,7 @@ def fold_contributions(roots) -> dict:
                     p = ev.get("payload") or {}
                     attempts.append({**p,
                                      "seq": ev.get("seq"),
+                                     "step": ev.get("step_index"),
                                      "session_id": ev.get(
                                          "session_id"),
                                      "unit_id": ev.get("unit_id"),

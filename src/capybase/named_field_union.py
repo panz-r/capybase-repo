@@ -210,7 +210,17 @@ def _field_codec():
             # match must be on the EXACT identifier — a substring test
             # let a prefix-named struct claim the field (ContextManager
             # before Context stole Context's dropped fields).
-            cand_lines_plain = text.splitlines()
+            # REVIEW PASS (RR23-29 followup): BOTH line lists split
+            # on "\n" ONLY — str.splitlines() also breaks on \x0b/
+            # \x0c/\x85/\u2028..., and the masker BLANKS those
+            # inside comments, so splitlines() desynced the masked
+            # indices from the plain ones (a form-feed-"lined"
+            # comment made the live header's masked index point at
+            # the COMMENTED header's plain line — the collision
+            # range then covered the commented fields and the false
+            # decline returned). The masker preserves every \n, so
+            # splitting on \n alone is alignment-by-construction.
+            cand_lines_plain = text.split("\n")
             # RR23-29: the header hunt runs on the MASKED text — a
             # commented-out struct header (/* struct Config { ... */
             # or //) used to bind header_idx to the DEAD copy: the
@@ -224,7 +234,7 @@ def _field_codec():
             # preserves line structure, so the masked lines align
             # 1:1 with the plain ones.
             cand_masked = _mask_strings_and_comments(
-                text, language="rust").splitlines()
+                text, language="rust").split("\n")
             header_idx = None
             for i, cl in enumerate(cand_masked):
                 m = _STRUCT_HEADER_RE.match(cl.strip())
@@ -270,8 +280,18 @@ def _field_codec():
             if indent:
                 field_text = indent + field_text.strip()
             # Insert before the closing brace (keepends offsets are
-            # the exact string positions).
-            cand_lines = text.splitlines(keepends=True)
+            # the exact string positions). REVIEW PASS (RR23-29
+            # followup): the keepends list is the "\n"-ONLY split —
+            # splitlines() also breaks on \x0b/\x0c/\x85/\u2028,
+            # and those phantom breaks desynced these byte offsets
+            # from the \n-split indices above (a form-fed comment
+            # put the splice INSIDE the comment while the indices
+            # named the live struct). Every use below — the offset
+            # sums, rstrip("\r\n"), the "\n"-membership test —
+            # wants exactly this form.
+            _parts = text.split("\n")
+            cand_lines = ([l + "\n" for l in _parts[:-1]]
+                          + [_parts[-1]])
             # RR22-18: splice with the file's OWN eol — hardcoded "\n"
             # seeded bare LFs into CRLF files (mixed endings, git
             # whitespace rejections).

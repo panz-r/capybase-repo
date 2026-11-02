@@ -142,3 +142,69 @@ def test_train_snapshot_labelless_degrades_to_prior(tmp_path):
         "unique_rate"] == 0.25
     assert snap["mechanisms"]["list_union"][
         "unique_rate"] == 0.333333
+
+
+def test_review_pass_seqless_rows_join_their_own_labels():
+    """REVIEW PASS, RR23-34's followup (fails pre-review-fix): the
+    (session_id, seq) join collided every seq-less row of a session
+    at (sid, None) — by_key kept the LAST label, and after RR23-34
+    KEPT those rows in the dataset fold, every one of them joined
+    that single label (all of a worker-pod session's attempts
+    wearing its last attempt's contribution). The join key is now
+    layered, matching the routing fold's own row keys: an int seq
+    is the identity, else step_index, else the row joins UNLABELED
+    (the degrade-to-prior law this function's docstring states) —
+    never a colliding None."""
+    from capybase.policy_v1 import merge_labeled
+    ds = [
+        {"session_id": "s1", "seq": None, "step": 0,
+         "mechanism": "m1"},
+        {"session_id": "s1", "seq": None, "step": 1,
+         "mechanism": "m2"},
+    ]
+    labels = [
+        {"session_id": "s1", "seq": None, "step": 0,
+         "contribution": "unique_contribution"},
+        {"session_id": "s1", "seq": None, "step": 1,
+         "contribution": "no_effect"},
+    ]
+    merged = merge_labeled(ds, labels)
+    # each row carries ITS OWN label
+    # (pre-review-fix: both carried 'no_effect')
+    assert merged[0]["contribution"] == "unique_contribution"
+    assert merged[1]["contribution"] == "no_effect"
+    # seq-bearing rows join exactly as before
+    ds2 = [{"session_id": "s1", "seq": 1},
+           {"session_id": "s1", "seq": 2}]
+    lab2 = [{"session_id": "s1", "seq": 2,
+             "contribution": "marginal_contribution"}]
+    out2 = merge_labeled(ds2, lab2)
+    assert out2[0].get("contribution") is None
+    assert out2[1]["contribution"] == "marginal_contribution"
+    # a row with NEITHER key joins unlabeled (the prior law), never
+    # a stranger's label
+    ds3 = [{"session_id": "s1", "seq": None, "step": None}]
+    assert "contribution" not in merge_labeled(ds3, labels)[0]
+    # end to end: a seq-less journal's rows now carry step keys on
+    # BOTH sides of the join (the label fold rides step_index too)
+    import json as _json
+    import tempfile
+    from pathlib import Path
+
+    from capybase.contribution_labels import fold_contributions
+    from capybase.routing_dataset import fold_routing_dataset
+    tmp = Path(tempfile.mkdtemp(prefix="review-join-"))
+    (tmp / "journal.jsonl").write_text(
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "step_index": 0, "payload": {"mechanism": "m1",'
+        ' "fingerprint": "f1", "outcome": "solved"}}\n'
+        '{"event_type": "mechanism_attempt", "session_id": "s1",'
+        ' "step_index": 1, "payload": {"mechanism": "m2",'
+        ' "fingerprint": "f2", "outcome": "solved"}}\n')
+    ds_rows = fold_routing_dataset([tmp])["rows"]
+    lab_rows = fold_contributions([tmp])["rows"]
+    assert all("step" in r for r in lab_rows)   # the label side keys
+    merged_e2e = merge_labeled(ds_rows, lab_rows)
+    # both rows join their own step-keyed label slot — the JOIN
+    # resolves (pre-review-fix: every row keyed (s1, None))
+    assert len(merged_e2e) == 2
