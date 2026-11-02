@@ -37,6 +37,8 @@ same lesson SA9's stream and SA10's portfolio taught).
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 
 from capybase.counterexample import Counterexample
@@ -107,6 +109,28 @@ def rerun_witness(git, cx: Counterexample, *, versions: dict,
     same expectation AND the candidate now preserves it. A class
     flip (S/R/T are the same anchors — it cannot legitimately
     change) or an UNKNOWN rerun is NOT a fix."""
+    # RR27-03: the probe ref is the witness's IDENTITY — the
+    # tamper-check architecture below and the rerun's probe_id both
+    # dereference it. A hand-built or synthetic counterexample
+    # without one cannot be bound to its reproducer at all; refuse
+    # EARLY with a named error (scattered hasattr guards would only
+    # move the crash to the probe_id read). from_dict always builds
+    # a real ProbeRef — this is the duck-typed door.
+    if cx.probe is None:
+        raise ValueError(
+            f"the witness {cx.counterexample_id} carries no probe "
+            f"ref — its reproducer cannot be identity-bound; a "
+            f"witness without identity is a story, not a check")
+    # RR27-03: a non-positive or non-finite timeout crashes the
+    # subprocess probe downstream (NaN in communicate) or kills
+    # every valid run at once (0/negative) — loud at this door,
+    # matching the garbled-reproducer refusals below
+    if (isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout) or timeout <= 0):
+        raise ValueError(
+            f"witness rerun timeout must be a finite positive "
+            f"number, got {timeout!r}")
     command = cx.minimal_input.get("command") \
         if isinstance(cx.minimal_input, dict) else None
     if not isinstance(command, (list, tuple)) or not command:
@@ -182,13 +206,25 @@ def rerun_witness(git, cx: Counterexample, *, versions: dict,
         observations[BehaviorVersion.REPLAY],
         observations[BehaviorVersion.TARGET],
         observations[BehaviorVersion.CANDIDATE])
-    if fresh.classification is not cx.classification:
+    # RR27-03: compare by CANONICAL VALUE, not `is` — the stored
+    # classification may be a string (a hand-built or differently-
+    # serialized counterexample), and `enum is not string` read as a
+    # false flip whose note then crashed on the string's missing
+    # .value. For genuine enum members value equality IS identity
+    # (BehaviorClass values are unique), so behavior is unchanged.
+    _fresh_val = (fresh.classification.value
+                  if hasattr(fresh.classification, "value")
+                  else str(fresh.classification))
+    _cx_val = (cx.classification.value
+               if hasattr(cx.classification, "value")
+               else str(cx.classification))
+    if _fresh_val != _cx_val:
         return WitnessCheck(
             witness_id=cx.counterexample_id, passed=False,
             classification=fresh.classification.value,
             note=(f"the class flipped from "
-                  f"{cx.classification.value} to "
-                  f"{fresh.classification.value} — S/R/T are "
+                  f"{_cx_val} to "
+                  f"{_fresh_val} — S/R/T are "
                   f"the same anchors, so the rerun is unstable "
                   f"(a flaky probe); an unstable rerun is not "
                   f"a fix"))
@@ -336,6 +372,16 @@ class CounterexampleSet:
         if not passed_all:
             failed = checks[-1].witness_id
             if failed in self._last_passed_by:
+                # RR27-03 re-claimed a forget-on-failure and was
+                # REJECTED — the sticky memory is the PINNED design:
+                # _last_passed_by is SERIALIZED state (to_dict/
+                # from_dict), and the roundtrip pin demands that
+                # re-evaluating the SAME breaking candidate against
+                # the restored store still reads reintroduced
+                # (validate is deterministic per candidate). The
+                # docstring's own words define the sticky reading:
+                # "a remembered pass, broken again" — the pass IS
+                # remembered, the witness IS broken.
                 reintroduced = (failed,)
             else:
                 unfixed = (failed,)

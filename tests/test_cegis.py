@@ -629,3 +629,100 @@ def test_rr22_19_deserialized_classifications_keep_identity():
     assert cx2.classification is cx.classification
     # the comparison rerun_witness makes is False (no flip)
     assert not (cx2.classification is not cx.classification)
+
+
+def test_rr27_03_identity_doors_and_canonical_class_compare():
+    """RR27-03 (Leg A + the timeout door adopted — fails pre-fix;
+    Leg B's forget-on-failure REJECTED as pinned design): (A) a
+    counterexample without a probe ref crashed the rerun at
+    cx.probe.command (and would crash again at probe_id) — the probe
+    ref is the witness's IDENTITY (the tamper-check architecture
+    binds the reproducer to it); it refuses EARLY with a named error.
+    The classification compare used `is not` and the flip-note read
+    .value — a STRING classification (hand-built/deserialized shape)
+    read as a false flip whose note then crashed on the missing
+    .value; both sides canonicalize to their string value now (enum
+    value equality IS identity — BehaviorClass values are unique —
+    so the enum path is unchanged). (timeout) a bool/non-numeric/
+    non-finite/non-positive timeout refuses at the door (NaN crashed
+    communicate downstream; 0 killed every valid run at once).
+
+    LEG B (forget _last_passed_by on failure) REJECTED: the sticky
+    memory is the PINNED design — _last_passed_by is SERIALIZED
+    (to_dict/from_dict), four pins encode remembering, and the
+    roundtrip pin demands that re-evaluating the SAME breaking
+    candidate against the restored store still reads reintroduced
+    (validate is deterministic per candidate); a forget-on-failure
+    made the second evaluation read unfixed (my own first cut broke
+    test_the_set_is_proper_cegis's roundtrip assert — caught by the
+    suite before commit). The docstring's own words define the
+    sticky reading: 'a remembered pass, broken again'."""
+    from types import SimpleNamespace as NS
+    import pytest
+    import capybase.cegis as C
+    from capybase.counterexample import Counterexample, ProbeRef
+    from capybase.semantic_assurance import (
+        BehaviorClass, BehaviorVersion,
+    )
+
+    # Leg A: the None probe refuses EARLY with a named error
+    # (pre-fix: AttributeError 'NoneType' object has no 'command')
+    cx_none = Counterexample(
+        counterexample_id="cx_null", probe=None,
+        classification=BehaviorClass.REPLAY_ONLY,
+        minimal_input={"command": ["echo", "t"]})
+    with pytest.raises(ValueError, match="no probe ref"):
+        C.rerun_witness(None, cx_none, versions={}, candidate_oid="a")
+
+    # the timeout door (pre-fix: NaN/0 reached the subprocess layer)
+    ref = ProbeRef(probe_id="p", command=["echo"], cwd_rel="",
+                   input_fingerprint="", environment_fingerprint="")
+    for bad in (0, -5, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="finite positive"):
+            C.rerun_witness(
+                None,
+                NS(counterexample_id="x", probe=ref,
+                   minimal_input={"command": ["echo"]},
+                   classification=BehaviorClass.REPLAY_ONLY),
+                versions={}, candidate_oid="a", timeout=bad)
+
+    # the canonical class compare through the real rerun path
+    vers = {v: "oid" for v in BehaviorVersion
+            if v != BehaviorVersion.CANDIDATE}
+    obs = {v: object() for v in BehaviorVersion}
+    cx_str = NS(counterexample_id="cx", probe=ref,
+                minimal_input={"command": ["echo"]},
+                classification="replay_only")
+    _orig_run, _orig_cls = (C.run_behavior_probe,
+                            C.classify_behavior)
+    try:
+        C.run_behavior_probe = lambda *a, **k: obs
+        # same value: NOT a flip (pre-fix: `enum is not str` read a
+        # false flip and the note crashed on the string's .value)
+        C.classify_behavior = lambda *a: NS(
+            classification=BehaviorClass.REPLAY_ONLY,
+            candidate_preserved=True)
+        wc = C.rerun_witness(None, cx_str, versions=vers,
+                             candidate_oid="c")
+        assert wc.passed is True and wc.note == ""
+        # a genuine flip names BOTH sides in words
+        C.classify_behavior = lambda *a: NS(
+            classification=BehaviorClass.TARGET_ONLY,
+            candidate_preserved=False)
+        wc2 = C.rerun_witness(None, cx_str, versions=vers,
+                              candidate_oid="c")
+        assert wc2.passed is False
+        assert "from replay_only to target_only" in wc2.note
+        # the enum path is unchanged (control)
+        cx_enum = NS(counterexample_id="cx2", probe=ref,
+                     minimal_input={"command": ["echo"]},
+                     classification=BehaviorClass.REPLAY_ONLY)
+        C.classify_behavior = lambda *a: NS(
+            classification=BehaviorClass.REPLAY_ONLY,
+            candidate_preserved=True)
+        assert C.rerun_witness(
+            None, cx_enum, versions=vers,
+            candidate_oid="c").passed is True
+    finally:
+        C.run_behavior_probe, C.classify_behavior = (
+            _orig_run, _orig_cls)
