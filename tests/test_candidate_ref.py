@@ -787,3 +787,88 @@ def test_rr21_40_pushdefault_names_its_remote_not_the_literal(tmp_path):
     g("config", "--unset", "branch.main.remote")
     g("config", "--unset", "remote.pushDefault")
     assert _default_remote(git, "refs/heads/main") == "origin"
+
+
+def test_rr23_19_a_failed_checkout_reset_never_claims_success(
+        py_repo_before_rebase, tmp_path,
+):
+    """RR23-19 (fails pre-fix): the --checkout refresh ran
+    `git._run(['reset', '--hard', ...])` with _run's default
+    check=False and set checked_out_updated = True UNCONDITIONALLY —
+    a competing process holding .git/index.lock made the reset fail
+    (rc 128) while the summary claimed 'checked-out worktree
+    updated', leaving the developer editing the STALE pre-rebase
+    tree (probe pre-fix: GitBackend._run under an index.lock
+    returns ok=False rc=128, no exception — the site never looked).
+    The claim now follows the command; summary()'s existing NOTE
+    leg names the manual refresh and the state audit records the
+    truth."""
+    repo = py_repo_before_rebase["repo"]
+    report, _feat_before = _successful_candidate(
+        repo, py_repo_before_rebase["merged_block"])
+    git(repo, "checkout", "-q", "feat")
+    # the report's exact scenario: a competing tool holds the lock
+    git_dir = Path(git(repo, "rev-parse", "--absolute-git-dir")
+                   .stdout.strip())
+    lock = git_dir / "index.lock"
+    lock.write_text("")
+    try:
+        result = promote_candidate(repo, checkout=True, approve=True)
+        assert result.promoted, result.summary()   # the CAS itself held
+        assert result.checked_out_updated is False  # pre-fix: True
+        assert "git reset --hard" in result.summary()  # the NOTE leg
+        state = json.loads(Path(result.state_path).read_text())
+        assert state["promoted"]["checkout"] is False  # pre-fix: True
+    finally:
+        lock.unlink(missing_ok=True)
+        # leave the tree clean for any later reader of the fixture
+        git(repo, "reset", "-q", "--hard")
+    # the control: the same flow with the lock gone updates the tree
+    report2, _ = _successful_candidate(
+        repo, py_repo_before_rebase["merged_block"])
+    result2 = promote_candidate(repo, checkout=True, approve=True)
+    assert result2.promoted, result2.summary()
+    assert result2.checked_out_updated is True
+    assert git(repo, "rev-parse", "HEAD").stdout.strip() \
+        == report2.candidate_oid
+
+
+def test_rr23_20_unfetched_target_remote_refuses_with_its_own_reason(
+        py_repo_before_rebase, tmp_path,
+):
+    """RR23-20 (fails pre-fix): publishing to a DIFFERENT remote that
+    has no local tracking ref fell through with the SNAPSHOT remote's
+    OID as the lease — the RR16-24 comment's own named hazard
+    ('compares unrelated histories') — and the probe showed the
+    lying surface: publishing to a never-fetched EMPTY remote
+    refused with 'the remote moved since the snapshot ... re-run the
+    candidate against the new remote tip' (a remote that never had
+    the branch, and a 'tip' that does not exist). The lease cannot
+    be established safely: refuse naming the target remote, its
+    missing tracking ref, and what establishes it."""
+    import subprocess as sp
+
+    from capybase.candidate_ref import publish_candidate
+    repo, bare = _repo_with_remote(py_repo_before_rebase, tmp_path)
+    merged = py_repo_before_rebase["merged_block"]
+    report, _feat_before = _successful_candidate(repo, merged)
+
+    # the victim: a second remote, added but NEVER fetched
+    fork = tmp_path / "fork.git"
+    sp.run(["git", "init", "-q", "--bare", str(fork)], check=True)
+    git(repo, "remote", "add", "fork", str(fork))
+    result = publish_candidate(repo, remote="fork", approve=True)
+    assert not result.published
+    assert "target remote 'fork' has no local tracking ref" \
+        in result.summary()                       # pre-fix: 'lease push'
+    assert "refs/remotes/fork/feat" in result.summary()
+    assert "the remote moved" not in result.summary()  # pre-fix: present
+
+    # control: once fork carries the branch and is FETCHED, the
+    # re-resolution finds ITS tracking ref and the lease publishes
+    # against fork's own history (the RR16-24 leg, unchanged)
+    git(repo, "push", "-q", "fork", "feat")
+    git(repo, "fetch", "-q", "fork")
+    result2 = publish_candidate(repo, remote="fork", approve=True)
+    assert result2.published, result2.summary()
+    assert _remote_ref_oid(fork) == report.candidate_oid

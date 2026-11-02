@@ -941,10 +941,25 @@ def promote_candidate(
     result.promoted = True
 
     if checkout and checked_out:
-        git._run(
+        res_reset = git._run(
             ["reset", "--hard", result.candidate_oid],
             what="promote checkout refresh")
-        result.checked_out_updated = True
+        # RR23-19: _run defaults to check=False — a failed reset
+        # (a competing process holding .git/index.lock, permission
+        # errors) returned ok=False silently, and this site still
+        # claimed the tree was refreshed: the developer edits a
+        # STALE pre-rebase tree believing it rebased. The claim now
+        # follows the command; on failure summary()'s existing NOTE
+        # leg names the manual refresh, and the state audit records
+        # checkout: False.
+        if res_reset.ok:
+            result.checked_out_updated = True
+        else:
+            result.checked_out_updated = False
+            _log.warning(
+                "promote: checkout reset failed (rc=%s): %s",
+                res_reset.returncode,
+                (res_reset.stderr or "").strip())
 
     # Record the promotion in the retained state (the audit trail).
     try:
@@ -1084,6 +1099,23 @@ def publish_candidate(
             what="publish re-resolve remote-tracking oid")
         if _rr.ok:
             result.expected_remote_oid = _rr.stdout.strip()
+        else:
+            # RR23-20: no local tracking ref for the TARGET remote —
+            # falling through kept the SNAPSHOT remote's OID as the
+            # lease, comparing unrelated histories (probe pre-fix:
+            # publishing to a never-fetched empty remote refused
+            # with 'the remote moved since the snapshot' — a remote
+            # that never had the branch). The lease cannot be
+            # established safely: refuse, name the target, and say
+            # what establishes it.
+            _short = result.remote_ref.removeprefix("refs/heads/")
+            result.refused_reason = (
+                f"target remote {remote!r} has no local tracking ref "
+                f"refs/remotes/{remote}/{_short} — fetch from "
+                f"{remote!r} first to establish a safe explicit lease "
+                "(the snapshot's OID belongs to another remote and "
+                "must not lease this one)")
+            return result
 
     # THE explicit-lease push. --force-with-lease=<ref>:<oid> refuses when
     # the remote ref is not exactly at the expected OID (it moved since
