@@ -209,7 +209,14 @@ def resolve_dotdot_path(path: str | None,
     return path
 
 
-_POS_PREFIX_RE = re.compile(r"^\S+:(\d+):(\d+): ")
+# RR24-19: the COLUMN group is optional — older GCC, clang without
+# caret diagnostics, and most linters emit path:LINE: only, and the
+# strict two-group form left the line number BAKED into the
+# fingerprint's message identity, so a harmless line shift read as
+# RESOLVED+NEW (a false candidate regression). (A Windows drive
+# prefix needs no special group: the \S+ path token already spans
+# it, probed.)
+_POS_PREFIX_RE = re.compile(r"^\S+?:(\d+)(?::(\d+))?: ")
 _POS_PATH_ONLY_RE = re.compile(r"^(\S+?):(\d+)(?::(\d+))?: ")
 
 

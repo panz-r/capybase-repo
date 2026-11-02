@@ -963,3 +963,28 @@ def test_rr22_11_duplicate_spanless_headers_keep_their_multiset():
     one = parse_rustc_diagnostics(
         f"error: {msg}\n --> src/main.rs:25:5\n")
     assert len(one) == 1 and one[0].line == 25
+
+
+def test_rr24_19_line_only_positions_strip_their_prefix():
+    """RR24-19 (fails pre-fix): _POS_PREFIX_RE required TWO numeric
+    groups — a line-only diagnostic (older GCC, clang without caret
+    diagnostics, most linters: 'src/app.c:42: error: ...') kept its
+    prefix, baking the LINE NUMBER into the fingerprint's message
+    identity: a harmless line shift from an earlier edit read as
+    one RESOLVED plus one NEW diagnostic — a false
+    CANDIDATE_REGRESSION rejecting an innocent merge. The column
+    group is optional now; Windows drive prefixes already worked
+    (the \\S+ path token spans them — probed) and need no special
+    group (the blueprint's drive alternation rejected as
+    redundant)."""
+    from capybase.causal_validation import normalize_message
+    assert normalize_message("src/app.c:10:5: error: bad") == \
+        "error: bad"                       # line+col (control)
+    assert normalize_message("src/app.c:10: error: bad") == \
+        "error: bad"                       # pre-fix: prefix kept
+    assert normalize_message("C:\\x\\a.c:10: error: bad") == \
+        "error: bad"                       # drive, line-only
+    assert normalize_message("C:\\x\\a.c:10:5: error: bad") == \
+        "error: bad"                       # drive, line+col
+    assert normalize_message("no position here") == \
+        "no position here"                 # prose untouched
