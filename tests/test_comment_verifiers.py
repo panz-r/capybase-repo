@@ -356,3 +356,43 @@ def test_rr19_40_char_offset_contract_and_numpy_untyped_params():
     # the no-false-positives control: a bare description word is not a param
     doc2 = ("T.\n\nParameters\n----------\nx : int\n    see\n")
     assert parse_docstring_params(doc2, "python").params == {"x"}
+
+
+def test_rr24_45_doc_comment_markers_and_headings_are_not_leakage():
+    """RR24-45 (fails pre-fix): the mid-line leakage guard sliced
+    off only the FIRST marker character — the second slash of a
+    Rust /// doc comment and the second hash of a Python ##
+    heading stayed in `mid` and read as nested markers, so every
+    doc-comment rewrite and markdown heading was rejected
+    STYLE_VIOLATION. ALL leading marker characters strip first."""
+    from collections import namedtuple
+    from capybase.comment_verifiers import _check_style_violation
+
+    Action = namedtuple("Action", ["operation", "text", "lineage_id"])
+    Entry = namedtuple("Entry", ["text"])
+    Plan = namedtuple("Plan", ["actions"])
+
+    def violations(text, old, lang):
+        return [
+            getattr(i, "message", str(i))
+            for i in _check_style_violation(
+                Plan([Action("rewrite", text, "LC")]),
+                {"LC": [Entry(old)]}, lang=lang)]
+
+    # victims (red pre-fix): no mid-line finding on marker-prefixed
+    # lines — source variants sized so the length heuristic stays
+    # quiet and the marker law is what's under test
+    assert violations("/// Valid Rust doc comment line here.",
+                      "/// Sufficiently long old doc line.", "rust") == []
+    assert violations("## Section Heading text here.",
+                      "## Sufficiently long old heading.", "python") == []
+    assert violations("//! Inner attribute-style doc line.",
+                      "//! Sufficiently long old inner doc.", "rust") == []
+
+    # true leakage still caught (both families)
+    assert any("mid-line" in m for m in violations(
+        "// comment with // nested marker.",
+        "// A sufficiently long old comment.", "rust"))
+    assert any("mid-line" in m for m in violations(
+        "# comment with # nested marker.",
+        "# A sufficiently long old comment.", "python"))

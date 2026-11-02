@@ -346,7 +346,12 @@ def _check_style_violation(plan, frontier_by_id,
         for line in text.split("\n"):
             stripped = line.lstrip()
             # Find // or # not at the start (a nested comment marker).
-            mid = stripped[1:] if len(stripped) > 1 else ""
+            # RR24-45: strip ALL leading marker characters — slicing
+            # off just the first char left the second slash of a ///
+            # doc comment (and the second hash of a ## heading) in
+            # `mid`, and every Rust/C++ doc rewrite and Python
+            # markdown heading read as syntax leakage.
+            mid = stripped.lstrip("/#! ")
             # RR3-06: URL schemes and issue references are LEGITIMATE
             # comment content (`// See https://github.com/o/r/i/42`,
             # `#42`), not nested markers — strip scheme prefixes before
