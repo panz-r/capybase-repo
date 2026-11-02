@@ -2724,3 +2724,64 @@ def test_rr22_12_quote_agnostic_mask_and_numeric_prerelease_key():
     assert key("1.0.0-beta") < key("1.0.0")
     assert key("1.0.0-1") < key("1.0.0-alpha")
     assert key("1.0.0-alpha") < key("1.0.0-beta")
+
+
+def test_rr22_12_followup_build_metadata_is_not_precedence():
+    """RR22-12's registered observation, CLOSED (fails pre-fix):
+    build metadata (+build) participated in _semver_key's ordering
+    — and BACKWARDS: the +suffix fell into the pre-release
+    comparison, so 1.0.0+meta sorted BELOW the plain 1.0.0 (a
+    build-tagged release treated as a pre-release of itself), and
+    +build.1 vs +build.2 ORDERED though semver §10 says equal
+    precedence. The key strips +... before the suffix split; only
+    -prerelease participates, and ties keep their callers'
+    deterministic picks."""
+    from capybase.structural_resolver import (
+        _semver_key, _try_dependency_version_resolution,
+    )
+
+    # equal precedence (semver §10)
+    assert _semver_key("1.0.0") == _semver_key("1.0.0+build.1")  # pre: LT
+    assert _semver_key("1.0.0+build.1") == _semver_key(
+        "1.0.0+build.2")                                        # pre: GT
+    assert _semver_key("1.0.0-alpha.1") == _semver_key(
+        "1.0.0-alpha.1+build.5")
+    # the existing laws ride unchanged (controls)
+    assert _semver_key("1.10.0") > _semver_key("1.9.0")
+    assert _semver_key("v1.10.0") > _semver_key("v1.9.0")
+    assert _semver_key("1.0.0-alpha.10") > _semver_key(
+        "1.0.0-alpha.2")
+    assert _semver_key("1.0.0-alpha.1") < _semver_key("1.0.0")
+    assert _semver_key("abc+def") > _semver_key("abc")  # fallback
+    assert _semver_key("abc+def") == (0, "abc+def", "")
+
+    # through the REAL dependency rule (the observation's harm
+    # direction): a plain cur vs +build rep stays CURRENT (equal
+    # precedence; pre-fix the resolver flipped to the replayed
+    # side — ordering on metadata)
+    from types import SimpleNamespace as NS
+
+    class _U:
+        language = "toml"
+        refined_sides = None
+
+        def __init__(self, b, c, r):
+            self.base = NS(text=b)
+            self.current = NS(text=c)
+            self.replayed = NS(text=r)
+
+    base = 'serde = "1.0.204"\n'
+    out = _try_dependency_version_resolution(_U(
+        base, 'serde = "1.0.204"\n',
+        'serde = "1.0.204+nightly.7"\n'))
+    assert out == 'serde = "1.0.204"\n'        # pre-fix: the +build side
+    # a metadata-only pair ties -> current side (deterministic pick)
+    out2 = _try_dependency_version_resolution(_U(
+        base, 'serde = "1.0.204+build.1"\n',
+        'serde = "1.0.204+build.2"\n'))
+    assert out2 == 'serde = "1.0.204+build.1"\n'
+    # a GENUINE bump still wins (pre-release-with-metadata too)
+    out3 = _try_dependency_version_resolution(_U(
+        base, 'serde = "1.0.204"\n',
+        'serde = "1.0.205"\n'))
+    assert out3 == 'serde = "1.0.205"\n'

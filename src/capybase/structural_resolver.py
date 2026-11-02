@@ -2745,9 +2745,11 @@ def _semver_key(version: str) -> tuple:
     ``1.10.0`` sorts AFTER ``1.9.0`` (raw lexicographic would order them wrong).
     A fully-numeric version returns ``(1, nums, suffix_key)`` where ``nums`` is
     the tuple of numeric components and ``suffix_key`` orders pre-release
-    suffixes before the suffix-less version (semver precedence). A non-numeric
-    version falls back to ``(0, version, "")`` so it still sorts deterministically
-    (the caller takes the larger key).
+    suffixes before the suffix-less version (semver precedence), and build
+    metadata (``+...``) is IGNORED entirely (semver §10: equal precedence —
+    ``1.0.0+build.1`` == ``1.0.0``). A non-numeric version falls back to
+    ``(0, version, "")`` so it still sorts deterministically (the caller takes
+    the larger key).
     """
     import re as _re
     # RR20-33: a single leading v/V before a digit (go.mod and git
@@ -2758,7 +2760,18 @@ def _semver_key(version: str) -> tuple:
     # the resolver DOWNGRADED dependencies.
     vm = _re.match(r"^[vV](?=[\d])", version)
     work = version[1:] if vm else version
-    # Split off any pre-release/build suffix after the numeric core.
+    # RR22-12 followup: BUILD METADATA is not precedence. Semver §10:
+    # build metadata MUST be ignored when determining version
+    # precedence — 1.0.0+build.1 == 1.0.0+build.2 == 1.0.0. The old
+    # key not only ordered on it, it ordered BACKWARDS: the +suffix
+    # fell into the pre-release comparison, so 1.0.0+meta sorted
+    # BELOW the plain 1.0.0 (a build-tagged release treated as a
+    # pre-release of itself). Strip it before the suffix split;
+    # only -prerelease participates. Ties keep their callers'
+    # deterministic picks (the dependency rule's current-side, the
+    # span rule's later-span tie-break).
+    work = work.split("+", 1)[0]
+    # Split off any pre-release suffix after the numeric core.
     core = work
     suffix = ""
     m = _re.match(r"^[\d.]+", work)
