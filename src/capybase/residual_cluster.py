@@ -105,6 +105,13 @@ def build_residual_clusters(plan: ReplayPlan, obligations, *,
     than propagating a silent drop. Non-residual states never
     cluster; they ride as related-obligation context only.
     Deterministic: every section is a sorted, deduplicated union.
+
+    RR24-09: the cluster is scoped to the obligations the caller
+    SUPPLIED — a residual state whose obligation is not among them
+    (a solver-filtered candidate list, a deserialized plan) has no
+    preimage to cluster on and rides in obligation_states only;
+    a missing REASON among the supplied ones still raises (the
+    RP2 law is not relaxed).
     """
     relations = [r for r in relations if is_proven(r)]
     by_id = {o.obligation_id: o for o in obligations}
@@ -112,7 +119,11 @@ def build_residual_clusters(plan: ReplayPlan, obligations, *,
     residual_ids = sorted(
         oid for oid, state in plan.obligation_states.items()
         if state in (ReplayObligationState.RESIDUAL,
-                     ReplayObligationState.UNSUPPORTED))
+                     ReplayObligationState.UNSUPPORTED)
+        # RR24-09: scope to the caller's corpus — a state without
+        # its obligation has no preimage to cluster on (probe
+        # pre-fix: KeyError out of the symbols_of comprehension)
+        and oid in by_id)
 
     # the strong link's ground: the PROVEN relations' old symbols
     # each member's replayed preimage still references

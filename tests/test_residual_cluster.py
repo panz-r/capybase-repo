@@ -378,3 +378,49 @@ def test_rr21_31_declarations_are_a_sorted_deduplicated_union():
     assert c.declarations == [("a_file.py", "zeta_sym"),
                               ("z_file.py", "alpha_sym")]
     assert c.declarations == sorted(set(c.declarations))
+
+
+def test_rr24_09_clusters_scope_to_the_supplied_obligations():
+    """RR24-09, leg 1 (fails pre-fix): residual_ids came straight
+    from plan.obligation_states while by_id came from the caller's
+    obligations iterable — a state whose obligation was not supplied
+    (a solver-filtered candidate list, a deserialized plan) hit
+    by_id[oid].preimage with a KeyError out of the symbols_of
+    comprehension, aborting the rung-5 coalescing (probe pre-fix:
+    KeyError 'o_extra'). The cluster is now scoped to the caller's
+    corpus. LEG 2 REJECTED on the module's own law: the docstring
+    says 'a missing reason RAISES here rather than propagating a
+    silent drop' (RP2's contract) — the blueprint's
+    reason_of.get(m, 'residual obligation') default would launder
+    exactly the silent drop that law exists to prevent; the raise
+    is frozen as the contract."""
+    from capybase.replay_plan import (ReplayObligationState,
+                                      ReplayPlan, ReplayResidual)
+    from capybase.residual_cluster import build_residual_clusters
+
+    class O:
+        def __init__(self, oid, path="a.py"):
+            self.obligation_id = oid
+            self.path = path
+            self.preimage = "x"
+            self.source_span = (1, 1)
+            self.target_span = (1, 1)
+
+    plan = ReplayPlan(source_commit="c1", target_tree="t1")
+    plan.obligation_states["o_extra"] = \
+        ReplayObligationState.UNSUPPORTED
+    plan.obligation_states["o1"] = ReplayObligationState.RESIDUAL
+    plan.residuals.append(ReplayResidual("o1", "reason one"))
+    plan.residuals.append(ReplayResidual("o_extra", "reason two"))
+    clusters = build_residual_clusters(       # pre-fix: KeyError
+        plan, obligations=[O("o1")])
+    assert [c.obligation_ids for c in clusters] == [["o1"]]
+    assert clusters[0].reasons == {"o1": "reason one"}
+
+    # leg 2, the contract freeze (green both sides, honestly
+    # labeled): a supplied residual WITHOUT its reason still raises
+    plan2 = ReplayPlan(source_commit="c1", target_tree="t1")
+    plan2.obligation_states["o1"] = ReplayObligationState.RESIDUAL
+    import pytest
+    with pytest.raises(KeyError):
+        build_residual_clusters(plan2, obligations=[O("o1")])
