@@ -242,3 +242,30 @@ def test_rr18_04_perfect_separation_outranks_noisy_factors():
     ranking = rank_factors(
         s2, d2, [Factor("perfect", 0, 1), Factor("noisy", 0, 1)])
     assert ranking[0].name == "perfect"    # pre-fix: raw 1.0 can lose
+
+
+def test_rr24_57_single_sample_groups_fall_back_to_raw_effect():
+    """RR24-57 (fails pre-fix): a group under 2 members made the
+    variance PLACEHOLDER (0.0) trigger the perfect-separation
+    branch — a 1-run-per-level factor earned tstat=inf, outranking
+    every well-sampled factor into Phase 2 and logging Infinity
+    into JSON telemetry. The docstring's own contract ('falls back
+    to the raw effect') now holds; RR18-18/04's inf stays reserved
+    for REAL separation observed at 2+ samples per group."""
+    import math
+    from capybase.calibration_design import (
+        Factor, DesignPoint, effect_tstats)
+
+    factors = [Factor("F1", 0, 1), Factor("F2", 0, 1)]
+    design = [DesignPoint("1", {"F1": 0, "F2": 0}),
+              DesignPoint("2", {"F1": 1, "F2": 0})]
+    tstats = effect_tstats([0.4, 0.6], design, factors)
+    assert tstats["F1"] == 0.6 - 0.4          # raw effect, not inf
+    assert not math.isinf(tstats["F2"])
+
+    # genuine separation at 2+ samples per group keeps the inf law
+    design2 = [DesignPoint("a", {"F": 0}), DesignPoint("b", {"F": 0}),
+               DesignPoint("c", {"F": 1}), DesignPoint("d", {"F": 1})]
+    sep = effect_tstats([0.4, 0.4, 0.6, 0.6], design2,
+                        [Factor("F", 0, 1)])
+    assert sep["F"] == math.inf

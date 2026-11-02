@@ -223,6 +223,17 @@ def effect_tstats(
         # Uses sample stdev (n-1); with <2 points the spread is undefined.
         var_hi = statistics.variance(highs) if len(highs) >= 2 else 0.0
         var_lo = statistics.variance(lows) if len(lows) >= 2 else 0.0
+        # RR24-57: a group under 2 members is NO EVIDENCE, not
+        # PERFECT separation — the var=0.0 placeholder sent the
+        # zero-variance branch below and a 1-run-per-level factor
+        # earned infinite significance, outranking every
+        # well-sampled factor into Phase 2. The docstring's own
+        # contract ('falls back to the raw effect') now holds; the
+        # RR18-18/04 inf stays reserved for REAL separation
+        # observed at 2+ samples per group.
+        if len(highs) < 2 or len(lows) < 2:
+            out[factor.name] = effect
+            continue
         if var_hi == 0.0 and var_lo == 0.0:
             # No within-group spread observed: PERFECT separation —
             # the most decisive evidence a screening design can
