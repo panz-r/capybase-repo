@@ -414,3 +414,60 @@ def test_rr22_32_frequency_matched_repeats_delete():
     r2 = propose_deletion_application(resolved, missing2)
     assert r2.status == STATUS_AMBIGUOUS
     assert "multiple times" in r2.certificate["reason"]
+
+
+def test_rr26_21_malformed_lines_skip_partial_stays_applied_rollback_hash_is_real():
+    """RR26-21 (Leg B adopted — fails pre-fix; Leg A REJECTED with this
+    pin as the freeze): (B) a non-STRING obligation line (an int line
+    number misread as line text) crashed at .strip() and the blanket
+    except laundered it into BLOCKED 'internal error' with an EMPTY
+    before_hash — a hash field that sometimes isn't a hash, breaking
+    the certificate's audit contract. A malformed record is now SKIPPED
+    (never str-coerced: a coerced 999 matching a literal '999' line
+    would delete on a guess, and this primitive's law is
+    exact-match-or-nothing), the hash initializes BEFORE the try, and
+    a genuine internal error carries the REAL pre-state hash. (A)
+    REJECTED both legs, frozen here: blank-line obligations never occur
+    (the producer's own channel filter classifies them 'formatting' and
+    skips — probed), and PARTIAL application stays APPLIED — every
+    removal is exact-matched and brace-checked on its own, the only
+    caller claims closed_obligations per-obligation (the residue rides
+    _remaining to the next rung), and remaining_obligations stays the
+    honest channel (RR14-11); downgrading to BLOCKED would discard the
+    sound partial edit wholesale."""
+    from types import SimpleNamespace
+    import hashlib
+    from capybase.deletion_union import propose_deletion_application
+
+    text = "present_line\nkeep_line"
+    # Leg B: the malformed record skips (pre-fix: BLOCKED 'internal
+    # error' with before_hash='') — alone it is not actionable
+    ob_bad = SimpleNamespace(status="DROPPED_DELETION", line=999)
+    r = propose_deletion_application("some_text", [ob_bad])
+    assert r.status == "NOT_APPLICABLE"
+    assert "no dropped-deletion" in r.certificate["reason"]
+    # in a MIXED batch the valid deletion still fires
+    ob1 = SimpleNamespace(status="DROPPED_DELETION", line="present_line")
+    r2 = propose_deletion_application(text, [ob_bad, ob1])
+    assert r2.status == "APPLIED" and r2.text == "keep_line"
+    assert r2.certificate["closed_obligations"] == ["present_line"]
+
+    # the rollback certificate carries the REAL hash: an iterable that
+    # fails mid-loop forces the transactional except (pre-fix: '')
+    def exploding():
+        yield SimpleNamespace(status="DROPPED_DELETION",
+                              line="present_line")
+        raise RuntimeError("boom mid-batch")
+    r3 = propose_deletion_application(text, exploding())
+    assert r3.status == "BLOCKED"
+    assert r3.certificate["before_hash"] == hashlib.sha256(
+        text.encode("utf-8")).hexdigest()[:16]
+
+    # Leg A freeze: partial application stays APPLIED with the honest
+    # count — closed names exactly what it deleted, remaining the rest
+    ob2 = SimpleNamespace(status="DROPPED_DELETION", line="absent_line")
+    rp = propose_deletion_application(text, [ob1, ob2])
+    assert rp.status == "APPLIED"
+    assert rp.text == "keep_line"
+    assert rp.certificate["remaining_obligations"] == 1
+    assert rp.certificate["closed_obligations"] == ["present_line"]

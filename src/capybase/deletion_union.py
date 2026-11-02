@@ -64,20 +64,32 @@ def propose_deletion_application(
     Returns an :class:`ImportUnionResult`. Never raises — internal errors
     map to BLOCKED (transactional rollback).
     """
+    # RR26-21: the hash initializes BEFORE the try so the rollback
+    # certificate carries the REAL before-state — the old empty-string
+    # placeholder broke the certificate's own audit contract (a hash
+    # field that sometimes isn't a hash) whenever an internal error
+    # fired mid-edit.
+    before_hash = hashlib.sha256(
+        (resolved_text or "").encode("utf-8")
+    ).hexdigest()[:16]
     try:
-        before_hash = hashlib.sha256(
-            (resolved_text or "").encode("utf-8")
-        ).hexdigest()[:16]
-
         # --- Filter to DROPPED_DELETION obligations only. ---
         to_delete: list[str] = []
         for ob in missing_obligations or []:
             if getattr(ob, "status", "") != "DROPPED_DELETION":
                 continue
-            line = getattr(ob, "line", "") or ""
-            if not line.strip():
+            # RR26-21: only a STRING line is actionable — a malformed
+            # record (an int line number read as line text, a list) is
+            # SKIPPED, never str-coerced: a coerced 999 matching a
+            # literal '999' line would delete on a guess, and this
+            # primitive's law is exact-match-or-nothing. (Blank/
+            # whitespace-only lines stay skipped: the producer's own
+            # channel filter never emits them, and a blank target is
+            # unanchorable — every blank line normalizes equal.)
+            raw_line = getattr(ob, "line", "")
+            if not isinstance(raw_line, str) or not raw_line.strip():
                 continue
-            to_delete.append(line.strip())
+            to_delete.append(raw_line.strip())
 
         if not to_delete:
             return ImportUnionResult(
@@ -208,6 +220,15 @@ def propose_deletion_application(
                   if any(_normalize(cl) == _normalize(line)
                          for i, cl in enumerate(candidate_lines)
                          if i in remove_indices)]
+        # RR26-21 stance, pinned: a PARTIAL application (an obligation
+        # whose line is already absent from the candidate) stays
+        # APPLIED — every removal taken above is exact-matched and
+        # brace-checked on its own, and the orchestrator's claim
+        # protocol consumes closed_obligations per-obligation (the
+        # residue rides _remaining to the next rung). Downgrading to
+        # BLOCKED here would DISCARD the sound partial edit wholesale —
+        # the worse outcome — while remaining_obligations stays the
+        # honest channel (RR14-11).
         return ImportUnionResult(
             status=STATUS_APPLIED, text=edited_text,
             certificate={
@@ -233,7 +254,10 @@ def propose_deletion_application(
         return ImportUnionResult(
             status=STATUS_BLOCKED, text=resolved_text,
             certificate={"reason": "internal error (transactional rollback)",
-                         "before_hash": ""},
+                         # RR26-21: the REAL pre-state hash — the
+                         # rollback certificate once carried an empty
+                         # placeholder, breaking the audit contract
+                         "before_hash": before_hash},
         )
 
 
