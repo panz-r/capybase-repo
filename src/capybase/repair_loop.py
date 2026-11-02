@@ -203,10 +203,15 @@ def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
 
 
 def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
-    """Stable identity of a candidate STATE (sorted path+content hash):
-    the novelty guard's unit — the same tree twice is not two tries."""
-    blob = "\x00".join(f"{p}\x00{candidate_texts[p]}"
-                       for p in sorted(candidate_texts))
+    """Stable identity of a candidate STATE (sorted, length-framed
+    path+content hash): the novelty guard's unit — the same tree
+    twice is not two tries, and (RR23-36's framing) two DIFFERENT
+    trees are never the same try: flat \\0 joins collapsed file
+    boundaries and collided distinct trees."""
+    blob = "\x00".join(
+        f"{len(p)}:{p}:{len(candidate_texts[p])}:"
+        f"{candidate_texts[p]}"
+        for p in sorted(candidate_texts))
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 

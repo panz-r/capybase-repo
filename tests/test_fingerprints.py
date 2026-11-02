@@ -350,3 +350,36 @@ def test_rr19_05_env_boundary_shift_never_shares_a_cache_key():
     # the two implementations stay byte-identical (P24's pin law)
     assert cv_key("t", "v", "c", "tc", {"K": "V"}) == \
         fp_key("t", "v", "c", "tc", {"K": "V"})
+
+
+def test_rr23_36_the_framing_is_injective():
+    """RR23-36 (fails pre-fix): candidate_fingerprint joined
+    path\\0content pairs with the SAME \\0 it used between files —
+    file boundaries collapsed and DISTINCT trees collided (probe
+    pre-fix, the report's exact pair: {'a': 'b\\x00c\\x00d'} and
+    {'a': 'b', 'c': 'd'} both hashed cf92326f85f50aa8 in BOTH
+    implementations), so the repair loop's novelty guard discarded
+    a distinct candidate as a repeat. The framing is now
+    length-prefixed (len(path):path:len(content):content) —
+    self-delimiting, injective under colons, digits, embedded
+    NULs, and empty strings. The two implementations stay
+    byte-identical (the parity pin above)."""
+    # the victim: the report's exact collision
+    assert candidate_fingerprint({"a": "b\x00c\x00d"}) != \
+        candidate_fingerprint({"a": "b", "c": "d"})
+    # framing edges: colons/digits in paths and contents, embedded
+    # NULs, empty strings — every pair distinct
+    states = [
+        {"1:2": "3"}, {"1": "2:3"}, {"1": "23"},
+        {"a": "", "c": "d"}, {"a": "\x00c"},
+        {"a": "", "b": ""}, {"a": "\x00b", "": ""},
+        {"a": "b"}, {"a": "b\x00"},
+    ]
+    fps = [candidate_fingerprint(s) for s in states]
+    assert len(set(fps)) == len(fps)
+    # the semantics survive: order-insensitive, content-sensitive
+    t = {"b.py": "x = 1\n", "a.py": "y = 2\n"}
+    assert candidate_fingerprint(t) == candidate_fingerprint(
+        dict(reversed(list(t.items()))))
+    assert candidate_fingerprint(t) != candidate_fingerprint(
+        dict(t, **{"a.py": "y = 3\n"}))

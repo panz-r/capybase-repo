@@ -106,12 +106,18 @@ def baseline_cache_key(tree_oid: str, validator: str, command: str,
 
 
 def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
-    """CANDIDATE STATE identity (seed 3): sorted path\\0content
-    pairs joined with \\0, sha256[:16]. Path-order-insensitive,
-    content-sensitive. Byte-identical to
+    """CANDIDATE STATE identity (seed 3): length-framed sorted
+    (path, content) pairs, sha256[:16]. Path-order-insensitive,
+    content-sensitive, and INJECTIVE (RR23-36 framing): the old
+    flat path\\0content\\0 join collapsed file boundaries —
+    {'a': 'b\\0c\\0d'} hashed identically to {'a': 'b', 'c':
+    'd'} and the novelty guard discarded a distinct tree as a
+    repeat. Byte-identical to
     repair_loop.candidate_fingerprint."""
-    blob = "\x00".join(f"{p}\x00{candidate_texts[p]}"
-                       for p in sorted(candidate_texts))
+    blob = "\x00".join(
+        f"{len(p)}:{p}:{len(candidate_texts[p])}:"
+        f"{candidate_texts[p]}"
+        for p in sorted(candidate_texts))
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
