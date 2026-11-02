@@ -99,3 +99,60 @@ def test_rr20_18_linked_worktree_alternates_resolve(tmp_path):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
         _delete_anchors(GitBackend(main), "rr20-18-pin")
+
+
+def test_rr26_29_literal_capybase_branch_and_linked_reflog_leak(tmp_path):
+    """RR26-29 (fails pre-fix on both legs, through a REAL repo): (A)
+    for-each-ref's prefix pattern 'refs/heads/capybase' also matched a
+    user's LITERAL 'capybase' branch — the short name rode into
+    candidate_branches, delete_ref's namespace rail refused it
+    (refs/heads/capybase does not start refs/heads/capybase/), and the
+    GitError aborted the cleanup loop MID-RUN, orphaning every later
+    step (recovery refs, worktrees, state dirs). The enumeration now
+    carries the TRAILING SLASH and the names filter to the namespace:
+    the user's literal branch is never ours to sweep. (B) in a LINKED
+    worktree repo/.git is a pointer FILE — the session-reflog rmtree
+    path never existed there (reflogs leaked in the common store) and
+    the git size metrics read 0. Both resolve through the COMMON git
+    dir via rev-parse (RR18-35's law: the hand-rolled .git-file parse
+    is the path the house already rejected)."""
+    import subprocess
+    from pathlib import Path
+    from capybase.cleanup import clean_capybase_state
+
+    main = tmp_path / "main"
+    main.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(main), *a], check=True,
+                       capture_output=True)
+
+    g("init", "-q", "-b", "main")
+    (main / "f.txt").write_text("x\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-q", "-m", "base")
+    # the user's LITERAL capybase branch (real git: it precludes the
+    # capybase/* namespace — refs are files/dirs)
+    g("branch", "capybase")
+    # a session reflog tree in the COMMON store
+    logs = main / ".git" / "logs" / "refs" / "capybase"
+    logs.mkdir(parents=True)
+    (logs / "anchors").write_text("x")
+    linked = tmp_path / "linked"
+    g("worktree", "add", "-q", str(linked), "-b", "wt-x")
+    assert (linked / ".git").is_file()
+
+    rep = clean_capybase_state(linked)
+    # Leg A: the literal branch never enters the inventory and SURVIVES
+    # (pre-fix: swept in, delete_ref raised, cleanup aborted mid-run)
+    assert rep.candidate_branches == []
+    assert subprocess.run(
+        ["git", "-C", str(main), "rev-parse", "--verify",
+         "refs/heads/capybase"],
+        capture_output=True).returncode == 0
+    # Leg B: the common store's reflog tree is REMOVED from a linked
+    # invocation (pre-fix: capy_logs.is_dir() was False — leaked), and
+    # the size metric measures the real store (pre-fix: 0)
+    assert not logs.exists()
+    assert rep.git_size_before > 0

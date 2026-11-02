@@ -397,19 +397,44 @@ def clean_capybase_state(
                 f"cleaning{hint}")
             return report
 
-    report.git_size_before = _dir_size(repo / ".git")
+    # RR26-29: resolve the COMMON git dir via rev-parse — in a LINKED
+    # worktree repo/.git is a pointer FILE, so _dir_size read 0 and the
+    # reflog path below never existed (session reflogs leaked in the
+    # common store). RR18-35's law: the hand-rolled .git-file parse is
+    # the path the house already rejected.
+    git_dir = repo / ".git"
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
+            capture_output=True, text=True, timeout=30)
+        rel = r.stdout.strip() if r.returncode == 0 else ""
+        if rel:
+            gd = Path(rel) if Path(rel).is_absolute() else repo / rel
+            if gd.is_dir():
+                git_dir = gd
+    except OSError:
+        pass
+    report.git_size_before = _dir_size(git_dir)
 
     # Inventory: the WHOLE capybase branch namespace (candidate, dryrun,
-    # backup — a crashed run can leave any of them).
+    # backup — a crashed run can leave any of them). RR26-29: the
+    # pattern carries a TRAILING SLASH and the names filter to the
+    # namespace — for-each-ref's prefix match swept a user's LITERAL
+    # 'capybase' branch into the candidates, delete_ref's namespace
+    # rail then refused it, and the crash orphaned every later cleanup
+    # step (recovery refs, worktrees, state dirs).
     all_cb = git._run_ok(
-        ["for-each-ref", "--format=%(refname:short)", "refs/heads/capybase"],
+        ["for-each-ref", "--format=%(refname:short)",
+         "refs/heads/capybase/"],
         what="list capybase branches")
     for b in (x for x in all_cb.splitlines() if x.strip()):
         if b.startswith("capybase/dryrun/"):
             report.dryrun_branches.append(b)
         elif b.startswith("capybase/backup/"):
             report.backup_branches.append(b)
-        else:  # candidate (and anything future under capybase/)
+        elif b.startswith("capybase/"):  # candidate (and anything
+            # future under capybase/); the literal 'capybase' branch
+            # is a USER branch — never ours to sweep
             report.candidate_branches.append(b)
     rec = git._run_ok(
         ["for-each-ref", "--format=%(refname)", "refs/rebase-agent",
@@ -442,7 +467,8 @@ def clean_capybase_state(
     # Session-ODB anchor reflogs: only repos configured with
     # core.logAllRefUpdates=always create them. Delete capybase's OWN
     # reflog tree by exact path — never a global expiry.
-    capy_logs = repo / ".git" / "logs" / "refs" / "capybase"
+    # RR26-29: under the COMMON git dir (the linked-worktree leak)
+    capy_logs = git_dir / "logs" / "refs" / "capybase"
     if capy_logs.is_dir():
         shutil.rmtree(capy_logs, ignore_errors=True)
 
@@ -455,7 +481,7 @@ def clean_capybase_state(
     # deleted branches/worktrees already unpinned capybase's objects,
     # so they are ordinary unreachable objects for git's own
     # maintenance (see the module docstring for the safety contract).
-    report.git_size_after = _dir_size(repo / ".git")
+    report.git_size_after = _dir_size(git_dir)
     return report
 
 
