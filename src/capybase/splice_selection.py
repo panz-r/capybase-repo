@@ -214,7 +214,8 @@ def parse_splice_answer(
             return None
         if (not isinstance(lines, list) or not lines
                 or len(lines) > max_glue_lines
-                or any(not isinstance(l, str) or len(l) > _MAX_GLUE_LINE_CHARS
+                or any(not isinstance(l, str) or "\n" in l or "\r" in l
+                       or len(l) > _MAX_GLUE_LINE_CHARS
                        for l in lines)):
             return None
         glue.append({"after": anchor, "lines": [l for l in lines]})

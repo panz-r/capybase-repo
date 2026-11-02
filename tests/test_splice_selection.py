@@ -414,3 +414,32 @@ def test_rr21_10_glue_lines_follow_the_files_crlf_convention():
                        [{"after": "end", "lines": ["// footer"]}])
     assert "\r" not in out3
     assert out3.endswith("// footer")
+
+
+def test_rr24_33_embedded_newlines_in_glue_lines_are_declined():
+    """RR24-33 (fails pre-fix): the glue validator checked the list
+    length and per-string char count but not for embedded \\n/\\r —
+    one string carrying four physical lines passed max_glue_lines=2
+    (the budget counts list ELEMENTS, materialize joins with \\n), and
+    in CRLF repos interior bare LFs mixed line endings in the staged
+    file. A glue LINE is one line; embedded newlines are smuggling."""
+    import json
+    from capybase.splice_selection import parse_splice_answer
+
+    chunks = [{"id": "c1", "side": "current", "index": 0,
+               "lines": ["x = 1"]}]
+
+    def ans(lines):
+        return parse_splice_answer(
+            json.dumps({"order": ["c1"],
+                        "glue": [{"after": "start", "lines": lines}]}),
+            chunks, max_glue_lines=2)
+
+    # victim: 4 lines smuggled through 1 element
+    assert ans(["a\nb\nc\nd"]) is None
+    # carriage returns are the same disease
+    assert ans(["a\rb"]) is None
+    assert ans(["a\r\nb"]) is None
+    # controls: honest glue within budget still passes
+    got = ans(["a", "b"])
+    assert got is not None and got[1][0]["lines"] == ["a", "b"]
