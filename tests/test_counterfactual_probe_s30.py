@@ -435,3 +435,97 @@ def test_rr19_08_failed_worktree_init_leaves_no_ref_or_dir(tmp_path):
         ["git", "for-each-ref", "refs/capybase/spec"],
         cwd=repo, capture_output=True, text=True).stdout.strip()
     assert refs == ""
+
+
+def test_rr23_31_infrastructure_failures_raise_and_leave_no_trace(
+        tmp_path):
+    """RR23-31 DISPOSITIONED OBSERVATION-FALSE (green both sides —
+    a freeze, not a fix): the report claimed a staging/commit
+    failure raised RuntimeError PAST close_speculative_branch,
+    leaking the worktree, its .git/worktrees registration, and the
+    spec ref. The live code carries the except-BaseException belt
+    at run_counterfactual's tail (leave-no-trace on a crash: the
+    branch closes discarded, THEN the exception re-raises) — probe
+    live: an index-lock 'git add' failure raised AND the spec root,
+    the worktree registration, and every refs/capybase/spec ref
+    were GONE. This pin freezes that law against regression; the
+    raise itself is the fail-loud doctrine for BROKEN
+    INFRASTRUCTURE (the orchestrator's catch journals it as
+    series_recovery_error — a decline outcome would file a broken
+    git as a normal probe verdict; fail-closed is for epistemic
+    states, not broken tools)."""
+    from unittest.mock import patch
+
+    from capybase.counterfactual_probe import _git, run_counterfactual
+
+    repo, plan, base, onto, _t1 = _series(tmp_path)
+    state, counts = _authoritative(repo)
+    j = BridgedSpeculationJournal("sess", lambda e: None)
+    spec_root = repo.parent / "spec"
+
+    real_git = _git
+
+    class _Fail:
+        returncode = 1
+        stdout = ""
+        stderr = ("fatal: Unable to create '.git/index.lock': "
+                  "File exists")
+
+    def failing(worktree, *args):
+        if args[:1] == ("add",):
+            return _Fail()
+        return real_git(worktree, *args)
+
+    with patch("capybase.counterfactual_probe._git",
+               side_effect=failing):
+        with pytest.raises(RuntimeError):
+            run_counterfactual(
+                repo, j, plan, origin_position=0,
+                through_position=1, onto_oid=onto, base_oid=base,
+                path="a.py",
+                alternative_text="ALT\nl2\nl3\nl4X\nl5\n",
+                authoritative_state=state,
+                authoritative_counts=counts,
+                worktree_root=spec_root)
+    # leave-no-trace: worktree dir, registration, and refs all gone
+    assert not spec_root.exists()
+    wt = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list"],
+        capture_output=True, text=True).stdout
+    assert str(repo) in wt and str(spec_root) not in wt
+    refs = subprocess.run(
+        ["git", "-C", str(repo), "for-each-ref",
+         "refs/capybase/spec"],
+        capture_output=True, text=True).stdout.strip()
+    assert refs == ""
+
+    # the commit-failure leg rides the SAME belt — the unconfigured
+    # identity failure the report names
+    class _IdentityFail:
+        returncode = 1
+        stdout = ""
+        stderr = ("*** Please tell me who you are.\n*** Fatal: "
+                  "empty ident name")
+
+    def failing_commit(worktree, *args):
+        if args[:1] == ("commit",):
+            return _IdentityFail()
+        return real_git(worktree, *args)
+
+    with patch("capybase.counterfactual_probe._git",
+               side_effect=failing_commit):
+        with pytest.raises(RuntimeError):
+            run_counterfactual(
+                repo, j, plan, origin_position=0,
+                through_position=1, onto_oid=onto, base_oid=base,
+                path="a.py",
+                alternative_text="ALT\nl2\nl3\nl4X\nl5\n",
+                authoritative_state=state,
+                authoritative_counts=counts,
+                worktree_root=spec_root)
+    assert not spec_root.exists()
+    refs2 = subprocess.run(
+        ["git", "-C", str(repo), "for-each-ref",
+         "refs/capybase/spec"],
+        capture_output=True, text=True).stdout.strip()
+    assert refs2 == ""
