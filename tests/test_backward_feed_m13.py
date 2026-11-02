@@ -549,3 +549,48 @@ def test_rr22_39_symbol_text_evidence_is_scoped_to_its_own_file():
         ["sym:src/auth.py::verify_token"]),
         {"tests/x.py"}, texts={"tests/x.py": "verify_token usage\n"})
     assert a3.decision == ELIMINATED
+
+
+def test_rr26_22_streamed_touch_lists_admit_and_none_commits_derive():
+    """RR26-22 (fails pre-fix on both legs): (A) admission_over_trajectory
+    read touched_files REPEATEDLY (the looks_path membership, the
+    rename-chain `any`, once per constraint) — `in` on a generator
+    CONSUMES it, so the first check exhausted the stream, every later
+    read saw empty, maintains went False, and a trajectory that
+    demonstrably touched every implicated path ELIMINATED the candidate
+    (probe pre-fix: both entities violated). The list materializes to
+    a set once at the door. (B) an uncommitted-worktree counterexample
+    carries originating_commit None — the f-string formats it but the
+    [:8] slice crashed the whole constraint pass; the None-safe tag
+    renders '' and the constraints derive."""
+    from types import SimpleNamespace
+    from capybase.backward_feed import (
+        admission_over_trajectory, derive_constraints,
+    )
+
+    cx = SimpleNamespace(
+        counterexample_id="cx1", failure_family="err",
+        originating_commit="12345678",
+        dependency_path=[("c2", "c1", "ev")],
+        implicated_symbols=[],
+        implicated_regions=["file:binary_a", "file:binary_b"])
+
+    # Leg A: the generator trajectory admits (pre-fix: eliminated with
+    # both entities named violated); the list control is unchanged
+    gen = (f for f in ["binary_a", "binary_b"])
+    assert admission_over_trajectory(cx, gen).decision == "admitted"
+    assert admission_over_trajectory(
+        cx, ["binary_a", "binary_b"]).decision == "admitted"
+    # a genuinely untouched path still eliminates (fail-closed control)
+    miss = admission_over_trajectory(cx, ["other.rs"], texts=None)
+    assert miss.decision == "eliminated_from_speculative_search"
+
+    # Leg B: the None commit derives instead of crashing (pre-fix:
+    # TypeError 'NoneType' object is not subscriptable)
+    cx_none = SimpleNamespace(
+        counterexample_id="cx2", failure_family="err",
+        originating_commit=None, dependency_path=[],
+        implicated_symbols=["sym_x"], implicated_regions=[])
+    cs = derive_constraints(cx_none)
+    assert len(cs) == 1
+    assert cs[0].justification.startswith("counterexample cx2: err at  —")

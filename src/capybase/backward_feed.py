@@ -75,10 +75,15 @@ def derive_constraints(counterexample,
     demonstrable-edit evidence); without a map, the
     counterexample's own implicated lists are the evidence."""
     out: list[SeriesConstraint] = []
+    # RR26-22: an uncommitted-worktree counterexample carries None —
+    # the f-string formats it fine but the [:8] slice crashed the
+    # whole constraint pass on the one field that is optional in
+    # practice. The empty commit renders as '' in the justification.
+    commit_tag = str(counterexample.originating_commit or "")[:8]
     justification = (
         f"counterexample {counterexample.counterexample_id}: "
         f"{counterexample.failure_family} at "
-        f"{counterexample.originating_commit[:8]} — dependency "
+        f"{commit_tag} — dependency "
         f"path length "
         f"{len(counterexample.dependency_path)}")
     if dmap is not None:
@@ -300,6 +305,17 @@ def admission_over_trajectory(counterexample, touched_files,
     flips it."""
     import re as _re
 
+    # RR26-22: touched_files is read REPEATEDLY (the looks_path
+    # membership at the top of the loop, the rename-chain `any` below,
+    # once per constraint) — a lazily-streamed iterable exhausted at
+    # the FIRST membership test (`in` on a generator consumes it), and
+    # every later check read an empty stream: maintains went False,
+    # violated_constraints fired, and a completely valid candidate was
+    # ELIMINATED from the speculative search (probe pre-fix: both
+    # entities violated under a generator that listed both). One
+    # materialization at the door — and membership checks get O(1).
+    touched = set(touched_files or [])
+
     def _identities(entity: str) -> set:
         """The entity's known file identities: itself plus every
         name linked through the recorded rename chain — forward
@@ -353,7 +369,7 @@ def admission_over_trajectory(counterexample, touched_files,
         # fallback heuristic (bare entities are identifiers — dots are
         # rare in them; ::-qualified symbols decompose to name_part).
         looks_path = ("/" in path_part or "." in path_part
-                      or path_part in touched_files
+                      or path_part in touched
                       or path_part == "Makefile")
         if name_part is not None and texts:
             # a sym region with text evidence: the FINER signal —
@@ -372,7 +388,7 @@ def admission_over_trajectory(counterexample, touched_files,
             # the rename-chain walk over the BARE path (renames map
             # bare paths — a prefixed key never matched a link)
             maintains[entity] = any(
-                n in touched_files for n in _identities(path_part))
+                n in touched for n in _identities(path_part))
         elif texts:
             pat = _re.compile(rf"\b{_re.escape(path_part)}\b")
             maintains[entity] = any(
