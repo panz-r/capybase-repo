@@ -569,24 +569,44 @@ def build_downstream_map(plan: SeriesPlan, i: int) -> DownstreamMap:
         touches.setdefault(region, []).append(
             DownstreamTouch(later_sha=sha, kind=kind, evidence=evidence))
 
+    # RR24-47: obligation files MOVE through downstream renames —
+    # the walk tracks each obligation's CURRENT path (the alias)
+    # while regions stay keyed by the CANONICAL name the obligation
+    # was created under (the sensitivity queries ask by that name).
+    # The old static intersection let a post-rename edit of the new
+    # path read as NO_KNOWN_DOWNSTREAM.
+    path_aliases = {f: f for f in files_obl}   # canonical -> current
     for cj in plan.commits[i + 1:]:
         if cj.extraction == UNKNOWN:
             unknown_later.append(cj.sha)
             continue
+        current_to_orig: dict[str, list[str]] = {}
+        for orig, cur in path_aliases.items():
+            current_to_orig.setdefault(cur, []).append(orig)
         # file touches (+ propagation: the file's symbol regions ride
-        # any later edit of the containing file)
-        for f in sorted(files_obl & set(cj.files)):
-            _touch(file_region(f), cj.sha, "file", f"file:{f}")
-            for n in sorted(syms_obl.get(f, ())):
-                _touch(symbol_region(f, n), cj.sha, "file", f"file:{f}")
+        # any later edit of the containing file — matched by the
+        # file's CURRENT path, recorded under the canonical name)
+        for f_cur in sorted(set(cj.files)):
+            for orig in current_to_orig.get(f_cur, ()):
+                _touch(file_region(orig), cj.sha, "file",
+                       f"file:{orig}")
+                for n in sorted(syms_obl.get(orig, ())):
+                    _touch(symbol_region(orig, n), cj.sha, "file",
+                           f"file:{orig}")
         # a later rename takes an obligation file away (old side) or
-        # lands on one (new side) — its symbols ride the move
+        # lands on one (new side) — its symbols ride the move; the
+        # alias follows the move, so CHAINED renames (old->mid by
+        # C_j, mid->new by C_{j+1}) keep tracking the same
+        # obligation
         for old, new in cj.renames.items():
             ev = f"rename:{old}->{new}"
-            if old in files_obl:
-                _touch(file_region(old), cj.sha, "rename", ev)
-                for n in sorted(syms_obl.get(old, ())):
-                    _touch(symbol_region(old, n), cj.sha, "rename", ev)
+            for orig, cur in list(path_aliases.items()):
+                if cur == old:
+                    _touch(file_region(orig), cj.sha, "rename", ev)
+                    for n in sorted(syms_obl.get(orig, ())):
+                        _touch(symbol_region(orig, n), cj.sha,
+                               "rename", ev)
+                    path_aliases[orig] = new
             if new in files_obl and new != old:
                 _touch(file_region(new), cj.sha, "rename", ev)
         # symbol-name coupling (cross-file by design; the label names

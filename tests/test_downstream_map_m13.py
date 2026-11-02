@@ -264,3 +264,48 @@ def test_rr18_53_operator_symbols_mention_downstream(tmp_path):
     mentions = [t for t in m0.touches[r] if t.kind == "mention"]
     assert mentions and mentions[0].evidence == \
         "mention:operator* in main.cpp"
+
+
+def test_rr24_47_post_rename_edits_touch_the_canonical_region():
+    """RR24-47 (fails pre-fix): the downstream walk intersected a
+    STATIC files_obl — a rename at C_j moved the obligation file but
+    the set still held the dead name, so C_{j+1}'s edits of the new
+    path read as NO_KNOWN_DOWNSTREAM (unsafe reorderings under the
+    false belief nothing later touches the file). Aliases track the
+    CURRENT path; regions stay keyed by the canonical name the
+    sensitivity queries ask by."""
+    from capybase.series_plan import (
+        build_downstream_map, SeriesPlan, CommitFacts)
+
+    c0 = CommitFacts(sha="c0", files=["old.py"],
+                     added_symbols={"old.py": ["foo"]})
+    c1 = CommitFacts(sha="c1", files=["new.py"],
+                     renames={"old.py": "new.py"})
+    c2 = CommitFacts(sha="c2", files=["new.py"],
+                     added_symbols={"new.py": ["bar"]})
+    dm = build_downstream_map(
+        SeriesPlan(commits=[c0, c1, c2], dependencies={}), 0)
+    assert [t.later_sha for t in dm.touches["file:old.py"]] == \
+        ["c1", "c2"]
+    # the file's symbol region rides the post-rename edit too
+    assert [t.later_sha for t in dm.touches["sym:old.py::foo"]] == \
+        ["c1", "c2"]
+
+    # CHAINED renames keep tracking the same obligation
+    d1 = CommitFacts(sha="c1", files=["mid.py"],
+                     renames={"old.py": "mid.py"})
+    d2 = CommitFacts(sha="c2", files=["final.py"],
+                     renames={"mid.py": "final.py"})
+    d3 = CommitFacts(sha="c3", files=["final.py"])
+    dm2 = build_downstream_map(
+        SeriesPlan(commits=[c0, d1, d2, d3], dependencies={}), 0)
+    assert [t.later_sha for t in dm2.touches["file:old.py"]] == \
+        ["c1", "c2", "c3"]
+
+    # no-rename control: today's behavior unchanged
+    a0 = CommitFacts(sha="a0", files=["x.py"],
+                     added_symbols={"x.py": ["s"]})
+    a1 = CommitFacts(sha="a1", files=["x.py"])
+    dm3 = build_downstream_map(
+        SeriesPlan(commits=[a0, a1], dependencies={}), 0)
+    assert [t.later_sha for t in dm3.touches["file:x.py"]] == ["a1"]
