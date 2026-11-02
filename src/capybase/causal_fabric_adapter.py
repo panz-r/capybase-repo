@@ -87,7 +87,14 @@ def asserted_deltas(delta_report):
     multiset doctrine: three occurrences of one defect are one claim,
     counts honest; RR19-61 corrected the pairing — the classifier's
     RR-N-41 decomposition legitimately emits SEVERAL relations for one
-    fingerprint, each its own claim and record)."""
+    fingerprint, each its own claim and record).
+
+    RR26-17: this materializes a FRESH list on every call — the
+    report's ``deltas`` must be RE-ITERABLE (the production
+    DeltaReport carries a list). adapt_delta_report walks the deltas
+    twice (declare, then observe) and now materializes ONCE at its own
+    door; a lazily-streaming generator report would exhaust between
+    those walks."""
     out = []
     seen: set = set()
     for d in getattr(delta_report, "deltas", []) or []:
@@ -133,10 +140,16 @@ def adapt_delta_report(delta_report, *, validator: str, command: str,
     # silently supported by step 1's counts)
     pass_id = f"{cmd_fp}:{cand.stable_id}"
     fab = Fabric(recorder=recorder)
-    for d in asserted_deltas(delta_report):
+    # RR26-17: materialize ONCE — asserted_deltas re-iterates the
+    # report's deltas on every call, and a lazily-streaming (generator)
+    # report exhausted between the two walks: every claim declared, ZERO
+    # evidence observed (probe pre-fix: 1 delta in, 0 records out). A
+    # list report is byte-identical through this change.
+    deltas = asserted_deltas(delta_report)
+    for d in deltas:
         fab.declare(PREDICATE_FOR_RELATION[d.relation],
                     diagnostic_ref(d.fingerprint), cand)
-    for d in asserted_deltas(delta_report):
+    for d in deltas:
         dref = diagnostic_ref(d.fingerprint)
         key = delta_claim_key(d.relation, d.fingerprint, cand)
         details = {
@@ -144,7 +157,13 @@ def adapt_delta_report(delta_report, *, validator: str, command: str,
             "candidate_count": d.candidate_count,
             "baseline_count": d.baseline_count,
             "validator": validator,
-            "command": command[:200],
+            # RR26-17: the None-safe slice — a non-command validator
+            # step carries no argv, and the sibling journal site
+            # (orchestrator) already writes (cmd or "")[:200]; a bare
+            # command[:200] crashed those steps here (probe: TypeError
+            # on None). The fingerprint above hashes the raw value —
+            # unchanged.
+            "command": (command or "")[:200],
             "derivation": ("the deterministic multiset comparison "
                            "of the candidate gate run against the "
                            "pristine-baseline run (same validator, "

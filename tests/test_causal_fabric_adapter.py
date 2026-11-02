@@ -269,3 +269,63 @@ def test_rr21_32_delta_claim_key_names_the_bad_ref_loudly():
     # a valid ref still keys normally
     key = delta_claim_key(Relation.NEW, fp, "candidate:abc123")
     assert key[2] == "candidate:abc123"
+
+
+def test_rr26_17_generator_reports_observe_and_none_command_slices():
+    """RR26-17 (fails pre-fix on BOTH legs): (A) adapt_delta_report
+    walked the deltas TWICE through asserted_deltas — declare, then
+    observe — and a lazily-streaming report exhausted between the
+    walks: every claim declared, ZERO evidence observed (the report's
+    probe: 1 delta in, 0 records out). The list is materialized once
+    at the adapter's door now; the docstring names the re-iterable
+    contract. (B) the details' command slice crashed on a None
+    command (a non-command validator step) — the sibling journal site
+    already writes (cmd or "")[:200]; this door matches.
+
+    The blueprint's THIRD leg (ValueError for unmapped relations in
+    delta_claim_key) REJECTED: both live call sites (the adapter's
+    walk, CausalPolicy.decide) iterate asserted_deltas, which FILTERS
+    unmapped relations before delta_claim_key ever runs — the KeyError
+    is unreachable, and PREDICATE_FOR_RELATION's own comment blesses
+    it as deliberate ('a loud misregistration, exactly right')."""
+    from types import SimpleNamespace
+    from capybase.causal_validation import Relation
+    from capybase.causal_fabric_adapter import (
+        adapt_delta_report, delta_claim_key, asserted_deltas,
+    )
+
+    d = SimpleNamespace(
+        relation=Relation.NEW, candidate_count=1, baseline_count=0,
+        fingerprint=_fp("gen", "undeclared 'g'"))
+
+    # Leg A: the generator report observes its evidence (pre-fix: the
+    # declare pass exhausted it, 0 records)
+    gen = (x for x in [d])
+    fab = adapt_delta_report(
+        SimpleNamespace(deltas=gen), validator="cargo",
+        command="cargo check", candidate_ref=CAND,
+        baseline_tree_oid=BASE_OID)
+    assert len(fab.records) == 1
+
+    # the list report is byte-identical through the change (control)
+    fab_list = adapt_delta_report(
+        SimpleNamespace(deltas=[d]), validator="cargo",
+        command="cargo check", candidate_ref=CAND,
+        baseline_tree_oid=BASE_OID)
+    assert len(fab_list.records) == 1
+
+    # Leg B: a None command records instead of crashing; the details
+    # slice carries "" (pre-fix: TypeError 'NoneType' not subscriptable)
+    fab_none = adapt_delta_report(
+        SimpleNamespace(deltas=[d]), validator="cargo", command=None,
+        candidate_ref=CAND, baseline_tree_oid=BASE_OID)
+    assert len(fab_none.records) == 1
+    rec = fab_none.records[0]
+    assert rec.raw_details["command"] == ""
+
+    # the rejected leg's reachability rail: unknowns never reach
+    # delta_claim_key through any live caller
+    unk = SimpleNamespace(
+        relation=Relation.UNKNOWN_RELATION, candidate_count=1,
+        baseline_count=0, fingerprint=_fp("u", "opaque"))
+    assert asserted_deltas(SimpleNamespace(deltas=[unk])) == []
