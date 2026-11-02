@@ -127,8 +127,10 @@ def snapshot_tree(git, oid: str) -> dict:
 
 @dataclass(frozen=True)
 class CaseFixture:
-    """One stored case, loaded whole: the five trees and the
-    minimal counterexample."""
+    """One stored case, loaded whole: the five trees, the
+    minimal counterexample, and the case's notes (part of the
+    fixture's identity — a case id IS its fixture, notes
+    included)."""
 
     case_id: str
     s_tree: dict
@@ -137,13 +139,17 @@ class CaseFixture:
     bad_c_tree: dict
     resolution_tree: dict
     counterexample: dict
+    notes: str = ""
 
     def to_meta(self) -> dict:
-        return {
+        meta = {
             "case_id": self.case_id,
             "counterexample": self.counterexample,
             "layout": ["s", "r", "t", "bad_c", "resolution"],
         }
+        if self.notes:
+            meta["notes"] = self.notes
+        return meta
 
 
 class SemanticCorpus:
@@ -219,7 +225,8 @@ class SemanticCorpus:
                     and existing.resolution_tree
                     == trees["resolution"]
                     and existing.counterexample
-                    == counterexample.to_dict())
+                    == counterexample.to_dict()
+                    and existing.notes == notes)
             if not same:
                 raise ValueError(
                     f"case {case_id!r} already exists with "
@@ -232,18 +239,18 @@ class SemanticCorpus:
             counterexample=counterexample.to_dict(),
             s_tree=trees["s"], r_tree=trees["r"],
             t_tree=trees["t"], bad_c_tree=trees["bad_c"],
-            resolution_tree=trees["resolution"])
+            resolution_tree=trees["resolution"],
+            notes=notes)
         self._write_tree(directory / "s", trees["s"])
         self._write_tree(directory / "r", trees["r"])
         self._write_tree(directory / "t", trees["t"])
         self._write_tree(directory / "bad_c", trees["bad_c"])
         self._write_tree(directory / "resolution",
                          trees["resolution"])
-        meta = fixture.to_meta()
-        if notes:
-            meta["notes"] = notes
         (directory / "meta.json").write_text(
-            json.dumps(meta, sort_keys=True, indent=1))
+            json.dumps(fixture.to_meta(), sort_keys=True,
+                       indent=1),
+            encoding="utf-8")
         return "stored"
 
     def load_case(self, case_id: str) -> CaseFixture:
@@ -253,7 +260,8 @@ class SemanticCorpus:
             raise ValueError(
                 f"the corpus has no case {case_id!r}")
         meta = json.loads(
-            (directory / "meta.json").read_text())
+            (directory / "meta.json").read_text(
+                encoding="utf-8"))
         # the meta's identity must agree with its directory —
         # a moved case (or a tampered meta) would silently
         # mislabel the fixture (the review's probe: directory
@@ -272,6 +280,12 @@ class SemanticCorpus:
         # the store is not a bypass around the artifact's own
         # invariants: the counterexample revalidates on load
         Counterexample.from_dict(counterexample)
+        notes = meta.get("notes", "")
+        if not isinstance(notes, str):
+            raise ValueError(
+                f"case {case_id!r}'s meta carries garbled notes"
+                f" ({type(notes).__name__}) — the fixture is "
+                f"refused")
         return CaseFixture(
             case_id=meta.get("case_id", case_id),
             s_tree=self._read_tree(directory / "s"),
@@ -280,7 +294,8 @@ class SemanticCorpus:
             bad_c_tree=self._read_tree(directory / "bad_c"),
             resolution_tree=self._read_tree(
                 directory / "resolution"),
-            counterexample=counterexample)
+            counterexample=counterexample,
+            notes=notes)
 
     def materialize_case(self, case_id: str, repo_path) -> dict:
         """Rebuild a live repository from the fixture: S
@@ -304,24 +319,44 @@ class SemanticCorpus:
         repo.mkdir(parents=True, exist_ok=True)
 
         def run(*args):
-            subprocess.run(["git", *args], cwd=repo,
-                           capture_output=True, check=True,
-                           text=True)
+            # the house hermetic-git idiom (rewind_replay /
+            # counterfactual_probe): the identity rides -c flags
+            # — a clean CI container with no ~/.gitconfig would
+            # crash the very first commit ('Author identity
+            # unknown', probed exit 128 — the fixture must
+            # materialize from the corpus alone) — and the
+            # pinned, scrubbed env keeps the run context fully
+            # determined by cwd and these flags.
+            from capybase.lookahead import plumbing_env
+            subprocess.run(
+                ["git", "-c", "user.email=corpus@capybase",
+                 "-c", "user.name=capybase-corpus", *args],
+                cwd=repo, capture_output=True, check=True,
+                text=True, env=plumbing_env())
 
         def commit_tree(tree: dict, message: str) -> str:
+            # the clear phase scopes to INSIDE the repo: rglob
+            # yields paths whose .parts carry every ANCESTOR
+            # component too, so a repo materialized under a
+            # .git-named ancestor (a worktree scratch) matched
+            # '.git' on every path, skipped the unlink entirely,
+            # and S's files contaminated T's commit (probed:
+            # main tracked S's old.py beside tnew.py).
             for path in list(repo.rglob("*")):
-                if ".git" not in path.parts and path.is_file():
+                if ".git" not in path.relative_to(repo).parts \
+                        and path.is_file():
                     path.unlink()
             for d in sorted(
                     [p for p in repo.rglob("*")
-                     if ".git" not in p.parts and p.is_dir()],
+                     if ".git" not in
+                     p.relative_to(repo).parts and p.is_dir()],
                     reverse=True):
                 d.rmdir()
             for path, text in sorted(tree.items()):
                 target = repo / path
                 target.parent.mkdir(parents=True,
                                     exist_ok=True)
-                target.write_text(text)
+                target.write_text(text, encoding="utf-8")
             run("add", "-A")
             run("commit", "-q", "--allow-empty", "-m", message)
             return subprocess.run(

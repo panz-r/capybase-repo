@@ -109,9 +109,11 @@ def test_store_roundtrip_and_determinism(discovered,
         == d["trees"]["resolution_tree"]
     assert fixture.counterexample == d["cx"].to_dict()
 
-    # idempotent re-add
+    # idempotent re-add (RR25-05: the notes ride the fixture's
+    # identity now — the same content INCLUDES the same notes)
     assert store.add_case(
         case_id="o17-replay-lost-001", counterexample=d["cx"],
+        notes="the O17 story, first fixture",
         **d["trees"]) == "present"
     assert len(store) == 1
 
@@ -292,3 +294,68 @@ def test_rr19_60_utf8_paths_and_content_round_trip(tmp_path):
     corpus._write_tree(tmp_path / "corpus" / "t", tree)
     back = corpus._read_tree(tmp_path / "corpus" / "t")
     assert back == tree
+
+
+def test_rr25_05_notes_are_identity_and_materialize_hermetic(
+        tmp_path, monkeypatch):
+    """RR25-05 (all legs live-probed): notes were persisted to
+    meta.json but dropped by CaseFixture/load_case and ABSENT
+    from add_case's identity check — re-adding the same case
+    with DIFFERENT notes returned 'present' (probe verbatim:
+    'stored present has notes: False') while the module's law
+    says a case id IS its fixture; materialize_case ran git
+    with no identity (-c flags) and crashed the first commit
+    in a clean CI container (probe: exit status 128), skipped
+    the clear phase for a repo under a .git-named ANCESTOR
+    (rglob paths carry ancestor components — probe: main
+    tracked S's old.py beside tnew.py), and wrote meta/trees
+    without encoding='utf-8' (the RR19-60 disease's siblings)."""
+    from capybase.counterexample import (
+        Counterexample, ProbeRef)
+    from capybase.semantic_assurance import BehaviorClass
+    cx = Counterexample(
+        counterexample_id="rr25-05", probe=ProbeRef(
+            probe_id="p-1", command=("true",)),
+        classification=BehaviorClass.REPLAY_ONLY,
+        violated_obligations=("ob-1",),
+        involved_entities=("f",))
+    store = SemanticCorpus(tmp_path / "corpus")
+    trees = dict(
+        s_tree={"old.py": "1\n"},
+        r_tree={"old.py": "2\n", "rnew.py": "r\n"},
+        t_tree={"tnew.py": "t\n"}, bad_c_tree={"bad.py": "b\n"},
+        resolution_tree={"res.py": "x\n"})
+    assert store.add_case(case_id="c", counterexample=cx,
+                          notes="note A", **trees) == "stored"
+    # the round trip: the loaded fixture carries its notes
+    assert store.load_case("c").notes == "note A"
+    # conflicting notes are DIFFERENT content — refused, not
+    # laundered through 'present'
+    with pytest.raises(ValueError, match="DIFFERENT content"):
+        store.add_case(case_id="c", counterexample=cx,
+                       notes="DIFFERENT NOTE", **trees)
+    assert store.add_case(case_id="c", counterexample=cx,
+                          notes="note A", **trees) == "present"
+
+    # hermetic identity: no global/system gitconfig, no author
+    # env — the -c flags alone must carry the commits
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
+                "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
+                "EMAIL"):
+        monkeypatch.delenv(var, raising=False)
+    # the .git-named ANCESTOR: the clear phase must scope to
+    # INSIDE the repo, and main's tree must be T alone
+    repo = tmp_path / ".git" / "worktrees" / "w1" / "c"
+    oids = store.materialize_case("c", repo)
+    tracked = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "--name-only",
+         "HEAD"],
+        capture_output=True, text=True, check=True)
+    assert tracked.stdout.split() == ["bad.py"]
+    t_tree = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "--name-only",
+         oids["t"]],
+        capture_output=True, text=True, check=True)
+    assert t_tree.stdout.split() == ["tnew.py"], t_tree.stdout
