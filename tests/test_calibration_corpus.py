@@ -121,3 +121,41 @@ def test_rr19_35_empty_task_fails_loudly():
     from capybase.calibration_corpus import ALL_CONFLICTS_BY_TASK
     any_task = sorted(ALL_CONFLICTS_BY_TASK)[0]
     assert conflicts_with_context(task_type=any_task)
+
+
+def test_rr26_16_setter_refuses_on_its_own_line_and_units_ride_as_copies():
+    """RR26-16 (fails pre-fix on BOTH legs): (A) set_active_task_type
+    assigned ANY value silently — an invalid name poisoned every later
+    un-parameterized conflicts_with_context() with a ValueError far
+    from the assignment that caused it; the setter now validates
+    (stripped) on its own line. (B) the pairs handed out the module-
+    level units BY REFERENCE — one in-place rewrite during a
+    speculative resolve polluted the static benchmark for the rest of
+    the process; every unit now rides as a deepcopy."""
+    import pytest
+    from capybase.calibration_corpus import (
+        ALL_CONFLICTS_BY_TASK, set_active_task_type, conflicts_with_context,
+    )
+
+    # Leg A: the setter refuses on its own line (pre-fix: accepted,
+    # and the NEXT conflicts_with_context() crashed)
+    with pytest.raises(ValueError, match="unknown calibration task"):
+        set_active_task_type("invalid_task_name")
+    # the process is NOT poisoned after the refusal
+    assert conflicts_with_context()
+    # whitespace rides through; the stripped name still filters
+    set_active_task_type("  test_port  ")
+    try:
+        assert len(conflicts_with_context()) == len(
+            conflicts_with_context("test_port"))
+    finally:
+        set_active_task_type(None)
+
+    # Leg B: mutating a handed-out unit cannot touch the corpus
+    res = conflicts_with_context("test_port")
+    res[0][0].unit.original_worktree_text = "MUTATED_CORPUS_TEXT"
+    again = conflicts_with_context("test_port")
+    assert again[0][0].unit.original_worktree_text != "MUTATED_CORPUS_TEXT"
+    # value semantics survive: the copies equal their corpus entries
+    corpus = ALL_CONFLICTS_BY_TASK["test_port"]
+    assert again[0][0] == corpus[0]

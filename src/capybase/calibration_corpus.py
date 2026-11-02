@@ -33,6 +33,7 @@ Conventions (mirror ``tests/conftest.py::multi_unit_conflicted_repo``):
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 
 from capybase.conflict_model import ConflictSide, ConflictUnit, ContextBundle, SideLabel
@@ -292,9 +293,24 @@ _active_task_type: str | None = None
 
 
 def set_active_task_type(task_type: str | None) -> None:
-    """Set the process-wide active task-type filter for calibration."""
+    """Set the process-wide active task-type filter for calibration.
+
+    RR26-16: the value is validated HERE, not at first use — the filter
+    is read by the un-parameterized ``conflicts_with_context()`` deep
+    inside ``evaluate_setting``, so an invalid name accepted silently
+    poisoned every later call with a ``ValueError`` far from the
+    assignment that caused it. A stripped valid name or None sets;
+    anything else refuses on the setter's own line."""
     global _active_task_type
-    _active_task_type = task_type
+    if task_type is None:
+        _active_task_type = None
+        return
+    t = task_type.strip() if isinstance(task_type, str) else task_type
+    if t not in ALL_CONFLICTS_BY_TASK:
+        raise ValueError(
+            f"unknown calibration task {task_type!r}; "
+            f"valid tasks: {', '.join(sorted(ALL_CONFLICTS_BY_TASK))}")
+    _active_task_type = t
 
 
 def conflicts_with_context(
@@ -307,6 +323,12 @@ def conflicts_with_context(
     default) reads the process-wide ``_active_task_type`` (set by
     ``run_calibration``); when that's also None, returns the standard
     ``merge_conflict_resolution`` corpus — the backward-compatible behavior.
+
+    RR26-16: the pairs carry DEFENSIVE COPIES of each unit — the
+    module-level instances' mutable pydantic units used to ride by
+    reference, and one in-place rewrite during a speculative resolve
+    polluted the static benchmark for the rest of the process (every
+    later scoring pass graded against the mutated "ground truth").
     """
     if task_type is None:
         task_type = _active_task_type or "merge_conflict_resolution"
@@ -320,7 +342,13 @@ def conflicts_with_context(
             f"unknown calibration task {task_type!r}; "
             f"valid tasks: {', '.join(sorted(ALL_CONFLICTS_BY_TASK))}")
     corpus = ALL_CONFLICTS_BY_TASK.get(task_type, CALIBRATION_CONFLICTS)
-    return [(c, _context(c.unit)) for c in corpus]
+    return [
+        (CalibrationConflict(
+            title=c.title, unit=copy.deepcopy(c.unit),
+            expected_text=c.expected_text,
+            task_type=c.task_type),
+         _context(c.unit))
+        for c in corpus]
 
 
 # ---------------------------------------------------------------------------
