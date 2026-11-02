@@ -261,6 +261,11 @@ class ReplayResult:
     fingerprint_match: bool = True
     evidence_refs_resolved: bool = True
     idempotent: bool = True
+    # RR24-76: the counters all_invariants_hold reads were NEVER
+    # incremented — the checks ran vacuously. Sessions count their
+    # own; the corpus report sums.
+    fingerprint_violations: int = 0
+    evidence_ref_violations: int = 0
     skipped: bool = False
     skip_reason: str = ""
     # The aggregate recorded route (from the brief golden) vs reconstructed.
@@ -470,6 +475,15 @@ def replay_session(
         # the jury_verdict (shadow recordings, or enforce recordings where no
         # enforce_decision was persisted).
         enforce_record = enforce_decisions.get(claim.claim_id)
+        # RR24-76: the recorded decision carries the frozen fingerprint
+        # the LIVE jury inspected — a mismatch against the bundle's
+        # recomputed fingerprint means the replayed corpus is not the
+        # code the jury saw (the invariant the counter always named).
+        if enforce_record is not None and frozen_fingerprint:
+            rec_fp = str(enforce_record.get("frozen_fingerprint") or "")
+            if rec_fp and rec_fp != frozen_fingerprint:
+                result.fingerprint_match = False
+                result.fingerprint_violations += 1
         if enforce_record and "route" in enforce_record:
             golden_route = _normalize_route(str(enforce_record["route"]))
         else:
@@ -507,7 +521,13 @@ def replay_session(
             # Do not count these against the invariant (the live packet may
             # have carried a variant the source_variants artifact didn't freeze).
             # Record for visibility but keep evidence_ref_violations at the
-            # corpus level conservative.
+            # corpus level conservative. RR24-76: an SRC citation STILL
+            # missing after the full-ledger rebuild IS a violation (this
+            # comment's own law) — the set was computed and dropped; it
+            # counts now.
+            result.evidence_ref_violations += len(unresolved_src)
+            result.evidence_refs_resolved = (
+                result.evidence_refs_resolved and not unresolved_src)
 
         match = (reconstructed == golden_route)
         result.claim_replays.append(ClaimReplay(
@@ -620,6 +640,8 @@ def replay_corpus(
         report.sessions_replayed += 1
         report.verdict_files_replayed += res.verdict_files_replayed
         report.claim_decisions_replayed += len(res.claim_replays)
+        report.fingerprint_violations += res.fingerprint_violations
+        report.evidence_ref_violations += res.evidence_ref_violations
         for cr in res.claim_replays:
             all_reconstructed[cr.reconstructed_route] = (
                 all_reconstructed.get(cr.reconstructed_route, 0) + 1)
