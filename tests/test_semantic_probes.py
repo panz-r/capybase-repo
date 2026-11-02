@@ -393,3 +393,66 @@ def test_rr16_03_missing_checker_falls_through_to_next_candidate():
     # with everything present, the sorted-first candidate still wins
     probe3, _ = sp.select_step_probe({"a.php": 1, "b.py": 1})
     assert probe3[0] == "a.php"
+
+
+def test_rr25_23_nan_richer_dedup_and_suffix():
+    """RR25-23 (probe verbatim: GeneratedInput accepted
+    float('nan') — json.dumps defaults allow_nan and the value
+    serialized as a bare NaN token into the probe command; a
+    branch case testing the SAME value as a plain test literal
+    was dropped by first-wins dedup, stripping provenance/region/
+    new-class factors — the probe demoted from score 30 to 16,
+    dead last, and truncated out of a tight top-k; foo.CPP was
+    declined 'no probe surface'; and an entity containing
+    '{input}' substituted the value into the entity's own text).
+    NaN/Infinity refuse at intake, the RICHER item wins the
+    command collision, the substitution is one simultaneous pass,
+    and suffixes normalize lowercase."""
+    import pytest
+
+    from capybase.semantic_probes import (
+        ChangedSurface, GeneratedInput, KIND_BRANCH_CASE,
+        KIND_TEST_LITERAL, ProbeTemplate, _build_spec,
+        generate_probes, rank_probes, select_step_probe)
+
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="JSON value"):
+            GeneratedInput(value=bad, input_class="c",
+                           origin_kind=KIND_TEST_LITERAL)
+
+    surf = ChangedSurface(
+        entity="fn",
+        test_literals=(GeneratedInput(
+            value="same", input_class="lit",
+            origin_kind=KIND_TEST_LITERAL),),
+        branch_cases=(GeneratedInput(
+            value="same", input_class="br",
+            origin_kind=KIND_BRANCH_CASE,
+            provenance="replay", region="r1"),),
+        changed_regions=("r1",), covered_classes=("lit",))
+    probes = generate_probes(
+        surf, ProbeTemplate(command=("run", "{entity}", "{input}")))
+    top_probe, top_rank = rank_probes(probes, surf)[0]
+    assert top_probe.origin_kind == KIND_BRANCH_CASE
+    assert top_probe.provenance == "replay"
+    assert top_rank.score == 30
+    assert "branch_provenance" in top_rank.factors
+    assert "new_input_class" in top_rank.factors
+    # one command per value (the collision collapsed, not doubled)
+    cmds = [p.command for p in probes]
+    assert len(cmds) == len(set(cmds))
+
+    # uppercase extensions normalize
+    got, why = select_step_probe({"a.PY": []})
+    assert got is not None and got[0] == "a.PY", why
+    # an entity containing the other placeholder: the entity's
+    # text stays literal, the template's {input} takes the value
+    s2 = ChangedSurface(
+        entity="fn{input}",
+        test_literals=(GeneratedInput(
+            value="v", input_class="lit",
+            origin_kind=KIND_TEST_LITERAL),))
+    spec = _build_spec(
+        s2, ProbeTemplate(command=("run", "{entity}", "{input}")),
+        s2.test_literals[0])
+    assert spec.command == ("run", "fn{input}", '"v"')

@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 
 #: the eight generator kinds (the registration's list, verbatim)
@@ -143,8 +144,12 @@ def _require_str_tuple(value, what: str) -> tuple:
 
 
 def _jsonable(value, what: str):
+    # RR25-23: allow_nan=False — Python's json admits NaN/Infinity
+    # by default (illegal in RFC 8259), and _build_spec serializes
+    # the value into the probe command where a bare NaN token
+    # breaks every strict parser downstream
     try:
-        json.dumps(value)
+        json.dumps(value, allow_nan=False)
     except (TypeError, ValueError):
         raise ValueError(
             f"probe {what} must be a JSON value, got "
@@ -217,13 +222,8 @@ class ParameterSpec:
         _require_str(self.name, "parameter name")
         _require_str(self.kind, "parameter kind")
         for example in self.examples:
-            try:
-                json.dumps(example)
-            except (TypeError, ValueError):
-                raise ValueError(
-                    f"probe parameter {self.name!r} example must "
-                    f"be a JSON value, got "
-                    f"{type(example).__name__}: {example!r}")
+            _jsonable(example,
+                      f"parameter {self.name!r} example")
 
     def to_dict(self) -> dict:
         return {"name": self.name, "kind": self.kind,
@@ -435,6 +435,11 @@ def _probe_id_for(command: tuple, focus: str,
         .hexdigest()[:16]
 
 
+#: RR25-23: the simultaneous-substitution pattern ({entity}
+#: everywhere, the FIRST {input} only — _build_spec's law)
+_PLACEHOLDER_RE = re.compile(r"\{(entity|input)\}")
+
+
 def _build_spec(surface: ChangedSurface, template, item:
                 GeneratedInput) -> ProbeSpec:
     """Substitute the template's ``{entity}`` and ``{input}``
@@ -445,12 +450,20 @@ def _build_spec(surface: ChangedSurface, template, item:
     rendered = []
     substituted = False
     for part in template.command:
-        part = part.replace("{entity}", surface.entity)
-        if not substituted and "{input}" in part:
-            part = part.replace(
-                "{input}", json.dumps(item.value), 1)
-            substituted = True
-        rendered.append(part)
+        # RR25-23: ONE simultaneous pass — the sequential
+        # replaces re-scanned replaced text, so an entity (or a
+        # JSON-serialized value) that itself contains the other
+        # placeholder substituted into the WRONG slot
+        def _sub(m, _it=[None]):
+            nonlocal substituted
+            tok = m.group(1)
+            if tok == "entity":
+                return surface.entity
+            if not substituted:
+                substituted = True
+                return json.dumps(item.value, allow_nan=False)
+            return m.group(0)     # later {input} slots stay literal
+        rendered.append(_PLACEHOLDER_RE.sub(_sub, part))
     return ProbeSpec(
         probe_id=_probe_id_for(tuple(rendered), surface.entity,
                                item.input_class),
@@ -541,13 +554,37 @@ def generate_probes(surface: ChangedSurface,
     randomness anywhere."""
     seen: set = set()
     out: list = []
+    at: dict = {}
     for item in generate_inputs(surface):
         spec = _build_spec(surface, template, item)
         if spec.command in seen:
+            # RR25-23: the RICHER item wins, not the first — a
+            # branch-added case or historical failure that tests
+            # the same VALUE as a plain test literal builds the
+            # same command; first-wins kept the bare literal and
+            # stripped branch_provenance, the changed region, the
+            # new input class, and predicted_to_differ — the
+            # probe demoted from top rank to dead last, and a
+            # tight top-k budget truncated it out entirely
+            idx = at.get(spec.command)
+            if idx is not None and _richer(spec, out[idx]):
+                out[idx] = spec
             continue
         seen.add(spec.command)
+        at[spec.command] = len(out)
         out.append(spec)
     return out
+
+
+def _richer(a, b) -> bool:
+    """Probe a's metadata strictly outranks b's (the collision
+    law's ordering): provenance set, region set, input_class
+    novelty, predicted-to-differ — lexicographic on the tuple."""
+    ra = (bool(a.provenance), bool(a.region),
+          bool(a.origin_kind in _PREDICTED_TO_DIFFER))
+    rb = (bool(b.provenance), bool(b.region),
+          bool(b.origin_kind in _PREDICTED_TO_DIFFER))
+    return ra > rb
 
 
 @dataclass(frozen=True)
@@ -639,7 +676,10 @@ def select_step_probe(units_by_path) \
     (None, reason) on decline."""
     covered: list = []
     for path in units_by_path:
-        suffix = path.rsplit(".", 1)[-1] if "." in path else ""
+        # RR25-23: uppercase extensions (foo.CPP, bar.C, mod.PY)
+        # are the same files — the suffix normalizes lowercase
+        suffix = (path.rsplit(".", 1)[-1].lower()
+                  if "." in path else "")
         if f".{suffix}" in _STEP_CHECKERS:
             covered.append(path)
     if not covered:
@@ -653,7 +693,7 @@ def select_step_probe(units_by_path) \
     # interpreter (php, c++) was missing on the host.
     for probe_file in sorted(covered):
         prefix, input_class = _STEP_CHECKERS[
-            f".{probe_file.rsplit('.', 1)[-1]}"]
+            f".{probe_file.rsplit('.', 1)[-1].lower()}"]
         if prefix is None:
             return (probe_file,
                     (_sys.executable, probe_file),
