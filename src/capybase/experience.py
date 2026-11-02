@@ -111,11 +111,22 @@ class RepairExperience:
         import re as _re
 
         pairs: list[tuple[str, str]] = []
+        # RR25-09: the mechanism is collected ALONGSIDE its pair.
+        # The old idiom was the causal record's twin — but that
+        # twin walks PlannedEdit (which carries .rewrites per
+        # operation); ReplayOperation has no such attribute, so
+        # getattr(op, "rewrites", ()) was ALWAYS () and the
+        # per-pair generator never fired: mechanisms fell back to
+        # the per-operation census, and a plan mixing a transport
+        # with a transform zipped the pair onto the WRONG via in
+        # mine_patterns.
+        pair_mechs: list[str] = []
         for op in plan.operations:
             m = _re.match(r"^(?:transform|registry):(.+?)->(.+)$",
                           op.via)
             if m:
                 pairs.append((m.group(1), m.group(2)))
+                pair_mechs.append(op.via)
         reasons = {r.obligation_id: r.reason
                    for r in plan.residuals}
         evidence = [f"provider: {provider}"] if provider else []
@@ -130,9 +141,7 @@ class RepairExperience:
             # RR12-54: mechanisms align PER PAIR (see the causal
             # record's twin) — the miner's zip must never misattribute.
             rewrites=tuple(pairs),
-            mechanisms=(tuple(
-                op.via for op in plan.operations
-                for _ in getattr(op, "rewrites", ()) or ()) or tuple(
+            mechanisms=(tuple(pair_mechs) if pair_mechs else tuple(
                 op.via for op in plan.operations)),
             files=tuple(sorted({op.file for op
                                 in plan.operations})),
@@ -235,7 +244,18 @@ class ExperienceStore:
                 continue
             for rec in ExperienceStore(
                     session_dir / "experience.jsonl").load():
-                key = (rec.plan_id, rec.rewrites)
+                # RR25-09: a zero-rewrite record's key was
+                # (plan_id, ()) — plan_id alone decided, and two
+                # DISTINCT pure-transport repairs sharing a plan
+                # id (deterministic ids, freeform plans) silently
+                # lost the second session's record. With rewrites
+                # present the pair channel already discriminates;
+                # without it, files + mechanisms carry the
+                # record's identity (a true re-run shares those
+                # too, so replay-dedup keeps its purpose).
+                key = (rec.plan_id, rec.rewrites,
+                       rec.files if not rec.rewrites else (),
+                       rec.mechanisms if not rec.rewrites else ())
                 if key in seen:
                     continue
                 seen.add(key)

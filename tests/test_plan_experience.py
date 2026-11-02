@@ -269,3 +269,74 @@ def test_the_aggregate_loads_planner_examples(tmp_path):
     agg = ExperienceStore.load_aggregate(tmp_path)
     assert len(agg) == 1
     assert agg[0].plan_origin == "replay-planner"
+
+
+def test_rr25_09_pair_mechanism_alignment_and_zero_rewrite_dedup(tmp_path):
+    """RR25-09 (probe verbatim: a plan mixing direct_transport +
+    transform yielded mechanisms ('direct_transport',
+    'transform:old(x)->new(x)') against rewrites of length ONE —
+    mine_patterns' zip paired the transform with
+    'direct_transport'). ReplayOperation has no .rewrites (the
+    causal twin's idiom walked PlannedEdit, which does), so the
+    per-pair generator NEVER fired and the fallback census
+    misaligned. And load_aggregate's (plan_id, rewrites) key
+    collapsed every zero-rewrite record onto plan_id alone."""
+    import types
+
+    from capybase.experience import (
+        ExperienceStore, RepairExperience)
+
+    def _op(oid, via, file="a.py"):
+        return types.SimpleNamespace(
+            obligation_id=oid, file=file, via=via)
+
+    plan = types.SimpleNamespace(
+        plan_id="p1", commit_oid="c1",
+        operations=(
+            _op("o1", "direct_transport"),
+            _op("o2", "transform:old(x)->new(x)")),
+        obligations=(), residuals=(), obligation_states={})
+    rec = RepairExperience.from_replay_plan(plan, stopped_oid="s1")
+    # the pair's mechanism is the pair's OWN via — zip aligns
+    assert rec.rewrites == (("old(x)", "new(x)"),)
+    assert rec.mechanisms == ("transform:old(x)->new(x)",)
+    assert list(zip(rec.mechanisms, rec.rewrites)) == [
+        ("transform:old(x)->new(x)", ("old(x)", "new(x)"))]
+    # multiple transform pairs keep per-pair alignment
+    plan2 = types.SimpleNamespace(
+        plan_id="p2", commit_oid="c1",
+        operations=(
+            _op("o1", "registry:A->B"), _op("o2", "transform:c->d")),
+        obligations=(), residuals=(), obligation_states={})
+    rec2 = RepairExperience.from_replay_plan(plan2, stopped_oid="s1")
+    assert list(zip(rec2.mechanisms, rec2.rewrites)) == [
+        ("registry:A->B", ("A", "B")),
+        ("transform:c->d", ("c", "d"))]
+    # pure transports keep the per-operation census form
+    plan3 = types.SimpleNamespace(
+        plan_id="p3", commit_oid="c1",
+        operations=(_op("o1", "direct"), _op("o2", "already")),
+        obligations=(), residuals=(), obligation_states={})
+    rec3 = RepairExperience.from_replay_plan(plan3, stopped_oid="s1")
+    assert rec3.mechanisms == ("direct", "already")
+    assert rec3.rewrites == ()
+
+    # zero-rewrite records sharing a plan_id but repairing
+    # DIFFERENT files both survive the aggregate; a true re-run
+    # (same files, same mechanisms) still dedupes
+    def _zero(files, mechs, plan_id="shared"):
+        return RepairExperience(
+            provenance=PROVENANCE_DETERMINISTIC_PROVEN,
+            problem_keys=("k",), problem_evidence=("e",),
+            plan_id=plan_id, plan_origin="replay-planner",
+            mechanisms=mechs, files=files, rewrites=(), rounds=0)
+
+    for name, rec_x in (("s1", _zero(("a.py",), ("direct",))),
+                        ("s2", _zero(("b.py",), ("direct",))),
+                        ("s3", _zero(("a.py",), ("direct",)))):
+        d = tmp_path / name
+        d.mkdir()
+        ExperienceStore(d / "experience.jsonl").append(rec_x)
+    agg = ExperienceStore.load_aggregate(tmp_path)
+    assert len(agg) == 2
+    assert sorted(r.files[0] for r in agg) == ["a.py", "b.py"]
