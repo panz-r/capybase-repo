@@ -42,6 +42,7 @@ test evidence, above nothing until executed.
 from __future__ import annotations
 
 import hashlib
+import posixpath
 from dataclasses import dataclass
 from enum import Enum
 
@@ -119,6 +120,20 @@ class MetamorphicRelation:
         followup = _require_str_tuple(self.followup, "followup")
         object.__setattr__(self, "primary", primary)
         object.__setattr__(self, "followup", followup)
+        # RR26-10: the tautology guard compares the EFFECTIVE
+        # commands — ('echo','x','') and ('echo','x') execute
+        # identically, passed the raw equality, and manufactured a
+        # relation that can never fail (artificial assurance)
+        clean_primary = tuple(
+            x.strip() for x in primary if x.strip())
+        clean_followup = tuple(
+            x.strip() for x in followup if x.strip())
+        # RR26-10: cwd_rel NORMALIZES — './dir' and 'dir/' hashed
+        # as two identities for one directory and fragmented the
+        # relation cache (normpath('') is '.', so empty stays '')
+        norm_cwd = (posixpath.normpath(self.cwd_rel.strip())
+                    if self.cwd_rel.strip() else "")
+        object.__setattr__(self, "cwd_rel", norm_cwd)
         for what, value in (("source", self.source),
                             ("entity", self.entity),
                             ("cwd_rel", self.cwd_rel),
@@ -129,7 +144,7 @@ class MetamorphicRelation:
             raise ValueError(
                 "a metamorphic relation requires both a primary "
                 "and a follow-up command")
-        if primary == followup:
+        if clean_primary == clean_followup:
             raise ValueError(
                 "the primary and the follow-up are the same "
                 "command — a relation that compares a command "
@@ -159,7 +174,7 @@ class MetamorphicRelation:
                         "\x00".join(primary),
                         "\x00".join(followup),
                         self.family.value,
-                        self.cwd_rel))
+                        norm_cwd))
                     .encode("utf-8")).hexdigest()[:16])
 
     def to_dict(self) -> dict:
@@ -301,6 +316,13 @@ def evaluate_relation(git, relation: MetamorphicRelation, *,
 
     statuses: dict = {}
     for version in versions:
+        # RR26-10: a version the runner never materialized reads
+        # ABSENT — the honest no-claim, never a KeyError out of
+        # the evaluator
+        if version not in primary_obs \
+                or version not in followup_obs:
+            statuses[version.value] = ABSENT
+            continue
         statuses[version.value] = relation_status(
             primary_obs[version], followup_obs[version])
     anchor_statuses = [statuses[v.value] for v in anchors]
@@ -318,8 +340,10 @@ def evaluate_relation(git, relation: MetamorphicRelation, *,
                      and candidate_status == FAILED)
     evidence = tuple(
         (version.value,
-         primary_obs[version].normalized_observation,
-         followup_obs[version].normalized_observation)
+         (primary_obs[version].normalized_observation
+          if version in primary_obs else ""),
+         (followup_obs[version].normalized_observation
+          if version in followup_obs else ""))
         for version in versions)
     return MetamorphicVerdict(
         relation_id=relation.relation_id,

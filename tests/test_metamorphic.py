@@ -345,3 +345,49 @@ def test_rr20_49_stdout_tracebacks_classify_as_exceptions():
     v3 = BehaviorVector(exit_code=1, stdout="panic-like noise",
                         stderr="")
     assert _classify(v3) is ResultKind.EXIT_STATUS
+
+
+def test_rr26_10_effective_command_tautology_and_normpath():
+    """RR26-10 (probe verbatim: primary=('echo','x','') vs
+    followup=('echo','x') passed the raw equality — the commands
+    EXECUTE identically and the manufactured relation could never
+    fail (artificial assurance); and cwd_rel './dir' vs 'dir/'
+    hashed as TWO identities for one directory, fragmenting the
+    relation cache). The tautology guard compares the EFFECTIVE
+    commands (stripped, empties dropped), cwd_rel normalizes
+    (normpath, empty stays empty — normpath('') is '.'), and a
+    version the runner never materialized reads ABSENT, never a
+    KeyError. LEG B's error-exit claim REJECTED as
+    observation-false: the live classifier (_classify) gives
+    every non-zero exit EXIT_STATUS or EXCEPTION — never OUTPUT —
+    so error runs are already outside _BEHAVIOR_KINDS and read
+    ABSENT by relation_status's own law."""
+    import pytest
+
+    from capybase.metamorphic import (
+        ABSENT, MetamorphicRelation, relation_status)
+    from types import SimpleNamespace
+    from capybase.semantic_assurance import ResultKind
+
+    with pytest.raises(ValueError, match="tautology"):
+        MetamorphicRelation(primary=("echo", "x", ""),
+                            followup=("echo", "x"))
+    with pytest.raises(ValueError, match="tautology"):
+        MetamorphicRelation(primary=("echo", " x "),
+                            followup=("echo", "x"))
+    r1 = MetamorphicRelation(primary=("a",), followup=("b",),
+                             cwd_rel="./dir")
+    r2 = MetamorphicRelation(primary=("a",), followup=("b",),
+                             cwd_rel="dir/")
+    assert r1.cwd_rel == "dir" and r2.cwd_rel == "dir"
+    assert r1.relation_id == r2.relation_id
+    r3 = MetamorphicRelation(primary=("a",), followup=("b",))
+    assert r3.cwd_rel == ""      # normpath('') is '.', empty stays
+
+    # the error-exit shapes read ABSENT (the classifier law)
+    err = SimpleNamespace(result_kind=ResultKind.EXIT_STATUS,
+                          normalized_observation="x")
+    ok = SimpleNamespace(result_kind=ResultKind.OUTPUT,
+                         normalized_observation="x")
+    assert relation_status(err, err) == ABSENT   # two errors: no evidence
+    assert relation_status(err, ok) == ABSENT     # one-sided surface
