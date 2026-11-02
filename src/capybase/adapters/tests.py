@@ -12,6 +12,7 @@ compile error vs. a test failure) rather than the bare return code.
 
 from __future__ import annotations
 
+import math
 import os
 import shlex
 import subprocess
@@ -37,10 +38,42 @@ class TestRunResult:
 class TestRunner:
     def __init__(self, git: GitBackend, *, timeout_seconds: int = 300) -> None:
         self.git = git
-        self.timeout = timeout_seconds
+        # RR26-26: the timeout must be a finite positive number — a
+        # NaN crashed communicate() with a ValueError that escapes the
+        # TimeoutExpired handler, and 0/negative timed out every VALID
+        # run at once (probe: `echo hello` read as timed_out=True).
+        # A degenerate value reads as "no configured opinion": the
+        # documented default carries.
+        if (isinstance(timeout_seconds, bool)
+                or not isinstance(timeout_seconds, (int, float))
+                or not math.isfinite(timeout_seconds)
+                or timeout_seconds <= 0):
+            self.timeout = 300
+        else:
+            self.timeout = int(timeout_seconds)
 
     def run(self, command: str, *, cwd: str | None = None) -> TestRunResult:
-        argv = shlex.split(command)
+        # RR26-26: the module's own contract is that NO launcher
+        # failure escapes run() — shlex.split sat OUTSIDE every try and
+        # an unclosed quote crashed the rebase run outright (probe:
+        # ValueError 'No closing quotation'), leaving the worktree and
+        # run locks behind. The structured unknown verdict, same as the
+        # empty-command and not-found arms — the orchestrator's
+        # verdict-aware path surfaces the malformed command.
+        try:
+            argv = shlex.split(command)
+        except ValueError as exc:
+            return TestRunResult(
+                passed=False,
+                returncode=-1,
+                stdout="",
+                stderr=f"command parse error: {exc}",
+                command=command,
+                verdict=TestVerdict(
+                    kind="unknown", tool="",
+                    summary=f"test command unparseable: {exc}",
+                ),
+            )
         # RR19-58: an empty/whitespace command (an unset config value)
         # crashed Popen with IndexError — the structured unknown verdict,
         # same as the not-found arm below, so the orchestrator's

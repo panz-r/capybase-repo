@@ -206,3 +206,44 @@ def test_rr22_30_unexecutable_runner_is_a_verdict_not_a_crash(repo):
                side_effect=FileNotFoundError("No such file: pytest")):
         res3 = r.run("pytest -q")
     assert "test command not found" in res3.verdict.summary
+
+
+def test_rr26_26_unparseable_commands_decline_and_degenerate_timeouts_clamp():
+    """RR26-26 (fails pre-fix on all three legs): (A) shlex.split sat
+    OUTSIDE every try — an unclosed quote in the configured test
+    command crashed run() with a bare ValueError, violating the
+    module's own contract (no launcher failure escapes; RR19-58 and
+    RR22-30 built exactly this wall for the empty-command, not-found,
+    not-executable, and ENOEXEC arms). The unparseable command now
+    returns the structured unknown verdict. (B) a NaN timeout crashed
+    communicate() with a ValueError the TimeoutExpired handler never
+    sees, and 0/negative timed out every VALID run at once (probe:
+    `echo hello` read timed_out=True). A degenerate timeout reads as
+    'no configured opinion' — the documented 300s default carries."""
+    from capybase.adapters.tests import TestRunner
+
+    class _Git:
+        repo = "/tmp"
+
+    # Leg A: the unclosed quote declines structurally (pre-fix:
+    # ValueError 'No closing quotation' escaped run())
+    r = TestRunner(_Git()).run('pytest -k "unclosed_test')
+    assert r.passed is False and r.returncode == -1
+    assert r.verdict.kind == "unknown"
+    assert "unparseable" in r.verdict.summary
+    assert "No closing quotation" in r.stderr
+
+    # Leg B: NaN and non-positive timeouts clamp to the default — a
+    # passing echo is a PASS, not a timeout (pre-fix: NaN crashed
+    # communicate, 0 read timed_out=True)
+    for bad in (float("nan"), 0, -5, float("inf"), True, "soon"):
+        runner = TestRunner(_Git(), timeout_seconds=bad)
+        assert runner.timeout == 300, bad
+        res = runner.run("echo hello")
+        assert res.passed is True and res.timed_out is False
+    # a genuine timeout still fires (the contract the clamp protects)
+    slow = TestRunner(_Git(), timeout_seconds=1).run("sleep 5")
+    assert slow.timed_out is True and slow.passed is False
+    # the empty-command arm is untouched (control)
+    empty = TestRunner(_Git()).run("")
+    assert empty.verdict.kind == "unknown"
