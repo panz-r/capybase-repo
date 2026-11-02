@@ -405,3 +405,53 @@ def test_rr22_16_deviant_lines_skip_and_the_read_never_raises(tmp_path,
         raise FileNotFoundError("swept")
     monkeypatch.setattr("pathlib.Path.read_text", gone)
     assert SeriesLineageStore(p).load() == []
+
+
+def test_rr27_06_evidence_strings_wrap_and_bracket_operators_verify():
+    """RR27-06 (fails pre-fix on all legs): (A) from_dict shredded a
+    SINGLE evidence string into per-character tuples ('provenance_
+    verified' became 19 letters — probe pre-fix verbatim) and int(0
+    or 1) erased schema version 0 (0 is falsy). A string wraps to a
+    one-tuple; the version reads when PRESENT, whatever its value.
+    (B) _brackets_entity's non-raw _op_chars carried an invalid \\-
+    escape, and the set omitted '[]'/'()' — 'operator[]' verified
+    against the compound 'operator[]=' ('=' is not \\w and not in
+    the set), certifying a deleted operator as intact. The brackets
+    join the set; the REFUSAL tail excludes '(' (a parameter list
+    legitimately follows every real declaration — refusing it, my
+    first cut's shape, broke every positive match; caught by probing
+    real declarations before commit)."""
+    from capybase.series_lineage import (
+        SeriesLineage, _brackets_entity,
+    )
+
+    d = {"series_id": "s1",
+         "original": {"entity": "f", "path": "a.py", "span": [1, 2]},
+         "current": {"entity": "f", "path": "b.py", "span": [1, 2]},
+         "evidence": "provenance_verified", "schema_version": 0}
+    sl = SeriesLineage.from_dict(d)
+    # pre-fix: ('p','r','o',...) and schema 1
+    assert sl.evidence == ("provenance_verified",)
+    assert sl.schema_version == 0
+    # list evidence and an explicit version ride unchanged (controls)
+    sl2 = SeriesLineage.from_dict(
+        {**d, "evidence": ["a", "b"], "schema_version": 2})
+    assert sl2.evidence == ("a", "b") and sl2.schema_version == 2
+    # absent version still defaults (control)
+    assert SeriesLineage.from_dict(
+        {k: v for k, v in d.items()
+         if k != "schema_version"}).schema_version == 1
+
+    # Leg B: the compound-refusal table, real declarations positive
+    cases = [
+        ("void operator[](int i);", "operator[]", True),
+        ("void operator[]=(int val);", "operator[]", False),
+        ("void operator()(int x);", "operator()", True),
+        ("void operator()=(int);", "operator()", False),
+        ("void operator+=(int);", "operator+", False),
+        ("void operator+(int);", "operator+", True),
+        ("void operator[][](int);", "operator[]", False),
+    ]
+    for text, ent, want in cases:
+        got = _brackets_entity([text], (1, 1), ent)
+        assert got is want, (text, ent, got)

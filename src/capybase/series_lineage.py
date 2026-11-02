@@ -123,15 +123,25 @@ class SeriesLineage:
         # (series, both sides) is junk, not lineage
         if not series_id or original is None or current is None:
             return None
+        # RR27-06: a SINGLE evidence string (a hand-written or
+        # foreign payload) shredded into per-character tuples by the
+        # bare comprehension — one tag became 19 letters; and int(0
+        # or 1) erased schema version 0 (0 is falsy). The string
+        # wraps; the version reads when PRESENT, whatever its value.
+        _ev = d.get("evidence")
+        if isinstance(_ev, str):
+            evidence: tuple = (_ev,)
+        else:
+            evidence = tuple(str(x) for x in (_ev or ()))
+        _sv = d.get("schema_version")
         return cls(
             series_id=series_id, original=original, current=current,
-            evidence=tuple(str(x) for x in (d.get("evidence")
-                                            or ())),
+            evidence=evidence,
             last_verified_tree=str(
                 d.get("last_verified_tree") or ""),
             created_at=str(d.get("created_at") or ""),
-            schema_version=int(d.get("schema_version")
-                               or SCHEMA_VERSION),
+            schema_version=(int(_sv) if _sv is not None
+                            else SCHEMA_VERSION),
         )
 
 
@@ -226,10 +236,22 @@ def _brackets_entity(lines: list[str], span: tuple[int, int],
     # \w) and a deleted operator's span passed as intact. The tail
     # now also refuses the operator-continuation characters (the
     # same law plan_adapt's rewrite tail applies).
-    _op_chars = "=+\-*/%&|^!<>~"
+    # RR27-06: RAW string (the \- escape is invalid in a non-raw
+    # literal) and the BRACKET/CALL tails join the operator set —
+    # 'operator[]' verified against the compound 'operator[]='
+    # ('=' is not \w and not in the old set) and a deleted
+    # operator's span passed as intact. The MEMBERSHIP set carries
+    # "[]" and "()" (an operator-tailed entity ends in ] or )); the
+    # REFUSAL tail excludes "(" — a parameter list legitimately
+    # follows every real operator declaration (operator[](int i)),
+    # and refusing it broke every positive match (caught by probing
+    # real declarations against my first cut before commit).
+    _op_chars = r"=+\-*/%&|^!<>~[]()"
+    _tail_refuse = _op_chars.replace("(", "")
     if entity and entity[-1] in _op_chars:
         pat = re.compile(
-            rf"(?<!\w){re.escape(entity)}(?![{re.escape(_op_chars)}\w])")
+            rf"(?<!\w){re.escape(entity)}"
+            rf"(?![{re.escape(_tail_refuse)}\w])")
     else:
         pat = re.compile(rf"(?<!\w){re.escape(entity)}(?!\w)")
     return any(pat.search(ln)
