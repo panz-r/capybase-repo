@@ -70,6 +70,13 @@ def edit_preserves_balance(
     A neutral edit with an unbalanced chunk (string/comment braces
     inside the moved text), and every bracket-SHIFTING edit, fall to
     the masked whole-file check (or the site's refusal)."""
+    # RR27-02: a None side reads as no chunks — list(None) crashed
+    # the gate (all in-tree callers pass strings/lists; the door is
+    # duck-typed and best-effort by design)
+    if removed is None:
+        removed = ()
+    if added is None:
+        added = ()
     rem_chunks = [removed] if isinstance(removed, str) else list(removed)
     add_chunks = [added] if isinstance(added, str) else list(added)
     # RR22-35: neutrality and per-chunk balance read MASKED chunks —
@@ -134,6 +141,16 @@ def find_closing_brace(
     if open_idx < 0 or open_idx >= len(text) or text[open_idx] != "{":
         return None
     masked = _mask_strings_and_comments(text, language)
+    # RR27-02: the opener must be a CODE brace. Validating against the
+    # RAW text let a comment/string '{' (masked to a space) start the
+    # walk at depth 0 — the scan then matched the closing brace of an
+    # UNRELATED downstream function and handed the caller a corrupt
+    # insertion boundary (probe: a '// { comment' header returned the
+    # closer of the next fn). find_container_close_line already
+    # guarantees this for its own opener (RR15-15-19); this door now
+    # enforces it for direct callers too.
+    if masked[open_idx] != "{":
+        return None
     depth = 0
     for i in range(open_idx, len(masked)):
         ch = masked[i]
@@ -156,6 +173,14 @@ def find_container_close_line(
     across subsequent lines to find the matching ``}``. Returns the line index,
     or None when the block is unbalanced.
     """
+    # RR27-02: a header index outside the line list is a caller
+    # error — the old code IndexError'd past the end and silently
+    # searched from line 0 on negatives (range(negative) is empty).
+    # None is this function's not-found answer (both in-tree callers
+    # derive the index from bounded searches; this is the public door).
+    if not isinstance(header_line_idx, int) \
+            or header_line_idx < 0 or header_line_idx >= len(lines):
+        return None
     full_text = "\n".join(lines)
     # Find the first { at or after the header line's start.
     char_offset = sum(len(lines[j]) + 1 for j in range(header_line_idx))

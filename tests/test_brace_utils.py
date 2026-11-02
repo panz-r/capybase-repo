@@ -85,3 +85,45 @@ def test_rr22_35_string_braces_do_not_force_the_languageless_fallback():
     # whole file (the chunk-balance law)
     assert edit_preserves_balance(
         ["if a {"], [""], "}", None) is False
+
+
+def test_rr27_02_masked_openers_refuse_and_boundary_doors_guard():
+    """RR27-02 (fails pre-fix on all three legs): (A) find_closing_brace
+    validated the opener against the RAW text — a comment/string '{'
+    (masked to a space) started the walk at depth 0 and the scan
+    matched the closing brace of an UNRELATED downstream function
+    (probe pre-fix: '// { comment' header returned the next fn's
+    closer), handing callers a corrupt insertion boundary. The opener
+    must be a CODE brace. (B) find_container_close_line IndexError'd
+    on a header index past the line list and silently searched from
+    line 0 on negatives; both read None now (the not-found answer).
+    (C) edit_preserves_balance crashed on a None side; None reads as
+    no chunks."""
+    from capybase.brace_utils import (
+        edit_preserves_balance, find_closing_brace,
+        find_container_close_line,
+    )
+
+    code = "// { comment\nfn test() { return 1; }"
+    # Leg A: the comment brace refuses (pre-fix: 35, the fn's closer)
+    assert find_closing_brace(code, 3, language="rust") is None
+    # the genuine code brace still finds its own closer (control)
+    assert code[23] == "{"
+    assert find_closing_brace(code, 23, language="rust") == 35
+    # a string-literal brace refuses too
+    s_code = 'let s = "{";\nfn t() { }'
+    assert find_closing_brace(s_code, 9, language="rust") is None
+
+    # Leg B: out-of-range and negative header indices read None
+    # (pre-fix: IndexError / silent line-0 search)
+    assert find_container_close_line(["fn foo() {", "}"], 5) is None
+    assert find_container_close_line(["fn foo() {", "}"], -1) is None
+    # a valid header still resolves (control)
+    assert find_container_close_line(
+        ["struct S {", "a: u16,", "}"], 0) == 2
+
+    # Leg C: None sides read as no chunks (pre-fix: TypeError)
+    assert edit_preserves_balance(None, "code", "fn foo() {}") is True
+    assert edit_preserves_balance("x", None, "fn foo() { x }") is True
+    # the real gate still catches an unbalanced edit (control)
+    assert edit_preserves_balance("if a {", "x", "if a { x") is False
