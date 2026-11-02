@@ -162,9 +162,16 @@ def scan_resurrections(
             # check whether the deletion was stable on this branch.
             blob_seq = None
             if history_depth > 0 and candidates:
-                blob_seq = git.blob_sequence(
-                    base_oid, side_oid, path, max_depth=history_depth,
-                )
+                # RR25-20: never raise — the docstring's own
+                # contract; a GitError from the history walk used
+                # to abort the caller's rebase
+                try:
+                    blob_seq = git.blob_sequence(
+                        base_oid, side_oid, path,
+                        max_depth=history_depth,
+                    )
+                except Exception:  # noqa: BLE001 - advisory
+                    blob_seq = None
             stable_blocks: list[ResurrectedBlock] = []
             for blk in candidates:
                 block_lines = blk.text.splitlines()
@@ -241,11 +248,22 @@ def scan_resurrections(
                     "}", "{", "pass", "return", "return None",
                     "break", "continue", "else:", "endif", "end",
                     ");", "]", "import os", "return 0",
+                    # RR25-20: the ambient boolean/null returns —
+                    # upstream_check's _AMBIENT_SINGLE_LINES class;
+                    # 'return False' is 12 chars and pickaxed every
+                    # unrelated commit that touched a boolean
+                    "return false", "return true", "return null",
+                    "return False", "return True", "return -1",
+                    "return 1", "return 0;", "import sys",
                 })
+                _COMMENT_PREFIXES = ("#", "//", "/*", "*",
+                                     "<!--", "--")
                 needle = ""
                 for blk in stable_blocks:
                     for ln in blk.text.splitlines():
                         candidate = ln.strip()
+                        if candidate.startswith(_COMMENT_PREFIXES):
+                            continue
                         if (len(candidate) >= 8
                                 and candidate not in _TRIVIAL_TOKENS):
                             needle = candidate
@@ -264,6 +282,23 @@ def scan_resurrections(
                 existing = _finding_by_path.get(path)
                 if existing is not None:
                     existing.blocks.extend(stable_blocks)
+                    # RR25-20: the merge must keep BOTH invariants —
+                    # largest-first (the docstring's law; extend left
+                    # the blocks in side-append order) and a
+                    # populated attribution (an EMPTY first-side
+                    # subject was retained while the second side's
+                    # was silently discarded; distinct non-empty
+                    # subjects now both ride, joined)
+                    existing.blocks.sort(
+                        key=lambda b: b.block_line_count,
+                        reverse=True)
+                    if subject:
+                        if not existing.deleting_commit:
+                            existing.deleting_commit = subject
+                        elif subject not in existing.deleting_commit:
+                            existing.deleting_commit = (
+                                existing.deleting_commit
+                                + "; " + subject)
                 else:
                     f = ResurrectionFinding(
                         path=path, deleting_commit=subject,
@@ -323,12 +358,18 @@ def _changed_paths(git: "GitBackend", base_oid: str, onto_oid: str) -> list[str]
     filtered out upstream (``base_blob is None`` skip), since they can't be a
     resurrection of base content. Returns ``[]`` on any error.
     """
-    return git.files_changed_between(base_oid, onto_oid)
+    try:
+        return git.files_changed_between(base_oid, onto_oid)
+    except Exception:  # noqa: BLE001 - RR25-20: never raise
+        return []
 
 
 def _blob_text(git: "GitBackend", rev: str, path: str) -> str | None:
     """Decoded content of ``path`` at ``rev``, or None if absent."""
-    raw = git.blob_at(rev, path)
+    try:
+        raw = git.blob_at(rev, path)
+    except Exception:  # noqa: BLE001 - RR25-20: never raise
+        return None
     if raw is None:
         return None
     return raw.decode("utf-8", errors="replace")

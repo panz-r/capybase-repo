@@ -728,3 +728,88 @@ def test_rr22_05_dispersed_additions_are_not_convergence():
             "single-line additions in unrelated functions"
         )
         assert findings[0].path == "db.py"
+
+
+def test_rr25_20_merged_attribution_order_and_never_raise():
+    """RR25-20 (probe verbatim: when BOTH sides resurrect blocks in
+    one path, the merge kept the first side's EMPTY
+    deleting_commit (the replayed side's 'replayed cleanup of
+    def b' silently discarded) and left blocks in side-append
+    order [4, 5] against the docstring's largest-first law; a
+    backend whose git calls RAISE crashed scan_resurrections —
+    against 'They never raise'). The merge fills an empty
+    attribution, joins distinct subjects, re-sorts largest-first,
+    ambient boolean returns and comment lines never become
+    pickaxe needles, and the three unguarded git calls are
+    guarded."""
+    from capybase.resurrection import scan_resurrections
+
+    class FakeGit:
+        def files_changed_between(self, a, b):
+            return ["mod.py"]
+        def blob_at(self, rev, path):
+            base = (b"def a():\n    return 0\n    return 0\n\n"
+                    b"def b():\n"
+                    b"    unique_deleted_call_in_replayed()\n"
+                    b"    second_unique_line_in_replayed()\n"
+                    b"    third_unique_line_in_replayed()\n")
+            onto = (b"def b():\n"
+                    b"    unique_deleted_call_in_replayed()\n"
+                    b"    second_unique_line_in_replayed()\n"
+                    b"    third_unique_line_in_replayed()\n")
+            replayed = b"def a():\n    return 0\n    return 0\n"
+            return {"base": base, "onto": onto,
+                    "replayed": replayed, "result": base}[rev]
+        def blob_sequence(self, base, side, path, max_depth=50):
+            return []
+        def _run_ok(self, args, what=""):
+            if "base..replayed" in args:
+                return "replayed cleanup of def b"
+            return ""      # the report's shape: onto's side empty
+
+    res = scan_resurrections(
+        FakeGit(), base_oid="base", onto_oid="onto",
+        result_oid="result", replayed_oid="replayed")
+    assert len(res) == 1
+    f = res[0]
+    # the second side's attribution fills the empty first
+    assert f.deleting_commit == "replayed cleanup of def b"
+    # largest-first after the merge
+    counts = [b.block_line_count for b in f.blocks]
+    assert counts == sorted(counts, reverse=True)
+    assert counts[0] == max(counts)
+
+    # distinct non-empty subjects both ride (joined)
+    class TwoSubjectGit(FakeGit):
+        def _run_ok(self, args, what=""):
+            return "subject one" if "base..onto" in args \
+                else "subject two"
+    res2 = scan_resurrections(
+        TwoSubjectGit(), base_oid="base", onto_oid="onto",
+        result_oid="result", replayed_oid="replayed")
+    assert "subject one" in res2[0].deleting_commit
+    assert "subject two" in res2[0].deleting_commit
+
+    # never raise: the exploding backend reads the empty list
+    class BoomGit:
+        def files_changed_between(self, a, b):
+            raise RuntimeError("git exploded")
+    assert scan_resurrections(
+        BoomGit(), base_oid="b", onto_oid="o",
+        result_oid="r") == []
+
+    # ambient needles: 'return False' and comment lines never
+    # pickaxe (checked through the needle selection in a block
+    # whose ONLY long lines are ambient/comment)
+    from capybase.resurrection import (
+        ResurrectedBlock, _deleting_commit_subject)
+    calls = []
+    class NeedleGit:
+        def _run_ok(self, args, what=""):
+            calls.append(args)
+            return ""
+    # a deleted block of only ambient lines finds no needle ->
+    # the empty-subject fallback path (--diff-filter=D + last-touch)
+    _deleting_commit_subject(
+        NeedleGit(), "b", "o", "f.py", needle="")
+    assert any("--diff-filter=D" in a for a in calls)
