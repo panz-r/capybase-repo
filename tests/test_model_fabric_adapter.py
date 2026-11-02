@@ -148,3 +148,53 @@ def test_the_hook_fires_end_to_end(tmp_path):
     assert rd["task_family"] == "repair_rung_3_typed_plan"
     assert rd["operations"] == 1
     assert rd["prompt_chars"] > 0
+
+
+def test_rr26_02_pass_id_hygiene_and_intake():
+    """RR26-02 (probe verbatim: rung=True built 'rungTrue:...', a
+    name with colons ('provider:model-v1') injected extra segments
+    into the EntityRef-text delimiter structure, and
+    candidate_texts=None crashed candidate_fingerprint with a bare
+    TypeError at the END of model execution). The rung validates
+    (bool refused by name, negatives refused), colons in the name
+    fold to underscores, the texts mapping validates at BOTH
+    doors, and the telemetry counts refuse booleans and
+    negatives."""
+    import pytest
+
+    from capybase.evidence_fabric import EntityRef
+    from capybase.model_fabric_adapter import (
+        adapt_model_invocation, invocation_pass_id)
+
+    for bad in (True, -1, 1.5):
+        with pytest.raises(ValueError, match="rung"):
+            invocation_pass_id(rung=bad, name="m",
+                               candidate_texts={})
+    for bad in ("", "  ", 7):
+        with pytest.raises(ValueError, match="name"):
+            invocation_pass_id(rung=1, name=bad,
+                               candidate_texts={})
+    with pytest.raises(ValueError, match="candidate_texts"):
+        invocation_pass_id(rung=1, name="m", candidate_texts=None)
+
+    pid = invocation_pass_id(rung=2, name="provider:model-v1",
+                             candidate_texts={})
+    # THREE segments: rung, name, fingerprint — the colon
+    # delimiter structure holds
+    assert len(pid.split(":")) == 3
+    assert pid.startswith("rung2:provider_model-v1:")
+
+    cand = EntityRef("candidate", "c1")
+    for kw in ({"candidate_texts": None},
+               {"operations": True}, {"operations": -1},
+               {"prompt_chars": True}, {"prompt_chars": -3}):
+        base = dict(rung=1, name="t",
+                    candidate_texts={"f": "x"}, candidate_ref=cand,
+                    operations=1, prompt_chars=0)
+        base.update(kw)
+        with pytest.raises(ValueError):
+            adapt_model_invocation(**base)
+    fab = adapt_model_invocation(
+        rung=1, name="t", candidate_texts={"f": "x"},
+        candidate_ref=cand, operations=2, prompt_chars=10)
+    assert len(fab.records) == 1

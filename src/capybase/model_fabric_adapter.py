@@ -44,9 +44,28 @@ from capybase.fingerprints import candidate_fingerprint
 
 def invocation_pass_id(*, rung: int, name: str,
                        candidate_texts: dict) -> str:
-    """The pass identity: (rung, name, candidate content)."""
-    return (f"rung{rung}:{name}:"
-            f"{candidate_fingerprint(candidate_texts)[:12]}")
+    """The pass identity: (rung, name, candidate content).
+
+    RR26-02: the id rides EntityRef.text, where ':' is the KIND
+    delimiter — a name carrying colons ("provider:model-v1", a
+    "qwen:32b" config) injected extra segments into every
+    downstream split; the rung validates (bool is an int subclass
+    — True read as 'rungTrue') and the name's colons fold to
+    underscores."""
+    if (not isinstance(rung, int) or isinstance(rung, bool)
+            or rung < 0):
+        raise ValueError(
+            f"rung must be a non-negative int, got {rung!r}")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(
+            f"name must be a non-empty string, got {name!r}")
+    if not isinstance(candidate_texts, dict):
+        raise ValueError(
+            "candidate_texts must be a dict, got "
+            f"{type(candidate_texts).__name__}")
+    clean_name = name.strip().replace(":", "_")
+    fp = candidate_fingerprint(candidate_texts)[:12]
+    return f"rung{rung}:{clean_name}:{fp}"
 
 
 def adapt_model_invocation(*, rung: int, name: str,
@@ -62,6 +81,24 @@ def adapt_model_invocation(*, rung: int, name: str,
     cand = EntityRef.coerce(candidate_ref)
     if cand is None:
         raise ValueError("candidate_ref must be a parseable ref")
+    # RR26-02: the telemetry counts validate — a None mapping
+    # crashed candidate_fingerprint with a bare TypeError at the
+    # END of model execution (discarding the run's work), and
+    # boolean/negative counts polluted the fabric record
+    if not isinstance(candidate_texts, dict):
+        raise ValueError(
+            "candidate_texts must be a dict, got "
+            f"{type(candidate_texts).__name__}")
+    if (not isinstance(operations, int)
+            or isinstance(operations, bool) or operations < 0):
+        raise ValueError(
+            f"operations must be a non-negative int, got "
+            f"{operations!r}")
+    if (not isinstance(prompt_chars, int)
+            or isinstance(prompt_chars, bool) or prompt_chars < 0):
+        raise ValueError(
+            f"prompt_chars must be a non-negative int, got "
+            f"{prompt_chars!r}")
     fp = candidate_fingerprint(candidate_texts)
     pass_id = invocation_pass_id(rung=rung, name=name,
                                  candidate_texts=candidate_texts)
