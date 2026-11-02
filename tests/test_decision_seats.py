@@ -962,3 +962,36 @@ def test_rr20_52_digest_cuts_on_line_boundaries():
     assert tail == lines[-1]
     # short text verbatim
     assert _digest("short text\n", limit=100) == "short text\n"
+
+
+def test_rr23_28_non_finite_probabilities_fail_closed_at_the_guard():
+    """RR23-28 (fails pre-fix): every NaN comparison is False — a
+    non-finite probability made BOTH abstention checks silently
+    pass and boundary_margin_ok CERTIFIED the distribution (probe
+    pre-fix: {'A': 0.9, 'B': nan} with chosen B returned True, the
+    exact trailing-candidate bypass RR-N-63's guard exists to
+    prevent; an inf dict certified the same way). The parser now
+    refuses non-finite wire values (RR23-27), but the guard takes
+    dicts from any constructor — defense-in-depth, fail closed. A
+    CORRUPT measurement is not the UNMEASURED state (None/absent
+    still passes through): it abstains."""
+    import math
+    # the victim: NaN neutralizes every comparison in the guard
+    assert boundary_margin_ok(
+        {"A": 0.9, "B": float("nan")}, chosen_key="B") is False
+    assert boundary_margin_ok(
+        {"A": 0.9, "B": float("nan")}) is False       # pre-fix: True
+    assert boundary_margin_ok(
+        {"A": float("inf"), "B": 0.1}) is False       # pre-fix: True
+    assert boundary_margin_ok(
+        {"A": 0.9, "B": float("-inf")}) is False
+    # controls: the None-contract and existing laws unchanged
+    assert boundary_margin_ok(None) is True            # unmeasured
+    assert boundary_margin_ok({"A": 0.4}) is True      # single entry
+    assert boundary_margin_ok({"A": 0.9, "B": 0.1},
+                              chosen_key="A") is True  # clean leader
+    assert boundary_margin_ok({"A": 0.5, "B": 0.45}) is False  # thin
+    assert boundary_margin_ok(
+        {"A": 0.65, "B": 0.25}, chosen_key="B") is False  # trailing
+    # all-finite sanity (math.isfinite over every entry)
+    assert all(math.isfinite(v) for v in {"A": 0.9, "B": 0.1}.values())

@@ -20,6 +20,7 @@ conditions and journals.
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -339,6 +340,17 @@ def boundary_margin_ok(
     unmeasured confidence cannot."""
     if not probabilities:
         return True
+    # RR23-27's twin at the guard (fail closed, defense-in-depth —
+    # the parser now refuses non-finite wire values, but the guard
+    # takes dicts from any constructor): every NaN comparison is
+    # False, so a non-finite probability made BOTH abstention checks
+    # silently pass and the guard CERTIFIED the distribution
+    # (probe pre-fix: {'A': 0.9, 'B': nan} returned True — the
+    # exact bypass the margin exists to prevent). A corrupt
+    # measurement is not the UNMEASURED state (None/absent): it
+    # abstains — confidence may only ever abstain, never authorize.
+    if not all(math.isfinite(v) for v in probabilities.values()):
+        return False
     vals = sorted(probabilities.values(), reverse=True)
     if len(vals) < 2:
         return True
