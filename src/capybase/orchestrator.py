@@ -15616,7 +15616,15 @@ class Orchestrator:
             if lang is None or not structural.is_available(lang):
                 continue
             text = blob.decode("utf-8", errors="replace")
-            ents = structural.enumerate_entities(text, lang)
+            # RR24-56: recursive, matching edge CONSTRUCTION (the
+            # dependency graph is built over methods nested in
+            # classes — build_commit_symbols' own docstring names
+            # bug C) — the default depth saw only top-level
+            # entities and every cross-commit METHOD edge read as
+            # a missing_definition break; the evolution audit's
+            # tree (RR-F-42's law) already recursed.
+            ents = structural.enumerate_entities(text, lang,
+                                                 recursive=True)
             if ents is not None:
                 final_tree[path] = ents
                 final_tree_text[path] = text

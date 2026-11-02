@@ -724,3 +724,95 @@ def test_rr19_44_same_name_relocation_is_not_a_stale_reference():
         "util.py": "def foo():\n    return 1\n",
     }
     assert audit_cross_commit_dependencies(edges, final, final_tree_text=tree) == []
+
+
+def test_rr24_56_final_tree_must_see_nested_methods():
+    """RR24-56 (fails pre-fix at the orchestrator's enumeration
+    depth): the dependency graph is built RECURSIVELY (methods
+    nested in classes enter defines — build_commit_symbols'
+    docstring names bug C), but the orchestrator's final-tree
+    audit enumerated at DEFAULT depth — only top-level entities —
+    so every cross-commit METHOD edge read as a
+    missing_definition break and cross_commit_policy='stop'
+    aborted rebases on valid code. The depths must agree."""
+    from capybase.adapters import structural
+    from capybase.cross_commit import (
+        audit_cross_commit_dependencies, build_commit_symbols,
+        build_dependency_graph)
+
+    code_a = "class Service:\n    def process(self):\n        return 1\n"
+    code_b = "def run():\n    return process()\n"
+    edges = build_dependency_graph(
+        {"c1": build_commit_symbols({"service.py": code_a}),
+         "c2": build_commit_symbols({"caller.py": code_b})},
+        ["c1", "c2"])
+    assert [(e.symbol, e.definer, e.user) for e in edges] == \
+        [("process", "c1", "c2")]
+
+    texts = {"service.py": code_a, "caller.py": code_b}
+    # the pre-fix depth: top-level only — the method break fires
+    shallow = {p: structural.enumerate_entities(t, "python")
+               for p, t in texts.items()}
+    breaks = audit_cross_commit_dependencies(edges, shallow, texts)
+    assert [b.break_type for b in breaks] == ["missing_definition"]
+
+    # the fixed depth (the orchestrator's recursive=True): clean
+    deep = {p: structural.enumerate_entities(t, "python",
+                                             recursive=True)
+            for p, t in texts.items()}
+    assert audit_cross_commit_dependencies(edges, deep, texts) == []
+
+
+def test_rr24_56_orchestrator_final_tree_enumerates_recursively(
+        repo, tmp_path):
+    """RR24-56 (fails pre-fix): the orchestrator's final-tree
+    enumeration used DEFAULT depth while edge construction
+    recursed — a clean rebase where commit A defines a class
+    method and commit B calls it journaled a FALSE
+    cross_commit_dependency_break (missing_definition on the
+    method), and cross_commit_policy='stop' would have aborted.
+    End-to-end through orch.run(): no break event post-fix."""
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    from tests.multistep_builder import CommitEdit, build_multistep_rebase
+
+    service_cls = ("class Service:\n    def process(self):\n"
+                   "        return 1\n")
+    build_multistep_rebase(
+        repo,
+        base_files={"other.py": "v = 0\n"},
+        feat_commits=[
+            # the definer commit: the class lands clean (main never
+            # touches service.py)
+            CommitEdit("feat: service class",
+                       {"service.py": service_cls}),
+            CommitEdit("feat: caller", {"caller.py":
+                "def run():\n    return process()\n"}),
+            # the conflict that makes the session conflict-driven
+            # (the guardian runs on completion) — in a file the
+            # dependency edges never touch
+            CommitEdit("feat: bump", {"other.py": "v = 2\n"}),
+        ],
+        main_commits=[CommitEdit("main: edit", {"other.py": "v = 1\n"})],
+        stop_early=True,
+    )
+    from tests.test_rust_cross_file import PathAwareClient
+    from capybase.resolution_engine import ResolutionEngine
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    engine = ResolutionEngine(
+        cfg.model,
+        client=PathAwareClient({"other.py": "v = 1\n"}))
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
+                        out=lambda *_a, **_k: None)
+    orch.run()
+    # the class genuinely survived the rebase
+    assert (repo / "service.py").read_text() == service_cls
+    # the method is IN the final tree — a missing_definition break
+    # could only come from the enumeration depth lying
+    breaks = [e for e in orch.journal.read_events()
+              if e.event_type == "cross_commit_dependency_break"]
+    assert breaks == [], [b.payload for b in breaks]
