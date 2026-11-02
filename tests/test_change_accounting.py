@@ -857,3 +857,65 @@ def test_rr22_03_followup_traits_anchor_on_their_name():
     assert _anchor_of("pub(crate) fn render() {}") == "render"
     assert _anchor_of("pub(crate) struct Buffer {") == "Buffer"
     assert _anchor_of("pub") == ""
+
+
+def test_rr27_04_rename_exclusivity_honors_containers_and_tokens_anchor():
+    """RR27-04 (fails pre-fix on both legs): (A) the rename-type
+    exclusivity loop scanned EVERY candidate line for a matching
+    structural suffix — the anchor-based site above it applies the
+    SIBLING law (_same_container_as_any, RR14-05), but the rename leg
+    did not: an identical helper call in a SIBLING function (fn
+    first's let a = execute(&conn) vs the branch's let b for fn
+    second) matched the suffix with a different anchor, read as a
+    rename CHOICE, and the dropped line was silently abandoned as
+    exclusive (probe pre-fix: exclusive=True). The changed line must
+    share the enclosing container with the matching candidate line —
+    a same-container rename stays exclusive (the pinned law's shape).
+    (B) _value_substring_preserved's docstring says items are
+    filtered against base lines "AT THE SAME ANCHOR" — the code
+    joined the WHOLE FILE base (a comment's 'developer' stripped a
+    'dev' item; the union read unpreserved) and matched the candidate
+    with a BARE substring ('auth' rode inside 'author' and certified
+    an item the candidate never had). The base filter is anchor-
+    scoped and the candidate match is QUOTE-ANCHORED whole-token."""
+    from capybase.change_accounting import (
+        _value_substring_preserved, derive_missing_obligations,
+    )
+
+    # Leg A: the sibling helper call is NOT a rename choice (pre-fix:
+    # exclusive=True, the obligation silently excluded from feedback)
+    base = "fn first() {\n    let a = execute(&conn);\n}\n" \
+           "fn second() {}\n"
+    rep = "fn first() {\n    let a = execute(&conn);\n}\n" \
+          "fn second() {\n    let b = execute(&conn);\n}\n"
+    obls = derive_missing_obligations(base, base, rep, base)
+    by_line = {o.line.strip(): o.exclusive for o in obls}
+    assert by_line.get("let b = execute(&conn);") is False
+
+    # the same-container rename STAYS exclusive (the pinned shape:
+    # different anchors, same suffix, one scope)
+    base2 = "impl F {\n    fn m(&self) {\n" \
+            "        let a = Self { stream };\n    }\n}\n"
+    rep2 = "impl F {\n    fn m(&self) {\n" \
+           "        let a = Sse { stream };\n    }\n}\n"
+    obls2 = derive_missing_obligations(base2, base2, rep2, base2)
+    same_scope = {o.line.strip(): o.exclusive for o in obls2}
+    assert same_scope.get("let a = Sse { stream };") is True
+
+    # Leg B: the whole-file base bleed and the bare substring
+    base_lines = ["# developer notes", "CONFIG = []"]
+    # pre-fix FN: 'dev' stripped by the comment's 'developer' -> False
+    assert _value_substring_preserved(
+        'CONFIG = ["dev"]', 'CONFIG = ["dev"]', base_lines) is True
+    # pre-fix FP: 'auth' matched inside 'author' -> True
+    assert _value_substring_preserved(
+        'CONFIG = ["auth"]', 'CONFIG = ["author"]',
+        ["CONFIG = []"]) is False
+    # controls: a real union still verifies; a dropped item still not
+    assert _value_substring_preserved(
+        'X = ["dev"]', 'X = ["core", "dev"]', ['X = ["core"]']) is True
+    assert _value_substring_preserved(
+        'X = ["dev"]', 'X = ["core"]', ['X = ["core"]']) is False
+    # single-quote style matches too
+    assert _value_substring_preserved(
+        "X = ['dev']", "X = ['core', 'dev']", ["X = ['core']"]) is True

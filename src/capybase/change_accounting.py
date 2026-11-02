@@ -639,10 +639,31 @@ def derive_missing_obligations(
                     if (suffix and len(suffix) >= 6
                             and any(c in suffix for c in "{(")
                             and not suffix.startswith(":")):
-                        for res_line in res.splitlines():
+                        # RR27-04: the SIBLING law rides the rename
+                        # leg too — the anchor-based exclusive site
+                        # above requires _same_container_as_any, but
+                        # this loop scanned EVERY candidate line: an
+                        # identical helper call in a SIBLING function
+                        # (let a = execute(&conn) in fn first vs the
+                        # branch's let b = execute(&conn) for fn
+                        # second) matched the suffix with a different
+                        # anchor and read as a rename CHOICE — the
+                        # dropped line silently abandoned as exclusive.
+                        # The changed line must share the enclosing
+                        # container with the matching candidate line.
+                        try:
+                            _sidx = other_lines.index(changed)
+                        except ValueError:  # not a side line: no law
+                            _sidx = None
+                        for _ri, res_line in enumerate(res_lines):
                             if (_structural_suffix(res_line) == suffix
                                     and _norm(res_line) != norm
-                                    and _anchor_of(res_line) != anchor):
+                                    and _anchor_of(res_line) != anchor
+                                    and (_sidx is None
+                                         or _enclosing_container(
+                                             res_lines, _ri)
+                                         == _enclosing_container(
+                                             other_lines, _sidx))):
                                 exclusive = True
                                 break
                 obligations.append(BranchObligation(
@@ -681,12 +702,24 @@ def _value_substring_preserved(side_line: str, cand_norm: str, base_lines: list[
     if not side_items:
         return False  # no distinctive items to check
     # Which items are NOT in the base? (Those are the side's additions.)
-    base_text = " ".join(base_lines)
+    # RR27-04: the docstring's own words — "not in any base line AT
+    # THE SAME ANCHOR" — the old whole-file join stripped any item
+    # that appeared ANYWHERE in the base (a comment's "developer"
+    # killed a "dev" list item; the union then read unpreserved).
+    side_anchor = _anchor_of(side_line)
+    base_text = " ".join(
+        b for b in base_lines if _anchor_of(b) == side_anchor)
     distinctive = {item for item in side_items if item not in base_text}
     if not distinctive:
         return False  # nothing distinctive — can't tell
-    # Are ALL distinctive items in the candidate line?
-    return all(item in cand_norm for item in distinctive)
+    # Are ALL distinctive items in the candidate line? RR27-04:
+    # QUOTE-ANCHORED whole-token match — items are extracted as
+    # quoted strings, so the candidate must carry the item AS a
+    # quoted token; the old bare substring let "auth" ride inside
+    # "author" and certified an item the candidate never had.
+    return all(f'"{item}"' in cand_norm
+               or f"'{item}'" in cand_norm
+               for item in distinctive)
 
 
 def _derive_missing_for_genuine_merge(
