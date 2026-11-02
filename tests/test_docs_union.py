@@ -313,3 +313,26 @@ def test_rr23_30_a_title_anchor_binds_its_own_underline():
     res2 = propose_docs_union("CHANGELOG.rst", base2, cur2, rep2)
     assert res2.text is not None, res2.reason
     assert res2.text.find("* c") < res2.text.find("end")
+
+
+def test_rr24_26_entry_counts_count_entries():
+    """RR24-26 (fails pre-fix): replayed_entries was len(block) —
+    the spliced block's PHYSICAL line count, headings/underlines/
+    blank separators included — while current_entries counts added
+    non-base ENTRY lines (len(cur_adds)): the journal logged 4
+    replayed entries for 2 real bullets (probe pre-fix verbatim),
+    skewing the audit telemetry's per-branch proportions. Both
+    metrics now count entry lines (the entry_norms the block
+    placement itself keys on)."""
+    base = "# Changelog\n\n## 1.0.0\n- Initial release\n"
+    current = ("# Changelog\n\n## 1.1.0\n- Fix bug A\n\n"
+               "## 1.0.0\n- Initial release\n")
+    replayed = ("# Changelog\n\n## 1.1.0\n- Add feat B\n\n"
+                "- Add feat C\n\n## 1.0.0\n- Initial release\n")
+    res = propose_docs_union("CHANGELOG.md", base, current, replayed)
+    assert res.text is not None
+    assert res.current_entries == 2
+    assert res.replayed_entries == 2     # pre-fix: 4
+    # the merged text itself rides unchanged (both bullets present)
+    assert "- Add feat B" in res.text and "- Add feat C" in res.text
+    assert "- Fix bug A" in res.text

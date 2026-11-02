@@ -216,6 +216,12 @@ def propose_docs_union(
             and _ENTRY_LINE.match(rep_lines[i])]
         if not entry_norms:
             continue            # structural-only run — nothing to place
+        # RR24-26: replayed_entries counts ENTRY lines, matching the
+        # current_entries metric's own definition (len(cur_adds) —
+        # added non-base entry lines) — the old len(block) swelled
+        # the journal with headings, underlines, and blank
+        # separators (probe pre-fix: 2 real entries reported as 4).
+        actual_entries = len(entry_norms)
         if all(n in out_norm for n in entry_norms):
             skipped_dup += 1
             continue            # every entry already present
@@ -392,7 +398,7 @@ def propose_docs_union(
             # No anchor in the output (a brand-new section): append.
             out.extend(block)
             out_norm.extend(_norm(l) for l in block)
-        inserted += len(block)
+        inserted += actual_entries
 
     return DocsUnionResult(
         "\n".join(out) + ("\n" if current.endswith("\n") else ""),
