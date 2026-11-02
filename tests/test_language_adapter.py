@@ -824,3 +824,41 @@ def test_rr22_25_ruby_has_a_family_b_adapter():
     assert "ruby" in registry().supported
     # control: a genuinely unknown language still gets the NullAdapter
     assert type(adapter_for("cobol")).__name__ == "NullAdapter"
+
+
+def test_rr26_25_lookup_normalizes_case_space_and_the_py_alias():
+    """RR26-25 (fails pre-fix): the registry's lookup was raw —
+    "Python"/"RUST"/"C++"/" rust " missed the lowercase registrations
+    and silently degraded to NullAdapter ('#' comments, no braces, NO
+    definition patterns) for rust/cpp units, and python carried no
+    "py" alias while every other multi-letter language had its short
+    form (rs/golang/ts/c++/cs). The lookup normalizes (strip + lower)
+    before both maps, registrations key canonically, and the extension
+    map's keys fold case (both live callers lowercase their inputs —
+    the map is its own authority now)."""
+    from capybase.adapters.language import (
+        EXTENSION_TO_LANGUAGE, RustAdapter, adapter_for,
+    )
+
+    # case/space/alias normalization lands the REAL adapters
+    assert isinstance(adapter_for("Python").definition_patterns(), tuple)
+    assert adapter_for("Python").definition_patterns() != ()
+    assert isinstance(adapter_for("py"), type(adapter_for("python")))
+    rust = adapter_for("RUST")
+    assert isinstance(rust, RustAdapter)
+    assert rust.comment_prefix == "//" and rust.container_has_braces
+    assert adapter_for(" rust ").comment_prefix == "//"
+    assert adapter_for("C++").comment_prefix == "//"
+    assert adapter_for("c++").container_has_braces is True
+    # unknown/None still degrade to Null (the fallback contract)
+    from capybase.adapters.language import NullAdapter
+    assert isinstance(adapter_for("klingon"), NullAdapter)
+    assert isinstance(adapter_for(None), NullAdapter)
+    # the extension map's keys are canonical lowercase
+    assert ".PY" not in EXTENSION_TO_LANGUAGE
+    assert EXTENSION_TO_LANGUAGE[".py"] == "python"
+    assert all(k == k.strip().lower() for k in EXTENSION_TO_LANGUAGE)
+    # the registry's registered names are canonical
+    from capybase.adapters.language import registry
+    assert all(n == n.strip().lower()
+               for n in registry()._adapters)

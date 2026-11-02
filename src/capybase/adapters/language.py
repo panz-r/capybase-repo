@@ -66,7 +66,10 @@ class LanguageSpec:
 
 _LANGUAGE_CATALOG: tuple[LanguageSpec, ...] = (
     # Family B (indentation-delimited, ``#`` comments)
-    LanguageSpec("python", "B", frozenset(), frozenset({".py"})),
+    # RR26-25: "py" is python's standard short form — every other
+    # multi-letter language carries one (rs/golang/ts/c++/cs); its
+    # absence sent adapter_for("py") to the NullAdapter.
+    LanguageSpec("python", "B", frozenset({"py"}), frozenset({".py"})),
     LanguageSpec("ruby", "B", frozenset(), frozenset({".rb"})),
     # Family A (brace-delimited, ``//`` comments)
     LanguageSpec("rust", "A", frozenset({"rs"}), frozenset({".rs"})),
@@ -142,12 +145,17 @@ class _DerivedViews:
                         family_a.add(alias)
             # Extensions.
             for e in spec.extensions:
-                if e in seen_exts:
+                # RR26-25: the key folds case — the map is its own
+                # authority (the two live callers lowercase their
+                # inputs, but a map that answers ".PY" with None
+                # invites the next caller to trust it raw)
+                norm_e = e.strip().lower()
+                if norm_e in seen_exts:
                     raise ValueError(
                         f"extension {e!r} claimed by two languages in catalog"
                     )
-                seen_exts.add(e)
-                ext[e] = spec.language_id
+                seen_exts.add(norm_e)
+                ext[norm_e] = spec.language_id
         return cls(ext, family_map, frozenset(family_a))
 
 
@@ -433,11 +441,20 @@ class LanguageAdapterRegistry:
         self._null = NullAdapter()
 
     def register(self, adapter: LanguageAdapter) -> None:
-        self._adapters[adapter.name] = adapter
+        # RR26-25: the registry key is canonical (strip+lower) — a
+        # registered name carrying case or padding would be silently
+        # unreachable through the normalized lookup below.
+        self._adapters[str(adapter.name).strip().lower()] = adapter
 
     def _canonicalize(self, language: str) -> str:
-        """Resolve a (possibly aliased) language name to its canonical form."""
-        return self._ALIASES.get(language, language)
+        """Resolve a (possibly aliased) language name to its canonical form.
+
+        RR26-25: the input normalizes (strip + lower) BEFORE both
+        lookups — "Python"/"RUST"/" rust " all missed the lowercase
+        registrations and silently degraded to NullAdapter (# comments
+        and no definition patterns for rust/cpp units)."""
+        norm = str(language).strip().lower()
+        return self._ALIASES.get(norm, norm)
 
     def get(self, language: str | None) -> LanguageAdapter:
         """The adapter for ``language``, or the NullAdapter when unsupported/None."""
