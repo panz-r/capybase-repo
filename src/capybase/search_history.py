@@ -80,9 +80,30 @@ def substantially_unchanged(before: FailureSignature,
 def branch_key(origin: str, alternative_fingerprint: str,
                failure_position: int,
                counterexample_fingerprint: str) -> tuple:
-    """THE VISITED-STATE KEY — never the same branch twice."""
-    return (origin, alternative_fingerprint, failure_position,
-            counterexample_fingerprint)
+    """THE VISITED-STATE KEY — never the same branch twice.
+
+    RR24-08: every component is normalized to a hash-stable
+    primitive — the alternatives seam carries whatever a choice
+    point or attribution record produced, and a structured
+    fingerprint (a dict of tree metadata) crashed seen() with
+    'unhashable type' straight out of the search loop. str() of a
+    dict is deterministic (insertion-ordered repr), so equal-value
+    structures still collide as the SAME visited state; an object
+    with no value-__str__ keeps an address-bearing key — hashable
+    (never a crash), with cross-walk recognition for such shapes
+    registered as a residual (the production callers pass sha
+    strings and string fingerprints)."""
+    orig = origin if isinstance(origin, str) else str(origin)
+    alt = (alternative_fingerprint
+           if isinstance(alternative_fingerprint, str)
+           else str(alternative_fingerprint))
+    ce = (counterexample_fingerprint
+          if isinstance(counterexample_fingerprint, str)
+          else str(counterexample_fingerprint))
+    pos = failure_position
+    if isinstance(pos, bool) or not isinstance(pos, int):
+        pos = int(pos)
+    return (orig, alt, pos, ce)
 
 
 @dataclass

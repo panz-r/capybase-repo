@@ -546,3 +546,37 @@ def test_rr24_05_a_self_recording_runner_never_kills_the_session(
         history=hist2)
     assert r2.outcome == ORIGINAL_ESCALATION
     assert len(hist2.attempts_for(shas["C1"])) == 1
+
+
+def test_rr24_08_structured_fingerprints_hash_stably():
+    """RR24-08 (fails pre-fix): branch_key carried its components
+    RAW — the alternatives seam passes whatever a choice point or
+    attribution record produced, and a structured fingerprint (a
+    dict of tree metadata) crashed seen() with 'unhashable type:
+    dict' straight out of the search loop (probe pre-fix: the
+    TypeError at the first seen()). Every component normalizes to a
+    hash-stable primitive: str() for the string fields (a dict's
+    repr is deterministic, so equal-value structures collide as the
+    SAME visited state — the dedup works), int() for the position
+    (a '3' string coerces; a None position is a broken caller and
+    refuses loudly). Normal string keys are byte-identical to the
+    historical tuple."""
+    from capybase.search_history import (SeriesSearchHistory,
+                                         branch_key)
+
+    hist = SeriesSearchHistory()
+    k = branch_key("sha1", {"tree": "tree1", "depth": 2}, 3, "")
+    assert hist.seen(k) is False          # pre-fix: TypeError
+    hist.record(k, "sha1", "branch_failed")
+    # an equal-VALUE structure is the SAME visited state
+    assert hist.seen(
+        branch_key("sha1", {"tree": "tree1", "depth": 2}, 3, ""))
+    # a different structure is a new key
+    assert not hist.seen(
+        branch_key("sha1", {"tree": "OTHER"}, 3, ""))
+    # position coercion + normal-key byte identity
+    assert branch_key("s", "f", "3", "") == branch_key("s", "f", 3, "")
+    assert branch_key("s", "f", 3, "c") == ("s", "f", 3, "c")
+    # a None position is a broken caller — loud, never a phantom key
+    with __import__("pytest").raises(TypeError):
+        branch_key("s", "f", None, "")
