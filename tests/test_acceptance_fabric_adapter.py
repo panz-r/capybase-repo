@@ -230,3 +230,57 @@ def test_rr19_75_unparseable_candidate_ref_raises_named_valueerror():
         unit_claim_key("u1", "f0a1b2c3")
     with pytest.raises(ValueError, match="parseable ref"):
         unit_claim_key("u1", None)
+
+
+def test_rr24_23_dropped_obligations_stop_the_fabric_too():
+    """RR24-23 (fails pre-fix; the report's PoC CALIBRATED — it
+    mutated the UnitEvidence AFTER adapt_acceptance ran, so its
+    probe never exercised the adapter; driven through the real
+    outcome shape — a validation warning naming an obligation, the
+    formula _unit_evidence actually applies — the pre-fix fabric
+    read B/PROPOSE_FOR_REVIEW where the legacy decider stops at C):
+    the legacy tier-C verdict for obligations_dropped had NO fabric
+    observation, so the claim stayed supported-only and fabric_tier
+    re-derived a tier ABOVE the legacy verdict — a permanent
+    shadow-parity divergence, and a PROPOSE/AUTO verdict on
+    candidates that deleted required downstream symbols if fabric
+    authority were enabled. The dropped-obligation contradiction is
+    observed now (PROOF-class, its own independence group, mirroring
+    the markers-remaining shape); fabric_tier's any-contradiction
+    rule does the rest."""
+    from types import SimpleNamespace as NS
+
+    from capybase.acceptance_fabric_adapter import (adapt_acceptance,
+                                                    fabric_tier)
+
+    class Outcome:
+        accepted = NS(provenance="deterministic/exact",
+                      suspected_validator_error=False)
+        unit_id = "u1"
+        unit = None
+        validation = NS(
+            features={"syntax_outcome": "pass",
+                      "syntax_passed": True,
+                      "markers_remaining": False},
+            warnings=[NS(message="required obligation(s) dropped "
+                                 "on unit(s): u1")],
+        )
+
+    fab, uev = adapt_acceptance([Outcome()], step=1,
+                                candidate_ref="candidate:tree:abc")
+    assert uev[0].obligations_dropped is True   # the formula fired
+    assert fabric_tier(fab, ["u1"], "candidate:tree:abc") == \
+        ("C", "STOP")                # pre-fix: ('B', 'PROPOSE_...')
+
+    # the clean control keeps its tier (no stray contradictions)
+    class Clean(Outcome):
+        validation = NS(
+            features={"syntax_outcome": "pass",
+                      "syntax_passed": True,
+                      "markers_remaining": False},
+            warnings=[])
+
+    fab2, _ = adapt_acceptance([Clean()], step=1,
+                               candidate_ref="candidate:tree:abc")
+    assert fabric_tier(fab2, ["u1"], "candidate:tree:abc") == \
+        ("B", "PROPOSE_FOR_REVIEW")

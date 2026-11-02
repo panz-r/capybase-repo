@@ -163,6 +163,26 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
                 evidence_class=CLASS_PROOF,
                 independence_group=(f"oracle:{step}:{ev.unit_id}:"
                                     f"markers")), claims=[key])
+        # RR24-23: the dropped-obligations failure — the legacy
+        # decider's third tier-C face had NO fabric observation, so
+        # the claim stayed ESTABLISHED and fabric_tier read the
+        # tier ABOVE the legacy verdict (probe pre-fix:
+        # B/PROPOSE_FOR_REVIEW where legacy decides C/STOP) — a
+        # permanent shadow-parity divergence, and an AUTO/PROPOSE
+        # verdict on candidates that deleted required downstream
+        # symbols if fabric authority were enabled.
+        if ev.obligations_dropped:
+            fab.observe(EvidenceRecord(
+                id=f"obligations-dropped:{step}:{ev.unit_id}",
+                producer="acceptance/obligations_dropped",
+                producer_version="s27",
+                subjects=(uref,),
+                assertion=("required obligation(s) dropped on "
+                           "the accepted unit"),
+                polarity=POLARITY_CONTRADICT,
+                evidence_class=CLASS_PROOF,
+                independence_group=(f"obligations:{step}:{ev.unit_id}")),
+                claims=[key])
         # the verifier's self-doubt on an accepted unit: tier C's
         # other face — CONTESTED, exactly what stop-and-review means
         if ev.verifier_disagreement:
