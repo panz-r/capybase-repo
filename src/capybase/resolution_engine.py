@@ -693,7 +693,13 @@ def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0) -> str:
         )
         if diff is None:
             return ""
-        annotation = render_structural_context(diff, conflict_span=unit.marker_span)
+        # RR24-21: enclosing_symbol is the extractor's WORKTREE-
+        # coordinate answer — the coordinate search behind it
+        # compares worktree anchors against base-file spans and
+        # names the WRONG unit whenever anything shifted above.
+        annotation = render_structural_context(
+            diff, conflict_span=unit.marker_span,
+            enclosing_symbol=unit.enclosing_symbol)
         if not annotation:
             return ""
         # Same tentative gate as the multi-hunk path: the "Required: preserve

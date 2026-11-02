@@ -212,6 +212,7 @@ def _render_import_surface(diff: StructuralDiff3Way) -> str:
 def render_structural_context(
     diff: StructuralDiff3Way,
     conflict_span: tuple[int, int] | None = None,
+    enclosing_symbol: str | None = None,
 ) -> str:
     """Render a structural context annotation block for the LLM prompt.
 
@@ -303,8 +304,36 @@ def render_structural_context(
         lines.append(f"Required: preserve these units in the merged output: {', '.join(required)}")
 
     # Span annotation: which unit does the conflict fall inside?
-    if conflict_span is not None:
-        # Find the unit in base whose span contains the conflict anchor.
+    # RR24-21: the COORDINATE search is a fallback, not the primary
+    # path — conflict_span is WORKTREE coordinates while every
+    # unit's span is in its own side's file coordinates (base_units
+    # in the FULL base file, aligned sides in their fragments), so
+    # any shift above the conflict made the anchor name the WRONG
+    # unit (probe pre-fix: a conflict inside authenticate, 6 pad
+    # lines up, annotated process_request — actively misleading
+    # orientation). The extractor's enclosing_symbol is computed IN
+    # the worktree (ground-truth coordinates); when the caller
+    # supplies it, the annotation resolves the KIND by NAME across
+    # the diff's units and never consults the mismatched spans.
+    if enclosing_symbol:
+        kind = None
+        pools = [diff.base_units]
+        pools += [u for a in diff.aligned
+                  for u in (a.left, a.right, a.base) if u is not None]
+        for pool in pools:
+            for u in pool:
+                if u.name == enclosing_symbol:
+                    kind = u.kind
+                    break
+            if kind:
+                break
+        lines.append(
+            f"This conflict is inside: "
+            f"{(kind or 'symbol').upper()} {enclosing_symbol}")
+    elif conflict_span is not None:
+        # The legacy coordinate search — valid only when the sides'
+        # coordinate spaces align with the worktree (no shift above
+        # the conflict); kept for callers without a symbol.
         anchor = conflict_span[0]
         enclosing = None
         for u in diff.base_units:

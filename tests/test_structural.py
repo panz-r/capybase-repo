@@ -566,3 +566,67 @@ def test_rr19_29_convergence_label_is_take_either_side():
     assert len(diff.structural_conflicts) == 0
     kinds = {a.change_kind for a in diff.aligned}
     assert kinds == {_CHANGE_KIND_MODIFIED_LEFT}, kinds
+
+
+def test_rr24_21_the_enclosing_annotation_trusts_the_worktree_symbol():
+    """RR24-21 (fails pre-fix, reproduced end to end): the enclosing
+    annotation compared the WORKTREE anchor (marker_span) against
+    BASE-file unit spans — with 6 padding lines above the conflict,
+    a conflict inside authenticate annotated 'inside:
+    FUNCTION process_request' (actively misleading orientation; the
+    probe drives the real extractor's parse_marker_blocks and the
+    real render path). THE BLUEPRINT REJECTED AS INEFFECTIVE for
+    its own victim: searching the aligned units too just adds two
+    MORE fragment coordinate systems — none is worktree
+    coordinates, so the mismatch survives with more wrong matches
+    available. FIX: the extractor's enclosing_symbol (computed IN
+    the worktree, ground-truth coordinates) is the primary path —
+    the kind resolves by NAME across the diff's units and the
+    mismatched spans are never consulted; the coordinate search
+    stays as the fallback for symbol-less callers. RESIDUAL: the
+    extractor's heuristic is Python-only (def/class), so non-Python
+    units without structural enrichment keep the fallback."""
+    import capybase.adapters.abstract_parser  # noqa: F401 (cycle-safe)
+    from capybase.adapters import structural_context as sc
+    from capybase.adapters.structural_diff import \
+        compute_structural_diff_3way
+    from capybase.conflict_extractor import parse_marker_blocks
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    base = ("def top():\n    pass\n\n\ndef authenticate():\n"
+            "    return 1\n\n\ndef process_request():\n"
+            "    return 2\n")
+    wt = ("def top():\n    pass\n" + "# pad\n" * 6 +
+          "<<<<<<< HEAD\ndef authenticate():\n    return 9\n"
+          "=======\ndef authenticate():\n    return 8\n>>>>>>> t\n"
+          "def process_request():\n    return 2\n")
+    block = parse_marker_blocks(wt)[0]
+    unit = ConflictUnit(
+        session_id="s", step_index=0, unit_id="u1", path="s.py",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text=block.current_text),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text=block.replayed_text),
+        original_worktree_text=wt, marker_span=block.span,
+        enclosing_symbol="authenticate",
+    )
+    diff = compute_structural_diff_3way(
+        unit.base.text, unit.current.text, unit.replayed.text,
+        language="python")
+    # the symbol path names the RIGHT unit with its kind
+    out = sc.render_structural_context(
+        diff, conflict_span=unit.marker_span,
+        enclosing_symbol=unit.enclosing_symbol)
+    assert "This conflict is inside: FUNCTION authenticate" in out
+    # the legacy path still misfires on this shape (the disease,
+    # frozen honestly) — and stays available for symbol-less callers
+    out_legacy = sc.render_structural_context(
+        diff, conflict_span=unit.marker_span)
+    assert "process_request" in out_legacy
+    # an unshifted file keeps the legacy fallback correct (control)
+    wt0 = wt.replace("# pad\n" * 6, "")
+    block0 = parse_marker_blocks(wt0)[0]
+    out0 = sc.render_structural_context(
+        diff, conflict_span=(block0.span[0], block0.span[1]))
+    assert "authenticate" in out0
