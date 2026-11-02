@@ -51,8 +51,14 @@ def path_fingerprint(realizations) -> str:
         raise ValueError(
             "an empty intermediate set is not a path — refusing "
             "to fingerprint missing data")
+    # RR24-72: JSON framing, not pipe-joining — realization ids
+    # may carry '|' (serialized params, compound ids) and the raw
+    # join collided distinct paths ('a|b','c' vs 'a','b|c'), so
+    # divergent outcomes for DIFFERENT paths raised the
+    # contradictory-outcome refusal (and collided the cache).
+    import json
     return hashlib.sha256(
-        "|".join(str(r) for r in realizations).encode()
+        json.dumps([str(r) for r in realizations]).encode("utf-8")
     ).hexdigest()[:16]
 
 

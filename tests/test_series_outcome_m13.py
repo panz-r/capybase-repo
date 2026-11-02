@@ -186,3 +186,35 @@ def test_a_missing_tree_refuses_before_spending(tmp_path):
         assert "MISSING" in str(e)
     else:
         raise AssertionError("a missing tree was accepted")
+
+
+def test_rr24_72_pipe_bearing_realizations_do_not_collide():
+    """RR24-72 (fails pre-fix): path_fingerprint pipe-joined the
+    realization ids — 'a|b','c' and 'a','b|c' hashed IDENTICALLY,
+    so divergent outcomes for DIFFERENT paths hit the
+    contradictory-outcome refusal (an unhandled ValueError
+    aborting the backtracking) and collided the outcome cache.
+    JSON framing delimits structurally. (The report's budget leg
+    REJECTED: proactive_choice's own docstring and pin spell
+    EQUAL budgets per candidate — the cost-asymmetry law;
+    dividing would starve later candidates and skew the
+    comparison.)"""
+    from capybase.series_outcome import (DEAD_END, COUNTEREXAMPLE_PASSED,
+                                         SeriesOutcome, SeriesOutcomeStore,
+                                         path_fingerprint)
+    p1 = path_fingerprint(["a|b", "c"])
+    p2 = path_fingerprint(["a", "b|c"])
+    assert p1 != p2
+    # distinct paths, divergent outcomes: NO contradiction refusal
+    store = SeriesOutcomeStore()
+    store.record(SeriesOutcome("c1", p1, "F", DEAD_END))
+    store.record(SeriesOutcome("c1", p2, "F", COUNTEREXAMPLE_PASSED))
+    assert store.outcome_for("c1", p1, "F").result == DEAD_END
+    assert store.outcome_for("c1", p2, "F").result == COUNTEREXAMPLE_PASSED
+    # the true contradiction still refuses (the same path)
+    try:
+        store.record(SeriesOutcome("c1", p1, "F", COUNTEREXAMPLE_PASSED))
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
