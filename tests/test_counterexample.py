@@ -335,3 +335,57 @@ def test_rr20_71_question_mark_key_is_the_two_sided_join_contract():
     graph_side = [f"D{i}:{(d.path or '?')}:{(d.symbol or '')[:40]}"
                   for i, d in enumerate((d1, d2))]
     assert graph_side == [k1, k2]
+
+
+def test_rr26_05_symbol_fallback_cwd_hash_list_triples():
+    """RR26-05 (probe verbatim: involved_entities=('',) stuffed an
+    empty symbol and the diagnostic key read 'D0:?:' — an
+    unmatchable key; and identical test subcommands in pkg/a and
+    pkg/b produced COLLIDING counterexample ids — one package's
+    failure masked the other's in the dedup cache). The symbol
+    falls back to the first NON-EMPTY entity (then the probe id),
+    cwd_rel rides the identity hash, and list triples are the
+    same triples. LEG A's path=population REJECTED under the
+    RR20-71 freeze: file association rides to_cluster(files=...),
+    entities are bare symbols, and cwd_rel is a DIRECTORY — not
+    the regressed file Diagnostic.path's contract names."""
+    from capybase.counterexample import (
+        BehaviorClass, Counterexample, ProbeRef,
+        counterexample_id_for)
+
+    probe = ProbeRef(probe_id="p1", command=("pytest",),
+                     input_fingerprint="fp1", cwd_rel="tests/sub")
+    cx = Counterexample(
+        counterexample_id="cx-x", probe=probe,
+        classification=BehaviorClass.REPLAY_ONLY,
+        involved_entities=("",), violated_obligations=())
+    assert cx.diagnostic_key(0) == "D0:?:p1"   # not "D0:?:"
+    # a real entity still wins; the RR20-71 '?' contract holds
+    cx2 = Counterexample(
+        counterexample_id="cx-y", probe=probe,
+        classification=BehaviorClass.REPLAY_ONLY,
+        involved_entities=("verify_token",),
+        violated_obligations=())
+    assert cx2.diagnostic_key(0) == "D0:?:verify_token"
+
+    # cross-directory ids distinct; same-directory ids stable
+    pa = ProbeRef(probe_id="p1", command=("pytest",),
+                  input_fingerprint="fp1", cwd_rel="pkg/a")
+    pb = ProbeRef(probe_id="p1", command=("pytest",),
+                  input_fingerprint="fp1", cwd_rel="pkg/b")
+    ida = counterexample_id_for(pa, BehaviorClass.REPLAY_ONLY,
+                                "exp", "act", ())
+    idb = counterexample_id_for(pb, BehaviorClass.REPLAY_ONLY,
+                                "exp", "act", ())
+    assert ida != idb
+    assert ida == counterexample_id_for(
+        pa, BehaviorClass.REPLAY_ONLY, "exp", "act", ())
+
+    # list triples are the same triples (JSON round-trips hand
+    # callers lists)
+    cluster = cx2.to_cluster(index=0,
+                             files=[["f.py", "why", "snip"]])
+    assert cluster.files[0].path == "f.py"
+    import pytest as _pytest
+    with _pytest.raises(ValueError, match="triples"):
+        cx2.to_cluster(index=0, files=[["f.py", "why"]])

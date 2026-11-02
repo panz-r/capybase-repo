@@ -310,6 +310,15 @@ class Counterexample:
         tell a replay-only loss from a both-agree regression. A
         VIEW: the counterexample stays the source of truth."""
         entities = ", ".join(self.involved_entities)
+        # RR26-05: the symbol is the first NON-EMPTY entity — an
+        # involved_entities=("",) stuffed an empty symbol and the
+        # diagnostic key read "D0:?:" (an unmatchable key). NOTE:
+        # path stays None BY DOCTRINE (the RR20-71 freeze — file
+        # association rides to_cluster(files=...), entities are
+        # bare symbols, and cwd_rel is a DIRECTORY, not the
+        # regressed file; the report's path=cwd_rel leg rejected).
+        sym = next((e for e in self.involved_entities if e),
+                   self.probe.probe_id)
         return Diagnostic(
             tool="semantic-probe",
             message=(f"behavior divergence on probe "
@@ -317,9 +326,7 @@ class Counterexample:
                      f" candidate differs"
                      + (f" ({entities})" if entities else "")),
             code="M9",
-            symbol=(self.involved_entities[0]
-                    if self.involved_entities
-                    else self.probe.probe_id),
+            symbol=sym,
             severity="error",
             failure_class=f"behavior_divergence:"
                           f"{self.classification.value}",
@@ -366,11 +373,13 @@ class Counterexample:
             if isinstance(f, ClusterFile):
                 cluster_files.append(f)
                 continue
-            if not (isinstance(f, tuple) and len(f) == 3):
+            if not (isinstance(f, (tuple, list)) and len(f) == 3):
                 raise ValueError(
                     "to_cluster files entries must be ClusterFile "
                     f"or (path, why, snippet) triples, got "
                     f"{type(f).__name__}: {f!r}")
+            # RR26-05: a plain list triple is the same triple —
+            # JSON round-trips hand the caller lists
             cluster_files.append(ClusterFile(f[0], f[1], f[2]))
         cluster_files = tuple(cluster_files)
         return RepairCluster(
@@ -395,8 +404,13 @@ def counterexample_id_for(probe: ProbeRef, classification:
     hashed. The same witness always yields the same id (SA12's
     set dedups and re-runs on it); a different expectation or a
     different divergence yields a different one."""
+    # RR26-05: cwd_rel rides the digest — identical test
+    # subcommands in two monorepo packages (pkg/a/tests/run.sh,
+    # pkg/b/tests/run.sh) produced COLLIDING ids and one
+    # package's failure masked the other's in the dedup cache
     blob = "\x00".join((
-        probe.probe_id, probe.input_fingerprint,
+        probe.probe_id, probe.cwd_rel,
+        probe.input_fingerprint,
         classification.value, expected, candidate,
         *sorted(violated_obligations)))
     return "cx-" + hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
