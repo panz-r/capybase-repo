@@ -53,6 +53,7 @@ from capybase.sibling_evidence import (
     LADDER_GENERALIZED,
     MAX_LINES,
     mine_call_families,
+    mine_multiline_call_families,
     mine_repeated_sites,
 )
 
@@ -111,6 +112,7 @@ class SeriesCensus:
     families: int = 0
     family_sites: int = 0
     family_independent: int = 0
+    truncated_commits: int = 0     # RR25-22: the bound's census
 
 
 def _changed_paths(repo, sha: str) -> "tuple[str, list]":
@@ -233,6 +235,17 @@ def mine_commit(repo, sha: str,
                                      min_repeats=min_repeats)
         fams = mine_call_families(path, before, after,
                                   min_repeats=min_repeats)
+        # RR25-22: the MULTI-LINE call families ride too — S30-96
+        # measured 137 multi-line call replacements against THREE
+        # single-line ones in real sweeps (Rust especially), and
+        # the single-line miner alone left them invisible; keys
+        # dedup (a family found both ways counts once)
+        seen_fams = {f.key() for f in fams}
+        for mf in mine_multiline_call_families(
+                path, before, after, min_repeats=min_repeats):
+            if mf.key() not in seen_fams:
+                fams.append(mf)
+                seen_fams.add(mf.key())
         m.paths.append(PathMining(path=path, status=P_MINED,
                                   site_report=report,
                                   families=fams))
@@ -289,6 +302,15 @@ def mine_series(repo, shas: list,
     CommitMining list); every outcome counted, none dropped."""
     census = SeriesCensus()
     mined: list = []
+    # RR25-22: the bound lives HERE as well — TRAJECTORY_MINING_MAX
+    # documented this law but only the orchestrator's call site
+    # enforced it; the NEAREST commits (the tail) mine, the
+    # truncation COUNTED, never silent
+    shas = list(shas)
+    if len(shas) > TRAJECTORY_MINING_MAX:
+        census.truncated_commits = \
+            len(shas) - TRAJECTORY_MINING_MAX
+        shas = shas[-TRAJECTORY_MINING_MAX:]
     for sha in shas:
         m = mine_commit(repo, sha, min_repeats=min_repeats)
         _fold(census, m)
@@ -310,6 +332,15 @@ _MARKER_END = ">>>>>>>"
 #: wall-time law's class). The NEAREST commits are the relevant
 #: siblings; the truncation is COUNTED, never silent.
 TRAJECTORY_MINING_MAX = 32
+
+
+def _is_sep(ln: str) -> bool:
+    """RR25-22: the separator is EXACTLY seven '=' — git never
+    labels it. startswith matched RST/Markdown section underlines
+    of 8+ '=' inside ours/base, flipped the state to theirs early,
+    and fed ours code plus the raw '=======' marker itself into
+    the theirs side."""
+    return ln.rstrip("\r\n") == _MARKER_SEP
 
 
 def theirs_sides(repo, path: str) -> list:
@@ -342,13 +373,24 @@ def theirs_sides(repo, path: str) -> list:
         elif state == "hunk":
             if ln.startswith(_MARKER_BASE):
                 state = "base"
-            elif ln.startswith(_MARKER_SEP):
+            elif _is_sep(ln):
                 state = "theirs"
                 cur = []
+            elif ln.startswith(_MARKER_END) \
+                    or ln.startswith(_MARKER_OURS):
+                # RR25-22: a MALFORMED hunk (end or a fresh start
+                # with no separator) must not stick the walk in
+                # hunk/base forever, corrupting every later hunk
+                state = "outside" if ln.startswith(_MARKER_END) \
+                    else "hunk"
         elif state == "base":
-            if ln.startswith(_MARKER_SEP):
+            if _is_sep(ln):
                 state = "theirs"
                 cur = []
+            elif ln.startswith(_MARKER_END) \
+                    or ln.startswith(_MARKER_OURS):
+                state = "outside" if ln.startswith(_MARKER_END) \
+                    else "hunk"
         else:              # theirs
             if ln.startswith(_MARKER_END):
                 sides.append(cur)

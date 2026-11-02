@@ -346,3 +346,87 @@ def test_rr22_21_gitlink_and_tree_entries_are_not_read_failures(tmp_path):
     assert _read_side(repo, "HEAD", "f.txt") == ("mined", "x\n")
     # a genuinely absent path stays absent (control)
     assert _in_tree(repo, "HEAD", "gone.txt") is False
+
+
+def test_rr25_22_exact_sep_multiline_families_and_bound(tmp_path):
+    """RR25-22 (probe verbatim: an 8-char '========' RST-style
+    underline inside OURS matched startswith('=======') — the
+    state flipped to theirs early and the side read
+    ['    return 1\\n', '=======\\n', 'def theirs():\\n',
+    '    return 2\\n'] — ours code AND the raw separator as
+    theirs, misclassifying applied sites as conflict_local).
+    The separator is EXACTLY seven '=' (git never labels it),
+    a malformed hunk (end/start with no separator) unsticks the
+    walk, mine_commit rides the MULTI-LINE call families (S30-96:
+    137 multi-line vs THREE single-line call replacements in real
+    sweeps), and TRAJECTORY_MINING_MAX is enforced in mine_series
+    itself with the truncation counted."""
+    import subprocess
+
+    from capybase.sibling_runtime import (
+        TRAJECTORY_MINING_MAX, mine_commit, mine_series,
+        theirs_sides)
+
+    d = tmp_path / "conf"
+    d.mkdir()
+    (d / "conf.py").write_text(
+        "<<<<<<< HEAD\n"
+        "def ours():\n"
+        "========\n"          # 8 '=' — an RST underline, not a sep
+        "    return 1\n"
+        "=======\n"           # the real separator (7 '=')
+        "def theirs():\n"
+        "    return 2\n"
+        ">>>>>>> topic\n")
+    assert theirs_sides(d, "conf.py") == [
+        ["def theirs():\n", "    return 2\n"]]
+    # malformed hunk (end with no separator) unsticks the walk;
+    # the FOLLOWING good hunk still parses
+    (d / "conf.py").write_text(
+        "<<<<<<< HEAD\n"
+        "orphan\n"
+        ">>>>>>> topic\n"
+        "<<<<<<< HEAD\n"
+        "x\n"
+        "=======\n"
+        "y\n"
+        ">>>>>>> topic\n")
+    assert theirs_sides(d, "conf.py") == [["y\n"]]
+
+    # a multi-line call family mines through mine_commit
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(repo), *a], check=True,
+                       capture_output=True)
+    g("init", "-q", "-b", "main")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-qm", "empty", "--allow-empty")
+    before = "".join(
+        f"fn work{i}() {{\n    old_call({i});\n}}\n"
+        for i in range(3))
+    (repo / "lib.rs").write_text(before)
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-qm", "base")
+    after = "".join(
+        f"fn work{i}() {{\n    new_call({i});\n}}\n"
+        for i in range(3))
+    (repo / "lib.rs").write_text(after)
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t",
+      "commit", "-qm", "sweep")
+    sha = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=True).stdout.strip()
+    m = mine_commit(repo, sha)
+    assert any(p.families for p in m.paths), \
+        [(p.status, len(p.families or [])) for p in m.paths]
+
+    # the bound: 40 shas -> the nearest 32 mined, 8 counted
+    census, mined = mine_series(repo, [sha] * 40)
+    assert census.truncated_commits == 8
+    assert len(mined) == TRAJECTORY_MINING_MAX
+    census2, _ = mine_series(repo, [sha, sha])
+    assert census2.truncated_commits == 0
