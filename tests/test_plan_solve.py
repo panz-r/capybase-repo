@@ -348,3 +348,47 @@ def test_rr21_47_c_definitions_and_masked_stale_use():
     b2 = PlanCandidate.from_operation(op_b2)
     v = _violates_pair("A", a, None, "B", b2, None)
     assert v is not None and "still uses old_api" in v
+
+
+def test_rr24_70_cross_file_span_coincidence_is_not_a_shared_primitive():
+    """RR24-70 (fails pre-fix): line spans are FILE-LOCAL — the
+    mapping_consistency twin law compared bare (start, end)
+    tuples, so obligations in DIFFERENT files coincidentally at
+    the same lines read as one source primitive diverging, and a
+    clean multi-file commit pruned to infeasible. Same file +
+    same span + disagreement still violates (the twin law)."""
+    from capybase.plan_solve import PlanCandidate, solve_commit
+    from capybase.replay_plan import ReplayObligationState
+
+    def op(file="src/a.py", span=(15, 30)):
+        from capybase.replay_plan import ReplayOperation
+        return ReplayOperation(
+            obligation_id="O", file=file, span=span,
+            content=("x",), via="direct")
+
+    edit = PlanCandidate(state=ReplayObligationState.DIRECT_TRANSPORT,
+                         operation=op("src/logger.py"))
+    satisfied = PlanCandidate(
+        state=ReplayObligationState.ALREADY_SATISFIED)
+    assert edit.produces_edit and not satisfied.produces_edit
+
+    # victim: two files, coincidental spans — feasible
+    report = solve_commit(
+        [("O_log", [edit]), ("O_auth", [satisfied])],
+        source_spans={"O_log": (15, 30), "O_auth": (15, 30)},
+        source_files={"O_log": "src/logger.py",
+                      "O_auth": "src/auth.py"})
+    assert report.solutions, report.pruned
+
+    # the twin law intact: SAME file, same span, disagreement
+    report2 = solve_commit(
+        [("O1", [edit]), ("O2", [satisfied])],
+        source_spans={"O1": (15, 30), "O2": (15, 30)},
+        source_files={"O1": "src/logger.py", "O2": "src/logger.py"})
+    assert not report2.solutions
+
+    # no files given: the historical span-only law
+    report3 = solve_commit(
+        [("O1", [edit]), ("O2", [satisfied])],
+        source_spans={"O1": (15, 30), "O2": (15, 30)})
+    assert not report3.solutions

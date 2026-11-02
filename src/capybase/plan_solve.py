@@ -141,7 +141,9 @@ def _span_overlaps(a, b) -> bool:
 
 
 def _violates_pair(a_oid: str, a: PlanCandidate, a_span,
-                   b_oid: str, b: PlanCandidate, b_span) -> str | None:
+                   b_oid: str, b: PlanCandidate, b_span,
+                   a_file: str | None = None,
+                   b_file: str | None = None) -> str | None:
     """The pair constraints (2-6): the first violation names
     itself, None when the pair is consistent. Checked
     incrementally, so the backtracker prunes on it."""
@@ -209,16 +211,26 @@ def _violates_pair(a_oid: str, a: PlanCandidate, a_span,
             # bodies through)
             return f"decl_def_compatibility: {a_oid} and {b_oid} " \
                    f"both define {sym} — duplicate definition"
+    # RR24-70: line spans are FILE-LOCAL coordinates — twins are
+    # born from ONE source primitive in ONE file, so a span
+    # collision across DIFFERENT files is coincidence, not a
+    # shared primitive (a multi-file commit rejected infeasible
+    # because src/logger.py and src/auth.py both had lines
+    # 15-30). Only the span leg scopes by file; the symbol
+    # constraints above are file-agnostic by their own nature.
+    a_file = a_file if a_file is not None else ""
+    b_file = b_file if b_file is not None else ""
     if a_span == b_span and a_span != (0, 0):
-        if a.produces_edit != b.produces_edit:
-            return f"mapping_consistency: {a_oid} and {b_oid} " \
-                   f"share source span {a_span} but disagree " \
-                   f"on producing an edit"
+        if not (a_file and b_file and a_file != b_file):
+            if a.produces_edit != b.produces_edit:
+                return f"mapping_consistency: {a_oid} and {b_oid} " \
+                       f"share source span {a_span} but disagree " \
+                       f"on producing an edit"
     return None
 
 
-def solve_commit(units, *, source_spans=None,
-                 target_spans=None) -> SolveReport:
+def solve_commit(units, *, source_spans=None, target_spans=None,
+                 source_files=None) -> SolveReport:
     """``units``: [(obligation_id, [PlanCandidate...])] in
     deterministic order. ``source_spans``: {oid: (s1, s2)} the
     obligations' DECLARED source spans (constraint 6).
@@ -226,6 +238,11 @@ def solve_commit(units, *, source_spans=None,
     (constraint 7 — the plan never writes outside the mapped
     region)."""
     source_spans = source_spans or {}
+    # RR24-70: the obligations' source FILES — spans alone are
+    # file-local coordinates; a cross-file span coincidence is not
+    # a shared primitive. Optional: absent files keep the
+    # historical span-only law.
+    source_files = source_files or {}
     target_spans = target_spans or {}
     report = SolveReport()
     solutions: list[dict] = []
@@ -263,7 +280,9 @@ def solve_commit(units, *, source_spans=None,
                 pair = _violates_pair(
                     oid, cand, source_spans.get(oid, (0, 0)),
                     other_oid, other,
-                    source_spans.get(other_oid, (0, 0)))
+                    source_spans.get(other_oid, (0, 0)),
+                    a_file=source_files.get(oid),
+                    b_file=source_files.get(other_oid))
                 if pair:
                     report.pruned.setdefault(oid, []).append(pair)
                     ok = False
