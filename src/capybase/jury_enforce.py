@@ -504,6 +504,25 @@ class EnforcementRouter:
         # ---- Resolve the chair's route to one of the four typed outcomes.
         chair_route = decision.route
 
+        # RR24-75: the DECISION-VALIDITY gates (missing/malformed
+        # jurors, unresolvable evidence citations, packet
+        # validation, unaccounted truncation, stale lineage) are
+        # not acceptance-specific — an ACTIVE action (reopen,
+        # counterexample repair) built on a stale or ungrounded
+        # verdict fails closed to human_review exactly like an
+        # accept would; the old dispatch ran them only on accept.
+        if chair_route in ("code_reopen", "comment_counterexample"):
+            blocked = self._acceptance_blocked(
+                ctx, claim, packet, c_verdict, p_verdict, decision,
+            )
+            if blocked is not None:
+                return _to_human_review(
+                    ctx, claim,
+                    f"decision blocked (invalid basis for an active "
+                    f"action): {blocked}",
+                    decision, c_verdict, p_verdict, effective,
+                )
+
         # code_reopen: requires the full evidence quorum AND the feature gate.
         if chair_route == "code_reopen":
             if not decision.evidence_quorum_met:
@@ -512,7 +531,12 @@ class EnforcementRouter:
                 return self._comment_counterexample(
                     claim, c_verdict, p_verdict, packet, ctx, decision, effective,
                 )
-            if not self.enable_code_reopen:
+            # RR24-75: the gate honors the PER-CALL context too —
+            # the audit record writes ctx.enable_code_reopen, and a
+            # router checking only its own attribute contradicted
+            # its own record (ctx-armed reopen routed to
+            # human_review while the record said enabled).
+            if not (self.enable_code_reopen or ctx.enable_code_reopen):
                 # Gate is off → human_review, NEVER accept, NEVER suppression.
                 return _to_human_review(
                     ctx, claim,

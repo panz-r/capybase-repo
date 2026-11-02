@@ -725,3 +725,52 @@ def test_rr20_67_empty_fingerprints_fail_closed():
     out3 = EnforcementRouter().route(claim, c, p, packet,
                                      _ctx(ledger=ledger))
     assert isinstance(out3, AcceptOutcome)
+
+
+def test_rr24_75_ctx_gate_and_validity_gates_on_active_routes():
+    """RR24-75 (fails pre-fix on both legs): (1) the router checked
+    ONLY its own enable_code_reopen while the audit record wrote
+    ctx.enable_code_reopen — a ctx-armed reopen on a default router
+    routed to human_review while the record claimed enabled; (2)
+    the decision-validity gates (stale lineage, unresolvable
+    citations, packet validation, truncation) ran ONLY on the
+    accept route — an ACTIVE code_reopen / comment_counterexample
+    built on a stale verdict sailed through. The gates are not
+    acceptance-specific: an active action on an invalid basis
+    fails closed."""
+    ledger = _ledger(lineage="LC4", text="# MUST hold lock")
+    claim = _claim(lineage="LC4", cid="LC4.1", origin="inherited_exact",
+                   kind="invariant", text="MUST hold lock")
+    packet = _packet(claim, ledger)
+    ev = [e for e in packet.evidence if e.kind == "code"][0]
+    src = [e for e in packet.evidence if e.kind == "source_comment"][0]
+    c = _v(cid="LC4.1", verdict="CONTRADICTED", subtype="WRONG_SIDE_EFFECT",
+           evidence_ids=[ev.id],
+           witness={"precondition": "x", "observed_behavior": "y",
+                    "conflicting_claim_fragment": "z"})
+    p = _v(cid="LC4.1", verdict="CONTRADICTED", evidence_ids=[src.id],
+           juror="provenance")
+
+    # leg 1: ctx-armed reopen on a DEFAULT router now fires
+    ctx = _ctx(lineage_ids=["LC4"], ledger=ledger, enable_reopen=True)
+    out = EnforcementRouter().route(claim, c, p, packet, ctx)
+    assert isinstance(out, CodeReopenOutcome)
+
+    # and a router-gated reopen with the ctx DISARMED still fires
+    # (the deployment gate permits)
+    ctx_off = _ctx(lineage_ids=["LC4"], ledger=ledger, enable_reopen=False)
+    out2 = EnforcementRouter(enable_code_reopen=True).route(
+        claim, c, p, packet, ctx_off)
+    assert isinstance(out2, CodeReopenOutcome)
+
+    # both gates off: human_review (the disabled-gate rule)
+    out3 = EnforcementRouter().route(claim, c, p, packet, ctx_off)
+    assert type(out3).__name__ == "HumanReviewOutcome"
+
+    # leg 2: a STALE lineage on an active route fails closed
+    stale = _ctx(lineage_ids=["LC_OTHER"], ledger=ledger,
+                 enable_reopen=True)
+    out4 = EnforcementRouter(enable_code_reopen=True).route(
+        claim, c, p, packet, stale)
+    assert type(out4).__name__ == "HumanReviewOutcome"
+    assert "blocked" in out4.reason or "stale" in out4.reason
