@@ -72,6 +72,9 @@ def verify_prefix(plan, origin_position: int,
     """The same-replay-sequence check: identities, ordering, todo
     semantics, per-item acceptance, and the failing item now
     accepted."""
+    if isinstance(origin_position, bool) \
+            or isinstance(escalation_position, bool):
+        raise ValueError("positions are integers, not booleans")
     expected_shas = [plan.commits[p].sha
                      for p in range(origin_position,
                                     escalation_position + 1)]
@@ -86,18 +89,51 @@ def verify_prefix(plan, origin_position: int,
         spec = todo_semantics or {}
         orig = expected_semantics or {}
         for sha in expected_shas:
-            if sha not in spec or sha not in orig or \
-                    spec[sha] != orig[sha]:
+            # RR25-28: an EMPTY fingerprint ("" or None stored
+            # under the key) is a MISSING fingerprint — "" == ""
+            # passed the equality and an uncomputed semantics map
+            # rode through as verified
+            if sha not in spec or sha not in orig:
                 return PrefixIntegrity(
                     False, f"todo-semantics mismatch at "
                            f"{sha[:8]} (missing fingerprints are "
                            f"mismatches — fail closed)")
-    if not all(o.locally_valid for o in branch.steps[:-1]):
+            if not (isinstance(spec[sha], str) and spec[sha]
+                    and isinstance(orig[sha], str) and orig[sha]
+                    and spec[sha] == orig[sha]):
+                return PrefixIntegrity(
+                    False, f"todo-semantics mismatch at "
+                           f"{sha[:8]} (missing fingerprints are "
+                           f"mismatches — fail closed)")
+    def _accepted(o) -> bool:
+        # RR25-28: acceptance means a locally_valid outcome with a
+        # non-blank realization — the prefix loop's bare
+        # locally_valid let a blank ride, and the escalation step
+        # was never checked AT ALL (only branch.outcome was). The
+        # realization channel belongs to the explicit-replay
+        # outcome vocabulary; the recovery seat's minimal steps
+        # (commit + locally_valid) assert acceptance by the flag
+        # alone — the blank law bites when the field is present
+        realization = getattr(o, "realization", None)
+        if realization is not None and not (
+                isinstance(realization, str)
+                and realization.strip()):
+            return False
+        return bool(o.locally_valid)
+
+    if not all(_accepted(o) for o in branch.steps[:-1]):
         return PrefixIntegrity(
             False, "a reconstructed item was not accepted normally")
     if branch.outcome != BRANCH_PASSED:
         return PrefixIntegrity(
             False, "the originally failing item is not accepted")
+    if not branch.steps or not _accepted(branch.steps[-1]):
+        # RR25-28: BRANCH_PASSED with an unaccepted escalation
+        # step is exactly the corrupted-branch shape — outcome
+        # says passed, the step says otherwise; the step wins
+        return PrefixIntegrity(
+            False, "the escalation step itself was not accepted "
+                   "(outcome says passed, the step does not)")
     return PrefixIntegrity(True)
 
 
@@ -124,13 +160,29 @@ class SeriesAdoption:
               origin_position: int, escalation_position: int,
               branch, todo_semantics=None,
               expected_semantics=None) -> AdoptionResult:
+        if isinstance(origin_position, bool) \
+                or isinstance(escalation_position, bool):
+            raise ValueError("positions are integers, not "
+                             "booleans")
         if not 0 <= origin_position < len(plan.commits) or \
                 not origin_position <= escalation_position \
                 < len(plan.commits):
             raise ValueError(
                 "adoption bounds outside the series — refusing "
                 "loudly, not crashing mid-verification")
-        # THE CAS PRECONDITION — states never merge
+        # THE CAS PRECONDITION — states never merge. RR25-28: the
+        # fingerprints must both be REAL — "" == "" passed the
+        # comparison and an unrecorded snapshot adopted over an
+        # unrecorded ref
+        if not (isinstance(authoritative_ref_now, str)
+                and authoritative_ref_now
+                and isinstance(self._snapshot.head_fingerprint, str)
+                and self._snapshot.head_fingerprint):
+            return AdoptionResult(
+                outcome=CAS_MISMATCH,
+                reason=("the CAS precondition needs real "
+                        "fingerprints — an empty ref or snapshot "
+                        "fingerprint is a mismatch, never a pass"))
         if authoritative_ref_now != self._snapshot.head_fingerprint:
             return AdoptionResult(
                 outcome=CAS_MISMATCH,

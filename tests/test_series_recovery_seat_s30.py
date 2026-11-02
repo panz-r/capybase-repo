@@ -985,3 +985,88 @@ def test_the_generation_guards_poisoning_and_wraps_untrusted(
     assert len(prompts) == 1
     assert "<<<UNTRUSTED SOURCE BEGIN" in prompts[0]
     assert "<<<UNTRUSTED SOURCE END" in prompts[0]
+
+
+def test_rr25_28_escalation_step_semantics_and_cas_fingerprints():
+    """RR25-28 (probes verbatim: verify_prefix returned ok=True
+    for a branch whose ESCALATION step carried realization='' and
+    locally_valid=False — only branch.outcome was consulted, never
+    the step itself; empty-string todo fingerprints passed
+    ('' == ''); and adopt() accepted an empty head_fingerprint
+    against an empty ref with boolean positions 0..1). The
+    escalation step is CHECKED (the step wins over the outcome
+    label), empty fingerprints are MISSING fingerprints, the CAS
+    needs real fingerprints on both sides, and booleans refuse as
+    positions. The recovery seat's minimal steps (commit +
+    locally_valid, no realization attribute) still adopt — the
+    blank law bites when the field is present (the explicit-replay
+    vocabulary)."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from capybase.adoption import (
+        CAS_MISMATCH, PrefixIntegrity, SeriesAdoption, verify_prefix)
+    from capybase.explicit_replay import ReplayOutcome
+    from capybase.speculative import BRANCH_PASSED
+
+    plan = SimpleNamespace(commits=[SimpleNamespace(sha="aaa111"),
+                                    SimpleNamespace(sha="bbb222")])
+    bad = SimpleNamespace(
+        steps=[ReplayOutcome(commit="aaa111", realization="x",
+                             locally_valid=True),
+               ReplayOutcome(commit="bbb222", realization="",
+                             locally_valid=False)],
+        outcome=BRANCH_PASSED)
+    r = verify_prefix(plan, 0, 1, bad)
+    assert not r.ok and "escalation step" in r.mismatch
+
+    r2 = verify_prefix(
+        plan, 0, 1, bad,
+        todo_semantics={"aaa111": "", "bbb222": ""},
+        expected_semantics={"aaa111": "", "bbb222": ""})
+    assert not r2.ok and "fail closed" in r2.mismatch
+
+    blank_step = SimpleNamespace(
+        steps=[ReplayOutcome(commit="aaa111", realization="x",
+                             locally_valid=True),
+               ReplayOutcome(commit="bbb222", realization="   ",
+                             locally_valid=True)],
+        outcome=BRANCH_PASSED)
+    assert not verify_prefix(plan, 0, 1, blank_step).ok
+
+    with pytest.raises(ValueError, match="booleans"):
+        verify_prefix(plan, False, True, bad)
+
+    # the honest shapes still pass: full ReplayOutcome and the
+    # recovery seat's minimal step
+    good = SimpleNamespace(
+        steps=[ReplayOutcome(commit="aaa111", realization="x",
+                             locally_valid=True),
+               ReplayOutcome(commit="bbb222", realization="y",
+                             locally_valid=True)],
+        outcome=BRANCH_PASSED)
+    assert verify_prefix(plan, 0, 1, good,
+                         todo_semantics={"aaa111": "f1",
+                                         "bbb222": "f2"},
+                         expected_semantics={"aaa111": "f1",
+                                             "bbb222": "f2"}).ok
+    minimal = SimpleNamespace(
+        steps=[SimpleNamespace(commit="aaa111", locally_valid=True),
+               SimpleNamespace(commit="bbb222", locally_valid=True)],
+        outcome=BRANCH_PASSED)
+    assert verify_prefix(plan, 0, 1, minimal).ok
+
+    # CAS: empty fingerprints on either side refuse
+    snap = SimpleNamespace(head_fingerprint="")
+    res = SeriesAdoption(snap, SimpleNamespace()).adopt(
+        "real", plan, 0, 1, good)
+    assert res.outcome == CAS_MISMATCH
+    snap2 = SimpleNamespace(head_fingerprint="real")
+    res2 = SeriesAdoption(snap2, SimpleNamespace()).adopt(
+        "", plan, 0, 1, good)
+    assert res2.outcome == CAS_MISMATCH
+    with pytest.raises(ValueError, match="booleans"):
+        SeriesAdoption(
+            SimpleNamespace(head_fingerprint="h"),
+            SimpleNamespace()).adopt("h", plan, False, True, good)
