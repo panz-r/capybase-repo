@@ -283,7 +283,10 @@ def adjudicate(git, probes, *, versions: dict,
         # same object twice); distinct unkeyed probes are distinct
         # evidence. Production ProbeSpecs validate a real string
         # probe_id and never take this leg.
-        if _pid is not None:
+        if _pid:              # review catch: "" is unkeyed too —
+            # ProbeSpec validates a STRING, not a non-empty one, so
+            # an empty id is production-reachable and keying on it
+            # re-collapsed every empty-id probe into one sentinel.
             if _pid in _seen_ids:
                 continue
             _seen_ids.add(_pid)

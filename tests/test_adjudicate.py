@@ -418,3 +418,35 @@ def test_rr24_49_unkeyed_probes_do_not_collapse_into_one_sentinel():
             p1, p1], versions=versions,
             candidates={"c1": "x", "c2": "y"}, top_k=8)
     assert [p.name for p in captured["probes"]] == ["k1", "a"]
+
+
+def test_review_catch_empty_string_probe_ids_do_not_collapse():
+    """RR24-49 review catch (fails pre-catch): probe_id='' passes
+    ProbeSpec validation (a string, not a non-empty one), and the
+    dedup keyed on it — every empty-id probe collapsed into ONE
+    sentinel, the original disease in miniature for the ''
+    spelling. An empty id is unkeyed: distinct probes flow, the
+    same object twice still collapses."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from capybase.adjudicate import adjudicate
+    from capybase.semantic_assurance import BehaviorVersion
+
+    captured = {}
+
+    def fake_run(git, probes, **kw):
+        captured["probes"] = list(probes)
+        return SimpleNamespace(records=[], candidates=[])
+
+    versions = {v: "oid" for v in BehaviorVersion
+                if v is not BehaviorVersion.CANDIDATE}
+    p1 = SimpleNamespace(probe_id="", name="a")
+    p2 = SimpleNamespace(probe_id="", name="b")
+    with patch("capybase.adjudicate.differential_run", fake_run):
+        adjudicate(None, [p1, p2], versions=versions,
+                   candidates={"c1": "x", "c2": "y"}, top_k=8)
+    assert [p.name for p in captured["probes"]] == ["a", "b"]
+    with patch("capybase.adjudicate.differential_run", fake_run):
+        adjudicate(None, [p1, p1], versions=versions,
+                   candidates={"c1": "x", "c2": "y"}, top_k=8)
+    assert [p.name for p in captured["probes"]] == ["a"]

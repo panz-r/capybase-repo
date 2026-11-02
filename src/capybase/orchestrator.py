@@ -18997,8 +18997,14 @@ attach_brief_advisory(prompt, _brief, _budget)
         try:
             entry = (snap.get("mechanisms") or {}).get(
                 "source_candidate_portfolio") or {}
-            ext = (path.rsplit(".", 1)[-1] if "." in path else "").lower()
-            ctx = (entry.get("contexts") or {}).get(ext) or {}
+            # RR24-78 review catch: the ONE bucket law — the inline
+            # whole-path rsplit fragmented dotted directories
+            # ('.github/workflows/Makefile') AND spelled extensionless
+            # as '' while learn() keys 'none' (that bucket was never
+            # readable from this seat).
+            from capybase.policy_v1 import _context_bucket
+            ctx = (entry.get("contexts") or {}).get(
+                _context_bucket({"path": path})) or {}
             sr = float(ctx.get("solve_rate", entry.get("solve_rate", 0.0))
                        or 0.0)
             n = int(ctx.get("n", entry.get("n", 0)) or 0)
