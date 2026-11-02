@@ -39,7 +39,22 @@ class FreshnessCache:
     evicts the coldest — the eviction count is part of the audit
     (``stats()``), never a silent drop."""
 
-    def __init__(self, name: str, max_entries: int = DEFAULT_MAX_ENTRIES):
+    def __init__(self, name: str,
+                 max_entries: int = DEFAULT_MAX_ENTRIES):
+        # RR26-12: the ceiling validates — a 0/negative capacity
+        # admitted every put and evicted it in the same breath
+        # (every get a miss, an eviction THRASH loop recomputing
+        # every digest); and a bool is an int subclass (True read
+        # as a one-entry cache)
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                f"name must be a non-empty string, got {name!r}")
+        if (isinstance(max_entries, bool)
+                or not isinstance(max_entries, int)
+                or max_entries <= 0):
+            raise ValueError(
+                "max_entries must be a positive integer, got "
+                f"{max_entries!r}")
         self.name = name
         self.max_entries = max_entries
         self._store: OrderedDict = OrderedDict()
@@ -56,6 +71,12 @@ class FreshnessCache:
         facts pass their own sentinel (``get(k, _MISSING)``) or use
         ``in``; the historical ``get(key) -> None``-on-miss behavior
         is unchanged for the string-valued production caller."""
+        # RR26-12: a non-string key reads a MISS (an unhashable
+        # list crashed the TypeError out of the session), and the
+        # empty string is no fingerprint at all
+        if not isinstance(key, str) or not key:
+            self.misses += 1
+            return default
         if key in self._store:
             self._store.move_to_end(key)
             self.hits += 1
@@ -65,15 +86,29 @@ class FreshnessCache:
 
     def __contains__(self, key: str) -> bool:
         """Membership without touching the audit counters (RR22-45)."""
+        if not isinstance(key, str) or not key:
+            return False
         return key in self._store
 
     def put(self, key: str, value) -> None:
+        # RR26-12: the cache's own law — the key IS the freshness
+        # fingerprint; a non-string or empty key is not one, and
+        # storing under it would corrupt cross-context lookups
+        if not isinstance(key, str) or not key:
+            raise ValueError(
+                f"key must be a non-empty string, got {key!r}")
         if key in self._store:
             self._store.move_to_end(key)
         self._store[key] = value
         if len(self._store) > self.max_entries:
             self._store.popitem(last=False)
             self.evictions += 1
+
+    def clear(self) -> None:
+        """RR26-12: flush every cached entry (a session reset, a
+        new commit's world) while PRESERVING the audit counters —
+        the history stays honest, only the store empties."""
+        self._store.clear()
 
     def stats(self) -> dict:
         return {"name": self.name, "hits": self.hits,
