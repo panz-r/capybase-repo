@@ -306,7 +306,23 @@ def parse_rung_response(job: ModelPlanJob | None,
                 # insertion before line k — only deeper inversion
                 # (k, k-2 and worse) is corrupt
             lo, hi = by_id[oid].span
-            if not (lo <= span[0] and span[1] <= hi):
+            # RR24-06: an EMPTY bound (k, k-1) is a pure insertion
+            # slot — the model may propose the exact insertion
+            # (k, k-1) OR realize it as a single-line replacement
+            # AT line k ((k, k) — replacing the insertion point with
+            # content is the same edit); the old flat comparison
+            # refused the latter and forced honest proposals up the
+            # ladder to FREE_FORM (probe pre-fix: (5,5) on (5,4)
+            # declined). For NON-EMPTY bounds the flat test already
+            # carries the insertion law (an insertion span (s0, s0-1)
+            # passes iff lo <= s0 and s0-1 <= hi, i.e. s0 <= hi+1 —
+            # the tail insertion after the region's last line) — the
+            # blueprint's split legs are algebraically the same
+            # test there, so only the empty-bound leg changes.
+            if lo > hi:
+                if (span[0], span[1]) not in ((lo, lo - 1), (lo, lo)):
+                    return None      # outside the insertion slot
+            elif not (lo <= span[0] and span[1] <= hi):
                 return None          # outside the declared region
             if not isinstance(content, list) \
                     or not all(isinstance(x, str) for x in content):

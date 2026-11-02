@@ -276,3 +276,45 @@ def test_rr18_07_unhashable_model_values_are_honest_none():
         job5, {"cluster": ["c1"], "resolutions": {}}) is None
     assert parse_rung_response(
         job5, {"cluster": {"k": 1}, "resolutions": {}}) is None
+
+
+def test_rr24_06_an_empty_bound_accepts_its_single_line_realization():
+    """RR24-06 (fails pre-fix; the report's matrix CALIBRATED: the
+    tail-insertion and non-empty cases it walks through were already
+    accepted — the flat comparison carries the insertion law
+    algebraically (s0-1 <= hi <=> s0 <= hi+1); the ONE live victim is
+    the empty bound): an EMPTY bound (k, k-1) is a pure insertion
+    slot, and the old comparison refused the model's honest
+    single-line realization (k, k) — replacing the insertion point
+    with content IS the same edit — forcing valid proposals up the
+    ladder to FREE_FORM (probe pre-fix: (5,5) MODIFY on (5,4)
+    declined). The slot now accepts exactly its insertion form and
+    its single-line form; everything outside stays out."""
+    from capybase.plan_rungs import (ModelPlanJob, OperationBound,
+                                     PlanRung, parse_rung_response)
+
+    def probe(bound, span, kind):
+        b = OperationBound(obligation_id="o1", path="a.py",
+                           span=bound)
+        job = ModelPlanJob(rung=PlanRung.BOUNDED_PLAN_OPERATIONS,
+                           bounds=(b,))
+        return parse_rung_response(job, {"operations": [
+            {"obligation_id": "o1", "kind": kind,
+             "span": list(span), "content": ["x"]}]})
+
+    # the victim: the single-line realization of the empty slot
+    assert probe((5, 4), (5, 5), "MODIFY") is not None  # pre: None
+    # the slot's exact insertion form rides unchanged
+    assert probe((5, 4), (5, 4), "INSERT") is not None
+    # nothing outside the slot leaks in
+    assert probe((5, 4), (6, 5), "INSERT") is None
+    assert probe((5, 4), (4, 3), "INSERT") is None
+    # non-empty bounds: the pre-existing laws byte-unchanged (the
+    # blueprint's split legs are the same test there)
+    assert probe((10, 10), (11, 10), "INSERT") is not None  # tail
+    assert probe((5, 10), (5, 4), "INSERT") is not None     # head
+    assert probe((5, 10), (8, 7), "INSERT") is not None     # mid
+    assert probe((5, 10), (7, 8), "MODIFY") is not None
+    assert probe((5, 10), (12, 11), "INSERT") is None       # above
+    assert probe((5, 10), (4, 3), "INSERT") is None         # below
+    assert probe((5, 10), (9, 11), "MODIFY") is None        # overhang
