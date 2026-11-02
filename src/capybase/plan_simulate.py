@@ -115,6 +115,11 @@ def _apply_operations(texts, operations):
     empty means the application was clean."""
     reasons: list[str] = []
     per_file: dict[str, list] = {}
+    # RR27-05: files a prior operation CREATED in this batch — a
+    # multi-part new file (header at (1,0), body appended at (2,1))
+    # read its SECOND operation as "not in the target tree" and a
+    # perfectly valid plan died in simulation.
+    created_files: set[str] = set()
     for op in operations:
         # RR16-26: a NEW FILE is a pure insertion at line 1 of a file
         # absent from the target tree — the only shape that can create
@@ -126,7 +131,8 @@ def _apply_operations(texts, operations):
         lo, hi = op.span
         _is_insertion = hi == lo - 1
         _is_new_file = op.file not in texts and _is_insertion and lo == 1
-        if op.file not in texts and not _is_new_file:
+        if op.file not in texts and not _is_new_file \
+                and op.file not in created_files:
             reasons.append(f"{op.obligation_id}: {op.file} is not "
                            f"in the target tree")
             continue
@@ -139,7 +145,14 @@ def _apply_operations(texts, operations):
         # change class: added functions/imports). hi < lo - 1 stays
         # malformed; an insertion may land at end-of-file
         # (len+1, len) but never beyond.
+        # RR27-05: a file CREATED earlier in this batch has as many
+        # lines as its creation ops contributed — the old texts-only
+        # count read 0 and the chained append then failed span fit
         _n_lines = len(texts.get(op.file, ()))
+        if op.file in created_files:
+            _n_lines += sum(len(op.content) for span_, op_
+                            in per_file.get(op.file, [])
+                            if span_[0] <= lo)
         if (lo < 1 or hi > _n_lines
                 or (lo > hi and not _is_insertion)
                 or (_is_insertion and lo > _n_lines + 1)):
@@ -156,6 +169,8 @@ def _apply_operations(texts, operations):
                            f"overlaps another operation in "
                            f"{op.file}")
             continue
+        if _is_new_file:
+            created_files.add(op.file)
         per_file.setdefault(op.file, []).append((op.span, op))
     work = {p: list(ls) for p, ls in texts.items()}
     for f, ops in per_file.items():
@@ -315,8 +330,21 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
         for name, fn in validators:
             for f, text in sorted(joined.items()):
                 try:
+                    # RR27-05: a validator may return None (the
+                    # universal clean-pass convention — the old loop
+                    # iterated it and the except below read a CLEAN
+                    # pass as 'validator raised TypeError'), a scalar
+                    # error string (one message, not its characters),
+                    # or an iterable of messages.
+                    res = fn(f, text)
+                    if res is None:
+                        msgs: list = []
+                    elif isinstance(res, str):
+                        msgs = [res]
+                    else:
+                        msgs = list(res)
                     val_reasons.extend(
-                        f"{name}: {m}" for m in fn(f, text))
+                        f"{name}: {m}" for m in msgs)
                 except Exception as exc:  # noqa: BLE001 — a broken
                     # validator is a failed validator, never a crash
                     val_reasons.append(
@@ -366,5 +394,12 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
             shutil.rmtree(scratch_repo.parent, ignore_errors=True)
             sessions_dir = scratch_repo.parent.parent
             if sessions_dir.is_dir() and not any(sessions_dir.iterdir()):
-                sessions_dir.rmdir()
+                # RR27-05: a concurrent session touching the directory
+                # between the emptiness check and the rmdir turns a
+                # best-effort cleanup into an unhandled crash in the
+                # FINALLY path — teardown must never fail the run
+                try:
+                    sessions_dir.rmdir()
+                except OSError:
+                    pass
         _delete_anchors(git, session)

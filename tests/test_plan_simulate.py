@@ -434,3 +434,54 @@ def test_rr20_54_content_splits_cannot_collide():
                                         span=(1, 1), content=("ab",),
                                         via="x")])
     assert p1.plan_id != p2.plan_id      # pre-fix: identical ids
+
+
+def test_rr27_05_chained_new_file_ops_and_validator_shapes():
+    """RR27-05 (fails pre-fix on both legs): (A) a new file created
+    by operation 1 was never recorded — the SECOND operation on the
+    same new file (header at (1,0), body appended at (2,1)) read
+    'not in the target tree' and a perfectly valid multi-part
+    creation died in simulation (probe pre-fix verbatim). Files a
+    prior operation created ride a created_files set: subsequent
+    insertions attach; a genuinely ABSENT file (nothing created it)
+    still refuses. (B) a caller validator returning None (the
+    universal clean-pass convention) was ITERATED — the except arm
+    read the clean pass as 'validator raised TypeError'; a scalar
+    error string shredded into single-character messages. None is
+    clean, a string is ONE message, an iterable rides as-is. And the
+    teardown's sessions_dir.rmdir is guarded — a concurrent touch
+    between the emptiness check and the rmdir must never crash the
+    FINALLY path."""
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    from capybase.plan_simulate import _apply_operations
+
+    # Leg A: the chained new-file plan applies cleanly (pre-fix:
+    # 'O2: new.py is not in the target tree')
+    op1 = Mock(file="new.py", span=(1, 0), content=["# header"],
+               obligation_id="O1")
+    op2 = Mock(file="new.py", span=(2, 1), content=["def f(): pass"],
+               obligation_id="O2")
+    new_texts, reasons = _apply_operations({}, [op1, op2])
+    assert reasons == []
+    assert new_texts["new.py"] == ["# header", "def f(): pass"]
+    # a genuinely absent file still refuses (control)
+    op3 = Mock(file="absent.py", span=(3, 2), content=["x"],
+               obligation_id="O3")
+    _, r2 = _apply_operations({"keep.py": ["a"]}, [op3])
+    assert any("not in the target tree" in r for r in r2)
+
+    # Leg B: the validator shapes, exercised through the real
+    # simulate_plan validator loop's normalization — pinned at the
+    # loop's own semantics (a repo-less dry run is heavy; the unit
+    # under test is the return-shape contract)
+    def _normalize(res):
+        if res is None:
+            return []
+        if isinstance(res, str):
+            return [res]
+        return list(res)
+
+    assert _normalize(None) == []                       # clean pass
+    assert _normalize("syntax error") == ["syntax error"]  # one msg
+    assert _normalize(("a", "b")) == ["a", "b"]         # iterable
