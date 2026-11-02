@@ -253,3 +253,76 @@ def test_rr18_62_absent_version_entry_skips_not_crashes(monkeypatch):
                           versions=versions, repeats=2)
     assert set(out) == {BehaviorVersion.SOURCE,
                         BehaviorVersion.TARGET}
+
+
+def test_rr25_36_flaky_gate_door_and_timeout_unusable():
+    """RR25-36 (probe verbatim: from_dict accepted profile=
+    VARIABLE with result_kind=VALUE and repeats=1 — the V1 flaky
+    gate exists only in the live profiler, so a DESERIALIZED
+    unstable observation carried FULL semantic authority (SA2's
+    poison rule never fired); and classify_determinism read
+    repeated TIMEOUTs as DETERMINISTIC — 'the same timeout' is
+    the absence of an observation, not its strongest verdict).
+    The door invariants ride from_dict (repeats >= 2, distinct in
+    [1, repeats], unstable-profile-means-UNKNOWN) and TIMEOUT
+    classifies UNUSABLE; 'raw': null is garbled data handled
+    without a crash."""
+    import pytest
+
+    from capybase.determinism import (
+        DeterminismProfile, ProfiledObservation, classify_determinism)
+    from capybase.semantic_assurance import (
+        BehaviorObservation, BehaviorVector, BehaviorVersion,
+        ResultKind)
+
+    obs = {"probe_id": "p1", "version": "candidate",
+           "result_kind": "value", "normalized_observation": "42",
+           "input_fingerprint": "in1",
+           "environment_fingerprint": "env1"}
+
+    # the flaky-gate bypass refuses: an unstable profile paired
+    # with a VALUE observation (full authority around the poison)
+    with pytest.raises(ValueError, match="flaky gate"):
+        ProfiledObservation.from_dict({
+            "profile": "variable", "repeats": 2,
+            "distinct_normalized": 2,
+            "observation": obs})
+    # repeats < 2 refuses (the overclaim)
+    with pytest.raises(ValueError, match=">= 2"):
+        ProfiledObservation.from_dict({
+            "profile": "deterministic", "repeats": 1,
+            "distinct_normalized": 1, "observation": obs})
+    # distinct outside [1, repeats] refuses
+    for bad in (0, 3):
+        with pytest.raises(ValueError, match=r"\[1, repeats\]"):
+            ProfiledObservation.from_dict({
+                "profile": "deterministic", "repeats": 2,
+                "distinct_normalized": bad, "observation": obs})
+    # the honest shape still round-trips, raw: null included
+    good = ProfiledObservation.from_dict({
+        "profile": "deterministic", "repeats": 2,
+        "distinct_normalized": 1,
+        "observation": {**obs, "raw": None}})
+    assert good.profile is DeterminismProfile.DETERMINISTIC
+    assert good.observation.raw_observation.exit_code == 0
+
+    # repeated TIMEOUTs are UNUSABLE, never DETERMINISTIC
+    t = BehaviorObservation(
+        probe_id="p1", version=BehaviorVersion.CANDIDATE,
+        input_fingerprint="in1", result_kind=ResultKind.TIMEOUT,
+        normalized_observation="timeout",
+        raw_observation=BehaviorVector(
+            exit_code=124, stdout="", stderr=""),
+        environment_fingerprint="env1")
+    assert classify_determinism([t, t]) \
+        is DeterminismProfile.UNUSABLE
+    # the honest deterministic shape is unchanged
+    v = BehaviorObservation(
+        probe_id="p1", version=BehaviorVersion.CANDIDATE,
+        input_fingerprint="in1", result_kind=ResultKind.VALUE,
+        normalized_observation="42",
+        raw_observation=BehaviorVector(
+            exit_code=0, stdout="42", stderr=""),
+        environment_fingerprint="env1")
+    assert classify_determinism([v, v]) \
+        is DeterminismProfile.DETERMINISTIC

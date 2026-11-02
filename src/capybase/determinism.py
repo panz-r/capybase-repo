@@ -82,7 +82,13 @@ def classify_determinism(observations: list) \
             "probe's ONE version (probe_id, version, and the "
             f"fingerprints must all agree); got "
             f"{len(identities)} distinct identities")
-    if any(o.result_kind is ResultKind.UNKNOWN
+    # RR25-36: a probe that timed out on EVERY repeat never
+    # completed at all — "the same timeout" is not determinism,
+    # it is the absence of an observation; certifying it
+    # DETERMINISTIC handed the strongest authority to a probe
+    # that never answered
+    if any(o.result_kind in (ResultKind.UNKNOWN,
+                             ResultKind.TIMEOUT)
            for o in observations):
         return DeterminismProfile.UNUSABLE
     normalized = {o.normalized_observation
@@ -159,17 +165,16 @@ class ProfiledObservation:
                     f"profiled observation's observation dict "
                     f"is missing {required!r} — a truncated "
                     f"entry is garbled, not defaulted")
+        # RR25-36: "raw": null is a garbled entry, never a crash
+        raw = observation.get("raw")
+        raw = raw if isinstance(raw, dict) else {}
         vector = BehaviorVector(
-            exit_code=observation.get("raw", {}).get(
-                "exit_code", 0),
-            stdout=observation.get("raw", {}).get("stdout", ""),
-            stderr=observation.get("raw", {}).get("stderr", ""),
-            exception_class=observation.get("raw", {}).get(
-                "exception_class", ""),
-            serialized_result=observation.get("raw", {}).get(
-                "serialized_result", ""),
-            state_delta=observation.get("raw", {}).get(
-                "state_delta", ""))
+            exit_code=raw.get("exit_code", 0),
+            stdout=raw.get("stdout", ""),
+            stderr=raw.get("stderr", ""),
+            exception_class=raw.get("exception_class", ""),
+            serialized_result=raw.get("serialized_result", ""),
+            state_delta=raw.get("state_delta", ""))
         try:
             kind = ResultKind(
                 observation.get("result_kind", "unknown"))
@@ -190,6 +195,29 @@ class ProfiledObservation:
             raw_observation=vector,
             environment_fingerprint=observation.get(
                 "environment_fingerprint", ""))
+        # RR25-36: the door invariants the live profiler enforces
+        # (profile_probe's own law) — repeats >= 2 (a DETERMINISTIC
+        # verdict from one run is an overclaim), distinct within
+        # [1, repeats], and the V1 FLAKY GATE: an _UNSTABLE profile
+        # (variable/unusable) rides ONLY as an UNKNOWN observation
+        # (SA2's poison rule then refuses it authority) — a
+        # deserialized VARIABLE-with-VALUE carried FULL authority
+        if repeats < 2:
+            raise ValueError(
+                "profiled observation repeats must be >= 2 — "
+                "a single repeat verifies nothing")
+        if not 1 <= distinct <= repeats:
+            raise ValueError(
+                "profiled observation distinct_normalized must "
+                f"be in [1, repeats]; got {distinct} of "
+                f"{repeats}")
+        if profile in (DeterminismProfile.VARIABLE,
+                       DeterminismProfile.UNUSABLE) \
+                and kind is not ResultKind.UNKNOWN:
+            raise ValueError(
+                "an unstable profile rides only as an UNKNOWN "
+                "observation (the V1 flaky gate — a VALUE "
+                "observation would carry full authority)")
         return cls(observation=rebuilt, profile=profile,
                    repeats=repeats, distinct_normalized=distinct)
 

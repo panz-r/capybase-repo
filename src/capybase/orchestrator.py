@@ -21330,7 +21330,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                 )
                                             _compiling[_side_name] = bool(_side_check.passed)
                                         self._f1_compile_clean_mech.set_compiling_sides(
-                                            _compiling)
+                                            _compiling, path=path)
                                         self._f1_tier2_mech.enabled = False
                                         try:
                                             _f1_result_b = _pipe.execute(
@@ -21676,7 +21676,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                             _hf_side_from_pipe = None
                             if _f2_side is None and _both_clean and _sides_f1:
                                 self._churn_fallback_mech.set_compiling_sides(
-                                    dict(_compiling))
+                                    dict(_compiling), path=path)
                                 self._f1_tier2_mech.enabled = False
                                 try:
                                     _hf_result = _pipe.execute(
@@ -32609,7 +32609,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                                 whole_text=_np_st)
                                             _np_compiling[_np_sn] = bool(_np_chk.passed)
                                     self._f1_compile_clean_mech.set_compiling_sides(
-                                        _np_compiling)
+                                        _np_compiling, path=unit.path)
                                     from capybase.pipeline import (
                                         PreEscalateContext as _PEC,
                                         Stage as _Stg,

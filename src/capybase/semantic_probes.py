@@ -548,7 +548,9 @@ def generate_inputs(surface: ChangedSurface) -> list:
 def generate_probes(surface: ChangedSurface,
                     template: ProbeTemplate) -> list:
     """Every probe for the surface, deduped by final command
-    (the first generator's origin wins; duplicates are a fact of
+    (RR25-23: the RICHER item wins a collision — provenance, the
+    changed region, and predicted-to-differ outrank a bare test
+    literal of the same value; duplicates are a fact of
     overlapping surface material, not an error). A pure function
     of (surface, template) — byte-for-byte reproducible, no
     randomness anywhere."""

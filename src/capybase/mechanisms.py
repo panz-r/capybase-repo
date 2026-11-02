@@ -271,14 +271,22 @@ class ChurnFallbackTakeover:
     def name(self) -> str:
         return "churn_fallback_takeover"
 
-    def set_compiling_sides(self, verdicts: dict[str, bool]) -> None:
+    def set_compiling_sides(self, verdicts: dict[str, bool],
+                            *, path: "str | None" = None) -> None:
+        """RR25-35 (the review's completion): same scoping law as
+        F1CompileCleanTakeover — a verdict set for file A never
+        authorizes a takeover of file B."""
         self._compiling_sides = verdicts
+        self._scope_path = path
 
     def engage(self, ctx: StageContext) -> MechanismResult | None:
         if not isinstance(ctx, RepairExhaustedContext):
             return None
         if not ctx.sides or not self._compiling_sides:
             return None
+        if (self._scope_path is not None
+                and self._scope_path != ctx.path):
+            return None  # another file's verdicts — not ours
         compiling = [s for s, ok in self._compiling_sides.items() if ok]
         if sorted(compiling) != ["current", "replayed"]:
             return None  # not exactly both — compile-clean/tier-2 territory
