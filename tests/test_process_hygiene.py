@@ -187,8 +187,15 @@ def test_rr26_07_deleted_cwd_spares_non_build_tools():
         shutil.rmtree(root)      # the worktree vanishes under them
         time.sleep(0.3)
 
-        kill_stale_build_processes()
-
+        # the sweep carries its own 5s /proc deadline — under a
+        # busy host's process table it can expire before reaching
+        # our targets (the report's own leg-B blast radius), so
+        # the pin RETRIES; the shell invariant must hold across
+        # EVERY sweep
+        sweep_deadline = time.monotonic() + 30
+        while gcc.poll() is None and time.monotonic() < sweep_deadline:
+            kill_stale_build_processes()
+            time.sleep(0.2)
         shell_alive = shell.poll() is None
         gcc_alive = gcc.poll() is None
         for p in (shell, gcc):
