@@ -1025,3 +1025,66 @@ def test_no_targeted_gate_leaves_the_swap_unchanged(tmp_path: Path):
         lambda path, text: (called.append(text), None)[1])
     out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
     assert out is not None  # None verdict → accept as before
+
+
+def test_rr24_52_two_resurrected_blocks_prune_without_drift(tmp_path):
+    """RR24-52 (fails pre-fix): spans are ORIGINAL-buffer
+    coordinates, but the loop deleted findings-order against the
+    MUTATED list — the second block's stale span cut INNOCENT
+    lines while the block itself survived (probe pre-fix with the
+    live find_block_run: BLOCK_B preserved, line12/line13
+    destroyed). All spans collect first, delete HIGHEST-first;
+    the multiset fallback stays content-based."""
+    from capybase.merge_intent import detect_resurrection
+
+    live1 = "\n".join(f"live1_{i} = {i}" for i in range(10))
+    live2 = "\n".join(f"live2_{i} = {i}" for i in range(10))
+    tail = "\n".join(f"tail_{i} = {i}" for i in range(4))
+    block_a = "\n".join(f"def deadA_{i}():\n    return {i}"
+                        for i in range(2))
+    block_b = "\n".join(f"def deadB_{i}():\n    return {i}"
+                        for i in range(2))
+    base = f"{live1}\n\n{block_a}\n\n{live2}\n\n{block_b}\n\n{tail}\n"
+    cur = f"{live1}\n\n{live2}\n\n{tail}\n"      # deletes BOTH blocks
+    rep = base.replace("live1_0 = 0", "live1_0 = 42")  # edit + keep
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    build_multistep_rebase(
+        repo,
+        base_files={"app.py": base},
+        feat_commits=[CommitEdit("feat: edit live1", {"app.py": rep})],
+        main_commits=[CommitEdit("main: delete both blocks",
+                                 {"app.py": cur})],
+        stop_early=True,
+    )
+    worktree = (repo / "app.py").read_text()
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="app.py", language="python",
+        conflict_type="UU", unit_id="app.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=worktree, marker_span=(2, 4),
+    )
+    orch = _orch(repo)
+    # sanity: both blocks are real resurrection findings with runs
+    res = detect_resurrection(base, cur, rep)
+    assert len(res) == 2, [f.text[:20] for f in res]
+    from capybase.merge_intent import find_block_run
+    assert all(find_block_run(rep, f.text) is not None for f in res)
+
+    out = orch._try_deletion_respect_prune(
+        "app.py", "python", [unit], rep, res,
+        {"base": base, "current": cur, "replayed": rep}, base)
+    assert out is not None
+    text = out[0][1].resolved_text
+    # both blocks gone
+    assert "deadA_0" not in text and "deadB_0" not in text
+    # EVERY innocent line survives (the drift deleted tail lines)
+    for i in range(4):
+        assert f"tail_{i} = {i}" in text, f"tail_{i} lost: {text!r}"
+    # the replayed edit survives
+    assert "live1_0 = 42" in text

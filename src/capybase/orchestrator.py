@@ -34609,12 +34609,26 @@ attach_brief_advisory(prompt, _brief, _window)
         # rejects any pruned buffer that stops parsing.
         lines = buffer.splitlines()
         pruned_by_span = pruned_by_line = 0
+        # RR24-52: spans are ORIGINAL-buffer coordinates — deleting
+        # in findings order shifted every later span's target (the
+        # second block's span cut INNOCENT lines after the first
+        # deletion while the block itself survived). Collect ALL
+        # spans first (same coordinate system), delete HIGHEST
+        # first so removals never shift what remains; the multiset
+        # fallback then runs content-based over the pruned lines
+        # (coordinate-free by construction).
+        span_findings = []
+        rest_findings = []
         for f in findings:
             span = find_block_run(buffer, f.text)
             if span is not None:
-                del lines[span[0]:span[1]]
-                pruned_by_span += 1
-                continue
+                span_findings.append((span[0], span[1], f))
+            else:
+                rest_findings.append(f)
+        for start, end, _f in sorted(span_findings, reverse=True):
+            del lines[start:end]
+            pruned_by_span += 1
+        for f in rest_findings:
             remaining = ["".join(l.split()) for l in f.text.splitlines()
                          if l.strip()]
             out_lines: list[str] = []
