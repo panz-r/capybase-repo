@@ -202,24 +202,28 @@ class StructuralDiff3Way:
 
 
 def _normalize_body_ws_only(text: str, *, lang: str | None = None) -> str:
-    """Whitespace-collapse WITHOUT blanking string literals or stripping comments.
+    """Whitespace-collapse ONLY — nothing else is touched.
 
     Used by :func:`_bodies_differ` for change detection: a string-value change
     (``return 'hi'`` vs ``return 'bye'``) IS a real body change for merge
-    purposes, so we preserve string content. Only whitespace is normalized so
-    reformatting doesn't register as a change.
+    purposes, so string content is preserved; and (RR24-07) comments are
+    preserved VERBATIM too — an added ``# note`` or ``// note`` line is a real
+    change: git's 3-way merge conflicts on a modify/delete even when the
+    keeping side touched only comments, so classifying that CLEAN both
+    mispredicted git and silently discarded the keeping side's edit. Only
+    whitespace is normalized so reformatting doesn't register as a change.
 
-    ``lang`` selects which comment-only lines are stripped (``//`` for Family-A,
-    ``#`` for Python/Ruby) — otherwise a Rust ``#[cfg(test)]`` or C ``#define``
-    line is wrongly dropped as a Python comment, masking a real change.
+    ``lang`` no longer affects the result — the per-language comment
+    filtering it configured was the RR24-07 disease; the parameter is
+    kept for call-site compatibility (and the round-7 attribute law it
+    guarded is subsumed: NOTHING is filtered now, so no language's
+    attribute/macro lines can be dropped).
     """
     if not text:
         return ""
-    # Strip comment-only lines (with multi-line block-comment state), then
-    # collapse whitespace — but keep string literals intact.
-    from capybase.adapters.abstract_parser import _filter_code_lines
-    kept = _filter_code_lines(text.split("\n"), lang=lang)
-    return " ".join(" ".join(kept).split())
+    # RR24-07: collapse whitespace across lines; comment and string
+    # content rides verbatim (change detection is comment-sensitive).
+    return " ".join(text.split())
 
 
 def _bodies_differ(a: StructuralUnit, b: StructuralUnit, *, lang: str | None = None) -> bool:

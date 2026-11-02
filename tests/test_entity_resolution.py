@@ -1277,3 +1277,53 @@ def test_r40_entity_merge_agreed_shared_addition_resolves():
     assert result.count("def shared():") == 1, (
         f"shared addition not emitted once: {result!r}"
     )
+
+
+def test_rr24_07_comment_only_edits_are_real_body_changes():
+    """RR24-07 (fails pre-fix): _normalize_body_ws_only called
+    _filter_code_lines — comment-only lines were STRIPPED, so a
+    body whose only edit was an added/deleted comment normalized
+    IDENTICALLY and _bodies_differ said UNCHANGED: the 3-way
+    classify then read a modify/delete (right kept the unit but
+    touched its comments) as DELETED_LEFT_CLEAN — 'git applies the
+    deletion cleanly' — when git's 3-way merge CONFLICTS on any
+    modify/delete, and the keeping side's comment edit was silently
+    discarded (probe pre-fix: comment-add and comment-del both
+    undetected). Whitespace-collapse only now: comments and strings
+    ride verbatim; the round-7 attribute law (lang-scoped
+    filtering) is subsumed — NOTHING is filtered, so no language's
+    attribute lines can drop."""
+    from capybase.adapters.abstract_parser import StructuralUnit
+    from capybase.adapters.structural_diff import (_bodies_differ,
+                                                   _normalize_body_ws_only)
+
+    def u(body):
+        return StructuralUnit(kind="function", name="f",
+                              span=(0, 2), body=body)
+
+    # the victims: comment-only add and delete are real changes
+    assert _bodies_differ(
+        u("def f():\n    return 1"),
+        u("def f():\n    # CRITICAL: caller must hold lock\n"
+          "    return 1"), lang="python") is True   # pre-fix: False
+    assert _bodies_differ(
+        u("def f():\n    # note\n    return 1"),
+        u("def f():\n    return 1"), lang="python") is True
+    # comments ride VERBATIM in the normalization
+    assert "# CRITICAL" in _normalize_body_ws_only(
+        "def f():\n    # CRITICAL\n    return 1")
+    # family-A comments too
+    assert _bodies_differ(
+        u("int f() {\n    return 1;\n}"),
+        u("int f() {\n    /* thread-unsafe */\n    return 1;\n}"),
+        lang="c") is True
+    # controls: pure reformatting is still NOT a change; string
+    # edits still ARE; the round-7 attribute law subsumed
+    assert not _bodies_differ(
+        u("def f():\n    return  1"),
+        u("def f():  \n    return 1 "), lang="python")
+    assert _bodies_differ(
+        u("return 'hi'"), u("return 'bye'"), lang="python")
+    assert _bodies_differ(
+        u("fn f() {\n    #[cfg(test)]\n    let x = 1;\n}"),
+        u("fn f() {\n    let x = 1;\n}"), lang="rust")
