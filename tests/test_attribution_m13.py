@@ -215,16 +215,25 @@ def test_the_completion_fixture_selection(tmp_path):
 def test_a_garbage_counterfactual_token_refuses(tmp_path):
     """The closed counterfactual vocabulary is CHECKED, never
     fallen through: a typo'd or future outcome token must never
-    silently read as not-run."""
+    silently read as not-run. RR26-27 evolution: the garbage example
+    moved from 'Changed' to a GENUINE typo — casing now normalizes
+    (casing is spelling, not a token error), so 'Changed' parses as
+    'changed'; the closed-set refusal itself stands for real garbage."""
     plan, shas = _series(tmp_path)
     try:
         attribute_escalation(
             _pt(shas["C1 add foo"]), plan,
-            shas["C3 edit foo"], counterfactual="Changed")
+            shas["C3 edit foo"], counterfactual="chnged")
     except ValueError as e:
         assert "counterfactual" in str(e)
     else:
         raise AssertionError("garbage counterfactual accepted")
+    # RR26-27: the cased spelling of a REAL token parses (the
+    # normalized vocabulary); only a genuine typo refuses
+    rec = attribute_escalation(
+        _pt(shas["C1 add foo"]), plan,
+        shas["C3 edit foo"], counterfactual="Changed")
+    assert rec.counterfactual == "Changed"
 
 
 def test_same_item_attribution_is_explicit(tmp_path):
