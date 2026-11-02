@@ -436,3 +436,47 @@ def test_rr20_26_contraction_conflicts_keep_their_exact_reuse(tmp_path):
         region_kind="function")
     assert declined.resolved_text == ""           # no full match
     assert any("whole-file-on-region" in nm for nm in declined.near_misses)
+
+
+def test_rr24_01_trailing_newline_asymmetry_is_not_structure():
+    """RR24-01 (fails pre-fix; the report's headline victim CALIBRATED:
+    the SYMMETRIC case — every side carrying the trailing newline —
+    did NOT diverge, the phantoms matched each other; the real
+    victims are the ASYMMETRIC shapes). split("\\n") manufactured a
+    phantom trailing "" for every POSIX-terminated buffer: an
+    extraction pathway whose slice carried the trailing newline
+    against one that didn't (marker hunks vs diff3-refined slices)
+    counted a phantom +/-1 line edit and the SAME structural edit
+    hashed apart — breaking same-shape memory retrieval; an empty
+    file "\\n" read as TWO lines. splitlines() on both _normalize
+    and _side_shape: the trailing artifact collapses, interior
+    blank lines stay LINES (RR17-32's law)."""
+    from capybase.memory.shape import (_normalize, _side_shape,
+                                       conflict_shape_hash)
+    # victim 1: the asymmetric extraction pair hashes IDENTICALLY
+    # (pre-fix: divergent — the phantom removal on each side)
+    h_asym = conflict_shape_hash(base="def f():\n    return 1\n",
+                                 current="def f():\n    return 2",
+                                 replayed="def f():\n    return 3")
+    h_sym = conflict_shape_hash(base="def f():\n    return 1",
+                                current="def f():\n    return 2",
+                                replayed="def f():\n    return 3")
+    assert h_asym == h_sym                # pre-fix: !=
+    # a side missing ONLY the trailing newline vs base: no phantom
+    assert _side_shape(_normalize("a\n"), _normalize("a")) == (0, 0, 0)
+    # victim 2: the empty file is not 2 lines (a lone-empty-line
+    # buffer normalizes to empty — the degenerate single blank
+    # reads as no structure; pre-fix: "\\n" carried TWO)
+    assert _normalize("\n") == ""
+    # the RR17-32 law rides unchanged: interior blanks are lines
+    base = "def a(): pass\n\ndef b(): pass"
+    tight = "def a(): pass\ndef b(): pass"
+    assert _side_shape(_normalize(base), _normalize(tight)) == (0, 1, 0)
+    assert conflict_shape_hash(base=base, current=base,
+                               replayed=tight) != \
+        conflict_shape_hash(base=base, current=base, replayed=base)
+    # an interior blank ADD is still an added line
+    assert _side_shape(_normalize("a\nb"),
+                       _normalize("a\n\nb")) == (1, 0, 0)
+    # cosmetic control
+    assert _normalize("a  b\n  \nc") == "a b\n\nc"

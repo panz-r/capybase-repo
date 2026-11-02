@@ -32,13 +32,15 @@ def _normalize(text: str) -> str:
     """
     if not text:
         return ""
-    lines = text.split("\n")
-    # RR17-32: blank lines are LINES — filtering them collapsed a
-    # deleted/inserted blank separator into shape (0,0,0) and made
-    # differently-spaced conflicts hash-identical, contradicting the
-    # docstring's own law. A whitespace-only line normalizes to ""
-    # (cosmetic), an empty line stays empty, and the line COUNT
-    # carries the structure.
+    # RR24-01: splitlines() — split("\n") manufactured a PHANTOM
+    # trailing "" for every POSIX-terminated buffer ("a\n" read as
+    # 2 lines, an empty file "\n" as 2), so an extraction pathway
+    # whose slice carried the trailing newline against one that
+    # didn't counted a phantom add/remove line and the SAME edit
+    # hashed apart. Interior blank lines are still LINES (RR17-32's
+    # law — splitlines keeps every line the buffer actually has;
+    # only the trailing artifact collapses).
+    lines = text.splitlines()
     return "\n".join(_WS_RE.sub(" ", ln.strip()) for ln in lines)
 
 
@@ -54,8 +56,12 @@ def _side_shape(base_norm: str, side_norm: str) -> tuple[int, int, int]:
 
     if not side_norm and not base_norm:
         return (0, 0, 0)
-    b_lines = base_norm.split("\n") if base_norm else []
-    s_lines = side_norm.split("\n") if side_norm else []
+    # RR24-01: splitlines() on both sides — no phantom trailing ""
+    # (an asymmetric trailing newline between base and a side read
+    # as a +/-1 line edit that no extraction pathway difference
+    # should see).
+    b_lines = base_norm.splitlines() if base_norm else []
+    s_lines = side_norm.splitlines() if side_norm else []
     sm = line_matcher(b_lines, s_lines)
     added = removed = changed = 0
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
