@@ -436,3 +436,31 @@ def test_rr22_09_quoted_feature_keys_read_as_present():
         item) is False
     assert c.already_present(
         text, 'tokio-util = { features = ["rt", "net"] }') is False
+
+
+def test_rr24_25_inline_comments_survive_the_array_codec():
+    """RR24-25 (fails pre-fix): the array regexes anchored with a
+    strict \\s*$ — TOML permits a trailing comment after the array
+    ('members = ["core"] # workspace members'), the anchor refused
+    the whole line, and heavily-commented manifests were completely
+    excluded from deterministic array union (probe pre-fix:
+    try_edit None, already_present False — a trivial mechanical
+    union escalating to the LLM). The anchor now tolerates the
+    comment, and the splice touches ONLY the array (the comment
+    rides verbatim)."""
+    from capybase.manifest_union import _manifest_codec
+    codec = _manifest_codec()
+    text = 'members = ["core"] # workspace members\n'
+    r = codec.try_edit(text, 'members = ["extra"]\n', "")
+    assert r is not None                      # pre-fix: None
+    lo, hi, repl = r
+    out = text[:lo] + repl + text[hi:]
+    assert out == 'members = ["core", "extra"] # workspace members\n'
+    # the idempotence leg: the union present, comment and all
+    assert codec.already_present(
+        'members = ["core", "extra"] # note\n',
+        'members = ["extra"]\n') is True      # pre-fix: False
+    # the comment-free control rides byte-identically
+    assert codec.try_edit('members = ["core"]\n',
+                          'members = ["extra"]\n', "") == \
+        (10, 18, '["core", "extra"]')

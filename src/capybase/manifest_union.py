@@ -167,7 +167,11 @@ def _manifest_codec():
                     line = raw_line.rstrip("\r\n")
                     m_old = _re.match(
                         rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
-                        rf"\s*=\s*\[(.*)\]\s*$",
+                        # RR24-25: TOML permits a trailing comment
+                        # after the array — the strict \s*$ anchor
+                        # refused the whole line and the codec
+                        # declined heavily-commented manifests.
+                        rf"\s*=\s*\[(.*)\](?:\s*#.*)?$",
                         line)
                     if m_old:
                         return _parse_toml_array_items(m_old.group(1))
@@ -306,7 +310,7 @@ def _manifest_codec():
                 occs = []
                 off = 0
                 arr_rx = (rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
-                          rf"\s*=\s*\[(.*)\]\s*$")
+                          rf"\s*=\s*\[(.*)\](?:\s*#.*)?$")
                 for raw_line in text.splitlines(keepends=True):
                     line = raw_line.rstrip("\r\n")
                     m_old = _re.match(arr_rx, line)
