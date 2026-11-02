@@ -1017,19 +1017,23 @@ def test_review_fix_return_statement_is_not_a_definition(tmp_path):
 
 
 def test_review_fix_near_name_sees_declarations_and_members(tmp_path):
-    """signature_compatible's alternatives are consumable: an enum/
-    class head and a member declaration are near-name candidates; a
-    bare call statement still is not."""
+    """signature_compatible's alternatives are consumable near-name
+    DECLARATIONS. RR24-60 EVOLVED (the pin froze the pre-law shape):
+    a callable PROTOTYPE near-name is a candidate; an enum/class
+    head and a member VARIABLE are NOT (non-callable — the repair
+    ladder once substituted a variable into a call site); a bare
+    call statement still is not."""
     from capybase.search_expansion import (
         STRATEGY_SIGNATURE_COMPATIBLE, SearchExpander)
     d = tmp_path
     (d / "a.cpp").write_text(
         "class Transfor {\n  int x;\n};\n"
         "bool Transform_ = false;\n"
-        "Transform(a, b);\n")
+        "Transform(a, b);\n"
+        "int Transfor(int a, int b);\n")
     names = sorted(h.anchor.symbol for h in SearchExpander(d).expand(
         STRATEGY_SIGNATURE_COMPATIBLE, "Transform").hits)
-    assert names == ["Transfor", "Transform_"]
+    assert names == ["Transfor"]          # the callable prototype
 
 
 def test_review_fix_stoplist_governs_heads_only():

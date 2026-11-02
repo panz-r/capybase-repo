@@ -110,7 +110,7 @@ def test_positive_evidence_upgrades_only_the_matching_hypothesis(
     the eventual brief (graph.best) CHANGES."""
     graph = _competing_graph()
     before_statuses = {h.label: h.status for h in graph.hypotheses}
-    assert before_statuses["competing:Foo::bar:Baz::bar"] == "UNRESOLVED"
+    assert before_statuses["competing:Foo::bar:src/new/baz.cpp:Baz::bar"] == "UNRESOLVED"
     observer = Observer(SearchExpander(two_strategy_repo))
     outcome = observer.observe(
         OBS_FIND_MIGRATED_CALLERS, symbol="Foo::bar",
@@ -119,8 +119,8 @@ def test_positive_evidence_upgrades_only_the_matching_hypothesis(
     assert outcome.found[0]["repo_path"] == "src/migrated.cpp"
     notes = corroborate(outcome, graph)
     by_label = {h.label: h for h in graph.hypotheses}
-    direct = by_label["competing:Foo::bar:Baz::bar"]
-    wrapper = by_label["competing:Foo::bar:Wrapper::bar"]
+    direct = by_label["competing:Foo::bar:src/new/baz.cpp:Baz::bar"]
+    wrapper = by_label["competing:Foo::bar:src/new/wrap.cpp:Wrapper::bar"]
     # the direct hypothesis upgraded with the observation as evidence
     assert direct.status == STATUS_CONFIRMED
     assert direct.claims[0].source == f"{DETERMINISTIC}:{OBS_FIND_MIGRATED_CALLERS}"
