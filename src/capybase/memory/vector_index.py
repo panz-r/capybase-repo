@@ -183,14 +183,52 @@ class NumpyVectorCache(VectorCache):
             pass
 
     def _write(self, arr, keys: list[str], *, append_manifest: bool) -> None:
+        import os
+
         import numpy as np
 
         self.array_path.parent.mkdir(parents=True, exist_ok=True)
-        np.save(self.array_path, arr)
-        mode = "a" if append_manifest and self.manifest_path.is_file() else "w"
-        with open(self.manifest_path, mode, encoding="utf-8") as fh:
-            for k in keys:
-                fh.write(k + "\n")
+        # RR24-03: STAGED write — np.save used to hit the LIVE array
+        # first and the manifest second, so any failure in the
+        # manifest leg (SIGTERM, ENOSPC mid-write, a refused open)
+        # landed N+K rows over N keys: RR19-11's lockstep guard then
+        # read every future load() as PERMANENT cold and add()
+        # rebuilt over the corpse — the whole cache re-embedded per
+        # run after one interrupted write. Both halves now stage to
+        # pid-unique temps (np.save through an open HANDLE — the
+        # path form appends '.npy' to the temp name and the replace
+        # would miss), fsync, then replace back-to-back with the
+        # MANIFEST LAST: the manifest is the commit marker — a state
+        # where the manifest is NEW always has the array NEW too,
+        # and the only intermediate state (new array, old manifest)
+        # is the SAFE drift the lockstep guard already refuses.
+        tmp_arr = self.array_path.with_name(
+            f".{self.array_path.name}.{os.getpid()}.tmp")
+        tmp_man = self.manifest_path.with_name(
+            f".{self.manifest_path.name}.{os.getpid()}.tmp")
+        try:
+            with open(tmp_arr, "wb") as fh:
+                np.save(fh, arr)
+                fh.flush()
+                os.fsync(fh.fileno())
+            lines: list[str] = []
+            if append_manifest and self.manifest_path.is_file():
+                lines = self._read_manifest()
+            with open(tmp_man, "w", encoding="utf-8") as fh:
+                for k in [*lines, *keys]:
+                    fh.write(k + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_arr, self.array_path)
+            os.replace(tmp_man, self.manifest_path)
+        except BaseException:
+            # the temps never graduate: no half-state on the live pair
+            for t in (tmp_arr, tmp_man):
+                try:
+                    t.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
 
     def _read_manifest(self) -> list[str]:
         out: list[str] = []

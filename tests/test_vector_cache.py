@@ -445,3 +445,73 @@ def test_rr22_07_review_wal_refusal_never_breaks_the_cache(tmp_path,
     cache.add([[0.1, 0.2]], ["k"])
     vecs, keys = cache.load()
     assert keys == ["k"]
+
+
+def test_rr24_03_a_failed_write_never_clobbers_the_live_pair():
+    """RR24-03 (fails pre-fix): _write np.saved the LIVE array first
+    and wrote the manifest second — a failure in the manifest leg
+    (SIGTERM, ENOSPC, a refused open) landed N+K rows over N keys,
+    RR19-11's lockstep guard then read every future load() as
+    PERMANENT cold and add() rebuilt over the corpse: the whole
+    cache re-embedded every run after one interrupted write. The
+    write is now STAGED: both halves go to pid-unique temps (np.save
+    through an open handle — the path form appends '.npy' to the
+    temp name), fsync, then replace back-to-back with the MANIFEST
+    LAST (the commit marker: a new manifest always has a new array
+    under it; the only intermediate state is the safe drift the
+    lockstep guard refuses). A failure in the staging legs leaves
+    the live pair byte-untouched and cleans its temps.
+
+    THE BLUEPRINT'S np.save(tmp_path) CALIBRATED: the path form
+    appends '.npy' to a name not ending in .npy, so its os.replace
+    would have missed the source entirely."""
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+
+    import builtins
+
+    from capybase.memory.vector_index import NumpyVectorCache
+
+    d = Path(tempfile.mkdtemp())
+    cache = NumpyVectorCache(d / "cache")
+    cache.add([[0.1, 0.2]] * 5, [f"k{i}" for i in range(5)])
+    before_arr = (d / "cache.npy").read_bytes()
+    before_man = (d / "cache.npy.manifest.jsonl").read_bytes()
+
+    real_open = builtins.open
+
+    import os as _os
+
+    tmp_man_name = (f".{cache.manifest_path.name}."
+                    f"{_os.getpid()}.tmp")
+
+    def refusing_open(file, mode="r", *a, **k):
+        # refuse WRITES to the manifest — the LIVE one (pre-fix's
+        # write leg) AND the staged temp (post-fix's) — while the
+        # RR19-11 lockstep guard's legitimate READ passes
+        if (any(c in mode for c in "wa")
+                and Path(file).name in (
+                    cache.manifest_path.name, tmp_man_name)):
+            raise OSError(28, "No space left on device")
+        return real_open(file, mode, *a, **k)
+
+    # the failure lands in the MANIFEST leg while the batch is being
+    # persisted: pre-fix np.save had already clobbered the live array
+    with patch.object(builtins, "open", refusing_open):
+        cache.add([[0.3, 0.4]] * 3, ["n0", "n1", "n2"])
+    # the live pair is byte-untouched and still loads 5/5
+    assert (d / "cache.npy").read_bytes() == before_arr
+    assert (d / "cache.npy.manifest.jsonl").read_bytes() == before_man
+    v, k = cache.load()
+    assert len(v) == 5 and len(k) == 5        # pre-fix: [] / [] (cold)
+    # the temps never graduate
+    assert [p.name for p in d.iterdir() if ".tmp" in p.name] == []
+
+    # the healthy paths ride unchanged (controls): append and rebuild
+    cache.add([[0.3, 0.4]] * 3, ["n0", "n1", "n2"])
+    v2, k2 = cache.load()
+    assert len(v2) == 8 and k2 == [f"k{i}" for i in range(5)] + \
+        ["n0", "n1", "n2"]
+    cache.rebuild([[0.5, 0.6]] * 2, ["r0", "r1"])
+    assert cache.load()[1] == ["r0", "r1"]
