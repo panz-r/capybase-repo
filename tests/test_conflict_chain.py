@@ -282,3 +282,24 @@ def test_rr21_35_escalated_advice_names_the_actual_commits():
     chain2 = _chain([2, 3], escalated=2)
     rec2 = chain2.recommendation()
     assert "2 of 2 conflict(s) across commit(s) 3, 4 escalated" in rec2
+
+
+def test_rr24_29_recommendation_denominator_is_conflicts_not_commits():
+    """RR24-29: 3 escalations across 2 commits (two conflicts in
+    commit 1, one in commit 2) printed '3 of 2 conflict(s)' —
+    impossible math; the denominator is the CONFLICT tally (the
+    same law characterization already follows per RR15-18)."""
+    from capybase.conflict_chain import ConflictChain
+
+    chain = ConflictChain(
+        path="src/config.py", kind="function", name="parse_config",
+        commit_indices=(0, 1), escalated_count=3, conflict_count=3)
+    rec = chain.recommendation()
+    assert "(3 of 3 conflict(s) across commit(s) 1, 2 escalated)" in rec
+
+    # the zero-tally fallback keeps the commit count (never a bare 0)
+    fb = ConflictChain(
+        path="a.py", kind="function", name="f",
+        commit_indices=(2, 5), escalated_count=1, conflict_count=0)
+    assert "(1 of 2 conflict(s) across commit(s) 3, 6 escalated)" \
+        in fb.recommendation()

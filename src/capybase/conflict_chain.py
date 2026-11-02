@@ -102,9 +102,14 @@ class ConflictChain:
             # between non-contiguous members): a chain at 1, 2, 8
             # with only 8 escalated read '1-8 escalated'.
             listed = ", ".join(str(c) for c in commits_human)
+            # RR24-29: the denominator is the CONFLICT tally, not the
+            # commit tally — 3 escalations across 2 commits printed
+            # "3 of 2 conflict(s)" (impossible math; RR15-18 fixed
+            # the same disease in characterization and left this leg).
+            total = self.conflict_count or len(self.commit_indices)
             return (
                 f"resolve the {name} chain in {self.path} manually "
-                f"({self.escalated_count} of {len(commits_human)} "
+                f"({self.escalated_count} of {total} "
                 f"conflict(s) across commit(s) {listed} escalated)"
             )
         if n >= 4:
