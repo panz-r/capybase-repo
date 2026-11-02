@@ -82,13 +82,18 @@ def extract_residuals(
     # join by change_id for the source span + the anchor evidence (the
     # plan preserves the mapper's ids; the mapper owns source-side
     # coordinates and the anchors)
-    source_spans: dict[str, tuple[int, int]] = {}
-    anchor_ev: dict[str, tuple[tuple[str, int, int | None, str, int], ...]] = {}
-    for mcs in mapped_by_path.values():
+    # RR25-30: keyed by (path, change_id) — per-file extractors
+    # assign per-file sequential ids ("c0", "c1", ...), and the
+    # flat change_id keying let a LATER file's "c0" silently
+    # overwrite an earlier file's source_span and anchors (the
+    # cross-file collision class)
+    source_spans: dict[tuple, tuple[int, int]] = {}
+    anchor_ev: dict[tuple, tuple[tuple[str, int, int | None, str, int], ...]] = {}
+    for path, mcs in mapped_by_path.items():
         for mc in mcs:
-            source_spans[mc.change_id] = (mc.source_span.start,
-                                          mc.source_span.end)
-            anchor_ev[mc.change_id] = tuple(
+            source_spans[(path, mc.change_id)] = (
+                mc.source_span.start, mc.source_span.end)
+            anchor_ev[(path, mc.change_id)] = tuple(
                 (a.side, a.source_line, a.target_line, a.match_kind,
                  a.duplicate_count)
                 for a in mc.anchors)
@@ -101,7 +106,12 @@ def extract_residuals(
             if text is None:
                 continue  # unknown target text: not a triple
             lines = text.splitlines()
-            lo = ch.target_span.start - 1
+            # RR25-30: the SAME guarded formula the byte gate used
+            # (eligibility/transport) — without max(0, ...) a
+            # start=0 span sliced lines[-1:hi], Python read the -1
+            # from the END, and the triple's current side went
+            # empty against the docstring's byte-for-byte promise
+            lo = max(0, ch.target_span.start - 1)
             hi = max(lo, ch.target_span.end)
             out.append(MappedConflict(
                 change_id=ch.change_id,
@@ -111,8 +121,9 @@ def extract_residuals(
                 base=tuple(ch.preimage),
                 current=tuple(lines[lo:hi]),
                 replayed=tuple(ch.postimage),
-                source_span=source_spans.get(ch.change_id, (0, 0)),
+                source_span=source_spans.get(
+                    (fp.path, ch.change_id), (0, 0)),
                 target_span=(ch.target_span.start, ch.target_span.end),
-                anchors=anchor_ev.get(ch.change_id, ()),
+                anchors=anchor_ev.get((fp.path, ch.change_id), ()),
             ))
     return out

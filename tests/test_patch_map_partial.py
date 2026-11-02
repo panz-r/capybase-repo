@@ -1253,3 +1253,65 @@ def test_rr25_11_span_bounds_and_satisfied_pre_state():
     assert verify_accounting(
         "y\n2\n", "x\n2\n",
         [ob("o3", (1, 1), ObligationState.TRANSPORTED)]) is True
+
+
+def test_rr25_30_path_keyed_provenance_and_guarded_slice():
+    """RR25-30 (probe verbatim: two files sharing change_id 'c0' —
+    b.py's source_span (99, 100) OVERWROTE a.py's (10, 12) in the
+    flat dict; and a Span(0, 1) target span sliced
+    lines[-1:1] — Python read the -1 from the END — so the
+    triple's current side went () instead of ('line1',), against
+    the docstring's byte-for-byte promise). The provenance dicts
+    key by (path, change_id), and the slice is the SAME guarded
+    formula eligibility/transport use."""
+    from types import SimpleNamespace
+
+    from capybase.patch_map.eligibility import EligibilityReason
+    from capybase.patch_map.residual import extract_residuals
+
+    def _mc(cid, span, anchors=()):
+        return SimpleNamespace(change_id=cid, source_span=span,
+                               anchors=anchors)
+
+    def _anchor(side="cur", sl=1, tl=1):
+        return SimpleNamespace(side=side, source_line=sl,
+                               target_line=tl, match_kind="exact",
+                               duplicate_count=1)
+
+    ch_a = SimpleNamespace(
+        change_id="c0",
+        operation=SimpleNamespace(value="REPLACE"),
+        eligibility=SimpleNamespace(
+            reason=EligibilityReason.TARGET_DIVERGED),
+        preimage=("old",), postimage=("new",),
+        target_span=SimpleNamespace(start=0, end=1))
+    plan = SimpleNamespace(
+        files=(SimpleNamespace(path="a.py", changes=(ch_a,)),))
+    res = extract_residuals(
+        plan,
+        {"a.py": [_mc("c0", SimpleNamespace(start=10, end=12),
+                      (_anchor(sl=11),))],
+         "b.py": [_mc("c0", SimpleNamespace(start=99, end=100))]},
+        {"a.py": "line1\nline2\nline3\n"})
+    assert len(res) == 1
+    # a.py's OWN provenance — b.py's c0 no longer overwrites
+    assert res[0].source_span == (10, 12)
+    assert res[0].anchors == (("cur", 11, 1, "exact", 1),)
+    # the guarded slice: Span(0, 1) reads lines[0:1], not [-1:1]
+    assert res[0].current == ("line1",)
+    assert res[0].base == ("old",)
+    assert res[0].replayed == ("new",)
+    # a missing mapping stays the honest default
+    ch_x = SimpleNamespace(
+        change_id="zz",
+        operation=SimpleNamespace(value="REPLACE"),
+        eligibility=SimpleNamespace(
+            reason=EligibilityReason.TARGET_DIVERGED),
+        preimage=("a",), postimage=("b",),
+        target_span=SimpleNamespace(start=2, end=1))
+    plan2 = SimpleNamespace(
+        files=(SimpleNamespace(path="a.py", changes=(ch_x,)),))
+    res2 = extract_residuals(plan2, {}, {"a.py": "l1\nl2\nl3\n"})
+    assert res2[0].source_span == (0, 0)
+    assert res2[0].anchors == ()
+    assert res2[0].current == ()   # the (k, k-1) slot slices empty
