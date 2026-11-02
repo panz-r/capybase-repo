@@ -237,3 +237,36 @@ def test_rr21_09_replacement_symbols_are_literal_not_templates():
     # control: the plain symbol rewrite is unchanged
     assert _rewrite_symbol("foo() + foobar", "foo", "bar") == \
         ("bar() + foobar", 1)
+
+
+def test_rr24_48_pointer_to_member_and_star_continuations_refused():
+    """RR24-48 (fails pre-fix): the operator-continuation refusal
+    class missed * ^ ~ (series_lineage's _op_chars has them) —
+    'operator->' matched inside the pointer-to-member
+    'operator->*' and rewrote it to '<new>*' (probe pre-fix:
+    'auto p = obj.get_ptr*(member);'), the same for 'operator*'
+    inside 'operator**'. The full continuation set refuses."""
+    from capybase.plan_adapt import _rewrite_symbol
+
+    # victims: longer operators sharing the prefix are NOT rewritten
+    assert _rewrite_symbol(
+        "auto p = obj.operator->*(member);", "operator->",
+        "get_ptr") == ("auto p = obj.operator->*(member);", 0)
+    assert _rewrite_symbol(
+        "x = a.operator**(b);", "operator*", "deref") == \
+        ("x = a.operator**(b);", 0)
+
+    # controls: the honest shorter operators still rewrite
+    assert _rewrite_symbol(
+        "auto q = obj.operator->();", "operator->", "get_ptr") == \
+        ("auto q = obj.get_ptr();", 1)
+    assert _rewrite_symbol(
+        "x = a.operator*(b);", "operator*", "deref") == \
+        ("x = a.deref(b);", 1)
+    # the existing refusal legs stay refused
+    assert _rewrite_symbol(
+        "y = a.operator^=(2);", "operator^", "xor_op")[1] == 0
+    assert _rewrite_symbol(
+        "z = a.operator+=(1);", "operator+", "plus")[1] == 0
+    # word-tailed symbols keep the plain boundary
+    assert _rewrite_symbol("foo = 1;", "foo", "bar") == ("bar = 1;", 1)

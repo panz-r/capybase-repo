@@ -53,10 +53,13 @@ def _rewrite_symbol(text: str, old: str, new: str) -> tuple[str, int]:
     (the lookaround's (?!) sees only word chars; the pre-fix \\b
     accidentally refused these). When old ends in a non-word char,
     the trailing lookaround ALSO refuses the operator-continuation
-    characters (= + < > | & / % ! -); word-tailed symbols keep the
+    characters (= + < > | & / % ! * ^ ~ - — series_lineage's full
+    _op_chars; RR24-48: the first three were missing, and
+    'operator->' rewrote the pointer-to-member 'operator->*' to
+    '<new>*'); word-tailed symbols keep the
     plain boundary ('foo' still matches in 'foo=1' — assignment,
     not a symbol extension)."""
-    tail = (r"(?![\w=<>+|&/%!-])" if old[-1:] and not old[-1].isalnum()
+    tail = (r"(?![\w=<>+|&/%!*^~-])" if old[-1:] and not old[-1].isalnum()
             and old[-1] != "_" else r"(?!\w)")
     pattern = re.compile(rf"(?<!\w){re.escape(old)}{tail}")
     # RR21-09: a STRING replacement is a re TEMPLATE — backslashes
