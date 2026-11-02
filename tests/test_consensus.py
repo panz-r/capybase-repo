@@ -765,3 +765,60 @@ def test_rr16_49_the_tie_break_winner_orders_first():
     # the report's cluster order follows the tie-break too
     assert report.clusters[0] is not None
     assert report.clusters[0].members[0].candidate_id == "c"
+
+
+def test_rr25_08_identity_dedup_and_normalized_occam():
+    """RR25-08 legs 1a+2 (probes verbatim: three empty-id samples
+    in -> the winner ALONE out, len(ranked)==1; the tie-break
+    chose 'a = 100' (normalized len 7) over the comment-carrying
+    'b = 1' (normalized len 5) — the documented law is shortest
+    NORMALIZED text). The seen-set dedups by OBJECT IDENTITY —
+    candidate_id is data (samples share "" before per-sample
+    assignment), and an id-keyed seen starved the portfolio
+    fallback of every alternative. Leg 1b (per_candidate's
+    id-keyed dict overwriting on duplicate ids) REJECTED:
+    production ids are uuid-unique by construction
+    (resolution_engine stamps '{unit_id}:{uuid6}' per sample
+    before consensus), and under a hand-built collision the
+    degradation is SYMMETRIC — every sharer reads the same
+    last-written score, so the fc key equalizes and the tie
+    falls through to confidence and length; the blueprint
+    itself left fact_consistency untouched."""
+    from capybase.conflict_model import CandidateResolution
+    from capybase.consensus import rank_by_consensus, select
+
+    def mk(cid, text, conf):
+        return CandidateResolution(
+            candidate_id=cid, unit_id="u1", model_name="m",
+            prompt_version="v1", resolved_text=text,
+            self_reported_confidence=conf)
+
+    # leg 1a: the permutation contract holds under shared ids
+    cands = [mk("", "x = 1\n", 0.8), mk("", "x = 2\n", 0.7),
+             mk("", "x = 2\n", 0.9)]
+    ranked, rep = rank_by_consensus(cands, "python")
+    assert len(ranked) == 3
+    assert ranked[0].resolved_text == "x = 2\n"  # the 2-1 majority
+    assert {id(c) for c in ranked} == {id(c) for c in cands}
+    # and with UNIQUE ids the behavior is the documented order
+    ranked2, _ = rank_by_consensus(
+        [mk("a", "x = 1\n", 0.8), mk("b", "x = 2\n", 0.7),
+         mk("c", "x = 2\n", 0.9)], "python")
+    assert [c.candidate_id for c in ranked2] == ["b", "c", "a"]
+
+    # leg 2: the comment-carrying candidate wins the Occam tie
+    t1 = mk("1", "a = 100\n", 0.8)
+    t2 = mk("2", "# long explanatory comment here\nb = 1\n", 0.8)
+    rep_tie = select([t1, t2], "python")
+    assert rep_tie.winner.candidate_id == "2"
+    assert [len(c.normalized) for c in rep_tie.clusters] == [5, 7]
+    # same normalized length -> the raw length still breaks it
+    t3 = mk("3", "a = 100\n\n\n", 0.8)  # normalizes like t1, raw longer
+    rep_t3 = select([t1, t3], "python")
+    assert rep_t3.winner.candidate_id == "1"
+
+    # leg 1b freeze: duplicate ids degrade SYMMETRICALLY (the fc
+    # key equalizes; confidence and length carry the tie)
+    dup = [mk("", "p = 1\n", 0.5), mk("", "q = 2\n", 0.5)]
+    rep_dup = select(dup, "python")
+    assert rep_dup.winner in dup

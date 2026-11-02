@@ -259,7 +259,10 @@ def select(
        shared across all samples — down-weights a candidate that relies on a
        low-consistency/minority claim),
     2. then highest ``self_reported_confidence``,
-    3. then shortest ``resolved_text`` (prefer concise).
+    3. then shortest ``normalized`` text (Occam's razor — prefer the
+       resolution that doesn't invent extra code; formatting, comments,
+       and blank lines the normalizer strips never decide a tie), then
+       shortest raw ``resolved_text`` as the last resort.
 
     ``min_agreement`` does NOT change the winner — it only affects whether
     ``has_majority`` reports confidence; callers use the agreement score in
@@ -317,6 +320,12 @@ def select(
                 -(fc.per_candidate.get(c.representative.candidate_id, 1.0)
                   if c.representative else 1.0),
                 -(c.representative.self_reported_confidence if c.representative else 0.0),
+                # RR25-08: the docstring's Occam law — shortest
+                # NORMALIZED text first (comments and blank lines
+                # the normalizer strips never decided a tie); raw
+                # length remains the last resort when normalized
+                # keys tie (identical code modulo formatting).
+                len(c.normalized),
                 len(c.representative.resolved_text) if c.representative else 0,
             )
         )
@@ -549,21 +558,27 @@ def rank_by_consensus(
     if report.winner is None or not candidates:
         return list(candidates), report
     ordered: list[CandidateResolution] = []
-    seen: set[str] = set()
+    # RR25-08: dedup by OBJECT IDENTITY, never candidate_id —
+    # the id is data (samples can share "" before per-sample
+    # assignment), and an id-keyed seen dropped every non-winning
+    # sharer: 3 candidates in, the winner alone out, the
+    # portfolio fallback starved of every alternative sample.
+    seen: set[int] = set()
     # RR16-49: the contract stated locally — ordered[0] IS the
     # winner, immune to any future cluster-ordering drift (the
     # cluster walk below then carries the rest, deduped by seen).
     if report.winner is not None:
         ordered.append(report.winner)
-        seen.add(report.winner.candidate_id)
+        seen.add(id(report.winner))
     for cl in report.clusters:
         for m in cl.members:
-            if m.candidate_id not in seen:
+            if id(m) not in seen:
                 ordered.append(m)
-                seen.add(m.candidate_id)
+                seen.add(id(m))
     # Fallback: include any candidates not present in clusters (shouldn't
     # happen, but guards against dedup drift).
     for c in candidates:
-        if c.candidate_id not in seen:
+        if id(c) not in seen:
             ordered.append(c)
+            seen.add(id(c))
     return ordered, report
