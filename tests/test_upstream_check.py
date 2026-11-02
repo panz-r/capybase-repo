@@ -545,3 +545,73 @@ def test_rr22_04_rewrite_substitutes_literally():
         text, "OLD", r"C:\new\path", (1,))
     assert out_s == "int C:\\new\\path = 1;\nint other = OLD + 2;\n"
     assert changed == [1]
+
+
+def test_rr25_13_verifier_parity_and_iterator_materialization():
+    """RR25-13 (probes verbatim: a verdict claiming b.py certified
+    an a.py obligation — reasons []; a single-line postimage NINE
+    lines from target_span verified clean; a generator
+    transformations exhausted on the first obligation -> [True,
+    False]; a generator obligations made the missing-verdicts
+    check read [] for an EMPTY report). P57 parity: the verifier
+    now re-derives _postimage_satisfies (the FU-PH15-5 law the
+    constructor always enforced) and demands the claimed site BE
+    the recomputed admissible hit — plus path equality."""
+    from dataclasses import dataclass
+
+    @dataclass
+    class DummyTrans:
+        obligation_id: str
+        old_symbol: str
+        new_symbol: str
+
+    o1 = _ob("o1", path="a.py", postimage=("return False",),
+             span=(10, 10))
+    texts = {"a.py": "return False\n" + "pad\n" * 8 + "x\ny\n",
+             "b.py": "return False"}
+    # cross-file: the claim's file must be the obligation's file
+    v_wrong = UpstreamVerdict(
+        "o1", True, level=UpstreamEvidenceLevel.EXACT_POSTIMAGE,
+        where=("b.py", 1, 1), evidence=("fake",))
+    assert any("lives in a.py" in r for r in verify_upstream_report(
+        UpstreamReport(verdicts=(v_wrong,)), [o1],
+        target_texts=texts))
+    # distant same-file lookalike: single-line, no window
+    v_far = UpstreamVerdict(
+        "o1", True, level=UpstreamEvidenceLevel.EXACT_POSTIMAGE,
+        where=("a.py", 1, 1), evidence=("fake",))
+    assert any("no admissible hit" in r
+               for r in verify_upstream_report(
+                   UpstreamReport(verdicts=(v_far,)), [o1],
+                   target_texts=texts))
+    # honest verdicts still verify clean (the recomputation IS
+    # the constructor's own)
+    obs = [_ob("O1", postimage=("new_foo(1)",), span=(1, 1)),
+           _ob("O2", postimage=("new_bar(2)",), span=(2, 2))]
+    good_texts = {"net.py": "new_foo(1)\nnew_bar(2)"}
+    trans = (_t(old="foo", new="new_foo", oid="O1"),
+             _t(old="bar", new="new_bar", oid="O2"))
+    # L2 satisfaction at the exact spans (no transformations)
+    rep = check_commit_upstream(obs, target_texts=good_texts)
+    assert [v.satisfied for v in rep.verdicts] == [True, True]
+    assert verify_upstream_report(
+        rep, (o for o in obs), target_texts=good_texts) == []
+
+    # generator inputs: transformations survive past obligation
+    # one; obligations survive the verifier's second pass
+    from capybase.intent_graph import CandidateTransformation
+    ct = [CandidateTransformation(
+        obligation_id="O1", old_symbol="foo",
+        new_symbol="new_foo", evidence=("e",)),
+        CandidateTransformation(
+            obligation_id="O2", old_symbol="bar",
+            new_symbol="new_bar", evidence=("e",))]
+    alt_texts = {"net.py": "new_foo(1)\nnew_bar(2)"}
+    rep_gen = check_commit_upstream(
+        obs, target_texts=alt_texts,
+        transformations=(t for t in ct))
+    assert [v.satisfied for v in rep_gen.verdicts] == [True, True]
+    reasons = verify_upstream_report(
+        UpstreamReport(verdicts=()),
+        (o for o in obs))
+    assert reasons == ["['O1', 'O2']: obligations without verdicts"]

@@ -408,6 +408,13 @@ def check_commit_upstream(obligations, *, patch_id: str = "",
                           validation_evidence=None) -> UpstreamReport:
     """The commit-level check: L1 once for every obligation, then
     the per-obligation climb. Deterministic (input order)."""
+    # RR25-13: materialized ONCE — a generator ``transformations``
+    # was exhausted by the first obligation's filter and every
+    # later obligation silently climbed without its L3 evidence;
+    # a generator ``obligations`` walks one pass here and a second
+    # in any caller-side re-check.
+    obligations = tuple(obligations or ())
+    transformations = tuple(transformations or ())
     target_texts = dict(target_texts or {})
     upstream = frozenset(upstream_patch_ids or ())
     subsumption_proofs = dict(subsumption_proofs or {})
@@ -442,6 +449,10 @@ def verify_upstream_report(report: UpstreamReport, obligations, *,
     upstream = (frozenset(upstream_patch_ids)
                 if upstream_patch_ids is not None
                 else report.upstream_patch_ids)
+    # RR25-13: walked twice (by_id, then the missing check) — a
+    # generator was exhausted by the first pass and ``missing``
+    # read [] for a report with NO verdicts at all
+    obligations = tuple(obligations or ())
     by_id = {o.obligation_id: o for o in obligations}
     seen: set[str] = set()
 
@@ -471,8 +482,11 @@ def verify_upstream_report(report: UpstreamReport, obligations, *,
                 reasons.append(f"{oid}: patch-id {v.patch_id!r} "
                                f"not in the upstream set")
         elif v.level is UpstreamEvidenceLevel.EXACT_POSTIMAGE:
-            ok, why = _recheck_block(target_texts, v.where,
-                                     o.postimage)
+            ok, why = _recheck_block(
+                target_texts, v.where, o.postimage,
+                path=o.path,
+                span=getattr(o, "target_span", None),
+                preimage=getattr(o, "preimage", ()))
             if not ok:
                 reasons.append(f"{oid}: postimage not verbatim at "
                                f"{v.where} ({why})")
@@ -493,8 +507,11 @@ def verify_upstream_report(report: UpstreamReport, obligations, *,
                                f"not a mapping")
                 continue
             adapted = _rewrite(o.postimage, old, new)
-            ok, why = _recheck_block(target_texts, v.where,
-                                     adapted)
+            ok, why = _recheck_block(
+                target_texts, v.where, adapted,
+                path=o.path,
+                span=getattr(o, "target_span", None),
+                preimage=getattr(o, "preimage", ()))
             if not ok:
                 reasons.append(f"{oid}: mapped {v.symbols[0]}->"
                                f"{v.symbols[1]} not verbatim at "
@@ -515,15 +532,30 @@ def verify_upstream_report(report: UpstreamReport, obligations, *,
     return reasons
 
 
-def _recheck_block(target_texts, where, block) \
+def _recheck_block(target_texts, where, block, *,
+                   path: str = "",
+                   span=None, preimage=()) \
         -> "tuple[bool, str]":
-    """Recompute a containment claim from the texts alone."""
+    """Recompute a containment claim from the texts alone.
+
+    RR25-13: P57 parity — the constructor's L2/L3 enforce
+    _postimage_satisfies (span-local or span-less-unique, the
+    FU-PH15-5 law); the verifier re-derives the SAME verdict and
+    demands the claimed site BE the recomputed admissible hit.
+    The old body checked verbatim-at-where only: a claim for an
+    obligation in a.py could certify via a block in b.py, and an
+    ambient ``return False`` nine lines from the span verified
+    clean — the verifier was weaker than the thing it verifies.
+    """
     if where is None:
         return False, "no block location claimed"
-    path, start, end = where
-    if path not in target_texts:
-        return False, f"target text for {path} unavailable"
-    hay = _lines(target_texts[path])
+    wpath, start, end = where
+    if path and wpath != path:
+        return False, (f"claimed in {wpath}, the obligation "
+                       f"lives in {path}")
+    if wpath not in target_texts:
+        return False, f"target text for {wpath} unavailable"
+    hay = _lines(target_texts[wpath])
     want = list(block or ())
     if not want:
         return False, "empty block never proves"
@@ -531,4 +563,14 @@ def _recheck_block(target_texts, where, block) \
         return False, "claimed range does not fit the text"
     if hay[start - 1:end] != want:
         return False, "the block differs from the claim"
+    kind, hit = _postimage_satisfies(
+        hay, want, span, preimage=preimage)
+    if hit is None:
+        return False, ("no admissible hit — not span-local and "
+                       "not the span-less unique form "
+                       "(FU-PH15-5)")
+    if hit != (start, end):
+        return False, (f"the recomputed admissible hit "
+                       f"{path or wpath}:{hit[0]}-{hit[1]} "
+                       f"differs from the claim")
     return True, ""
