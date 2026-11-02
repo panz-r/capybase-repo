@@ -1375,3 +1375,53 @@ def test_rr19_73_null_derived_from_is_empty_not_phantom():
     plan = parse_comment_plan(raw)
     assert plan.actions[0].derived_from == []
     assert plan.actions[1].derived_from == ["c_9"]
+
+
+def test_rr24_40_added_or_deleted_entities_flag_changed_with_code():
+    """RR24-40 (fails pre-fix): the body-diff test alone was blind
+    to an entity ADDED or DELETED across versions — it appears in
+    one version only, one normalized body, len(bodies) == 1 — and
+    the contract's own words ('or the entity is missing in some
+    version') never fired; comments in new/deleted methods bypassed
+    reconciliation. Presence per version now counts."""
+    from collections import namedtuple
+    from capybase.comment_reconciler import build_comment_ledger
+
+    Entity = namedtuple("Entity", ["kind", "name", "body", "span"])
+    e = Entity("function", "f", "def f(): pass", (0, 3))
+
+    # victim: added in current, absent everywhere else
+    led = build_comment_ledger(
+        base="", current="def f():\n    # new\n    pass\n",
+        replayed="", resolved="", lang="python",
+        current_entities=[e])
+    assert all(x.changed_with_code for x in led
+               if x.anchor_symbol == "function:f")
+
+    # victim: deleted in replayed (present base+current)
+    led2 = build_comment_ledger(
+        base="def f():\n    # c\n    pass\n",
+        current="def f():\n    # c\n    pass\n",
+        replayed="", resolved="", lang="python",
+        base_entities=[e], current_entities=[e])
+    assert all(x.changed_with_code for x in led2
+               if x.anchor_symbol == "function:f")
+
+    # stable everywhere with one body: False
+    led3 = build_comment_ledger(
+        base="def f():\n    # c\n    pass\n",
+        current="def f():\n    # c\n    pass\n",
+        replayed="def f():\n    # c\n    pass\n",
+        resolved="def f():\n    # c\n    pass\n", lang="python",
+        base_entities=[e], current_entities=[e],
+        replayed_entities=[e], resolved_entities=[e])
+    assert not any(x.changed_with_code for x in led3
+                   if x.anchor_symbol == "function:f")
+
+    # no entities provided: conservative False (frozen behavior)
+    led4 = build_comment_ledger(
+        base="def f():\n    # c\n    pass\n",
+        current="def f():\n    pass\n",
+        replayed="def f():\n    # c\n    pass\n",
+        resolved="def f():\n    # c\n    pass\n", lang="python")
+    assert not any(x.changed_with_code for x in led4)

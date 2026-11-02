@@ -261,6 +261,12 @@ def build_comment_ledger(
     # that anchor. Conservative: when entities aren't available (anchor is ""),
     # the field stays False.
     anchor_bodies: dict[str, set[str]] = {}
+    # RR24-40: the version PRESENCE per anchor — the body-diff test
+    # alone was blind to an entity ADDED or DELETED across versions
+    # (it appears in one version only, one body, len(bodies) == 1,
+    # and the contract's own words — 'or the entity is missing in
+    # some version' — never fired).
+    anchor_versions: dict[str, set[str]] = {}
     for vname, vtext, vents in versions:
         ents = vents or []
         for ent in ents:
@@ -278,12 +284,16 @@ def build_comment_ledger(
             except Exception:  # noqa: BLE001
                 normalized = body
             anchor_bodies.setdefault(key, set()).add(normalized)
+            anchor_versions.setdefault(key, set()).add(vname)
     if anchor_bodies:
+        total_versions = len(versions)
         for entry in entries:
             if not entry.anchor_symbol:
                 continue
             bodies = anchor_bodies.get(entry.anchor_symbol)
-            if bodies is not None and len(bodies) > 1:
+            vseen = anchor_versions.get(entry.anchor_symbol, set())
+            if (bodies is not None and len(bodies) > 1) or (
+                    vseen and len(vseen) < total_versions):
                 entry.changed_with_code = True
 
     return entries
