@@ -947,3 +947,64 @@ def test_rr17_57_tied_identifiers_break_deterministically():
     toks = {"value", "items", "config", "result"}
     order = sorted(toks, key=lambda t: (-len(t), t))
     assert order[0] == "config"          # not set-order dependent
+
+
+def test_rr24_22_call_rewrites_respect_line_scoping():
+    """RR24-22 (fails pre-fix): UPDATE_CALL/DELETE_STALE_CALL ran a
+    file-wide text.replace — tt.lines was completely ignored, so a
+    common call shape (the report's client.ping() at lines 2 and 5)
+    with lines=(5,) rewrote BOTH sites, corrupting the unrelated
+    function — exactly what the module's own law ('an existence
+    guard on what gets erased, or explicit line scoping', S29-243)
+    forbids. The scoping is occurrence-wise (an occurrence rewrites
+    when its span touches a scoped line — the blueprint's per-line
+    ln.replace() would silently no-op a MULTI-LINE old_call, the
+    RR-N-51 shape, while claiming success); no scoped occurrence is
+    an honest decline, never a silent no-op."""
+    from capybase.repair_task import (TypedTransform,
+                                      apply_typed_transform)
+    cluster, g, diag, texts, _ = _duckdb()
+    text = ("def f1():\n"
+            "    client.ping()\n"
+            "\n"
+            "def f2():\n"
+            "    client.ping()\n")
+    texts = {"caller.py": text}   # a cluster file, two call sites
+    # the victim: only line 5's call rewrites
+    tt = TypedTransform(kind="UPDATE_CALL", file="caller.py",
+                        old_call="client.ping()",
+                        new_call="client.ping_v2()", lines=(5,))
+    app, err = apply_typed_transform(tt, cluster, g, texts)
+    assert app is not None, err
+    assert app.new_text == ("def f1():\n"
+                            "    client.ping()\n"
+                            "\n"
+                            "def f2():\n"
+                            "    client.ping_v2()\n")   # pre: both
+    assert app.changed_lines == (5,)
+    # the unscoped shape keeps the global law (both sites, both
+    # declared — RR-N-51)
+    tt2 = TypedTransform(kind="UPDATE_CALL", file="caller.py",
+                         old_call="client.ping()",
+                         new_call="client.ping_v2()")
+    app2, _ = apply_typed_transform(tt2, cluster, g, texts)
+    assert app2.new_text.count("ping_v2") == 2
+    assert app2.changed_lines == (2, 5)
+    # scoping that matches no occurrence declines honestly
+    tt3 = TypedTransform(kind="UPDATE_CALL", file="caller.py",
+                         old_call="client.ping()",
+                         new_call="x()", lines=(9,))
+    app3, err3 = apply_typed_transform(tt3, cluster, g, texts)
+    assert app3 is None and "no occurrence" in err3
+    # a multi-line old_call under scoping still rewrites (the
+    # blueprint's per-line shape would have no-opped it)
+    ml = ("def g1():\n    a(\n        1)\n\n"
+          "def g2():\n    a(\n        1)\n")
+    tt4 = TypedTransform(kind="UPDATE_CALL", file="caller.py",
+                         old_call="a(\n        1)", new_call="b(1)",
+                         lines=(6,))
+    app4, err4 = apply_typed_transform(
+        tt4, cluster, g, {"caller.py": ml})
+    assert app4 is not None, err4
+    assert "def g2():\n    b(1)" in app4.new_text
+    assert "def g1():\n    a(" in app4.new_text   # untouched

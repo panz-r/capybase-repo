@@ -560,21 +560,55 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
             return None, f"{tt.kind} needs old_call"
         if tt.old_call not in text:
             return None, f"call text not found in {tt.file}"
-        new_text = text.replace(tt.old_call, tt.new_call)
-        # RR-N-51: coordinate calculation, not single-line containment —
-        # a multi-line old_call contains "\n" and matches NO single
-        # line, so the old per-line scan returned an EMPTY tuple and
-        # verify_repair_plan rejected the whole plan ("declares no
-        # changed lines") despite the substitution having succeeded.
-        # REPLACE_REGION's law, extended to EVERY occurrence (replace
-        # is global — each site's span must be declared).
+        # RR24-22: tt.lines SCOPE the rewrite — the module's own law
+        # ("an existence guard on what gets erased, or explicit line
+        # scoping", S29-243) which this site ignored: a common call
+        # shape (conn.close(), validate()) replaced at EVERY
+        # occurrence file-wide, corrupting unrelated functions. The
+        # scoping is occurrence-wise (an occurrence rewrites when its
+        # span touches a scoped line; 1-based, _rewrite_scoped's
+        # convention) — the blueprint's per-line ln.replace() would
+        # silently no-op a MULTI-LINE old_call (RR-N-51's shape) and
+        # still claim success.
         changed: list[int] = []
-        pos = text.find(tt.old_call)
-        while pos != -1:
-            start_line = text.count("\n", 0, pos) + 1
-            changed.extend(range(
-                start_line, start_line + tt.old_call.count("\n") + 1))
-            pos = text.find(tt.old_call, pos + len(tt.old_call))
+        if tt.lines:
+            wanted = set(tt.lines)
+            parts: list[str] = []
+            last = 0
+            pos = text.find(tt.old_call)
+            while pos != -1:
+                start_line = text.count("\n", 0, pos) + 1
+                end_line = start_line + tt.old_call.count("\n")
+                if any(ln in wanted
+                       for ln in range(start_line, end_line + 1)):
+                    parts.append(text[last:pos])
+                    parts.append(tt.new_call)
+                    last = pos + len(tt.old_call)
+                    changed.extend(range(start_line, end_line + 1))
+                pos = text.find(tt.old_call, pos + len(tt.old_call))
+            parts.append(text[last:])
+            new_text = "".join(parts)
+            if not changed:
+                return None, (
+                    f"{tt.kind}: the call exists in {tt.file} but no "
+                    f"occurrence falls within lines {sorted(wanted)}")
+        else:
+            new_text = text.replace(tt.old_call, tt.new_call)
+            # RR-N-51: coordinate calculation, not single-line
+            # containment — a multi-line old_call contains "\n" and
+            # matches NO single line, so the old per-line scan
+            # returned an EMPTY tuple and verify_repair_plan rejected
+            # the whole plan ("declares no changed lines") despite
+            # the substitution having succeeded. REPLACE_REGION's
+            # law, extended to EVERY occurrence (replace is global —
+            # each site's span must be declared).
+            pos = text.find(tt.old_call)
+            while pos != -1:
+                start_line = text.count("\n", 0, pos) + 1
+                changed.extend(range(
+                    start_line,
+                    start_line + tt.old_call.count("\n") + 1))
+                pos = text.find(tt.old_call, pos + len(tt.old_call))
         changed = sorted(set(changed))
         return RepairApplication(
             file=tt.file, new_text=new_text, mechanism=f"typed_{tt.kind}",
