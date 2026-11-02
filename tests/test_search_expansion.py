@@ -352,3 +352,39 @@ def test_rr21_46_control_flow_never_ranks_as_definitions():
                                        "of")
     assert "ofx" in {h.anchor.symbol for h in res2.hits}
     shutil.rmtree(repo_fixture, ignore_errors=True)
+
+
+def test_rr24_60_callable_same_arity_near_names_only(tmp_path):
+    """RR24-60 (fails pre-fix): the n2/n3 regex clauses ingested
+    class/struct names and member-VARIABLE declarations
+    (`int parse_toke;`) as near_name_definition hits — the repair
+    ladder substituted a variable into a call site — and the
+    parameter group was parsed but never compared, so a
+    6-parameter parse_tok passed as the rename-with-drift of a
+    1-parameter parse_token. Callable shapes only, and the
+    strategy's own same-arity contract holds against the symbol's
+    discoverable definitions."""
+    from capybase.search_expansion import SearchExpander
+
+    (tmp_path / "test.cpp").write_text(
+        "int parse_toke;\n"                                  # variable, d=1
+        "void parse_tok(int a, int b, int c, int d, int e, int f) {}\n"
+        "struct parse_toks { int x; };\n"                    # struct, d=1
+        "int parse_token(int s) { return s; }\n"             # the symbol
+        "int parse_toked(int s) { return s; }\n")            # d=1, arity 1
+    res = SearchExpander(tmp_path).expand(
+        "signature_compatible", "parse_token")
+    assert [h.anchor.symbol for h in res.hits] == ["parse_toked"]
+    assert res.evidence["reference_arities"] == [1]
+
+    # no discoverable definition of the symbol: arity unverifiable
+    # — every CALLABLE near-name stands (the variable still dies)
+    d2 = tmp_path / "noref"
+    d2.mkdir()
+    (d2 / "a.cpp").write_text(
+        "int parse_toke;\n"
+        "void parse_tok(int a, int b) {}\n")
+    res2 = SearchExpander(d2).expand("signature_compatible",
+                                     "parse_token")
+    assert [h.anchor.symbol for h in res2.hits] == ["parse_tok"]
+    assert res2.evidence["reference_arities"] is None

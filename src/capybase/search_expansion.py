@@ -334,28 +334,30 @@ class SearchExpander:
         # definition-ish: optional return-type chunk + optional
         # qualifier, then NAME(params); call statements (lines ending
         # in ";") are excluded — bodies open with "{" or close with "}".
-        def_rx = (rf"^\s*(?!if\b|while\b|for\b|switch\b|catch\b|return\b)"
+        # RR24-60: CALLABLE shapes only — the old n2/n3 clauses
+        # ingested class/struct/enum names and member-variable
+        # declarations (`int parse_toke;`) as near-name
+        # definitions, and the repair ladder substituted a VARIABLE
+        # into a call site; the params tail now demands a
+        # definition shape (; prototype, { body, : python def, or
+        # line end).
+        def_rx = (rf"^\s*(?!if\b|while\b|for\b|switch\b|catch\b"
+                  rf"|return\b|case\b)"
                   rf"(?P<c>{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
                   r"(?P<n>[A-Za-z_]\w*)\s*\((?P<p>[^)]*)\)"
-                  rf"|\b(?:class|struct|enum|union|interface|trait)\s+"
-                  r"(?P<n2>[A-Za-z_]\w*)\b"
-                  rf"|^\s*(?!return\b|throw\b|yield\b|await\b"
-                  rf"|case\b|goto\b|else\b)"
-                  rf"(?P<c2>{_RET_TYPE_CHUNK})(?P<n3>[A-Za-z_]\w*)\s*[=;]")
+                  r"(?:\s*const)?\s*(?:;|\{|:|$)")
         # RR19-64: collect EVERY definition of a near-name (overloads,
         # interface implementations, multi-crate twins across files) and
         # carry the VERBATIM line — the old first-wins dict dropped all
         # but the first file, and line_text carried the bare identifier,
         # starving downstream signature parsing of every parameter.
         defs_by_name: dict[str, list[tuple[str, int, str]]] = {}
+        arities_by_name: dict[str, set[int]] = {}
         for path, line, text in self._scan(def_rx):
             m = re.match(def_rx, text)
             if not m:
                 continue
-            # the ;-guard excludes only chunk-less CALL statements
-            # (`foo(a, b);`) — a member declaration (n3, typed, ;-ended)
-            # is a definition and a prototype (typed, ;-ended) declares
-            name = (m.group("n") or m.group("n2") or m.group("n3"))
+            name = m.group("n")
             if not name:
                 continue
             if (m.group("p") is not None and m.group("c") is None
@@ -363,18 +365,55 @@ class SearchExpander:
                 continue
             defs_by_name.setdefault(name, []).append(
                 (str(path.relative_to(self.root)), line, text))
+            arities_by_name.setdefault(name, set()).add(
+                _param_arity(m.group("p")))
+        # RR24-60: the strategy's own contract is SAME-ARITY near
+        # names — the symbol's discoverable definitions are the
+        # reference set; a 6-parameter parse_tok is not the
+        # rename-with-drift of a 1-parameter parse_token. When the
+        # symbol itself has no discoverable definition the arity is
+        # unverifiable and every callable near-name stands.
+        ref_arities = arities_by_name.get(symbol)
         for name in sorted(defs_by_name):
             if name == symbol:
                 continue
-            if _edit_distance(name, symbol) <= 2:
-                for rel, line, line_text in defs_by_name[name]:
-                    res.hits.append(ExpansionHit(
-                        anchor=SourceAnchor(repo_path=rel, symbol=name,
-                                            line=line),
-                        kind="near_name_definition",
-                        line_text=line_text[:200]))
+            if _edit_distance(name, symbol) > 2:
+                continue
+            if (ref_arities is not None
+                    and not (arities_by_name.get(name, set())
+                             & ref_arities)):
+                continue
+            for rel, line, line_text in defs_by_name[name]:
+                res.hits.append(ExpansionHit(
+                    anchor=SourceAnchor(repo_path=rel, symbol=name,
+                                        line=line),
+                    kind="near_name_definition",
+                    line_text=line_text[:200]))
         res.evidence["edit_distance_max"] = 2
+        res.evidence["reference_arities"] = (
+            sorted(ref_arities) if ref_arities else None)
         return res
+
+
+def _param_arity(params: str | None) -> int:
+    """Top-level comma count of a raw parameter list ('' is 0,
+    'void' is 0, 'A<T>, int' is 2 — angle/paren nesting guards the
+    template/function-pointer splits)."""
+    if not params:
+        return 0
+    inner = params.strip()
+    if not inner or inner == "void":
+        return 0
+    depth = 0
+    count = 1
+    for ch in inner:
+        if ch in "(<[":
+            depth += 1
+        elif ch in ")>]":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            count += 1
+    return count
 
 
 def _edit_distance(a: str, b: str) -> int:
