@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import dataclasses
 import subprocess
+
+import pytest
 import tempfile
 from pathlib import Path
 
@@ -264,3 +266,61 @@ def test_rr19_02_no_pipe_preimage_collision_in_the_fingerprint():
     assert a.verify() is True
     object.__setattr__(a, "failure_state", "tampered")
     assert a.verify() is False
+
+
+def test_rr24_83_framed_diagnostics_and_honest_charges(tmp_path):
+    """RR24-83 (legs 2+3 fail pre-fix; leg 1 observation-false,
+    frozen): (2) the root-diagnostics join was the ONE unframed
+    field — ('a\\x00b','c') and ('a','b\\x00c') produced IDENTICAL
+    materials and fingerprints (RR19-02's injectivity law broken at
+    its own site); (3) SpeculationJournal accepted negative, NaN,
+    inf, and bool charges — a negative entry UNWOUND the
+    append-only ledger, NaN poisoned every summary. Leg 1 frozen:
+    a linked worktree's --git-path answer is ABSOLUTE — the
+    original repo-root/absolute resolution never walked the .git
+    pointer file (probe: worktree git-path is the worktree's own
+    git dir, absolute)."""
+    import subprocess
+    from capybase.escalation_snapshot import (
+        OriginalEscalationSnapshot, SpeculationJournal, capture_from_repo)
+
+    def mk(diags):
+        return OriginalEscalationSnapshot(
+            session_id="s", head_fingerprint="h",
+            tree_fingerprint="t", index_fingerprint="i",
+            todo_position=1, candidate_tree="c", verdict="v",
+            root_diagnostics=diags, validation_evidence="e",
+            failure_state="ok")
+
+    a, b = mk(("a\x00b", "c")), mk(("a", "b\x00c"))
+    assert a._material() != b._material()      # injective again
+
+    # through the real capture: distinct diagnostics, distinct
+    # fingerprints, each verifying
+    repo = tmp_path / "r"
+
+    def g(*args):
+        return subprocess.run(["git", "-C", str(repo), *args],
+                              capture_output=True, check=True)
+
+    repo.mkdir()
+    g("init", "-q", "-b", "main")
+    (repo / "f").write_text("x\n")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c")
+    s1 = capture_from_repo(repo, "s", 1, "tree", "v",
+                           ("a\x00b", "c"), "e", "ok")
+    s2 = capture_from_repo(repo, "s", 1, "tree", "v",
+                           ("a", "b\x00c"), "e", "ok")
+    assert s1.snapshot_fingerprint != s2.snapshot_fingerprint
+    assert s1.verify() and s2.verify()
+
+    # honest charges
+    j = SpeculationJournal(session_id="s")
+    for bad in (-1.0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="non-negative"):
+            j.append("spec_started", resources=bad)
+    j.append("spec_started", resources=2.5)
+    j.append("discarded", branch_ref="b1", resources=1.0)
+    cs = j.charge_summary()
+    assert cs["total"] == 3.5 and cs["discarded"] == 1.0

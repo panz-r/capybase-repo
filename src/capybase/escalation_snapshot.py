@@ -90,7 +90,14 @@ class OriginalEscalationSnapshot:
             self.session_id, self.head_fingerprint,
             self.tree_fingerprint, self.index_fingerprint,
             str(self.todo_position), self.candidate_tree,
-            self.verdict, "\x00".join(self.root_diagnostics),
+            # RR24-83: the diagnostics JOIN is framed too — the
+            # raw \x00 join made ('a\x00b','c') and ('a','b\x00c')
+            # one preimage (probe: identical fingerprints), and a
+            # substituted diagnostic split verified against the
+            # original's fingerprint.
+            self.verdict,
+            "\x00".join(f"{len(d)}:{d}"
+                         for d in self.root_diagnostics),
             self.validation_evidence, self.failure_state)
         return "\x1f".join(f"{len(f)}:{f}" for f in fields)
 
@@ -163,7 +170,14 @@ def capture_from_repo(repo, session_id: str, todo_position: int,
     head = _resolve("HEAD")
     tree = _resolve("HEAD^{tree}")
     index_path = _git("rev-parse", "--git-path", "index").stdout.strip()
-    index_file = Path(repo, index_path) if index_path else None
+    # RR24-83: a RELATIVE --git-path answer is REPO-ROOT relative
+    # ('.git/index'); in a linked worktree git answers ABSOLUTELY
+    # (the worktree's own git dir) — both resolve without walking
+    # the .git pointer file as a directory.
+    index_file = None
+    if index_path:
+        ip = Path(index_path)
+        index_file = ip if ip.is_absolute() else Path(repo, index_path)
     if index_file is None or not index_file.exists():
         raise ValueError(
             "no index file — the snapshot targets a session "
@@ -216,6 +230,17 @@ class SpeculationJournal:
             raise ValueError(
                 f"{kind} is branch-attributed — a branch_ref is "
                 "required")
+        # RR24-83: a charge is a REAL, FINITE, NON-NEGATIVE cost —
+        # a negative entry unwound the append-only ledger (the
+        # module's own 'a discarded speculation's cost never
+        # vanishes'), NaN poisoned every summary, and bool charged
+        # 1.0 for True silently.
+        import math as _math
+        if isinstance(resources, bool) or not _math.isfinite(
+                resources) or resources < 0:
+            raise ValueError(
+                f"resources must be a finite non-negative number, "
+                f"got {resources!r}")
         ev = SpeculationEvent(kind=kind, branch_ref=branch_ref,
                               detail=detail,
                               resources=float(resources))
