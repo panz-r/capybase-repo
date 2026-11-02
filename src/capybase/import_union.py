@@ -764,14 +764,23 @@ def _import_codec():
             to_add = parse_use_leaves(item)
             if not to_add:
                 return True
-            leaf = to_add[0]
-            existing_paths = set()
+            # RR24-13: presence is IDENTITY matching over EVERY
+            # leaf — the old path-only first-leaf test dropped a
+            # renamed alias onto its unaliased twin (Display as
+            # FmtDisplay read present under plain Display: E0412 at
+            # every FmtDisplay reference) and dropped a whole brace
+            # group when its FIRST leaf existed (use io::{Read,
+            # Write} with Read present discarded Write). (path,
+            # alias, kind) is the leaf's full syntactic identity.
+            existing = set()
             for dl in _find_use_lines(text):
                 dl_leaves = parse_use_leaves(dl)
                 if dl_leaves:
                     for l in dl_leaves:
-                        existing_paths.add(l.path)
-            return leaf.path in existing_paths
+                        existing.add((l.path, l.alias or "", l.kind))
+            return all(
+                (l.path, l.alias or "", l.kind) in existing
+                for l in to_add)
 
         def try_edit(self, text, item, context):
             if self._blocked:
@@ -1009,12 +1018,27 @@ def _best_destination(dest_lines: list[str], prefix: tuple[str, ...]) -> str | N
             continue
         for leaf in leaves:
             dest_prefix = leaf.path[:-1] if leaf.path[:-1] else leaf.path
-            # Exact prefix match (the leaf shares the destination's path head).
-            if leaf.path[:len(prefix)] == prefix or prefix == dest_prefix:
-                match_len = len(prefix)
-                if match_len > best_len:
+            # RR24-14: the common-prefix length is COMPUTED, not the
+            # constant len(prefix) — the old code's match_len never
+            # varied, so the docstring's own 'prefer the longest
+            # matching prefix' tie-break was dead code (first match
+            # always won), and a destination sharing only a PARTIAL
+            # path head was never a candidate at all (the report's
+            # exact PoC did not reproduce — an exact-head line was
+            # already picked — but the partial-overlap shape read
+            # None and the merge fell back to a separate use line
+            # where rustfmt's own grouping would merge it:
+            # use std::collections::{BTreeMap, hash_map::X}).
+            common_len = 0
+            for p1, p2 in zip(prefix, dest_prefix):
+                if p1 == p2:
+                    common_len += 1
+                else:
+                    break
+            if common_len > 0:
+                if common_len > best_len:
                     best = dl
-                    best_len = match_len
+                    best_len = common_len
                     break
     return best
 

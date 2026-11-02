@@ -423,12 +423,20 @@ class TestProposeImportUnion:
     # --- nested groups (source and dest) ---
 
     def test_nested_group_source_skipped(self):
-        """A nested-group source (``use a::{b::{C, D}};``) is not parseable →
-        skipped."""
+        """A nested-group source (``use a::{b::{C, D}};``) — EVOLVED
+        by RR24-14: this pin froze the parser's old incapacity
+        ('not parseable → skipped'), but parse_use_leaves long since
+        learned to FLATTEN nested groups (leaves C and D extract),
+        and RR24-14's computed common-prefix destination matching
+        completed the path — the obligation now APPLIES as valid
+        flattened separate lines (roundtrip-vetted by the codec's
+        own verifier), not silently skipped."""
         resolved = "use a::X;\nfn main(){}"
         missing = [_ob("use a::{b::{C, D}};")]
         r = propose_import_union(resolved, missing)
-        assert r.status == STATUS_NOT_APPLICABLE
+        assert r.status == STATUS_APPLIED
+        assert "use a::b::C;" in r.text
+        assert "use a::b::D;" in r.text
 
     def test_nested_group_destination_refused_on_edit(self):
         """Extending a nested-group DESTINATION is refused at edit time (the
@@ -848,3 +856,77 @@ def test_rr21_13_raw_path_text_keeps_its_delimiters():
     # single-level groups unchanged (always correct)
     pair = parse_use_leaves("use std::{io, fs};")
     assert [l.raw_path_text for l in pair] == ["std::io", "std::fs"]
+
+
+def test_rr24_13_presence_is_full_identity_over_every_leaf():
+    """RR24-13 (fails pre-fix): already_present matched the FIRST
+    leaf's PATH alone — a renamed alias read present under its
+    unaliased twin (Display as FmtDisplay vs plain Display → the
+    obligation dropped, E0412 at every FmtDisplay reference) and a
+    brace group with its first leaf present discarded the missing
+    siblings (use io::{Read, Write} with Read present dropped
+    Write). Presence is now (path, alias, kind) identity over
+    EVERY leaf of the item — all must be present."""
+    from capybase.import_union import _import_codec
+    codec = _import_codec()
+    text = "use std::fmt::Display;\nuse std::io::Read;\n"
+    # leg 1: the renamed alias is NOT present under its twin
+    assert codec.already_present(
+        text, "use std::fmt::Display as FmtDisplay;") is False
+    # leg 2: the group with a missing sibling is NOT present
+    assert codec.already_present(
+        text, "use std::io::{Read, Write};") is False
+    # controls: genuinely-present shapes still read present
+    assert codec.already_present(text, "use std::io::Read;") is True
+    assert codec.already_present(
+        "use std::fmt::Display as F;\n",
+        "use std::fmt::Display as F;") is True
+    # a renamed twin does NOT satisfy a PLAIN obligation either
+    # (the identity is symmetric — the alias is part of it)
+    assert codec.already_present(
+        "use std::fmt::Display as F;\n",
+        "use std::fmt::Display;") is False
+    # and the missing-name shape stays not-present
+    assert codec.already_present(text, "use std::io::Write;") is False
+
+
+def test_rr24_14_the_longest_common_prefix_wins():
+    """RR24-14 — the report's exact PoC CALIBRATED to
+    NON-REPRODUCING (its step 3 invented a match the condition
+    never produced: an exact-head line was already picked, live
+    probe pre-fix), but the disease was real one layer down: the
+    tie-break was DEAD CODE. match_len was the constant len(prefix)
+    — never varying, so the docstring's own 'prefer the longest
+    matching prefix' law could not execute (first match always
+    won) — and a destination sharing only a PARTIAL path head was
+    never a candidate (None → a separate use line where rustfmt's
+    grouping merges it). The common-prefix length is now COMPUTED
+    per destination: partial overlaps are candidates, the deepest
+    wins, no overlap stays None."""
+    from capybase.import_union import _best_destination
+    dest = ["use std::collections::BTreeMap;",
+            "use std::collections::hash_map::{Entry};"]
+    # exact-head destinations: the most specific still wins (this
+    # also worked pre-fix — the report's PoC, verified)
+    assert _best_destination(
+        dest, ("std", "collections", "hash_map")) == \
+        "use std::collections::hash_map::{Entry};"
+    # deeper beats shallower ACROSS partial overlaps (the live
+    # tie-break the old dead code could not express)
+    assert _best_destination(
+        ["use std::x::q;", "use std::collections::hash_map::E;"],
+        ("std", "collections", "hash_map")) == \
+        "use std::collections::hash_map::E;"
+    # a partial-overlap-only destination is now a candidate
+    # (pre-fix: None — the merge fell back to a separate line)
+    assert _best_destination(
+        ["use std::collections::BTreeMap;"],
+        ("std", "collections", "hash_map")) == \
+        "use std::collections::BTreeMap;"
+    # equal depth keeps the deterministic first match
+    assert _best_destination(
+        ["use a::b::X;", "use a::b::c::Y;"], ("a", "b")) == \
+        "use a::b::X;"
+    # no overlap at all still declines
+    assert _best_destination(
+        ["use tokio::sync::mpsc;"], ("std", "io")) is None
