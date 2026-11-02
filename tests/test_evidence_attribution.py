@@ -219,3 +219,70 @@ def test_rr24_66_string_claim_keys_count_as_consumed(tmp_path):
                  if p.get("producer") == "probe_a")
     assert probe["decisions_consuming"] >= 1
     assert probe["unconsumed"] is False
+
+
+def test_rr27_08_payload_claims_and_derive_parse_every_spelling(tmp_path):
+    """RR27-08 (fails pre-fix on both legs — RR24-66's law applied to
+    the two sites it missed): (A) the decision's keys were parsed but
+    the OBSERVED event's claims were still tuple(c)'d — a string
+    claim 'P|S|O' shredded into ('P','|','S','|','O') and the
+    membership was ALWAYS False: every string-keyed decision read
+    unconsumed (false deprecation telemetry). (B) _derive's
+    [tuple(k) for k in dec.input_claims] shredded string claims the
+    same way — the replayed policy found ZERO matching claims,
+    diverged from the recorded decision for a baseless reason, and
+    baseline_agreed went False, blinding the whole counterfactual
+    report. Both sites parse through the tolerant _claim_key (JSON
+    lists normalized as tuples in transit); unparseable keys skip."""
+    import json
+    from unittest.mock import Mock
+    from capybase.evidence_attribution import _derive, attribute
+    from capybase.evidence_fabric import Fabric
+
+    # Leg A: the payload carries STRING claims; the decision keys are
+    # strings too — the producer reads CONSUMED (pre-fix: unconsumed)
+    journal = tmp_path / "journal.jsonl"
+    events = [
+        {"event_type": "evidence_observed",
+         "payload": {"record": {"id": "r1", "producer": "probe_s"},
+                     "claims": ["validates|plan:1|patch:2"]}},
+        {"event_type": "decision_made",
+         "payload": {"result": "auto", "policy_name": "p",
+                     "policy_version": "1",
+                     "input_claims": ["validates|plan:1|patch:2"],
+                     "evidence_ids": ["r1"], "rule_path": ""}},
+    ]
+    journal.write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n")
+    rep = attribute(journal)
+    probe = next(p for p in rep["producers"]
+                 if p.get("producer") == "probe_s")
+    assert probe["decisions_consuming"] >= 1
+    assert probe["unconsumed"] is False
+
+    # Leg B: a string input claim reaches the policy as a REAL key —
+    # the recorded result reproduces (pre-fix: empty input claims,
+    # divergence). A registry policy that records what it was fed.
+    class EchoPolicy:
+        name = "echo"
+        version = "1"
+
+        def decide_keys(self, fab, keys, *, current=None):
+            from capybase.evidence_fabric import Decision
+            return Decision(
+                result="ok:" + "|".join(k[0] for k in keys),
+                policy_name=self.name, policy_version=self.version,
+                input_claims=tuple(keys), evidence_ids=(),
+                rule_path="r")
+
+    dec = Mock(policy_name="echo",
+               input_claims=("validates|plan:1|patch:2",),
+               result="ok:validates", rule_path="r")
+    derived = _derive(Fabric(), [dec], {"echo": EchoPolicy})
+    assert derived[0]["result"] == ("ok:validates", "r")
+    # a tuple-spelled claim rides identically (control)
+    dec2 = Mock(policy_name="echo",
+                input_claims=(("validates", "plan:1", "patch:2"),),
+                result="ok:validates", rule_path="r")
+    derived2 = _derive(Fabric(), [dec2], {"echo": EchoPolicy})
+    assert derived2[0]["result"] == ("ok:validates", "r")

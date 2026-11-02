@@ -94,8 +94,20 @@ def _derive(fab, decisions, registry):
         if cls is None:
             out.append({"decision": dec, "result": None})
             continue
-        replayed = cls().decide_keys(
-            fab, [tuple(k) for k in dec.input_claims])
+        # RR27-08: RR24-66's law at THIS site too — tuple(k) on a
+        # string-form input claim shredded it into CHARACTERS, the
+        # policy found zero matching claims, and the replay diverged
+        # from the recorded decision for a baseless reason (the
+        # counterfactual report then declared itself unusable).
+        # Unparseable keys skip: they can match nothing on the fabric.
+        from capybase.evidence_fabric import _claim_key
+        claim_keys = []
+        for k in dec.input_claims:
+            try:
+                claim_keys.append(_claim_key(k))
+            except (ValueError, TypeError):
+                continue
+        replayed = cls().decide_keys(fab, claim_keys)
         out.append({"decision": dec,
                     "result": (replayed.result,
                                replayed.rule_path)})
@@ -166,7 +178,22 @@ def attribute(path, *, producers: list | None = None) -> dict:
                 rec = payload.get("record") or {}
                 if str(rec.get("id") or "") not in producer_records:
                     continue
-                if any(tuple(c) in keys
+                # RR27-08: the PAYLOAD side of RR24-66's law — the
+                # decision's keys were parsed but the observed
+                # event's claims were still tuple(c)'d: a string
+                # claim shredded into characters and the membership
+                # was ALWAYS False (every string-keyed decision read
+                # unconsumed — false deprecation telemetry)
+                def _matches(c) -> bool:
+                    # a JSON list is a tuple in transit — normalize
+                    # before the tolerant parse
+                    if isinstance(c, list):
+                        c = tuple(c)
+                    try:
+                        return _claim_key(c) in keys
+                    except (ValueError, TypeError):
+                        return False
+                if any(_matches(c)
                        for c in payload.get("claims") or ()):
                     touched += 1
                     break
