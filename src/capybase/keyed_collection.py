@@ -88,6 +88,17 @@ def _running_to_original(
         if pos >= run_end:
             cum += delta
         else:
+            # RR27-01 re-claimed the interior clamp (return ps) and
+            # was REJECTED — RR17-37's frozen disposition stands: an
+            # INTERIOR position passes through UNCHANGED (pinned
+            # byte-exact by test_rr_n47_interior_position... and
+            # test_rr17_37_interior_of_a_replacement...). The clamp
+            # would not make the interior record sound either — it
+            # collapses the span onto the prior edit's boundary and
+            # the re-application then refuses under RR20-25's
+            # coincident-insertion law (probed). No in-tree codec
+            # returns strictly-interior try_edit positions; the
+            # boundary pin documents where codec anchors land.
             break
     return pos - cum
 
@@ -127,21 +138,30 @@ def to_wire_result(
         STATUS_APPLIED, STATUS_NOT_APPLICABLE,
         STATUS_AMBIGUOUS, STATUS_BLOCKED,
     )
+    # RR27-01: the status may arrive as EITHER the enum or its string
+    # value (a deserialized/hand-built PrimitiveResult) — normalize
+    # once, key the map by string, and let an unknown value pass
+    # through verbatim instead of KeyErroring at a public door.
+    raw_status = result.status
+    sval = (raw_status.value if hasattr(raw_status, "value")
+            else str(raw_status))
     status_map = {
-        PrimitiveStatus.APPLIED: STATUS_APPLIED,
-        PrimitiveStatus.NOT_APPLICABLE: STATUS_NOT_APPLICABLE,
-        PrimitiveStatus.AMBIGUOUS: STATUS_AMBIGUOUS,
-        PrimitiveStatus.BLOCKED: STATUS_BLOCKED,
+        "applied": STATUS_APPLIED,
+        "not_applicable": STATUS_NOT_APPLICABLE,
+        "ambiguous": STATUS_AMBIGUOUS,
+        "blocked": STATUS_BLOCKED,
     }
-    text = result.candidate if result.candidate is not None else resolved_text
+    raw_text = (result.candidate if result.candidate is not None
+                else resolved_text)
+    text = "" if raw_text is None else raw_text
     cert = dict(result.certificate)
     cert["primitive"] = mechanism_id
     if reason_map and "reason" in cert:
         cert["reason"] = reason_map.get(cert["reason"], cert["reason"])
-    if result.status == PrimitiveStatus.APPLIED and applied_cert is not None:
+    if sval == "applied" and applied_cert is not None:
         cert.update(applied_cert(result))
     return ImportUnionResult(
-        status=status_map[result.status], text=text, certificate=cert)
+        status=status_map.get(sval, sval), text=text, certificate=cert)
 
 
 def merge_keyed_collection(
@@ -289,7 +309,11 @@ def shadow_compare(
     """
     divergences: list[ShadowDivergence] = []
     old_status = str(getattr(old_result, "status", "?"))
-    new_status = new_result.status.value
+    # RR27-01: a string-status new_result (deserialized/hand-built)
+    # has no .value — normalize instead of AttributeError
+    raw_new = new_result.status
+    new_status = (raw_new.value if hasattr(raw_new, "value")
+                  else str(raw_new))
     if old_status != new_status:
         divergences.append(ShadowDivergence(
             mechanism, "(status)", old_status, new_status))

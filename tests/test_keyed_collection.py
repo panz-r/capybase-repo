@@ -215,3 +215,65 @@ def test_rr17_37_interior_of_a_replacement_keeps_the_frozen_law():
     # past both regions: both shifts accumulate
     assert _running_to_original(540, [(10, 20, 500), (30, 40, 0)]) \
         == 40
+
+
+def test_rr27_01_string_statuses_ride_the_wire_and_interior_stays_frozen():
+    """RR27-01 (Leg B adopted — fails pre-fix; Leg A REJECTED as a
+    re-claim of RR17-37's frozen disposition): (B) to_wire_result
+    keyed its status map by ENUM only — a deserialized/hand-built
+    PrimitiveResult carrying 'applied' KeyError'd at a public door;
+    shadow_compare's status.value raised AttributeError on the same
+    shape; and a None candidate+resolved_text passed text=None to the
+    wire type. All three normalize now (string statuses map by value,
+    unknown values pass through verbatim, None text renders "").
+    In-tree constructors all use the enum — the enum behavior is
+    byte-identical (controls below).
+
+    LEG A (interior coordinates -> clamp to ps) REJECTED: RR17-37
+    (REPORT-5) adjudicated exactly this clamp and the interior
+    pass-through law is pinned byte-exact TWICE (150 -> 150 for the
+    insertion shape; 500 -> 500 for the replacement shape). The
+    report's new observation — the unshifted interior coordinate can
+    exceed len(original) and fail the transaction's bounds check on
+    audit — is mechanically true but reachable only through a codec
+    that returns STRICTLY-INTERIOR try_edit positions, which the
+    boundary pin documents as not the codec-anchored shape (anchors
+    land AT run_end). And the clamp would not make the record sound:
+    it collapses the interior span onto the prior edit's boundary and
+    re-application then REFUSES under RR20-25's coincident-insertion
+    law — probed: prior [(5,5,+4)], second edit at running [7,8)
+    maps to [5,5) and the pair cannot apply. Two approximations, the
+    house already chose pass-through and froze it."""
+    from capybase.deterministic_model import (
+        OutcomeKind, PrimitiveResult, PrimitiveStatus,
+    )
+    from capybase.keyed_collection import shadow_compare, to_wire_result
+
+    # Leg B: string statuses ride the wire doors (pre-fix: KeyError /
+    # AttributeError), unknown values pass through verbatim
+    res = PrimitiveResult("applied", OutcomeKind.PROPOSED,
+                          candidate="foo")
+    assert to_wire_result(res, "foo", mechanism_id="t").status \
+        == "APPLIED"
+    res_unk = PrimitiveResult("future_status", OutcomeKind.PROPOSED,
+                              candidate="foo")
+    assert to_wire_result(res_unk, "foo", mechanism_id="t").status \
+        == "future_status"
+    # None candidate+resolved_text renders "" (pre-fix: text=None)
+    res_none = PrimitiveResult("blocked", OutcomeKind.DECLINED)
+    assert to_wire_result(res_none, None, mechanism_id="t").text == ""
+    # shadow_compare tolerates the string status (pre-fix: no .value)
+    assert shadow_compare("t", None, res) == [
+        shadow_compare.__globals__["ShadowDivergence"](
+            "t", "(status)", "?", "applied")]
+    # controls: the enum path is byte-identical
+    res_enum = PrimitiveResult(PrimitiveStatus.APPLIED,
+                               OutcomeKind.PROPOSED, candidate="bar")
+    assert to_wire_result(res_enum, "x", mechanism_id="t").status \
+        == "APPLIED"
+    assert to_wire_result(
+        PrimitiveResult(PrimitiveStatus.BLOCKED, OutcomeKind.DECLINED),
+        "x", mechanism_id="t").status == "BLOCKED"
+    # Leg A freeze: the interior pass-through stands (150 -> 150)
+    from capybase.keyed_collection import _running_to_original
+    assert _running_to_original(150, [(100, 100, 100)]) == 150
