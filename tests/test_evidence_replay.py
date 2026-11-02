@@ -198,3 +198,82 @@ def test_rr21_52_projects_from_the_canonical_journal_reader(tmp_path):
     # the full replay over the same torn journal never crashes
     report = replay_decisions(p)
     assert report["decisions"] == 0
+
+
+def test_rr26_32_native_results_agree_and_normalized_names_resolve(tmp_path):
+    """RR26-32 (fails pre-fix on both legs): (A) Decision.from_dict
+    STRINGIFIES its result, and the public policies= injection channel
+    legitimately carries custom policies whose decide_keys returns
+    NATIVE True/False/ints — True == "True" is False, so identical
+    verdicts read as DIVERGENCES in the determinism audit. The
+    comparison rides the recorded side's own stringification contract
+    (str==str byte-identical for the built-in string policies).
+    (B) a journal's policy name spelled 'repair_policy' or
+    'repairpolicy' read 'no such policy in the replay registry' — the
+    exact name is tried first, then the case/underscore-normalized
+    lookup. The render also tolerates a partial report (a caller's
+    hand-built dict) instead of KeyErroring at the surface."""
+    import json
+    from capybase.evidence_replay import (
+        policy_registry, render_replay, replay_decisions,
+    )
+
+    class BoolPolicy:
+        name = "repair_policy"      # the normalized spelling
+        version = "1"
+
+        def decide_keys(self, fabric, keys, *, current=None):
+            from capybase.evidence_fabric import Decision
+            return Decision(
+                result=True, policy_name=self.name,
+                policy_version=self.version,
+                input_claims=tuple(keys), evidence_ids=(),
+                rule_path="the/rule")
+
+    # a journal whose recorded decision carries the native True,
+    # stringified by from_dict — and the policy name in the journal is
+    # spelled differently from the registry key below
+    j = tmp_path / "journal.jsonl"
+    j.write_text(json.dumps({
+        "event_type": "decision_made",
+        "payload": {"result": True, "policy_name": "RepairPolicy",
+                    "policy_version": "1",
+                    "input_claims": [], "rule_path": "the/rule"},
+    }) + "\n", encoding="utf-8")
+
+    # the injection channel keys CamelCase; the journal + the policy
+    # itself spell it two other ways — all three resolve to the class
+    report = replay_decisions(j, policies={"RepairPolicy": BoolPolicy})
+    assert report["decisions"] == 1
+    assert report["diverged"] == []          # pre-fix: the 1-entry false divergence
+    assert report["agreed"] == 1             # pre-fix: 0
+
+    # Leg B part 1: the normalized name resolves through the DEFAULT
+    # registry too (a lowercase journal against CamelCase keys)
+    j2 = tmp_path / "j2.jsonl"
+    j2.write_text(json.dumps({
+        "event_type": "decision_made",
+        "payload": {"result": "NO_OBLIGATIONS",
+                    "policy_name": "obligation_policy",
+                    "policy_version": "1",
+                    "input_claims": [], "rule_path": "x"},
+    }) + "\n", encoding="utf-8")
+    rep2 = replay_decisions(j2)              # default registry
+    reasons = [u["reason"] for u in rep2["unresolved"]]
+    assert not any("no such policy" in r for r in reasons)  # pre-fix: unresolved
+    # a genuinely unknown name still unresolved (the vocabulary stands)
+    j3 = tmp_path / "j3.jsonl"
+    j3.write_text(json.dumps({
+        "event_type": "decision_made",
+        "payload": {"result": "x", "policy_name": "KlingonPolicy",
+                    "policy_version": "1",
+                    "input_claims": [], "rule_path": "x"},
+    }) + "\n", encoding="utf-8")
+    rep3 = replay_decisions(j3)
+    assert any("no such policy" in u["reason"]
+               for u in rep3["unresolved"])
+
+    # Leg B part 2: the render tolerates a partial report
+    out = render_replay({"decisions": 0, "agreed": 0, "diverged": [],
+                         "unresolved": []})
+    assert "fabric: 0 claims / 0 records" in out

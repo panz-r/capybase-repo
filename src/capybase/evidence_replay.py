@@ -102,7 +102,16 @@ def replay_decisions(path, *, policies: dict | None = None,
                  "reason": "wrong-shaped decision event"})
             continue
         report["decisions"] += 1
+        # RR26-32: exact name first, then the NORMALIZED lookup —
+        # an external journal's "repair_policy"/"repairpolicy" names
+        # the same class the registry keys CamelCase; the name is an
+        # identity, casing/underscores are spelling
         cls = registry.get(recorded.policy_name)
+        if cls is None:
+            _norm = {k.strip().lower().replace("_", ""): v
+                     for k, v in registry.items()}
+            cls = _norm.get(
+                recorded.policy_name.strip().lower().replace("_", ""))
         if cls is None:
             report["unresolved"].append(
                 {"policy": recorded.policy_name,
@@ -150,8 +159,14 @@ def replay_decisions(path, *, policies: dict | None = None,
                  "reason": f"policy execution error: "
                            f"{type(exc).__name__}: {exc}"})
             continue
-        if (replayed.result == recorded.result
-                and replayed.rule_path == recorded.rule_path):
+        # RR26-32: Decision.from_dict STRINGIFIES (result=str(...)),
+        # and the public policies= injection channel legitimately
+        # carries custom policies whose decide_keys returns NATIVE
+        # True/False/ints — True == "True" is False, and identical
+        # verdicts read as divergences. Compare on the recorded side's
+        # own stringification contract; str==str is byte-identical.
+        if (str(replayed.result) == str(recorded.result)
+                and str(replayed.rule_path) == str(recorded.rule_path)):
             report["agreed"] += 1
         else:
             report["diverged"].append({
@@ -165,9 +180,12 @@ def replay_decisions(path, *, policies: dict | None = None,
 
 def render_replay(report: dict) -> str:
     """The human surface."""
+    # RR26-32: the render tolerates a partial report (a caller's
+    # hand-built dict) — .get chains, never a KeyError at the surface
+    _fab = report.get("fabric") or {}
     lines = ["evidence replay",
-             f"  fabric: {report['fabric']['claims']} claims / "
-             f"{report['fabric']['records']} records",
+             f"  fabric: {_fab.get('claims', 0)} claims / "
+             f"{_fab.get('records', 0)} records",
              f"  decisions: {report['decisions']}",
              f"  agreed: {report['agreed']}",
              f"  diverged: {len(report['diverged'])}",
