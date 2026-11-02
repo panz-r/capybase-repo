@@ -168,6 +168,22 @@ def consider_enforcement(rows, *, min_shadowed: int = MIN_SHADOWED,
              f"enforcement would add blockage risk with no "
              f"demonstrated catch; stay shadow and keep "
              f"measuring",), now)
+    if not levels:
+        # RR24-55: the other side of the seam: an
+        # ENFORCE with no rungs round-trips to None (from_dict's
+        # own invariant rejects it) — the recorded policy would
+        # become unreadable and later runs read the gate as
+        # undecided. Silent wrong merges whose verdicts carried no
+        # exercised rungs (level-independent probes, legacy rows)
+        # defer to shadow until rungs earn the binding.
+        return EnforcementDecision(
+            SHADOW_ONLY, n, len(swm), rejects, rate, unreadable,
+            min_shadowed, rate_bar, (),
+            (f"over {n} shadowed flows the gate caught "
+             f"{len(swm)} silent wrong merges, but no exercised "
+             f"rungs were recorded — enforcement cannot bind "
+             f"without specific rungs; stay shadow and keep "
+             f"measuring",), now)
     rungs = ", ".join(str(lv) for lv in levels)
     return EnforcementDecision(
         ENFORCE, n, len(swm), rejects, rate, unreadable,

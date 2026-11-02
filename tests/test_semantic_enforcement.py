@@ -379,3 +379,29 @@ def test_rr18_13_non_enforce_decisions_roundtrip():
         json.loads(json.dumps(d.to_dict())))
     assert rt is not None                   # pre-fix: None
     assert rt.silent_wrong_merge == 1       # telemetry survives
+
+
+def test_rr24_55_enforce_never_binds_without_exercised_rungs():
+    """RR24-55 (fails pre-fix): consider_enforcement returned
+    ENFORCE with enforcement_levels=() when the silent-wrong-merge
+    verdicts carried no exercised rungs (level-independent probes,
+    legacy rows) — from_dict's own invariant then rejected the
+    round-trip (None), and the recorded policy became unreadable:
+    later runs read the gate as undecided. Rate-over-bar without
+    rungs defers to shadow, the reason naming the missing binding."""
+    from capybase.semantic_enforcement import ENFORCE
+
+    rows = [_row(f"s{i}", swm=True, levels=()) for i in range(40)]
+    d = consider_enforcement(rows, min_shadowed=30, rate_bar=0.0)
+    assert d.decision is SHADOW_ONLY
+    assert d.enforcement_levels == ()
+    assert "no exercised rungs were recorded" in " ".join(d.rationale)
+    # the round-trip now survives
+    assert EnforcementDecision.from_dict(d.to_dict()) is not None
+
+    # control: the same corpus WITH rungs still enforces
+    rows2 = [_row(f"s{i}", swm=True, levels=(1, 2)) for i in range(40)]
+    d2 = consider_enforcement(rows2, min_shadowed=30, rate_bar=0.0)
+    assert d2.decision is ENFORCE
+    assert d2.enforcement_levels == (1, 2)
+    assert EnforcementDecision.from_dict(d2.to_dict()) is not None
