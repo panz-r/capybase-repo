@@ -355,14 +355,20 @@ def _consume_numpy_body(header: str, body: list[str], info: DocstringInfo) -> No
         base_indent: int | None = None
         for ln in body:
             if ln.strip():
-                indent = len(ln) - len(ln.lstrip(" "))
+                # RR24-39: tabs count — lstrip(" ") leaves a tab
+                # run untouched, every tab-indented line measured
+                # indent 0, and description sentences passed the
+                # entry gate into info.raises as exception types.
+                exp = ln.expandtabs(4)
+                indent = len(exp) - len(exp.lstrip(" "))
                 if base_indent is None or indent < base_indent:
                     base_indent = indent
         for ln in body:
             stripped = ln.strip()
             if not stripped:
                 continue
-            indent = len(ln) - len(ln.lstrip(" "))
+            exp = ln.expandtabs(4)
+            indent = len(exp) - len(exp.lstrip(" "))
             if base_indent is not None and indent > base_indent:
                 continue  # deeper than the entry head (description)
             first = stripped.split(":")[0].split("(")[0].strip()
