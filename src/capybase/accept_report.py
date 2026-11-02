@@ -169,22 +169,33 @@ def _obligation_lines(unit: Any, cand: Any) -> list[str]:
     # line), so every dropped obligation was reported as preserved.
     # Parse the two producer formats structurally and walk the
     # summary lines trio-aware instead.
-    import re as _re_drop
-    _add_rx = _re_drop.compile(r"^\w+ added: (.*)$")
-    _chg_rx = _re_drop.compile(
-        r"^\w+ changed \(reverted to base\): (.*) -> (.*)$")
-    dropped_added = set()
-    dropped_changed_from = set()
+    # RR24-73: exact-match, side-scoped, from-AND-to keyed. The
+    # old regex was greedy (a ' -> ' INSIDE the new side — a
+    # return-type annotation, a C member arrow — swallowed the
+    # separator and the from-key never matched, reporting the
+    # DROPPED change as preserved), and the from-only key was
+    # shared across sides (REPLAYED reverting 'val = 0 -> val = 2'
+    # erased CURRENT's genuinely-preserved 'val = 0 -> val = 1').
+    # Both producers render the SAME _trunc'd texts, so the trio
+    # reconstructs the dropped message byte-exactly — no parsing.
+    dropped_added_by: dict[str, set[str]] = {
+        "CURRENT": set(), "REPLAYED": set()}
+    dropped_changed_by: dict[str, set[str]] = {
+        "CURRENT": set(), "REPLAYED": set()}
     for d in dropped:
-        m = _add_rx.match(d)
-        if m:
-            dropped_added.add(m.group(1))
-            continue
-        m = _chg_rx.match(d)
-        if m:
-            dropped_changed_from.add(m.group(1))
+        for side in ("CURRENT", "REPLAYED"):
+            pre = f"{side} added: "
+            if d.startswith(pre):
+                dropped_added_by[side].add(d[len(pre):])
+                break
+            pre2 = f"{side} changed (reverted to base): "
+            if d.startswith(pre2):
+                dropped_changed_by[side].add(d[len(pre2):])
+                break
 
-    def _preserved(lines: list[str]) -> list[str]:
+    def _preserved(lines: list[str], side: str) -> list[str]:
+        dropped_added = dropped_added_by[side]
+        dropped_changed = dropped_changed_by[side]
         kept: list[str] = []
         i = 0
         while i < len(lines):
@@ -195,20 +206,23 @@ def _obligation_lines(unit: Any, cand: Any) -> list[str]:
                 continue
             if (ln == "changed:" and i + 2 < len(lines)
                     and lines[i + 1].startswith("  from: ")
-                    and lines[i + 2].startswith("  to:")
-                    and lines[i + 1][len("  from: "):]
-                    in dropped_changed_from):
-                i += 3          # the whole trio rides the drop
-                continue
+                    and lines[i + 2].startswith("  to:")):
+                frm = lines[i + 1][len("  from: "):]
+                to = lines[i + 2][len("  to:   "):]
+                if f"{frm} -> {to}" in dropped_changed:
+                    i += 3      # the whole trio rides the drop
+                    continue
             kept.append(ln)
             i += 1
         return kept
 
     if not obligations.current.empty:
-        preserved = _preserved(obligations.current.summary_lines())
+        preserved = _preserved(
+            obligations.current.summary_lines(), "CURRENT")
         out.append(f"- preserved CURRENT: {', '.join(preserved) or '(none — flagged)'}")
     if not obligations.replayed.empty:
-        preserved = _preserved(obligations.replayed.summary_lines())
+        preserved = _preserved(
+            obligations.replayed.summary_lines(), "REPLAYED")
         out.append(f"- preserved REPLAYED: {', '.join(preserved) or '(none — flagged)'}")
     return out
 

@@ -216,3 +216,44 @@ def test_rr18_55_dropped_obligations_never_render_preserved():
     pres2 = [ln for ln in report2.splitlines() if "preserved" in ln]
     assert any("added b = 2" in ln for ln in pres2)
     assert any("added c = 3" in ln for ln in pres2)
+
+
+def test_rr24_73_arrow_bearing_and_cross_side_drops_report_honestly():
+    """RR24-73 (fails pre-fix on both legs): the drop filter's
+    greedy regex swallowed a ' -> ' INSIDE the new side (a return
+    annotation) so the from-key never matched and a DROPPED change
+    reported as preserved; and the from-only key was shared across
+    sides, so REPLAYED reverting 'val = 0 -> val = 2' erased
+    CURRENT's genuinely-preserved 'val = 0 -> val = 1' (both sides
+    read '(none — flagged)'). Exact-match, side-scoped, from-AND-to
+    keyed — both producers render the same _trunc'd texts."""
+    from types import SimpleNamespace
+    from capybase.accept_report import _obligation_lines
+
+    def unit(b, c, r):
+        return SimpleNamespace(
+            id="u1", path="a.py", kind="marker", language="python",
+            base=SimpleNamespace(text=b),
+            current=SimpleNamespace(text=c),
+            replayed=SimpleNamespace(text=r),
+            refined_sides=None, structural_metadata={})
+
+    # leg 1: the dropped change's NEW side contains ' -> '
+    lines = _obligation_lines(
+        unit("a = 1\ndef compute(x):\n    return x\n",
+             "a = 1\ndef compute(x) -> int:\n    return x\n",
+             "a = 1\ndef compute(x):\n    return x + 1\n"),
+        SimpleNamespace(resolved_text=
+                        "a = 1\ndef compute(x):\n    return x + 1\n"))
+    assert lines[0] == "- preserved CURRENT: (none — flagged)"
+    assert "return x + 1" in lines[1]
+
+    # leg 2: REPLAYED's drop must not erase CURRENT's preservation
+    lines2 = _obligation_lines(
+        unit("def f():\n    val = 0\ndef g():\n    val = 0\n",
+             "def f():\n    val = 1\ndef g():\n    val = 0\n",
+             "def f():\n    val = 0\ndef g():\n    val = 2\n"),
+        SimpleNamespace(resolved_text=
+                        "def f():\n    val = 1\ndef g():\n    val = 0\n"))
+    assert "val = 1" in lines2[0]          # CURRENT's change preserved
+    assert lines2[1] == "- preserved REPLAYED: (none — flagged)"
