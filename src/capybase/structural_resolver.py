@@ -487,7 +487,8 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
         # taken side instead: word-boundary, semantics-preserving. Falls
         # back to verbatim when nothing is detectable.
         transforms = list(
-            unit.structural_metadata.get("file_level_lint_transforms") or []
+            (unit.structural_metadata or {}).get(
+                "file_level_lint_transforms") or []
         )
         if not transforms:
             lint_side = replayed if lint_res is current else current
@@ -627,7 +628,8 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
         # is SAFE on rewrite_vs_edit — it takes the refactor side as-is and
         # applies known-safe word-boundary substitutions; it never crosses the
         # rewrite boundary.
-        file_transforms = unit.structural_metadata.get("file_level_lint_transforms")
+        file_transforms = (unit.structural_metadata or {}).get(
+            "file_level_lint_transforms")
         if file_transforms:
             linted = _try_file_level_lint(base, current, replayed, file_transforms)
             if linted is not None:
@@ -734,7 +736,8 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
 def _deferred_core_depth(unit: ConflictUnit) -> int:
     """How many deferred-core levels deep this unit already is (0 = top)."""
     try:
-        return int(unit.structural_metadata.get("deferred_core_depth", 0) or 0)
+        return int((unit.structural_metadata or {}).get(
+            "deferred_core_depth", 0) or 0)
     except (TypeError, ValueError):
         return 0
 

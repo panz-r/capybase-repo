@@ -2785,3 +2785,33 @@ def test_rr22_12_followup_build_metadata_is_not_precedence():
         base, 'serde = "1.0.204"\n',
         'serde = "1.0.205"\n'))
     assert out3 == 'serde = "1.0.205"\n'
+
+
+def test_rr24_34_none_structural_metadata_survives_all_read_sites():
+    """RR24-34 (fails pre-fix): three structural_metadata reads skipped
+    the sibling sites' `or {}` coalesce (lines 347/405 had it) — the
+    RR15-16 before-validator normalizes None at construction, but its
+    own comment names the model_copy/assignment BYPASS channel, and a
+    model_copy(update={"structural_metadata": None}) crashed
+    _deferred_core_depth with AttributeError while the coalesced
+    sites survived. One law, every site."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.structural_resolver import (
+        _deferred_core_depth, _resolve_structurally_core)
+
+    u = ConflictUnit(
+        session_id="s", step_index=0, unit_id="u",
+        original_worktree_text="int a = 1;",
+        base=ConflictSide(label="BASE", text="int a = 1;"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="int a = 1;"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="int a = 2;"),
+        path="a.cpp", language="cpp")
+    bypassed = u.model_copy(update={"structural_metadata": None})
+    assert _deferred_core_depth(bypassed) == 0
+    assert _resolve_structurally_core(bypassed) is not None
+    # the populated read is untouched
+    deep = u.model_copy(update={
+        "structural_metadata": {"deferred_core_depth": 3}})
+    assert _deferred_core_depth(deep) == 3
