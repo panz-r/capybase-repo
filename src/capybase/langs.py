@@ -133,6 +133,10 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     # default; cataloged to its true class (the coverage guard's
     # catalog-lockstep law).
     "deterministic_exact_reuse": SafetyClass.EXACT,
+    # RR27-07: the bare spelling (an externally-configured profile's
+    # stamp) is the same D0 algebra — unmapped it read None and
+    # DECLASSIFIED exact reuse to model-assisted
+    "exact_reuse": SafetyClass.EXACT,
     # D1 — structure-preserving transplants
     "deterministic_structural": SafetyClass.STRUCTURAL,
     "deterministic_side_pick": SafetyClass.STRUCTURAL,

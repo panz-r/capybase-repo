@@ -25,6 +25,8 @@ The core rules:
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass, field
 
 #: The decision vocabulary (the design's PolicyDecision).
@@ -163,6 +165,20 @@ def decide(
             [f"accepted unit(s) carry failing evidence: "
              f"{', '.join(broken[:4])}"])
 
+    # RR27-07: the step-level test gate's EXPLICIT failure is hard
+    # evidence of the same class — a D0/D1 resolution that breaks the
+    # independent test suite auto-applied as Tier A (probe pre-fix:
+    # tier A/AUTO_APPLY under tests_passed=False), and a model-assisted
+    # one merely read 'no test-gate evidence (tests_passed=False)' and
+    # proposed review — a FALSE absency: False is evidence, None is
+    # absence. The module's own axiom decides: defects on accepted
+    # units are a stop.
+    if tests_passed is False:
+        return PolicyDecision(
+            "C", STOP,
+            ["test gate explicitly failed — the candidate breaks the "
+             "independent behavioral verification"])
+
     # UNKNOWN is not pass: any required oracle that could not run
     # degrades to B.
     unknown = [e.unit_id for e in evidence if e.syntax_unknown]
@@ -179,6 +195,7 @@ def decide(
     classes = [e.safety for e in evidence]
     if evidence and all(
             e.deterministic and e.safety in ("exact", "structural")
+            and not e.obligations_dropped
             for e in evidence):
         return PolicyDecision("A", AUTO_APPLY, [
             f"D0/D1 deterministic resolution(s): {len(evidence)} unit(s) "
@@ -265,5 +282,11 @@ def evidence_envelope(outcome) -> list[OracleEvidence]:
                   else "unknown"),
             scope=str(feats.get("syntax_scope") or "unit"),
             tool=str(feats.get("syntax_tool") or ""),
-            duration_ms=int(feats.get("syntax_duration_ms") or 0)))
+            # RR27-07: timing telemetry can carry a non-finite float
+            # (a toolchain's NaN clock) — int(nan) raised and took the
+            # whole envelope down; a non-finite duration reads as no
+            # measurement
+            duration_ms=(lambda v: int(v) if isinstance(
+                v, (int, float)) and math.isfinite(v) else 0)(
+                feats.get("syntax_duration_ms") or 0)))
     return ev
