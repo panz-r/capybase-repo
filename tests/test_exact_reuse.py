@@ -168,16 +168,21 @@ def test_prior_with_tests_passed_is_trusted(tmp_path):
 
 
 def test_empty_resolved_text_not_reused(tmp_path):
-    """A prior with an empty resolution is skipped (nothing to replay)."""
+    """RR24-65 EVOLVED (the pin froze the falsy-check era): an
+    EMPTY resolution is an intentional DELETION — a first-class
+    resolution that replays verbatim (the old falsy gate
+    near-missed every deletion as 'empty resolved text' and forced
+    the LLM ladder, which could resurrect the deleted block).
+    Only a MISSING (None) resolution is defective; the store's
+    str-typed field makes that unreachable through construction,
+    so the None leg stays the near-miss namesake in code."""
     base, cur, rep = "def load():\n    return 1", "def load():\n    return 2", "def load():\n    return 3"
     store = _store(tmp_path, [_exp(base, cur, rep, "")])
     unit = _unit(base, cur, rep)
     reuse = find_exact_reuse(unit=unit, store=store, language="python",
                              region_kind="function")
-    # Same shape, empty resolved → a near-miss skip sentinel.
-    assert reuse is None or reuse.skip_reason
-    if reuse is not None:
-        assert any("empty resolved" in nm for nm in reuse.near_misses)
+    assert reuse is not None and reuse.skip_reason == ""
+    assert reuse.resolved_text == ""
 
 
 # ---------------------------------------------------------------------------
@@ -529,3 +534,26 @@ def test_rr24_54_the_snapshot_learns_the_reuse_match(repo, tmp_path):
     assert orch2._try_exact_reuse(unit2) is not None
     fresh = orch2._history_snapshot_for(unit2)
     assert fresh.to_journal_payload()["exact_reuse_matched"] is True
+
+
+def test_rr24_65_deletion_resolutions_replay_not_near_miss(tmp_path):
+    """RR24-65 (fails pre-fix): the reuse gate read
+    exp.example.resolved or "" then tested truthiness — an
+    intentional DELETION resolution (resolved == '') was
+    near-missed as 'empty resolved text', forcing the LLM ladder
+    (which may resurrect the deleted block) for a conflict the
+    corpus had already settled. Only a MISSING (None) resolution
+    is defective."""
+    from capybase.exact_reuse import find_exact_reuse
+
+    base, cur, rep = ("def load():\n    return 1",
+                      "def load():\n    return 2",
+                      "def load():\n    return 3")
+    store = _store(tmp_path, [_exp(base, cur, rep, "")])
+    unit = _unit(base, cur, rep)
+    unit.structural_metadata["enclosing_node_type"] = "function_definition"
+    r = find_exact_reuse(unit=unit, store=store, language="python",
+                         region_kind="function", path="cfg.py")
+    assert r is not None, r.near_misses if r else None
+    assert r.skip_reason == ""
+    assert r.resolved_text == ""      # the deletion, replayed verbatim

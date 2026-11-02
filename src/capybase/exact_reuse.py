@@ -235,10 +235,17 @@ def find_exact_reuse(
         # Condition 6 (hook): no recorded human-correction/revert. None are
         # recorded today → vacuously true. A future correction store would
         # check it here.
-        resolved = exp.example.resolved or ""
-        if not resolved:
+        # RR24-65: an EMPTY resolved text is a legitimate
+        # DELETION resolution — the or-"" + falsy check conflated
+        # it with a MISSING one and near-missed every intentional
+        # deletion as 'empty resolved text', forcing the LLM
+        # ladder (which may resurrect the deleted block) for
+        # conflicts the corpus had already settled. Only a MISSING
+        # (None) resolution is defective.
+        if exp.example.resolved is None:
             near_misses.append(f"{exp.example.summary}: empty resolved text")
             continue
+        resolved = exp.example.resolved
         # s27-72 (sixth pass): span-size sanity — the stored resolution must
         # be REGION-scaled relative to the sides it claims to resolve. A
         # whole-file text recorded on a marker-region experience (the
