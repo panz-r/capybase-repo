@@ -348,3 +348,43 @@ def test_rr21_34_persistent_deterministic_failures_dedupe():
     m3.observe(commit_index=0, mechanism="deterministic",
                regressed_tests=[])
     assert "pre-existing" not in m3.summary()
+
+
+def test_rr24_32_pre_existing_failures_do_not_count_as_drift_steps():
+    """RR24-32 (fails pre-fix): drift_steps counted every history-
+    blind is_drift report, while total_regressions subtracted
+    pre-existing tests — an LLM step whose only failure already
+    surfaced under a deterministic replay produced the contradictory
+    summary '0 LLM-induced regression(s) across 1 step(s)'."""
+    from capybase.drift import DriftMonitor
+
+    # victim: the pre-existing failure persists under an LLM step
+    m = DriftMonitor()
+    m.observe(commit_index=0, mechanism="deterministic",
+              regressed_tests=["test_db"])
+    m.observe(commit_index=1, mechanism="llm",
+              regressed_tests=["test_db"])
+    assert m.total_regressions == 0
+    assert m.drift_steps == []
+    assert m.summary() == (
+        "behavioral drift over the 2-commit window: "
+        "0 LLM-induced regression(s) "
+        "(1 pre-existing under deterministic replays) "
+        "— no model-induced drift")
+
+    # mixed step: the NEW failure keeps the step — counts agree
+    m2 = DriftMonitor()
+    m2.observe(commit_index=0, mechanism="deterministic",
+               regressed_tests=["test_db"])
+    m2.observe(commit_index=1, mechanism="llm",
+               regressed_tests=["test_db", "test_new"])
+    assert len(m2.drift_steps) == 1
+    assert m2.total_regressions == 1
+    assert m2.summary().endswith(
+        "1 LLM-induced regression(s) across 1 step(s)")
+
+    # control: pure LLM drift is untouched
+    m3 = DriftMonitor()
+    m3.observe(commit_index=0, mechanism="llm", regressed_tests=["t1"])
+    assert len(m3.drift_steps) == 1
+    assert m3.total_regressions == 1

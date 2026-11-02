@@ -167,8 +167,26 @@ class DriftMonitor:
 
     @property
     def drift_steps(self) -> list[DriftReport]:
-        """Only the steps where drift actually fired (model-produced + regressions)."""
-        return [r for r in self._history if r.is_drift]
+        """Only the steps where drift actually fired (model-produced
+        + a regression that is NOT pre-existing).
+
+        RR24-32: ``is_drift`` is history-blind by design (a report
+        cannot see other steps), so a model step whose only failures
+        already surfaced under a deterministic replay still counted
+        here — while ``total_regressions`` subtracted exactly those
+        tests, and the summary read "0 LLM-induced regression(s)
+        across 1 step(s)". The same pre-existing law now governs
+        both counts; a step with ANY new failure still counts (the
+        pre-existing ones ride along, honestly listed in render).
+        """
+        pre_existing = {
+            test
+            for r in self._history if r.mechanism == "deterministic"
+            for test in r.regressed_tests}
+        return [
+            r for r in self._history
+            if r.is_drift
+            and any(t not in pre_existing for t in r.regressed_tests)]
 
     def summary(self) -> str:
         """A one-line post-session drift summary for the report/logs.
