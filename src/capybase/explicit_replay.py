@@ -78,7 +78,11 @@ class ExplicitReplayMode:
             raise ValueError(
                 "a validator is REQUIRED — the explicit mode never "
                 "replays without the same current-commit rules")
-        self._stages = stages
+        # RR25-27: the stage table is COPIED (the closed-set
+        # law holds after construction) — a caller mutating its
+        # dict (nulling or deleting a stage) bypassed __init__'s
+        # validation and crashed mid-replay
+        self._stages = {name: stages[name] for name in STAGES}
         self._validator = validator
 
     def replay_segment(self, plan, origin_position: int,
@@ -89,6 +93,12 @@ class ExplicitReplayMode:
         per-commit outcomes; the list ENDS at the first dead end
         (an invalid or unrealized commit) — later commits are
         unreached by construction."""
+        # RR25-27: bool is an int subclass — False/True replayed
+        # indices 0..1 as silent position bounds
+        if isinstance(origin_position, bool) \
+                or isinstance(through_position, bool):
+            raise ValueError(
+                "positions are integers, not booleans")
         if not 0 <= origin_position < len(plan.commits):
             raise ValueError("origin outside the series")
         if not origin_position <= through_position < len(
@@ -105,17 +115,46 @@ class ExplicitReplayMode:
                 "realization": "",
                 "material_adopted": False,
             }
-            for stage_name in STAGES:      # the fixed sequence —
-                self._stages[stage_name](ctx)   # no skip branch
+            # RR25-27: a realization must be a non-blank STRING —
+            # bool(" \n ") is True and whitespace (or a stage's
+            # non-string) reached the validator as a realization;
+            # and a raising validator is a dead end, never a crash
+            # (the stage table too: a raising stage ends the
+            # segment honestly)
+            try:
+                stage_failed = None
+                for stage_name in STAGES:
+                    self._stages[stage_name](ctx)
+            except Exception as exc:  # noqa: BLE001 — dead end
+                outcome = ReplayOutcome(
+                    commit=sha, realization="", locally_valid=False,
+                    stages_executed=STAGES,
+                    material_adopted=False,
+                    note=f"stage {stage_name!r} raised "
+                         f"{type(exc).__name__} — dead end")
+                outcomes.append(outcome)
+                break
             realization = ctx.get("realization", "")
-            valid = bool(realization) and bool(
-                self._validator(realization, sha))
+            valid = False
+            if isinstance(realization, str) and realization.strip():
+                try:
+                    valid = bool(
+                        self._validator(realization, sha))
+                except Exception:  # noqa: BLE001 — dead end
+                    valid = False
+            else:
+                realization = "" if not isinstance(
+                    realization, str) else realization
+            # RR25-27: adoption implies a valid realization — a
+            # dead end with ctx['material_adopted']=True was
+            # self-contradictory in the backtracking journal
             outcome = ReplayOutcome(
                 commit=sha,
                 realization=realization,
                 locally_valid=valid,
                 stages_executed=STAGES,
-                material_adopted=bool(ctx.get("material_adopted")))
+                material_adopted=bool(
+                    valid and ctx.get("material_adopted")))
             outcomes.append(outcome)
             if not valid:
                 outcome.note = (

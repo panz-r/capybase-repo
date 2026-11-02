@@ -374,3 +374,84 @@ def test_rr18_60_empty_target_insertion_keeps_posix_newline():
         verdict=TransportVerdict.TRANSPORTABLE)
     out = materialize(plan, {"f": ""}, {"f": b""})
     assert out == {"f": "hdr\nl1\n"}, out
+
+
+def test_rr25_27_blank_realization_adoption_and_isolation():
+    """RR25-27 (probes verbatim: a whitespace-only realization
+    passed bool(realization) and certified locally_valid=True with
+    material_adopted=True; a dead-end outcome carried the
+    self-contradictory material_adopted=True; origin_position=
+    False, through_position=True replayed indices 0..1). A
+    realization must be a non-blank STRING, adoption implies
+    validity, booleans refuse as positions, the stage table is
+    COPIED at construction (caller mutation is inert), and a
+    raising stage or validator is a NAMED dead end, never a
+    crash."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from capybase.explicit_replay import STAGES, ExplicitReplayMode
+
+    plan = SimpleNamespace(commits=[SimpleNamespace(sha="aaa111"),
+                                    SimpleNamespace(sha="bbb222")])
+    noop = {s: (lambda ctx: None) for s in STAGES}
+
+    stages = dict(noop)
+    stages["repair_or_model"] = lambda ctx: ctx.update(
+        {"realization": "   ", "material_adopted": True})
+    out = ExplicitReplayMode(
+        stages, validator=lambda r, sha: True).replay_segment(
+        plan, 0, 1)
+    assert len(out) == 1                     # the blank is a dead end
+    assert out[0].locally_valid is False
+    assert out[0].material_adopted is False
+
+    with pytest.raises(ValueError, match="booleans"):
+        ExplicitReplayMode(
+            noop, validator=lambda r, sha: True).replay_segment(
+            plan, False, True)
+
+    stages_dead = dict(noop)
+    stages_dead["patch_map_transport"] = lambda ctx: ctx.update(
+        {"realization": "", "material_adopted": True})
+    o = ExplicitReplayMode(
+        stages_dead, validator=lambda r, sha: True
+    ).replay_segment(plan, 0, 0)[0]
+    assert o.locally_valid is False
+    assert o.material_adopted is False        # no contradiction
+
+    # the stage table is copied — caller mutation is inert
+    stages2 = dict(noop)
+    mode2 = ExplicitReplayMode(stages2,
+                               validator=lambda r, sha: True)
+    stages2["repair_or_model"] = None
+    stages2.pop("replay_planner")
+    assert mode2.replay_segment(plan, 0, 0)[0].commit == "aaa111"
+
+    # a raising validator and a raising stage are dead ends
+    mode3 = ExplicitReplayMode(
+        {s: (lambda ctx: ctx.update({"realization": "x"}))
+         for s in STAGES},
+        validator=lambda r, sha: 1 / 0)
+    o3 = mode3.replay_segment(plan, 0, 0)[0]
+    assert o3.locally_valid is False and o3.material_adopted is False
+
+    stages4 = dict(noop)
+    stages4["replay_planner"] = lambda ctx: 1 / 0
+    out4 = ExplicitReplayMode(
+        stages4, validator=lambda r, sha: True).replay_segment(
+        plan, 0, 1)
+    assert len(out4) == 1
+    assert "replay_planner" in out4[0].note
+    assert "ZeroDivisionError" in out4[0].note
+
+    # the honest path unchanged: a valid realization adopts
+    stages5 = dict(noop)
+    stages5["repair_or_model"] = lambda ctx: ctx.update(
+        {"realization": "def f(): pass", "material_adopted": True})
+    o5 = ExplicitReplayMode(
+        stages5, validator=lambda r, sha: True).replay_segment(
+        plan, 0, 1)
+    assert len(o5) == 2
+    assert all(o.locally_valid and o.material_adopted for o in o5)
