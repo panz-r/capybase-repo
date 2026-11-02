@@ -94,7 +94,11 @@ def test_rr16_35_record_is_idempotent_on_the_finalized_instance():
         implicated_regions=["r"], implicated_symbols=["s"],
         dependency_path=[("l", "e", "x")], fingerprints={},
         counterexample_id="deadbeef0000ffff")
-    with pytest.raises(ValueError, match="GENERATED"):
+    # RR26-13 evolution: a genuine pre-finalized id now
+    # RE-DERIVES and records (rehydration); a spoofed id
+    # still refuses — the anti-collision law, new words
+    with pytest.raises(ValueError,
+                       match="does not match its content"):
         fab.record(spoof)
 
 
@@ -122,3 +126,61 @@ def test_rr22_48_implicated_lists_are_canonical_everywhere():
     assert a.counterexample_id == b.counterexample_id
     assert a.implicated_regions == b.implicated_regions
     assert a.implicated_symbols == b.implicated_symbols
+
+
+def test_rr26_13_rehydrated_ids_rederive_and_walks_hash_canonically():
+    """RR26-13 (fails pre-fix on BOTH legs): (A) record() refused ANY
+    caller-set id with "GENERATED — supply the content only", so a
+    REHYDRATED instance (an id stamped by finalize, a row restored
+    from storage, presented to a FRESH fabric) crashed the record
+    instead of re-deriving: the genuine id now rebuilds from the
+    content and must reproduce itself, the spoof still refuses (the
+    anti-collision law, new words). (B) finalize hashed the edges of
+    dependency_path in ARRIVAL order and left the stored list there
+    too — attribution walkers traverse parallel causal branches in
+    set-iteration order, so permuted walks of the SAME causal graph
+    addressed differently and the fabric's dedup never fired."""
+    from capybase.series_counterexample import (
+        CounterexampleFabric, SeriesCounterexample,
+    )
+
+    def mk(path):
+        return SeriesCounterexample(
+            originating_commit="abc123", failure_family="compile",
+            witness="w.rs:12", implicated_regions=["r1"],
+            implicated_symbols=["s1"],
+            dependency_path=path,
+            fingerprints={})
+
+    # Leg A: the genuine pre-finalized id RE-DERIVES and records
+    # (pre-fix: ValueError "GENERATED — supply the content only")
+    twin = mk([("l", "e", "x")]).finalize()
+    fab = CounterexampleFabric()
+    got = fab.record(mk([("l", "e", "x")]).finalize())
+    assert got.counterexample_id == twin.counterexample_id
+    rehydrated = mk([("l", "e", "x")])
+    rehydrated.counterexample_id = twin.counterexample_id
+    assert fab.record(rehydrated) is got
+    assert len(fab._all) == 1
+
+    # Leg B: permuted walks of the same causal graph — identical id,
+    # the EDGES sorted IN PLACE (pre-fix: two ids for one graph, the
+    # fabric recorded both). The evidence SET inside an edge is
+    # order-free in the hash; no projection carries its order.
+    a = mk([("later", "earlier", "ev"),
+            ("first", "mid", ["z_ev", "a_ev"])]).finalize()
+    b = mk([("first", "mid", ["a_ev", "z_ev"]),
+            ("later", "earlier", "ev")]).finalize()
+    assert a.counterexample_id == b.counterexample_id
+    assert [(l, e) for l, e, _ in a.dependency_path] == \
+        [("first", "mid"), ("later", "earlier")]
+    fab2 = CounterexampleFabric()
+    ra = fab2.record(mk([("later", "earlier", "ev"),
+                         ("first", "mid", ["z_ev", "a_ev"])]))
+    rb = fab2.record(mk([("first", "mid", ["a_ev", "z_ev"]),
+                         ("later", "earlier", "ev")]))
+    assert ra is rb and len(fab2._all) == 1
+
+    # control: a genuinely different walk keeps a distinct id
+    assert mk([("l", "e", "other")]).finalize().counterexample_id \
+        != twin.counterexample_id

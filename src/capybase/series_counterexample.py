@@ -91,6 +91,18 @@ class SeriesCounterexample:
         # identical runs, different prompts (KV-cache misses).
         self.implicated_regions = sorted(self.implicated_regions)
         self.implicated_symbols = sorted(self.implicated_symbols)
+        # RR26-13: the edges sort IN PLACE too (the RR22-48 law's
+        # missing member) — attribution walkers traverse parallel
+        # causal branches in set-iteration order, and the verbatim
+        # join hashed permuted walks of the SAME causal graph as
+        # different counterexamples (dedup never fired)
+        self.dependency_path = sorted(
+            self.dependency_path,
+            key=lambda edge: (
+                str(edge[0]), str(edge[1]),
+                "&".join(sorted(
+                    [edge[2]] if isinstance(edge[2], str)
+                    else [str(x) for x in edge[2]]))))
         material = "|".join((
             self.originating_commit, self.failure_family,
             self.witness,
@@ -158,9 +170,29 @@ class CounterexampleFabric:
         if counterexample.counterexample_id in self._by_id:
             return self._by_id[counterexample.counterexample_id]
         if counterexample.counterexample_id or counterexample.statement:
-            raise ValueError(
-                "counterexample_id and statement are GENERATED — "
-                "supply the content only")
+            # RR26-13: a PRE-FINALIZED or REHYDRATED instance (an
+            # id stamped by finalize, a row restored from storage)
+            # re-derives: the content hash must reproduce the
+            # presented id — a spoofed or stale id still refuses
+            # (the anti-collision law), the genuine one records
+            fresh = SeriesCounterexample(
+                originating_commit=counterexample.originating_commit,
+                failure_family=counterexample.failure_family,
+                witness=counterexample.witness,
+                dependency_path=list(
+                    counterexample.dependency_path),
+                implicated_regions=list(
+                    counterexample.implicated_regions),
+                implicated_symbols=list(
+                    counterexample.implicated_symbols),
+                fingerprints=dict(counterexample.fingerprints)
+            ).finalize()
+            if fresh.counterexample_id != \
+                    counterexample.counterexample_id:
+                raise ValueError(
+                    "the presented counterexample_id does not "
+                    "match its content — supply the content only")
+            counterexample = fresh
         if not counterexample.dependency_path:
             raise ValueError(
                 "an untraced counterexample implicates nothing — "

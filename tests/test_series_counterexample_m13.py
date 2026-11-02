@@ -181,7 +181,10 @@ def test_generated_fields_refuse_caller_supply(tmp_path):
     try:
         fabric.record(spoiled)
     except ValueError as e:
-        assert "GENERATED" in str(e)
+        # RR26-13 evolution: the refusal's words changed — a
+        # genuine pre-finalized id re-derives and records
+        # (rehydration); the spoof still refuses
+        assert "does not match its content" in str(e)
     else:
         raise AssertionError("a caller-composed statement accepted")
     spoofed = _cx_at_c4(plan, shas)
