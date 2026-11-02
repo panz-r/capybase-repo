@@ -197,15 +197,37 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
     # sets stay as tallies; the DECISION is session-local.
     session_seen_conflicts: set[str] = set()
     session_seen_partials: set[str] = set()
-    for line in journal.read_text(encoding="utf-8",
-                                  errors="replace").splitlines():
+    # RR23-24: the fold is a tolerant reader — a journal the OS
+    # refuses (vanished/rotated/permissions between is_file() and
+    # the read) counts ONE error and skips the session, and JSON
+    # that parses to a NON-DICT (a bare scalar/array line) or a
+    # non-dict payload counts per line: json.loads accepts them,
+    # and `.get` on a list/str raised AttributeError through the
+    # whole stats sweep — one malformed session journal killed
+    # aggregation for every session in the tree.
+    try:
+        text = journal.read_text(encoding="utf-8",
+                                 errors="replace")
+    except OSError:
+        stats.errors += 1
+        return
+    for line in text.splitlines():
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
             stats.errors += 1
             continue
+        if not isinstance(ev, dict):
+            stats.errors += 1
+            continue
         et = ev.get("event_type", "")
-        payload = ev.get("payload") or {}
+        payload = ev.get("payload") or {}   # absent stays empty (legal)
+        if not isinstance(payload, dict):
+            # a truthy non-dict payload is a TORN event — counting it
+            # as an empty-payload observation would inflate the
+            # series_commits denominator with garbage; refuse it
+            stats.errors += 1
+            continue
         if et == "patch_map":
             stats.series_commits += 1
             _add(stats.series_kinds, payload.get("counts") or {})

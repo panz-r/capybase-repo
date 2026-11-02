@@ -382,3 +382,41 @@ def test_rr20_76_direct_session_root_scans_its_own_sessions(tmp_path):
     stats3 = aggregate_roots([sess, tmp_path])
     assert stats3.sessions_scanned == 1
     assert stats3.partials == 1
+
+
+def test_rr23_24_non_dict_lines_and_refused_reads_never_crash_the_sweep(
+        tmp_path):
+    """RR23-24 (fails pre-fix): aggregate_session read the journal
+    bare and trusted json.loads' output shape — a line parsing to a
+    NON-DICT ('[\"array\", \"value\"]') raised AttributeError at
+    ev.get, a truthy non-dict payload ('payload': 'scalar') raised
+    at payload.get, and a journal the OS refused between is_file()
+    and the read raised OSError — any one of them killed the whole
+    stats sweep for every session in the tree (probe pre-fix: all
+    three legs raised). The fold is tolerant: non-dict lines count
+    as errors, a torn payload REFUSES its event (never an
+    empty-payload observation inflating series_commits), and a
+    refused read counts one error for the session."""
+    import os
+
+    s = tmp_path / "session"
+    s.mkdir()
+    j = s / "journal.jsonl"
+    j.write_text(
+        '{"event_type": "patch_map", "payload": {"counts": '
+        '{"replace": 2}}}\n'
+        '["array", "value"]\n'
+        '{"event_type": "patch_map", "payload": "scalar"}\n'
+        '{"event_type": "patch_map_rescued"}\n'
+        'not json at all\n')
+    stats = aggregate_roots([tmp_path])          # pre-fix: raises
+    assert stats.series_commits == 1             # the healthy event
+    assert stats.rescues == 1
+    assert stats.errors == 3    # non-dict + torn payload + torn line
+    # the refused read: one error, the sweep survives
+    os.chmod(j, 0o000)
+    try:
+        stats2 = aggregate_roots([tmp_path])     # pre-fix: raises
+        assert stats2.errors == 1
+    finally:
+        os.chmod(j, 0o644)
