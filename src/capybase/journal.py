@@ -113,7 +113,19 @@ class Journal:
         # point" — a torn gate buffer on the crash it captures is the lost
         # evidence).
         import os as _os
-        tmp = target.with_suffix(target.suffix + ".tmp")
+        # RR23-23: the tmp name must be WRITER-UNIQUE — the shared
+        # deterministic `<target>.tmp` collided between concurrent
+        # writers of one target (shared gate buffers, retry attempts
+        # overwriting an attempt buffer): one writer's os.replace
+        # consumed the name and the other raised FileNotFoundError,
+        # or worse a half-written payload replaced a finished one —
+        # a torn forensic buffer, the exact loss s27-85 exists to
+        # prevent. pid + monotonic_ns: unique per writer per call,
+        # same directory (os.replace stays atomic).
+        import time as _time
+        tmp = target.with_name(
+            f".{target.name}.{_os.getpid()}."
+            f"{_time.monotonic_ns()}.tmp")
         if isinstance(data, str):
             tmp.write_text(data, encoding="utf-8")
         else:
@@ -230,7 +242,17 @@ class Journal:
         if not self.paths.journal.exists():
             return []
         events: list[JournalEvent] = []
-        raw = self.paths.journal.read_bytes()
+        # RR23-22: the exists()/read_bytes() window is a TOCTOU — a
+        # concurrent eviction (scratch cleanup, log rotation) or a
+        # permissions change between the two raises an unhandled
+        # OSError through `capybase status` and the advisory
+        # monitors. Parity with every external reader (and the
+        # torn-line doctrine below): an unreadable journal reads as
+        # no events, never a crash.
+        try:
+            raw = self.paths.journal.read_bytes()
+        except OSError:
+            return []
         text = raw.decode("utf-8", errors="replace")  # torn multi-byte tail
         for line in text.splitlines():
             line = line.strip()

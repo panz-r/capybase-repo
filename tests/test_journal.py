@@ -193,3 +193,86 @@ def test_rr18_01_a_resumed_journal_continues_the_seq(tmp_path):
     # a brand-new session (no journal yet) still starts at 1
     j3 = Journal(SessionPaths("s-fresh", repo_root=tmp_path))
     assert j3.emit("first").seq == 1
+
+
+def test_rr23_22_a_vanished_or_refused_journal_reads_as_empty(tmp_path):
+    """RR23-22 (fails pre-fix): read_events checked exists() then
+    read the file bare — a journal unlinked or chmod-refused in the
+    window between the two (scratch eviction, rotation, permission
+    changes) raised an unhandled OSError through `capybase status`
+    and the advisory monitors (probe pre-fix: PermissionError),
+    while every EXTERNAL reader of the same file already degrades
+    to []. The core reader now holds the same parity."""
+    import os
+
+    paths = SessionPaths("s1", tmp_path)
+    j = Journal(paths)
+    j.emit("session_started", {})   # a real, valid journal line
+    # a healthy read still sees the events (control)
+    assert len(j.read_events()) == 1
+    # the refused read: exists() True, read forbidden
+    os.chmod(j.paths.journal, 0o000)
+    try:
+        assert j.read_events() == []          # pre-fix: raises
+    finally:
+        os.chmod(j.paths.journal, 0o644)
+    # the vanished read: exists() True, then the file disappears
+    # inside the window — simulated by removing before the read
+    j.paths.journal.unlink()
+    assert j.read_events() == []
+
+
+def test_rr23_23_concurrent_artifact_writers_never_collide(tmp_path):
+    """RR23-23 (fails pre-fix): write_artifact's tmp name was
+    DETERMINISTIC (`<target>.tmp`) — two workers writing one target
+    (shared verification buffers, a retry overwriting an attempt
+    buffer) collided on the identical tmp path: one os.replace
+    consumed the name and the other raised FileNotFoundError, or a
+    half-written payload replaced a finished one — a torn forensic
+    buffer, the exact loss the s27-85 atomic law exists to prevent.
+    The tmp name is now writer-unique (pid + monotonic_ns): each
+    writer renames its OWN file, the target always holds ONE
+    writer's whole payload."""
+    import re as _re
+    import threading
+    import time as _time
+    from pathlib import Path
+    from unittest.mock import patch
+
+    paths = SessionPaths("s1", tmp_path)
+    j = Journal(paths)
+    art = tmp_path / "art"
+    art.mkdir()
+
+    # both writers hold their tmp file SIMULTANEOUSLY (the window
+    # the deterministic name cannot survive)
+    both_in_window = threading.Barrier(2, timeout=10)
+    real_write_text = Path.write_text
+
+    def slow_write_text(self, data, *a, **k):
+        if self.name.endswith(".tmp"):
+            both_in_window.wait()
+            _time.sleep(0.05)
+        return real_write_text(self, data, *a, **k)
+
+    errors: list = []
+
+    def worker(n):
+        try:
+            j.write_artifact(art, "shared.log", f"worker-{n}-content")
+        except Exception as e:  # noqa: BLE001 — the collision itself
+            errors.append(e)
+
+    with patch.object(Path, "write_text", slow_write_text):
+        ts = [threading.Thread(target=worker, args=(i,))
+              for i in (1, 2)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+    assert errors == []            # pre-fix: FileNotFoundError
+    content = (art / "shared.log").read_text()
+    # one writer's WHOLE payload — never a torn interleave
+    assert _re.fullmatch(r"worker-[12]-content", content), content
+    # no stale tmp left behind by either writer
+    assert list(art.glob("*.tmp")) == []
