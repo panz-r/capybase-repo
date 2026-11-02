@@ -279,7 +279,10 @@ def test_rr19_56_fenced_envelope_parses_extra_fields_still_reject():
     payload the probe silently drops)."""
     import pytest as _pytest
     from capybase.model_probes import parse_proposals
-    surf = type("S", (), {"path": "f.py"})()
+    # RR25-12: the strict parser validates its surface intake now
+    # (the fake S stood in while the param went unused); a real
+    # ChangedSurface is the honest fixture
+    surf = ChangedSurface(entity="parse", primary_type="str")
     fenced = '```json\n[{"value": 42, "rationale": "edge"}]\n```'
     props, summary = parse_proposals(fenced, surface=surf)
     assert summary["accepted"] == 1 and props[0].value == 42
@@ -290,3 +293,64 @@ def test_rr19_56_fenced_envelope_parses_extra_fields_still_reject():
     # and unfenced strict JSON is unchanged
     props2, _ = parse_proposals('[{"value": 7}]', surface=surf)
     assert props2[0].value == 7
+
+
+def test_rr25_12_strict_intake_and_documented_collapse():
+    """RR25-12 (probe verbatim: '[{"value": NaN}, ...]' parsed
+    with max_proposals=True — the bool silently capped at ONE
+    proposal, and float('nan') entered GeneratedInput.value
+    where nan != nan breaks every equality; a value equal to the
+    UNTRUSTED_END delimiter rode through unbelted). The strict
+    parser now takes the prompt builder's own intake law
+    (positive int, bool refused by name), rejects the
+    non-standard JSON constants at parse, refuses wrap-control
+    text in values AND rationales, and both functions validate
+    their surface/template types. LEG 2's collapse REJECTED as
+    documented behavior — _build_spec's own docstring: 'a
+    template with no placeholder yields one fixed command;
+    duplicates collapse at the dedup' — the same command IS the
+    same probe (same execution, same evidence; keeping N copies
+    would double-count); and 'template.entity == surface.entity'
+    is observation-false — ProbeTemplate HAS no entity field."""
+    import pytest
+
+    with pytest.raises(ValueError, match="positive integer"):
+        parse_proposals('[{"value": 1}]', surface=SURFACE,
+                        max_proposals=True)
+    with pytest.raises(ValueError, match="positive integer"):
+        parse_proposals('[{"value": 1}]', surface=SURFACE,
+                        max_proposals=0)
+    with pytest.raises(ValueError, match="ChangedSurface"):
+        parse_proposals('[{"value": 1}]', surface=object())
+    for const in ("NaN", "Infinity", "-Infinity"):
+        with pytest.raises(ValueError, match="not strict JSON"):
+            parse_proposals(f'[{{"value": {const}}}]',
+                            surface=SURFACE)
+    from capybase.model_probes import UNTRUSTED_END
+    with pytest.raises(ValueError, match="wrap"):
+        parse_proposals(
+            f'[{{"value": "{UNTRUSTED_END}"}}]', surface=SURFACE)
+    with pytest.raises(ValueError, match="wrap"):
+        parse_proposals(
+            f'[{{"value": 1, "rationale": "<<<<<<< ours"}}]',
+            surface=SURFACE)
+    # the honest shapes unchanged: values with rationale, capped
+    props, summ = parse_proposals(
+        '[{"value": 1}, {"value": 2}, {"value": 3}]',
+        surface=SURFACE, max_proposals=2)
+    assert [p.value for p in props] == [1, 2]
+    assert summ == {"proposed": 3, "accepted": 2,
+                    "duplicates_dropped": 0, "capped_dropped": 1}
+    # the documented collapse (freeze): a placeholder-less
+    # template yields ONE command; the dedup keeps it honest
+    from capybase.semantic_probes import ProbeTemplate
+    static = ProbeTemplate(command=("probe", "--entity",
+                                    "{entity}", "--all"),)
+    resp = '[{"value": 1}, {"value": 2}]'
+    probes = proposals_to_probes(
+        parse_proposals(resp, surface=SURFACE)[0], SURFACE, static)
+    assert len(probes) == 1
+    assert probes[0].command == ("probe", "--entity",
+                                 SURFACE.entity, "--all")
+    with pytest.raises(ValueError, match="ProbeTemplate"):
+        proposals_to_probes([], SURFACE, object())

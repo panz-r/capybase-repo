@@ -168,6 +168,20 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
         raise ValueError(
             f"the model response must be text, got "
             f"{type(text).__name__}")
+    # RR25-12: the strict parser takes the same intake law as the
+    # prompt builder — a bool is an int subclass (max_proposals
+    # True silently capped at ONE proposal), and a non-positive
+    # cap silently dropped every proposal into capped_dropped.
+    if not isinstance(surface, ChangedSurface):
+        raise ValueError(
+            f"parse_proposals requires a ChangedSurface, got "
+            f"{type(surface).__name__}")
+    if (isinstance(max_proposals, bool)
+            or not isinstance(max_proposals, int)
+            or max_proposals <= 0):
+        raise ValueError(
+            f"max_proposals must be a positive integer, got "
+            f"{max_proposals!r}")
     # RR19-56: envelope tolerance, not content tolerance — the house
     # posture for model responses (repair_task's robust scan, the
     # parsers' fenced-block machinery) strips the ``` wrapper before
@@ -181,8 +195,15 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
         if fence_lines and fence_lines[-1].lstrip().startswith("```"):
             fence_lines = fence_lines[:-1]
         raw_text = "\n".join(fence_lines).strip()
+    def _reject_constant(c: str):
+        # RR25-12: NaN/Infinity/-Infinity are Python json's
+        # non-standard extensions — RFC 8259 has no such
+        # constants, and a NaN in a value breaks every equality
+        # and strict serialization downstream (nan != nan)
+        raise ValueError(f"non-standard JSON constant {c!r}")
+
     try:
-        parsed = json.loads(raw_text)
+        parsed = json.loads(raw_text, parse_constant=_reject_constant)
     except ValueError as exc:
         raise ValueError(
             f"the model response is not strict JSON: "
@@ -206,7 +227,7 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
                 f"without an input is not a proposal")
         value = entry["value"]
         try:
-            encoded = json.dumps(value)
+            encoded = json.dumps(value, allow_nan=False)
         except (TypeError, ValueError):
             raise ValueError(
                 f"proposal {index}'s value is not a JSON "
@@ -221,6 +242,17 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
             raise ValueError(
                 f"proposal {index}'s rationale must be a "
                 f"string, got {type(rationale).__name__}")
+        # RR25-12: the model response is UNTRUSTED text — a
+        # value or rationale carrying the untrusted-wrap
+        # delimiters or a conflict marker would close an
+        # untrusted region early wherever the probe rides into a
+        # prompt or journal (the S30-98b law, applied at the
+        # parser's own door)
+        if embeds_wrap_control(encoded) \
+                or embeds_wrap_control(rationale):
+            raise ValueError(
+                f"proposal {index} embeds untrusted-wrap "
+                f"control text")
         for extra in entry:
             if extra not in ("value", "rationale"):
                 raise ValueError(
@@ -258,6 +290,14 @@ def proposals_to_probes(proposals, surface: ChangedSurface,
     means."""
     seen: set = set()
     out: list = []
+    if not isinstance(surface, ChangedSurface):
+        raise ValueError(
+            f"proposals_to_probes requires a ChangedSurface, "
+            f"got {type(surface).__name__}")
+    if not isinstance(template, ProbeTemplate):
+        raise ValueError(
+            f"proposals_to_probes requires a ProbeTemplate, "
+            f"got {type(template).__name__}")
     for item in proposals:
         if not isinstance(item, GeneratedInput):
             raise ValueError(
