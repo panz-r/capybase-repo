@@ -196,6 +196,12 @@ def attach_mapped_evidence(units, evidence_by_path: dict[str, list]) -> int:
         md = getattr(u, "structural_metadata", None)
         if md is None or "patch_map" in md:
             continue
-        md["patch_map"] = ev
+        # RR24-12: each unit owns its OWN evidence copy — the raw
+        # `= ev` bound every unit of the path to ONE list instance,
+        # so a downstream pop/filter on one unit's map mutated its
+        # siblings' silently (probe pre-fix: u2's pop visible in
+        # u3). Shallow per-item copies: the dicts are JSON-ready
+        # evidence records, never mutated field-wise in place.
+        md["patch_map"] = [dict(t) for t in ev]
         n += 1
     return n

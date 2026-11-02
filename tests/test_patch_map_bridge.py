@@ -136,3 +136,39 @@ def test_attach_is_additive_never_overwriting():
     assert u1.structural_metadata["patch_map"] == [{"change_id": "x"}]
     assert u2.structural_metadata == {}
     assert u3.structural_metadata["patch_map"] == ["existing"]
+
+
+def test_rr24_12_each_unit_owns_its_patch_map():
+    """RR24-12, leg 2 (fails pre-fix): attach bound every unit of a
+    path to the SAME list instance — a downstream pop/filter on one
+    unit's patch_map silently mutated its siblings' (probe pre-fix:
+    u2's pop visible in u3's map). Each unit now receives its own
+    shallow per-item copy. LEG 1 REJECTED AS OBSERVATION-FALSE: the
+    report claimed ConflictUnit.structural_metadata defaults to
+    None so fresh units were skipped — the live model defaults to
+    default_factory=dict AND RR15-16's validator normalizes
+    explicit nulls to {}; only hand-rolled fakes can carry None,
+    and the docstring DOCUMENTS the None-skip (the duck-typed
+    contract for such fakes). Frozen: a None-metadata fake still
+    attaches nothing and the count stays honest."""
+    from types import SimpleNamespace
+
+    from capybase.patch_map.compose import attach_mapped_evidence
+
+    u1 = SimpleNamespace(path="b.py", structural_metadata={})
+    u2 = SimpleNamespace(path="b.py", structural_metadata={})
+    ev = [{"triple": 1}, {"triple": 2}]
+    assert attach_mapped_evidence(
+        [u1, u2], {"b.py": ev}) == 2
+    # a mutation on one unit's map is INVISIBLE to its sibling
+    u1.structural_metadata["patch_map"].pop(0)
+    u1.structural_metadata["patch_map"][0]["injected"] = True
+    assert len(u2.structural_metadata["patch_map"]) == 2  # pre: 1
+    assert u2.structural_metadata["patch_map"][0] == {"triple": 1}
+    # the additive law: an existing patch_map is never overwritten
+    assert attach_mapped_evidence(
+        [u1], {"b.py": ev}) == 0
+    # the frozen leg-1 contract: a None-metadata fake (fakes only —
+    # the model cannot produce it) attaches nothing
+    u3 = SimpleNamespace(path="b.py", structural_metadata=None)
+    assert attach_mapped_evidence([u3], {"b.py": ev}) == 0
