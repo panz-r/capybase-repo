@@ -32,7 +32,10 @@ BLUE = "\x1b[34m"
 MAGENTA = "\x1b[35m"
 CYAN = "\x1b[36m"
 
-Styler = Callable[[str, str], str]
+# RR26-30: the alias lied even about its own function — style takes
+# (text, *codes); a two-positional annotation mis-typed every caller
+# styling with more than one code
+Styler = Callable[..., str]
 
 
 def style(text: str, *codes: str) -> str:
@@ -44,7 +47,14 @@ def style(text: str, *codes: str) -> str:
     """
     if not codes:
         return text
-    return f"{''.join(codes)}{text}{RESET}"
+    # RR26-30: a code slot can resolve to None (a lookup that found no
+    # entry) — the join crashed the render pass on it. Invalid slots
+    # DROP (the token renders unstyled); style is an output-boundary
+    # helper and must never abort the report it decorates.
+    valid = [c for c in codes if isinstance(c, str)]
+    if not valid:
+        return text
+    return f"{''.join(valid)}{text}{RESET}"
 
 
 def make_styler(enabled: bool) -> Styler:
@@ -81,7 +91,13 @@ def color_enabled(stream: object | None = None) -> bool:
             "", "0", "false", "no", "off"):
         return True
     s = stream if stream is not None else sys.stdout
-    return bool(getattr(s, "isatty", lambda: False)())
+    # RR26-30: wrapper streams sometimes expose isatty as a BOOL
+    # attribute (mocks, log adapters) — calling it raised TypeError.
+    # Callable → call; a plain bool → read it; anything else → no TTY.
+    attr = getattr(s, "isatty", None)
+    if callable(attr):
+        return bool(attr())
+    return bool(attr)
 
 
 # --- best-effort Windows console VT enablement (harmless on non-Windows) ------

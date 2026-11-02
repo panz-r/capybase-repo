@@ -149,3 +149,41 @@ def test_rr22_42_force_color_falsy_spellings_do_not_force(monkeypatch):
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("FORCE_COLOR", "1")
     assert color_enabled(non_tty) is False   # NO_COLOR still wins
+
+
+def test_rr26_30_bool_isatty_and_invalid_code_slots_do_not_crash():
+    """RR26-30 (fails pre-fix on both legs): (A) color_enabled CALLED
+    whatever 'isatty' resolved to — a wrapper stream exposing isatty as
+    a BOOL attribute (mocks, log adapters) crashed with TypeError
+    'bool' object is not callable at orchestrator start-up. Callable →
+    call; a plain bool → read it; absent → no TTY. (B) style() joined
+    its codes verbatim — a code slot resolving to None (a lookup that
+    found no entry) crashed the render pass with 'expected str
+    instance, NoneType found'. Invalid slots DROP and the token renders
+    (unstyled when none survive); style is an output-boundary helper
+    and must never abort the report it decorates."""
+    import os
+    from capybase.color import color_enabled, style
+
+    class BoolIsattyStream:
+        isatty = True
+
+    class FalseIsattyStream:
+        isatty = False
+
+    os.environ.pop("NO_COLOR", None)
+    os.environ.pop("FORCE_COLOR", None)
+    # Leg A: the bool attribute is READ, not called (pre-fix:
+    # TypeError), both truth values honored
+    assert color_enabled(BoolIsattyStream()) is True
+    assert color_enabled(FalseIsattyStream()) is False
+    # absent isatty / the callable form still work (controls)
+    assert color_enabled(object()) is False
+
+    # Leg B: invalid code slots drop instead of crashing (pre-fix:
+    # TypeError from the join); valid codes still wrap
+    assert style("hello", None) == "hello"
+    assert style("hello", None, 5) == "hello"
+    wrapped = style("hello", "\x1b[1m", None, "\x1b[31m")
+    assert wrapped == "\x1b[1m\x1b[31mhello\x1b[0m"
+    assert style("x", "\x1b[1m") == "\x1b[1mx\x1b[0m"
