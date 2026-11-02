@@ -113,3 +113,49 @@ def test_rr19_34_utf8_pair_and_symmetric_case_normalization(tmp_path):
     # the verbatim pipeline shape is untouched, and the n>=20 law holds
     assert prior_for({"python": {"n": 50}}, "python")["n"] == 50
     assert prior_for({"python": {"n": 19, "pass_rate": 1.0}}, "python") is None
+
+
+def test_rr26_01_normalized_bins_and_tolerant_load(tmp_path):
+    """RR26-01 (probe verbatim: 12 'Python' + 10 'python' PASS
+    records split into two bins, prior_for folded the lookup keys
+    and clobbered one with the other — n read 10, below the 20
+    minimum, valid priors discarded; load_priors returned a JSON
+    list verbatim and prior_for crashed AttributeError at
+    .items(); a lowercased 'pass' verdict counted as a failure,
+    pass_rate 0.0). Keys normalize at INGESTION, verdicts fold
+    case-insensitively, and malformed tables disable priors."""
+    import json
+
+    from capybase.calibration_priors import (
+        derive_priors, load_priors, prior_for)
+
+    records = ([{"language": "Python", "verdict": "PASS"}] * 12
+               + [{"language": "python", "verdict": "PASS"}] * 10)
+    priors = derive_priors(records)
+    assert list(priors.keys()) == ["python"]
+    assert priors["python"]["n"] == 22
+    got = prior_for(priors, "python")
+    assert got == {"n": 22, "pass_rate": 1.0}
+    # the lookup fold still matches padded/upper queries
+    assert prior_for(priors, "  PYTHON ") == got
+    # lowercased verdicts count as passes
+    low = derive_priors(
+        [{"language": "python", "verdict": " pass "}] * 3)
+    assert low["python"]["pass_rate"] == 1.0
+    # a whitespace-only language reads the '?' bin
+    q = derive_priors([{"language": "  ", "verdict": "PASS"}])
+    assert list(q.keys()) == ["?"]
+
+    # malformed tables disable priors, never crash the caller
+    for payload in ("[]", "42", '"str"', '{"python": 5}'):
+        f = tmp_path / "p.json"
+        f.write_text(payload, encoding="utf-8")
+        assert load_priors(f) is None, payload
+    good = tmp_path / "g.json"
+    good.write_text(json.dumps(
+        {"python": {"n": 25, "pass_rate": 0.9}}), encoding="utf-8")
+    assert prior_for(load_priors(good), "python")["n"] == 25
+    # prior_for itself tolerates any non-dict input
+    assert prior_for([], "python") is None
+    assert prior_for([1], "x") is None
+    assert prior_for(None, "x") is None

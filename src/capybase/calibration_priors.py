@@ -27,9 +27,17 @@ from pathlib import Path
 
 
 def _class_key(record: dict) -> str | None:
-    """The conflict-class key for one result record (language today)."""
+    """The conflict-class key for one result record (language today).
+
+    RR26-01: NORMALIZED at ingestion — results data carries mixed
+    casings ("Python"/"python"/" Rust "), and the raw keys split one
+    language's samples across bins; prior_for's symmetric lookup
+    fold then clobbered one variant with the other, so a class with
+    22 recorded outcomes read n=10 and fell below the minimum
+    sample — valid priors silently discarded."""
     lang = record.get("language") or "?"
-    return str(lang) or None
+    key = str(lang).strip().lower()
+    return key if key else "?"
 
 
 def derive_priors(records: list[dict]) -> dict[str, dict]:
@@ -52,7 +60,10 @@ def derive_priors(records: list[dict]) -> dict[str, dict]:
             continue
         cell = agg.setdefault(key, {"n": 0, "pass": 0})
         cell["n"] += 1
-        if verdict == "PASS":
+        # RR26-01: the verdict folds case- and space-insensitively —
+        # a lowercased "pass" record counted as a failure and
+        # depressed the class's pass_rate to 0.0
+        if str(verdict).strip().upper() == "PASS":
             cell["pass"] += 1
     return {
         k: {"n": v["n"], "pass_rate": round(v["pass"] / v["n"], 4)}
@@ -74,7 +85,15 @@ def load_priors(path: str | Path) -> dict | None:
         # RR19-34: the read half of save_priors' utf-8 pair (a hand-edited
         # or future non-ASCII table must not ride the locale's default
         # encoding — a LANG=C container would disable priors invisibly).
-        return json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(p.read_text(encoding="utf-8"))
+        # RR26-01: a non-dict root (a placeholder [], a scalar) or a
+        # non-dict entry is a malformed table — priors disable,
+        # never crash the acceptance loop at prior_for's .items()
+        if not isinstance(data, dict) or any(
+                not isinstance(v, dict)
+                for v in data.values()):
+            return None
+        return data
     except Exception:  # noqa: BLE001 — a malformed table disables priors
         return None
 
@@ -85,7 +104,7 @@ def prior_for(priors: dict | None, language: str | None) -> dict | None:
     Returns None below a minimum sample (default 20) — a 2-case 100%
     is not calibration, it's an anecdote.
     """
-    if not priors:
+    if not isinstance(priors, dict) or not priors:
         return None
     # RR19-34 (calibrated): the pipeline's keys and lookups both read
     # unit.language VERBATIM (same source, same case), so this serves
