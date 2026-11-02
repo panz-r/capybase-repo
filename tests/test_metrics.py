@@ -299,3 +299,68 @@ def test_rr20_30_rejection_ledger_rides_the_table():
     # accept 50, rej 40, esc 10, rate 50%, rej% 40% — aligned fields
     assert " 50 " in line and " 40 " in line and " 10 " in line
     assert "50%" in line and "40%" in line
+
+
+def test_rr26_35_unknown_buckets_render_and_failures_track():
+    """RR26-35 (fails pre-fix on both legs): (A) compute_metrics
+    deliberately buckets future/unknown provenances ("so it's
+    visible" — its own comment), but render_table iterated the CLOSED
+    enumeration only: a custom mechanism was invisible, and a corpus
+    of ONLY unknown provenances rendered '(no recorded resolutions
+    yet)' with hundreds bucketed. The table walks standard order
+    first, then every extra bucket sorted. (B) the unknown bucket
+    skipped later probe/test failure tracking — a custom mechanism's
+    regression rate (exactly the number an evaluation needs) never
+    counted. And _bump's KeyError on a bad counter name fell into
+    compute_metrics' advisory blanket and wiped the WHOLE report to
+    empty; the unit now refuses loudly by name (the blueprint's
+    silent skip rejected: a typo'd counter no-opping is data loss
+    without signal)."""
+    import pytest
+    from capybase.metrics import (
+        MechanismStats, MetricsReport, _bump, compute_metrics,
+    )
+
+    # Leg A: the unknown bucket RENDERS (pre-fix: invisible + the
+    # phantom '(no recorded resolutions yet)')
+    r = MetricsReport(by_mechanism={
+        "zz_custom": MechanismStats(provenance="zz_custom",
+                                    accepted=10),
+        "aa_custom": MechanismStats(provenance="aa_custom",
+                                    accepted=3)})
+    t = r.render_table()
+    assert "zz_custom" in t and "aa_custom" in t
+    assert "(no recorded resolutions yet)" not in t
+
+    # a standard-only report renders as before (control)
+    from capybase.provenance import PROVENANCE_VALUES
+    std = next(p for p in PROVENANCE_VALUES if p)
+    t2 = MetricsReport(by_mechanism={
+        std: MechanismStats(provenance=std, accepted=1)}).render_table()
+    assert "(no recorded resolutions yet)" not in t2
+
+    # Leg B: unknown-provenance accepted experiences track later
+    # failures (pre-fix: the counts stayed 0)
+    class _Exp:
+        provenance = "custom_engine"
+        outcome = "accepted"
+        validator_features = {"future_apply_probe_applies": False,
+                              "future_apply_probe_probed": True,
+                              "tests_passed": False}
+
+    class _Store:
+        def __iter__(self):
+            return iter([_Exp()])
+
+    rep = compute_metrics(_Store())
+    stats = rep.by_mechanism["custom_engine"]
+    assert stats.accepted == 1
+    assert stats.later_probe_failures == 1
+    assert stats.later_test_failures == 1
+
+    # _bump refuses a bad counter name loudly (pre-fix: KeyError into
+    # the advisory blanket = the whole report wiped empty)
+    with pytest.raises(ValueError, match="not a MechanismStats"):
+        _bump(MechanismStats(provenance="x"), "nonsense")
+    assert _bump(MechanismStats(provenance="x"),
+                 "accepted").accepted == 1

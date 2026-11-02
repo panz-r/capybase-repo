@@ -100,7 +100,16 @@ class MetricsReport:
         lines.append(header)
         lines.append("  " + "-" * (len(header) - 2))
         any_row = False
-        for prov in PROVENANCE_VALUES:
+        # RR26-35: STANDARD order first, then every FUTURE/unknown
+        # bucket sorted — compute_metrics deliberately buckets unknown
+        # provenances ("so it's visible"), but the renderer iterated
+        # the closed enumeration only: a custom/future mechanism was
+        # INVISIBLE, and a corpus of only-unknown provenances rendered
+        # '(no recorded resolutions yet)' with hundreds bucketed.
+        _all_provs = list(PROVENANCE_VALUES) + sorted(
+            k for k in self.by_mechanism
+            if k not in PROVENANCE_VALUES)
+        for prov in _all_provs:
             stats = self.by_mechanism.get(prov)
             if stats is None or stats.total == 0:
                 continue
@@ -157,6 +166,16 @@ def compute_metrics(store: "ExperienceStore | None") -> MetricsReport:
                     cur = by_mech.get(prov, MechanismStats(provenance=prov))
                     if exp.outcome == "accepted":
                         cur = _bump(cur, "accepted")
+                        # RR26-35: later-failure tracking rides the
+                        # unknown bucket too — a custom mechanism's
+                        # regression rate is exactly the number an
+                        # evaluation needs (the manual/reuse counters
+                        # stay standard-only: they key on specific
+                        # provenances)
+                        if _is_later_probe_failure(feats):
+                            cur = _bump(cur, "later_probe_failures")
+                        if _is_later_test_failure(feats):
+                            cur = _bump(cur, "later_test_failures")
                     elif exp.outcome == "rejected":
                         cur = _bump(cur, "rejected")
                     elif exp.outcome == "escalated":
@@ -200,5 +219,15 @@ def _bump(stats: MechanismStats, field_name: str) -> MechanismStats:
         "manual_corrections": stats.manual_corrections,
         "reuse_hits": stats.reuse_hits,
     }
+    # RR26-35: a caller passing a counter name that is not one of
+    # the dataclass's own fields is a PROGRAMMING error — the old
+    # KeyError fell into compute_metrics' advisory blanket and wiped
+    # the whole report to empty (zero signal). Loud, by name, at the
+    # unit's own door. (The blueprint's silent skip was rejected: a
+    # typo'd counter silently no-opping is data loss without signal.)
+    if field_name not in vals:
+        raise ValueError(
+            f"_bump: {field_name!r} is not a MechanismStats counter "
+            f"(known: {sorted(k for k in vals if k != 'provenance')})")
     vals[field_name] = vals[field_name] + 1
     return MechanismStats(**vals)
