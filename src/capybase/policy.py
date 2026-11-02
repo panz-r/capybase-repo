@@ -46,7 +46,12 @@ class Policy:
     def classify(self, unmerged: list[UnmergedPath]) -> PolicyDecision:
         decision = PolicyDecision()
         for entry in unmerged:
-            if entry.mode not in SUPPORTED_CONFLICT_MODES:
+            # RR26-36: the mode normalizes (strip + upper) — git emits
+            # uppercase XY codes but a hand-built or parsed-elsewhere
+            # UnmergedPath may carry "uu"; the skip reason still names
+            # the ORIGINAL spelling (identity in telemetry)
+            norm_mode = str(entry.mode).strip().upper()
+            if norm_mode not in SUPPORTED_CONFLICT_MODES:
                 decision.skipped.append(
                     SkippedPath(entry.path, f"unsupported conflict mode {entry.mode}")
                 )
@@ -55,7 +60,15 @@ class Policy:
             # path, the other modified it. Git leaves the modified version in the
             # worktree, so the text check still works — the absent (deleting) side
             # has no stage blob and is represented as empty text by the extractor.
-            if "text" in self.supported_file_kinds and not self._is_text(entry.path):
+            # RR26-36: the text gate is UNCONDITIONAL — it used to run
+            # only when supported_file_kinds carried the literal
+            # "text", so a config listing the knob's apparent meaning
+            # ({"python"}) silently DISABLED the binary gate: .so/.png
+            # conflicts rode into text merge algorithms (UTF-8 decode
+            # crashes, binary corruption). Binary corruption is not a
+            # legitimate configuration; the knob can no longer turn
+            # the gate off.
+            if not self._is_text(entry.path):
                 decision.skipped.append(SkippedPath(entry.path, "non-text file"))
                 continue
             decision.supported.append(entry)
