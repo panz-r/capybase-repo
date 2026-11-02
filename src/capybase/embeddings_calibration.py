@@ -25,6 +25,7 @@ so the caller keeps the default floor.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -171,27 +172,57 @@ class EmbeddingCalibration:
         (pre-isotonic) still load. ``isotonic_points`` may be stored as a list
         of ``[raw, cal]`` pairs (JSON has no tuples).
         """
-        estimates = d.get("estimates", {}) or {}
-        zones = d.get("zones", {}) or {}
-        raw_pts = d.get("isotonic_points", []) or []
+        if not isinstance(d, dict):
+            return _failed("", ["calibration envelope must be a "
+                                "JSON object"])
+        estimates = d.get("estimates") \
+            if isinstance(d.get("estimates"), dict) else {}
+        zones = d.get("zones") \
+            if isinstance(d.get("zones"), dict) else {}
+        raw_pts = d.get("isotonic_points") \
+            if isinstance(d.get("isotonic_points"), (list, tuple)) \
+            else []
         # Accept either tuple/list pairs; coerce to (float, float).
+        # RR25-17: a pair must BE a 2-element sequence of finite
+        # numbers — a 2-char string indexed as ("1", "2") and a NaN
+        # breakpoint both rode in (NaN breaks every zone comparison)
         iso_pts: list[tuple[float, float]] = []
         for pair in raw_pts:
-            try:
-                iso_pts.append((float(pair[0]), float(pair[1])))
-            except (TypeError, IndexError, ValueError):
+            if not isinstance(pair, (list, tuple)) \
+                    or len(pair) != 2:
                 continue
+            if isinstance(pair[0], bool) or isinstance(pair[1], bool):
+                continue
+            try:
+                r_val, c_val = float(pair[0]), float(pair[1])
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(r_val) and math.isfinite(c_val):
+                iso_pts.append((r_val, c_val))
+        # RR25-17: pre-robust envelopes store mad inside the nested
+        # distribution dicts — without the fallback the loaded
+        # baseline read MAD 0 and every comparison fired a false
+        # "dispersion emerged" drift alarm
+        related = _distribution_from_dict(
+            d.get("related") if isinstance(d.get("related"), dict)
+            else None)
+        unrelated = _distribution_from_dict(
+            d.get("unrelated") if isinstance(d.get("unrelated"), dict)
+            else None)
+        # RR25-17: ok is a BOOLEAN — bool("false") is True
+        raw_ok = d.get("ok", False)
+        notes_raw = d.get("notes", [])
         return cls(
             model=str(d.get("model", "")),
             min_similarity=float(d.get("min_similarity", DEFAULT_MIN_SIMILARITY)),
             quantile_gap=float(estimates.get("quantile_gap", DEFAULT_MIN_SIMILARITY)),
             related_p10=float(estimates.get("related_p10", DEFAULT_MIN_SIMILARITY)),
             unrelated_p90=float(estimates.get("unrelated_p90", DEFAULT_MIN_SIMILARITY)),
-            related=_distribution_from_dict(d.get("related", {})),
-            unrelated=_distribution_from_dict(d.get("unrelated", {})),
-            ok=bool(d.get("ok", False)),
+            related=related,
+            unrelated=unrelated,
+            ok=raw_ok is True,
             probed_at=str(d.get("probed_at", "")),
-            notes=list(d.get("notes", []) or []),
+            notes=list(notes_raw) if isinstance(notes_raw, (list, tuple)) else [],
             isotonic_points=iso_pts,
             green_threshold=float(zones.get("green", 0.0)),
             amber_threshold=float(zones.get("amber", 0.0)),
@@ -199,8 +230,10 @@ class EmbeddingCalibration:
             ks_separation=float(d.get("ks_separation", 0.0)),
             fit_loss=str(d.get("fit_loss", "l2") or "l2"),
             zone_method=str(d.get("zone_method", "mad") or "mad"),
-            related_mad=float(d.get("related_mad", 0.0)),
-            unrelated_mad=float(d.get("unrelated_mad", 0.0)),
+            related_mad=float(d.get("related_mad", 0.0) or
+                              related.mad or 0.0),
+            unrelated_mad=float(d.get("unrelated_mad", 0.0) or
+                                unrelated.mad or 0.0),
         )
 
     @property
@@ -478,6 +511,12 @@ def calibrate_thresholds(
             if ks_sep <= 0.0:
                 # No calibrated separation either — drop the fit, keep raw floor.
                 iso_points = []
+                # RR25-17: the zones were derived on the CALIBRATED
+                # scale; with the fit dropped, calibrated_score()
+                # returns RAW cosines and any surviving zone values
+                # would judge raw scores against calibrated numbers
+                green_t = amber_t = red_t = 0.0
+                zone_method = "none"
                 notes.append(
                     "isotonic fit produced no class separation on the calibrated "
                     "scale; keeping the raw quantile-gap floor only"
@@ -485,6 +524,9 @@ def calibrate_thresholds(
     except Exception as exc:  # noqa: BLE001 - calibration is best-effort
         notes.append(f"isotonic fit failed ({exc}); keeping the raw floor only")
         iso_points = []
+        # RR25-17: same law — no fit, no calibrated-scale zones
+        green_t = amber_t = red_t = 0.0
+        zone_method = "none"
 
     return EmbeddingCalibration(
         model=embeddings_model,

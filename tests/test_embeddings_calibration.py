@@ -470,8 +470,12 @@ def test_overlap_fallback_uses_percentile_zones_when_mad_zero():
     zone derivation falls back to percentile zones (the documented degeneracy path)."""
     cal = calibrate_thresholds(_ZeroVectorClient(), embeddings_model="embed")
     # The fit is dropped entirely on full overlap, so no zones either way —
-    # confirm the never-raise contract holds and zone_method is a valid value.
-    assert cal.zone_method in ("mad", "percentile")
+    # confirm the never-raise contract holds and zone_method is a valid
+    # value. RR25-17: "none" joined the vocabulary — the zones are
+    # reset to 0.0 with the dropped fit (calibrated-scale numbers
+    # must never judge raw cosines), and the method says so.
+    assert cal.zone_method in ("mad", "percentile", "none")
+    assert cal.zone_method == "none" and cal.green_threshold == 0.0
     assert cal.fit_loss in ("l2", "huber")
 
 
@@ -704,3 +708,61 @@ def test_rr22_40_failed_probe_never_manufactures_drift():
     shifted = _cal(related_median=0.4, ks_separation=0.3)
     r3 = compare_calibration(shifted, _cal())
     assert r3.drifted is True and r3.reasons
+
+
+def test_rr25_17_zone_reset_mad_fallback_and_strict_envelope():
+    """RR25-17 (probes verbatim: ks_sep=0 kept zones (0.5, 0.5,
+    0.5) on a dropped fit — calibrated-scale numbers that would
+    judge RAW cosines; an envelope storing mad inside related
+    loaded related_mad 0.0 and every comparison fired a false
+    'related score dispersion emerged' drift alarm; ok='false'
+    loaded TRUE (bool('false')); a 2-char string pair '12' loaded
+    as (1.0, 2.0) and a NaN breakpoint rode in). The zones reset
+    with the dropped fit (zone_method 'none'), the mad falls back
+    to the nested distribution, and the envelope validates its
+    shapes."""
+    import math
+
+    from capybase.embeddings_calibration import (
+        EmbeddingCalibration, calibrate_thresholds, compare_calibration)
+
+    class IdenticalClient:
+        def embed(self, texts):
+            vecs = []
+            for idx in range(0, len(texts), 3):
+                v = [1.0, float((idx // 3) % 5)]
+                vecs.extend([v, list(v), list(v)])
+            return vecs
+
+    cal = calibrate_thresholds(IdenticalClient(), "m1")
+    assert cal.isotonic_points == []
+    assert cal.zone_method == "none"
+    assert (cal.green_threshold, cal.amber_threshold,
+            cal.red_threshold) == (0.0, 0.0, 0.0)
+
+    # nested-mad fallback: no false drift alarm
+    d_old = cal.to_dict()
+    d_old["related"]["mad"] = 0.05
+    d_old.pop("related_mad", None)
+    loaded_old = EmbeddingCalibration.from_dict(d_old)
+    assert loaded_old.related_mad == 0.05
+    cur = EmbeddingCalibration.from_dict(
+        {**cal.to_dict(), "related_mad": 0.05})
+    rep = compare_calibration(cur, loaded_old)
+    assert not rep.drifted, rep.reasons
+
+    # strict envelope: ok is boolean-only, pairs validated, a
+    # non-dict envelope fails closed, nested sections tolerate
+    bad = EmbeddingCalibration.from_dict({
+        "ok": "false",
+        "isotonic_points": ["12", [float("nan"), 1.0],
+                            [True, 0.5], [0.1, 0.2]]})
+    assert bad.ok is False
+    assert bad.isotonic_points == [(0.1, 0.2)]
+    failed = EmbeddingCalibration.from_dict(42)
+    assert not failed.ok and failed.isotonic_points == []
+    mixed = EmbeddingCalibration.from_dict(
+        {"ok": True, "estimates": "x", "zones": 7,
+         "related": "nope", "notes": "string"})
+    assert mixed.ok is True and mixed.notes == []
+    assert math.isfinite(mixed.min_similarity)
