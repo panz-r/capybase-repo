@@ -795,3 +795,55 @@ def test_rr18_09_python_aware_insertion_anchor():
     assert import_insert_at(shebang.splitlines()) == 3
     c_head = '#include <a.h>\n\nint f(void) { return 0; }\n'
     assert import_insert_at(c_head.splitlines()) == 1
+
+
+def test_rr24_74_argument_wrapped_wrappers_gate_and_pattern():
+    """RR24-74 (fails pre-fix on both legs): _introduced_symbol
+    returned the UNCHANGED outer callee for an argument-wrapped
+    WRAPPER (send(msg) -> send(encode(msg)) introduced 'send' — a
+    symbol that always exists, so family_gate admitted families
+    whose wrapper 'encode' exists nowhere), and pattern_from_family
+   's n.find(o) substring assumption returned None for every
+    argument-wrapped shape (P62 starved). The inner wrapper is the
+    introduced symbol; the pattern composes positionally."""
+    from capybase.families import (TransformationFamily, WRAPPER,
+                                   _introduced_symbol, family_gate,
+                                   pattern_from_family)
+
+    f = TransformationFamily(kind=WRAPPER, symbol="send",
+                             old="send(msg)",
+                             new="send(encode(msg))",
+                             evidence=2, exemplars=(),
+                             source_files=("a.py",))
+    assert _introduced_symbol(f) == "encode"
+
+    class Graph:
+        def __init__(self, have):
+            self.have = have
+
+        def files_defining_in_candidate(self, s):
+            return {"a.py"} if s in self.have else set()
+
+    # the gate now REFUSES when the wrapper is undefined
+    ok, why = family_gate(f, Graph({"send"}),
+                          {"a.py": "def send(x): pass\n"})
+    assert ok is False and any("encode" in w for w in why)
+    # and admits when it exists
+    ok2, _ = family_gate(f, Graph({"send", "encode"}),
+                         {"a.py": "def send(x): pass\n"})
+    assert ok2 is True
+
+    # the P62 pattern materializes for the argument-wrapped shape
+    pat = pattern_from_family(f)
+    assert pat is not None
+    assert pat.old == "send($a1)"
+    assert pat.new == "send(encode($a1))"
+
+    # the TRUE outer wrap is unchanged (the old law)
+    g2 = TransformationFamily(kind=WRAPPER, symbol="send",
+                              old="send(msg)",
+                              new="wrap(send(msg))",
+                              evidence=2, exemplars=(),
+                              source_files=("a.py",))
+    assert _introduced_symbol(g2) == "wrap"
+    assert pattern_from_family(g2).new == "wrap(send($a1))"

@@ -422,6 +422,17 @@ def _introduced_symbol(family: TransformationFamily) -> str | None:
             return m.group("name")
     if k == WRAPPER:
         m = _BARE_CALL_RE.match(family.new.strip())
+        mo = _BARE_CALL_RE.match(family.old.strip())
+        # RR24-74: an ARGUMENT-wrapped wrapper keeps the outer
+        # callee — the introduced symbol is the INNER wrapper's
+        # name (the gate then demands the wrapper exists in the
+        # candidate; the unchanged outer callee always exists and
+        # gated nothing).
+        if m and mo and mo.group("name") == m.group("name"):
+            for an_ in _split_args(m.group("args")):
+                w = _BARE_CALL_RE.match(an_.strip())
+                if w:
+                    return w.group("name")
         if m:
             return m.group("name")
     return None
@@ -766,6 +777,33 @@ def pattern_from_family(family: TransformationFamily, *,
         gen = _generalize_call(o) if idx >= 0 else None
         if gen:
             built = (gen[0], n[:idx] + gen[0] + n[idx + len(o):])
+        else:
+            # RR24-74: ARGUMENT-wrapped wrappers — o is not a
+            # contiguous substring of n (the wrap sits INSIDE the
+            # argument list). Same callee, one position wrapped:
+            # old gets $aN at the slot, new gets W($aN); every
+            # other position stays the shared literal.
+            mo = _BARE_CALL_RE.match(o.strip())
+            mn2 = _BARE_CALL_RE.match(n.strip())
+            if mo and mn2 and mo.group("name") == mn2.group("name"):
+                oa = _split_args(mo.group("args"))
+                na = _split_args(mn2.group("args"))
+                if len(oa) == len(na):
+                    for i, (ob, an_) in enumerate(zip(oa, na)):
+                        if ob == an_:
+                            continue
+                        w = _BARE_CALL_RE.match(an_.strip())
+                        if w and _split_args(w.group("args")) == [ob]:
+                            var = f"$a{i + 1}"
+                            old_args = [var if j == i else a
+                                        for j, a in enumerate(oa)]
+                            new_arg = an_.replace(ob, var, 1)
+                            new_args = [new_arg if j == i else a
+                                        for j, a in enumerate(na)]
+                            built = (
+                                f"{mn2.group('name')}({', '.join(old_args)})",
+                                f"{mn2.group('name')}({', '.join(new_args)})")
+                            break
     elif k == FIELD_TO_ACCESSOR:
         fo = _FIELD_ACCESS_RE.match(o)
         fn = _MEMBER_CALL_RE.match(n)
