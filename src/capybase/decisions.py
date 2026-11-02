@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time
 import urllib.error
 import urllib.request
@@ -346,13 +347,37 @@ def _parse_answer(payload: Any,
     raw_p = payload.get("probabilities")
     if isinstance(raw_p, dict):
         try:
-            probabilities = {str(k): float(v) for k, v in raw_p.items()}
+            # RR23-27: the wire is untrusted — a JSON `true` is
+            # isinstance-int (float(True) == 1.0: a boolean flag
+            # inflated to absolute certainty, bypassing every
+            # review threshold), and NaN/inf/out-of-range floats
+            # poison every downstream sort and margin comparison.
+            # The dict is the server's JOINT statement: one bad
+            # entry refuses the whole dict (never a partially
+            # trusted joint); the verbatim copy stays in .raw.
+            probs: dict[str, float] = {}
+            for k, v in raw_p.items():
+                if isinstance(v, bool):
+                    raise ValueError(
+                        "probability value is a bool")
+                fv = float(v)
+                if not math.isfinite(fv) or not 0.0 <= fv <= 1.0:
+                    raise ValueError(
+                        "probability non-finite or out of [0, 1]")
+                probs[str(k)] = fv
+            probabilities = probs
         except (TypeError, ValueError):
             probabilities = None  # verbatim copy stays in .raw
     confidence: float | None = None
     raw_c = payload.get("confidence")
-    if isinstance(raw_c, (int, float)):
-        confidence = float(raw_c)
+    # RR23-27: same law on the scalar — bools are flags not scores,
+    # and a score outside [0, 1] cannot be compared against the
+    # module's [0, 1] thresholds; both read as UNMEASURED (None),
+    # never coerced (the raw copy keeps what the server sent).
+    if isinstance(raw_c, (int, float)) and not isinstance(raw_c, bool):
+        fc = float(raw_c)
+        if math.isfinite(fc) and 0.0 <= fc <= 1.0:
+            confidence = fc
     return DecisionAnswer(choice=choice, probabilities=probabilities,
                           confidence=confidence, raw=dict(payload)), None, None
 

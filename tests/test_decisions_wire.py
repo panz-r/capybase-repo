@@ -75,3 +75,51 @@ def test_s31_c4_claims_never_batch():
     c = _client({}, [])
     assert c.ask_batch([claim_q, _q("q2", "?")]) is None
     assert c.ask_batch([_q("q1", "?")]) is None  # a single question
+
+
+def test_rr23_27_the_wire_never_mints_confidence():
+    """RR23-27 (fails pre-fix): _parse_answer trusted isinstance — a
+    JSON `true` confidence is isinstance-int (float(True) == 1.0: a
+    boolean flag inflated to ABSOLUTE certainty, bypassing every
+    review threshold), NaN/inf/out-of-range floats rode both fields
+    into the consensus and seat modules where they poison sorts and
+    margin comparisons (probe pre-fix: confidence True → 1.0;
+    probabilities {'A': nan, 'B': 0.2} accepted verbatim; 1.7 and
+    2.5 accepted). The wire is untrusted: bools read as UNMEASURED,
+    non-finite and out-of-[0,1] values refuse their field, and one
+    bad probability entry refuses the server's JOINT dict (never a
+    partially trusted joint) — the verbatim copy stays in .raw."""
+    from capybase.decisions import _parse_answer
+    allowed = {"A", "B"}
+    # booleans are flags, not scores
+    a, err, _ = _parse_answer(
+        {"choice": "A", "confidence": True}, allowed)
+    assert err is None and a.confidence is None   # pre-fix: 1.0
+    a2, _, _ = _parse_answer(
+        {"choice": "A", "probabilities": {"A": True}}, allowed)
+    assert a2.probabilities is None               # pre-fix: {'A': 1.0}
+    # non-finite / out-of-range refuse their field
+    a3, _, _ = _parse_answer(
+        {"choice": "A", "probabilities": {"A": float("nan")}},
+        allowed)
+    assert a3.probabilities is None               # pre-fix: nan dict
+    a4, _, _ = _parse_answer(
+        {"choice": "A", "confidence": 1.7}, allowed)
+    assert a4.confidence is None                  # pre-fix: 1.7
+    a5, _, _ = _parse_answer(
+        {"choice": "A", "probabilities": {"A": 2.5}}, allowed)
+    assert a5.probabilities is None               # pre-fix: {'A': 2.5}
+    # one bad entry refuses the JOINT dict (the good 0.3 does not
+    # survive a partially-trusted joint)
+    a6, _, _ = _parse_answer(
+        {"choice": "A", "probabilities": {"A": float("inf"),
+                                          "B": 0.3}}, allowed)
+    assert a6.probabilities is None
+    # controls: honest values parse unchanged; the raw copy keeps
+    # what the server sent either way
+    a7, _, _ = _parse_answer(
+        {"choice": "A", "confidence": 0.85,
+         "probabilities": {"A": 0.7, "B": 0.3}}, allowed)
+    assert a7.confidence == 0.85
+    assert a7.probabilities == {"A": 0.7, "B": 0.3}
+    assert a2.raw["probabilities"] == {"A": True}
