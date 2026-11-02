@@ -82,6 +82,12 @@ ResolutionProvenance = Literal[
     "deterministic_source_replayed_only",
     "deterministic_source_current_only_stage",
     "deterministic_source_replayed_only_stage",
+    "deterministic_source_current_only_fallback",
+    "deterministic_source_replayed_only_fallback",
+    "deterministic_storage_class_relocation",
+    "deterministic_exact",
+    "deterministic_exact_reuse",
+    "deterministic_near_one_sided",
     "deterministic_wholesale_floor_current",
     "deterministic_wholesale_floor_replayed",
     "deterministic_side_flip_adjudicated",
@@ -145,6 +151,12 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "deterministic_source_replayed_only",
     "deterministic_source_current_only_stage",
     "deterministic_source_replayed_only_stage",
+    "deterministic_source_current_only_fallback",
+    "deterministic_source_replayed_only_fallback",
+    "deterministic_storage_class_relocation",
+    "deterministic_exact",
+    "deterministic_exact_reuse",
+    "deterministic_near_one_sided",
     "deterministic_wholesale_floor_current",
     "deterministic_wholesale_floor_replayed",
     "deterministic_side_flip_adjudicated",
@@ -217,6 +229,12 @@ PROVENANCE_LABELS: dict[str, str] = {
     "deterministic_source_replayed_only": "source portfolio (replayed only)",
     "deterministic_source_current_only_stage": "whole-file stage swap (current side)",
     "deterministic_source_replayed_only_stage": "whole-file stage swap (replayed side)",
+    "deterministic_source_current_only_fallback": "whole-file fallback swap (current side)",
+    "deterministic_source_replayed_only_fallback": "whole-file fallback swap (replayed side)",
+    "deterministic_storage_class_relocation": "deterministic storage class relocation",
+    "deterministic_exact": "deterministic exact reconstruction",
+    "deterministic_exact_reuse": "deterministic exact history reuse",
+    "deterministic_near_one_sided": "deterministic near-one-sided takeover",
     "deterministic_wholesale_floor_current": "wholesale winner floor (current side)",
     "deterministic_wholesale_floor_replayed": "wholesale winner floor (replayed side)",
     "deterministic_side_flip_adjudicated": "S30-42 both-rewrite adjudication flip (the other pristine side, whole-file verified)",
@@ -264,5 +282,10 @@ def provenance_label(provenance: str) -> str:
 
 
 def is_valid(provenance: str) -> bool:
-    """True when ``provenance`` is a known value (or the legacy empty string)."""
-    return provenance == LEGACY_PROVENANCE or provenance in PROVENANCE_LABELS
+    """True when ``provenance`` is a known value (or the legacy
+    empty string). RR26-06: None reads as the legacy empty string
+    — provenance_label(None) has always answered '(legacy)', and
+    the asymmetry let a missing stamp PASS report labeling while
+    FAILING validity guards."""
+    p = LEGACY_PROVENANCE if provenance is None else provenance
+    return p == LEGACY_PROVENANCE or p in PROVENANCE_LABELS
