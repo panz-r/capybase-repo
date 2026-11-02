@@ -192,3 +192,42 @@ def test_rr22_31_unpopulated_attempt_history_is_the_empty_set():
                        budget_exhausted=False, state_seen_before=False,
                        cegis_cap_reached=False)
     assert d2.stop is True
+
+
+def test_rr26_11_materialized_eligible_and_reason_invariant():
+    """RR26-11 (probe verbatim: an EMPTY generator passed the 'if
+    not eligible' truthiness gate (every generator is truthy),
+    then set(gen) read set(), the empty subset read EXHAUSTED —
+    the caller was told every mechanism was attempted when NOT
+    ONE was invocable; and StopDecision(False, reason=BUDGET)
+    passed validation — the docstring's own invariant 'reason is
+    empty iff stop is False' enforced on neither half's
+    reciprocal). The eligible set materializes ONCE, and the
+    invariant holds both directions."""
+    import pytest
+
+    from capybase.stop_policy import (
+        BUDGET, EXHAUSTED, NO_ELIGIBLE, StopDecision, consider_stop)
+
+    dec = consider_stop(
+        eligible=(m for m in []), attempted=set(),
+        budget_exhausted=False, state_seen_before=False,
+        cegis_cap_reached=False)
+    assert dec.stop and dec.reason == NO_ELIGIBLE   # not EXHAUSTED
+    # a populated generator still works through the same door
+    dec2 = consider_stop(
+        eligible=iter(["m1", "m2"]), attempted=set(),
+        budget_exhausted=False, state_seen_before=False,
+        cegis_cap_reached=False)
+    assert not dec2.stop
+    dec3 = consider_stop(
+        eligible=iter(["m1"]), attempted=["m1"],
+        budget_exhausted=False, state_seen_before=False,
+        cegis_cap_reached=False)
+    assert dec3.stop and dec3.reason == EXHAUSTED
+
+    with pytest.raises(ValueError, match="no reason to name"):
+        StopDecision(False, reason=BUDGET)
+    with pytest.raises(ValueError, match="must be a bool"):
+        StopDecision(1, reason="")
+    assert StopDecision(False).reason == ""

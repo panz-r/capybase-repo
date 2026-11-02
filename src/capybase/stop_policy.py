@@ -57,11 +57,23 @@ class StopDecision:
     detail: str = ""
 
     def __post_init__(self):
+        if not isinstance(self.stop, bool):
+            raise ValueError(
+                f"stop must be a bool, got "
+                f"{type(self.stop).__name__}")
         if self.stop and self.reason not in STRUCTURAL_REASONS:
             raise ValueError(
                 f"a stop reason must be structural, got "
                 f"{self.reason!r} (the closed vocabulary: "
                 f"{sorted(STRUCTURAL_REASONS)})")
+        # RR26-11: the invariant's OTHER half — 'reason is empty
+        # iff stop is False' was documented but unenforced, and a
+        # non-stop carrying 'budget_exhausted' corrupted telemetry
+        # into false budget alarms
+        if not self.stop and self.reason != "":
+            raise ValueError(
+                f"a non-stop decision has no reason to name, got "
+                f"{self.reason!r}")
 
 
 def consider_stop(*, eligible, attempted,
@@ -95,7 +107,12 @@ def consider_stop(*, eligible, attempted,
             True, CYCLE,
             "the loop returned to a state it already occupied "
             "— cycling cannot make progress")
-    if not eligible:
+    # RR26-11: materialized ONCE — every generator is truthy, so
+    # an EMPTY generator bypassed this gate, then set(gen) read
+    # set(), and the empty subset read EXHAUSTED (a false 'all
+    # mechanisms attempted' for a seam with NOTHING invocable)
+    eligible_set = set(eligible) if eligible is not None else set()
+    if not eligible_set:
         return StopDecision(
             True, NO_ELIGIBLE,
             "nothing is invocable at this seam")
@@ -103,7 +120,7 @@ def consider_stop(*, eligible, attempted,
     # audit journal entry not yet carrying it) is the EMPTY set —
     # set(None) crashed the whole stop evaluation with TypeError.
     attempted_set = set(attempted) if attempted is not None else set()
-    if set(eligible) <= attempted_set:
+    if eligible_set <= attempted_set:
         return StopDecision(
             True, EXHAUSTED,
             "every eligible mechanism already ran for this "
