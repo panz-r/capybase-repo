@@ -1,3 +1,8 @@
+"""RR25-24: the F1 tier-2 adjudication prompt/parser —
+content-complete diffs and a ballot scan that survives
+schema echoes.
+"""
+
 
 
 def test_rr25_24_content_lines_headers_and_ballot_scan():

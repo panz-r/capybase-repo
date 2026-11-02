@@ -1,3 +1,7 @@
+"""RR25-33: the human review-bundle renderer — metadata
+shape tolerance, outgrowing fences, and honest formatting.
+"""
+
 def test_rr25_33_metadata_shapes_fences_and_blockquote(tmp_path):
     """RR25-33 (probe verbatim: structural_metadata['provenance']
     as the STRING 'plain_llm' crashed .get inside the swallowed
