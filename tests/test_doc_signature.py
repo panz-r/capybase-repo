@@ -344,3 +344,37 @@ def test_rr21_44_indented_method_raises_parse():
     doc2 = ("Run.\n\nRaises\n------\nOSError\n    When io fails.\n")
     assert parse_docstring_params(doc2, lang="python").raises == \
         {"OSError"}
+
+
+def test_rr23_17_parameterless_sphinx_docstrings_keep_metadata():
+    """RR23-17 (fails pre-fix): the Sphinx branch triggered on
+    :param alone — a parameterless function (factory, property
+    getter) documenting only :returns:/:raises: fell through EVERY
+    branch and returned an empty DocstringInfo, dropping the
+    returns/raises metadata whole (probe pre-fix: returns False,
+    raises empty for a docstring carrying both directives). The
+    branch now triggers on any Sphinx directive; the
+    no-false-positive law (unrecognized prose stays empty) and the
+    Google/NumPy conventions are unchanged."""
+    doc = ("Fetch the active database transaction.\n\n"
+           ":returns: An active transaction context.\n"
+           ":raises RuntimeError: If no transaction is open.\n")
+    info = parse_docstring_params(doc, "python")
+    assert info.params == set()
+    assert info.returns is True                     # pre-fix: False
+    assert info.raises == {"RuntimeError"}          # pre-fix: empty
+    # raises-only shape
+    raises_only = parse_docstring_params(
+        ":raises ValueError: bad input.\n", "python")
+    assert raises_only.raises == {"ValueError"}     # pre-fix: empty
+    assert raises_only.returns is False
+    # param-bearing Sphinx unchanged (control)
+    mixed = parse_docstring_params(
+        ":param x: thing\n:returns: r\n", "python")
+    assert mixed.params == {"x"} and mixed.returns is True
+    # prose never matches any directive (the no-false-positive law)
+    prose = parse_docstring_params(
+        "Talks about returns and raising things, in prose.\n",
+        "python")
+    assert prose.params == set() and prose.returns is False \
+        and prose.raises == set()

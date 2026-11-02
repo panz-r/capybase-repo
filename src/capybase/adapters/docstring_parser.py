@@ -218,7 +218,14 @@ def parse_docstring_params(
     info = DocstringInfo()
 
     # Sphinx reST — the easiest to detect (:param foo: is unambiguous).
-    if _SPHINX_PARAM_RE.search(text):
+    # RR23-17: the branch triggers on ANY Sphinx directive, not just
+    # :param — a parameterless function (factory, property getter)
+    # that documents only :returns:/:raises: is still a Sphinx
+    # docstring; keyed on :param alone it fell through every branch
+    # and returned EMPTY, dropping the returns/raises metadata whole.
+    if (_SPHINX_PARAM_RE.search(text)
+            or _SPHINX_RETURNS_RE.search(text)
+            or _SPHINX_RAISES_RE.search(text)):
         info.params = {m.group(1) for m in _SPHINX_PARAM_RE.finditer(text)}
         info.returns = bool(_SPHINX_RETURNS_RE.search(text))
         info.raises = {m.group(1) for m in _SPHINX_RAISES_RE.finditer(text)}
