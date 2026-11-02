@@ -67,6 +67,18 @@ class ShadowVerdict:
     levels_run: tuple = ()
     stop_reason: str = ""
 
+    def __post_init__(self) -> None:
+        # RR26-08: coerce to IMMUTABLE tuples — deserialized rows
+        # and harness-built rows carry plain lists, and the dedup
+        # fold's set key crashed on the unhashable member before
+        # the first comparison
+        if not isinstance(self.counterexample_ids, tuple):
+            object.__setattr__(self, "counterexample_ids",
+                               tuple(self.counterexample_ids))
+        if not isinstance(self.levels_run, tuple):
+            object.__setattr__(self, "levels_run",
+                               tuple(self.levels_run))
+
     def to_dict(self) -> dict:
         return {
             "subject": self.subject,
@@ -229,8 +241,8 @@ def shadow_verdict(*, subject: str, normal_accepted: bool,
         # the witness set as a SET; encounter order is run timing,
         # not identity, and replayed journals enumerated witnesses
         # in differing orders and double-counted the shadow rate.
-        counterexample_ids=tuple(sorted(
-            cx.counterexample_id for cx in witnesses)),
+        counterexample_ids=tuple(sorted({
+            cx.counterexample_id for cx in witnesses})),
         levels_run=levels,
         stop_reason=stop_reason)
 

@@ -311,3 +311,58 @@ def test_rr19_23_strict_ladder_and_shape_honest_dedup():
         subject="s", normal_accepted=True, counterexamples=[],
         levels_run=(0, 1, 2), stop_reason=STOP_ALL_LEVELS_RAN)
     assert len(dedup_verdicts([complete, replay])) == 1
+
+
+def test_rr26_08_tuple_coercion_and_witness_set_dedup():
+    """RR26-08 (probe verbatim: a ShadowVerdict built with plain
+    lists crashed dedup_verdicts with 'cannot use tuple as a set
+    element (unhashable type: list)' before the first comparison;
+    and shadow_verdict's sorted-but-not-DEDUPED witness generator
+    retained ('cx-dup', 'cx-dup') when one probe failed multiple
+    obligations — differing obligation subsets then produced
+    differing tuples, bypassed the seen set, and inflated the
+    silent_wrong_merge rate). The fields coerce to immutable
+    tuples at construction, and the witness SET is a set."""
+    from types import SimpleNamespace
+
+    from capybase.semantic_shadow import (
+        ShadowVerdict, dedup_verdicts, shadow_verdict)
+
+    # list inputs coerce; the fold no longer crashes
+    v = ShadowVerdict("case1", True, False, True, True,
+                      counterexample_ids=["cx1"],
+                      levels_run=[0, 1])
+    assert v.counterexample_ids == ("cx1",)
+    assert v.levels_run == (0, 1)
+    twin = ShadowVerdict("case1", True, False, True, True,
+                         counterexample_ids=("cx1",),
+                         levels_run=(0, 1))
+    assert len(dedup_verdicts([v, twin])) == 1   # one identity
+    # a list-carrying twin of a TUPLE row collapses too (the
+    # round-trip through to_dict/from_dict stays one row)
+    rt = ShadowVerdict(**{**v.to_dict(),
+                          "counterexample_ids":
+                              v.to_dict()["counterexample_ids"],
+                          "levels_run":
+                              v.to_dict()["levels_run"]})
+    assert len(dedup_verdicts([v, rt])) == 1
+
+    # the witness SET dedups before sorting (real Counterexamples
+    # — the policy's isinstance door refuses fakes)
+    from capybase.counterexample import (
+        BehaviorClass, Counterexample, ProbeRef)
+    from capybase.semantic_shadow import STOP_COUNTEREXAMPLE_FOUND         as STOP_REASON
+    probe = ProbeRef(probe_id="p", command=("true",))
+    cx = [Counterexample(
+        counterexample_id="cx-dup", probe=probe,
+        classification=BehaviorClass.REPLAY_ONLY,
+        violated_obligations=()) for _ in range(2)]
+    cx.append(Counterexample(
+        counterexample_id="cx-aaa", probe=probe,
+        classification=BehaviorClass.REPLAY_ONLY,
+        violated_obligations=()))
+    res = shadow_verdict(
+        subject="case2", normal_accepted=False,
+        counterexamples=cx,
+        levels_run=(0,), stop_reason=STOP_REASON)
+    assert res.counterexample_ids == ("cx-aaa", "cx-dup")
