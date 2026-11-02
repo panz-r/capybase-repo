@@ -298,8 +298,12 @@ def differential_run(git, probes, *, versions: dict,
     for spec in probes:
         if len(deduped) >= cap:
             break
-        if spec.probe_id not in seen_ids:
-            seen_ids.add(spec.probe_id)
+        # RR24-49 (the adjudicate loop's twin, same law): an
+        # unkeyed probe (probe_id None) dedups only against ITSELF
+        # — the None sentinel collapsed every later unkeyed probe.
+        _key = spec.probe_id if spec.probe_id is not None else id(spec)
+        if _key not in seen_ids:
+            seen_ids.add(_key)
             deduped.append(spec)
     stream = deduped
 

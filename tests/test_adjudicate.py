@@ -378,3 +378,43 @@ def test_rr20_63_zero_cap_buys_nothing(portfolio_repo):
                         versions=pr["versions"],
                         candidates=pr["candidates"], top_k=0)
     assert all(len(c.shapes) == 0 for c in report.candidates)
+
+
+def test_rr24_49_unkeyed_probes_do_not_collapse_into_one_sentinel():
+    """RR24-49 (fails pre-fix): the in-stream dedup keyed every
+    probe lacking a probe_id as None — the first unkeyed probe
+    seeded the sentinel and every LATER unkeyed probe read as its
+    duplicate (probe pre-fix through the real adjudicate: two
+    distinct unkeyed probes, ONE fed to the differential run).
+    An unkeyed probe dedups only against ITSELF; production
+    ProbeSpecs validate a real string probe_id and never take
+    this leg."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from capybase.adjudicate import adjudicate
+    from capybase.semantic_assurance import BehaviorVersion
+
+    captured = {}
+
+    def fake_run(git, probes, **kw):
+        captured["probes"] = list(probes)
+        return SimpleNamespace(records=[], candidates=[])
+
+    versions = {v: "oid" for v in BehaviorVersion
+                if v is not BehaviorVersion.CANDIDATE}
+    p1 = SimpleNamespace(probe_id=None, name="a")
+    p2 = SimpleNamespace(probe_id=None, name="b")
+    with patch("capybase.adjudicate.differential_run", fake_run):
+        adjudicate(None, [p1, p2], versions=versions,
+                   candidates={"c1": "x", "c2": "y"}, top_k=8)
+    assert [p.name for p in captured["probes"]] == ["a", "b"]
+
+    # keyed duplicates still collapse; the SAME unkeyed object
+    # twice still collapses (self-identity); distinct keys flow
+    with patch("capybase.adjudicate.differential_run", fake_run):
+        adjudicate(None, [
+            SimpleNamespace(probe_id="k", name="k1"),
+            SimpleNamespace(probe_id="k", name="k1b"),
+            p1, p1], versions=versions,
+            candidates={"c1": "x", "c2": "y"}, top_k=8)
+    assert [p.name for p in captured["probes"]] == ["k1", "a"]

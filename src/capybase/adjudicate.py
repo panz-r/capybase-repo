@@ -274,9 +274,23 @@ def adjudicate(git, probes, *, versions: dict,
         if len(stream) >= _cap:      # checked BEFORE the append: a cap
             break                    # of 0 buys nothing (a896532's law)
         _pid = getattr(_p, "probe_id", None)
-        if _pid in _seen_ids:
-            continue
-        _seen_ids.add(_pid)
+        # RR24-49: an UNKEYED probe (no/None probe_id) must not
+        # collapse into a single sentinel entry — None in _seen_ids
+        # starved every later unkeyed probe out of the stream
+        # (probe pre-fix through the real adjudicate: two distinct
+        # unkeyed probes, one fed to the differential run). A
+        # probe with no identity dedups only against ITSELF (the
+        # same object twice); distinct unkeyed probes are distinct
+        # evidence. Production ProbeSpecs validate a real string
+        # probe_id and never take this leg.
+        if _pid is not None:
+            if _pid in _seen_ids:
+                continue
+            _seen_ids.add(_pid)
+        else:
+            if id(_p) in _seen_ids:
+                continue
+            _seen_ids.add(id(_p))
         stream.append(_p)
     profiles: list = []
     # RR17-51: collect per-label; the WINNER is only known after
