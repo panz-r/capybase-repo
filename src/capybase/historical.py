@@ -264,6 +264,34 @@ def compare_with_history(git, probes, *, versions: dict,
     historical resolution as C — and judge the pair per probe.
     Raises on missing anchors and on a candidate/historical
     collision (comparing a tree to itself teaches nothing)."""
+    # RR26-33: a JSON round-trip hands back STRING keys
+    # ({'source': oid, ...}) — the anchor check read them as missing
+    # though the caller supplied everything. Tolerant coercion: a
+    # parseable enum VALUE rides as its member; anything else keeps
+    # its raw key so the anchor error below names what is missing.
+    norm_versions = {}
+    for k, v in (versions or {}).items():
+        if isinstance(k, str):
+            try:
+                k = BehaviorVersion(k)
+            except ValueError:
+                pass
+        norm_versions[k] = v
+    versions = norm_versions
+    # RR26-33: misconfiguration is LOUD here (the function's own
+    # style — it raises on missing anchors): a non-positive or bool
+    # top_k, a non-finite or non-positive timeout, must refuse at
+    # the door, not crash a git differential run downstream.
+    if (isinstance(top_k, bool) or not isinstance(top_k, int)
+            or top_k <= 0):
+        raise ValueError(
+            f"top_k must be a positive int, got {top_k!r}")
+    if (isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or timeout <= 0 or timeout != timeout):
+        raise ValueError(
+            f"timeout must be a finite positive number, got "
+            f"{timeout!r}")
     for anchor in (BehaviorVersion.SOURCE,
                    BehaviorVersion.REPLAY,
                    BehaviorVersion.TARGET):

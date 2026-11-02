@@ -309,3 +309,53 @@ def test_rr20_10_not_relatable_boundary_is_the_pinned_law():
         is Finding.BOTH_CLEAN
     assert ProbePair("p", LS.NOT_RELATABLE, LS.NOT_RELATABLE).finding \
         is Finding.BOTH_CLEAN
+
+
+def test_rr26_33_string_anchor_keys_ride_and_config_errors_are_loud():
+    """RR26-33 (Leg B adopted — fails pre-fix at the anchor door; Leg A
+    REJECTED as previously adjudicated): a JSON round-trip hands back
+    STRING anchor keys ({'source': oid, ...}) — the anchor check read
+    the caller's complete map as MISSING ('the comparison needs the
+    source anchor' with source standing right there). A parseable enum
+    VALUE now rides as its member (an unparseable key keeps the
+    descriptive anchor error). And misconfiguration is LOUD at the
+    door (the function's own style — it raises on missing anchors): a
+    non-positive/bool top_k or a non-finite/non-positive timeout
+    refuses with its own name instead of crashing a differential run
+    downstream.
+
+    LEG A (NOT_RELATABLE → BOTH_CLEAN) is NOT a defect: RR20-10
+    adjudicated exactly this claim as the abstention doctrine pinned
+    by the twelve-shape table and test_rr20_10's marker — NOT_RELATABLE
+    means NO AUTHORITY, not a loss; reading an unmeasurable side as
+    LOSING would be confidence AUTHORITING (the decision seats' law),
+    and two-unmeasurable as EQUIVALENT would be verified equivalence
+    from no evidence at all."""
+    import pytest
+    from capybase.historical import compare_with_history
+
+    # string anchor keys ride past the anchor door: with NO probes the
+    # null git is never touched and the comparison completes (pre-fix:
+    # ValueError 'the comparison needs the source anchor' with source
+    # standing right there in the map)
+    rep = compare_with_history(
+        None, [],
+        versions={"source": "o1", "replay": "o2", "target": "o3"},
+        candidate_oid="a", historical_oid="b")
+    assert rep.probe_pairs == ()
+
+    # the door's own errors: config values refuse by name
+    for kw, msg in ((dict(top_k=0), "positive int"),
+                    (dict(top_k=True), "positive int"),
+                    (dict(timeout=float("nan")), "finite positive"),
+                    (dict(timeout=-1.0), "finite positive")):
+        with pytest.raises(ValueError, match=msg):
+            compare_with_history(None, [], versions={},
+                                 candidate_oid="a",
+                                 historical_oid="b", **kw)
+    # a missing anchor still names it (unparseable keys included)
+    with pytest.raises(ValueError, match="replay anchor"):
+        compare_with_history(None, [],
+                             versions={"source": "o1",
+                                       "garbage_key": "x"},
+                             candidate_oid="a", historical_oid="b")
