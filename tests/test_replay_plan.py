@@ -322,3 +322,42 @@ def test_rr18_16_plan_id_covers_the_operations():
     c = mk([ReplayOperation("O1", "foo.py", (10, 20),
                             ("LINE",), "direct")])
     assert a.plan_id != c.plan_id
+
+
+def test_rr24_58_residuals_and_proofs_are_plan_identity():
+    """RR24-58 (fails pre-fix): the identity blob hashed
+    operations/states but NOT the residual reasons or obsolete
+    proofs — a plan failing on a syntax residual and one failing
+    on a permission residual shared replay-7026f44b36ac, and the
+    experience store's dedup silently dropped the second distinct
+    failure mode from the corpus."""
+    from capybase.replay_plan import (
+        ReplayObligationState, ReplayPlan, ReplayResidual)
+
+    p1 = ReplayPlan(
+        "c1", "t1",
+        obligation_states={"o1": ReplayObligationState.RESIDUAL},
+        residuals=[ReplayResidual("o1", "Reason A: syntax error")])
+    p2 = ReplayPlan(
+        "c1", "t1",
+        obligation_states={"o1": ReplayObligationState.RESIDUAL},
+        residuals=[ReplayResidual("o1", "Reason B: permission denied")])
+    assert p1.plan_id != p2.plan_id
+
+    # byte-identical plans keep ONE id (dedup still dedups)
+    p3 = ReplayPlan(
+        "c1", "t1",
+        obligation_states={"o1": ReplayObligationState.RESIDUAL},
+        residuals=[ReplayResidual("o1", "Reason A: syntax error")])
+    assert p1.plan_id == p3.plan_id
+
+    # OBSOLETE_WITH_PROOF twins with different justifications split
+    q1 = ReplayPlan(
+        "c1", "t1", obligation_states={
+            "o1": ReplayObligationState.OBSOLETE_WITH_PROOF},
+        obsolete_proofs={"o1": ("target already has the symbol",)})
+    q2 = ReplayPlan(
+        "c1", "t1", obligation_states={
+            "o1": ReplayObligationState.OBSOLETE_WITH_PROOF},
+        obsolete_proofs={"o1": ("span subsumed by edit e7",)})
+    assert q1.plan_id != q2.plan_id

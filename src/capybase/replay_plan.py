@@ -128,12 +128,28 @@ class ReplayPlan:
             for op in sorted(self.operations,
                              key=lambda o: (o.file, o.span,
                                             o.obligation_id))]
+        # RR24-58: the RESIDUAL reasons and OBSOLETE proofs are
+        # identity too — a plan failing on a syntax residual and a
+        # plan failing on a permission residual hashed identically
+        # (probe pre-fix: both replay-7026f44b36ac), and the
+        # experience store's dedup silently dropped the second
+        # distinct failure mode from the corpus. Proof bodies hash
+        # delimiter-framed (RR20-54's law) with a stable oid sort.
+        res_signatures = [
+            f"res:{r.obligation_id}:{r.reason}"
+            for r in sorted(self.residuals,
+                            key=lambda r: r.obligation_id)]
+        proof_signatures = [
+            f"proof:{oid}:{hashlib.sha256(chr(31).join(proof).encode()).hexdigest()[:8]}"
+            for oid, proof in sorted(self.obsolete_proofs.items())]
         blob = "\x00".join(
             [self.source_commit, self.target_tree]
             + [f"{oid}:{state.value}"
                for oid, state in sorted(
                    self.obligation_states.items())]
-            + op_signatures)
+            + op_signatures
+            + res_signatures
+            + proof_signatures)
         return f"replay-{hashlib.sha256(blob.encode()).hexdigest()[:12]}"
 
 
