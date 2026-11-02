@@ -239,3 +239,37 @@ def test_rr20_28_python_suppressions_are_machine_comments():
     assert classify_comment("# type: ignore", "python") \
         is CommentClass.MACHINE
     assert classify_comment("// fmt: off", "rust") is CommentClass.MACHINE
+
+
+def test_rr23_16_go_directives_are_machine_comments():
+    """RR23-16 (fails pre-fix: DEFERRED — free for the reconciler to
+    relocate, orphan from `package`, or re-order): Go compiler build
+    constraints (modern //go:build, legacy // +build), generator
+    directives (//go:generate), and golangci suppressions (//nolint)
+    ride the MACHINE tier. The modern go: forms are machine syntax
+    ONLY flush against the slashes ("// go:build" is prose the Go
+    toolchain itself ignores), and case-SENSITIVE ("//GO:BUILD" is
+    not a directive); +build/nolint tolerate the space (deferring a
+    live suppression is the worse error)."""
+    from capybase.adapters.comment_classifier import (
+        CommentClass, classify_comment)
+    for c in ("//go:build linux && cgo", "//go:build !windows",
+              "// +build linux,cgo", "//+build linux",
+              "//go:generate stringer -type=Pill",
+              "//nolint:govet,errcheck", "//nolint",
+              "// nolint"):
+        assert classify_comment(c, "go") is CommentClass.MACHINE, c
+    # prose lookalikes stay DEFERRED (the flush/case laws above)
+    for c in ("// go:build notes about the build tag",
+              "//go:builder pattern discussion",
+              "// GO:BUILD not a directive",
+              "// +building something incrementally",
+              "// ordinary comment about building"):
+        assert classify_comment(c, "go") is CommentClass.DEFERRED, c
+    # the sibling MACHINE tiers unchanged (controls)
+    assert classify_comment("// fmt: off", "rust") \
+        is CommentClass.MACHINE
+    assert classify_comment("# noqa: F401", "python") \
+        is CommentClass.MACHINE
+    assert classify_comment("#pragma once", "c") \
+        is CommentClass.MACHINE

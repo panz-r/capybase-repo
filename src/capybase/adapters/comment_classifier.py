@@ -76,6 +76,20 @@ _MACHINE_COMMENT_PATTERNS = [
     re.compile(r"^\s*#\s*fmt:\s*(?:off|on|skip)\b", re.IGNORECASE),
     re.compile(r"^\s*//\s*fmt:\s*(?:off|on)", re.IGNORECASE),  # rustfmt control
     re.compile(r"^\s*//\s*clippy:\s*", re.IGNORECASE),
+    # RR23-16: the GO directive family — compiler build constraints
+    # (modern //go:build, legacy // +build), code generation
+    # (//go:generate), and golangci suppressions (//nolint). The
+    # modern go: forms are machine syntax ONLY flush against the
+    # slashes ("// go:build" is prose — the Go toolchain itself
+    # ignores it), so they carry no \s* and no IGNORECASE; the
+    # legacy +build and nolint forms tolerate the space. Deferring
+    # these lets comment reconciliation relocate or orphan them —
+    # a Go build tag moved below `package` (or separated from it)
+    # is ignored by the compiler and the file builds on platforms
+    # it must not.
+    re.compile(r"^\s*//go:(?:build|generate)\b"),
+    re.compile(r"^\s*//\s*\+build\b"),
+    re.compile(r"^\s*//\s*nolint\b"),
 ]
 
 
