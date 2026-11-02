@@ -178,6 +178,20 @@ class CalibrationModel:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "CalibrationModel":
+        # RR25-06: the logistic model refuses payloads that are
+        # not its own — a non-dict JSON crashes .get, and a
+        # CONFORMAL dict whose alpha/threshold failed to parse
+        # would otherwise load here as a logistic model whose
+        # predict_proba answers the OPPOSITE question (P(fail)
+        # vs the conformal p-value) — silent inversion, the
+        # worst failure a calibrated gate can make.
+        if not isinstance(d, dict):
+            raise ValueError(
+                "CalibrationModel payload must be a JSON object")
+        if d.get("type") not in (None, "logistic"):
+            raise ValueError(
+                f"Unsupported CalibrationModel type: "
+                f"{d.get('type')!r}")
         keys = tuple(d.get("feature_keys", _FEATURE_KEYS))
         return cls(
             coefficients=list(d.get("coefficients", [])),
@@ -188,13 +202,16 @@ class CalibrationModel:
 
     @classmethod
     def load(cls, path: str | Path) -> "CalibrationModel | None":
-        """Load a model from JSON, or return None if the file is absent."""
+        """Load a model from JSON, or return None if the file is
+        absent or corrupt (a broken model degrades to the honest
+        passthrough, never crashes engine construction)."""
         p = Path(path)
         if not p.is_file():
             return None
         try:
             return cls.from_dict(json.loads(p.read_text(encoding="utf-8")))
-        except (json.JSONDecodeError, KeyError, ValueError):
+        except (OSError, json.JSONDecodeError, KeyError, ValueError,
+                TypeError, AttributeError):
             return None
 
 
@@ -347,10 +364,11 @@ class ConformalRiskModel:
             return None
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
-            if d.get("type") != "conformal":
+            if not isinstance(d, dict) or d.get("type") != "conformal":
                 return None
             return cls.from_dict(d)
-        except (json.JSONDecodeError, KeyError, ValueError):
+        except (OSError, json.JSONDecodeError, KeyError, ValueError,
+                TypeError, AttributeError):
             return None
 
 
@@ -417,6 +435,8 @@ class CalibratedRiskEngine:
         min_agreement: float = 0.0,
         max_critic_retries_per_unit: int = 0,
         critic_confidence_escalate_threshold: float = 0.8,
+        max_recovery_retries_per_unit: int = 1,
+        enable_recovery_retry: bool = True,
     ) -> None:
         self.fallback = fallback or RiskEngine(
             max_retries_per_unit=max_retries_per_unit,
@@ -424,6 +444,8 @@ class CalibratedRiskEngine:
             min_agreement=min_agreement,
             max_critic_retries_per_unit=max_critic_retries_per_unit,
             critic_confidence_escalate_threshold=critic_confidence_escalate_threshold,
+            max_recovery_retries_per_unit=max_recovery_retries_per_unit,
+            enable_recovery_retry=enable_recovery_retry,
         )
         self.model = model
 
@@ -438,6 +460,8 @@ class CalibratedRiskEngine:
         min_agreement: float = 0.0,
         max_critic_retries_per_unit: int = 0,
         critic_confidence_escalate_threshold: float = 0.8,
+        max_recovery_retries_per_unit: int = 1,
+        enable_recovery_retry: bool = True,
     ) -> "CalibratedRiskEngine":
         """Build from config: load the conformal model if present, else the
         logistic calibration model, else passthrough."""
@@ -453,6 +477,8 @@ class CalibratedRiskEngine:
             min_agreement=min_agreement,
             max_critic_retries_per_unit=max_critic_retries_per_unit,
             critic_confidence_escalate_threshold=critic_confidence_escalate_threshold,
+            max_recovery_retries_per_unit=max_recovery_retries_per_unit,
+            enable_recovery_retry=enable_recovery_retry,
         )
 
     def decide(
@@ -464,6 +490,8 @@ class CalibratedRiskEngine:
         consensus_entropy: float | None = None,
         consensus_agreement: float | None = None,
         critic_retry_count: int = 0,
+        recovery_retry_count: int = 0,
+        suspected_validator_error: bool = False,
         samples_ceiling_retries: int | None = None,
     ) -> RiskDecision:
         decision = self.fallback.decide(
@@ -473,6 +501,8 @@ class CalibratedRiskEngine:
             consensus_entropy=consensus_entropy,
             consensus_agreement=consensus_agreement,
             critic_retry_count=critic_retry_count,
+            recovery_retry_count=recovery_retry_count,
+            suspected_validator_error=suspected_validator_error,
             samples_ceiling_retries=samples_ceiling_retries,
         )
         # Calibration only overrides the ACCEPT path: a candidate that passed

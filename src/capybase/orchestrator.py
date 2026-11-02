@@ -8205,6 +8205,14 @@ class Orchestrator:
                 min_agreement=config.model.consensus_min_agreement,
                 max_critic_retries_per_unit=config.policy.max_critic_retries_per_unit,
                 critic_confidence_escalate_threshold=config.policy.critic_confidence_escalate_threshold,
+                # RR25-06: the drop-in contract — the calibrated
+                # branch threads the same recovery knobs the
+                # plain branch below always has (previously the
+                # fallback silently ran on defaults here)
+                max_recovery_retries_per_unit=config.policy.max_recovery_retries_per_unit,
+                enable_recovery_retry=getattr(
+                    config.validation, "enable_recovery_retry", True
+                ),
             )
         else:
             self.risk = RiskEngine(

@@ -621,3 +621,60 @@ def test_conformal_risk_model_with_mismatched_lengths_degrades_neutrally():
         warnings.simplefilter("ignore")
         proba = bad.predict_proba({"only_one_key": 5.0})
     assert proba == 0.5
+
+
+def test_rr25_06_drop_in_parity_and_typed_loading(tmp_path):
+    """RR25-06 (probes verbatim): CalibratedRiskEngine.decide
+    crashed with TypeError on the recovery kwargs the ONE
+    orchestrator call site passes unconditionally — the module's
+    own contract is 'drop-in replacement for RiskEngine';
+    CalibrationModel.load crashed AttributeError on non-dict
+    JSON; and a CONFORMAL dict with a bad alpha silently loaded
+    as a LOGISTIC model (from_config included) — predict_proba
+    answering the opposite question. The kwargs now flow through
+    init/from_config/decide, the loads tolerate corrupt files
+    (None, the honest passthrough), and the logistic model
+    refuses payloads not its own."""
+    import json
+
+    from capybase.calibration import (
+        CalibratedRiskEngine, CalibrationModel, ConformalRiskModel)
+    from capybase.conflict_model import VerificationResult
+    val = VerificationResult(
+        candidate_id="c1", unit_id="u1", passed=True, features={})
+    # the drop-in contract: every RiskEngine.decide kwarg accepted
+    eng = CalibratedRiskEngine(
+        max_retries_per_unit=2, max_recovery_retries_per_unit=3,
+        enable_recovery_retry=False)
+    assert eng.fallback.max_recovery_retries_per_unit == 3
+    assert eng.fallback.enable_recovery_retry is False
+    dec = eng.decide(val, retry_count=0, recovery_retry_count=2,
+                     suspected_validator_error=True)
+    assert dec.action  # routed by the rules engine, not crashed
+    # corrupt containers degrade to None, never AttributeError
+    p = tmp_path / "m.json"
+    for payload in ("[]", "42", '"str"', "null",
+                    '{"coefficients": [1.0], "intercept": []}'):
+        p.write_text(payload, encoding="utf-8")
+        assert CalibrationModel.load(p) is None, payload
+        assert ConformalRiskModel.load(p) is None, payload
+    # the type refusal: a conformal dict NEVER loads as logistic
+    p.write_text(json.dumps({
+        "type": "conformal", "alpha": "bad_float",
+        "coefficients": [1.0], "intercept": 0.0}), encoding="utf-8")
+    assert CalibrationModel.load(p) is None
+    eng2 = CalibratedRiskEngine.from_config(
+        max_retries_per_unit=2, model_path=str(p),
+        escalate_threshold=0.5)
+    assert eng2.model is None  # honest passthrough, no inversion
+    assert eng2.fallback.max_recovery_retries_per_unit == 1
+    # and a GOOD conformal file still loads conformal through
+    # from_config (the load order is untouched)
+    p.write_text(json.dumps({
+        "type": "conformal", "alpha": 0.1,
+        "coefficients": [1.0], "intercept": 0.0,
+        "calibration_scores": [0.2, 0.8]}), encoding="utf-8")
+    eng3 = CalibratedRiskEngine.from_config(
+        max_retries_per_unit=2, model_path=str(p),
+        escalate_threshold=0.5)
+    assert isinstance(eng3.model, ConformalRiskModel)
