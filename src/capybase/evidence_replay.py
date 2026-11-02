@@ -118,9 +118,21 @@ def replay_decisions(path, *, policies: dict | None = None,
         # instances pass through).
         policy_inst = cls() if isinstance(cls, type) else cls
         try:
+            # RR24-66: the fabric's tolerant claim-key law, not
+            # tuple(k) — a string key shredded into characters and
+            # the policy saw nonsense keys for legacy journals.
+            from capybase.evidence_fabric import _claim_key
+            try:
+                claim_keys = [_claim_key(k)
+                              for k in recorded.input_claims]
+            except (ValueError, TypeError) as exc:
+                report["unresolved"].append(
+                    {"policy": recorded.policy_name,
+                     "reason": f"unparseable claim key: "
+                               f"{type(exc).__name__}: {exc}"})
+                continue
             replayed = policy_inst.decide_keys(
-                fab, [tuple(k) for k in recorded.input_claims],
-                current=current)
+                fab, claim_keys, current=current)
         except Exception as exc:  # noqa: BLE001 — never fatal, by contract
             report["unresolved"].append(
                 {"policy": recorded.policy_name,

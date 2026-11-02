@@ -145,7 +145,20 @@ def attribute(path, *, producers: list | None = None) -> dict:
             producer_records.add(str(rec.get("id") or ""))
         touched = 0
         for dec in decisions:
-            keys = {tuple(k) for k in dec.input_claims}
+            # RR24-66: string-form keys ('P|S|O', legacy or
+            # cross-fabric) are NOT iterables of parts — tuple(k)
+            # shredded them into CHARACTERS and tuple(c) in keys
+            # was always False, so every string-keyed decision
+            # read unconsumed (false deprecation telemetry). The
+            # fabric's tolerant _claim_key parses every spelling;
+            # an unparseable key skips (it can match nothing).
+            from capybase.evidence_fabric import _claim_key
+            keys = set()
+            for k in dec.input_claims:
+                try:
+                    keys.add(_claim_key(k))
+                except (ValueError, TypeError):
+                    continue
             for et, payload in events:
                 if et != EVENT_EVIDENCE_OBSERVED or not isinstance(
                         payload, dict):

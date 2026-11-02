@@ -188,3 +188,34 @@ def test_rr19_70_unknown_policies_do_not_certify_vacuously(tmp_path):
     for entry in report["producers"]:
         if entry["decisions_consuming"] > 0:
             assert entry["redundant_support"] is False, entry
+
+
+def test_rr24_66_string_claim_keys_count_as_consumed(tmp_path):
+    """RR24-66 (fails pre-fix): _touched built its key set with
+    tuple(k) — a string-form claim key ('P|S|O', the legacy and
+    cross-fabric spelling Decision.from_dict PRESERVES as a
+    string) shredded into CHARACTERS, tuple(c) in keys was always
+    False, and every string-keyed decision read unconsumed —
+    false deprecation telemetry for active producers. The fabric's
+    tolerant _claim_key parses every spelling."""
+    import json
+    from capybase.evidence_attribution import attribute
+
+    journal = tmp_path / "journal.jsonl"
+    events = [
+        {"event_type": "evidence_observed",
+         "payload": {"record": {"id": "r1", "producer": "probe_a"},
+                     "claims": [["validates", "plan:1", "patch:2"]]}},
+        {"event_type": "decision_made",
+         "payload": {"result": "auto", "policy_name": "p",
+                     "policy_version": "1",
+                     "input_claims": ["validates|plan:1|patch:2"],
+                     "evidence_ids": ["r1"], "rule_path": ""}},
+    ]
+    journal.write_text(
+        "\n".join(json.dumps(e) for e in events) + "\n")
+    rep = attribute(journal)
+    probe = next(p for p in rep["producers"]
+                 if p.get("producer") == "probe_a")
+    assert probe["decisions_consuming"] >= 1
+    assert probe["unconsumed"] is False
