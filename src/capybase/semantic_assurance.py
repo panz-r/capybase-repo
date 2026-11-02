@@ -258,7 +258,12 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
         # contamination the clean exists to prevent), so a failed
         # clean is the materialization-failure treatment: an
         # honest UNKNOWN, never a probe over a foreign tree
-        why = (rt.stderr or ci.stderr or cl.stderr or b"")[:400]
+        # RR24-35: the sentinel was a BYTES literal — a silent
+        # failure (all three stderrs empty strings, the or-chain
+        # falls through) handed BehaviorVector.stderr b"" and every
+        # json.dumps of the observation died. GitBackend._run
+        # always decodes stderr to str; the sentinel must match.
+        why = (rt.stderr or ci.stderr or cl.stderr or "")[:400]
         return BehaviorObservation(
             probe_id, version, in_f, ResultKind.UNKNOWN,
             "version did not materialize cleanly",

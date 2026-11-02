@@ -583,3 +583,42 @@ def test_nothing_creates_without_observable_evidence():
     ob = behavioral_obligation_from(
         _classified("out:a", "out:b", "out:a", "out:z"))
     assert ob.obligation_id == f"bo-{ob.probe_id}"
+
+
+def test_rr24_35_silent_materialization_failure_stderr_is_str():
+    """RR24-35 (fails pre-fix): the materialization-failure sentinel
+    was a BYTES literal b"" — when all three git stderrs were empty
+    strings (a silent clean failure), the or-chain fell through to
+    b"", BehaviorVector.stderr went bytes, and json.dumps of the
+    observation died with 'Object of type bytes is not JSON
+    serializable'. GitBackend._run always decodes stderr to str;
+    the sentinel must match."""
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+    from capybase.semantic_assurance import _run_one_version, BehaviorVersion
+
+    calls = iter([
+        SimpleNamespace(ok=True, stderr=""),
+        SimpleNamespace(ok=True, stderr=""),
+        SimpleNamespace(ok=False, stderr=""),
+    ])
+    stub = SimpleNamespace(_run=lambda *a, **k: next(calls))
+    obs = _run_one_version(
+        stub, Path("/tmp/scratch"), BehaviorVersion.CANDIDATE,
+        "oid", "probe_1", ["true"], 1.0, "", None, "infp", "envfp")
+    assert isinstance(obs.raw_observation.stderr, str)
+    assert obs.raw_observation.stderr == ""
+    json.dumps(obs.to_dict())   # telemetry/journal sinks never crash
+
+    # a spoken stderr still carries through the same sentinel chain
+    calls2 = iter([
+        SimpleNamespace(ok=False, stderr="fatal: bad tree"),
+        SimpleNamespace(ok=True, stderr=""),
+        SimpleNamespace(ok=True, stderr=""),
+    ])
+    stub2 = SimpleNamespace(_run=lambda *a, **k: next(calls2))
+    obs2 = _run_one_version(
+        stub2, Path("/tmp/s"), BehaviorVersion.CANDIDATE,
+        "oid", "p", ["true"], 1.0, "", None, "i", "e")
+    assert obs2.raw_observation.stderr == "fatal: bad tree"
