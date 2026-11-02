@@ -331,3 +331,51 @@ def test_rr18_05_param_count_is_top_level_only():
     assert _param_count("foo(a,)") == 1             # trailing comma
     assert _param_count("foo(a, b)") == 2
     assert _param_count("foo()") == 0
+
+
+def test_rr24_77_deleted_vs_migrated_is_discriminable():
+    """RR24-77 (fails pre-fix on both legs): BEARS_ON routed
+    deleted_vs_migrated ONLY to the count observation (which
+    corroborate cannot act on — the pair was permanently
+    undiscriminable), and corroborate's obj-symbol filter could
+    never reach the DELETED claim (its obj is the OLD name; the
+    outcome names the NEW one) despite its own hand-written
+    DELETED-contradiction branch. Positive migration evidence now
+    discriminates: the migration upgrades, the deletion
+    contradicts on the supported SUBJECT."""
+    from capybase.decisions import ComponentClaim, SourceAnchor
+    from capybase.hypothesis import (HypothesisGraph,
+                                     VERDICT_CONTRADICTED,
+                                     VERDICT_INSUFFICIENT_EVIDENCE,
+                                     VERDICT_SUPPORTED)
+    from capybase.observation import (OBS_FIND_MIGRATED_CALLERS,
+                                      ObservationOutcome, corroborate,
+                                      observations_bearing_on)
+
+    mov = ClaimVerdict(ComponentClaim(
+        SourceAnchor("a.py", "old_fn", 1), "MOVED_TO",
+        SourceAnchor("b.py", "new_fn", 1)),
+        VERDICT_INSUFFICIENT_EVIDENCE)
+    dele = ClaimVerdict(ComponentClaim(
+        SourceAnchor("a.py", "old_fn", 1), "DELETED",
+        SourceAnchor("a.py", "old_fn", 1)),
+        VERDICT_INSUFFICIENT_EVIDENCE)
+    g = HypothesisGraph()
+    g.split_competing([mov, dele])
+
+    # leg 1: the difference now bears a POSITIVE observation
+    assert OBS_FIND_MIGRATED_CALLERS in observations_bearing_on(
+        g.unresolved_differences())
+
+    # leg 2: positive evidence at the NEW name upgrades the
+    # migration AND contradicts the deletion
+    out = ObservationOutcome(
+        observation=OBS_FIND_MIGRATED_CALLERS, symbol="new_fn",
+        found=[{"repo_path": "b.py", "line": 3,
+                "line_text": "new_fn()"}])
+    notes = corroborate(out, g)
+    assert any("upgraded 1, contradicted 1" in n for n in notes)
+    verdicts = {c.claim.predicate: c.verdict
+                for h in g.hypotheses for c in h.claims}
+    assert verdicts["MOVED_TO"] == VERDICT_SUPPORTED
+    assert verdicts["DELETED"] == VERDICT_CONTRADICTED

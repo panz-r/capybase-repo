@@ -57,8 +57,14 @@ OBSERVATIONS = (
 #: Which difference kinds each observation bears on (the targeting
 #: rule: an observation runs only when it can change a live difference).
 BEARS_ON = {
-    OBS_FIND_MIGRATED_CALLERS: ("competing_objects",),
-    OBS_FIND_TARGET_ERA_DECLARATION: ("competing_objects",),
+    # RR24-77: positive migration evidence discriminates
+    # deleted_vs_migrated too — routing that difference ONLY to the
+    # count observation (which corroborate cannot act on) left the
+    # pair permanently undiscriminable.
+    OBS_FIND_MIGRATED_CALLERS: ("competing_objects",
+                                "deleted_vs_migrated"),
+    OBS_FIND_TARGET_ERA_DECLARATION: ("competing_objects",
+                                      "deleted_vs_migrated"),
     OBS_COUNT_OLD_SITES_REMAINING: ("deleted_vs_migrated",),
     OBS_CHECK_SIGNATURE_ARITY: ("competing_objects",),
 }
@@ -254,6 +260,12 @@ def corroborate(outcome: ObservationOutcome,
         return notes
     upgraded = 0
     contradicted = 0
+    # RR24-77: the migration's OLD name — a supported migration
+    # claim's SUBJECT. A DELETED claim carries the old name as its
+    # obj, so the outcome.symbol (the NEW name) filter below could
+    # never reach it; the second pass contradicts deletion on the
+    # supported subject instead.
+    supported_subjects: set[tuple[str, str]] = set()
     for h in graph.hypotheses:
         for cv in h.claims:
             if cv.verdict not in (VERDICT_INSUFFICIENT_EVIDENCE,
@@ -274,6 +286,24 @@ def corroborate(outcome: ObservationOutcome,
                 cv.verdict = VERDICT_SUPPORTED
                 cv.source = f"{DETERMINISTIC}:{outcome.observation}"
                 upgraded += 1
+                supported_subjects.add(
+                    (cv.claim.subject.repo_path,
+                     cv.claim.subject.symbol))
+    for h in graph.hypotheses:
+        for cv in h.claims:
+            if cv.claim.predicate != "DELETED":
+                continue
+            if cv.verdict in (VERDICT_CONTRADICTED,):
+                continue
+            if (cv.claim.subject.repo_path,
+                    cv.claim.subject.symbol) in supported_subjects:
+                # the symbol MIGRATED (positive evidence at the new
+                # name) — the deletion claim is contradicted by the
+                # same evidence that supported the migration.
+                cv.evidence[outcome.observation] = list(outcome.found)
+                cv.verdict = VERDICT_CONTRADICTED
+                cv.source = f"{DETERMINISTIC}:{outcome.observation}"
+                contradicted += 1
     notes.append(
         f"{outcome.observation}: upgraded {upgraded}, contradicted "
         f"{contradicted} claim(s) on {outcome.symbol!r} with positive "
