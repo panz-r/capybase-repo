@@ -364,4 +364,5 @@ def test_rr25_31_generator_lookahead_and_region_dedupe():
         dmap2,
         lookahead=[_ev("", CONFLICT), _ev("", CLEAN)])
     assert a3.unknown == ["r2"]
-    assert a3.rung_value() == 0
+    # undecidable is None, never a number (the honest gap)
+    assert a3.rung_value() is None
