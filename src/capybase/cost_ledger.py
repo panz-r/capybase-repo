@@ -192,7 +192,11 @@ class BudgetedClient:
     — wall from the response's ``latency_ms`` when the client
     measured it, else the wrapper's own clock; tokens from the
     usage block when the server sent one (0 is honest: no
-    usage, no guessed tokens)."""
+    usage, no guessed tokens). A FAILED call charges too
+    (RR23-09): the wall it burned and its one attempt land in
+    the ledger, then the exception propagates — a budget that
+    only sees successes is blind through exactly the outages
+    it exists to bound."""
 
     def __init__(self, inner, ledger: CostLedger) -> None:
         self._inner = inner
@@ -228,42 +232,72 @@ class BudgetedClient:
     def complete(self, messages, *, model, temperature,
                  max_tokens, json_mode):
         started = time.monotonic()
-        resp = self._inner.complete(
-            messages, model=model, temperature=temperature,
-            max_tokens=max_tokens, json_mode=json_mode)
-        latency = getattr(resp, "latency_ms", None)
-        wall = latency if isinstance(latency, int) \
-            and latency >= 0 else int(
-                (time.monotonic() - started) * 1000)
-        self._charge([resp], wall, 1)
-        return resp
+        resp = None
+        try:
+            resp = self._inner.complete(
+                messages, model=model, temperature=temperature,
+                max_tokens=max_tokens, json_mode=json_mode)
+            return resp
+        finally:
+            # RR23-09: the charge must outlive the call's FAILURE —
+            # a timed-out request still spent its wall and its
+            # attempt, and a budget blind to failed calls reports
+            # full headroom through an outage (retry storms). The
+            # exception itself propagates untouched; only the
+            # accounting is made whole. A resp-less exit charges
+            # the wrapper's own clock — no usage block arrived, so
+            # tokens stay the honest 0.
+            if resp is not None:
+                latency = getattr(resp, "latency_ms", None)
+                wall = latency if isinstance(latency, int) \
+                    and latency >= 0 else int(
+                        (time.monotonic() - started) * 1000)
+                self._charge([resp], wall, 1)
+            else:
+                self._ledger.charge(CostRecord(
+                    mechanism="model", wall_ms=int(
+                        (time.monotonic() - started) * 1000),
+                    model_calls=1))
 
     def complete_many(self, messages, *, model, temperature,
                       max_tokens, json_mode, n):
         started = time.monotonic()
-        resps = self._inner.complete_many(
-            messages, model=model, temperature=temperature,
-            max_tokens=max_tokens, json_mode=json_mode, n=n)
-        wall = int((time.monotonic() - started) * 1000)
-        # RR20-43: complete_many is ONE request with n samples — the
-        # old len(resps) charged model_calls N-fold (a 5-sample
-        # consensus call read as 5 calls), exhausting max_model_calls
-        # at a fifth of the true request count. The token side
-        # already dedupes by raw identity (RR16-50); the call side
-        # now counts distinct raws with the same law (a rawless
-        # response is its own call).
-        resps = list(resps)
-        _seen: set[int] = set()
-        _calls = 0
-        for r in resps:
-            raw = getattr(r, "raw", None)
-            if raw is not None:
-                if id(raw) in _seen:
-                    continue
-                _seen.add(id(raw))
-            _calls += 1
-        self._charge(resps, wall, _calls)
-        return resps
+        resps = None
+        try:
+            # materialized INSIDE the try: a raising generator is a
+            # failed request (charged as one), and the caller keeps
+            # receiving the list the pre-fix code always handed back
+            resps = list(self._inner.complete_many(
+                messages, model=model, temperature=temperature,
+                max_tokens=max_tokens, json_mode=json_mode, n=n))
+            return resps
+        finally:
+            wall = int((time.monotonic() - started) * 1000)
+            # RR20-43: complete_many is ONE request with n samples — the
+            # old len(resps) charged model_calls N-fold (a 5-sample
+            # consensus call read as 5 calls), exhausting max_model_calls
+            # at a fifth of the true request count. The token side
+            # already dedupes by raw identity (RR16-50); the call side
+            # now counts distinct raws with the same law (a rawless
+            # response is its own call).
+            # RR23-09: same law as complete — a FAILED request
+            # charges its wall and its ONE attempt (it is still one
+            # request), the exception propagating untouched.
+            if resps is not None:
+                _seen: set[int] = set()
+                _calls = 0
+                for r in resps:
+                    raw = getattr(r, "raw", None)
+                    if raw is not None:
+                        if id(raw) in _seen:
+                            continue
+                        _seen.add(id(raw))
+                    _calls += 1
+                self._charge(resps, wall, _calls)
+            else:
+                self._ledger.charge(CostRecord(
+                    mechanism="model", wall_ms=wall,
+                    model_calls=1))
 
     def __getattr__(self, name):
         # a thin pass-through: the wrapper is the client's

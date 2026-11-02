@@ -497,3 +497,86 @@ def test_rr20_43_many_samples_charge_one_call():
     rec = ledger.records[-1]
     assert rec.model_calls == 1          # pre-fix: 5
     assert rec.tokens == 15              # tokens already deduped
+
+
+def test_rr23_09_failed_calls_still_charge_the_ledger():
+    """RR23-09 (fails pre-fix): a model call that RAISES still
+    burned its wall and its attempt — complete/complete_many
+    charge the failure (wall from the wrapper's own clock, ONE
+    model call even under n samples, tokens the honest 0) and
+    then propagate the exception untouched, so a budget riding
+    the ledger SPENDS through an outage instead of reporting
+    full headroom while retry storms burn the clock."""
+    import time
+    from types import SimpleNamespace as NS
+
+    import pytest
+
+    class Inner:
+        def complete(self, *a, **k):
+            time.sleep(0.02)
+            raise TimeoutError("server hung")
+        def complete_many(self, *a, **k):
+            time.sleep(0.02)
+            raise ConnectionError("reset mid-request")
+
+    ledger = CostLedger(_Journal())
+    bc = BudgetedClient(Inner(), ledger)
+    with pytest.raises(TimeoutError):
+        bc.complete([], model="m", temperature=0.0,
+                    max_tokens=10, json_mode=False)
+    with pytest.raises(ConnectionError):
+        bc.complete_many([], model="m", temperature=0.0,
+                         max_tokens=10, json_mode=False, n=5)
+    # two failed requests -> two charges: each its own wall, ONE
+    # call (complete_many n=5 is still one request), tokens 0
+    # (no usage block ever arrived — no guessed tokens)
+    assert len(ledger.records) == 2          # pre-fix: 0 charges
+    for rec in ledger.records:
+        assert rec.mechanism == "model"
+        assert rec.model_calls == 1
+        assert rec.tokens == 0
+        assert rec.wall_ms >= 10             # the burned wall landed
+    # THE CONSULT LEG — the report's cascade: through the outage
+    # the budget SPENDS (40ms+ charged against a 25ms ceiling)
+    budget = ResolutionBudget(wall_ms=25, ledger=ledger)
+    assert budget.remaining_wall_ms() == 0   # pre-fix: 25, full
+    assert budget.exhausted                  # pre-fix: False
+
+    # the materialization boundary: list() runs INSIDE the try, so
+    # a generator torn mid-stream is a FAILED request (charged as
+    # one attempt), and the caller never sees the raw iterator
+    class TornGen:
+        def complete_many(self, *a, **k):
+            yield NS(latency_ms=7, usage_prompt_tokens=None,
+                     usage_completion_tokens=None, raw=None)
+            raise RuntimeError("torn mid-stream")
+
+    led3 = CostLedger(_Journal())
+    with pytest.raises(RuntimeError):
+        BudgetedClient(TornGen(), led3).complete_many(
+            [], model="m", temperature=0.0, max_tokens=10,
+            json_mode=False, n=2)
+    assert len(led3.records) == 1            # pre-fix: 0
+    assert led3.records[0].model_calls == 1
+
+    # success paths unchanged (controls): latency still wins on
+    # complete, and complete_many still hands back the list the
+    # pre-fix code always materialized
+    class GenInner:
+        def complete(self, *a, **k):
+            return NS(latency_ms=7, usage_prompt_tokens=None,
+                      usage_completion_tokens=None, raw=None)
+        def complete_many(self, *a, **k):
+            yield NS(latency_ms=7, usage_prompt_tokens=None,
+                     usage_completion_tokens=None, raw=None)
+
+    led2 = CostLedger(_Journal())
+    bc2 = BudgetedClient(GenInner(), led2)
+    bc2.complete([], model="m", temperature=0.0, max_tokens=10,
+                 json_mode=False)
+    assert led2.records[-1].wall_ms == 7     # latency preference
+    out = bc2.complete_many([], model="m", temperature=0.0,
+                            max_tokens=10, json_mode=False, n=1)
+    assert isinstance(out, list)             # caller gets a list
+    assert led2.records[-1].model_calls == 1
