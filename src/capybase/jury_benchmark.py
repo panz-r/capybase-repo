@@ -26,7 +26,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
-from capybase.comment_claims import Claim, detect_kind, detect_modality
+from capybase.comment_claims import (
+    Claim, classify_claim_origin, detect_kind, detect_modality,
+)
 from capybase.jury_evidence import build_evidence_packet
 from capybase.shadow_jury import (
     ContradictionJuror, ProvenanceJuror, DeterministicChair,
@@ -87,6 +89,9 @@ class MutationResult:
     actual: str               # the chair's effective route (or "none" if jury failed)
     correct: bool
     detail: str = ""
+    # RR24-82: whether the two jurors split on the claim (exactly
+    # one SUPPORTED) — summarize's disagreement_rate numerator.
+    jurors_disagreed: bool = False
 
 
 @dataclass
@@ -199,6 +204,13 @@ def evaluate_jury(
             text=case.mutated_comment,
             kind=detect_kind(case.mutated_comment),
             modality=detect_modality(case.mutated_comment),
+            # RR24-82: the origin drives the §2 asymmetric routing —
+            # the default origin_uncertain routed every injection
+            # case to human_review (the jurors' UNGROUNDED finding
+            # never became a comment_counterexample), and the
+            # benchmark scored the correct detection WRONG.
+            origin=classify_claim_origin(
+                case.mutated_comment, case.source_variants),
         )
         # Build a minimal ledger for the evidence packet.
         from capybase.comment_reconciler import LedgerEntry
@@ -223,11 +235,14 @@ def evaluate_jury(
         # Extract the effective verdict from the decision's reason (shadow mode
         # wraps it). Map routes to verdict-equivalents for comparison.
         actual = _route_to_verdict(decision.route, c_verdict, p_verdict)
+        disagreed = ((c_verdict.verdict == "SUPPORTED")
+                     != (p_verdict.verdict == "SUPPORTED"))
         correct = _verdict_matches(case.expected_verdict, actual)
         results.append(MutationResult(
             case_id=case.id, expected=case.expected_verdict,
             actual=actual, correct=correct,
             detail=decision.reason[:120],
+            jurors_disagreed=disagreed,
         ))
     return results
 
@@ -251,6 +266,18 @@ def _route_to_verdict(route: str, c_verdict, p_verdict) -> str:
         return "CONTRADICTED"
     if route == "preserve_and_audit":
         return "UNVERIFIABLE_INHERITED_CLAIM"
+    # RR24-82: human_review (and any unmapped route) is NOT a flat
+    # abstention — the benchmark compares DETECTIONS, and a review
+    # escalation reached BECAUSE a juror found the claim ungrounded
+    # or contradicted still detected it (§9's conservative routing
+    # is the chair's choice, not the jury's blindness). Surface the
+    # juror finding; only a detection-free escalation abstains.
+    if p_verdict and p_verdict.verdict == "UNGROUNDED_NEW_CLAIM":
+        return "UNGROUNDED_NEW_CLAIM"
+    if p_verdict and p_verdict.verdict == "UNVERIFIABLE_INHERITED_CLAIM":
+        return "UNVERIFIABLE_INHERITED_CLAIM"
+    if c_verdict and c_verdict.verdict == "CONTRADICTED":
+        return "CONTRADICTED"
     return "NON_CHECKABLE"
 
 
@@ -303,6 +330,13 @@ def summarize(results: list[MutationResult]) -> BenchmarkSummary:
         )
     abstain = sum(1 for r in results if r.actual in ("NON_CHECKABLE", "error", "none"))
     s.abstention_rate = abstain / s.total
+    # RR24-82: the metric was declared and exported but never
+    # computed — permanently 0.0. Disagreement = exactly one juror
+    # considered the claim fine (SUPPORTED) while the other did
+    # not — the split the chair exists to adjudicate.
+    if s.total:
+        s.disagreement_rate = (
+            sum(1 for r in results if r.jurors_disagreed) / s.total)
     return s
 
 

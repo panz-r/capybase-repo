@@ -119,3 +119,51 @@ def test_rr19_15_precision_counts_false_positives():
     s = summarize(results)
     assert s.contradiction_precision == 13 / 16, s.contradiction_precision
     assert s.ungrounded_precision == 0.0, s.ungrounded_precision
+
+
+def test_rr24_82_detections_surface_and_disagreement_computes():
+    """RR24-82 (fails pre-fix): (1) Claims were built without origin
+    classification (the §2 asymmetric rule's own input); (2) a
+    human_review escalation fell through to a flat NON_CHECKABLE —
+    the benchmark compares DETECTIONS, and a review reached
+    BECAUSE a juror found the claim ungrounded still detected it;
+    (3) disagreement_rate was declared/exported but never
+    computed — permanently 0.0."""
+    import json
+    from capybase.jury_benchmark import (
+        MUTATION_CASES, evaluate_jury, summarize)
+    from capybase.shadow_jury import (
+        ContradictionJuror, DeterministicChair, ProvenanceJuror)
+
+    inj = [c for c in MUTATION_CASES if c.mutation_type == "injection"][:2]
+    p_j = ProvenanceJuror(lambda p: json.dumps(
+        {"verdict": "UNGROUNDED_NEW_CLAIM", "evidence_ids": []}))
+    c_j = ContradictionJuror(lambda p: json.dumps(
+        {"verdict": "SUPPORTED", "evidence_ids": []}))
+    res = evaluate_jury(c_j, p_j, DeterministicChair(shadow_mode=False),
+                        cases=inj)
+    assert all(r.actual == "UNGROUNDED_NEW_CLAIM" and r.correct
+               for r in res)                      # red pre-fix
+    assert all(r.jurors_disagreed for r in res)
+    assert summarize(res).disagreement_rate == 1.0
+
+    # controls with both jurors SUPPORTED stay correct, no split
+    sup = lambda p: json.dumps(
+        {"verdict": "SUPPORTED", "evidence_ids": []})
+    ctl = [c for c in MUTATION_CASES if c.mutation_type == "control"][:2]
+    res2 = evaluate_jury(ContradictionJuror(sup), ProvenanceJuror(sup),
+                         DeterministicChair(shadow_mode=False),
+                         cases=ctl)
+    assert all(r.actual == "SUPPORTED" and r.correct for r in res2)
+    assert summarize(res2).disagreement_rate == 0.0
+
+    # no juror finding + no escalation: the matrix's documented
+    # NON_CHECKABLE-synthesized → accept maps SUPPORTED (nothing
+    # surfaced — the fallthrough never invented a detection)
+    nc = lambda p: json.dumps(
+        {"verdict": "NON_CHECKABLE", "evidence_ids": []})
+    res3 = evaluate_jury(ContradictionJuror(nc), ProvenanceJuror(nc),
+                         DeterministicChair(shadow_mode=False),
+                         cases=ctl)
+    assert all(r.actual == "SUPPORTED" for r in res3)
+    assert summarize(res3).disagreement_rate == 0.0
