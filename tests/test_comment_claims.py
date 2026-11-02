@@ -299,3 +299,49 @@ def test_rr21_04_merge_detection_is_coverage_based_not_jaccard_gated():
         "origin_uncertain"   # one source, moderate overlap, no second
     assert classify_claim_origin(
         "totally unrelated words", ["alpha beta gamma"]) == "synthesized"
+
+
+def test_rr26_18_generator_variants_unique_ids_and_none_text_doors():
+    """RR26-18 (fails pre-fix on all three legs): (A) classify_claim_origin
+    read source_variants TWICE (the overlap walk, then the verbatim
+    `any`) — a lazily-streaming iterable exhausted between the reads,
+    the exact tier went unseen, and a VERBATIM inherit fell through to
+    inherited_paraphrase (probe pre-fix), silently lowering the §2
+    evidentiary bar for its removal (inherited claims need positive
+    CONTRADICTION — the paraphrase tier is easier to strip). The
+    variants materialize once at the door now. (B) detect_kind(None)/
+    detect_modality(None) crashed (AttributeError/TypeError) — both
+    doors take the default verdict for a non-string/blank payload,
+    the same verdict the regex walk would reach. (C) parse_atomized_
+    claims minted claim_ids from the model's ECHOED index — a small
+    model reusing one index minted duplicates ('L.1', 'L.1' probed),
+    and the jury keys its replay/enforcement dicts BY claim_id; the
+    id is sequential now."""
+    from capybase.comment_claims import (
+        classify_claim_origin, detect_kind, detect_modality,
+        parse_atomized_claims,
+    )
+
+    # Leg A: the generator report classifies exact (pre-fix:
+    # inherited_paraphrase), and the list control is unchanged
+    text = "The function retries three times."
+    gen = (x for x in [text])
+    assert classify_claim_origin(text, gen) == "inherited_exact"
+    assert classify_claim_origin(text, [text]) == "inherited_exact"
+
+    # Leg B: non-string payloads take the defaults instead of crashing
+    # (pre-fix: AttributeError 'NoneType' has no attribute 'lower' /
+    # TypeError in the regex search)
+    assert detect_kind(None) == "implementation_description"
+    assert detect_modality(None) == "universal"
+    assert detect_kind("") == "implementation_description"
+    assert detect_modality("   ") == "universal"
+    # a real claim still classifies (control)
+    assert detect_kind("MUST not retry auth") == "invariant"
+
+    # Leg C: duplicate echoed indices cannot mint duplicate ids
+    raw = ('{"claims": [{"index": 1, "text": "alpha must hold"}, '
+           '{"index": 1, "text": "beta must hold"}]}')
+    claims = parse_atomized_claims(raw, "L")
+    ids = [c.claim_id for c in claims]
+    assert ids == ["L.1", "L.2"] and len(set(ids)) == 2

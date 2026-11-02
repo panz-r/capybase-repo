@@ -125,6 +125,11 @@ def detect_modality(text: str) -> str:
     existential; conditionals → conditional; default → universal (the safest
     assumption for a claim that doesn't match a weaker pattern).
     """
+    # RR26-18: a non-string/blank payload (a malformed JSON claim, a
+    # None from a broken model field) takes the default instead of
+    # crashing the jury pass — same verdict the regex walk would reach
+    if not isinstance(text, str) or not text.strip():
+        return "universal"
     if _RATIONALE_RE.search(text):
         return "non_checkable"
     if _EXISTENTIAL_RE.search(text):
@@ -145,6 +150,10 @@ def detect_kind(text: str) -> str:
     claim like "MUST not retry auth" is both error-related AND an invariant —
     the invariant classification is more useful for the jury.
     """
+    # RR26-18: same door as detect_modality — a non-string/blank
+    # payload takes the default instead of AttributeError
+    if not isinstance(text, str) or not text.strip():
+        return "implementation_description"
     low = text.lower()
     # Invariant/contract first: MUST/SHALL/NEVER/ALWAYS override error_behavior.
     if any(k in low for k in ("must", "shall", "invariant", "guarantee", "required", "never", "always")):
@@ -196,6 +205,13 @@ def classify_claim_origin(
     - ``synthesized``: low overlap with ALL sources (<0.3 Jaccard).
     - ``origin_uncertain``: moderate overlap (0.3–0.7), can't classify.
     """
+    # RR26-18: materialize ONCE — the function reads source_variants
+    # twice (the overlap walk, then the verbatim `any`), and a
+    # lazily-streaming iterable exhausted between the two reads: the
+    # exact tier went UNSEEN and verbatim inherits fell through to
+    # inherited_paraphrase (probe pre-fix), silently LOWERING the §2
+    # evidentiary bar for their removal.
+    source_variants = list(source_variants or [])
     if not source_variants:
         return "origin_uncertain"
     claim_tokens = _tokenize(claim_text)
@@ -341,7 +357,12 @@ def parse_atomized_claims(
     for c in claims_raw:
         if not isinstance(c, dict):
             continue
-        idx = c.get("index", len(out) + 1)
+        # RR26-18: the id is SEQUENTIAL, never the model's echoed
+        # index — a small model reusing one index across claims minted
+        # duplicate claim_ids, and the jury keys its replay/enforcement
+        # dicts BY claim_id (the duplicates collapsed onto one entry).
+        # Nothing downstream parses the index back out of the id.
+        idx = len(out) + 1
         text = str(c.get("text", "")).strip()
         if not text:
             continue
