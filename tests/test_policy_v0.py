@@ -191,3 +191,50 @@ def test_rr19_16_rejection_witnesses():
     f = routing_features(_unit(path="CHANGELOG.md", cur="", rep="## 2.1\n- fix\n"))
     assert f["empty_side"] and f["changelog_path"]
     assert policy_v0_choose(f)[0] == "empty_side_fragment"
+
+
+def test_rr24_84_hunk_level_digest_and_tolerant_sides():
+    """RR24-84 (fails pre-fix on all three legs): (1) sides_digest
+    hashed the WHOLE-FILE sides while routing_features read the
+    diff3-refined HUNKS — identical-hunk units digested differently
+    whenever unrelated file lines differed (M10-2's
+    identical-state law is about the routing-relevant state); (2) a
+    None refined element (no base hunk) crashed base.strip(); (3) a
+    raw-STRING side hashed '-.-.-' (content-blind) — the text is
+    the side itself."""
+    from types import SimpleNamespace
+    from capybase.mechanism_attempt import sides_digest
+    from capybase.policy_v0 import routing_features
+
+    def unit(body):
+        return SimpleNamespace(
+            path="a.py",
+            base=SimpleNamespace(text=body),
+            current=SimpleNamespace(text=body),
+            replayed=SimpleNamespace(text=body),
+            refined_sides=("cur hunk", "base hunk", "rep hunk"))
+
+    # leg 1: identical hunks, unrelated file lines — ONE digest
+    d1 = routing_features(unit("x\nUNRELATED-1\ny\n"))
+    d2 = routing_features(unit("x\nUNRELATED-2\ny\n"))
+    assert d1["sides_digest"] == d2["sides_digest"]
+    # different hunks still digest differently
+    d3 = routing_features(unit("x\nUNRELATED-1\ny\n"))
+    d3u = unit("x\nUNRELATED-1\ny\n")
+    d3u.refined_sides = ("cur OTHER", "base hunk", "rep hunk")
+    assert sides_digest(d3u) != d1["sides_digest"]
+
+    # leg 2: a None refined element is an empty side, not a crash
+    u3 = SimpleNamespace(
+        path="a.py", base=SimpleNamespace(text="b"),
+        current=SimpleNamespace(text="c"),
+        replayed=SimpleNamespace(text="r"),
+        refined_sides=("cur", None, "rep"))
+    f3 = routing_features(u3)
+    assert f3["addition_only"] is True    # no base hunk = addition
+
+    # leg 3: raw-string sides hash their CONTENT
+    u4 = SimpleNamespace(base="raw b", current="raw c",
+                         replayed="raw r")
+    d = sides_digest(u4)
+    assert d != "-.-.-" and "-" not in d

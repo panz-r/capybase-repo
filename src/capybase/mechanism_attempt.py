@@ -106,14 +106,33 @@ def sides_digest(unit) -> str:
     sides MUST enter or M10-2's identical-state law is
     vacuous)."""
     import hashlib
+
+    def _digest(text):
+        return hashlib.sha256(
+            text.encode("utf-8")).hexdigest()[:12]
+
+    # RR24-84: the HUNK-LEVEL view when the refiner ran — the
+    # whole-file sides hashed identical-hunk units differently
+    # whenever unrelated lines differed (and M10-2's
+    # identical-state law is about the routing-relevant hunk
+    # state, the same view routing_features reads).
+    refined = getattr(unit, "refined_sides", None)
+    if refined is not None and len(refined) == 3:
+        return ".".join(_digest(x) if isinstance(x, str) else "-"
+                        for x in refined)
     parts = []
     for side in (getattr(unit, "base", None),
                  getattr(unit, "current", None),
                  getattr(unit, "replayed", None)):
+        # RR24-84: a RAW-STRING side (duck-typed units, replay
+        # fixtures) is the text itself — getattr(side, "text")
+        # hashed '-.-.-' for every one (content-blind).
+        if isinstance(side, str):
+            parts.append(_digest(side))
+            continue
         text = getattr(side, "text", None)
         if isinstance(text, str):
-            parts.append(hashlib.sha256(
-                text.encode("utf-8")).hexdigest()[:12])
+            parts.append(_digest(text))
         else:
             parts.append("-")
     return ".".join(parts)

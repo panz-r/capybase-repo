@@ -67,7 +67,10 @@ def routing_features(unit, *, causal_regressions=(),
     # prompt builders prefer), falling back to the raw sides
     refined = getattr(unit, "refined_sides", None)
     if refined is not None:
-        cur, base, rep = refined[0], refined[1], refined[2]
+        # RR24-84: a None element (no base hunk for a pure
+        # insertion) is an EMPTY side — the raw tuple crashed
+        # base.strip() with AttributeError.
+        cur, base, rep = (x or "" for x in refined)
     else:
         cur = getattr(getattr(unit, "current", None), "text", "")
         rep = getattr(getattr(unit, "replayed", None), "text", "")
