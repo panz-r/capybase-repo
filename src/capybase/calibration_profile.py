@@ -24,6 +24,7 @@ blob under ``.rebase-agent/memory/`` with graceful-absence loading.
 from __future__ import annotations
 
 import json
+import math
 import warnings
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -31,6 +32,31 @@ from typing import Any
 
 from capybase.config import ModelConfig
 from capybase.prompt_profile import DEFAULT_PROFILE, PromptProfile
+
+
+def _int_value(section: str, key: str, value: Any) -> int:
+    """RR25-07: bool is an int subclass — int(True) is 1, so a
+    JSON ``true`` became a 1-second generation timeout (or a
+    one-sample quality section) without a whisper. The boolean
+    is refused by name."""
+    if isinstance(value, bool):
+        raise ValueError(
+            f"{section}.{key} must be an integer, got bool")
+    return int(value)
+
+
+def _float_value(section: str, key: str, value: Any) -> float:
+    """RR25-07: refuse booleans and non-finite floats at intake
+    — ``"nan"`` parses to a NaN that every ``<``/``>=`` range
+    comparison silently passes (NaN comparisons are all False)."""
+    if isinstance(value, bool):
+        raise ValueError(
+            f"{section}.{key} must be a number, got bool")
+    v = float(value)
+    if not math.isfinite(v):
+        raise ValueError(
+            f"{section}.{key} must be finite, got {value!r}")
+    return v
 
 
 @dataclass
@@ -67,6 +93,10 @@ class CapabilityProfile:
             )
         if self.context_window < 0:
             probs.append(f"context_window={self.context_window} (must be >= 0)")
+        # RR25-07: NaN escapes every < comparison — a NaN latency
+        # sailed past this check undetected
+        if not math.isfinite(self.avg_latency_ms) or self.avg_latency_ms < 0:
+            probs.append(f"avg_latency_ms={self.avg_latency_ms} (must be >= 0)")
         return probs
 
 
@@ -107,7 +137,22 @@ class RetrievalProfile:
     fusion_method: str = ""
 
     def problems(self) -> list[str]:
-        return []  # retrieval has no load-bearing knobs that break resolution
+        # RR25-07: the floor IS load-bearing (it gates every
+        # cosine comparison the retriever makes). NaN escapes all
+        # range comparisons; values outside [0, 1] are corrupt —
+        # but 0.0 is LEGITIMATE: the calibrator clamps
+        # (max(0.0, min(1.0, gap))) and writes exactly 0.0 for a
+        # weak model whose distributions overlap entirely (the
+        # unrelated_p90 conservative floor). Reject the corrupt,
+        # admit the measured.
+        out: list[str] = []
+        if (not math.isfinite(self.embedding_min_similarity)
+                or self.embedding_min_similarity < 0.0
+                or self.embedding_min_similarity > 1.0):
+            out.append(
+                f"embedding_min_similarity={self.embedding_min_similarity} "
+                f"(must be a finite value in [0, 1])")
+        return out
 
 
 @dataclass
@@ -149,7 +194,34 @@ class SafetyProfile:
     critic_confidence_escalate_threshold: float = 0.8
 
     def problems(self) -> list[str]:
-        return []  # advisory; a bad value degrades to the default
+        # RR25-07: no longer advisory-by-decree — the orchestrator's
+        # _apply_safety overlays these fields DIRECTLY onto
+        # PolicyConfig (no default-fallback anywhere on that path),
+        # so a negative retry budget or a NaN threshold reached the
+        # RiskEngine unvalidated. The section's CONSTRUCT still
+        # degrades gracefully on unparseable values (from_dict's
+        # except); semantically-bad values invalidate here.
+        out: list[str] = []
+        if self.max_retries_per_unit < 0:
+            out.append(
+                f"max_retries_per_unit={self.max_retries_per_unit} "
+                f"(must be >= 0)")
+        if self.max_critic_retries_per_unit < 0:
+            out.append(
+                f"max_critic_retries_per_unit="
+                f"{self.max_critic_retries_per_unit} (must be >= 0)")
+        if self.max_recovery_retries_per_unit < 0:
+            out.append(
+                f"max_recovery_retries_per_unit="
+                f"{self.max_recovery_retries_per_unit} (must be >= 0)")
+        if (not math.isfinite(self.critic_confidence_escalate_threshold)
+                or self.critic_confidence_escalate_threshold < 0.0
+                or self.critic_confidence_escalate_threshold > 1.0):
+            out.append(
+                "critic_confidence_escalate_threshold="
+                f"{self.critic_confidence_escalate_threshold} "
+                f"(must be a finite value in [0, 1])")
+        return out
 
     @property
     def is_default(self) -> bool:
@@ -405,16 +477,18 @@ class ModelProfile:
             return d.get(key, default)
 
         cap = CapabilityProfile(
-            max_tokens=int(_sec("capability", "max_tokens", 0)),
+            max_tokens=_int_value("capability", "max_tokens", _sec("capability", "max_tokens", 0)),
             json_mode=bool(_sec("capability", "json_mode", True)),
             capture_token_entropy=bool(_sec("capability", "capture_token_entropy", False)),
-            generation_timeout_seconds=int(_sec("capability", "generation_timeout_seconds", 60)),
-            context_window=int(_sec("capability", "context_window", 0)),
-            avg_latency_ms=float(_sec("capability", "avg_latency_ms", 0.0)),
+            generation_timeout_seconds=_int_value(
+                "capability", "generation_timeout_seconds",
+                _sec("capability", "generation_timeout_seconds", 60)),
+            context_window=_int_value("capability", "context_window", _sec("capability", "context_window", 0)),
+            avg_latency_ms=_float_value("capability", "avg_latency_ms", _sec("capability", "avg_latency_ms", 0.0)),
             enable_embedding_rag=bool(_sec("capability", "enable_embedding_rag", False)),
         )
         qual = QualityProfile(
-            samples=int(_sec("quality", "samples", 1)),
+            samples=_int_value("quality", "samples", _sec("quality", "samples", 1)),
             two_pass=bool(_sec("quality", "two_pass", False)),
             plan_search=bool(_sec("quality", "plan_search", False)),
             prompt_variants=bool(_sec("quality", "prompt_variants", False)),
@@ -422,7 +496,9 @@ class ModelProfile:
             enable_self_consistency=bool(_sec("quality", "enable_self_consistency", False)),
         )
         ret = RetrievalProfile(
-            embedding_min_similarity=float(_sec("retrieval", "embedding_min_similarity", 0.35)),
+            embedding_min_similarity=_float_value(
+                "retrieval", "embedding_min_similarity",
+                _sec("retrieval", "embedding_min_similarity", 0.35)),
             embedding_calibration=_coerce_calibration(_sec("retrieval", "embedding_calibration", {})),
             fusion_method=str(_sec("retrieval", "fusion_method", "") or ""),
         )
@@ -446,10 +522,19 @@ class ModelProfile:
         if isinstance(raw_safety, dict):
             try:
                 safety_section = SafetyProfile(
-                    max_retries_per_unit=int(raw_safety.get("max_retries_per_unit", 2)),
-                    max_critic_retries_per_unit=int(raw_safety.get("max_critic_retries_per_unit", 0)),
-                    max_recovery_retries_per_unit=int(raw_safety.get("max_recovery_retries_per_unit", 1)),
-                    critic_confidence_escalate_threshold=float(raw_safety.get("critic_confidence_escalate_threshold", 0.8)),
+                    max_retries_per_unit=_int_value(
+                        "safety", "max_retries_per_unit",
+                        raw_safety.get("max_retries_per_unit", 2)),
+                    max_critic_retries_per_unit=_int_value(
+                        "safety", "max_critic_retries_per_unit",
+                        raw_safety.get("max_critic_retries_per_unit", 0)),
+                    max_recovery_retries_per_unit=_int_value(
+                        "safety", "max_recovery_retries_per_unit",
+                        raw_safety.get("max_recovery_retries_per_unit", 1)),
+                    critic_confidence_escalate_threshold=_float_value(
+                        "safety", "critic_confidence_escalate_threshold",
+                        raw_safety.get(
+                            "critic_confidence_escalate_threshold", 0.8)),
                 )
             except (TypeError, ValueError):  # noqa: BLE001 - graceful absence
                 pass
@@ -513,13 +598,25 @@ class ModelProfile:
         truncated/invalid JSON on crash/ENOSPC/Ctrl-C, and the strict
         loader then refused to run AND refused to recalibrate (the two
         commands whose job is to replace the file died on load first).
-        Concurrent-reader tears are gone with the rename."""
+        Concurrent-reader tears are gone with the rename.
+        RR25-07: the tmp name carries the PID (two processes saving
+        the same profile collided on ONE fixed ``.tmp`` sibling — the
+        winner's os.replace unlinked it under the loser) and a failed
+        write cleans its partial tmp in ``finally`` (ENOSPC used to
+        leave the partial file behind for the next run to trip on)."""
         import os as _os
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
-        _os.replace(tmp, p)
+        tmp = p.with_suffix(p.suffix + f".tmp.{_os.getpid()}")
+        try:
+            tmp.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+            _os.replace(tmp, p)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass  # a rival's replace already took it; nothing ours
 
 
 def _coerce_calibration(value: Any) -> dict[str, Any]:

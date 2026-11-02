@@ -628,3 +628,97 @@ def test_rr20_62_problems_path_is_fatal_through_load(tmp_path: Path):
         ModelProfile.load(present_bad)
     missing = tmp_path / "nope.json"
     assert ModelProfile.load(missing) is None
+
+
+def test_rr25_07_bool_nan_rejection_and_tmp_cleanup(tmp_path, monkeypatch):
+    """RR25-07 (probe verbatim: accepted=True, timeout=1 (from
+    JSON true), sim=nan, retries=-5, problems=[]) — bool is an
+    int subclass (int(True)=1: a true timeout became ONE second),
+    NaN escapes every < comparison (all-NaN comparisons are
+    False), SafetyProfile.problems() was a no-op while the
+    orchestrator overlays its fields DIRECTLY onto PolicyConfig,
+    and save() used ONE fixed .tmp sibling (concurrent saves
+    collide; a failed write leaked the partial). CALIBRATED
+    against the blueprint: embedding_min_similarity 0.0 stays
+    LEGAL — the calibrator clamps (max(0.0, min(1.0, gap))) and
+    writes exactly 0.0 for a weak overlapping-distributions
+    model; the report's strict (0,1) range would reject real
+    profiles."""
+    import os
+    import math
+
+    import pytest as _pytest
+
+    from capybase.calibration_profile import (
+        CapabilityProfile, ModelProfile, RetrievalProfile,
+        SafetyProfile)
+    import warnings as _warnings
+
+    base = {"model": "m1", "prompt": {},
+            "capability": {"max_tokens": 4096,
+                           "generation_timeout_seconds": 60}}
+    # the coercion guards: bool refused by name, NaN refused at intake
+    for payload, match in (
+        ({"capability": {"generation_timeout_seconds": True}}, "bool"),
+        ({"quality": {"samples": True}}, "bool"),
+        ({"capability": {"avg_latency_ms": "nan"}}, "finite"),
+        ({"retrieval": {"embedding_min_similarity": "nan"}}, "finite"),
+    ):
+        with _pytest.raises(ValueError, match=match):
+            with _warnings.catch_warnings():
+                _warnings.simplefilter("ignore")
+                ModelProfile.from_dict({**base, **payload})
+    # safety: unparseable degrades to defaults (the section's
+    # documented graceful absence)...
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("ignore")
+        mp = ModelProfile.from_dict({**base, "safety": {
+            "max_retries_per_unit": True,
+            "critic_confidence_escalate_threshold": "nan"}})
+    assert mp.safety.is_default
+    # ...while SEMANTICALLY-bad values invalidate through problems()
+    assert SafetyProfile(max_retries_per_unit=-5).problems()
+    assert SafetyProfile(
+        critic_confidence_escalate_threshold=1.5).problems()
+    assert SafetyProfile(max_recovery_retries_per_unit=-1).problems()
+    assert SafetyProfile().problems() == []
+    with _warnings.catch_warnings(record=True) as caught:
+        _warnings.simplefilter("always")
+        assert ModelProfile.from_dict({**base, "safety": {
+            "max_retries_per_unit": -5}}) is None
+    assert any("max_retries_per_unit" in str(w.message) for w in caught)
+    # direct construction: NaN latency/sim flagged (NaN escapes <
+    # comparisons — isfinite is the only net that catches it)
+    nan_lat = CapabilityProfile(
+        max_tokens=1, json_mode=False, capture_token_entropy=False,
+        generation_timeout_seconds=60, avg_latency_ms=float("nan"))
+    assert any("avg_latency_ms" in p for p in nan_lat.problems())
+    assert RetrievalProfile(embedding_min_similarity=float("nan")).problems()
+    assert RetrievalProfile(embedding_min_similarity=1.5).problems()
+    # the weak-model floor stays legal (the calibrator writes 0.0)
+    assert RetrievalProfile(embedding_min_similarity=0.0).problems() == []
+    assert RetrievalProfile(embedding_min_similarity=0.35).problems() == []
+
+    # save(): a failed write cleans its pid-tagged partial tmp,
+    # and a successful save leaves no .tmp siblings behind
+    good = ModelProfile.from_dict(dict(base))
+    p = tmp_path / "profile.json"
+    real_write = type(p).write_text
+
+    def failing_write(self, data, encoding=None, errors=None):
+        if f".tmp.{os.getpid()}" in self.name:
+            real_write(self, '{"partial": ', encoding=encoding)
+            raise OSError("ENOSPC: disk full mid-write")
+        return real_write(self, data, encoding=encoding)
+
+    monkeypatch.setattr(type(p), "write_text", failing_write)
+    with _pytest.raises(OSError):
+        good.save(p)
+    assert not p.exists()
+    assert list(tmp_path.glob("*.tmp*")) == []
+    monkeypatch.setattr(type(p), "write_text", real_write)
+    good.save(p)
+    assert list(tmp_path.glob("*.tmp*")) == []
+    assert ModelProfile.load(p) is not None
+    assert math.isfinite(
+        ModelProfile.load(p).capability.generation_timeout_seconds)
