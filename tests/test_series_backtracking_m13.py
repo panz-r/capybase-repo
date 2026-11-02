@@ -288,12 +288,17 @@ def test_the_metrics_laws():
     m.total_speculative_cost = 9.0
     m.series_completed_after_backtracking = 3
     assert m.speculation_cost_per_rescue() == 3.0
-    # the closed vocabulary is exactly the registered fields
-    names = set(m.as_dict())
+    # the closed STORED vocabulary is exactly the registered
+    # fields; RR24-04 EVOLVED the export law — the derived ratio
+    # (a method, invisible to fields()) now rides as_dict()
+    # explicitly, because every telemetry sink serializing
+    # as_dict() dropped the too-expensive detector otherwise
+    d = m.as_dict()
+    names = set(d) - {"speculation_cost_per_rescue"}
     assert "backtracks_attempted" in names
-    assert "speculation_cost_per_rescue" not in names  # derived,
-    #                                                   # not stored
-    assert len(names) == 17
+    assert len(names) == 17                  # stored vocabulary closed
+    assert d["speculation_cost_per_rescue"] == 3.0   # derived rides
+    assert len(d) == 18
 
 
 def test_alternatives_without_a_runner_refuse_before_spending(
@@ -453,3 +458,91 @@ def test_rr19_04_deduped_alternatives_report_what_happened(tmp_path):
         plan, 5, "RESOLUTION_EXHAUSTED", True, records,
         alternatives_for=lambda sha: [])
     assert "no candidate alternatives" in r2.reason
+
+
+def test_rr24_04_the_derived_ratio_rides_the_export():
+    """RR24-04, leg 1 (fails pre-fix): as_dict() iterated
+    fields(self) — a METHOD is invisible to it, so every telemetry
+    sink serializing metrics.as_dict() dropped
+    speculation_cost_per_rescue, the too-expensive detector the
+    vocabulary exists to feed. The derived ratio now rides the
+    export, None when nothing completed (the honest-None law).
+    LEG 2 REJECTED — the report's semantics were backwards:
+    series_completed_after_backtracking is the RESERVED series-level
+    verdict run_paired sets when ON finishes the WHOLE series (its
+    own comment: 'the stronger, reserved meaning'); a branch passing
+    Cj is escalations_rescued_by_backtracking, and incrementing
+    completion at rescue time would conflate the two and corrupt
+    the paired-run telemetry RR15-23 pins."""
+    from capybase.series_backtracking import BacktrackingMetrics
+
+    m = BacktrackingMetrics(
+        total_speculative_cost=4.0,
+        series_completed_after_backtracking=1,
+        escalations_rescued_by_backtracking=1)
+    d = m.as_dict()
+    assert d["speculation_cost_per_rescue"] == 4.0   # pre-fix: absent
+    # the field vocabulary rides unchanged alongside it
+    assert d["total_speculative_cost"] == 4.0
+    assert d["series_completed_after_backtracking"] == 1
+    assert len(d) == len(BacktrackingMetrics.__dataclass_fields__) + 1
+    # the honest-None law: a rescue WITHOUT series completion
+    # exports None, never a fake 0.0 (and the method agrees)
+    r = BacktrackingMetrics(
+        total_speculative_cost=2.0,
+        escalations_rescued_by_backtracking=1)
+    assert r.as_dict()["speculation_cost_per_rescue"] is None
+    assert r.speculation_cost_per_rescue() is None
+
+
+def test_rr24_05_a_self_recording_runner_never_kills_the_session(
+        tmp_path):
+    """RR24-05 (fails pre-fix): the RR-F-37 record was unconditional
+    on the theory that 'the loop-top seen check guarantees record's
+    raise-on-seen-key never fires' — but a branch runner may record
+    ITS OWN attempt mid-flight through the PUBLIC observe_failure
+    seat (the exact scenario RR20-40 fixed in the sibling
+    run_speculative_search loop); on return, the unconditional
+    record raised the never-twice ValueError and killed the WHOLE
+    backtracking session (probe pre-fix through the real session:
+    'attempt (...) already recorded'), converting a recoverable
+    speculative failure into a fatal abort with no SessionReport.
+    The record is now seen-gated, mirroring the sibling loop."""
+    from capybase.attribution import CHANGED
+    from capybase.search_history import (FailureSignature,
+                                         SeriesSearchHistory,
+                                         branch_key)
+
+    plan, shas = _series(tmp_path)
+    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
+    sig = FailureSignature(family="f", root_diagnostic="d",
+                           implicated=(), causal_cluster="c",
+                           residual_obligation="o")
+    hist = SeriesSearchHistory()
+
+    def self_recording_runner(pos, fp, tree):
+        k = branch_key(shas["C1"], fp, 5, "")
+        hist.observe_failure(shas["C1"], fp, 5, "", sig, sig,
+                             "branch_failed")
+        return _branch("branch_failed", n_steps=0)
+
+    r = run_backtracking_session(          # pre-fix: ValueError
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [("fp1", "tree1", 0.9)],
+        branch_runner=self_recording_runner, history=hist)
+    assert r.outcome == ORIGINAL_ESCALATION
+    assert r.metrics.backtracks_attempted == 1
+    assert r.metrics.total_speculative_cost == 1.0
+    # the attempt is recorded EXACTLY once (the runner's own record
+    # stands; the loop's gate declines the duplicate)
+    assert len(hist.attempts_for(shas["C1"])) == 1
+
+    # the control: a plain runner (no self-recording) still records
+    hist2 = SeriesSearchHistory()
+    r2 = run_backtracking_session(
+        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
+        alternatives_for=lambda sha: [("fp1", "tree1", 0.9)],
+        branch_runner=lambda *a: _branch("branch_failed", n_steps=0),
+        history=hist2)
+    assert r2.outcome == ORIGINAL_ESCALATION
+    assert len(hist2.attempts_for(shas["C1"])) == 1

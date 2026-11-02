@@ -80,8 +80,15 @@ class BacktrackingMetrics:
     total_speculative_cost: float = 0.0
 
     def as_dict(self) -> dict:
-        return {f.name: getattr(self, f.name)
-                for f in fields(self)}
+        # RR24-04: the DERIVED ratio rides the export — fields(self)
+        # cannot see methods, and every telemetry sink serializing
+        # as_dict() dropped the too-expensive detector entirely (the
+        # one number the vocabulary exists to feed). None when
+        # nothing completed, per the method's own honest-None law.
+        d = {f.name: getattr(self, f.name) for f in fields(self)}
+        d["speculation_cost_per_rescue"] = \
+            self.speculation_cost_per_rescue()
+        return d
 
     def speculation_cost_per_rescue(self) -> "float | None":
         """The too-expensive detector: total speculative cost /
@@ -177,9 +184,14 @@ def run_backtracking_session(
         # the already-refuted). PASSED branches record too: after an
         # adoption, a later failure at a NEW position (a new key) may
         # legitimately reconsider, but the prior attempt stays
-        # VISIBLE for duplicate/loop detection. The loop-top seen
-        # check guarantees record's raise-on-seen-key never fires.
-        hist.record(key, origin.replay_item, branch.outcome)
+        # VISIBLE for duplicate/loop detection. RR24-05: the record
+        # is seen-gated — the loop-top check does NOT cover a runner
+        # that records ITS OWN attempt mid-flight through the public
+        # observe_failure seat (the exact scenario RR20-40 fixed in
+        # the sibling loop; probe pre-fix: the unconditional record
+        # raised ValueError and killed the whole session).
+        if not hist.seen(key):
+            hist.record(key, origin.replay_item, branch.outcome)
         m.commits_replayed += len(branch.steps)
         m.total_speculative_cost += 1.0
         if branch.outcome == BRANCH_FLOOR_REFUSED:
