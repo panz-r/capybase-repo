@@ -351,10 +351,18 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
                 i += 1
                 continue
             # Detect extern "C" { — same transparent-scope technique.
+            # RR23-26: a linkage block inside a NAMESPACE (the common
+            # polyglot-library idiom) is just as transparent — the old
+            # namespace_depth == 0 restriction dropped the block into
+            # the regular-brace leg, everything inside read as opaque
+            # body content, and the skeleton lost every declaration
+            # it held (probe pre-fix: a namespaced extern "C" block
+            # extracted ZERO functions). The close-side handler
+            # already nets out (each closer decrements whichever
+            # transparent scope is open at brace 0).
             if (
                 brace_depth == 0
                 and extern_c_depth == 0
-                and namespace_depth == 0
                 and paren_depth == 0
                 and bracket_depth == 0
                 and len(buf) >= 2

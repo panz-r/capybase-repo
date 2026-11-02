@@ -409,3 +409,57 @@ def test_rr21_42_operator_overloads_join_the_skeleton():
     assert "Vector::size()" in fns                # the plain member
     # no 'operator+('-shaped over-collection remains
     assert not any("(" in fn.split("(")[0] for fn in fns)
+
+
+def test_rr23_26_namespaced_extern_c_is_transparent():
+    """RR23-26 (fails pre-fix): the extern "C" detector required
+    namespace_depth == 0 — a linkage block inside a namespace (the
+    common polyglot-library idiom: ClickHouse, PyTorch, Chromium)
+    fell into the regular-brace leg, its contents read as opaque
+    body, and the skeleton lost every declaration it held (probe
+    pre-fix: a namespaced extern "C" block extracted ZERO
+    functions; nested namespaces lost the whole block including
+    siblings after it). Linkage blocks are transparent at ANY
+    namespace depth; regular function bodies inside namespaces
+    stay opaque (control)."""
+    code = """
+namespace mylib {
+    extern "C" {
+        int compute_hash(const char* data, int len);
+        void initialize_subsystem(int flags);
+    }
+}
+"""
+    fns = extract_skeleton(code).functions
+    assert len(fns) == 2                      # pre-fix: 0
+    assert "compute_hash" in fns[0] and "initialize_subsystem" in fns[1]
+
+    # nested namespaces: the block is transparent AND the parser
+    # re-syncs (top-level content after the namespaces survives)
+    nested = """
+namespace outer {
+namespace inner {
+    extern "C" {
+        int nested_fn(int x);
+    }
+}
+}
+int top_level(int y);
+"""
+    fns2 = extract_skeleton(nested).functions
+    assert len(fns2) == 2                     # pre-fix: only top_level
+    assert "nested_fn" in fns2[0] and "top_level" in fns2[1]
+
+    # controls: top-level extern unchanged; namespace function
+    # BODIES stay opaque (transparency is for linkage blocks only)
+    top = extract_skeleton(
+        'extern "C" {\n    int plain_c_fn(int z);\n}\n').functions
+    assert len(top) == 1 and "plain_c_fn" in top[0]
+    body = extract_skeleton("""
+namespace n {
+    int with_body(int a) {
+        return a + 1;
+    }
+}
+""").functions
+    assert body == ["with_body(int a)"]
