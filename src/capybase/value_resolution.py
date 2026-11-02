@@ -285,6 +285,31 @@ def _classify_python(base: str, cur: str, rep: str) -> ValueResolution | None:
             return ValueResolution(
                 kind="assignment", target=" = ".join(tbs))
         return None
+    if isinstance(bs, ast.AnnAssign):
+        # RR24-10: typed assignments (PEP 526's AnnAssign — a
+        # DIRECT stmt subclass, NOT an Assign subtype) fell through
+        # every branch to None, so every typed-constant bump
+        # (TIMEOUT: int = 30) was rejected as a value resolution
+        # and driven to retry loops on trivial bumps. The target
+        # AND the annotation must agree across sides (an annotation
+        # change is a TYPE change, not a value change), and every
+        # side must carry a VALUE — a bare annotation (x: int) has
+        # no value to resolve.
+        if not (bs.value is not None and cs.value is not None
+                and rs.value is not None):
+            return None
+        try:
+            tb = ast.unparse(bs.target)
+            tc = ast.unparse(cs.target)
+            tr = ast.unparse(rs.target)
+            ab = ast.unparse(bs.annotation)
+            ac = ast.unparse(cs.annotation)
+            ar = ast.unparse(rs.annotation)
+        except Exception:  # noqa: BLE001 - unparse on exotic nodes
+            return None
+        if tb == tc == tr and ab == ac == ar:
+            return ValueResolution(kind="assignment", target=tb)
+        return None
     if isinstance(bs, ast.AugAssign):
         try:
             tb = ast.unparse(bs.target)

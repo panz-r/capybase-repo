@@ -577,3 +577,47 @@ def test_rr21_48_pointer_targets_classify():
     assert c("t = 10", "t = 30", "t = 20", "rust").target == "t"
     assert c("obj.field = 1;", "obj.field = 2;", "obj.field = 3;",
              "c").target == "obj.field"
+
+
+def test_rr24_10_typed_assignments_classify():
+    """RR24-10 (fails pre-fix): ast.AnnAssign is a DIRECT stmt
+    subclass, not an Assign subtype — every typed-constant bump
+    (TIMEOUT: int = 30, PEP 526) fell through _classify_python's
+    three branches to None (probe pre-fix: None on the report's
+    exact shape), rejecting trivial value bumps as resolutions and
+    driving retry loops. The AnnAssign branch requires the target
+    AND the annotation to agree across sides (an annotation change
+    is a TYPE change, not a value change) and every side to carry a
+    VALUE (a bare x: int has no value to resolve)."""
+    from capybase.value_resolution import classify_value_resolution
+    # the victim: the typed bump classifies as an assignment
+    vr = classify_value_resolution("TIMEOUT: int = 10",
+                                   "TIMEOUT: int = 30",
+                                   "TIMEOUT: int = 60",
+                                   language="python")
+    assert vr is not None and vr.kind == "assignment"   # pre: None
+    assert vr.target == "TIMEOUT"
+    # complex generic annotations ride too
+    vr2 = classify_value_resolution(
+        "cache: dict[str, Any] = {}",
+        "cache: dict[str, Any] = {'a': 1}",
+        "cache: dict[str, Any] = {'b': 2}", language="python")
+    assert vr2 is not None and vr2.target == "cache"
+    # a diverging annotation is a TYPE change — decline
+    assert classify_value_resolution(
+        "x: int = 1", "x: int = 2", "x: float = 3.0",
+        language="python") is None
+    # a diverging target declines (the plain-assign law)
+    assert classify_value_resolution(
+        "x: int = 1", "x: int = 2", "y: int = 3",
+        language="python") is None
+    # a bare annotation has no value to resolve
+    assert classify_value_resolution(
+        "x: int", "x: int", "x: int", language="python") is None
+    # controls: the plain shapes unchanged
+    assert classify_value_resolution(
+        "T = 1", "T = 2", "T = 3",
+        language="python").target == "T"
+    assert classify_value_resolution(
+        "t += 1", "t += 2", "t += 3",
+        language="python").kind == "augassign"
