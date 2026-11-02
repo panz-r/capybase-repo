@@ -22,6 +22,7 @@ returns vectors, so the retriever and tests can substitute a fake without HTTP.
 from __future__ import annotations
 
 import json
+import math
 import urllib.error
 import urllib.request
 from typing import Any, Protocol
@@ -87,17 +88,54 @@ class OpenAIEmbeddingsClient:
             raise RuntimeError(f"embeddings request failed (HTTP {exc.code}): {exc}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"embeddings request failed: {exc}") from exc
+        # RR25-25/26: the transport failure family, complete — a
+        # socket timeout (TimeoutError == socket.timeout alias) and
+        # a truncated body (JSONDecodeError) wrap like the rest
+        except (TimeoutError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"embeddings request failed: {exc}") from exc
 
+        # RR25-26: the response validates its shape — a non-dict
+        # body crashed AttributeError, and a None index crashed
+        # the sort; a missing embedding FABRICATED an empty vector
+        if not isinstance(raw, dict):
+            raise RuntimeError(
+                "embeddings response must be a JSON object, got "
+                f"{type(raw).__name__}")
         data = raw.get("data") or []
+        if not isinstance(data, list) or any(
+                not isinstance(d, dict) for d in data):
+            raise RuntimeError(
+                "embeddings response 'data' must be a list of "
+                "objects")
         # The server may return embeddings out of order; sort by the `index` field
         # (OpenAI spec) to preserve input alignment. llama-server preserves order,
         # but sorting is cheap insurance against a non-conformant server.
         ordered = sorted(data, key=lambda d: d.get("index", 0))
-        vectors = [list(d.get("embedding") or []) for d in ordered]
+        vectors: list[list[float]] = []
+        for d in ordered:
+            if not isinstance(d.get("index"), int) \
+                    or isinstance(d.get("index"), bool):
+                raise RuntimeError(
+                    "embeddings response item carries a bad index")
+            emb = d.get("embedding")
+            if not isinstance(emb, list) or not emb:
+                raise RuntimeError(
+                    "embeddings response item carries no embedding "
+                    "vector")
+            if any(not isinstance(x, (int, float))
+                   or isinstance(x, bool)
+                   or not math.isfinite(x) for x in emb):
+                raise RuntimeError(
+                    "embeddings response vector carries non-finite "
+                    "values")
+            vectors.append([float(x) for x in emb])
         if len(vectors) != len(inputs):
             raise RuntimeError(
                 f"embeddings count mismatch: requested {len(inputs)}, got {len(vectors)}"
             )
+        if len({len(v) for v in vectors}) > 1:
+            raise RuntimeError(
+                "embeddings response vectors disagree on dimension")
         return vectors
 
 
@@ -140,7 +178,9 @@ def probe_embeddings_support(client: EmbeddingsClient) -> bool:
         return False
     if not vectors or not vectors[0]:
         return False
-    return len(vectors[0]) > 0
+    # RR25-26: a NaN/inf vector is garbage, not support — every
+    # cosine downstream would read NaN
+    return all(math.isfinite(x) for x in vectors[0])
 
 
 # ---------------------------------------------------------------------------
@@ -149,18 +189,34 @@ def probe_embeddings_support(client: EmbeddingsClient) -> bool:
 
 import re as _re  # noqa: E402 - stdlib, kept local to avoid top-import noise
 
-# Matches common string-literal quotes (single/double/triple, incl. f/r prefixes).
-_STR_LITERAL = _re.compile(
-    r"""(?:[rbfu]{0,2})(?:"""  # prefix + open-quote alternation
-    r'''"""(?:.|\n)*?"""'''
-    r"""|'''(?:.|\n)*?'''"""
-    r"""|"(?:\\.|[^"\\])*\""""
-    r"""|'(?:\\.|[^'\\])*\'"""
-    r""")"""
-)
+# Matches common string-literal quotes (single/double/triple, incl. f/r
+# prefixes). RR25-26 ordering: the RAW-string alternative rides FIRST —
+# the prefix class already consumes the r/br, and `#+"..."#+` completes
+# Rust r#"..."# / br##"..."## so the closing # is never left exposed for
+# the line-comment rule to eat the rest of the line. The single-quote
+# alternative carries negative lookbehinds: a ' preceded by & or < is a
+# Rust LIFETIME ('a), and one preceded by a digit is a C++14 digit
+# separator (1'000'000) — neither starts a char literal (the old form
+# ate 'a>(x: &' as a "string", obliterating code between two lifetimes).
+_q3, _a3 = '"' * 3, "'" * 3
+_STR_LITERAL = _re.compile("".join([
+    "(?:[rbfu]{0,2})(?:",
+    '#+"(?:.|\\n)*?"#+',
+    "|" + _q3 + "(?:.|\\n)*?" + _q3,
+    "|" + _a3 + "(?:.|\\n)*?" + _a3,
+    '|"(?:\\\\.|[^"\\\\])*"',
+    "|(?<![&<\\d])'(?:\\\\.|[^'\\\\])*'",
+    ")",
+]))
+
+
 # Line comments for the Family-A / common languages. Python ``#`` is handled by
 # the same rule (the ``#`` to end-of-line); ``//`` covers Rust/JS/TS/Go/C++.
-_LINE_COMMENT = _re.compile(r"#[^\n]*|//[^\n]*")
+# RR25-26: BLOCK comments (/* ... */ across lines) ride too — C/C++/Rust/
+# JS/TS/Go/Java bodies kept them verbatim, so a reflowed comment shifted
+# the structural embedding while the code stood still.
+_LINE_COMMENT = _re.compile(
+    r"/\*.*?\*/|#[^\n]*|//[^\n]*", _re.DOTALL)
 
 
 def normalize_body_for_embedding(text: str) -> str:

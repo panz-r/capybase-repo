@@ -299,3 +299,124 @@ def test_rr19_18_empty_batch_is_not_a_request():
     cfg = ModelConfig(model="emb", base_url="http://127.0.0.1:1")
     client = OpenAIEmbeddingsClient(cfg, timeout=0.2)
     assert client.embed([]) == []
+
+
+def test_rr25_26_normalizer_and_response_validation():
+    """RR25-26 (probes verbatim: a C block comment rode verbatim
+    into the normalized body; a Rust raw string r#"hello # world"#
+    matched the INNER "hello " as a plain string, left the closing
+    # exposed, and the # line-comment rule then deleted the rest of
+    the line — 'let s = r<STR>' instead of 'let s = r<STR>;
+    let y = 2;'; two lifetimes on one line collapsed 'a>(x: &'
+    into <STR>; probe_embeddings_support accepted a NaN vector).
+    Block comments strip (single- and multi-line), raw strings and
+    lifetimes and digit separators ride intact, char literals and
+    Python shapes are unchanged, the transport failure family is
+    complete, and the response validates shape, finiteness, and
+    dimension uniformity."""
+    import math
+    from types import SimpleNamespace
+
+    import pytest
+
+    from capybase.memory.embeddings import (
+        OpenAIEmbeddingsClient, normalize_body_for_embedding,
+        probe_embeddings_support)
+
+    n = normalize_body_for_embedding
+    assert n("int x = 1; /* block */ return x;") == \
+        "int x = 1; return x;"
+    assert n("a();\n/* one\ntwo */\nb();") == "a(); b();"
+    assert n('let s = r#"hello # world"#; let y = 2;') == \
+        "let s = <STR>; let y = 2;"
+    assert n('let s = br##"x"##; done();') == \
+        "let s = <STR>; done();"
+    assert n("fn foo<'a>(x: &'a str) -> &'a str { x }") == \
+        "fn foo<'a>(x: &'a str) -> &'a str { x }"
+    assert n("int n = 1'000'000; return n;") == \
+        "int n = 1'000'000; return n;"
+    assert n("char c = 'x'; return c;") == \
+        "char c = <STR>; return c;"
+    assert n('def f():\n    s = "a # b"  # note\n    return s') == \
+        "def f(): s = <STR> return s"
+    assert n('doc = """a # b"""\nreturn doc') == \
+        "doc = <STR> return doc"
+
+    class NaN:
+        def embed(self, t):
+            return [[float("nan")]]
+    assert probe_embeddings_support(NaN()) is False
+
+    class Ok:
+        def embed(self, t):
+            return [[0.1, 0.2]]
+    assert probe_embeddings_support(Ok()) is True
+
+    # the response validation through the real client
+    import urllib.request
+    import json as _json
+
+    def _client():
+        c = OpenAIEmbeddingsClient.__new__(
+            OpenAIEmbeddingsClient)
+        c.config = SimpleNamespace(
+            base_url="http://x", model="m", api_key="k")
+        c.timeout = 5
+        return c
+
+    def _with_body(body, data=None):
+        cls = _client()
+        payload = body if data is None else data
+
+        class FakeResp:
+            headers = {}
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def read(self):
+                return payload if isinstance(payload, bytes) \
+                    else _json.dumps(payload).encode()
+
+        def fake_urlopen(*a, **k):
+            if isinstance(payload, Exception):
+                raise payload
+            return FakeResp()
+        return cls, fake_urlopen
+
+    good = {"data": [{"index": 0, "embedding": [0.1, 0.2]}]}
+    bad_shapes = [
+        [1, 2],                                   # non-dict body
+        {"data": "nope"},                         # non-list data
+        {"data": [{"index": 0, "embedding": [1.0]},
+                  {"index": 1, "embedding": [1.0, 2.0]}]},
+        # dimension disagreement
+        {"data": [{"index": 0, "embedding": []}]},
+        {"data": [{"index": 0}]},                 # no embedding
+        {"data": [{"index": None, "embedding": [1.0]}]},
+        {"data": [{"index": 0,
+                   "embedding": [1.0, float("nan")]}]},
+    ]
+    orig = urllib.request.urlopen
+    for payload in bad_shapes:
+        cls, fake = _with_body(None, payload)
+        urllib.request.urlopen = fake
+        try:
+            with pytest.raises(RuntimeError):
+                cls.embed("t")
+        finally:
+            urllib.request.urlopen = orig
+    cls, fake = _with_body(None, good)
+    urllib.request.urlopen = fake
+    try:
+        assert cls.embed("t") == [[0.1, 0.2]]
+    finally:
+        urllib.request.urlopen = orig
+    # the transport family: truncated JSON wraps as RuntimeError
+    cls, fake = _with_body(None, b'{"data": [trunc')
+    urllib.request.urlopen = fake
+    try:
+        with pytest.raises(RuntimeError):
+            cls.embed("t")
+    finally:
+        urllib.request.urlopen = orig
