@@ -118,18 +118,29 @@ def replay_decisions(path, *, policies: dict | None = None,
         # instances pass through).
         policy_inst = cls() if isinstance(cls, type) else cls
         try:
-            # RR24-66: the fabric's tolerant claim-key law, not
-            # tuple(k) — a string key shredded into characters and
-            # the policy saw nonsense keys for legacy journals.
+            # RR24-66: STRING keys parse through the fabric's
+            # tolerant _claim_key (tuple(k) shredded them into
+            # characters); STRUCTURED keys pass through verbatim —
+            # the policies' own key vocabulary (a hand-built
+            # 2-element key is the policy's business, not ours).
             from capybase.evidence_fabric import _claim_key
-            try:
-                claim_keys = [_claim_key(k)
-                              for k in recorded.input_claims]
-            except (ValueError, TypeError) as exc:
+            claim_keys = []
+            bad_key = None
+            for k in recorded.input_claims:
+                if isinstance(k, str):
+                    try:
+                        claim_keys.append(_claim_key(k))
+                    except (ValueError, TypeError) as exc:
+                        bad_key = f"unparseable claim key: {type(exc).__name__}: {exc}"
+                        break
+                else:
+                    claim_keys.append(tuple(k)
+                                      if isinstance(k, (list, tuple))
+                                      else k)
+            if bad_key is not None:
                 report["unresolved"].append(
                     {"policy": recorded.policy_name,
-                     "reason": f"unparseable claim key: "
-                               f"{type(exc).__name__}: {exc}"})
+                     "reason": bad_key})
                 continue
             replayed = policy_inst.decide_keys(
                 fab, claim_keys, current=current)

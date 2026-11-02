@@ -209,13 +209,7 @@ def edits_from_diffs(target_texts: dict[str, str],
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":
                 continue
-            # RR24-80: a PURE DELETION's candidate-side span is the
-            # EMPTY slot (j1+1, j1) — the house insertion-slot
-            # convention — not (j1+1, j1+1), which names the
-            # UNTOUCHED following line and drew false modified_by
-            # edges onto the entity that happens to live there.
-            span = ((j1 + 1, j1) if j1 == j2 and tag == "delete"
-                    else (j1 + 1, max(j1 + 1, j2)))
+            span = (j1 + 1, max(j1 + 1, j2))  # 1-based inclusive in C
             out.append(CandidateEdit(
                 id=f"{path}:{span[0]}-{span[1]}", file=path, span=span,
                 before="\n".join(t[i1:i2]), after="\n".join(c[j1:j2]),
@@ -557,9 +551,19 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
         # removed or rewrote that definition — the rename shape).
         lang = language_for(e.file)
         lo, hi = e.span[0] - 1, e.span[1] - 1
+        # RR24-80: a PURE DELETION's span names the SURVIVOR line
+        # (RR19-41's anchor doctrine) — the deletion point sits
+        # strictly BEFORE it, and the entity at that line was NOT
+        # modified unless the deletion landed strictly INSIDE it
+        # (es < lo <= ee); the plain overlap test marked the
+        # untouched neighbor (deleting dead() flagged bar()).
+        is_pure_deletion = (bool(getattr(e, "before", None))
+                            and not getattr(e, "after", None))
         for ent in (_entities(candidate_texts.get(e.file) or "", lang) or []):
             es, ee = ent.span
-            if es <= hi and ee >= lo:
+            hit = (es < lo <= ee) if is_pure_deletion \
+                else (es <= hi and ee >= lo)
+            if hit:
                 g.add_edge(EDGE_MODIFIED_BY, en,
                            g.add_node(NODE_SYMBOL, ent.name),
                            provenance=f"{ent.kind} {ent.name} @{ent.span}")

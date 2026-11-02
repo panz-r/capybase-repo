@@ -312,11 +312,15 @@ def test_rr24_80_deletion_spans_and_compile_unit_linkage():
     feed the walk indexes."""
     from capybase.repair_graph import build_repair_graph, edits_from_diffs
 
-    # leg 1: the pure-deletion span and the false modified_by
+    # leg 1: the survivor-anchor span stands (RR19-41's doctrine);
+    # the false attribution dies at the OVERLAP TEST (a pure
+    # deletion attributes only when it landed strictly INSIDE the
+    # entity: es < lo <= ee — the entity AT the survivor line is
+    # untouched when the deletion sat entirely before it)
     edits = edits_from_diffs(
         {"a.c": "int dead(void);\nint bar(void) { return 0; }\n"},
         {"a.c": "int bar(void) { return 0; }\n"})
-    assert [(e.file, e.span) for e in edits] == [("a.c", (1, 0))]
+    assert [(e.file, e.span) for e in edits] == [("a.c", (1, 1))]
     rg = build_repair_graph(
         candidate_texts={"a.h": "int foo(void);\n",
                          "a.c": "int bar(void) { return 0; }\n"},
@@ -336,7 +340,7 @@ def test_rr24_80_deletion_spans_and_compile_unit_linkage():
         edits=edits2)
     mod2 = [(str(e.src.key), str(e.dst.key)) for e in rg2.edges
             if getattr(e, "kind", "") == "modified_by"]
-    assert mod2 == [("a.c:3-2", "f")]
+    assert mod2 == [("a.c:3-3", "f")]
 
     # leg 2: the compile-unit map feeds the include walks
     assert rg.files_including("a.h", expand=False) == {"a.c"}
