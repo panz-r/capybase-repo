@@ -45,7 +45,16 @@ byte-identical render.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
+
+# RR23-14: the journal-scan volatility guards live in ONE place
+# (routing_dataset, the lowest fold module) — a second copy in
+# each scanner would drift.
+from capybase.routing_dataset import (
+    read_journal_text as _read_journal_text,
+    safe_mtime as _safe_mtime,
+)
 
 #: the universe vocabulary
 PRE_CASCADE = "pre_cascade"
@@ -95,16 +104,23 @@ def _scan_events(roots) -> "tuple[list, int]":
         else:
             candidates = sorted(
                 root.glob("**/journal.jsonl"),
-                key=lambda p: p.stat().st_mtime, reverse=True)
+                key=_safe_mtime, reverse=True)
         for journal in candidates:
             if not journal.is_file():
                 continue
             if journal.parent in seen_dirs:
                 continue
             seen_dirs.add(journal.parent)
-            for line in journal.read_text(
-                    encoding="utf-8",
-                    errors="replace").splitlines():
+            # RR23-14: the read itself is guarded — a journal the
+            # OS takes away or refuses between the is_file() check
+            # and now counts unreadable (the module's own doctrine,
+            # already true line-by-line), never a crash of the
+            # whole harvest.
+            _text = _read_journal_text(journal)
+            if _text is None:
+                unreadable += 1
+                continue
+            for line in _text.splitlines():
                 try:
                     ev = json.loads(line)
                     if isinstance(ev, dict):
@@ -193,7 +209,28 @@ def fold_harvest_report(roots) -> dict:
         if not isinstance(wall, (int, float)) \
                 or isinstance(wall, bool):
             continue
+        # RR23-15: NaN and ±inf walls PASS isinstance — a json
+        # NaN literal (or 1e400, which json parses straight to
+        # inf) rode into the sums unfiltered, poisoned total
+        # (bool(nan) is True, so even the ratio branch fired:
+        # nan/nan) and render_report's allow_nan=False contract
+        # crashed the whole CLI on one bad telemetry row. A
+        # negative wall is equally dishonest telemetry — both
+        # refuse the row (the fold is tolerant: skip, count
+        # nothing, never inherit the garbage).
+        if not math.isfinite(wall) or wall < 0:
+            continue
         wall = float(wall)
+        # the accumulation guard: individually-FINITE absurd walls
+        # (two ~1.8e308) can still overflow a SUM to inf — and the
+        # report carries the sums themselves, so a ratio-only
+        # sanitize would not save the render. A row whose addition
+        # would break the sums' finiteness refuses itself; after
+        # the loop all four sums are finite by induction (each
+        # bucket is a subset of total's additions), making the
+        # no-NaN render a theorem rather than a hope.
+        if not math.isfinite(total + wall):
+            continue
         total += wall
         c = row.get("contribution")
         if c in ("no_effect", "redundant"):

@@ -172,9 +172,10 @@ def _scan_events(roots) -> "tuple[list, int]":
         elif root.is_file() and root.name == "journal.jsonl":
             candidates = [root]
         else:
+            from capybase.routing_dataset import safe_mtime
             candidates = sorted(
                 root.glob("**/journal.jsonl"),
-                key=lambda p: p.stat().st_mtime, reverse=True)
+                key=safe_mtime, reverse=True)
         for journal in candidates:
             if not journal.is_file():
                 continue
@@ -182,9 +183,14 @@ def _scan_events(roots) -> "tuple[list, int]":
             if session_dir in seen_dirs:
                 continue
             seen_dirs.add(session_dir)
-            for line in journal.read_text(
-                    encoding="utf-8",
-                    errors="replace").splitlines():
+            # RR23-14: refused/vanished reads count unreadable,
+            # never crash the replay's scan.
+            from capybase.routing_dataset import read_journal_text
+            _text = read_journal_text(journal)
+            if _text is None:
+                unreadable += 1
+                continue
+            for line in _text.splitlines():
                 try:
                     ev = json.loads(line)
                     if isinstance(ev, dict):

@@ -28,6 +28,33 @@ LABEL_FIELDS = (
 )
 
 
+def safe_mtime(path: Path) -> float:
+    """RR23-14: the journal scans order candidates by recency, but
+    the filesystem is volatile between the glob and the sort — a
+    session directory deleted by a concurrent cleanup takes its
+    stat() with it. A vanished file's age is 0.0: it sorts last and
+    the is_file() check below skips it, instead of crashing the
+    whole fold on FileNotFoundError."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def read_journal_text(path: Path) -> "str | None":
+    """RR23-14: the tolerant-reader law for the journal scan — a
+    file the OS takes away or refuses between discovery and the
+    read (vanished scratch, rotated by a daemon, permissions)
+    reads as None and the caller counts it unreadable; the fold
+    NEVER crashes on filesystem volatility (its own doctrine,
+    already true line-by-line via the unreadable counter)."""
+    try:
+        return path.read_text(encoding="utf-8",
+                              errors="replace")
+    except OSError:
+        return None
+
+
 def _final_result(events: list) -> str:
     """The session's final result: escalated if any escalated
     event exists, else completed (session_completed present),
@@ -55,7 +82,7 @@ def fold_routing_dataset(roots) -> dict:
         else:
             candidates = sorted(
                 root.glob("**/journal.jsonl"),
-                key=lambda p: p.stat().st_mtime, reverse=True)
+                key=safe_mtime, reverse=True)
         for journal in candidates:
             if not journal.is_file():
                 continue
@@ -64,9 +91,11 @@ def fold_routing_dataset(roots) -> dict:
                 continue
             seen_dirs.add(session_dir)
             events = []
-            for line in journal.read_text(
-                    encoding="utf-8",
-                    errors="replace").splitlines():
+            _text = read_journal_text(journal)
+            if _text is None:
+                unreadable += 1
+                continue
+            for line in _text.splitlines():
                 try:
                     ev = json.loads(line)
                     if isinstance(ev, dict):

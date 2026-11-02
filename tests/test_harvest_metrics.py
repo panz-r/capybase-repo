@@ -216,3 +216,153 @@ def test_rr17_06_generator_roots_do_not_fold_to_empty(tmp_path):
     # and the downstream folds rode the same roots (not empty):
     # the routing dataset and labels folds see the identical rows
     assert gen_rep == list_rep
+
+
+def test_rr23_14_a_vanishing_or_refused_journal_never_crashes_the_scan(
+        tmp_path):
+    """RR23-14 (fails pre-fix): _scan_events read journals bare —
+    a file the OS refuses (permissions) or takes away between the
+    is_file() check and the read raised an unhandled OSError,
+    crashing the whole harvest; the module's own doctrine is the
+    per-line unreadable counter. The refused journal now counts
+    unreadable and the healthy ones still fold."""
+    import os
+
+    from capybase.harvest_metrics import _scan_events
+
+    _session(tmp_path / "s_ok" / "journal.jsonl", "s1", [
+        _attempt("model", "solved", 50)])
+    bad_dir = tmp_path / "s_bad"
+    bad_dir.mkdir()
+    bad = bad_dir / "journal.jsonl"
+    bad.write_text('{"seq": 1, "session_id": "s2"}\n')
+    os.chmod(bad, 0o000)
+    try:
+        events, unreadable = _scan_events([tmp_path])  # pre-fix: raises
+        assert unreadable == 1
+        assert {e["session_id"] for e in events} == {"s1"}
+    finally:
+        os.chmod(bad, 0o644)
+    # the same refusal through the FULL report path (the fold
+    # drives routing_dataset + contribution_labels, each with the
+    # same bare read pre-fix — a _scan_events-only fix would still
+    # crash here)
+    os.chmod(bad, 0o000)
+    try:
+        report = fold_harvest_report([tmp_path])  # pre-fix: raises
+        assert "waste" in render_report(report)
+    finally:
+        os.chmod(bad, 0o644)
+
+
+def test_rr23_14_the_sort_key_survives_a_vanished_candidate(
+        tmp_path, monkeypatch):
+    """RR23-14's twin site (fails pre-fix): the recency sort ran
+    `p.stat().st_mtime` on the glob's candidates — a journal
+    deleted between the glob and the sort crashed the fold BEFORE
+    any is_file() check could skip it (probe pre-fix:
+    FileNotFoundError from the sort key). safe_mtime reads a
+    vanished candidate as 0.0; the is_file() guard then skips it."""
+    from unittest.mock import patch
+
+    from capybase.routing_dataset import fold_routing_dataset
+
+    _session(tmp_path / "s_ok" / "journal.jsonl", "s1", [
+        _attempt("model", "solved", 50)])
+    vanished = tmp_path / "s_gone" / "journal.jsonl"  # never exists
+
+    def _glob(self, pattern):
+        if pattern.endswith("journal.jsonl"):
+            return iter([vanished,
+                         tmp_path / "s_ok" / "journal.jsonl"])
+        return iter([])
+
+    with patch.object(Path, "glob", _glob):
+        out = fold_routing_dataset([tmp_path])  # pre-fix: raises
+    assert out["sessions"] == 1
+    assert [r["session_id"] for r in out["rows"]] == ["s1"]
+
+
+def test_rr23_15_non_finite_walls_never_reach_the_render(tmp_path):
+    """RR23-15 (fails pre-fix): NaN and ±inf wall_ms PASS the
+    isinstance filter (json parses NaN literals and 1e400 straight
+    to float), poison every sum — bool(nan) is True, so the ratio
+    branch fired with nan/nan — and render_report's allow_nan=False
+    contract crashed the CLI on one bad telemetry row (probe
+    pre-fix: 'Out of range float values are not JSON compliant:
+    nan' from a single NaN wall). Non-finite and negative walls
+    refuse their row; the honest walls still aggregate."""
+    import math
+
+    bad = tmp_path / "s1" / "journal.jsonl"
+    bad.parent.mkdir()
+    bad.write_text(
+        '{"seq": 1, "session_id": "s1", "timestamp": "t",'
+        ' "event_type": "session_started", "payload": {}}\n'
+        '{"seq": 2, "session_id": "s1", "timestamp": "t",'
+        ' "event_type": "mechanism_attempt", "path": "f.py",'
+        ' "unit_id": "u1", "payload": {"mechanism": "model",'
+        ' "fingerprint": "fp1", "outcome": "solved",'
+        ' "residuals_before": 2, "residuals_after": 0,'
+        ' "wall_ms": NaN}}\n'
+        '{"seq": 3, "session_id": "s1", "timestamp": "t",'
+        ' "event_type": "mechanism_attempt", "path": "f.py",'
+        ' "unit_id": "u1", "payload": {"mechanism": "gate",'
+        ' "fingerprint": "fp2", "outcome": "solved",'
+        ' "residuals_before": 2, "residuals_after": 0,'
+        ' "wall_ms": 100}}\n'
+        '{"seq": 4, "session_id": "s1", "timestamp": "t",'
+        ' "event_type": "mechanism_attempt", "path": "f.py",'
+        ' "unit_id": "u1", "payload": {"mechanism": "probe",'
+        ' "fingerprint": "fp3", "outcome": "solved",'
+        ' "residuals_before": 2, "residuals_after": 0,'
+        ' "wall_ms": 1e400}}\n'
+        '{"seq": 5, "session_id": "s1", "timestamp": "t",'
+        ' "event_type": "mechanism_attempt", "path": "f.py",'
+        ' "unit_id": "u1", "payload": {"mechanism": "odd",'
+        ' "fingerprint": "fp4", "outcome": "solved",'
+        ' "residuals_before": 2, "residuals_after": 0,'
+        ' "wall_ms": -5}}\n'
+        '{"seq": 6, "session_id": "s1", "timestamp": "t",'
+        ' "event_type": "session_completed",'
+        ' "payload": {"head_after": "abc"}}\n')
+    report = fold_harvest_report([tmp_path])
+    w = report["waste"]
+    # only the honest wall aggregates (NaN, inf, negative refused)
+    assert w["total_mechanism_cost_wall_ms"] == 100.0  # pre-fix: nan
+    assert math.isfinite(w["waste_ratio"])            # pre-fix: nan
+    out = render_report(report)                   # pre-fix: raises
+    assert "NaN" not in out                    # json's literal spelling
+
+
+def test_rr23_15_absurd_finite_walls_cannot_overflow_the_sums(
+        tmp_path):
+    """RR23-15's accumulation leg: the row filter admits any
+    FINITE wall, but two ~1.8e308 rows overflow the SUM to inf —
+    and the report carries the sums themselves (not just the
+    ratio), so the render's no-NaN law needs the guard at the
+    accumulator (probe pre-shape: total inf, waste_ratio nan).
+    A row whose addition would break the sums' finiteness refuses
+    itself; the finite part stands."""
+    huge = 1.7e308
+    bad = tmp_path / "s1" / "journal.jsonl"
+    bad.parent.mkdir()
+    rows = ['{"seq": 1, "session_id": "s1", "timestamp": "t",'
+            ' "event_type": "session_started", "payload": {}}']
+    for i, wall in enumerate((huge, huge), start=2):
+        rows.append(
+            '{"seq": %d, "session_id": "s1", "timestamp": "t",'
+            ' "event_type": "mechanism_attempt", "path": "f.py",'
+            ' "unit_id": "u1", "payload": {"mechanism": "m%d",'
+            ' "fingerprint": "fp%d", "outcome": "solved",'
+            ' "residuals_before": 2, "residuals_after": 0,'
+            ' "wall_ms": %r}}' % (i, i - 1, i - 1, wall))
+    rows.append('{"seq": 4, "session_id": "s1", "timestamp": "t",'
+                ' "event_type": "session_completed",'
+                ' "payload": {"head_after": "abc"}}')
+    bad.write_text("\n".join(rows) + "\n")
+    report = fold_harvest_report([tmp_path])
+    w = report["waste"]
+    assert w["total_mechanism_cost_wall_ms"] == huge  # second refused
+    out = render_report(report)               # the verifier
+    assert "Infinity" not in out and "NaN" not in out

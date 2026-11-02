@@ -161,9 +161,10 @@ def fold_contributions(roots) -> dict:
         if (root / "journal.jsonl").is_file():
             candidates = [root / "journal.jsonl"]
         else:
+            from capybase.routing_dataset import safe_mtime
             candidates = sorted(
                 root.glob("**/journal.jsonl"),
-                key=lambda p: p.stat().st_mtime, reverse=True)
+                key=safe_mtime, reverse=True)
         for journal in candidates:
             if not journal.is_file():
                 continue
@@ -173,9 +174,15 @@ def fold_contributions(roots) -> dict:
             attempts, acceptances = [], []
             counterfactuals = []
             kinds = set()
-            for line in journal.read_text(
-                    encoding="utf-8",
-                    errors="replace").splitlines():
+            # RR23-14: refused/vanished reads count unreadable
+            # (the tolerant-reader doctrine this fold names), never
+            # crash the label pass.
+            from capybase.routing_dataset import read_journal_text
+            _text = read_journal_text(journal)
+            if _text is None:
+                unreadable += 1
+                continue
+            for line in _text.splitlines():
                 try:
                     ev = json.loads(line)
                 except json.JSONDecodeError:
