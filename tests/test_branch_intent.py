@@ -398,3 +398,69 @@ def test_rr20_51_space_paths_split_at_the_true_separator():
     mixed = 'diff --git a/z.py "b/z.py"\n@@ -1 +1 @@\n-x\n+y\n'
     out5 = list(_split_patch_by_file(mixed.encode(), c5))
     assert [p for p, _ in out5] == ["z.py"]
+
+
+def test_rr23_21_export_and_scoped_pub_definitions_are_symbols():
+    """RR23-21 (fails pre-fix): the definition regexes' prefix group
+    carried only `pub`/`async` — TypeScript/JS `export` and
+    `export default` (nearly every public symbol in a modern TS
+    codebase) and Rust's SCOPED visibility `pub(crate)`/`pub(super)`/
+    `pub(in ...)` (the idiomatic library-internal form) all MISSED,
+    so `export function calculateTax` and `pub(crate) fn
+    verify_checksum` read as unstructured line edits: no `added`,
+    no `symbols_changed`, and the branch intent under-reported the
+    architecture the branch actually introduced. CALIBRATION: the
+    blueprint still missed its own first PoC — `function` was not
+    in the keyword family (`func` cannot match `function`: no \\s+
+    follows the `func` inside it), so `function` joins the set
+    alongside interface/type."""
+    from capybase.branch_intent import (
+        _ADD_DEF_RE, _DEF_RE, _HUNK_CTX_RE, _REM_DEF_RE,
+    )
+    adds = {
+        "+export function calculateTax(rate: number) {":
+            "calculateTax",
+        "+export default class Router {": "Router",
+        "+export async function f() {": "f",
+        "+pub(crate) fn verify_checksum(buf: &[u8]) -> bool {":
+            "verify_checksum",
+        "+pub(in crate::sub) async fn deep() {": "deep",
+        "+pub(super) struct Wrapper {": "Wrapper",
+        "+export const MAX = 3;": "MAX",
+        "+interface Session {": "Session",
+        "+type ResultT = int;": "ResultT",
+    }
+    for line, name in adds.items():
+        m = _ADD_DEF_RE.search(line)
+        assert m and m.group(1) == name, line   # pre-fix: all None
+    # the removed mirror and the summary-level regex follow suit
+    assert _REM_DEF_RE.search(
+        "-export function calculateTax() {").group(1) == "calculateTax"
+    assert _DEF_RE.search(
+        "pub(crate) fn helper() {").group(1) == "helper"
+    # hunk-header context: git stamps the enclosing def head with
+    # the same qualifiers (RR18-21's channel, now qualifier-aware)
+    assert _HUNK_CTX_RE.search(
+        "@@ -1,2 +3,4 @@ pub(crate) fn inner()").group(1) == "inner"
+    assert _HUNK_CTX_RE.search(
+        "@@ -1,2 +3,4 @@ export function calcTax()").group(1) \
+        == "calcTax"
+    # prose/continuation lines never match (no false positives)
+    for line in ("+    exported = True", "+publisher = 3",
+                 "+funcy town", "+exporting stuff"):
+        assert _ADD_DEF_RE.search(line) is None, line
+    # the full flow: a TS-flavored patch lands its symbols in the
+    # intent (added + symbols_changed), not as unstructured edits
+    c1 = _commit("c1", "ts feature", ["events.ts"], 1)
+    ts_patch = (
+        "diff --git a/events.ts b/events.ts\n"
+        "--- a/events.ts\n+++ b/events.ts\n@@ -1,1 +1,1 @@\n"
+        "+export function calculateTax(rate: number) {\n"
+        "+    return rate * 2;\n"
+        "+}\n"
+        "+pub(crate) fn not_rust_just_lines() {\n").encode()
+    intent = build_branch_intent(_plan([c1]), {"c1": ts_patch})
+    f = intent.files[0]
+    assert "calculateTax" in f.added             # pre-fix: absent
+    assert "calculateTax" in f.symbols_changed    # pre-fix: absent
+    assert "not_rust_just_lines" in f.added

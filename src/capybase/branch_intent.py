@@ -39,23 +39,36 @@ _MAX_SYMBOLS_PER_FILE = 5
 _MAX_NOTES_PER_FILE = 3
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
+#: RR23-21: the visibility/qualifier prefixes, shared by every
+#: definition regex below — Rust's SCOPED pub (pub(crate),
+#: pub(super), pub(in crate::x)) carries its parens; TypeScript/
+#: JavaScript's export and export default qualify nearly every
+#: public symbol. One group, four consumers (a copy per regex
+#: would drift).
+_PREFIX = r"(?:(?:pub(?:\s*\([^)]*\))?|async|export(?:\s+default)?)\s+)*"
+#: RR23-21: the keyword family — `function` (TS/JS: the blueprint's
+#: own first PoC line `export function f()` still missed without
+#: it — `func` cannot match `function`, no \s+ follows the `func`
+#: inside it) and the interface/type definition forms join the
+#: RR16-04 set.
+_KEYWORDS = r"fn|function|func|def|struct|enum|trait|class|const|static|interface|type"
 # Definitions introduced/removed by a patch (def/fn/struct/class/etc.).
 _DEF_RE = re.compile(
-    r"^\s*(?:pub\s+|async\s+)*(?:fn|def|struct|enum|trait|class|const|static)\s+"
+    r"^\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+"
     r"(" + _IDENT + r")"
 )
 # Added/removed definition lines.
 # RR16-04: Go func + const/static join the family (the summary-level
 # regex above already carried const|static — the ADD/REM pair lagged).
-_ADD_DEF_RE = re.compile(r"^\+\s*(?:pub\s+|async\s+)*(?:fn|func|def|struct|enum|trait|class|const|static)\s+(" + _IDENT + r")")
-_REM_DEF_RE = re.compile(r"^-\s*(?:pub\s+|async\s+)*(?:fn|func|def|struct|enum|trait|class|const|static)\s+(" + _IDENT + r")")
+_ADD_DEF_RE = re.compile(r"^\+\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+(" + _IDENT + r")")
+_REM_DEF_RE = re.compile(r"^-\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+(" + _IDENT + r")")
 #: RR18-21: git stamps each hunk header with the ENCLOSING
 #: definition's head (the @@ tail context) — a body-only edit
 #: (no def-line change) still names its function here, so the
 #: file never vanishes from the intent over pure bug-fix branches.
 _HUNK_CTX_RE = re.compile(
-    r"^@@.*?@@\s*(?:pub\s+|async\s+)*"
-    r"(?:def|fn|func|class|struct|enum|trait)\s+(" + _IDENT + r")")
+    r"^@@.*?@@\s*" + _PREFIX +
+    r"(?:" + _KEYWORDS + r")\s+(" + _IDENT + r")")
 
 
 @dataclass(frozen=True)
