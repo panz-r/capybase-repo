@@ -553,3 +553,34 @@ def test_rr16_01_histogram_diff_is_maximal():
         assert all(got[k][0] < got[k + 1][0] and got[k][1] < got[k + 1][1]
                    for k in range(len(got) - 1))
         assert len(got) == dp_lcs(a, b), (a, b, got)
+
+
+def test_rr26_31_nonfinite_vectors_score_zero_and_absent_names_do_not_crash():
+    """RR26-31 (fails pre-fix on both legs): (A) a non-finite vector
+    component poisoned dot and the norms to NaN — IEEE-754 comparisons
+    against NaN are all False, so min(1.0, nan) == 1.0 and the clamp
+    CERTIFIED corrupt vectors as a PERFECT 1.0 match (probe pre-fix:
+    [nan, 1.0] vs [1.0, 1.0] scored 1.0), prioritizing corrupt
+    candidates in critic scoring. Non-finite input (or a non-numeric
+    slot) now reads as no signal: 0.0. (B) char_ratio(None, ...) hit
+    the C extension's type check and crashed the character-verification
+    pass; an absent name follows the metric's own conventions — both
+    absent → 1.0 (the both-empty law), one absent → 0.0 (disjoint)."""
+    from capybase.diff import char_ratio, cosine_similarity
+
+    # Leg A: corrupt vectors score 0.0 (pre-fix: 1.0 — the false
+    # perfect match), finite math unchanged
+    nan = float("nan")
+    assert cosine_similarity([nan, 1.0], [1.0, 1.0]) == 0.0
+    assert cosine_similarity([1.0, 1.0], [nan, 1.0]) == 0.0
+    assert cosine_similarity([float("inf"), 1.0], [1.0, 1.0]) == 0.0
+    assert cosine_similarity([1.0, "x"], [1.0, 1.0]) == 0.0
+    assert cosine_similarity([1.0, 0.0], [1.0, 0.0]) == 1.0
+    assert cosine_similarity([1.0, 0.0], [0.0, 1.0]) == 0.0
+
+    # Leg B: absent names follow the both-empty / disjoint conventions
+    # (pre-fix: TypeError 'argument 1 must be str, not None')
+    assert char_ratio(None, None) == 1.0
+    assert char_ratio(None, "test") == 0.0
+    assert char_ratio("test", None) == 0.0
+    assert char_ratio("abc", "abc") == 1.0

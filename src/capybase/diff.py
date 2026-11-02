@@ -76,6 +76,11 @@ def char_ratio(a: str, b: str) -> float:
     Returns 1.0 for identical, 0.0 for disjoint (no shared characters), in
     ``[0, 1]``. Both-empty → 1.0; one-empty → 0.0.
     """
+    # RR26-31: an absent name (an optional identifier that resolved
+    # to None) is not a crash — both absent reads as identical (the
+    # both-empty convention), one absent as disjoint
+    if a is None or b is None:
+        return 1.0 if (a is None and b is None) else 0.0
     if _HAS_C:
         return _c.char_ratio(a, b)
     return _char_ratio_py(a, b)
@@ -93,6 +98,18 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     """
     if not a or not b or len(a) != len(b):
         return 0.0
+    # RR26-31: a non-finite component (an encoder timeout, a division
+    # by zero upstream) poisons dot and the norms to NaN — and IEEE-754
+    # comparisons against NaN are all False, so min(1.0, nan) == 1.0
+    # and the clamp CERTIFIED corrupt vectors as a PERFECT match (the
+    # critic scorer then prioritized the corrupt candidate over valid
+    # deterministic solutions). Non-finite input reads as no signal.
+    for v in a:
+        if not isinstance(v, (int, float)) or not math.isfinite(v):
+            return 0.0
+    for v in b:
+        if not isinstance(v, (int, float)) or not math.isfinite(v):
+            return 0.0
     dot = 0.0
     na = 0.0
     nb = 0.0
@@ -107,6 +124,8 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
     # 1.0000000000000007), and downstream math.acos raises domain
     # errors on the overshoot.
     val = dot / (math.sqrt(na) * math.sqrt(nb))
+    if not math.isfinite(val):
+        return 0.0
     return max(-1.0, min(1.0, val))
 
 
