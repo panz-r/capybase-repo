@@ -323,3 +323,57 @@ def test_rr19_32_old_site_sequence_indexing_is_the_produced_shape():
     assert len(adapt) == 1
     assert adapt[0].repo_path == "src/net/socket.rs"
     assert adapt[0].line == 18
+
+
+def test_rr24_20_surviving_dependencies_remap():
+    """RR24-20 (fails pre-fix): revise_strategy sliced the survivors
+    with ORIGINAL indices — dropping a predecessor left a survivor's
+    depends_on pointing at ITS OWN new index (probe pre-fix: the
+    c.rs op carried depends_on=[1] where 1 was itself) or out of
+    bounds: circular deadlocks and phantom '(after #N)' renders for
+    planners. The survivors' depends_on are remapped through the
+    old->new index map; the iterative dependency-closure drop (an op
+    whose dependency was dropped drops too) rides unchanged."""
+    from capybase.repair_strategy import (PlannedEdit,
+                                          RepairStrategy,
+                                          revise_strategy)
+
+    class Rev:
+        successor_reentry = [{"subject": "s1",
+                              "refuted_object": "OldSym",
+                              "negative_feedback": "nf"}]
+        missing_facts = []
+
+    ops = [
+        PlannedEdit(op="update_declaration_definition",
+                    repo_path="a.rs", rationale="OldSym"),
+        PlannedEdit(op="adapt_callsite", repo_path="b.rs",
+                    rationale="GoodSym", depends_on=[]),
+        PlannedEdit(op="adapt_callsite", repo_path="c.rs",
+                    rationale="GoodSym", depends_on=[1]),
+    ]
+    strat = RepairStrategy(
+        objective="obj", kind="COORDINATED_LOCAL_REPAIR",
+        proposed_adaptation="prop", operations=ops,
+        supporting_evidence=[], unresolveds=[], editable_scope=[])
+    r = revise_strategy(strat, Rev())
+    assert len(r.operations) == 2
+    assert r.operations[0].repo_path == "b.rs"
+    assert r.operations[1].repo_path == "c.rs"
+    assert r.operations[1].depends_on == [0]   # pre-fix: [1] (self)
+    # the closure law unchanged: an op depending on a DROPPED op
+    # still drops (iteratively)
+    ops2 = [
+        PlannedEdit(op="a", repo_path="p1", rationale="Keep"),
+        PlannedEdit(op="b", repo_path="p2", rationale="OldSym",
+                    depends_on=[0]),
+        PlannedEdit(op="c", repo_path="p3", rationale="Keep",
+                    depends_on=[1]),
+    ]
+    r2 = revise_strategy(RepairStrategy(
+        objective="o", kind="COORDINATED_LOCAL_REPAIR",
+        proposed_adaptation="p", operations=ops2,
+        supporting_evidence=[], unresolveds=[], editable_scope=[]),
+        Rev())
+    assert [(o.repo_path, o.depends_on) for o in r2.operations] == \
+        [("p1", [])]

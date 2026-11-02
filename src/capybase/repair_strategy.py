@@ -19,7 +19,7 @@ no invented symbols, no invented sites).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from capybase.hypothesis import (
     DETERMINISTIC,
@@ -370,7 +370,20 @@ def revise_strategy(strategy: RepairStrategy,
             if any(d not in kept for d in op.depends_on):
                 kept.remove(i)
                 changed = True
-    surviving_ops = [strategy.operations[i] for i in sorted(kept)]
+    # RR24-20: the survivors' depends_on indices are REMAPPED — the
+    # old slice kept ORIGINAL indices, so a dropped predecessor
+    # turned a survivor's dependency onto ITSELF (op at new index 1
+    # still carrying depends_on=[1]) or out of bounds: circular
+    # deadlocks and phantom (after #N) renders for the planner.
+    sorted_kept = sorted(kept)
+    index_map = {old_i: new_i
+                 for new_i, old_i in enumerate(sorted_kept)}
+    surviving_ops = [
+        replace(strategy.operations[old_i],
+                depends_on=[index_map[d] for d
+                            in strategy.operations[old_i].depends_on
+                            if d in index_map])
+        for old_i in sorted_kept]
     if not surviving_ops and refuted_objects:
         kind = STRATEGY_UNKNOWN
         objective = _objective_for(STRATEGY_UNKNOWN, [])
