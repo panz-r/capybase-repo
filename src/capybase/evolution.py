@@ -47,14 +47,24 @@ _OWNER_RES = (
     re.compile(r"no member named ['\u2018](?P<member>[^'\u2018]+)['\u2019] "
                r"in ['\u2018](?:(?:class|struct)\s+)?"
                r"(?P<owner>[^'\u2019]+)['\u2019]"),
-    # python: 'X' object has no attribute 'y' (or type/class object)
-    re.compile(r"'(?P<owner>[A-Za-z_]\w*)' "
+    # python: 'X' object has no attribute 'y' (or type/class object).
+    # RR27-09: dotted module-qualified owners ('capybase.config.Config'
+    # object has no attribute) — the bare \w* stopped at the first dot
+    # and every modular-Python diagnostic starved member mining.
+    re.compile(r"'(?P<owner>[A-Za-z_][\w.]*)' "
                r"(?:object|type object|class) has no attribute "),
-    re.compile(r"type object '(?P<owner>[A-Za-z_]\w*)' has no attribute"),
-    # rustc: no method named `x` found for struct `Y`
+    re.compile(r"type object '(?P<owner>[A-Za-z_][\w.]*)' "
+               r"has no attribute"),
+    # rustc: no method named `x` found for struct `Y`.
+    # RR27-09: 'found for reference `&mut T`' is a common receiver
+    # shape (the reference-deref method probe) — the kind allowlist
+    # dropped every one, and the reference form carries an &/&mut
+    # prefix the owner group must see past (the blueprint's kind-list
+    # addition alone still missed it — probed live).
     re.compile(r"no (?:method|field|associated (?:function|item|const)) "
                r"named [`'\"]?[A-Za-z_]\w*[`'\"]? found for "
-               r"(?:struct|enum|trait|type) [`'\"]?"
+               r"(?:struct|enum|trait|type|reference) [`'\"]?"
+               r"(?:&(?:\s*mut\s+|\s*))?"
                r"(?P<owner>[A-Za-z_][\w:]*)"),
 )
 
@@ -158,7 +168,13 @@ def mine_evolution_relations(graph, diagnostics, *, candidate_texts,
             # is NARRATIVE, so the cap truncates WITH an honest
             # marker (the house display law) — unlike applicability
             # below, whose cap DECLINES (it scopes the rewrite).
-            nrx = re.compile(rf"\b{re.escape(new)}\b")
+            # RR27-09: LOOKAROUND boundaries, not \b — a trailing \b
+            # after a punctuation-tailed symbol (operator->, operator[])
+            # demands a word char where the grammar has none, and the
+            # match never fires; for plain word names the lookarounds
+            # are exactly \b's discipline.
+            nrx = re.compile(
+                rf"(?<!\w){re.escape(new)}(?!\w)")
             def_files = set(c_sites)
             migrated = 0
             for path in sorted(candidate_texts):
@@ -182,14 +198,20 @@ def mine_evolution_relations(graph, diagnostics, *, candidate_texts,
                     continue
                 break
             # applicability: the stale uses this relation scopes
-            orx = re.compile(rf"\b{re.escape(old)}\b")
+            orx = re.compile(
+                rf"(?<!\w){re.escape(old)}(?!\w)")
             stale: list[tuple[str, int]] = []
             for path in sorted(candidate_texts):
                 for i, ln in enumerate(
                         candidate_texts[path].splitlines(), 1):
                     if orx.search(ln):
                         stale.append((path, i))
-            if len(stale) > MAX_APPLICABILITY_USES:
+            # RR27-09: EMPTY applicability declines too — the stale
+            # list scopes the rewrite, and a symbol with zero stale
+            # uses scopes nothing: the relation would ride every
+            # downstream list as a no-op (the same law as the cap
+            # below — applicability scopes, it does not decorate)
+            if not stale or len(stale) > MAX_APPLICABILITY_USES:
                 continue      # a cap declines, never truncates
             relations.append(EvolutionRelation(
                 old=old, new=new, kind=MEMBER_REPLACEMENT,

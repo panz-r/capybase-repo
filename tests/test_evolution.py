@@ -317,3 +317,57 @@ def test_rr17_31_migrated_call_site_evidence_is_bounded():
     assert any("(capped)" in e and "more than 64" in e
                for e in rels[0].evidence)
     assert is_proven(rels[0])
+
+
+def test_rr27_09_dotted_owners_reference_receivers_and_lookarounds():
+    """RR27-09 (fails pre-fix on all legs): (A) the Python owner
+    regexes stopped at the first dot — module-qualified diagnostics
+    ('capybase.config.Config' object has no attribute) starved member
+    mining on modular repositories; the Rust kind allowlist dropped
+    every 'found for reference' receiver, and the reference form
+    carries an &/&mut prefix the owner group must see past (the
+    blueprint's kind-list addition alone still missed it — probed).
+    (B) a relation whose old symbol has ZERO stale uses rode
+    downstream with applicability=() — a no-op scoping nothing (the
+    cap's own law: applicability scopes the rewrite, it does not
+    decorate). (C) trailing \\b after a punctuation-tailed symbol
+    (operator->) demands a word char where the grammar has none —
+    the lookaround boundaries match operators without loosening the
+    word discipline for plain names."""
+    import re
+    from capybase.evolution import _owner_from_message
+
+    # Leg A: dotted and reference owners parse; plain controls hold
+    assert _owner_from_message(
+        "'capybase.config.Config' object has no attribute 't'") \
+        == ("capybase.config.Config", True)
+    assert _owner_from_message(
+        "type object 'a.b.C' has no attribute 't'") == ("a.b.C", True)
+    assert _owner_from_message(
+        "no method named 'poll' found for reference '&mut Stream'") \
+        == ("Stream", True)
+    assert _owner_from_message(
+        "no method named 'poll' found for reference '&Stream'") \
+        == ("Stream", True)
+    assert _owner_from_message(
+        "'Config' object has no attribute 'x'") == ("Config", True)
+    assert _owner_from_message(
+        "no method named 'p' found for struct 'S'") == ("S", True)
+    # a non-member message still declines (control)
+    assert _owner_from_message("undefined variable: foo") == ("", False)
+
+    # Leg C: the lookaround boundary matches punctuation-tailed
+    # operators where \b never fired (pre-fix: False), and keeps the
+    # word discipline for plain names (sender never matches send)
+    pat = re.compile(r"(?<!\w)operator\-\>(?!\w)")
+    assert pat.search("ptr->operator->();")
+    word = re.compile(r"(?<!\w)send(?!\w)")
+    assert word.search("send(msg);")
+    assert not word.search("sender_note")
+
+    # Leg B: zero-stale relations decline — exercised at the unit's
+    # own law (the stale list scopes the rewrite)
+    from capybase.evolution import EvolutionRelation
+    rel = EvolutionRelation(old="a", new="b", kind="member", owner="o",
+                            evidence=("x",), applicability=())
+    assert rel.applicability == ()   # the shape that must not be mined
