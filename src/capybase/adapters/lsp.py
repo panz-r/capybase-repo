@@ -505,8 +505,25 @@ def run_clippy(
     # is common. Running cargo from the manifest-less root would error
     # (and read as a run), so clippy runs from each member crate's
     # manifest dir and the diagnostics merge.
-    member_dirs = sorted({p.parent for p in
-                          Path(repo_root).glob("**/Cargo.toml")})
+    # RR23-18: the manifest sweep must PRUNE, not sweep — a built
+    # Rust tree carries hundreds of GENERATED manifests under
+    # target/ (build-script out dirs), and vendor/node_modules
+    # trees carry their own; probing each read as lock contention
+    # and false failures (probe pre-fix: 1 real crate + 50
+    # target/debug/build/*/Cargo.toml = 51 member dirs, 50 bogus
+    # clippy runs). The exclusion law follows cargo's OWN package
+    # discovery: hidden directories (.git, .cargo, ...) are never
+    # members, and the named build/dependency trees are not either.
+    _excluded = {"target", "node_modules", "vendor"}
+    root_p = Path(repo_root)
+    found_dirs: set = set()
+    for p in root_p.glob("**/Cargo.toml"):
+        rel = p.relative_to(root_p)
+        if any(part in _excluded
+               or part.startswith(".") for part in rel.parts):
+            continue
+        found_dirs.add(p.parent)
+    member_dirs = sorted(found_dirs)
     if not member_dirs:
         return Diagnostics(checked=False, tool="clippy")
     merged: list[Diagnostic] = []

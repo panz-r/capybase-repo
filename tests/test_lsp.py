@@ -476,3 +476,56 @@ def test_rr19_54_workspace_clippy_and_nested_module_writes(tmp_path, monkeypatch
                      repo_root=str(repo))
     assert not target.exists()  # the created module cleaned up
     assert d.checked is True or d.checked is False  # ran, not crashed
+
+
+def test_rr23_18_the_manifest_sweep_prunes_built_trees(
+        tmp_path, monkeypatch):
+    """RR23-18 (fails pre-fix): run_clippy's workspace member sweep
+    globbed '**/Cargo.toml' UNPRUNED — a built Rust tree carries
+    hundreds of GENERATED manifests under target/ (build-script out
+    dirs), plus vendor/node_modules dependency trees, and each was
+    probed with its own clippy run: lock contention and false
+    failures (probe pre-fix: 1 real crate + 50 target/ artifacts =
+    51 member dirs). The exclusion law follows cargo's OWN package
+    discovery — hidden directories and the named build/dependency
+    trees are never members; real nested crates still are."""
+    import subprocess as _sp
+    from capybase.adapters import lsp
+
+    calls: list[str] = []
+
+    def fake_run(argv, **kw):
+        calls.append(kw.get("cwd"))
+
+        class _P:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+        return _P()
+
+    monkeypatch.setattr(_sp, "run", fake_run)
+    monkeypatch.setattr(lsp, "_resolve", lambda p: "/usr/bin/cargo")
+    root = tmp_path / "ws"
+    # one real crate at the top, one nested under a normal directory
+    (root / "crate_a").mkdir(parents=True)
+    (root / "crate_a" / "Cargo.toml").write_text("[package]\n")
+    (root / "libs" / "real_sub").mkdir(parents=True)
+    (root / "libs" / "real_sub" / "Cargo.toml").write_text(
+        "[package]\n")
+    # the artifact trees that must NEVER be probed
+    for i in range(50):
+        d = root / "target" / "debug" / "build" / f"dep_{i}"
+        d.mkdir(parents=True)
+        (d / "Cargo.toml").write_text("[package]\n")
+    for sub in ("vendor/dep", "node_modules/x", ".git/sub",
+                ".cargo/registry"):
+        d = root / sub
+        d.mkdir(parents=True)
+        (d / "Cargo.toml").write_text("[package]\n")
+    out = lsp.run_clippy(str(root))
+    assert out.checked, out
+    assert sorted(calls) == [str(root / "crate_a"),
+                             str(root / "libs" / "real_sub")], calls
+    # pre-fix: 54+ clippy invocations (the two real crates plus
+    # every artifact tree above)
+    assert len(calls) == 2
