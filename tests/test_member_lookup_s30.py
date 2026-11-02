@@ -996,3 +996,62 @@ def test_rr21_59_binary_crate_and_deep_modern_layout():
             "empty-crate/src/config.rs", "X") is None
     finally:
         shutil.rmtree(base, ignore_errors=True)
+
+
+def test_rr24_43_same_named_sibling_files_are_not_the_conflict_file(tmp_path):
+    """RR24-43 (fails pre-fix): the conflict-file exclusion matched
+    by SUFFIX (f.endswith("/" + conflict_path)) — a conflict in
+    src/main.rs discarded every sibling crate's same-named file
+    (crates/core/src/main.rs, vendor/lib/src/main.rs), `others`
+    went empty, and the symbol's definition elsewhere in the repo
+    was unfindable. EXACT match after normalization (the module's
+    own S30-123 doctrine: a shared suffix can be a DIFFERENT
+    file)."""
+    repo = _repo(tmp_path)
+    (repo / "src").mkdir()
+    (repo / "src" / "main.rs").write_text("fn Token() {\n}\n")
+    core = repo / "vendor" / "lib" / "src"
+    core.mkdir(parents=True)
+    (core / "main.rs").write_text(
+        "pub struct Token {\n    pub v: u32,\n}\n")
+    sha = _commit(repo)
+    loc = locate_member(repo, sha, "Token",
+                        conflict_path="src/main.rs")
+    # the conflict file's OWN hit is excluded (counted as premise)
+    assert loc.conflict_file_hits == 1
+    # the sibling crate's same-named file SURVIVES and carries the
+    # definition
+    paths = [d.path for d in loc.definitions]
+    assert "vendor/lib/src/main.rs" in paths
+    assert "src/main.rs" not in paths
+
+
+def test_rr24_44_injected_imports_speak_the_files_line_convention():
+    """RR24-44 (fails pre-fix): apply_include_rows and
+    apply_use_line built their inserted lines without the CR a
+    CRLF file carries on every pre-existing line — one injected
+    row shipped mixed endings (safecrlf/verification gates).
+    Both insertion paths (after the import block, and after the
+    meta region when no uses exist) take the file's convention."""
+    from capybase.member_lookup import apply_include_rows, apply_use_line
+
+    # CRLF victims: every line CRLF after the insert
+    c = apply_include_rows(
+        "#include <stdio.h>\r\nint main() { return 0; }\r\n",
+        ["foo.h"])
+    assert c == ("#include <stdio.h>\r\n#include \"foo.h\"\r\n"
+                 "int main() { return 0; }\r\n")
+    r = apply_use_line("use std::fmt;\r\nfn main() {}\r\n",
+                       "use crate::bar;")
+    assert r == "use std::fmt;\r\nuse crate::bar;\r\nfn main() {}\r\n"
+    meta = apply_use_line("// header\r\nfn main() {}\r\n",
+                          "use crate::bar;")
+    assert meta == "// header\r\nuse crate::bar;\r\nfn main() {}\r\n"
+
+    # LF controls: byte-identical to today's renders
+    assert apply_include_rows(
+        "#include <stdio.h>\nint main() {}\n", ["foo.h"]) == \
+        "#include <stdio.h>\n#include \"foo.h\"\nint main() {}\n"
+    assert apply_use_line(
+        "use std::fmt;\nfn main() {}\n", "use crate::bar;") == \
+        "use std::fmt;\nuse crate::bar;\nfn main() {}\n"

@@ -262,11 +262,19 @@ def locate_member(repo, sha: str, symbol: str,
         entry = p.decode("utf-8", "surrogateescape")
         files.append(entry.split(":", 1)[1]
                      if ":" in entry else entry)
-    # the conflict file's own hits: the premise, excluded
+    # the conflict file's own hits: the premise, excluded.
+    # RR24-43: EXACT match after normalization — the old
+    # endswith("/" + conflict_path) suffix leg discarded every
+    # sibling crate's same-named file (crates/core/src/main.rs,
+    # vendor/ext/src/main.rs under a src/main.rs conflict), leaving
+    # `others` empty and the symbol unresolvable repo-wide; the
+    # suffix can be a DIFFERENT file (the module's own S30-123
+    # doctrine, spelled for includes, holds for sources too).
+    norm_conflict = _norm_include_path(
+        conflict_path.replace("\\", "/")) if conflict_path else ""
     others = []
     for f in files:
-        if conflict_path and (f == conflict_path
-                              or f.endswith("/" + conflict_path)):
+        if norm_conflict and _norm_include_path(f) == norm_conflict:
             loc.conflict_file_hits += 1
         else:
             others.append(f)
@@ -535,12 +543,16 @@ def apply_include_rows(whole: str, headers: list) -> "str | None":
             missing.append(h)
     if not missing:
         return None
+    # RR24-44: the inserted row speaks the FILE's convention — a
+    # bare-LF row in a CRLF file ships mixed endings.
+    crlf = "\r\n" in whole
     lines = whole.split("\n")
     last_inc = -1
     for i, ln in enumerate(lines):
         if ln.lstrip().startswith("#include"):
             last_inc = i
-    inserts = [f'#include "{h}"' for h in missing]
+    inserts = [f'#include "{h}"' + ("\r" if crlf else "")
+               for h in missing]
     if last_inc < 0:
         # RR13-09: never line 0 — delegate to families' anchor (the
         # #ifndef guard region is a C header's include territory).
@@ -742,6 +754,10 @@ def apply_use_line(whole: str, use_line: str) -> "str | None":
     never re-added). None when nothing to insert."""
     if not use_line or use_line in whole:
         return None
+    # RR24-44: the inserted use speaks the FILE's convention (both
+    # insertion paths — after the block, or after the meta region).
+    crlf = "\r\n" in whole
+    use_entry = use_line + ("\r" if crlf else "")
     lines = whole.split("\n")
     # RR17-40: braces inside strings/comments never nest — mask the
     # WHOLE text once (length-preserving, raw-string-aware) and both
@@ -773,7 +789,7 @@ def apply_use_line(whole: str, use_line: str) -> "str | None":
             last_use = i   # RR12-55: never inside mod tests scope
             in_use_block = False
     if last_use >= 0:
-        out = lines[:last_use + 1] + [use_line] + lines[last_use + 1:]
+        out = lines[:last_use + 1] + [use_entry] + lines[last_use + 1:]
         return "\n".join(out)
     # no existing uses: after the leading meta region — INNER
     # attributes (#![...]) and comments only; an OUTER attribute
@@ -788,5 +804,5 @@ def apply_use_line(whole: str, use_line: str) -> "str | None":
             insert_at = i + 1
             continue
         break
-    out = lines[:insert_at] + [use_line] + lines[insert_at:]
+    out = lines[:insert_at] + [use_entry] + lines[insert_at:]
     return "\n".join(out)
