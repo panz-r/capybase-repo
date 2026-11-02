@@ -394,3 +394,68 @@ def test_rr18_18_pipeline_events_carry_the_execution_context():
     _name, _payload, fields = mech[0]
     assert fields.get("step_index") == ctx.step_index   # pre: None
     assert fields.get("path") == ctx.path               # pre: None
+
+
+def test_rr25_35_near_symmetric_declines_and_scoped_verdicts():
+    """RR25-35 (probe verbatim: F1Tier1Takeover took 'replayed' on
+    a 14-line vs 15-line two-sided rewrite — churn 28 vs 30 passed
+    the equality-only RR19-59 guard and the smaller side's whole
+    rewrite was erased with tier-2 never consulted; and
+    F1CompileCleanTakeover carried file A's compile verdicts into
+    file B's PRE_ESCALATE and overwrote it). Near-symmetric
+    declines (the 0.35 ratio ChurnFallback/_whole_side_heuristic
+    use, in BOTH the mechanism and its inline twin), verdicts
+    scope by path, and only real side keys count."""
+    from capybase.mechanisms import (
+        F1CompileCleanTakeover, F1Tier1Takeover)
+    from capybase.orchestrator import _near_one_sided_takeover
+    from capybase.pipeline import (
+        PreEscalateContext, RepairExhaustedContext)
+
+    t1 = F1Tier1Takeover(churn_threshold=30)
+    base = "\n".join(f"line{i}" for i in range(20)) + "\n"
+    curr = "\n".join([f"curr{i}" for i in range(14)]
+                     + [f"line{i}" for i in range(14, 20)]) + "\n"
+    repl = "\n".join([f"repl{i}" for i in range(15)]
+                     + [f"line{i}" for i in range(15, 20)]) + "\n"
+    ctx = RepairExhaustedContext(
+        path="a.py", language="python", step_index=1,
+        sides={"current": curr, "replayed": repl}, base_text=base)
+    assert t1.engage(ctx) is None              # tier-2 territory
+    assert _near_one_sided_takeover(base, {"current": curr,
+                                           "replayed": repl}) is None
+    # the genuinely one-sided shapes still take over
+    one_sided = RepairExhaustedContext(
+        path="a.py", language="python", step_index=1,
+        sides={"current": base, "replayed": repl}, base_text=base)
+    got = t1.engage(one_sided)
+    assert got is not None and got.metadata["side"] == "replayed"
+    # a mild asymmetry (28 vs 60) takes the high side
+    mild = "\n".join([f"r{i}" for i in range(30)]
+                     + [f"line{i}" for i in range(30, 40)]) + "\n"
+    mild_ctx = RepairExhaustedContext(
+        path="a.py", language="python", step_index=1,
+        sides={"current": curr, "replayed": mild}, base_text=base)
+    got2 = t1.engage(mild_ctx)
+    assert got2 is not None and got2.metadata["side"] == "replayed"
+
+    # scoped verdicts: file A's compile set never authorizes file B
+    cc = F1CompileCleanTakeover()
+    cc.set_compiling_sides({"current": True, "replayed": False},
+                           path="a.py")
+    pre_ctx = PreEscalateContext(
+        path="other_file.py", language="python", step_index=2,
+        sides={"current": "stale_winner = 1\n",
+               "replayed": "other_side = 2\n"})
+    assert cc.engage(pre_ctx) is None          # the leak is closed
+    same_ctx = PreEscalateContext(
+        path="a.py", language="python", step_index=3,
+        sides={"current": "winner = 1\n",
+               "replayed": "loser = 2\n"})
+    got3 = cc.engage(same_ctx)
+    assert got3 is not None and got3.metadata["side"] == "current"
+    # non-side keys never skew the compiling count
+    cc2 = F1CompileCleanTakeover()
+    cc2.set_compiling_sides({"current": True, "base": True})
+    got4 = cc2.engage(same_ctx)
+    assert got4 is not None and got4.metadata["side"] == "current"

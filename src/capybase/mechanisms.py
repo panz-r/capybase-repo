@@ -84,6 +84,17 @@ class F1Tier1Takeover:
         # same text — nothing is erased).
         if c_churn == r_churn and current != replayed:
             return None  # symmetric conflict → tier-2 adjudication
+        # RR25-35: NEAR-symmetric is symmetric — the doctrine's
+        # premise ('that side barely changed') needs ASYMMETRY, and
+        # 28-vs-30 churn (14 vs 15 changed lines) erased the
+        # smaller side's whole rewrite without tier-2 ever seeing
+        # it; ChurnFallbackTakeover's own 0.35 ratio is the law
+        # here too (min_churn == 0 is the genuinely one-sided
+        # shape — a side identical to base)
+        if (min_churn > 0 and current != replayed
+                and max_churn > 0
+                and abs(c_churn - r_churn) / max_churn < 0.35):
+            return None  # near-symmetric conflict → tier-2
 
         # Take the high-churn side (the low-churn side ≈ base)
         side = "current" if c_churn > r_churn else "replayed"
@@ -123,6 +134,7 @@ class F1CompileCleanTakeover:
 
     def __init__(self, *, compiling_sides: dict[str, bool] | None = None):
         self._compiling_sides = compiling_sides or {}
+        self._scope_path: "str | None" = None
 
     @property
     def stage(self) -> list[Stage]:
@@ -132,9 +144,15 @@ class F1CompileCleanTakeover:
     def name(self) -> str:
         return "f1_compile_clean_takeover"
 
-    def set_compiling_sides(self, verdicts: dict[str, bool]) -> None:
-        """Called by the orchestrator before pipeline execution."""
+    def set_compiling_sides(self, verdicts: dict[str, bool],
+                            *, path: "str | None" = None) -> None:
+        """Called by the orchestrator before pipeline execution.
+        RR25-35: ``path`` scopes the verdicts — a verdict set for
+        file A never authorizes a takeover of file B (the unscoped
+        state leaked across POST_REPAIR_EXHAUSTION and
+        PRE_ESCALATE); ``None`` leaves the legacy unscoped shape."""
         self._compiling_sides = verdicts
+        self._scope_path = path
 
     def engage(self, ctx: StageContext) -> MechanismResult | None:
         """Evaluate the compile-clean trigger."""
@@ -142,9 +160,13 @@ class F1CompileCleanTakeover:
             return None
         if not ctx.sides or not self._compiling_sides:
             return None
+        if (self._scope_path is not None
+                and self._scope_path != ctx.path):
+            return None  # another file's verdicts — not ours
 
         compiling = [
-            side for side, ok in self._compiling_sides.items() if ok
+            side for side, ok in self._compiling_sides.items()
+            if ok and side in ("current", "replayed")
         ]
         if len(compiling) != 1:
             return None  # 0 or 2 compiling sides → no clear winner
@@ -239,6 +261,7 @@ class ChurnFallbackTakeover:
 
     def __init__(self, *, compiling_sides: dict[str, bool] | None = None):
         self._compiling_sides = compiling_sides or {}
+        self._scope_path: "str | None" = None
 
     @property
     def stage(self) -> Stage:

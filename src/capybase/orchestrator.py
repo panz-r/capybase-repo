@@ -3302,6 +3302,16 @@ def _near_one_sided_takeover(
         # Identical sides take either (same text, nothing erased).
         if c == r and sides.get("current", "") != sides.get("replayed", ""):
             return None
+        # RR25-35: NEAR-symmetric is symmetric — 28-vs-30 churn (14
+        # vs 15 changed lines) erased the smaller side's whole
+        # rewrite without tier-2 ever seeing it; the same 0.35
+        # ratio _whole_side_heuristic/ChurnFallbackTakeover use.
+        # min == 0 is the genuinely one-sided shape (a side equal
+        # to base).
+        if (min(c, r) > 0
+                and sides.get("current", "") != sides.get("replayed", "")
+                and abs(c - r) / max(c, r) < 0.35):
+            return None
         return "current" if c > r else "replayed"
     return None
 
