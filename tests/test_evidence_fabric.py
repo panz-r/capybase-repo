@@ -666,3 +666,37 @@ def test_rr18_14_pipe_bearing_claims_roundtrip():
               "attachments": {"|".join(pc.key): ["w9"]}}
     lrt = Fabric.from_dict(legacy)
     assert sorted(lrt._attachments.get(pc.key, ())) == ["w9"]
+
+
+def test_rr24_24_claim_keys_roundtrip_without_exploding():
+    """RR24-24 (fails pre-fix on the string-key leg; the PRODUCTION
+    leg calibrated): the roundtrip was list(k)/tuple(k) — symmetric
+    for the real (P, S, O) string-triple keys, but a plain-string
+    claim key EXPLODED into its characters (probe pre-fix:
+    'claim_id_123' serialized as ['c','l','a',...] and reloaded as a
+    character tuple), and the field's wrong annotation
+    (tuple[str, ...]) invited exactly that shape. THE CALIBRATION:
+    every live producer (unit_claim_key, plan_claim_keys) emits
+    triples, so the production roundtrip was already correct —
+    frozen as the first leg. The roundtrip is now shape-tolerant
+    (triples as lists, strings as strings, both sides) and the
+    annotation tells the truth."""
+    from capybase.evidence_fabric import Decision
+    # leg 1, the production law (green both sides): the (P, S, O)
+    # triple roundtrips exactly
+    k = ("ACCEPTABLE", "unit:u1", "candidate:text:abc")
+    d = Decision(result="OK", policy_name="p", policy_version="1",
+                 input_claims=(k,), evidence_ids=("e1",),
+                 rule_path="r")
+    r = Decision.from_dict(d.to_dict())
+    assert r is not None and r.input_claims == (k,)
+    assert r.evidence_ids == ("e1",)
+    # leg 2, the report's victim (fails pre-fix): string keys stay
+    # strings end to end
+    d2 = Decision(result="OK", policy_name="p", policy_version="1",
+                  input_claims=("claim_id_123", "other"),
+                  evidence_ids=(), rule_path="")
+    payload = d2.to_dict()
+    assert payload["input_claims"] == ["claim_id_123", "other"]
+    r2 = Decision.from_dict(payload)
+    assert r2.input_claims == ("claim_id_123", "other")

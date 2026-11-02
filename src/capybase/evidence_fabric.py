@@ -420,7 +420,14 @@ class Decision:
     result: str
     policy_name: str
     policy_version: str
-    input_claims: tuple[str, ...]      # claim keys (P,S,O)
+    # RR24-24: the annotation was tuple[str, ...] but the real claim
+    # keys are (P, S, O) STRING TRIPLES (unit_claim_key /
+    # plan_claim_keys) — and the old roundtrip list(k)/tuple(k)
+    # EXPLODED a plain-string key into its characters (the wrong
+    # annotation invited exactly that shape). The roundtrip is now
+    # shape-tolerant: a triple serializes as a list and returns a
+    # tuple; a string key stays a string on both sides.
+    input_claims: tuple
     evidence_ids: tuple[str, ...]
     rule_path: str                     # e.g. "transport/v4:proof+preimage"
 
@@ -428,7 +435,9 @@ class Decision:
         return {"result": self.result,
                 "policy_name": self.policy_name,
                 "policy_version": self.policy_version,
-                "input_claims": [list(k) for k in self.input_claims],
+                "input_claims": [list(k) if isinstance(k, (list, tuple))
+                                 else str(k)
+                                 for k in self.input_claims],
                 "evidence_ids": list(self.evidence_ids),
                 "rule_path": self.rule_path}
 
@@ -440,7 +449,8 @@ class Decision:
                 policy_name=str(d["policy_name"]),
                 policy_version=str(d["policy_version"]),
                 input_claims=tuple(
-                    tuple(k) for k in d.get("input_claims") or ()),
+                    tuple(k) if isinstance(k, list) else str(k)
+                    for k in d.get("input_claims") or ()),
                 evidence_ids=tuple(
                     str(x) for x in d.get("evidence_ids") or ()),
                 rule_path=str(d.get("rule_path") or ""))
