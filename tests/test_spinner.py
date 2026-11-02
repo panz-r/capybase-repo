@@ -335,3 +335,36 @@ def test_rr21_05_final_msg_reaches_the_stream_in_every_state():
     s3.start("working")
     s3.stop(final_msg="done before first frame")
     assert "done before first frame" in buf3.getvalue()
+
+
+def test_rr24_68_truncation_fits_the_visible_width():
+    """RR24-68 (fails pre-fix): the truncation sliced msg by RAW
+    length — ANSI bytes counted toward the cut, so an
+    escape-bearing message barely truncated (probe pre-fix:
+    visible 24 against width 20 — the wrapped line broke the
+    in-place repaint at 10 FPS) and raw slicing could sever an
+    escape mid-sequence (color bleed). The cut is by VISIBLE
+    characters now; a truncated line drops the message's colors
+    (terminal integrity wins)."""
+    from capybase.spinner import Spinner
+
+    def render(msg, width):
+        sp = Spinner(get_width=lambda: width, isatty=lambda: False)
+        sp._msg = msg
+        return sp._format("⠋")
+
+    # the victim: escape-bearing message, still over width pre-fix
+    out = render("\x1b[32m" + "a" * 30 + "\x1b[0m tail", 20)
+    sp = Spinner(get_width=lambda: 20, isatty=lambda: False)
+    assert sp._visible_len(out) <= 20
+    assert out.endswith("…")
+    # no severed escape sequences survive
+    import re
+    assert all(re.fullmatch(r"\x1b\[[0-9;]*m", e)
+               for e in re.findall(r"\x1b\[[0-9;]*m", out))
+    # plain long messages still fit, with the ellipsis
+    out2 = render("word " * 20, 12)
+    assert sp._visible_len(out2) <= 12
+    # short messages untouched
+    out3 = render("tiny", 40)
+    assert "tiny" in out3

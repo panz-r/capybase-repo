@@ -235,11 +235,23 @@ class Spinner:
         if width > 0:
             visible = self._visible_len(text)
             if visible > width:
-                # Truncate the message portion only; keep the spinner prefix.
-                overflow = visible - width
-                if len(msg) > overflow + 1:
-                    msg = msg[: len(msg) - overflow - 1] + "…"
+                # RR24-68: slice on VISIBLE characters — the raw
+                # len(msg) arithmetic counted ANSI bytes, barely
+                # truncated (probe pre-fix: visible 24 against
+                # width 20 — the wrapped line broke the in-place
+                # repaint at 10 FPS), and raw slicing could sever
+                # an escape mid-sequence (color bleed into the
+                # operator's shell). Truncation drops the
+                # message's colors: a transient bottom line,
+                # terminal integrity wins.
+                import re
+                avail = width - self._visible_len(prefix) - 1
+                clean = re.sub(r"\x1b\[[0-9;]*m", "", msg)
+                if avail > 1:
+                    msg = clean[:avail - 1] + "…"
                     text = f"{prefix} {msg}"
+                else:
+                    text = prefix
         return text
 
     def _clear_line_locked(self) -> None:
