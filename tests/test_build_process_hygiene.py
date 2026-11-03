@@ -22,6 +22,7 @@ sprint-19 D7 live legs (2026-08-19):
 from __future__ import annotations
 
 import os
+import sys
 import shutil
 import subprocess
 import time
@@ -225,3 +226,35 @@ def test_r34f1_small_output_unchanged():
     assert res.stderr.strip() == "err"
     assert res.returncode == 0
     assert "truncated" not in (res.stdout + res.stderr)
+
+
+def test_r34f1b_the_deadline_fires_on_a_slow_trickle_child():
+    """R34-F1b (the php-0102 certificates' failure): a TEXT-mode
+    read(N) blocks until N characters arrive — a slow-trickle child
+    (php's configure re-exec loop emits slowly) parked the reader
+    inside read() past every deadline and NO wall ever fired (the
+    2287s case walls). Byte-level os.read returns partial data
+    immediately; the deadline fires on time."""
+    import tempfile
+    import time as _t
+    spew_dir = tempfile.mkdtemp()
+    trickle = os.path.join(spew_dir, "trickle.py")
+    with open(trickle, "w") as fh:
+        fh.write(
+            "import sys, time\n"
+            "for _ in range(200):\n"
+            "    sys.stdout.write('x')\n"
+            "    sys.stdout.flush()\n"
+            "    time.sleep(0.2)\n"
+        )  # 40s of one-byte trickles; the wall is 2s
+    from capybase.verification import _run_shell_tree
+    t0 = _t.monotonic()
+    try:
+        _run_shell_tree(f"{sys.executable} {trickle}",
+                        cwd=spew_dir, timeout=2)
+        raised = False
+    except Exception:
+        raised = True
+    elapsed = _t.monotonic() - t0
+    assert raised, "the trickle child must hit the wall"
+    assert elapsed < 10, f"the wall fired late ({elapsed:.1f}s)"

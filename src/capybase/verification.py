@@ -6696,12 +6696,13 @@ def _run_shell_tree(
     raises ``subprocess.TimeoutExpired`` with the partial output attached,
     preserving ``subprocess.run``'s contract for existing callers.
     """
+    import os as _rst_os
     import signal
     import selectors
     import time as _rst_time
     proc = subprocess.Popen(
         cmd, shell=True, cwd=cwd, env=env,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False,
         start_new_session=True,
     )
 
@@ -6717,7 +6718,13 @@ def _run_shell_tree(
         # then keep reading and DISCARDING so the child never blocks
         # and the existing timeout/killpg contract alone decides when
         # a runaway dies. The marker names the truncation for the
-        # census.
+        # census. R34-F1b: the read is BYTE-LEVEL os.read — a
+        # TEXT-mode read(N) blocks until N characters arrive, so a
+        # slow-TRICKLE child (php's configure re-exec loop emits slowly)
+        # parked the reader inside read() past every deadline and the
+        # walls never fired (the php-0102 certificates' 2287s walls);
+        # os.read after select-readable returns PARTIAL data
+        # immediately and the deadline is re-checked every chunk.
         bufs = {proc.stdout: [], proc.stderr: []}
         trunc = {proc.stdout: 0, proc.stderr: 0}
         sel = selectors.DefaultSelector()
@@ -6725,13 +6732,15 @@ def _run_shell_tree(
         sel.register(proc.stderr, selectors.EVENT_READ)
         open_streams = 2
         while open_streams:
-            remaining = None if deadline is None else deadline - _rst_time.monotonic()
+            remaining = (None if deadline is None
+                         else deadline - _rst_time.monotonic())
             if remaining is not None and remaining <= 0:
                 raise subprocess.TimeoutExpired(cmd, timeout)
             for key, _mask in sel.select(
-                    timeout=remaining if remaining is not None else None):
+                    timeout=max(0.05, remaining)
+                    if remaining is not None else None):
                 stream = key.fileobj
-                chunk = stream.read(65536)
+                chunk = _rst_os.read(stream.fileno(), 65536)
                 if not chunk:
                     sel.unregister(stream)
                     open_streams -= 1
@@ -6744,8 +6753,10 @@ def _run_shell_tree(
                         0, len(chunk) - (_CAPTURE_CAP_BYTES - kept))
                 else:
                     trunc[stream] += len(chunk)
-        out = "".join(bufs[proc.stdout])
-        err = "".join(bufs[proc.stderr])
+        out = b"".join(bufs[proc.stdout]).decode(
+            "utf-8", errors="replace")
+        err = b"".join(bufs[proc.stderr]).decode(
+            "utf-8", errors="replace")
         if trunc[proc.stdout]:
             out += f"\n[... capture truncated, {trunc[proc.stdout]} bytes discarded ...]\n"
         if trunc[proc.stderr]:
